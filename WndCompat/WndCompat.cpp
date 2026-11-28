@@ -25,6 +25,7 @@
 #include "WinUiBridge/CoreWindowHost.h"
 #include "Root/TaskbarHost.h"
 #include <Helpers/ThemeHelper.h>
+#include <RootPolicyQuery.h>
 namespace WndCompat
 {
     // ============================================
@@ -68,6 +69,9 @@ namespace WndCompat
         {
             if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
                 return 0;
+
+            // Синхронизируем копию кэша RootBackdropMode в WndCompat.dll с GlassCore.dll.
+            Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
 
             WPARAM maxWave = wParam;
             MSG peek{};

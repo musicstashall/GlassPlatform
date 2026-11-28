@@ -741,6 +741,13 @@ namespace GlassCore::ExplorerFrameControl
                 return hrPassthrough;
             }
 
+            // На Win10 (<22000) отсутствуют DWMWA_SYSTEMBACKDROP_TYPE (38) и DWMWA_CAPTION_COLOR (35);
+            // бэкдроп CabinetWClass/ExploreWClass управляется RootSubclassProc + RootEvents.
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                return orig(hwnd, dwAttribute, pvAttribute, cbAttribute);
+            }
+
             // RootBackdropMode: DWM (1) — path 1+2 ниже (подмена + orig, анимация active/inactive).
             // SWCA (2) — block orig на SYSTEMBACKDROP_TYPE; композицию задаёт ApplyRootSwcaBackdrop.
             if (Shared::RootPolicyQuery::ReadRootBackdropMode() == 2u

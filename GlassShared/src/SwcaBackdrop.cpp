@@ -198,6 +198,20 @@ namespace Shared::SwcaBackdrop
                 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0;
         }
 
+        [[nodiscard]] bool IsTooltipWindow(HWND hwnd) noexcept
+        {
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+            wchar_t cls[64]{};
+            if (GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls))) <= 0)
+                return false;
+            return _wcsicmp(cls, L"tooltips_class32") == 0
+                || _wcsicmp(cls, L"MicrosoftWindowsTooltip") == 0;
+        }
+
+        std::mutex g_win10AcrylicPrimedMutex;
+        std::unordered_set<HWND> g_win10AcrylicPrimed;
+
         void TriggerWindowNCRendering(HWND hwnd) noexcept
         {
             (void)DefWindowProcW(hwnd, WM_NCACTIVATE, TRUE, 0);
@@ -346,19 +360,27 @@ namespace Shared::SwcaBackdrop
                 sizeof(backdropType));
         }
 
-        const bool win10ShellTray = (build < 22000) && IsShellTrayWindow(hwnd);
+        const bool isWin10        = (build < 22000);
+        const bool win10ShellTray = isWin10 && IsShellTrayWindow(hwnd);
+        const bool isWin10AcrylicTarget =
+            isWin10
+            && (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
 
-        // На Win10 Shell_*TrayWnd не трогаем DwmEnableBlurBehindWindow (паритет TranslucentTB).
-        if (!win10ShellTray)
+        if (isWin10AcrylicTarget)
         {
-            DwmMakeWindowTransparent(hwnd, windowTransparent);
+            // Win10 (<22000): MODERN_ACRYLIC_RECIPE (0x2) не поддерживается в 18363
+            // и ломает тинт/композицию акрила (eff=5/6/7/8); alpha==0 -> 0x01
+            // (иначе CAccentAcrylicBlurBehind становится полностью прозрачным).
+            accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+            if (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)
+                accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
         }
 
         ACCENT_POLICY prevAccent{};
         BOOL gotPrevAccent = FALSE;
         bool didWin10TrayReset = false;
 
-        if (win10ShellTray)
+        if (isWin10 && !flyoutBackdrop)
         {
             if (const FnSWCA gwcaFn = ResolveGWCA())
             {
@@ -369,30 +391,36 @@ namespace Shared::SwcaBackdrop
                 gotPrevAccent = gwcaFn(hwnd, &q);
             }
 
-            static std::mutex s_win10TrayPrimedMutex;
-            static std::unordered_set<HWND> s_win10TrayAcrylicPrimed;
-
-            if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            if (isWin10AcrylicTarget)
             {
-                // Win10 (<22000) Shell_*TrayWnd: паритет TranslucentTB — AccentFlags=0 для Acrylic
-                // и alpha==0 -> 0x01.
-                accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
-                if (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)
-                    accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
-
-                // Win10 18363 dwmcore не создаёт CAccentAcrylicBlurBehind при прямом переходе
-                // из ACCENT_ENABLE_BLURBEHIND (3) или старого состояния Explorer в (4) без
-                // промежуточного ACCENT_DISABLED (0) + DwmFlush().
                 bool alreadyPrimed = false;
                 {
-                    std::lock_guard lock(s_win10TrayPrimedMutex);
-                    alreadyPrimed = (s_win10TrayAcrylicPrimed.find(hwnd) != s_win10TrayAcrylicPrimed.end());
+                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    alreadyPrimed = (g_win10AcrylicPrimed.find(hwnd) != g_win10AcrylicPrimed.end());
                 }
                 const bool prevIsAcrylic =
                     gotPrevAccent
                     && (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
+                const bool win10AlreadyAcrylic = alreadyPrimed && prevIsAcrylic;
 
-                if (swcaFn && (!alreadyPrimed || !prevIsAcrylic))
+                // Не тормозим создание новых tooltips_class32 на Win10, если они уже в AccentState=0.
+                const bool skipFreshTooltipReset =
+                    !win10ShellTray
+                    && gotPrevAccent
+                    && (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED))
+                    && IsTooltipWindow(hwnd);
+
+                // На Win10 (<22000) не трогаем DwmEnableBlurBehindWindow ни на Shell_*TrayWnd
+                // (паритет TranslucentTB), ни когда окно уже в активном SWCA Acrylic.
+                if (!win10ShellTray && !win10AlreadyAcrylic)
+                {
+                    DwmMakeWindowTransparent(hwnd, windowTransparent);
+                }
+
+                // Win10 18363 dwmcore не создаёт CAccentAcrylicBlurBehind при прямом переходе
+                // из ACCENT_ENABLE_BLURBEHIND (3) / DwmEnableBlurBehindWindow / старого состояния
+                // в (4) без промежуточного ACCENT_DISABLED (0) + DwmFlush().
+                if (swcaFn && !win10AlreadyAcrylic && !skipFreshTooltipReset)
                 {
                     ACCENT_POLICY resetAccent{};
                     resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
@@ -406,15 +434,35 @@ namespace Shared::SwcaBackdrop
                 }
 
                 {
-                    std::lock_guard lock(s_win10TrayPrimedMutex);
-                    s_win10TrayAcrylicPrimed.insert(hwnd);
+                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    if (g_win10AcrylicPrimed.size() > 256)
+                    {
+                        for (auto it = g_win10AcrylicPrimed.begin(); it != g_win10AcrylicPrimed.end(); )
+                        {
+                            if (!IsWindow(*it))
+                                it = g_win10AcrylicPrimed.erase(it);
+                            else
+                                ++it;
+                        }
+                    }
+                    g_win10AcrylicPrimed.insert(hwnd);
                 }
             }
             else
             {
-                std::lock_guard lock(s_win10TrayPrimedMutex);
-                s_win10TrayAcrylicPrimed.erase(hwnd);
+                if (!win10ShellTray)
+                {
+                    DwmMakeWindowTransparent(hwnd, windowTransparent);
+                }
+                {
+                    std::lock_guard lock(g_win10AcrylicPrimedMutex);
+                    g_win10AcrylicPrimed.erase(hwnd);
+                }
             }
+        }
+        else if (!win10ShellTray)
+        {
+            DwmMakeWindowTransparent(hwnd, windowTransparent);
         }
 
         if (swcaFn)
@@ -664,5 +712,31 @@ namespace Shared::SwcaBackdrop
             cornerType);
 
         DwmTransitionOwnedWindow(hwnd, DWMTRANSITION_OWNEDWINDOW_REPOSITION);
+    }
+
+    bool IsWin10AcrylicPrimed(HWND hwnd) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
+            return false;
+
+        bool primed = false;
+        {
+            std::lock_guard lock(g_win10AcrylicPrimedMutex);
+            primed = (g_win10AcrylicPrimed.find(hwnd) != g_win10AcrylicPrimed.end());
+        }
+        if (!primed)
+            return false;
+
+        if (const FnSWCA gwcaFn = ResolveGWCA())
+        {
+            ACCENT_POLICY curAccent{};
+            WINDOWCOMPOSITIONATTRIBUTEDATA q{};
+            q.dwAttribute = kWcaAccentPolicy;
+            q.pvData      = &curAccent;
+            q.cbData      = sizeof(curAccent);
+            if (gwcaFn(hwnd, &q))
+                return curAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+        }
+        return true;
     }
 } // namespace Shared::SwcaBackdrop

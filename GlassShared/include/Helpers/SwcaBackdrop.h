@@ -13,4 +13,8 @@ namespace Shared::SwcaBackdrop
 
     /// Читает `part` (например `Root`), подмешивает альфу из GlassOpacity, применяет SWCA + рамку Win11 + переход DWM.
     void ApplyChromeFromBwmPart(HWND hwnd, bool darkMode, std::wstring_view part) noexcept;
+
+    /// Win10 (<22000): true, если для hwnd уже выполнен переход в SWCA Acrylic (4)
+    /// и окно по-прежнему находится в ACCENT_ENABLE_ACRYLICBLURBEHIND.
+    [[nodiscard]] bool IsWin10AcrylicPrimed(HWND hwnd) noexcept;
 }

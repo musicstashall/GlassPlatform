@@ -282,6 +282,9 @@ static void ApplyRootBackdropReapplyOnOwnerThreadImpl(HWND hRoot) noexcept
     if (WndCompat::IsShuttingDown())
         return;
 
+    // GlassShared — статическая библиотека: синхронизируем копию кэша RootBackdropMode в WndCompat.dll.
+    Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
     const bool allowed = WndCompat::IsGlassVisualsAllowed();
     GlassShared::GlassMarkRootBackdropAllowed(hRoot, allowed);
 
@@ -1054,6 +1057,7 @@ namespace
         {
             if (WndCompat::WinEventHook_GetMode() != Shared::InjectionMode::Full)
                 break;
+            Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
             if (auto* hp = WndCompat::Root::GetRootEventProvider())
             {
                 if (hp->OnRootDwmColorizationChanged)
@@ -1690,6 +1694,10 @@ namespace
 {
     void ApplyBackdropPolicyToTrackedRootsImpl() noexcept
     {
+        // GlassShared — статическая библиотека: без refresh кэш RootBackdropMode в WndCompat.dll
+        // остаётся старым после переключения DWM↔SWCA↔Off в GlassCore_ReapplyOpenRootBackdrops.
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         const bool allowed = WndCompat::IsGlassVisualsAllowed();
 
         if (!allowed)
@@ -1937,6 +1945,9 @@ namespace WndCompat
         // вызове из разных потоков (initial scan thread + WinEvent callback threads).
         if (!WndCompat::Root::ExplorerBridge::TryRegisterRootWindowForAttach(hRoot))
             return;
+
+        // Обновляем локальный кэш RootBackdropMode в WndCompat.dll до маркировки и выбора DWM/SWCA.
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
 
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
@@ -2281,6 +2292,8 @@ namespace WndCompat
 
     void PostLiveRootBackdropReapplyImpl(RootLiveBackdropScope scope) noexcept
     {
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         if (!Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
             return;
 
@@ -2317,6 +2330,8 @@ namespace WndCompat
 
     void PostLiveRootColorizationToAppliedRootsImpl(const LPARAM liveRootScope) noexcept
     {
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         if (!Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
             return;
 

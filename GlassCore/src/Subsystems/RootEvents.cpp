@@ -28,6 +28,7 @@
 #include <RootPolicyQuery.h>
 #include <RootSwcaRegistryQuery.h>
 #include <Helpers/BorderDisplayHelper.h>
+#include <Helpers/SwcaBackdrop.h>
 #include <Helpers/ThemeHelper.h>
 #include <ProcessBlockList.h>
 #include <GlassBackdropMark.h>
@@ -892,14 +893,25 @@ namespace GlassCore::Root
                 (void)DwmSetWindowAttribute(hRoot, kDwmwaCaptionImmersiveCompat, &zero, sizeof(zero));
             }
 
-            (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
+            // Win10 (<22000): если окно уже в активном SWCA Acrylic (4), не дёргаем
+            // DwmExtendFrame/DwmEnableBlurBehind повторно на NCACTIVATE/reapply, чтобы не
+            // сбивать CAccentAcrylicBlurBehind.
+            const bool win10KeepExistingAcrylic =
+                Shared::SystemHelper::g_buildNumber < 22000
+                && backdrop.effectType >= 4u
+                && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot);
 
-            const bool keepExplorerBlur = explorerShellRoot
-                && ApplyFileExplorerShellRootBackdropPrepBeforeSwca(
-                    hRoot, backdrop, Shared::SystemHelper::g_buildNumber);
+            if (!win10KeepExistingAcrylic)
+            {
+                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
-            if (!keepExplorerBlur)
-                (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                const bool keepExplorerBlur = explorerShellRoot
+                    && ApplyFileExplorerShellRootBackdropPrepBeforeSwca(
+                        hRoot, backdrop, Shared::SystemHelper::g_buildNumber);
+
+                if (!keepExplorerBlur)
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+            }
 
             // Root SWCA: DWM colorization / COLOR_WINDOW и GlassOpacity (active|inactive). Без MergeGlassOpacityIntoArgb —
             // альфа уже в ReadRootSwcaGradientColor(active).
@@ -1162,16 +1174,23 @@ namespace GlassCore::Root
             Shared::SystemHelper::g_buildNumber >= 22000
             && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
 
-        // Не-explorer (и Win10 CabinetWClass) ET 1–5 SWCA: Win11 не вызывает explorer CAPTION_COLOR hook — полный reapply на NC.
+        // Не-explorer (и Win10 CabinetWClass): на Win11 ET 1–5 — полный reapply на NC;
+        // на Win10 все ET 1–8 идут через SWCA, и RootSubclass::WM_NCACTIVATE уже применил SWCA
+        // до Finalize, поэтому кэш не сбрасываем (без двойного SWCA на одном NCACTIVATE).
         if (!explorerShell)
         {
             GlassCore::Settings::WindowBackdropEffectContext backdrop{};
             GlassCore::Settings::QueryRootBackdropEffectContext(darkMode, isActive, backdrop);
 
+            const bool isSwcaEffect = (Shared::SystemHelper::g_buildNumber < 22000)
+                ? (backdrop.effectType >= 1u && backdrop.effectType <= 8u)
+                : GlassCore::Settings::IsRootSwcaEngineEffectType(backdrop.effectType);
+
             if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeSwca
-                && GlassCore::Settings::IsRootSwcaEngineEffectType(backdrop.effectType))
+                && isSwcaEffect)
             {
-                RemoveRootSwcaApplyCacheEntry(hRoot);
+                if (Shared::SystemHelper::g_buildNumber >= 22000)
+                    RemoveRootSwcaApplyCacheEntry(hRoot);
                 SetNextRootSwcaApplyReason(L"NCACTIVATE");
                 if (isActive)
                     OnRootSwcaBackdropActiveApply(hRoot);

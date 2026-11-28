@@ -516,6 +516,8 @@ namespace WndCompat::ExplorerRoot
         if (!Root::ExplorerBridge::TryRegisterRootWindowForAttach(hRoot))
             return;
 
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
 
