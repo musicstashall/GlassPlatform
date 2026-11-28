@@ -139,8 +139,12 @@ namespace GlassCore::Settings
             skipNcRendering,
             flyoutBackdrop);
 
-        // Применяем DWM transition после установки backdrop (как в BWM ApiEx.cpp:48)
-        DwmTransitionOwnedWindow(hWnd, DWMTRANSITION_OWNEDWINDOW_REPOSITION);
+        // Применяем DWM transition после установки backdrop (как в BWM ApiEx.cpp:48).
+        // На Win10 Shell_*TrayWnd не вызываем DwmTransitionOwnedWindow (паритет TranslucentTB).
+        if (!(Shared::SystemHelper::g_buildNumber < 22000 && logTraySwca))
+        {
+            DwmTransitionOwnedWindow(hWnd, DWMTRANSITION_OWNEDWINDOW_REPOSITION);
+        }
     }
 
     void ReapplyFlyoutBackdropAfterUncloakWin10(

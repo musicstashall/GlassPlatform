@@ -254,10 +254,9 @@ namespace GlassCore::Hooks::TaskbarHooks
                 it->second.moduleAddress = taskbarBase;
 
             if (enable)
-                it->second.EnableHook(HK_SWCA, true);
-            else
-                it->second.DisableAllHooks();
+                return it->second.EnableHook(HK_SWCA, true);
 
+            it->second.DisableAllHooks();
             return true;
         }
 
@@ -280,16 +279,26 @@ namespace GlassCore::Hooks::TaskbarHooks
             return;
         }
 
-        // Win10 (<22000): Taskbar.dll нет — SWCA на Shell_*TrayWnd вызывает сам explorer.exe.
+        // Win10 (<22000): Taskbar.dll нет — SWCA на Shell_*TrayWnd вызывает explorer.exe (и/или twinui.pcshell.dll).
         if (Shared::SystemHelper::g_buildNumber < 22000 && IsCurrentProcessExplorerExe())
         {
             if (const HMODULE hExplorer = GetModuleHandleW(nullptr))
             {
-                (void)EnableHooksInternal(reinterpret_cast<PVOID>(hExplorer), true); // NOLINT
+                const bool okExp = EnableHooksInternal(reinterpret_cast<PVOID>(hExplorer), true); // NOLINT
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT ON (explorer.exe base=0x%p)",
-                    static_cast<void*>(hExplorer));
+                    L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT explorer.exe base=0x%p ok=%d",
+                    static_cast<void*>(hExplorer),
+                    okExp ? 1 : 0);
+            }
+            if (const HMODULE hTwinUi = GetModuleHandleW(L"twinui.pcshell.dll"))
+            {
+                const bool okTwin = EnableHooksInternal(reinterpret_cast<PVOID>(hTwinUi), true); // NOLINT
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT twinui.pcshell.dll base=0x%p ok=%d",
+                    static_cast<void*>(hTwinUi),
+                    okTwin ? 1 : 0);
             }
         }
     }

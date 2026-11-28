@@ -9,8 +9,10 @@
 #include <RootPolicyQuery.h>
 
 
+#include <mutex>
 #include <optional>
 #include <string_view>
+#include <unordered_set>
 
 #pragma comment(lib, "dwmapi.lib")
 
@@ -50,6 +52,28 @@ namespace Shared::SwcaBackdrop
             static FnSWCA fn = reinterpret_cast<FnSWCA>(
                 GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
             return fn;
+        }
+
+        [[nodiscard]] FnSWCA ResolveGWCA() noexcept
+        {
+            static FnSWCA fn = reinterpret_cast<FnSWCA>(
+                GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowCompositionAttribute"));
+            return fn;
+        }
+
+        [[nodiscard]] DWORD ReadEnableTransparencySetting() noexcept
+        {
+            DWORD val = 0xFFFFFFFFu;
+            DWORD cb = sizeof(val);
+            (void)RegGetValueW(
+                HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                L"EnableTransparency",
+                RRF_RT_REG_DWORD,
+                nullptr,
+                &val,
+                &cb);
+            return val;
         }
 
         [[nodiscard]] DWORD GetWindowsBuildNumber() noexcept
@@ -322,20 +346,75 @@ namespace Shared::SwcaBackdrop
                 sizeof(backdropType));
         }
 
-        DwmMakeWindowTransparent(hwnd, windowTransparent);
+        const bool win10ShellTray = (build < 22000) && IsShellTrayWindow(hwnd);
 
-        // Win10 (<22000) Shell_*TrayWnd: ACCENT_ENABLE_MODERN_ACRYLIC_RECIPE (1<<1) появился
-        // только в Win11 22H2 (22621). На Win10 передача AccentFlags=0x2 вместе с
-        // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) для панели задач делает её полностью прозрачной
-        // с игнорированием цвета и альфы тинта (паритет TranslucentTB: isAcrylic ? 0 : 2).
-        // Кроме того, alpha==0 в Acrylic отключает размытие — поднимаем до 0x01.
-        if (build < 22000
-            && accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
-            && IsShellTrayWindow(hwnd))
+        // На Win10 Shell_*TrayWnd не трогаем DwmEnableBlurBehindWindow (паритет TranslucentTB).
+        if (!win10ShellTray)
         {
-            accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
-            if (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)
-                accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
+            DwmMakeWindowTransparent(hwnd, windowTransparent);
+        }
+
+        ACCENT_POLICY prevAccent{};
+        BOOL gotPrevAccent = FALSE;
+        bool didWin10TrayReset = false;
+
+        if (win10ShellTray)
+        {
+            if (const FnSWCA gwcaFn = ResolveGWCA())
+            {
+                WINDOWCOMPOSITIONATTRIBUTEDATA q{};
+                q.dwAttribute = kWcaAccentPolicy;
+                q.pvData      = &prevAccent;
+                q.cbData      = sizeof(prevAccent);
+                gotPrevAccent = gwcaFn(hwnd, &q);
+            }
+
+            static std::mutex s_win10TrayPrimedMutex;
+            static std::unordered_set<HWND> s_win10TrayAcrylicPrimed;
+
+            if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            {
+                // Win10 (<22000) Shell_*TrayWnd: паритет TranslucentTB — AccentFlags=0 для Acrylic
+                // и alpha==0 -> 0x01.
+                accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+                if (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)
+                    accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
+
+                // Win10 18363 dwmcore не создаёт CAccentAcrylicBlurBehind при прямом переходе
+                // из ACCENT_ENABLE_BLURBEHIND (3) или старого состояния Explorer в (4) без
+                // промежуточного ACCENT_DISABLED (0) + DwmFlush().
+                bool alreadyPrimed = false;
+                {
+                    std::lock_guard lock(s_win10TrayPrimedMutex);
+                    alreadyPrimed = (s_win10TrayAcrylicPrimed.find(hwnd) != s_win10TrayAcrylicPrimed.end());
+                }
+                const bool prevIsAcrylic =
+                    gotPrevAccent
+                    && (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
+
+                if (swcaFn && (!alreadyPrimed || !prevIsAcrylic))
+                {
+                    ACCENT_POLICY resetAccent{};
+                    resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
+                    WINDOWCOMPOSITIONATTRIBUTEDATA resetData{};
+                    resetData.dwAttribute = kWcaAccentPolicy;
+                    resetData.pvData      = &resetAccent;
+                    resetData.cbData      = sizeof(resetAccent);
+                    (void)swcaFn(hwnd, &resetData);
+                    (void)DwmFlush();
+                    didWin10TrayReset = true;
+                }
+
+                {
+                    std::lock_guard lock(s_win10TrayPrimedMutex);
+                    s_win10TrayAcrylicPrimed.insert(hwnd);
+                }
+            }
+            else
+            {
+                std::lock_guard lock(s_win10TrayPrimedMutex);
+                s_win10TrayAcrylicPrimed.erase(hwnd);
+            }
         }
 
         if (swcaFn)
@@ -364,6 +443,40 @@ namespace Shared::SwcaBackdrop
                 flyoutBackdrop ? 1 : 0,
                 swcaOk ? 1 : 0,
                 static_cast<unsigned long>(swcaErr));
+
+            if (win10ShellTray)
+            {
+                ACCENT_POLICY postAccent{};
+                BOOL gotPostAccent = FALSE;
+                if (const FnSWCA gwcaFn = ResolveGWCA())
+                {
+                    WINDOWCOMPOSITIONATTRIBUTEDATA q{};
+                    q.dwAttribute = kWcaAccentPolicy;
+                    q.pvData      = &postAccent;
+                    q.cbData      = sizeof(postAccent);
+                    gotPostAccent = gwcaFn(hwnd, &q);
+                }
+                const auto style   = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win10TrayDiag hwnd=0x%p reset0=%d "
+                    L"prev(ok=%d st=%u fl=0x%X gr=0x%08X) post(ok=%d st=%u fl=0x%X gr=0x%08X) "
+                    L"style=0x%08X exStyle=0x%08X enableTrans=%u",
+                    hwnd,
+                    didWin10TrayReset ? 1 : 0,
+                    gotPrevAccent ? 1 : 0,
+                    prevAccent.AccentState,
+                    prevAccent.AccentFlags,
+                    prevAccent.dwGradientColor,
+                    gotPostAccent ? 1 : 0,
+                    postAccent.AccentState,
+                    postAccent.AccentFlags,
+                    postAccent.dwGradientColor,
+                    style,
+                    exStyle,
+                    ReadEnableTransparencySetting());
+            }
         }
         else if (effectTypeReg == 3)
         {

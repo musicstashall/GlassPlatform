@@ -793,10 +793,13 @@ namespace GlassCore::Root
                 GlassCore::Settings::BorderContext trayBorder{};
                 GlassCore::Settings::QueryTrayBorderContext(registryDark, trayBorder);
 
-                // Как у popup (DropDown::ApplyEffect / ветка SWCA root): перед SWCA снимаем blur/extend,
-                // затем единый ApplyEffect (dark + backdrop + border + transition). Анимацию трея не подключаем.
-                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-                (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                // Как у popup (DropDown::ApplyEffect / ветка SWCA root): перед SWCA снимаем blur/extend
+                // (только на Win11; на Win10 Shell_*TrayWnd не трогаем DwmExtendFrame/BlurBehind — паритет TranslucentTB).
+                if (Shared::SystemHelper::g_buildNumber >= 22000)
+                {
+                    (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                }
 
                 DebugLog(
                     DBG_IMPORTANT,
