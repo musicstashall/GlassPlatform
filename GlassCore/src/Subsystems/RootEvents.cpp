@@ -775,6 +775,45 @@ namespace GlassCore::Root
             return false;
         }
 
+        thread_local bool s_inWin10VisibleNcRefresh = false;
+
+        /// Win10 (<22000): проверяет, что root-окно уже видимо, имеет стандартный заголовок
+        /// с активным DWM NC-рендерингом и вызов идёт с его собственного GUI-потока.
+        bool ShouldRefreshWin10VisibleTitlebarNc(HWND hRoot) noexcept
+        {
+            if (!hRoot || !IsWindow(hRoot) || !IsWindowVisible(hRoot) || IsIconic(hRoot))
+                return false;
+            if (GetAncestor(hRoot, GA_ROOT) != hRoot)
+                return false;
+            if (GetWindowThreadProcessId(hRoot, nullptr) != GetCurrentThreadId())
+                return false;
+
+            const LONG_PTR style = GetWindowLongPtrW(hRoot, GWL_STYLE);
+            if ((style & WS_CAPTION) != WS_CAPTION)
+                return false;
+
+            const LONG_PTR exStyle = GetWindowLongPtrW(hRoot, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_NOREDIRECTIONBITMAP) != 0)
+                return false;
+
+            wchar_t cls[64]{};
+            if (GetClassNameW(hRoot, cls, static_cast<int>(std::size(cls))) > 0
+                && _wcsicmp(cls, L"ApplicationFrameWindow") == 0)
+            {
+                return false;
+            }
+
+            BOOL ncEnabled = FALSE;
+            if (FAILED(DwmGetWindowAttribute(
+                    hRoot, DWMWA_NCRENDERING_ENABLED, &ncEnabled, sizeof(ncEnabled)))
+                || !ncEnabled)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
         /// Общая логика SWCA применения backdrop для root-окон.
         bool ApplyRootSwcaBackdrop(HWND hRoot, bool active) noexcept
         {
@@ -784,6 +823,8 @@ namespace GlassCore::Root
                 return false;
 
             const wchar_t* const applyReason = ConsumeSwcaApplyReason();
+            if (s_inWin10VisibleNcRefresh)
+                return true;
 
             // ── Панель задач: отдельная ветка реестра \Tray ──────────────────────
             if (IsShellTrayWindowClass(hRoot))
@@ -906,6 +947,7 @@ namespace GlassCore::Root
             //    (без него строка заголовка в светлой теме рисуется на белом непрозрачном фоне).
             // 3) Если окно уже в активном SWCA Acrylic (4), не сбрасываем DWM-фрейм повторно на NCACTIVATE.
             const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
+            const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
             const bool win10SkipDwmReset =
                 isWin10
                 && (explorerShellRoot
@@ -932,6 +974,46 @@ namespace GlassCore::Root
             GlassCore::Settings::WindowBackdropEffectContext mappedBackdrop = backdrop;
             // effectType уже engine-нативный (0-8), маппинг не нужен.
             GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
+
+            // Win10 (<22000): если окно уже было видимо к моменту первого SWCA (уже открытые до старта
+            // платформы окна или быстрые окна, успевшие показаться до завершения загрузки DLL),
+            // udwm.dll!CTopLevelWindow сохраняет старый непрозрачный NC-визуал заголовка даже после
+            // SWCA / RDW_FRAME / SWP_FRAMECHANGED. Однократное переключение DWMWA_NCRENDERING_POLICY
+            // (DISABLED → DwmFlush → USEWINDOWSTYLE) заставляет DWM пересоздать NC-рамку под SWCA.
+            bool win10DidVisibleNcRefresh = false;
+            if (isWin10
+                && !wasAlreadyApplied
+                && backdrop.effectType >= 1u
+                && ShouldRefreshWin10VisibleTitlebarNc(hRoot))
+            {
+                s_inWin10VisibleNcRefresh = true;
+
+                DWMNCRENDERINGPOLICY disableNc = DWMNCRP_DISABLED;
+                const HRESULT disHr = DwmSetWindowAttribute(
+                    hRoot, DWMWA_NCRENDERING_POLICY, &disableNc, sizeof(disableNc));
+                HRESULT resHr = S_FALSE;
+                if (SUCCEEDED(disHr))
+                {
+                    (void)DwmFlush();
+                    DWMNCRENDERINGPOLICY restoreNc = DWMNCRP_USEWINDOWSTYLE;
+                    resHr = DwmSetWindowAttribute(
+                        hRoot, DWMWA_NCRENDERING_POLICY, &restoreNc, sizeof(restoreNc));
+
+                    // Повторно применяем SWCA поверх пересозданной DWM NC-рамки
+                    // (без повторного сброса DwmExtendFrame/BlurBehind).
+                    GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
+                    win10DidVisibleNcRefresh = true;
+                }
+
+                s_inWin10VisibleNcRefresh = false;
+
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassCore][Root] Win10 visible NC refresh hwnd=0x%p explorer=%d disHr=0x%08X resHr=0x%08X",
+                    hRoot,
+                    explorerShellRoot ? 1 : 0,
+                    static_cast<unsigned>(disHr),
+                    static_cast<unsigned>(resHr));
+            }
 
             // FileBrows SetWindowBlur Win11 22000–22499: после SWCA — DWMWA_CAPTION_COLOR
             // (донор: effType 0/1 с StartAero; у нас UI-типы 1–4, Mica — kRootEngineEffectMica).
@@ -980,7 +1062,7 @@ namespace GlassCore::Root
 
             Shared::RootBackdropPolicy::NotifyGlassAppliedRootBackdrop(hRoot);
 
-            if (explorerShellRoot)
+            if (explorerShellRoot || win10DidVisibleNcRefresh)
                 (void)DwmFlush();
             return true;
         }
@@ -1861,18 +1943,6 @@ namespace GlassCore::Root
         ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
         if (!IsWin11FileExplorerShellRoot(hRoot))
         {
-            if (Shared::SystemHelper::g_buildNumber < 22000 && IsWindowVisible(hRoot))
-            {
-                SetWindowPos(
-                    hRoot,
-                    nullptr,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER
-                        | SWP_FRAMECHANGED | SWP_NOACTIVATE);
-            }
             RedrawWindow(hRoot, nullptr, nullptr,
                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
         }

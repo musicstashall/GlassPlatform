@@ -219,19 +219,6 @@ namespace
         if (WndCompat::IsShuttingDown())
             return;
 
-        if (Shared::SystemHelper::g_buildNumber < 22000 && IsWindowVisible(hRoot))
-        {
-            SetWindowPos(
-                hRoot,
-                nullptr,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER
-                    | SWP_FRAMECHANGED | SWP_NOACTIVATE);
-        }
-
         RedrawWindow(hRoot, nullptr, nullptr,
             RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
 
@@ -2058,19 +2045,6 @@ namespace WndCompat
                     {
                         provider->OnRootDwmBackdropApply(hRoot);
                     }
-                }
-
-                if (Shared::SystemHelper::g_buildNumber < 22000 && IsWindowVisible(hRoot))
-                {
-                    SetWindowPos(
-                        hRoot,
-                        nullptr,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER
-                            | SWP_FRAMECHANGED | SWP_NOACTIVATE);
                 }
 
                 RedrawWindow(hRoot, nullptr, nullptr,
