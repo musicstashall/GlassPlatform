@@ -897,15 +897,13 @@ namespace GlassCore::Root
                 (void)DwmSetWindowAttribute(hRoot, kDwmwaCaptionImmersiveCompat, &zero, sizeof(zero));
             }
 
-            // Win10 (<22000): если окно уже в активном SWCA Acrylic (4), не дёргаем
-            // DwmExtendFrame/DwmEnableBlurBehind повторно на NCACTIVATE/reapply, чтобы не
-            // сбивать CAccentAcrylicBlurBehind.
-            const bool win10KeepExistingAcrylic =
-                Shared::SystemHelper::g_buildNumber < 22000
-                && backdrop.effectType >= 4u
-                && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot);
-
-            if (!win10KeepExistingAcrylic)
+            // Win10 (<22000): в SWCA-режиме не вызываем DwmExtendFrameIntoClientArea({0,0,0,0})
+            // и DwmEnableBlurBehindWindow(FALSE):
+            // - в Проводнике (CabinetWClass с UIRibbon) и других окнах с расширенной DWM-рамкой
+            //   сброс margins в {0,0,0,0} на NCACTIVATE/reapply уничтожает расширенную область заголовка,
+            //   из-за чего пропадают системные кнопки (свернуть/развернуть/закрыть);
+            // - для SWCA Acrylic (4) повторный сброс DWM-фрейма также сбивает CAccentAcrylicBlurBehind.
+            if (Shared::SystemHelper::g_buildNumber >= 22000)
             {
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
@@ -1687,9 +1685,13 @@ namespace GlassCore::Root
 
         // Win11 tray: не снимать BlurBehind/ExtendFrame — лишний «глухой» HWND
         // при уже выставленном SWCA Transparent.
-        const bool win11Tray =
-            isTray && Shared::SystemHelper::g_buildNumber >= 22000;
-        if (!win11Tray)
+        // Win10 (<22000) Explorer / Tray: SWCA не расширяет DWM margins, а сброс
+        // ExtendFrameIntoClientArea({0,0,0,0}) уничтожает расширенный заголовок UIRibbon (кнопки окна).
+        const bool skipFrameReset =
+            (isTray && Shared::SystemHelper::g_buildNumber >= 22000)
+            || (Shared::SystemHelper::g_buildNumber < 22000
+                && (isTray || Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot)));
+        if (!skipFrameReset)
         {
             (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
             (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);

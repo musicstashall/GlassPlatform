@@ -1272,14 +1272,13 @@ namespace
             const bool nowNcActive = (ncActive != FALSE);
             const bool ncStateChanged = (wasNcActive != nowNcActive);
 
-            LRESULT lr{};
-            if (!WndCompat::MenuOwner_HandleClassicMenuBarNcActivate(hWnd, wParam, lParam, lr))
-                lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
-
             if (ncStateChanged)
                 Shared::RootNcActiveCache::Set(hWnd, nowNcActive);
 
             // SWCA backdrop на NCACTIVATE — только pre-Win11; Win11 — IAT CAPTION_COLOR / hooks.
+            // Применяем ДО DefSubclassProc (аналогично ExplorerRootSubclass WM_NCPAINT):
+            // если вызвать SWCA ПОСЛЕ отрисовки NC в DefSubclassProc, на Win10 в окнах Проводника
+            // с UIRibbon пропадают системные кнопки (свернуть/развернуть/закрыть).
             if (ncStateChanged
                 && Shared::SystemHelper::g_buildNumber < 22000
                 && !WndCompat::RootBackdropRefreshThrottle::ShouldSkip(hWnd)
@@ -1302,6 +1301,10 @@ namespace
                     WndCompat::RootBackdropRefreshThrottle::Stamp(hWnd);
                 }
             }
+
+            LRESULT lr{};
+            if (!WndCompat::MenuOwner_HandleClassicMenuBarNcActivate(hWnd, wParam, lParam, lr))
+                lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
             if (GlassShared::GlassGetWindowKind(hWnd) == GlassShared::GlassControlKind::WinForms_Window)
             {
                 const HWND gaRoot = GetAncestor(hWnd, GA_ROOT);
