@@ -398,9 +398,12 @@ namespace Shared::SwcaBackdrop
                     std::lock_guard lock(g_win10AcrylicPrimedMutex);
                     alreadyPrimed = (g_win10AcrylicPrimed.find(hwnd) != g_win10AcrylicPrimed.end());
                 }
+                // На Win10 18363 GetWindowCompositionAttribute(WCA_ACCENT_POLICY) возвращает FALSE:
+                // если чтение не поддерживается (!gotPrevAccent), доверяем alreadyPrimed,
+                // чтобы повторный SWCA не запускал цикл ACCENT_DISABLED(0) + DwmFlush().
                 const bool prevIsAcrylic =
-                    gotPrevAccent
-                    && (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
+                    !gotPrevAccent
+                    || (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
                 const bool win10AlreadyAcrylic = alreadyPrimed && prevIsAcrylic;
 
                 // Не тормозим создание новых tooltips_class32 на Win10, если они уже в AccentState=0.

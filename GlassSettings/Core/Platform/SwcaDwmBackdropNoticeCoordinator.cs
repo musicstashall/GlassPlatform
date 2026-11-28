@@ -39,7 +39,9 @@ public static class SwcaDwmBackdropNoticeCoordinator
     }
 
     public static bool IsDwmSystemBackdropEffectType(uint effectType) =>
-        effectType >= DwmBackdropEffectTypeMin && effectType <= DwmBackdropEffectTypeMax;
+        WindowsOsHelper.IsWindows11OrGreater()
+        && effectType >= DwmBackdropEffectTypeMin
+        && effectType <= DwmBackdropEffectTypeMax;
 
     public static bool ShouldShowGradientTintLimitNotice(string regSub) =>
         RootBackdropModePolicy.IsSwcaBackdropActive()

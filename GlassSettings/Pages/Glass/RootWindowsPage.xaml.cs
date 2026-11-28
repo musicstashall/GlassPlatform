@@ -444,16 +444,16 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private uint ReadEffectTypeComboIndexForUi()
     {
         if (FlyoutEffectRegistry.IsPresent(_regSub))
-            return FlyoutEffectRegistry.ReadUiIndex(_regSub);
+            return FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(_regSub));
 
         if (_isPerWindowStateScope
             && !string.Equals(_regSub, RootRegSub, StringComparison.Ordinal)
             && FlyoutEffectRegistry.IsPresent(RootRegSub))
         {
-            return FlyoutEffectRegistry.ReadUiIndex(RootRegSub);
+            return FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(RootRegSub));
         }
 
-        return FlyoutEffectRegistry.DefaultRootEffectType;
+        return FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.DefaultRootEffectType);
     }
 
     private void ApplyEffectGateUiFromRegistry()
@@ -555,10 +555,10 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
     private void OnEffectChanged()
     {
-        if (_loading || !EffectRow.IsGateOn)
+        if (_loading || !EffectRow.IsGateOn || _effectCombo is null || _effectCombo.SelectedIndex < 0)
             return;
 
-        var index = (uint)_effectCombo!.SelectedIndex;
+        var index = (uint)_effectCombo.SelectedIndex;
         if (FlyoutEffectRegistry.IsPresent(_regSub))
         {
             if (GlassRegistry.ReadDword(_regSub, FlyoutEffectRegistry.ValueName) == index)

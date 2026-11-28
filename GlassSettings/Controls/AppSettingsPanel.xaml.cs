@@ -1,3 +1,4 @@
+using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using GlassSettings.Services;
 using GlassSettings.Strings;
@@ -76,8 +77,11 @@ public sealed partial class AppSettingsPanel : UserControl
 
         BackdropCombo.Items.Clear();
         AddBackdropItem(AppWindowBackdropMode.Acrylic, GlassSettingsResources.Get("AppSettings_BackdropAcrylic"));
-        AddBackdropItem(AppWindowBackdropMode.Mica, GlassSettingsResources.Get("Effect_Mica"));
-        AddBackdropItem(AppWindowBackdropMode.MicaAlt, GlassSettingsResources.Get("Effect_MicaAlt"));
+        if (WindowsOsHelper.IsWindows11OrGreater())
+        {
+            AddBackdropItem(AppWindowBackdropMode.Mica, GlassSettingsResources.Get("Effect_Mica"));
+            AddBackdropItem(AppWindowBackdropMode.MicaAlt, GlassSettingsResources.Get("Effect_MicaAlt"));
+        }
         AddBackdropItem(AppWindowBackdropMode.System, GlassSettingsResources.Get("AppSettings_BackdropSystem"));
 
         LanguageCombo.Items.Clear();
@@ -166,14 +170,24 @@ public sealed partial class AppSettingsPanel : UserControl
 
     private void SelectBackdrop(AppWindowBackdropMode mode)
     {
+        ComboBoxItem? fallback = null;
         foreach (var item in BackdropCombo.Items)
         {
-            if (item is ComboBoxItem { Tag: AppWindowBackdropMode tag } && tag == mode)
+            if (item is ComboBoxItem { Tag: AppWindowBackdropMode tag } comboItem)
             {
-                BackdropCombo.SelectedItem = item;
-                return;
+                if (tag == mode)
+                {
+                    BackdropCombo.SelectedItem = comboItem;
+                    return;
+                }
+
+                if (tag == AppWindowBackdropMode.System)
+                    fallback = comboItem;
             }
         }
+
+        if (fallback is not null)
+            BackdropCombo.SelectedItem = fallback;
     }
 
     private void SelectLanguage(string? languageTag)

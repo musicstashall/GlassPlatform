@@ -2,6 +2,7 @@
 #include <EffectTypeQuery.h>
 #include <PartRegistryQuery.h>
 #include <Helpers/RegHelper.h>
+#include <Helpers/SystemHelper.h>
 #include <RootSwcaRegistryQuery.h>
 
 #include <algorithm>
@@ -12,7 +13,10 @@ namespace Shared::EffectTypeQuery
     {
         [[nodiscard]] std::uint32_t ClampUiIndex(std::uint32_t value) noexcept
         {
-            return std::min(value, kMaxEffectTypeIndex);
+            const std::uint32_t maxIndex = Shared::SystemHelper::g_buildNumber >= 22000
+                ? kMaxEffectTypeIndex
+                : kMaxEffectTypeIndexWin10;
+            return std::min(value, maxIndex);
         }
 
         [[nodiscard]] bool IsRootSwcaSubKey(std::wstring_view partSubKey) noexcept
@@ -24,7 +28,9 @@ namespace Shared::EffectTypeQuery
 
     std::uint32_t GetDefaultFlyoutEffectType() noexcept
     {
-        return kDefaultFlyoutEffectType;
+        return Shared::SystemHelper::g_buildNumber >= 22000
+            ? kDefaultFlyoutEffectType
+            : kDefaultFlyoutEffectTypeWin10;
     }
 
     std::uint32_t GetDefaultRootEffectType() noexcept
@@ -48,7 +54,7 @@ namespace Shared::EffectTypeQuery
         return PartRegistryQuery::ReadEffectiveDword(
             partSubKey,
             L"EffectType",
-            kDefaultFlyoutEffectType);
+            GetDefaultFlyoutEffectType());
     }
 
     std::uint32_t ReadUiEffectType(std::wstring_view partSubKey) noexcept

@@ -372,6 +372,7 @@ namespace WndCompat
         {
             if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
                 break;
+            Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
             if (auto* hp = Root::GetRootEventProvider())
             {
                 if (hp->OnRootDwmColorizationChanged)

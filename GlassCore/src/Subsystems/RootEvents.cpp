@@ -1532,13 +1532,34 @@ namespace GlassCore::Root
 
             [[maybe_unused]] const bool syncedOg = SyncOpenGlassFromRootGradients();
 
-            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot, liveRootScope);
-            const bool compositionOnly =
-                WndCompat::GlassLiveRootScopeIsCompositionOnly(liveRootScope);
-            const bool repaintOnly =
-                WndCompat::GlassLiveRootScopeIsRepaintOnly(liveRootScope);
+            // lParam несёт kGlassLiveRootScope* только в нашем PostMessage(..., wParam=0, lParam=scope).
+            // В системном WM_DWMCOLORIZATIONCOLORCHANGED (смена обоев/акцента Windows) wParam = ARGB (!= 0),
+            // а lParam = fColorBlend (0 или 1) — НЕ kGlassLiveRootScopeActive (1).
+            const LPARAM effectiveLiveRootScope = (colorizationWave == 0)
+                ? liveRootScope
+                : WndCompat::kGlassLiveRootScopeInfer;
 
-            RemoveRootSwcaApplyCacheEntry(hRoot);
+            // Внешний системный WM_DWMCOLORIZATIONCOLORCHANGED (смена обоев/акцента Windows):
+            // на Win10 Windows шлёт серию таких сообщений подряд. В SWCA-режиме на обычных root
+            // не сбрасываем кэш SWCA принудительно — при неизменённой подписи (цвет/тема/эффект/бордюр)
+            // ApplyRootSwcaBackdrop пропустит повторное применение без мерцания и DwmFlush().
+            const bool isExternalSystemColorization =
+                (colorizationWave != 0)
+                && (liveRootScope != 0 || wave > 0xFFFFu);
+
+            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot, effectiveLiveRootScope);
+            const bool compositionOnly =
+                WndCompat::GlassLiveRootScopeIsCompositionOnly(effectiveLiveRootScope);
+            const bool repaintOnly =
+                WndCompat::GlassLiveRootScopeIsRepaintOnly(effectiveLiveRootScope);
+
+            const bool skipRedundantExternalSwca =
+                isExternalSystemColorization
+                && !IsShellTrayWindowClass(hRoot)
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+
+            if (!skipRedundantExternalSwca)
+                RemoveRootSwcaApplyCacheEntry(hRoot);
             SetNextRootSwcaApplyReason(repaintOnly
                 ? L"COLORIZATION_REPAINT"
                 : (compositionOnly
@@ -1563,7 +1584,7 @@ namespace GlassCore::Root
                 GlassCore::ExplorerFrameControl::SyncExplorerFrameBackdropHookFromRegistry();
             }
 
-            if (!IsShellTrayWindowClass(hRoot) && !repaintOnly)
+            if (!IsShellTrayWindowClass(hRoot) && !repaintOnly && !skipRedundantExternalSwca)
             {
                 RedrawWindow(hRoot, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
                 if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
@@ -1575,8 +1596,8 @@ namespace GlassCore::Root
                 L"compositionOnly=%u repaintOnly=%u active=%u RootBackdropMode=%u",
                 hRoot,
                 wave,
-                liveRootScope,
-                WndCompat::GlassLiveRootScopePivot(liveRootScope),
+                effectiveLiveRootScope,
+                WndCompat::GlassLiveRootScopePivot(effectiveLiveRootScope),
                 compositionOnly ? 1u : 0u,
                 repaintOnly ? 1u : 0u,
                 isActive ? 1u : 0u,
@@ -1897,6 +1918,8 @@ namespace GlassCore::Root
                     pfnPostRedraw();
             }
         }
+
+        RememberReapplyFingerprint(BuildReapplyPolicyFingerprint());
 
         const auto appliedRoots = Shared::RootBackdropPolicy::SnapshotGlassAppliedRootHwnds();
         DebugLog(DBG_IMPORTANT,

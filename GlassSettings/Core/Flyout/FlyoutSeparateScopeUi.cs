@@ -42,9 +42,9 @@ public static class FlyoutSeparateScopeUi
     public static uint ReadEffectComboIndexForUi(string partRegSub)
     {
         if (GlassRegistry.ReadDword(partRegSub, FlyoutEffectRegistry.ValueName) is { } local)
-            return local;
+            return FlyoutEffectNames.ClampComboIndex(local);
 
-        return FlyoutEffectRegistry.DefaultFlyoutEffectType;
+        return FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.DefaultFlyoutEffectType);
     }
 
     public static uint ReadGradientArgbForUi(string partRegSub)
