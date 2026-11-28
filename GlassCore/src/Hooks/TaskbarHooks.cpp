@@ -202,7 +202,7 @@ namespace GlassCore::Hooks::TaskbarHooks
 
                 const auto* const pol = reinterpret_cast<const TrayAccentPolicy*>(pAttrData->pData);
                 DebugLog(
-                    DBG_INFO,
+                    DBG_NORMAL,
                     L"[GlassCore][TaskbarHooks] Win10 SWCA intercept hwnd=0x%p state=%u flags=0x%X grad=0x%08X -> reapply",
                     hwnd,
                     pol->AccentState,
