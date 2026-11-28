@@ -3,6 +3,7 @@
 #include <OpenGlassHostState.h>
 #include <Helpers/DwmGlassOpacity.h>
 #include <Helpers/RegHelper.h>
+#include <Helpers/SystemHelper.h>
 #include <Helpers/ThemeHelper.h>
 #include <PartRegistryQuery.h>
 #include <RootSwcaRegistryQuery.h>
@@ -680,9 +681,15 @@ namespace Shared::OpenGlassDwmPolicy
         if (IsHostDwmPolicyDisabled())
             return false;
 
-        // Живой pipeline (OpenGlass.dll / окно Dwm + orch Running) или зарегистрированы служба/задача.
+        // Живой pipeline (OpenGlass.dll / окно Dwm + orch Running).
         if (IsOpenGlassBackdropPipelineActive())
             return true;
+
+        // Win10 (<22000): если OpenGlass не активен (SWCA-режим), не перезаписываем
+        // HKCU\...\DWM\ColorizationColor и не рассылаем NotifyDwmColorizationChanged при смене
+        // обоев/акцента, иначе возникает конфликт с авто-акцентом Windows 10 и шквал переприменений.
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+            return false;
 
         return OpenGlassHostState::OrchestrationInstalled();
     }

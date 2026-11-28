@@ -1063,7 +1063,8 @@ namespace
                 if (hp->OnRootDwmColorizationChanged)
                     hp->OnRootDwmColorizationChanged(hWnd, wParam, lParam);
             }
-            WndCompat::PostDwmColorizationDispatch(wParam);
+            if (lParam == 0 && wParam >= 1 && wParam <= 0xFFFFu)
+                WndCompat::PostDwmColorizationDispatch(wParam);
             break;
         }
 

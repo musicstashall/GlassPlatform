@@ -284,21 +284,23 @@ namespace GlassCore::Hooks::TaskbarHooks
         {
             if (const HMODULE hExplorer = GetModuleHandleW(nullptr))
             {
-                const bool okExp = EnableHooksInternal(reinterpret_cast<PVOID>(hExplorer), true); // NOLINT
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT explorer.exe base=0x%p ok=%d",
-                    static_cast<void*>(hExplorer),
-                    okExp ? 1 : 0);
+                if (EnableHooksInternal(reinterpret_cast<PVOID>(hExplorer), true)) // NOLINT
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT explorer.exe base=0x%p ok=1",
+                        static_cast<void*>(hExplorer));
+                }
             }
             if (const HMODULE hTwinUi = GetModuleHandleW(L"twinui.pcshell.dll"))
             {
-                const bool okTwin = EnableHooksInternal(reinterpret_cast<PVOID>(hTwinUi), true); // NOLINT
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT twinui.pcshell.dll base=0x%p ok=%d",
-                    static_cast<void*>(hTwinUi),
-                    okTwin ? 1 : 0);
+                if (EnableHooksInternal(reinterpret_cast<PVOID>(hTwinUi), true)) // NOLINT
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT twinui.pcshell.dll base=0x%p ok=1",
+                        static_cast<void*>(hTwinUi));
+                }
             }
         }
     }
