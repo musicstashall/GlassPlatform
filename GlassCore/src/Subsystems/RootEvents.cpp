@@ -897,13 +897,22 @@ namespace GlassCore::Root
                 (void)DwmSetWindowAttribute(hRoot, kDwmwaCaptionImmersiveCompat, &zero, sizeof(zero));
             }
 
-            // Win10 (<22000): в SWCA-режиме не вызываем DwmExtendFrameIntoClientArea({0,0,0,0})
-            // и DwmEnableBlurBehindWindow(FALSE):
-            // - в Проводнике (CabinetWClass с UIRibbon) и других окнах с расширенной DWM-рамкой
-            //   сброс margins в {0,0,0,0} на NCACTIVATE/reapply уничтожает расширенную область заголовка,
-            //   из-за чего пропадают системные кнопки (свернуть/развернуть/закрыть);
-            // - для SWCA Acrylic (4) повторный сброс DWM-фрейма также сбивает CAccentAcrylicBlurBehind.
-            if (Shared::SystemHelper::g_buildNumber >= 22000)
+            // Win10 (<22000):
+            // 1) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) НЕ вызываем
+            //    DwmExtendFrameIntoClientArea({0,0,0,0}) — иначе обнуляется расширенная верхняя
+            //    область заголовка UIRibbon и на деактивации пропадают кнопки Свернуть/Развернуть/Закрыть.
+            // 2) Для обычных Win32-окон (!explorerShellRoot) DwmExtendFrameIntoClientArea({0,0,0,0})
+            //    необходим перед SWCA, чтобы dwm.exe перестроил неклиентский заголовок под стекло
+            //    (без него строка заголовка в светлой теме рисуется на белом непрозрачном фоне).
+            // 3) Если окно уже в активном SWCA Acrylic (4), не сбрасываем DWM-фрейм повторно на NCACTIVATE.
+            const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
+            const bool win10SkipDwmReset =
+                isWin10
+                && (explorerShellRoot
+                    || (backdrop.effectType >= 4u
+                        && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot)));
+
+            if (!win10SkipDwmReset)
             {
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
@@ -1852,6 +1861,18 @@ namespace GlassCore::Root
         ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
         if (!IsWin11FileExplorerShellRoot(hRoot))
         {
+            if (Shared::SystemHelper::g_buildNumber < 22000 && IsWindowVisible(hRoot))
+            {
+                SetWindowPos(
+                    hRoot,
+                    nullptr,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER
+                        | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+            }
             RedrawWindow(hRoot, nullptr, nullptr,
                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
         }
