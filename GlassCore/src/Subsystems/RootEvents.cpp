@@ -27,6 +27,7 @@
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
 #include <RootSwcaRegistryQuery.h>
+#include <Helpers/BorderDisplayHelper.h>
 #include <Helpers/ThemeHelper.h>
 #include <ProcessBlockList.h>
 #include <GlassBackdropMark.h>
@@ -47,6 +48,403 @@
 namespace
 {
     constexpr wchar_t kDwmKeyPath[] = L"Software\\Microsoft\\Windows\\DWM";
+
+    // =========================================================================
+    // Win10 (<22000) Taskbar 1px border overlay (Shell_TrayWnd / Shell_SecondaryTrayWnd).
+    // На Windows 10 отсутствует DWMWA_BORDER_COLOR, а клиентскую область Shell_TrayWnd
+    // перекрывают дочерние окна (Start, ReBarWindow32, TrayNotifyWnd).
+    // Тонкое owned layered-окно (1px вдоль внутренней кромки панели задач) рисует
+    // произвольный ARGB-бордюр поверх любого типа бэкдропа, автоматически следует
+    // Z-order владельца (topmost и скрытие за fullscreen) и полностью прозрачно для мыши.
+    // =========================================================================
+    constexpr wchar_t   kWin10TrayBorderClass[]    = L"GlassWin10TrayBorderOverlay";
+    constexpr UINT_PTR  kWin10TrayBorderSubclassId = 0x47544231u; // 'GTB1'
+
+    struct Win10TrayBorderState
+    {
+        HWND  overlay          = nullptr;
+        bool  subclassed       = false;
+        bool  colorUseNone     = false;
+        bool  colorUseDefault  = true;
+        bool  darkMode         = false;
+        DWORD borderColorArgb  = 0;
+        RECT  lastOverlayRect  {};
+        DWORD lastRenderedArgb = 0;
+        bool  lastVisible      = false;
+    };
+
+    std::mutex g_win10TrayBorderMutex;
+    std::unordered_map<HWND, Win10TrayBorderState> g_win10TrayBorders;
+
+    [[nodiscard]] UINT GetWin10TrayBorderDetachMsg() noexcept
+    {
+        static UINT msg = RegisterWindowMessageW(L"GlassCore.Win10TrayBorder.Detach");
+        return msg;
+    }
+
+    [[nodiscard]] bool EnsureWin10TrayBorderClass() noexcept
+    {
+        static std::atomic<bool> s_registered{ false };
+        if (s_registered.load(std::memory_order_acquire))
+            return true;
+
+        WNDCLASSEXW wc{};
+        wc.cbSize        = sizeof(wc);
+        wc.lpfnWndProc   = DefWindowProcW; // user32!DefWindowProcW никогда не выгружается с DLL
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kWin10TrayBorderClass;
+
+        if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
+        {
+            s_registered.store(true, std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool ComputeWin10TrayBorderRect(HWND hTray, RECT& outRect) noexcept
+    {
+        if (!hTray || !IsWindow(hTray) || !IsWindowVisible(hTray))
+            return false;
+
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(hTray, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+            return false;
+
+        RECT tr{};
+        if (!GetWindowRect(hTray, &tr))
+            return false;
+
+        const LONG tw = tr.right - tr.left;
+        const LONG th = tr.bottom - tr.top;
+        if (tw <= 0 || th <= 0)
+            return false;
+
+        HMONITOR hMon = MonitorFromWindow(hTray, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(hMon, &mi))
+            return false;
+
+        RECT inter{};
+        if (!IntersectRect(&inter, &tr, &mi.rcMonitor))
+            return false;
+
+        if (tw >= th)
+        {
+            const LONG trayMidY = tr.top + th / 2;
+            const LONG monMidY  = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) / 2;
+            if (trayMidY >= monMidY)
+                outRect = { tr.left, tr.top, tr.right, tr.top + 1 };
+            else
+                outRect = { tr.left, tr.bottom - 1, tr.right, tr.bottom };
+        }
+        else
+        {
+            const LONG trayMidX = tr.left + tw / 2;
+            const LONG monMidX  = mi.rcMonitor.left + (mi.rcMonitor.right - mi.rcMonitor.left) / 2;
+            if (trayMidX >= monMidX)
+                outRect = { tr.left, tr.top, tr.left + 1, tr.bottom };
+            else
+                outRect = { tr.right - 1, tr.top, tr.right, tr.bottom };
+        }
+
+        const LONG bw = outRect.right - outRect.left;
+        const LONG bh = outRect.bottom - outRect.top;
+        return bw > 0 && bh > 0 && bw <= 16384 && bh <= 16384;
+    }
+
+    void SyncWin10TrayBorderOverlayOnGuiThread(HWND hTray, bool forceRepaint) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray || !IsWindow(hTray))
+            return;
+
+        if (GetWindowThreadProcessId(hTray, nullptr) != GetCurrentThreadId())
+            return;
+
+        Win10TrayBorderState state{};
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it == g_win10TrayBorders.end())
+                return;
+            state = it->second;
+        }
+
+        auto saveState = [&](const Win10TrayBorderState& updated) noexcept {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it != g_win10TrayBorders.end())
+                it->second = updated;
+        };
+
+        auto hideOverlay = [&]() noexcept {
+            if (state.overlay && IsWindow(state.overlay))
+                ShowWindow(state.overlay, SW_HIDE);
+            state.lastVisible = false;
+            saveState(state);
+        };
+
+        if (state.colorUseNone)
+        {
+            hideOverlay();
+            return;
+        }
+
+        const DWORD argb = state.colorUseDefault
+            ? Shared::BorderDisplayHelper::ResolveImmersiveStartFlyoutBorderArgb(state.darkMode)
+            : state.borderColorArgb;
+
+        const uint32_t a = (argb >> 24) & 0xFFu;
+        if (a == 0u)
+        {
+            hideOverlay();
+            return;
+        }
+
+        RECT br{};
+        if (!ComputeWin10TrayBorderRect(hTray, br))
+        {
+            hideOverlay();
+            return;
+        }
+
+        const int bw = static_cast<int>(br.right - br.left);
+        const int bh = static_cast<int>(br.bottom - br.top);
+
+        if (!state.overlay || !IsWindow(state.overlay))
+        {
+            if (!EnsureWin10TrayBorderClass())
+                return;
+
+            state.overlay = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                kWin10TrayBorderClass,
+                L"",
+                WS_POPUP,
+                br.left, br.top, bw, bh,
+                hTray, // owner = Shell_*TrayWnd: наследует topmost и Z-order при fullscreen
+                nullptr,
+                GetModuleHandleW(nullptr),
+                nullptr);
+            if (!state.overlay)
+                return;
+            saveState(state);
+            forceRepaint = true;
+        }
+
+        if (!forceRepaint && state.lastVisible
+            && EqualRect(&state.lastOverlayRect, &br)
+            && state.lastRenderedArgb == argb
+            && IsWindowVisible(state.overlay))
+        {
+            return;
+        }
+
+        HDC hdcScreen = GetDC(nullptr);
+        if (!hdcScreen)
+            return;
+
+        HDC hdcMem = CreateCompatibleDC(hdcScreen);
+        if (hdcMem)
+        {
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth       = bw;
+            bmi.bmiHeader.biHeight      = -bh;
+            bmi.bmiHeader.biPlanes      = 1;
+            bmi.bmiHeader.biBitCount    = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+
+            void* bits = nullptr;
+            HBITMAP hbmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (hbmp && bits)
+            {
+                const uint32_t r = (((argb >> 16) & 0xFFu) * a + 127u) / 255u;
+                const uint32_t g = (((argb >> 8)  & 0xFFu) * a + 127u) / 255u;
+                const uint32_t b = ((argb         & 0xFFu) * a + 127u) / 255u;
+                const uint32_t pmBgra = (a << 24) | (r << 16) | (g << 8) | b;
+
+                auto* px = static_cast<uint32_t*>(bits);
+                const size_t count = static_cast<size_t>(bw) * static_cast<size_t>(bh);
+                for (size_t i = 0; i < count; ++i)
+                    px[i] = pmBgra;
+
+                HGDIOBJ oldBmp = SelectObject(hdcMem, hbmp);
+                POINT ptDst{ br.left, br.top };
+                POINT ptSrc{ 0, 0 };
+                SIZE  sz{ bw, bh };
+                BLENDFUNCTION bf{};
+                bf.BlendOp             = AC_SRC_OVER;
+                bf.SourceConstantAlpha = 255;
+                bf.AlphaFormat         = AC_SRC_ALPHA;
+
+                if (UpdateLayeredWindow(
+                        state.overlay, hdcScreen, &ptDst, &sz, hdcMem, &ptSrc, 0, &bf, ULW_ALPHA))
+                {
+                    SetWindowPos(
+                        state.overlay,
+                        nullptr,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    state.lastOverlayRect  = br;
+                    state.lastRenderedArgb = argb;
+                    state.lastVisible      = true;
+                    saveState(state);
+
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][Root] Win10 Tray border overlay hwnd=0x%p overlay=0x%p rect=(%ld,%ld,%ld,%ld) argb=0x%08X",
+                        hTray,
+                        state.overlay,
+                        br.left, br.top, br.right, br.bottom,
+                        argb);
+                }
+
+                SelectObject(hdcMem, oldBmp);
+                DeleteObject(hbmp);
+            }
+            DeleteDC(hdcMem);
+        }
+        ReleaseDC(nullptr, hdcScreen);
+    }
+
+    LRESULT CALLBACK Win10TrayBorderSubclassProc(
+        HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+        UINT_PTR uIdSubclass, DWORD_PTR /*dwRefData*/) noexcept
+    {
+        if (uMsg == GetWin10TrayBorderDetachMsg() || uMsg == WM_NCDESTROY)
+        {
+            HWND overlay = nullptr;
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hWnd);
+                if (it != g_win10TrayBorders.end())
+                {
+                    overlay = it->second.overlay;
+                    g_win10TrayBorders.erase(it);
+                }
+            }
+            if (overlay && IsWindow(overlay))
+                DestroyWindow(overlay);
+            RemoveWindowSubclass(hWnd, Win10TrayBorderSubclassProc, uIdSubclass);
+            if (uMsg != WM_NCDESTROY)
+                return 0;
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        const LRESULT res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+        switch (uMsg)
+        {
+        case WM_WINDOWPOSCHANGED:
+        case WM_SIZE:
+        case WM_MOVE:
+        case WM_SHOWWINDOW:
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+            SyncWin10TrayBorderOverlayOnGuiThread(hWnd, false);
+            break;
+        default:
+            break;
+        }
+
+        return res;
+    }
+
+    void UpdateWin10TrayBorderOverlay(
+        HWND hTray,
+        const GlassCore::Settings::BorderContext& border,
+        bool darkMode) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray || !IsWindow(hTray))
+            return;
+
+        if (GetWindowThreadProcessId(hTray, nullptr) != GetCurrentThreadId())
+            return;
+
+        bool needSubclass = false;
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto& st = g_win10TrayBorders[hTray];
+            st.colorUseNone    = border.colorUseNone;
+            st.colorUseDefault = border.colorUseDefault;
+            st.darkMode        = darkMode;
+            st.borderColorArgb = border.color;
+            if (!st.subclassed)
+            {
+                st.subclassed = true;
+                needSubclass  = true;
+            }
+        }
+
+        if (needSubclass)
+        {
+            if (!SetWindowSubclass(hTray, Win10TrayBorderSubclassProc, kWin10TrayBorderSubclassId, 0))
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hTray);
+                if (it != g_win10TrayBorders.end())
+                    it->second.subclassed = false;
+            }
+        }
+
+        SyncWin10TrayBorderOverlayOnGuiThread(hTray, false);
+    }
+
+    void DestroyWin10TrayBorderOverlay(HWND hTray) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray)
+            return;
+
+        const bool sameThread = IsWindow(hTray)
+            && (GetWindowThreadProcessId(hTray, nullptr) == GetCurrentThreadId());
+
+        if (sameThread)
+        {
+            HWND overlay = nullptr;
+            bool wasSubclassed = false;
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hTray);
+                if (it != g_win10TrayBorders.end())
+                {
+                    overlay       = it->second.overlay;
+                    wasSubclassed = it->second.subclassed;
+                    g_win10TrayBorders.erase(it);
+                }
+            }
+            if (overlay && IsWindow(overlay))
+                DestroyWindow(overlay);
+            if (wasSubclassed)
+                RemoveWindowSubclass(hTray, Win10TrayBorderSubclassProc, kWin10TrayBorderSubclassId);
+            return;
+        }
+
+        if (IsWindow(hTray))
+        {
+            DWORD_PTR res = 0;
+            (void)SendMessageTimeoutW(
+                hTray, GetWin10TrayBorderDetachMsg(), 0, 0, SMTO_ABORTIFHUNG, 500, &res);
+        }
+
+        // Fallback на случай, если поток трея не ответил на SendMessageTimeoutW.
+        HWND overlay = nullptr;
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it != g_win10TrayBorders.end())
+            {
+                overlay = it->second.overlay;
+                g_win10TrayBorders.erase(it);
+            }
+        }
+        if (overlay && IsWindow(overlay))
+        {
+            ShowWindowAsync(overlay, SW_HIDE);
+            PostMessageW(overlay, WM_CLOSE, 0, 0);
+        }
+    }
 
     // BWM-совместимые дефолты ARGB (как DropDown)
     constexpr DWORD kLightGradientDefault = 0x9EDDDDDD;
@@ -410,6 +808,10 @@ namespace GlassCore::Root
                     hRoot);
 
                 GlassCore::Settings::ApplyEffect(hRoot, effectiveDark, trayBackdrop, trayBorder);
+                if (Shared::SystemHelper::g_buildNumber < 22000)
+                {
+                    UpdateWin10TrayBorderOverlay(hRoot, trayBorder, effectiveDark);
+                }
                 (void)DwmFlush();
 
                 const bool foregroundMatchLog = [&]() noexcept -> bool {
@@ -1255,11 +1657,21 @@ namespace GlassCore::Root
         }
         else
         {
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                DestroyWin10TrayBorderOverlay(hRoot);
+            }
             DebugLog(L"[GlassCore][Root] OnRootDetach (Tray): hwnd=0x%p", hRoot);
         }
 
         Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
         RemoveRootSwcaApplyCacheEntry(hRoot);
+
+        if (isTray && Shared::SystemHelper::g_buildNumber < 22000 && IsWindow(hRoot))
+        {
+            // Возврат стокового бэкдропа панели задач Win10 (паритет TranslucentTB).
+            PostMessageW(hRoot, WM_DWMCOMPOSITIONCHANGED, 1, 0);
+        }
     }
 
     void ApplyRootLiveCompositionForHwnd(HWND hRoot, bool isActive) noexcept

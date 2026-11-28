@@ -626,7 +626,8 @@ namespace GlassCore::Settings
 
         // XAML paint path: HWND полностью clear — фон/зоны рисует TaskbarCompat на острове.
         // gradientColor=0 обязателен: Transparent + ненулевой тинт = сплошная подложка под зонами.
-        if (Shared::TrayBorderDrawMode::ReadFromRegistry() == Shared::TrayBorderDrawMode::Mode::Xaml)
+        if (Shared::SystemHelper::g_buildNumber >= 22000
+            && Shared::TrayBorderDrawMode::ReadFromRegistry() == Shared::TrayBorderDrawMode::Mode::Xaml)
         {
             context.effectType = 1; // Transparent (SWCA Clear)
             context.gradientColor = 0;
@@ -662,7 +663,8 @@ namespace GlassCore::Settings
         }
 
         const auto drawMode = Shared::TrayBorderDrawMode::ReadFromRegistry();
-        if (drawMode == Shared::TrayBorderDrawMode::Mode::Xaml)
+        if (Shared::SystemHelper::g_buildNumber >= 22000
+            && drawMode == Shared::TrayBorderDrawMode::Mode::Xaml)
         {
             // Бордюр и углы HWND — на XAML-пути; DWM отключаем.
             context.colorUseNone = true;

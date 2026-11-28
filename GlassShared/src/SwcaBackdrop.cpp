@@ -163,6 +163,17 @@ namespace Shared::SwcaBackdrop
             return (ex & static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP)) != 0;
         }
 
+        [[nodiscard]] bool IsShellTrayWindow(HWND hwnd) noexcept
+        {
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+            wchar_t cls[64]{};
+            if (GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls))) <= 0)
+                return false;
+            return _wcsicmp(cls, L"Shell_TrayWnd") == 0
+                || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0;
+        }
+
         void TriggerWindowNCRendering(HWND hwnd) noexcept
         {
             (void)DefWindowProcW(hwnd, WM_NCACTIVATE, TRUE, 0);
@@ -313,6 +324,20 @@ namespace Shared::SwcaBackdrop
 
         DwmMakeWindowTransparent(hwnd, windowTransparent);
 
+        // Win10 (<22000) Shell_*TrayWnd: ACCENT_ENABLE_MODERN_ACRYLIC_RECIPE (1<<1) появился
+        // только в Win11 22H2 (22621). На Win10 передача AccentFlags=0x2 вместе с
+        // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) для панели задач делает её полностью прозрачной
+        // с игнорированием цвета и альфы тинта (паритет TranslucentTB: isAcrylic ? 0 : 2).
+        // Кроме того, alpha==0 в Acrylic отключает размытие — поднимаем до 0x01.
+        if (build < 22000
+            && accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
+            && IsShellTrayWindow(hwnd))
+        {
+            accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+            if (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)
+                accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
+        }
+
         if (swcaFn)
         {
             WINDOWCOMPOSITIONATTRIBUTEDATA data{};
@@ -333,7 +358,7 @@ namespace Shared::SwcaBackdrop
                 static_cast<unsigned>(backdropType),
                 accent.AccentState,
                 accent.AccentFlags,
-                tintAbgr,
+                accent.dwGradientColor,
                 ncRendering ? 1 : 0,
                 windowTransparent ? 1 : 0,
                 flyoutBackdrop ? 1 : 0,

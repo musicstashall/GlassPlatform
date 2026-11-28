@@ -65,7 +65,7 @@ namespace Shared::RootBackdropPolicy
         // IsNormalizedClassBackdropExempt → IsHwndBackdropExempt → GlassAttachGate::ShouldAttachGlassToHwnd:
         // при exempt для корня весь поддерево проводника перестаёт получать стекло и субклассы.
         // Подавление только root SWCA (без ломания патчей) — отдельная логика, не этот список.
-        static const std::array<const wchar_t*, 43> kHardList{
+        static const std::array<const wchar_t*, 44> kHardList{
             L"IME",
             L"DcppUserAdapterWindowClass",
             L"SystemUserAdapterWindowClass",
@@ -98,6 +98,7 @@ namespace Shared::RootBackdropPolicy
             L"Message",
             L"WndCompat.ControlWindow",
             L"BlackWindowManagerWorkerW",
+            L"GlassWin10TrayBorderOverlay",
             L"RainmeterMeterWindow",
             L"RainmeterSystem",
             L"DummyRainWClass",
