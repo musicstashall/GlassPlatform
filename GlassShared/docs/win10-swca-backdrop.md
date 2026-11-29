@@ -1,0 +1,57 @@
+# Windows 10 + SWCA: обрезка выступающих краёв бэкдропа и стабильный Acrylic
+
+**Связанный код:** `GlassShared/include/Helpers/SwcaBackdrop.h`, `GlassShared/src/SwcaBackdrop.cpp`, `WndCompat/Root/RootSubclass.cpp`, `GlassCore/src/Subsystems/RootEvents.cpp`
+
+## Проблема (известный баг Windows 10 + SWCA)
+
+На Windows 10 (`build < 22000`) стандартный `SetWindowCompositionAttribute(WCA_ACCENT_POLICY)` рисует стеклянный бэкдроп по полному прямоугольнику окна `GetWindowRect`, который включает невидимую DWM-рамку (~7–8 px при 96 DPI слева, справа и снизу — как у изменяемых `WS_THICKFRAME`, так и у неизменяемых рамочных `WS_DLGFRAME`/`WS_CAPTION` окон).
+
+Из-за этого в сторонних реализациях SWCA на Windows 10 фоновая подложка выступает за видимые границы рамки (`DWMWA_EXTENDED_FRAME_BOUNDS`) в виде «ушей»/полей вокруг окна. Альтернативный обход через GDI `SetWindowRgn` (флаг `1 << 4` = `0x10`) ломает hit-test ресайза по краям и штатную тень окна, а популярная маска `0xE00` (`0x200 | 0x400 | 0x800`) на Win10 18363 ломает рендеринг эффектов `Transparent` (`eff=1`) и `Solid` (`eff=2`).
+
+## Как проблема решена в Glass Platform
+
+### 1. Чистый флаг `ACCENT_ENABLE_BLUR_RECT (0x200)` + `DwmpUpdateAccentBlurRect`
+
+- Для всех активных SWCA-эффектов Windows 10 (**`eff=1` Transparent, `eff=2` Solid, `eff=3` Blur, `eff=4` AcrylicBlur**) в `ACCENT_POLICY.AccentFlags` добавляется **чистый бит `1 << 9` (`0x200`)** без лишних битов `0x400 | 0x800`.
+  - Для `eff=3` при `alpha == 0` дополнительно снимается бит `0x2` (конфликт `GRADIENT_COLOR` с `0x200` при нулевой альфе).
+  - Для `eff=4` бит `0x2` (`MODERN_ACRYLIC_RECIPE`, появившийся только в Win11) всегда снят, а `alpha == 0` поднимается до `0x01`.
+- После вызова `SetWindowCompositionAttribute` область подложки обрезается через недокументированный экспорт **`dwmapi.dll` ordinal `159` (`DwmpUpdateAccentBlurRect`)** по видимым границам окна (`DWMWA_EXTENDED_FRAME_BOUNDS` относительно физического `GetWindowRect`, полученного под временным `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`).
+- Под обрезку попадают **обе категории** топ-левел окон Win10 с невидимой DWM-рамкой (`IsWin10ClipEligibleRootHwnd`):
+  - изменяемые (`WS_THICKFRAME`);
+  - неизменяемые с рамкой/заголовком (`WS_DLGFRAME` / `WS_CAPTION`).
+  Popup-меню (`#32768`), `ComboLBox`, подсказки, `Shell_*TrayWnd` и окна с `WS_EX_NOREDIRECTIONBITMAP` исключены.
+- При отключении эффекта (`eff=0` / detach) сброс `RECT{-1, 0, 0, 0}` отправляется **до** вызова `SWCA` без `0x200` — в обратном порядке `udwm.dll` игнорирует сброс и оставляет старый clip-rect.
+- Поскольку `GlassShared` — статическая библиотека, слинкованная раздельно в `GlassCore.dll` и `WndCompat.dll`, межмодульное состояние окна хранится в window properties на самом `HWND`:
+  - `GlassPlatform.Win10AccentBlurRect` — признак активной обрезки;
+  - `GlassPlatform.Win10FrameInsets` — упакованные измеренные отступы невидимой рамки `(left, right, bottom)`;
+  - `GlassPlatform.Win10InSizeMove` — признак активного цикла live-ресайза/перетаскивания.
+
+### 2. Стабильность обрезки и заголовка при живом ресайзе
+
+На Windows 10 во время перетаскивания кромки окна `GetWindowRect` обновляется синхронно, а `DWMWA_EXTENDED_FRAME_BOUNDS` отстаёт на 1 кадр DWM. При растягивании верхней кромки вверх наивная формула `rcExt.top - rcWindow.top` давала положительное смещение (20–50 px) и вырезала из бэкдропа всю полосу заголовка, оставляя её белой даже после отпускания мыши.
+
+Решение (`ComputeWin10AccentBlurRect` + `SetWin10SizeMoveActive` в `WndCompat/Root/RootSubclass.cpp`):
+- `rcBlur.top` **всегда равен `0`** (у окон Windows 10 нет невидимой верхней кромки рамки);
+- при синхронном DWM отступы `(left, right, bottom)` кэшируются в `GlassPlatform.Win10FrameInsets`;
+- на `WM_ENTERSIZEMOVE` включается `GlassPlatform.Win10InSizeMove`, и на каждом `WM_WINDOWPOSCHANGED` `rcBlur` считается мгновенно по живому `GetPhysicalWindowRect` и кэшированным отступам без отставания DWM;
+- на `WM_EXITSIZEMOVE` флаг снимается, отступы перепроверяются по установившемуся `DWMWA_EXTENDED_FRAME_BOUNDS` (важно при переносе между мониторами с разным DPI) и синхронизируются принудительно.
+
+### 3. Переход в Acrylic (`eff=4`) и сохранение стеклянного заголовка
+
+На Windows 10 18363 у `udwm.dll!CAccent` есть две особенности:
+1. Промежуточный кадр `ACCENT_DISABLED (0) + DwmFlush()` (или `ACCENT_ENABLE_TRANSPARENTGRADIENT (2)`) и перерисовка `RDW_FRAME` / `DwmEnableBlurBehindWindow(FALSE)` на уже видимом root-окне сбрасывают его NC-заголовок в непрозрачный белый дефолт.
+2. При прямом переходе в `ACCENT_ENABLE_ACRYLICBLURBEHIND (4)` без `ACCENT_DISABLED (0)` (например, `Blur (3) → Acrylic (4)` или на уже открытом до старта платформы окне) `CAccentAcrylicBlurBehind` не инициализирует blur-шейдер до первого изменения размера окна (`CWindowData::OnWindowSizeUpdated`), показывая плоский полупрозрачный тинт как `eff=1`.
+
+Решение:
+- для `Shell_*TrayWnd` оставлен проверенный сброс `ACCENT_DISABLED (0) + DwmFlush()` (у панели задач нет NC-заголовка);
+- для обычных root-окон на Win10 в SWCA-режиме при переключении эффектов не вызываются `RDW_FRAME`, повторный `DwmEnableBlurBehindWindow(FALSE)` и промежуточный `ACCENT_DISABLED (0)` — `AccentState=4` выставляется напрямую;
+- сразу после установки `AccentState=4` на уже видимом окне выполняется программный `1px`-толчок ширины `KickWin10AcrylicWindowSize`:
+  `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
+  Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
+
+## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
+
+- **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.
+- **Окна, открытые до старта платформы**, получают стеклянный клиент (включая немедленный Acrylic в `eff=4` без ручного ресайза), но сохраняют стоковый непрозрачный заголовок.
+- **Переключение видимого окна в `eff=1` (`Transparent`, `ACCENT_ENABLE_TRANSPARENTGRADIENT`)** переводит NC-заголовок в белый вид на стороне `udwm.dll`.
+- **`DwmExtendFrameIntoClientArea({-1, -1, -1, -1})`** на Win10 без OpenGlass намеренно не применяется: стоковый DWM-фрейм непрозрачен и заливает клиентскую область сплошным цветом заголовка поверх SWCA.

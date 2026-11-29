@@ -64,21 +64,6 @@ namespace Shared::SwcaBackdrop
             return fn;
         }
 
-        [[nodiscard]] DWORD ReadEnableTransparencySetting() noexcept
-        {
-            DWORD val = 0xFFFFFFFFu;
-            DWORD cb = sizeof(val);
-            (void)RegGetValueW(
-                HKEY_CURRENT_USER,
-                L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                L"EnableTransparency",
-                RRF_RT_REG_DWORD,
-                nullptr,
-                &val,
-                &cb);
-            return val;
-        }
-
         [[nodiscard]] DWORD GetWindowsBuildNumber() noexcept
         {
             static DWORD build = 0;
@@ -642,7 +627,6 @@ namespace Shared::SwcaBackdrop
 
         ACCENT_POLICY prevAccent{};
         BOOL gotPrevAccent = FALSE;
-        bool didWin10TrayReset = false;
         bool kickWin10AcrylicSize = false;
 
         if (isWin10 && !flyoutBackdrop)
@@ -700,7 +684,6 @@ namespace Shared::SwcaBackdrop
                     resetData.cbData      = sizeof(resetAccent);
                     (void)swcaFn(hwnd, &resetData);
                     (void)DwmFlush();
-                    didWin10TrayReset = true;
                 }
                 else if (!win10ShellTray && !win10AlreadyAcrylic && IsWindowVisible(hwnd))
                 {
@@ -791,40 +774,6 @@ namespace Shared::SwcaBackdrop
                     if (useWin10BlurRect)
                         SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
                 }
-            }
-
-            if (win10ShellTray)
-            {
-                ACCENT_POLICY postAccent{};
-                BOOL gotPostAccent = FALSE;
-                if (const FnSWCA gwcaFn = ResolveGWCA())
-                {
-                    WINDOWCOMPOSITIONATTRIBUTEDATA q{};
-                    q.dwAttribute = kWcaAccentPolicy;
-                    q.pvData      = &postAccent;
-                    q.cbData      = sizeof(postAccent);
-                    gotPostAccent = gwcaFn(hwnd, &q);
-                }
-                const auto style   = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] Win10TrayDiag hwnd=0x%p reset0=%d "
-                    L"prev(ok=%d st=%u fl=0x%X gr=0x%08X) post(ok=%d st=%u fl=0x%X gr=0x%08X) "
-                    L"style=0x%08X exStyle=0x%08X enableTrans=%u",
-                    hwnd,
-                    didWin10TrayReset ? 1 : 0,
-                    gotPrevAccent ? 1 : 0,
-                    prevAccent.AccentState,
-                    prevAccent.AccentFlags,
-                    prevAccent.dwGradientColor,
-                    gotPostAccent ? 1 : 0,
-                    postAccent.AccentState,
-                    postAccent.AccentFlags,
-                    postAccent.dwGradientColor,
-                    style,
-                    exStyle,
-                    ReadEnableTransparencySetting());
             }
         }
         else if (effectTypeReg == 3)

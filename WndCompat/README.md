@@ -6,7 +6,7 @@
 
 - **WndHandler** — начальный скан существующих окон через `WH_GETMESSAGE` + `WM_GLASS_ATTACH_ROOT`; Attach/Detach по событиям из GlassCompat
 - **WindowClassifier** — `ControlKind::WinForms_*` и `ControlKind::Atl_*` / `Wtl_*` отделяют альтернативные имена класса от нативных (в `WinEventHandler` — отдельные `case`, те же `*_Attach`); нестабильный суффикс `ATL:`+hex и прочий непрошитый шум ATL/WTL → `Ignored` (без контейнера 5.5 / `Root_Attach`). Сценарий MMC chart — по родителю `ChartGraphClass` и `wvc` в `RootWindowHooks`, не через произвольные `ATL:+hex`. Поиск `ChartGraphClass` вверх по родителям запоминается на HWND (`GlassPlatform.ChartMemoParent` / `ChartMemoResult`); смена непосредственного родителя сбрасывает память.
-- **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*
+- **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*, синхронизация обрезки Win10 SWCA (`WM_ENTERSIZEMOVE`/`WM_WINDOWPOSCHANGED`/`WM_EXITSIZEMOVE`)
 - **ComboLBoxSubclassProc** — субкласс ComboLBox: WM_PAINT, WM_MOUSEMOVE, WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN
 - **ComboBoxSubclassProc** — субкласс ComboBox: WM_LBUTTONDOWN → AnimateWindow hook
 - **ControlTracker** — Attach SubclassProc для Button, Edit, Static, ListView, ToolBar, Rebar, DirectUI
@@ -48,6 +48,7 @@
 | Задача | Документ |
 |--------|----------|
 | Flyout / PopupIn (GlassCore) | [GlassCore/docs/FlyoutBorderPaintOrder.md](../GlassCore/docs/FlyoutBorderPaintOrder.md) |
+| Windows 10 + SWCA: обрезка краёв и Acrylic | [GlassShared/docs/win10-swca-backdrop.md](../GlassShared/docs/win10-swca-backdrop.md) |
 | Live OFF Root backdrop | [GlassSettings/docs/RootBackdropDisableSequence.md](../GlassSettings/docs/RootBackdropDisableSequence.md) |
 | Explorer XAML hosts | [ExplorerCompat/docs/ExplorerXamlIslands.md](../ExplorerCompat/docs/ExplorerXamlIslands.md) |
 | Выгрузка / detach | [GlassCompat/docs/GlassCompat-unload.md](../GlassCompat/docs/GlassCompat-unload.md) |
