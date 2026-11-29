@@ -346,6 +346,9 @@ namespace Shared::SwcaBackdrop
 
     void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering, bool flyoutBackdrop) noexcept
     {
+        if (!hwnd || !IsWindow(hwnd))
+            return;
+
         const FnSWCA swcaFn = ResolveSWCA();
         const DWORD build = Shared::SystemHelper::g_buildNumber;
 
@@ -550,8 +553,12 @@ namespace Shared::SwcaBackdrop
                     && IsTooltipWindow(hwnd);
 
                 // На Win10 (<22000) не трогаем DwmEnableBlurBehindWindow ни на Shell_*TrayWnd
-                // (паритет TranslucentTB), ни когда окно уже в активном SWCA Acrylic.
-                if (!win10ShellTray && !win10AlreadyAcrylic)
+                // (паритет TranslucentTB), ни когда окно уже в активном SWCA Acrylic или уже
+                // получило Glass root backdrop (иначе сброс сбивает NC-заголовок в белый цвет).
+                const bool skipWin10RedundantBlurReset =
+                    !windowTransparent
+                    && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hwnd);
+                if (!win10ShellTray && !win10AlreadyAcrylic && !skipWin10RedundantBlurReset)
                 {
                     DwmMakeWindowTransparent(hwnd, windowTransparent);
                 }

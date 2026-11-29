@@ -1825,11 +1825,16 @@ namespace WndCompat
         }();
 
         const bool isWin11ExplorerShellRoot = IsWin11FileExplorerShellRoot(hRoot);
+        const bool skipWin10SwcaNcFrameRedraw =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && Shared::RootPolicyQuery::UsesSwcaBackdrop();
 
         if (!isWin11ExplorerShellRoot)
         {
-            RedrawWindow(hRoot, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
+            const UINT preRdwFlags = skipWin10SwcaNcFrameRedraw
+                ? (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN)
+                : (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
+            RedrawWindow(hRoot, nullptr, nullptr, preRdwFlags);
         }
 
         if (auto* provider = WndCompat::Root::GetRootEventProvider())
@@ -1865,8 +1870,10 @@ namespace WndCompat
             return;
         }
 
-        RedrawWindow(hRoot, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+        const UINT postRdwFlags = skipWin10SwcaNcFrameRedraw
+            ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
+            : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+        RedrawWindow(hRoot, nullptr, nullptr, postRdwFlags);
     }
 
     void Root_AttachDropDownNotify(HWND hWnd) noexcept

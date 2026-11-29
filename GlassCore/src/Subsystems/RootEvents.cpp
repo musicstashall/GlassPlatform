@@ -1618,7 +1618,15 @@ namespace GlassCore::Root
 
             if (!IsShellTrayWindowClass(hRoot) && !repaintOnly && backdropApplied)
             {
-                RedrawWindow(hRoot, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+                // На Win10 (<22000) в режиме SWCA RDW_FRAME запускает WM_NCPAINT через DefWindowProc,
+                // из-за чего DWM перерисовывает заголовок окна в непрозрачный белый дефолт.
+                const bool skipWin10SwcaNcFrameRedraw =
+                    Shared::SystemHelper::g_buildNumber < 22000
+                    && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+                const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
+                    ? RDW_INVALIDATE
+                    : (RDW_INVALIDATE | RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
                 if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
                     (void)DwmFlush();
             }
@@ -1873,8 +1881,13 @@ namespace GlassCore::Root
         ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
         if (!IsWin11FileExplorerShellRoot(hRoot))
         {
-            RedrawWindow(hRoot, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            const bool skipWin10SwcaNcFrameRedraw =
+                Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+            const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
+                ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
+                : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
         }
     }
 
