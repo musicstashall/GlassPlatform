@@ -564,12 +564,35 @@ namespace Shared::SwcaBackdrop
                 }
 
                 // Win10 18363 dwmcore не создаёт CAccentAcrylicBlurBehind при прямом переходе
-                // из ACCENT_ENABLE_BLURBEHIND (3) / DwmEnableBlurBehindWindow / старого состояния
-                // в (4) без промежуточного ACCENT_DISABLED (0) + DwmFlush().
-                if (swcaFn && !win10AlreadyAcrylic && !skipFreshTooltipReset)
+                // из ACCENT_ENABLE_BLURBEHIND (3) / старого состояния в (4) без промежуточного
+                // не-blur состояния + DwmFlush().
+                // - Для Shell_*TrayWnd используем ACCENT_DISABLED (0) + DwmFlush() (проверено;
+                //   у панели задач нет NC-заголовка).
+                // - Для обычных видимых root-окон НИКОГДА не коммитим ACCENT_DISABLED (0) + DwmFlush():
+                //   на Win10 18363 кадр с ACCENT_DISABLED сбрасывает заголовок окна в непрозрачный
+                //   белый дефолт навсегда. Вместо него используем промежуточный
+                //   ACCENT_ENABLE_TRANSPARENTGRADIENT (2) с сохранением 0x200 (если включён blur-rect)
+                //   и того же тинта — он сносит CAccentBlurBehind, не выводя окно из accent-режима.
+                // - Для ещё скрытого нового окна (!IsWindowVisible) промежуточный сброс не нужен.
+                const bool needWin10AcrylicReset =
+                    swcaFn
+                    && !win10AlreadyAcrylic
+                    && !skipFreshTooltipReset
+                    && (win10ShellTray || IsWindowVisible(hwnd));
+                if (needWin10AcrylicReset)
                 {
                     ACCENT_POLICY resetAccent{};
-                    resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
+                    if (win10ShellTray)
+                    {
+                        resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
+                    }
+                    else
+                    {
+                        resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT);
+                        resetAccent.AccentFlags = kAccentGradientOrModernRecipe
+                            | (useWin10BlurRect ? kAccentEnableBlurRect : 0u);
+                        resetAccent.dwGradientColor = accent.dwGradientColor;
+                    }
                     WINDOWCOMPOSITIONATTRIBUTEDATA resetData{};
                     resetData.dwAttribute = kWcaAccentPolicy;
                     resetData.pvData      = &resetAccent;
