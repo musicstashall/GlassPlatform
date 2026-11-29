@@ -315,10 +315,10 @@ namespace GlassCore::ExplorerFrameControl
 
         [[nodiscard]] bool ShouldForceFullFrameMarginsForExplorerShellRoot(HWND hWnd) noexcept
         {
-            if (Shared::SystemHelper::g_buildNumber < 22000)
-                return false;
             if (ShouldPassthroughExplorerFrameHooks(hWnd))
                 return false;
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+                return Shared::RootPolicyQuery::UsesSwcaBackdrop();
             return true;
         }
 
