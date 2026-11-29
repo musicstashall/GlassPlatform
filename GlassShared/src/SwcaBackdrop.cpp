@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -151,7 +152,52 @@ namespace Shared::SwcaBackdrop
             (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8);
         // GRADIENT_COLOR и MODERN_ACRYLIC_RECIPE в BWM совпадают по биту (1<<1).
         constexpr DWORD kAccentGradientOrModernRecipe = (1u << 1);
+        // DwmpUpdateAccentBlurRect (dwmapi.dll ordinal 159) — клиппинг SWCA-бэкдропа
+        // по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS на Win10 (<22000) для окон
+        // с WS_THICKFRAME (убирает ~7-8px выступ на невидимой рамке ресайза).
+        // Бит 1<<9 (0x200) = ACCENT_ENABLE_BLUR_RECT; маска 0xE00 (3584) — проверенная
+        // комбинация Win10 CAccent (ExplorerBlurMica / DWMBlurGlass).
+        constexpr DWORD kAccentEnableBlurRect = (1u << 9) | (1u << 10) | (1u << 11);
         constexpr DWORD kWcaAccentPolicy = 19u;
+        constexpr wchar_t kWin10BlurRectActiveProp[] = L"GlassPlatform.Win10AccentBlurRect";
+
+        using FnDwmpUpdateAccentBlurRect = HRESULT(WINAPI*)(HWND, const RECT*);
+
+        [[nodiscard]] FnDwmpUpdateAccentBlurRect ResolveDwmpUpdateAccentBlurRect() noexcept
+        {
+            static FnDwmpUpdateAccentBlurRect fn = []() noexcept -> FnDwmpUpdateAccentBlurRect {
+                HMODULE hDwm = GetModuleHandleW(L"dwmapi.dll");
+                if (!hDwm)
+                    hDwm = LoadLibraryW(L"dwmapi.dll");
+                if (!hDwm)
+                    return nullptr;
+                return reinterpret_cast<FnDwmpUpdateAccentBlurRect>(
+                    GetProcAddress(hDwm, MAKEINTRESOURCEA(159)));
+            }();
+            return fn;
+        }
+
+        [[nodiscard]] bool GetPhysicalWindowRect(HWND hwnd, RECT& outRect) noexcept
+        {
+            using FnSetThreadDpiAwarenessContext = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+            static FnSetThreadDpiAwarenessContext setDpiCtx = reinterpret_cast<FnSetThreadDpiAwarenessContext>(
+                GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
+
+            DPI_AWARENESS_CONTEXT prevCtx = nullptr;
+            if (setDpiCtx)
+            {
+                prevCtx = setDpiCtx(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                if (!prevCtx)
+                    prevCtx = setDpiCtx(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+            }
+
+            const BOOL ok = GetWindowRect(hwnd, &outRect);
+
+            if (setDpiCtx && prevCtx)
+                (void)setDpiCtx(prevCtx);
+
+            return ok != FALSE;
+        }
 
         /// ET 6–8 в SWCA-стеке используют DWMSBT_*; поверх root с legacy DWM blur (OpenGlass)
         /// TRANSIENT/Mica не заполняют фон — «дырка». Accent-fallback внутри SWCA-стека.
@@ -210,8 +256,66 @@ namespace Shared::SwcaBackdrop
                 || _wcsicmp(cls, L"MicrosoftWindowsTooltip") == 0;
         }
 
+        [[nodiscard]] bool IsWin10ResizableRootHwnd(HWND hwnd) noexcept
+        {
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+            if (GetAncestor(hwnd, GA_ROOT) != hwnd)
+                return false;
+            const auto style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+            if ((style & WS_CHILD) != 0u || (style & WS_THICKFRAME) == 0u)
+                return false;
+            if (IsShellTrayWindow(hwnd) || IsTooltipWindow(hwnd))
+                return false;
+            return true;
+        }
+
+        [[nodiscard]] RECT ComputeWin10AccentBlurRect(HWND hwnd) noexcept
+        {
+            constexpr RECT kResetRect{ -1, 0, 0, 0 };
+
+            if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
+                return kResetRect;
+
+            RECT rcWindow{};
+            if (!GetPhysicalWindowRect(hwnd, rcWindow))
+                return kResetRect;
+
+            RECT rcExt{};
+            if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rcExt, sizeof(rcExt))))
+                return kResetRect;
+
+            const LONG winW = rcWindow.right - rcWindow.left;
+            const LONG winH = rcWindow.bottom - rcWindow.top;
+            const LONG extW = rcExt.right - rcExt.left;
+            const LONG extH = rcExt.bottom - rcExt.top;
+            if (winW <= 0 || winH <= 0 || extW <= 0 || extH <= 0)
+                return kResetRect;
+
+            RECT rcBlur{};
+            rcBlur.left   = rcExt.left   - rcWindow.left;
+            rcBlur.top    = rcExt.top    - rcWindow.top;
+            rcBlur.right  = rcExt.right  - rcWindow.left;
+            rcBlur.bottom = rcExt.bottom - rcWindow.top;
+
+            if (rcBlur.left < 0)      rcBlur.left = 0;
+            if (rcBlur.top < 0)       rcBlur.top = 0;
+            if (rcBlur.right > winW)  rcBlur.right = winW;
+            if (rcBlur.bottom > winH) rcBlur.bottom = winH;
+
+            if (rcBlur.right <= rcBlur.left || rcBlur.bottom <= rcBlur.top)
+                return kResetRect;
+
+            if (rcBlur.left == 0 && rcBlur.top == 0 && rcBlur.right == winW && rcBlur.bottom == winH)
+                return kResetRect;
+
+            return rcBlur;
+        }
+
         std::mutex g_win10AcrylicPrimedMutex;
         std::unordered_set<HWND> g_win10AcrylicPrimed;
+        std::mutex g_win10BlurRectCacheMutex;
+        std::unordered_map<HWND, RECT> g_win10BlurRectCache;
 
         void TriggerWindowNCRendering(HWND hwnd) noexcept
         {
@@ -377,6 +481,29 @@ namespace Shared::SwcaBackdrop
                 accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
         }
 
+        // Win10 (<22000): для окон с WS_THICKFRAME (невидимая рамка ресайза ~7-8px
+        // слева/справа/снизу) включаем ACCENT_ENABLE_BLUR_RECT (0xE00), чтобы
+        // DwmpUpdateAccentBlurRect обрезал SWCA точно по DWMWA_EXTENDED_FRAME_BOUNDS.
+        // Исключение: ACCENT_ENABLE_BLURBEHIND (3) с ненулевой альфой — в udwm.dll Win10
+        // бит 0x200 конфликтует с ACCENT_ENABLE_GRADIENT_COLOR (0x2).
+        const bool useWin10BlurRect =
+            isWin10
+            && !flyoutBackdrop
+            && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
+            && IsWin10ResizableRootHwnd(hwnd)
+            && (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
+                || accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
+                || accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT)
+                || (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
+                    && (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)));
+
+        if (useWin10BlurRect)
+        {
+            if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
+                accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+            accent.AccentFlags |= kAccentEnableBlurRect;
+        }
+
         ACCENT_POLICY prevAccent{};
         BOOL gotPrevAccent = FALSE;
         bool didWin10TrayReset = false;
@@ -502,6 +629,19 @@ namespace Shared::SwcaBackdrop
                 flyoutBackdrop ? 1 : 0,
                 swcaOk ? 1 : 0,
                 static_cast<unsigned long>(swcaErr));
+
+            if (isWin10 && !flyoutBackdrop)
+            {
+                if (useWin10BlurRect && swcaOk)
+                {
+                    SetPropW(hwnd, kWin10BlurRectActiveProp, reinterpret_cast<HANDLE>(1));
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
+                }
+                else
+                {
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
+                }
+            }
 
             if (win10ShellTray)
             {
@@ -749,5 +889,88 @@ namespace Shared::SwcaBackdrop
                 return curAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
         }
         return true;
+    }
+
+    void SyncWin10AccentBlurRect(HWND hwnd, bool reset, bool force) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
+            return;
+
+        const bool hasProp = (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr);
+
+        if (reset)
+        {
+            if (hasProp)
+                RemovePropW(hwnd, kWin10BlurRectActiveProp);
+            {
+                std::lock_guard lock(g_win10BlurRectCacheMutex);
+                g_win10BlurRectCache.erase(hwnd);
+            }
+            if (hasProp)
+            {
+                if (const FnDwmpUpdateAccentBlurRect fn = ResolveDwmpUpdateAccentBlurRect())
+                {
+                    const RECT rcReset{ -1, 0, 0, 0 };
+                    (void)fn(hwnd, &rcReset);
+                }
+            }
+            return;
+        }
+
+        if (!hasProp)
+            return;
+
+        const FnDwmpUpdateAccentBlurRect fn = ResolveDwmpUpdateAccentBlurRect();
+        if (!fn)
+            return;
+
+        const RECT rcBlur = ComputeWin10AccentBlurRect(hwnd);
+
+        if (!force)
+        {
+            std::lock_guard lock(g_win10BlurRectCacheMutex);
+            const auto it = g_win10BlurRectCache.find(hwnd);
+            if (it != g_win10BlurRectCache.end() && EqualRect(&it->second, &rcBlur))
+                return;
+        }
+
+        const HRESULT hr = fn(hwnd, &rcBlur);
+        if (SUCCEEDED(hr))
+        {
+            std::lock_guard lock(g_win10BlurRectCacheMutex);
+            if (g_win10BlurRectCache.size() > 256)
+            {
+                for (auto it = g_win10BlurRectCache.begin(); it != g_win10BlurRectCache.end(); )
+                {
+                    if (!IsWindow(it->first))
+                        it = g_win10BlurRectCache.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            g_win10BlurRectCache[hwnd] = rcBlur;
+        }
+
+        if (force || FAILED(hr))
+        {
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SyncWin10AccentBlurRect hwnd=0x%p "
+                L"rect=(%ld,%ld,%ld,%ld) force=%d hr=0x%08X",
+                hwnd,
+                rcBlur.left, rcBlur.top, rcBlur.right, rcBlur.bottom,
+                force ? 1 : 0,
+                static_cast<unsigned>(hr));
+        }
+    }
+
+    void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd)
+            return;
+
+        RemovePropW(hwnd, kWin10BlurRectActiveProp);
+        std::lock_guard lock(g_win10BlurRectCacheMutex);
+        g_win10BlurRectCache.erase(hwnd);
     }
 } // namespace Shared::SwcaBackdrop

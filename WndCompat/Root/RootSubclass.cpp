@@ -37,6 +37,7 @@
 #include <GlassDelphiInputBackground.h>
 #include <GlassComctlScrollHost.h>
 #include <InjectionMode.h>
+#include <Helpers/SwcaBackdrop.h>
 #include <Helpers/ThemeHelper.h>
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
@@ -1068,6 +1069,20 @@ namespace
             break;
         }
 
+        case WM_WINDOWPOSCHANGED:
+        {
+            const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hWnd);
+            }
+            return lr;
+        }
+
             // ── Чёрный фон (основа прозрачности через DWM blur) ──────────────────
         case WM_ERASEBKGND:
         {
@@ -1315,6 +1330,14 @@ namespace
             }
 
             // После обработки меню — ОС уже согласовала foreground; иначе GetForegroundWindow в Refresh устаревает.
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hWnd);
+            }
             WndCompat::FinalizeGlassCoreRootActivationVisualUpdate(hWnd, ncActive);
             return lr;
         }
@@ -1339,6 +1362,7 @@ namespace
             break;
 
         case WM_NCDESTROY:
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hWnd);
             RootHandleRootAttachedWndNcDestroy(hWnd);
             break;
 

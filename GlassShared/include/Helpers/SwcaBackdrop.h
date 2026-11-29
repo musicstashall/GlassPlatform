@@ -17,4 +17,14 @@ namespace Shared::SwcaBackdrop
     /// Win10 (<22000): true, если для hwnd уже выполнен переход в SWCA Acrylic (4)
     /// и окно по-прежнему находится в ACCENT_ENABLE_ACRYLICBLURBEHIND.
     [[nodiscard]] bool IsWin10AcrylicPrimed(HWND hwnd) noexcept;
+
+    /// Win10 (<22000): обновляет область обрезки SWCA-бэкдропа через DwmpUpdateAccentBlurRect
+    /// (dwmapi.dll ordinal 159) по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS, чтобы
+    /// SWCA не выступал на невидимую рамку ресайза WS_THICKFRAME слева/справа/снизу.
+    /// При reset=true сбрасывает область в {-1,0,0,0} и снимает маркер с окна.
+    /// При force=false пропускает повторный вызов DWM, если вычисленный rect не изменился.
+    void SyncWin10AccentBlurRect(HWND hwnd, bool reset = false, bool force = false) noexcept;
+
+    /// Win10 (<22000): очищает локальный кэш и window property обрезки SWCA при WM_NCDESTROY.
+    void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept;
 }
