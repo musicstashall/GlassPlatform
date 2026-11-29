@@ -256,14 +256,20 @@ namespace Shared::SwcaBackdrop
                 || _wcsicmp(cls, L"MicrosoftWindowsTooltip") == 0;
         }
 
-        [[nodiscard]] bool IsWin10ResizableRootHwnd(HWND hwnd) noexcept
+        [[nodiscard]] bool IsWin10ClipEligibleRootHwnd(HWND hwnd) noexcept
         {
             if (!hwnd || !IsWindow(hwnd))
                 return false;
             if (GetAncestor(hwnd, GA_ROOT) != hwnd)
                 return false;
             const auto style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-            if ((style & WS_CHILD) != 0u || (style & WS_THICKFRAME) == 0u)
+            // Обе группы топ-левел окон Win10 с невидимой DWM-рамкой:
+            // изменяемые (WS_THICKFRAME) и неизменяемые с рамкой/заголовком (WS_DLGFRAME / WS_CAPTION).
+            // При этом popup-меню (#32768), ComboLBox, tooltips и оверлеи анимации не затрагиваются.
+            if ((style & WS_CHILD) != 0u || (style & (WS_THICKFRAME | WS_DLGFRAME)) == 0u)
+                return false;
+            const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+            if ((exStyle & WS_EX_NOREDIRECTIONBITMAP) != 0u)
                 return false;
             if (IsShellTrayWindow(hwnd) || IsTooltipWindow(hwnd))
                 return false;
@@ -481,19 +487,20 @@ namespace Shared::SwcaBackdrop
                 accent.dwGradientColor = (accent.dwGradientColor & 0x00FFFFFFu) | 0x01000000u;
         }
 
-        // Win10 (<22000): для окон с WS_THICKFRAME (невидимая рамка ресайза ~7-8px
-        // слева/справа/снизу) включаем ACCENT_ENABLE_BLUR_RECT (0xE00), чтобы
-        // DwmpUpdateAccentBlurRect обрезал SWCA точно по DWMWA_EXTENDED_FRAME_BOUNDS.
-        // Исключение: ACCENT_ENABLE_BLURBEHIND (3) с ненулевой альфой — в udwm.dll Win10
-        // бит 0x200 конфликтует с ACCENT_ENABLE_GRADIENT_COLOR (0x2).
+        // Win10 (<22000): для топ-левел окон с рамкой (WS_THICKFRAME и неизменяемые WS_DLGFRAME/WS_CAPTION)
+        // включаем ACCENT_ENABLE_BLUR_RECT (0xE00), чтобы DwmpUpdateAccentBlurRect обрезал SWCA точно по
+        // DWMWA_EXTENDED_FRAME_BOUNDS.
+        // Важно: в udwm.dll Win10 маска 0xE00 конфликтует с заливкой ACCENT_ENABLE_GRADIENT_COLOR (0x2):
+        //   - для ACCENT_ENABLE_GRADIENT (1, eff=2) и ACCENT_ENABLE_TRANSPARENTGRADIENT (2, eff=1)
+        //     выставление 0xE00 делает окно полностью прозрачным (фон пропадает);
+        //   - для ACCENT_ENABLE_BLURBEHIND (3, eff=3) с ненулевой альфой 0x200 конфликтует с 0x2.
+        // Поэтому 0xE00 применяем только для Acrylic (4) и BlurBehind (3) без тинта (alpha == 0).
         const bool useWin10BlurRect =
             isWin10
             && !flyoutBackdrop
             && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
-            && IsWin10ResizableRootHwnd(hwnd)
+            && IsWin10ClipEligibleRootHwnd(hwnd)
             && (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
-                || accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
-                || accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT)
                 || (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
                     && (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)));
 
@@ -502,6 +509,13 @@ namespace Shared::SwcaBackdrop
             if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
                 accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
             accent.AccentFlags |= kAccentEnableBlurRect;
+        }
+        else if (isWin10 && !flyoutBackdrop)
+        {
+            // Сбрасываем blur-rect ДО вызова SWCA без 0xE00: если сначала снять флаг,
+            // udwm.dll может проигнорировать {-1,0,0,0} и оставить «залипший» clip rect
+            // от предыдущего eff=4 (например при переключении 4 → 3/2/1).
+            SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
         }
 
         ACCENT_POLICY prevAccent{};
@@ -911,7 +925,12 @@ namespace Shared::SwcaBackdrop
                 if (const FnDwmpUpdateAccentBlurRect fn = ResolveDwmpUpdateAccentBlurRect())
                 {
                     const RECT rcReset{ -1, 0, 0, 0 };
-                    (void)fn(hwnd, &rcReset);
+                    const HRESULT hr = fn(hwnd, &rcReset);
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassShared][SwcaBackdrop] SyncWin10AccentBlurRect RESET hwnd=0x%p hr=0x%08X",
+                        hwnd,
+                        static_cast<unsigned>(hr));
                 }
             }
             return;
