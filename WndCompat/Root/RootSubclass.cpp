@@ -1069,6 +1069,33 @@ namespace
             break;
         }
 
+        case WM_ENTERSIZEMOVE:
+        {
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SetWin10SizeMoveActive(hWnd, true);
+            }
+            break;
+        }
+
+        case WM_EXITSIZEMOVE:
+        {
+            const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SetWin10SizeMoveActive(hWnd, false);
+            }
+            return lr;
+        }
+
         case WM_WINDOWPOSCHANGED:
         {
             const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);

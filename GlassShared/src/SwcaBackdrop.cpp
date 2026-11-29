@@ -10,6 +10,7 @@
 #include <RootPolicyQuery.h>
 
 
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -159,6 +160,29 @@ namespace Shared::SwcaBackdrop
         constexpr DWORD kAccentEnableBlurRect = (1u << 9);
         constexpr DWORD kWcaAccentPolicy = 19u;
         constexpr wchar_t kWin10BlurRectActiveProp[] = L"GlassPlatform.Win10AccentBlurRect";
+        constexpr wchar_t kWin10FrameInsetsProp[]    = L"GlassPlatform.Win10FrameInsets";
+        constexpr wchar_t kWin10InSizeMoveProp[]     = L"GlassPlatform.Win10InSizeMove";
+
+        [[nodiscard]] bool ReadCachedWin10FrameInsets(HWND hwnd, LONG& left, LONG& right, LONG& bottom) noexcept
+        {
+            const uintptr_t packed = reinterpret_cast<uintptr_t>(GetPropW(hwnd, kWin10FrameInsetsProp));
+            if ((packed & (static_cast<uintptr_t>(1u) << 24)) == 0u)
+                return false;
+            left   = static_cast<LONG>(packed & 0xFFu);
+            right  = static_cast<LONG>((packed >> 8) & 0xFFu);
+            bottom = static_cast<LONG>((packed >> 16) & 0xFFu);
+            return true;
+        }
+
+        void WriteCachedWin10FrameInsets(HWND hwnd, LONG left, LONG right, LONG bottom) noexcept
+        {
+            const uintptr_t packed =
+                (static_cast<uintptr_t>(left & 0xFF))
+                | (static_cast<uintptr_t>(right & 0xFF) << 8)
+                | (static_cast<uintptr_t>(bottom & 0xFF) << 16)
+                | (static_cast<uintptr_t>(1u) << 24);
+            SetPropW(hwnd, kWin10FrameInsetsProp, reinterpret_cast<HANDLE>(packed));
+        }
 
         using FnDwmpUpdateAccentBlurRect = HRESULT(WINAPI*)(HWND, const RECT*);
 
@@ -278,6 +302,7 @@ namespace Shared::SwcaBackdrop
         [[nodiscard]] RECT ComputeWin10AccentBlurRect(HWND hwnd) noexcept
         {
             constexpr RECT kResetRect{ -1, 0, 0, 0 };
+            constexpr LONG kMaxPlausibleFrameInset = 48;
 
             if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
                 return kResetRect;
@@ -286,25 +311,73 @@ namespace Shared::SwcaBackdrop
             if (!GetPhysicalWindowRect(hwnd, rcWindow))
                 return kResetRect;
 
-            RECT rcExt{};
-            if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rcExt, sizeof(rcExt))))
-                return kResetRect;
-
             const LONG winW = rcWindow.right - rcWindow.left;
             const LONG winH = rcWindow.bottom - rcWindow.top;
-            const LONG extW = rcExt.right - rcExt.left;
-            const LONG extH = rcExt.bottom - rcExt.top;
-            if (winW <= 0 || winH <= 0 || extW <= 0 || extH <= 0)
+            if (winW <= 0 || winH <= 0)
+                return kResetRect;
+
+            const bool inSizeMove = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
+
+            LONG insetLeft   = 0;
+            LONG insetRight  = 0;
+            LONG insetBottom = 0;
+            bool haveInsets  = ReadCachedWin10FrameInsets(hwnd, insetLeft, insetRight, insetBottom);
+
+            // Во время live-ресайза (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE) DWMWA_EXTENDED_FRAME_BOUNDS
+            // отстаёт от GetWindowRect на 1 кадр DWM: при растягивании за верхнюю кромку вверх
+            // rcExt.top - rcWindow.top становилось > 0 и вырезало заголовок из blur-rect.
+            // Поэтому: (1) rcBlur.top ВСЕГДА равен 0 (у Win10-окон нет невидимой верхней кромки),
+            // (2) в live-ресайзе используем кэшированные отступы рамки (left/right/bottom).
+            if (!inSizeMove || !haveInsets)
+            {
+                RECT rcExt{};
+                if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rcExt, sizeof(rcExt))))
+                {
+                    const LONG extW = rcExt.right - rcExt.left;
+                    const LONG extH = rcExt.bottom - rcExt.top;
+                    if (extW > 0 && extH > 0)
+                    {
+                        const LONG rawLeft   = rcExt.left - rcWindow.left;
+                        const LONG rawTop    = rcExt.top - rcWindow.top;
+                        const LONG rawRight  = rcWindow.right - rcExt.right;
+                        const LONG rawBottom = rcWindow.bottom - rcExt.bottom;
+
+                        const bool dwmInSync =
+                            rawLeft >= 0 && rawLeft <= kMaxPlausibleFrameInset
+                            && rawRight >= 0 && rawRight <= kMaxPlausibleFrameInset
+                            && rawBottom >= 0 && rawBottom <= kMaxPlausibleFrameInset
+                            && rawTop >= -2 && rawTop <= 2
+                            && (rawLeft - rawRight) >= -2 && (rawLeft - rawRight) <= 2;
+
+                        if (dwmInSync)
+                        {
+                            insetLeft   = rawLeft;
+                            insetRight  = rawRight;
+                            insetBottom = rawBottom;
+                            haveInsets  = true;
+                            WriteCachedWin10FrameInsets(hwnd, insetLeft, insetRight, insetBottom);
+                        }
+                        else if (!haveInsets)
+                        {
+                            insetLeft   = (rawLeft > 0 && rawLeft <= kMaxPlausibleFrameInset) ? rawLeft : 0;
+                            insetRight  = (rawRight > 0 && rawRight <= kMaxPlausibleFrameInset) ? rawRight : 0;
+                            insetBottom = (rawBottom > 0 && rawBottom <= kMaxPlausibleFrameInset) ? rawBottom : 0;
+                            haveInsets  = true;
+                        }
+                    }
+                }
+            }
+
+            if (!haveInsets)
                 return kResetRect;
 
             RECT rcBlur{};
-            rcBlur.left   = rcExt.left   - rcWindow.left;
-            rcBlur.top    = rcExt.top    - rcWindow.top;
-            rcBlur.right  = rcExt.right  - rcWindow.left;
-            rcBlur.bottom = rcExt.bottom - rcWindow.top;
+            rcBlur.left   = insetLeft;
+            rcBlur.top    = 0;
+            rcBlur.right  = winW - insetRight;
+            rcBlur.bottom = winH - insetBottom;
 
             if (rcBlur.left < 0)      rcBlur.left = 0;
-            if (rcBlur.top < 0)       rcBlur.top = 0;
             if (rcBlur.right > winW)  rcBlur.right = winW;
             if (rcBlur.bottom > winH) rcBlur.bottom = winH;
 
@@ -518,6 +591,7 @@ namespace Shared::SwcaBackdrop
         ACCENT_POLICY prevAccent{};
         BOOL gotPrevAccent = FALSE;
         bool didWin10TrayReset = false;
+        bool pulseWin10AcrylicLayout = false;
 
         if (isWin10 && !flyoutBackdrop)
         {
@@ -539,18 +613,11 @@ namespace Shared::SwcaBackdrop
                 }
                 // На Win10 18363 GetWindowCompositionAttribute(WCA_ACCENT_POLICY) возвращает FALSE:
                 // если чтение не поддерживается (!gotPrevAccent), доверяем alreadyPrimed,
-                // чтобы повторный SWCA не запускал цикл ACCENT_DISABLED(0) + DwmFlush().
+                // чтобы повторный SWCA не запускал цикл сброса.
                 const bool prevIsAcrylic =
                     !gotPrevAccent
                     || (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND));
                 const bool win10AlreadyAcrylic = alreadyPrimed && prevIsAcrylic;
-
-                // Не тормозим создание новых tooltips_class32 на Win10, если они уже в AccentState=0.
-                const bool skipFreshTooltipReset =
-                    !win10ShellTray
-                    && gotPrevAccent
-                    && (prevAccent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED))
-                    && IsTooltipWindow(hwnd);
 
                 // На Win10 (<22000) не трогаем DwmEnableBlurBehindWindow ни на Shell_*TrayWnd
                 // (паритет TranslucentTB), ни когда окно уже в активном SWCA Acrylic или уже
@@ -563,36 +630,18 @@ namespace Shared::SwcaBackdrop
                     DwmMakeWindowTransparent(hwnd, windowTransparent);
                 }
 
-                // Win10 18363 dwmcore не создаёт CAccentAcrylicBlurBehind при прямом переходе
-                // из ACCENT_ENABLE_BLURBEHIND (3) / старого состояния в (4) без промежуточного
-                // не-blur состояния + DwmFlush().
-                // - Для Shell_*TrayWnd используем ACCENT_DISABLED (0) + DwmFlush() (проверено;
-                //   у панели задач нет NC-заголовка).
-                // - Для обычных видимых root-окон НИКОГДА не коммитим ACCENT_DISABLED (0) + DwmFlush():
-                //   на Win10 18363 кадр с ACCENT_DISABLED сбрасывает заголовок окна в непрозрачный
-                //   белый дефолт навсегда. Вместо него используем промежуточный
-                //   ACCENT_ENABLE_TRANSPARENTGRADIENT (2) с сохранением 0x200 (если включён blur-rect)
-                //   и того же тинта — он сносит CAccentBlurBehind, не выводя окно из accent-режима.
-                // - Для ещё скрытого нового окна (!IsWindowVisible) промежуточный сброс не нужен.
-                const bool needWin10AcrylicReset =
-                    swcaFn
-                    && !win10AlreadyAcrylic
-                    && !skipFreshTooltipReset
-                    && (win10ShellTray || IsWindowVisible(hwnd));
-                if (needWin10AcrylicReset)
+                // Win10 18363:
+                // - Для Shell_*TrayWnd оставляем проверенный сброс ACCENT_DISABLED (0) + DwmFlush()
+                //   (у панели задач нет NC-заголовка, а Explorer держит её в Blur (3)).
+                // - Для обычных root-окон (!win10ShellTray) НЕ отправляем промежуточный 0 (Disabled)
+                //   или 2 (TransparentGradient): оба переводят NC-заголовок в белый дефолт, а 2
+                //   ещё и оставляет CAccent в состоянии eff=1 до первого ресайза. Вместо этого
+                //   отправляем AccentState=4 напрямую и делаем 1px импульс DwmpUpdateAccentBlurRect
+                //   (pulseWin10AcrylicLayout), чтобы CAccent пересобрал layout без сброса заголовка.
+                if (swcaFn && win10ShellTray && !win10AlreadyAcrylic)
                 {
                     ACCENT_POLICY resetAccent{};
-                    if (win10ShellTray)
-                    {
-                        resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
-                    }
-                    else
-                    {
-                        resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT);
-                        resetAccent.AccentFlags = kAccentGradientOrModernRecipe
-                            | (useWin10BlurRect ? kAccentEnableBlurRect : 0u);
-                        resetAccent.dwGradientColor = accent.dwGradientColor;
-                    }
+                    resetAccent.AccentState = static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED);
                     WINDOWCOMPOSITIONATTRIBUTEDATA resetData{};
                     resetData.dwAttribute = kWcaAccentPolicy;
                     resetData.pvData      = &resetAccent;
@@ -600,6 +649,10 @@ namespace Shared::SwcaBackdrop
                     (void)swcaFn(hwnd, &resetData);
                     (void)DwmFlush();
                     didWin10TrayReset = true;
+                }
+                else if (!win10ShellTray && !win10AlreadyAcrylic && useWin10BlurRect && IsWindowVisible(hwnd))
+                {
+                    pulseWin10AcrylicLayout = true;
                 }
 
                 {
@@ -673,7 +726,7 @@ namespace Shared::SwcaBackdrop
                 if (useWin10BlurRect && swcaOk)
                 {
                     SetPropW(hwnd, kWin10BlurRectActiveProp, reinterpret_cast<HANDLE>(1));
-                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*pulse=*/pulseWin10AcrylicLayout);
                 }
                 else
                 {
@@ -929,7 +982,7 @@ namespace Shared::SwcaBackdrop
         return true;
     }
 
-    void SyncWin10AccentBlurRect(HWND hwnd, bool reset, bool force) noexcept
+    void SyncWin10AccentBlurRect(HWND hwnd, bool reset, bool force, bool pulse) noexcept
     {
         if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
             return;
@@ -969,12 +1022,20 @@ namespace Shared::SwcaBackdrop
 
         const RECT rcBlur = ComputeWin10AccentBlurRect(hwnd);
 
-        if (!force)
+        if (!force && !pulse)
         {
             std::lock_guard lock(g_win10BlurRectCacheMutex);
             const auto it = g_win10BlurRectCache.find(hwnd);
             if (it != g_win10BlurRectCache.end() && EqualRect(&it->second, &rcBlur))
                 return;
+        }
+
+        if (pulse && rcBlur.left >= 0 && (rcBlur.right - rcBlur.left) > 2)
+        {
+            RECT rcPulse = rcBlur;
+            rcPulse.right -= 1;
+            (void)fn(hwnd, &rcPulse);
+            (void)DwmFlush();
         }
 
         const HRESULT hr = fn(hwnd, &rcBlur);
@@ -994,16 +1055,33 @@ namespace Shared::SwcaBackdrop
             g_win10BlurRectCache[hwnd] = rcBlur;
         }
 
-        if (force || FAILED(hr))
+        if (force || pulse || FAILED(hr))
         {
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SyncWin10AccentBlurRect hwnd=0x%p "
-                L"rect=(%ld,%ld,%ld,%ld) force=%d hr=0x%08X",
+                L"rect=(%ld,%ld,%ld,%ld) force=%d pulse=%d hr=0x%08X",
                 hwnd,
                 rcBlur.left, rcBlur.top, rcBlur.right, rcBlur.bottom,
                 force ? 1 : 0,
+                pulse ? 1 : 0,
                 static_cast<unsigned>(hr));
+        }
+    }
+
+    void SetWin10SizeMoveActive(HWND hwnd, bool active) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
+            return;
+
+        if (active)
+        {
+            SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
+        }
+        else
+        {
+            RemovePropW(hwnd, kWin10InSizeMoveProp);
+            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
         }
     }
 
@@ -1013,6 +1091,8 @@ namespace Shared::SwcaBackdrop
             return;
 
         RemovePropW(hwnd, kWin10BlurRectActiveProp);
+        RemovePropW(hwnd, kWin10FrameInsetsProp);
+        RemovePropW(hwnd, kWin10InSizeMoveProp);
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }
