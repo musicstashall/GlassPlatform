@@ -343,7 +343,7 @@ public sealed partial class TaskbarFlyoutPage : Page
         EffectRow.IsGateOn = FlyoutEffectRegistry.IsPresent(effectSub) || _effectGateArmed;
         _effectCombo!.SelectedIndex = paintXaml
             ? (int)Math.Clamp(ReadXamlEffectTypeLocalOrDefault(), 0u, 5u)
-            : (int)FlyoutEffectRegistry.ReadUiIndex(RegSub);
+            : (int)FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(RegSub));
         _effectCombo.IsEnabled = EffectRow.IsGateOn;
         if (FlyoutEffectRegistry.IsPresent(effectSub))
             _effectGateArmed = false;
@@ -593,10 +593,10 @@ public sealed partial class TaskbarFlyoutPage : Page
 
     private void OnEffectChanged()
     {
-        if (_loading || !EffectRow.IsGateOn)
+        if (_loading || !EffectRow.IsGateOn || _effectCombo is null || _effectCombo.SelectedIndex < 0)
             return;
 
-        var index = (uint)_effectCombo!.SelectedIndex;
+        var index = (uint)_effectCombo.SelectedIndex;
         var effectSub = EffectRegSub();
         if (FlyoutPartRegistry.TryReadLocalDword(effectSub, "EffectType", out var local))
         {
@@ -820,7 +820,7 @@ public sealed partial class TaskbarFlyoutPage : Page
             _effectCombo!.IsEnabled = true;
             _effectCombo.SelectedIndex = IsBorderDrawModeXaml()
                 ? (int)Math.Clamp(ReadXamlEffectTypeLocalOrDefault(), 0u, 5u)
-                : (int)FlyoutEffectRegistry.ReadUiIndex(RegSub);
+                : (int)FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(RegSub));
             return;
         }
 

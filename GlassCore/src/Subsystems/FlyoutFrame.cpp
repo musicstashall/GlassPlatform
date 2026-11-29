@@ -2,6 +2,7 @@
 #include <Subsystems/FlyoutFrame.h>
 #include <Subsystems/Settings.h>
 #include <Subsystems/EffectHelper.h>
+#include <Helpers/SystemHelper.h>
 #include <MenuUtils.h>
 #include <dwmapi.h>
 
@@ -27,6 +28,13 @@ namespace GlassCore::FlyoutFrame
 
         void RefreshDwmNc(HWND hwnd, unsigned effectType, DWM_WINDOW_CORNER_PREFERENCE cornerType) noexcept
         {
+            // На Windows 10 (<22000) нет ни DWMSBT_* (effectType 6..8), ни DWMWA_WINDOW_CORNER_PREFERENCE.
+            // При cornerType == DWMWCP_DONOTROUND (1 != DWMWCP_DEFAULT) вызов TriggerWindowNCRendering
+            // (SetWindowPos SWP_DRAWFRAME) после uncloak синхронно шлёт WM_NCCALCSIZE/WM_ERASEBKGND,
+            // стирая клиентский контент #32768/ComboLBox в 0x00000000 без перерисовки.
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+                return;
+
             if (effectType >= 6 && effectType <= 8)
             {
                 (void)DefWindowProcW(hwnd, WM_NCACTIVATE, TRUE, 0);
@@ -81,12 +89,22 @@ namespace GlassCore::FlyoutFrame
                 (void)DwmFlush();
                 break;
             case FlyoutHostBorderFlush::FrameOnly:
-                (void)RedrawWindow(
-                    hwnd,
-                    nullptr,
-                    nullptr,
-                    RDW_FRAME | RDW_NOCHILDREN);
-                (void)DwmFlush();
+                if (Shared::SystemHelper::g_buildNumber < 22000)
+                {
+                    // Win10 (<22000): синхронно отрисовываем отложенное 1-px NC-кольцо
+                    // без SWP_DRAWFRAME / WM_ERASEBKGND, не затрагивая клиентскую область.
+                    // DwmFlush сразу следом выполняет ReapplyFlyoutBackdropAfterUncloakWin10.
+                    (void)SendMessageW(hwnd, WM_NCPAINT, static_cast<WPARAM>(1), 0);
+                }
+                else
+                {
+                    (void)RedrawWindow(
+                        hwnd,
+                        nullptr,
+                        nullptr,
+                        RDW_FRAME | RDW_NOCHILDREN);
+                    (void)DwmFlush();
+                }
                 break;
             case FlyoutHostBorderFlush::Full:
                 (void)RedrawWindow(

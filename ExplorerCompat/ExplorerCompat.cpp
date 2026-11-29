@@ -9,6 +9,7 @@
 #include <DebugLog.h>
 #include <ExplorerCompatHostPolicy.h>
 #include <InjectProcessMap.h>
+#include <RootPolicyQuery.h>
 
 #include <atomic>
 
@@ -216,6 +217,8 @@ void WINAPI ExplorerCompat_HandleWinEvent(
 extern "C"
 void WINAPI ExplorerCompat_OnRootBackdropPolicyChanged(BOOL enabled) noexcept
 {
+    Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
     DebugLog(
         DBG_IMPORTANT,
         L"[ExplorerCompat][Core] OnRootBackdropPolicyChanged enabled=%d",

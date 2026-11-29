@@ -1151,7 +1151,7 @@ public sealed partial class PopupHubPage : Page
     private uint ReadEffectTypeComboIndexForUi()
     {
         if (!_isSeparateScope)
-            return FlyoutEffectRegistry.ReadUiIndex(_regSub);
+            return FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(_regSub));
 
         return FlyoutSeparateScopeUi.ReadEffectComboIndexForUi(_regSub);
     }
@@ -1602,7 +1602,7 @@ public sealed partial class PopupHubPage : Page
 
     private void OnEffectChanged()
     {
-        if (_loading || !EffectRow.IsGateOn)
+        if (_loading || !EffectRow.IsGateOn || _effectCombo.SelectedIndex < 0)
             return;
 
         var index = (uint)_effectCombo.SelectedIndex;
@@ -1708,7 +1708,7 @@ public sealed partial class PopupHubPage : Page
         }
 
         SetAnimationControlsEnabled(true);
-        if (_isSeparateScope && _kind is FlyoutKind.Menu or FlyoutKind.DropDown)
+        if (!_isSeparateScope || _kind is FlyoutKind.Menu or FlyoutKind.DropDown)
             WriteAnim("EnableFluentAnimation", 1);
         SettingsSession.Current.MarkDirty();
         UpdateAnimationDefaultState();

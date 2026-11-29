@@ -27,6 +27,8 @@
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
 #include <RootSwcaRegistryQuery.h>
+#include <Helpers/BorderDisplayHelper.h>
+#include <Helpers/SwcaBackdrop.h>
 #include <Helpers/ThemeHelper.h>
 #include <ProcessBlockList.h>
 #include <GlassBackdropMark.h>
@@ -47,6 +49,403 @@
 namespace
 {
     constexpr wchar_t kDwmKeyPath[] = L"Software\\Microsoft\\Windows\\DWM";
+
+    // =========================================================================
+    // Win10 (<22000) Taskbar 1px border overlay (Shell_TrayWnd / Shell_SecondaryTrayWnd).
+    // На Windows 10 отсутствует DWMWA_BORDER_COLOR, а клиентскую область Shell_TrayWnd
+    // перекрывают дочерние окна (Start, ReBarWindow32, TrayNotifyWnd).
+    // Тонкое owned layered-окно (1px вдоль внутренней кромки панели задач) рисует
+    // произвольный ARGB-бордюр поверх любого типа бэкдропа, автоматически следует
+    // Z-order владельца (topmost и скрытие за fullscreen) и полностью прозрачно для мыши.
+    // =========================================================================
+    constexpr wchar_t   kWin10TrayBorderClass[]    = L"GlassWin10TrayBorderOverlay";
+    constexpr UINT_PTR  kWin10TrayBorderSubclassId = 0x47544231u; // 'GTB1'
+
+    struct Win10TrayBorderState
+    {
+        HWND  overlay          = nullptr;
+        bool  subclassed       = false;
+        bool  colorUseNone     = false;
+        bool  colorUseDefault  = true;
+        bool  darkMode         = false;
+        DWORD borderColorArgb  = 0;
+        RECT  lastOverlayRect  {};
+        DWORD lastRenderedArgb = 0;
+        bool  lastVisible      = false;
+    };
+
+    std::mutex g_win10TrayBorderMutex;
+    std::unordered_map<HWND, Win10TrayBorderState> g_win10TrayBorders;
+
+    [[nodiscard]] UINT GetWin10TrayBorderDetachMsg() noexcept
+    {
+        static UINT msg = RegisterWindowMessageW(L"GlassCore.Win10TrayBorder.Detach");
+        return msg;
+    }
+
+    [[nodiscard]] bool EnsureWin10TrayBorderClass() noexcept
+    {
+        static std::atomic<bool> s_registered{ false };
+        if (s_registered.load(std::memory_order_acquire))
+            return true;
+
+        WNDCLASSEXW wc{};
+        wc.cbSize        = sizeof(wc);
+        wc.lpfnWndProc   = DefWindowProcW; // user32!DefWindowProcW никогда не выгружается с DLL
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kWin10TrayBorderClass;
+
+        if (RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS)
+        {
+            s_registered.store(true, std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool ComputeWin10TrayBorderRect(HWND hTray, RECT& outRect) noexcept
+    {
+        if (!hTray || !IsWindow(hTray) || !IsWindowVisible(hTray))
+            return false;
+
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(hTray, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+            return false;
+
+        RECT tr{};
+        if (!GetWindowRect(hTray, &tr))
+            return false;
+
+        const LONG tw = tr.right - tr.left;
+        const LONG th = tr.bottom - tr.top;
+        if (tw <= 0 || th <= 0)
+            return false;
+
+        HMONITOR hMon = MonitorFromWindow(hTray, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(hMon, &mi))
+            return false;
+
+        RECT inter{};
+        if (!IntersectRect(&inter, &tr, &mi.rcMonitor))
+            return false;
+
+        if (tw >= th)
+        {
+            const LONG trayMidY = tr.top + th / 2;
+            const LONG monMidY  = mi.rcMonitor.top + (mi.rcMonitor.bottom - mi.rcMonitor.top) / 2;
+            if (trayMidY >= monMidY)
+                outRect = { tr.left, tr.top, tr.right, tr.top + 1 };
+            else
+                outRect = { tr.left, tr.bottom - 1, tr.right, tr.bottom };
+        }
+        else
+        {
+            const LONG trayMidX = tr.left + tw / 2;
+            const LONG monMidX  = mi.rcMonitor.left + (mi.rcMonitor.right - mi.rcMonitor.left) / 2;
+            if (trayMidX >= monMidX)
+                outRect = { tr.left, tr.top, tr.left + 1, tr.bottom };
+            else
+                outRect = { tr.right - 1, tr.top, tr.right, tr.bottom };
+        }
+
+        const LONG bw = outRect.right - outRect.left;
+        const LONG bh = outRect.bottom - outRect.top;
+        return bw > 0 && bh > 0 && bw <= 16384 && bh <= 16384;
+    }
+
+    void SyncWin10TrayBorderOverlayOnGuiThread(HWND hTray, bool forceRepaint) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray || !IsWindow(hTray))
+            return;
+
+        if (GetWindowThreadProcessId(hTray, nullptr) != GetCurrentThreadId())
+            return;
+
+        Win10TrayBorderState state{};
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it == g_win10TrayBorders.end())
+                return;
+            state = it->second;
+        }
+
+        auto saveState = [&](const Win10TrayBorderState& updated) noexcept {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it != g_win10TrayBorders.end())
+                it->second = updated;
+        };
+
+        auto hideOverlay = [&]() noexcept {
+            if (state.overlay && IsWindow(state.overlay))
+                ShowWindow(state.overlay, SW_HIDE);
+            state.lastVisible = false;
+            saveState(state);
+        };
+
+        if (state.colorUseNone)
+        {
+            hideOverlay();
+            return;
+        }
+
+        const DWORD argb = state.colorUseDefault
+            ? Shared::BorderDisplayHelper::ResolveImmersiveStartFlyoutBorderArgb(state.darkMode)
+            : state.borderColorArgb;
+
+        const uint32_t a = (argb >> 24) & 0xFFu;
+        if (a == 0u)
+        {
+            hideOverlay();
+            return;
+        }
+
+        RECT br{};
+        if (!ComputeWin10TrayBorderRect(hTray, br))
+        {
+            hideOverlay();
+            return;
+        }
+
+        const int bw = static_cast<int>(br.right - br.left);
+        const int bh = static_cast<int>(br.bottom - br.top);
+
+        if (!state.overlay || !IsWindow(state.overlay))
+        {
+            if (!EnsureWin10TrayBorderClass())
+                return;
+
+            state.overlay = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                kWin10TrayBorderClass,
+                L"",
+                WS_POPUP,
+                br.left, br.top, bw, bh,
+                hTray, // owner = Shell_*TrayWnd: наследует topmost и Z-order при fullscreen
+                nullptr,
+                GetModuleHandleW(nullptr),
+                nullptr);
+            if (!state.overlay)
+                return;
+            saveState(state);
+            forceRepaint = true;
+        }
+
+        if (!forceRepaint && state.lastVisible
+            && EqualRect(&state.lastOverlayRect, &br)
+            && state.lastRenderedArgb == argb
+            && IsWindowVisible(state.overlay))
+        {
+            return;
+        }
+
+        HDC hdcScreen = GetDC(nullptr);
+        if (!hdcScreen)
+            return;
+
+        HDC hdcMem = CreateCompatibleDC(hdcScreen);
+        if (hdcMem)
+        {
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth       = bw;
+            bmi.bmiHeader.biHeight      = -bh;
+            bmi.bmiHeader.biPlanes      = 1;
+            bmi.bmiHeader.biBitCount    = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+
+            void* bits = nullptr;
+            HBITMAP hbmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+            if (hbmp && bits)
+            {
+                const uint32_t r = (((argb >> 16) & 0xFFu) * a + 127u) / 255u;
+                const uint32_t g = (((argb >> 8)  & 0xFFu) * a + 127u) / 255u;
+                const uint32_t b = ((argb         & 0xFFu) * a + 127u) / 255u;
+                const uint32_t pmBgra = (a << 24) | (r << 16) | (g << 8) | b;
+
+                auto* px = static_cast<uint32_t*>(bits);
+                const size_t count = static_cast<size_t>(bw) * static_cast<size_t>(bh);
+                for (size_t i = 0; i < count; ++i)
+                    px[i] = pmBgra;
+
+                HGDIOBJ oldBmp = SelectObject(hdcMem, hbmp);
+                POINT ptDst{ br.left, br.top };
+                POINT ptSrc{ 0, 0 };
+                SIZE  sz{ bw, bh };
+                BLENDFUNCTION bf{};
+                bf.BlendOp             = AC_SRC_OVER;
+                bf.SourceConstantAlpha = 255;
+                bf.AlphaFormat         = AC_SRC_ALPHA;
+
+                if (UpdateLayeredWindow(
+                        state.overlay, hdcScreen, &ptDst, &sz, hdcMem, &ptSrc, 0, &bf, ULW_ALPHA))
+                {
+                    SetWindowPos(
+                        state.overlay,
+                        nullptr,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    state.lastOverlayRect  = br;
+                    state.lastRenderedArgb = argb;
+                    state.lastVisible      = true;
+                    saveState(state);
+
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][Root] Win10 Tray border overlay hwnd=0x%p overlay=0x%p rect=(%ld,%ld,%ld,%ld) argb=0x%08X",
+                        hTray,
+                        state.overlay,
+                        br.left, br.top, br.right, br.bottom,
+                        argb);
+                }
+
+                SelectObject(hdcMem, oldBmp);
+                DeleteObject(hbmp);
+            }
+            DeleteDC(hdcMem);
+        }
+        ReleaseDC(nullptr, hdcScreen);
+    }
+
+    LRESULT CALLBACK Win10TrayBorderSubclassProc(
+        HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+        UINT_PTR uIdSubclass, DWORD_PTR /*dwRefData*/) noexcept
+    {
+        if (uMsg == GetWin10TrayBorderDetachMsg() || uMsg == WM_NCDESTROY)
+        {
+            HWND overlay = nullptr;
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hWnd);
+                if (it != g_win10TrayBorders.end())
+                {
+                    overlay = it->second.overlay;
+                    g_win10TrayBorders.erase(it);
+                }
+            }
+            if (overlay && IsWindow(overlay))
+                DestroyWindow(overlay);
+            RemoveWindowSubclass(hWnd, Win10TrayBorderSubclassProc, uIdSubclass);
+            if (uMsg != WM_NCDESTROY)
+                return 0;
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        const LRESULT res = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+        switch (uMsg)
+        {
+        case WM_WINDOWPOSCHANGED:
+        case WM_SIZE:
+        case WM_MOVE:
+        case WM_SHOWWINDOW:
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+            SyncWin10TrayBorderOverlayOnGuiThread(hWnd, false);
+            break;
+        default:
+            break;
+        }
+
+        return res;
+    }
+
+    void UpdateWin10TrayBorderOverlay(
+        HWND hTray,
+        const GlassCore::Settings::BorderContext& border,
+        bool darkMode) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray || !IsWindow(hTray))
+            return;
+
+        if (GetWindowThreadProcessId(hTray, nullptr) != GetCurrentThreadId())
+            return;
+
+        bool needSubclass = false;
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto& st = g_win10TrayBorders[hTray];
+            st.colorUseNone    = border.colorUseNone;
+            st.colorUseDefault = border.colorUseDefault;
+            st.darkMode        = darkMode;
+            st.borderColorArgb = border.color;
+            if (!st.subclassed)
+            {
+                st.subclassed = true;
+                needSubclass  = true;
+            }
+        }
+
+        if (needSubclass)
+        {
+            if (!SetWindowSubclass(hTray, Win10TrayBorderSubclassProc, kWin10TrayBorderSubclassId, 0))
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hTray);
+                if (it != g_win10TrayBorders.end())
+                    it->second.subclassed = false;
+            }
+        }
+
+        SyncWin10TrayBorderOverlayOnGuiThread(hTray, false);
+    }
+
+    void DestroyWin10TrayBorderOverlay(HWND hTray) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hTray)
+            return;
+
+        const bool sameThread = IsWindow(hTray)
+            && (GetWindowThreadProcessId(hTray, nullptr) == GetCurrentThreadId());
+
+        if (sameThread)
+        {
+            HWND overlay = nullptr;
+            bool wasSubclassed = false;
+            {
+                std::lock_guard lock(g_win10TrayBorderMutex);
+                auto it = g_win10TrayBorders.find(hTray);
+                if (it != g_win10TrayBorders.end())
+                {
+                    overlay       = it->second.overlay;
+                    wasSubclassed = it->second.subclassed;
+                    g_win10TrayBorders.erase(it);
+                }
+            }
+            if (overlay && IsWindow(overlay))
+                DestroyWindow(overlay);
+            if (wasSubclassed)
+                RemoveWindowSubclass(hTray, Win10TrayBorderSubclassProc, kWin10TrayBorderSubclassId);
+            return;
+        }
+
+        if (IsWindow(hTray))
+        {
+            DWORD_PTR res = 0;
+            (void)SendMessageTimeoutW(
+                hTray, GetWin10TrayBorderDetachMsg(), 0, 0, SMTO_ABORTIFHUNG, 500, &res);
+        }
+
+        // Fallback на случай, если поток трея не ответил на SendMessageTimeoutW.
+        HWND overlay = nullptr;
+        {
+            std::lock_guard lock(g_win10TrayBorderMutex);
+            auto it = g_win10TrayBorders.find(hTray);
+            if (it != g_win10TrayBorders.end())
+            {
+                overlay = it->second.overlay;
+                g_win10TrayBorders.erase(it);
+            }
+        }
+        if (overlay && IsWindow(overlay))
+        {
+            ShowWindowAsync(overlay, SW_HIDE);
+            PostMessageW(overlay, WM_CLOSE, 0, 0);
+        }
+    }
 
     // BWM-совместимые дефолты ARGB (как DropDown)
     constexpr DWORD kLightGradientDefault = 0x9EDDDDDD;
@@ -138,8 +537,12 @@ namespace
     [[nodiscard]] bool SyncOpenGlassFromRootGradients() noexcept
     {
         // Host OpenGlassDwmPolicy владеет DWM composition keys при active OG pipeline (Vista + Win7).
+        // В режимах SWCA (2) и Off (0) OpenGlass не используется: перезапись HKCU\...\DWM\ColorizationColor
+        // в SWCA-режиме конфликтует с авто-акцентом обоев Windows 10 и вызывает шквал
+        // WM_DWMCOLORIZATIONCOLORCHANGED / ImmersiveColorSet / WM_THEMECHANGED.
         if (Shared::OpenGlassDwmPolicy::IsOpenGlassBackdropPipelineActive()
-            || Shared::OpenGlassDwmPolicy::IsPolicyColorWriteActive())
+            || Shared::OpenGlassDwmPolicy::IsPolicyColorWriteActive()
+            || Shared::RootPolicyQuery::ReadRootBackdropMode() != GlassCore::Settings::kRootBackdropModeDwm)
             return false;
 
         const DWORD activeArgb   = ReadRootSwcaGradientColor(true);
@@ -373,12 +776,12 @@ namespace GlassCore::Root
         }
 
         /// Общая логика SWCA применения backdrop для root-окон.
-        void ApplyRootSwcaBackdrop(HWND hRoot, bool active) noexcept
+        bool ApplyRootSwcaBackdrop(HWND hRoot, bool active) noexcept
         {
             if (!hRoot || !IsWindow(hRoot))
-                return;
+                return false;
             if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
-                return;
+                return false;
 
             const wchar_t* const applyReason = ConsumeSwcaApplyReason();
 
@@ -395,10 +798,13 @@ namespace GlassCore::Root
                 GlassCore::Settings::BorderContext trayBorder{};
                 GlassCore::Settings::QueryTrayBorderContext(registryDark, trayBorder);
 
-                // Как у popup (DropDown::ApplyEffect / ветка SWCA root): перед SWCA снимаем blur/extend,
-                // затем единый ApplyEffect (dark + backdrop + border + transition). Анимацию трея не подключаем.
-                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-                (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                // Как у popup (DropDown::ApplyEffect / ветка SWCA root): перед SWCA снимаем blur/extend
+                // (только на Win11; на Win10 Shell_*TrayWnd не трогаем DwmExtendFrame/BlurBehind — паритет TranslucentTB).
+                if (Shared::SystemHelper::g_buildNumber >= 22000)
+                {
+                    (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                }
 
                 DebugLog(
                     DBG_IMPORTANT,
@@ -410,6 +816,10 @@ namespace GlassCore::Root
                     hRoot);
 
                 GlassCore::Settings::ApplyEffect(hRoot, effectiveDark, trayBackdrop, trayBorder);
+                if (Shared::SystemHelper::g_buildNumber < 22000)
+                {
+                    UpdateWin10TrayBorderOverlay(hRoot, trayBorder, effectiveDark);
+                }
                 (void)DwmFlush();
 
                 const bool foregroundMatchLog = [&]() noexcept -> bool {
@@ -429,7 +839,7 @@ namespace GlassCore::Root
 
                 Shared::RootBackdropPolicy::NotifyGlassAppliedRootBackdrop(hRoot);
                 ReloadTaskbarXamlPatchesAfterSwcaApply();
-                return;
+                return true;
             }
 
             const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
@@ -469,7 +879,7 @@ namespace GlassCore::Root
                         hRoot,
                         backdrop.effectType,
                         rootGradientArgb);
-                    return;
+                    return false;
                 }
             }
 
@@ -487,22 +897,51 @@ namespace GlassCore::Root
                 (void)DwmSetWindowAttribute(hRoot, kDwmwaCaptionImmersiveCompat, &zero, sizeof(zero));
             }
 
-            (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
+            // Win10 (<22000):
+            // 1) Не вызываем DwmExtendFrameIntoClientArea({-1,-1,-1,-1}): без OpenGlass/DWMBlurGlass
+            //    на Win10 18363 DWM-фрейм непрозрачный, и его расширение заливает всю клиентскую
+            //    область сплошным цветом заголовка поверх SWCA.
+            // 2) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) не обнуляем margins в {0,0,0,0} —
+            //    сохраняем нативный верхний margin, чтобы на деактивации не пропадали кнопки окна.
+            // 3) На повторных REAPPLY/NCACTIVATE не сбрасываем DWM-фрейм и DwmEnableBlurBehindWindow(FALSE).
+            const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
+            const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
 
-            const bool keepExplorerBlur = explorerShellRoot
-                && ApplyFileExplorerShellRootBackdropPrepBeforeSwca(
-                    hRoot, backdrop, Shared::SystemHelper::g_buildNumber);
+            if (!isWin10)
+            {
+                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
-            if (!keepExplorerBlur)
-                (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+                const bool keepExplorerBlur = explorerShellRoot
+                    && ApplyFileExplorerShellRootBackdropPrepBeforeSwca(
+                        hRoot, backdrop, Shared::SystemHelper::g_buildNumber);
+
+                if (!keepExplorerBlur)
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+            }
+            else
+            {
+                if (!explorerShellRoot && (!wasAlreadyApplied || backdrop.effectType == 0u))
+                    (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
+
+                const bool skipWin10BlurReset =
+                    wasAlreadyApplied
+                    || (backdrop.effectType >= 4u
+                        && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot));
+                if (!skipWin10BlurReset)
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
+            }
 
             // Root SWCA: DWM colorization / COLOR_WINDOW и GlassOpacity (active|inactive). Без MergeGlassOpacityIntoArgb —
             // альфа уже в ReadRootSwcaGradientColor(active).
             backdrop.gradientColor = rootGradientArgb;
 
-            GlassCore::EffectHelper::EnableWindowDarkMode(hRoot, darkMode);
+            if (!isWin10)
+                GlassCore::EffectHelper::EnableWindowDarkMode(hRoot, darkMode);
+
             GlassCore::Settings::WindowBackdropEffectContext mappedBackdrop = backdrop;
+
             // effectType уже engine-нативный (0-8), маппинг не нужен.
+            // На Win10 ApplyBackdropEffect сам вызывает EnableWindowDarkMode один раз (без дублей).
             GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
 
             // FileBrows SetWindowBlur Win11 22000–22499: после SWCA — DWMWA_CAPTION_COLOR
@@ -529,7 +968,8 @@ namespace GlassCore::Root
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, true);
             }
 
-            GlassCore::Settings::ApplyBorderEffect(hRoot, darkMode, border);
+            if (!isWin10)
+                GlassCore::Settings::ApplyBorderEffect(hRoot, darkMode, border);
             DwmTransitionOwnedWindow(hRoot, DWMTRANSITION_OWNEDWINDOW_REPOSITION);
 
             DebugLog(DBG_IMPORTANT,
@@ -554,6 +994,7 @@ namespace GlassCore::Root
 
             if (explorerShellRoot)
                 (void)DwmFlush();
+            return true;
         }
     } // namespace
 
@@ -754,18 +1195,26 @@ namespace GlassCore::Root
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
         const bool explorerShell =
-            Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
+            Shared::SystemHelper::g_buildNumber >= 22000
+            && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
 
-        // Не-explorer ET 1–5 SWCA: Win11 не вызывает explorer CAPTION_COLOR hook — полный reapply на NC.
+        // Не-explorer (и Win10 CabinetWClass): на Win11 ET 1–5 — полный reapply на NC;
+        // на Win10 все ET 1–8 идут через SWCA, и RootSubclass::WM_NCACTIVATE уже применил SWCA
+        // до Finalize, поэтому кэш не сбрасываем (без двойного SWCA на одном NCACTIVATE).
         if (!explorerShell)
         {
             GlassCore::Settings::WindowBackdropEffectContext backdrop{};
             GlassCore::Settings::QueryRootBackdropEffectContext(darkMode, isActive, backdrop);
 
+            const bool isSwcaEffect = (Shared::SystemHelper::g_buildNumber < 22000)
+                ? (backdrop.effectType >= 1u && backdrop.effectType <= 8u)
+                : GlassCore::Settings::IsRootSwcaEngineEffectType(backdrop.effectType);
+
             if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeSwca
-                && GlassCore::Settings::IsRootSwcaEngineEffectType(backdrop.effectType))
+                && isSwcaEffect)
             {
-                RemoveRootSwcaApplyCacheEntry(hRoot);
+                if (Shared::SystemHelper::g_buildNumber >= 22000)
+                    RemoveRootSwcaApplyCacheEntry(hRoot);
                 SetNextRootSwcaApplyReason(L"NCACTIVATE");
                 if (isActive)
                     OnRootSwcaBackdropActiveApply(hRoot);
@@ -808,7 +1257,7 @@ namespace GlassCore::Root
         (void)g_swcaApplyCache.erase(hRoot);
     }
 
-    void ApplyRootBackdropPolicyForHwnd(HWND hRoot, bool isActive) noexcept;
+    bool ApplyRootBackdropPolicyForHwnd(HWND hRoot, bool isActive) noexcept;
     void ApplyRootLiveCompositionForHwnd(HWND hRoot, bool isActive) noexcept;
     void ReapplyOpenRootBackdrops() noexcept;
 
@@ -869,11 +1318,12 @@ namespace GlassCore::Root
         }
 
         // HWND_BROADCAST: у каждого top-level своя очередь — wave=1 может прийти после wave=6.
-        // Только монотонно растущий wave (wave > prev). wave==0 (системный DWM) не запускает Reapply —
-        // платформа рассылает wave>=1 через NotifyDwmColorizationChanged; coalesce — в WndCompat control window.
+        // Только монотонно растущий сгенерированный wave (1..0xFFFF, NotifyDwmColorizationChanged).
+        // wave==0 (live PostMessage) и wave>0xFFFF (системный ARGB цвета Windows при смене обоев/акцента)
+        // не должны запускать process-wide Reapply и отравлять s_reappliedColorizationWaveId.
         [[nodiscard]] bool TryConsumeReapplyForWave(uint32_t wave) noexcept
         {
-            if (wave == 0u)
+            if (wave == 0u || wave > 0xFFFFu)
                 return false;
 
             uint32_t prev = s_reappliedColorizationWaveId.load(std::memory_order_acquire);
@@ -1105,20 +1555,47 @@ namespace GlassCore::Root
                 && !Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
                 return;
 
-            [[maybe_unused]] const bool syncedOg = SyncOpenGlassFromRootGradients();
+            // lParam несёт kGlassLiveRootScope* только в нашем PostMessage(..., wParam=0, lParam=scope).
+            // В системном WM_DWMCOLORIZATIONCOLORCHANGED (смена обоев/акцента Windows) wParam = ARGB (!= 0),
+            // а lParam = fColorBlend (0 или 1) — НЕ kGlassLiveRootScopeActive (1).
+            const LPARAM effectiveLiveRootScope = (colorizationWave == 0)
+                ? liveRootScope
+                : WndCompat::kGlassLiveRootScopeInfer;
 
-            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot, liveRootScope);
+            // Внешний системный WM_DWMCOLORIZATIONCOLORCHANGED (смена обоев/акцента Windows):
+            // не синхронизируем OpenGlass DWM-ключи из per-root обработчика, чтобы не конфликтовать с Windows.
+            const bool isExternalSystemColorization =
+                (colorizationWave != 0)
+                && (liveRootScope != 0 || wave > 0xFFFFu);
+
+            if (!isExternalSystemColorization)
+            {
+                [[maybe_unused]] const bool syncedOg = SyncOpenGlassFromRootGradients();
+            }
+
+            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot, effectiveLiveRootScope);
             const bool compositionOnly =
-                WndCompat::GlassLiveRootScopeIsCompositionOnly(liveRootScope);
+                WndCompat::GlassLiveRootScopeIsCompositionOnly(effectiveLiveRootScope);
             const bool repaintOnly =
-                WndCompat::GlassLiveRootScopeIsRepaintOnly(liveRootScope);
+                WndCompat::GlassLiveRootScopeIsRepaintOnly(effectiveLiveRootScope);
 
-            RemoveRootSwcaApplyCacheEntry(hRoot);
+            // В SWCA-режиме на обычных root-окнах при broadcast WM_DWMCOLORIZATIONCHANGED
+            // (как внешнем системном, так и нашем wave>=1) не сбрасываем кэш SWCA принудительно:
+            // SwcaApplySignature включает все параметры (active/darkMode/effectType/mode/border/gradient),
+            // поэтому при реальном изменении настроек SWCA применится, а при неизменных — пропустится без мерцания.
+            const bool preserveSwcaCacheOnBroadcast =
+                (colorizationWave != 0)
+                && !IsShellTrayWindowClass(hRoot)
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+
+            if (!preserveSwcaCacheOnBroadcast)
+                RemoveRootSwcaApplyCacheEntry(hRoot);
             SetNextRootSwcaApplyReason(repaintOnly
                 ? L"COLORIZATION_REPAINT"
                 : (compositionOnly
                     ? L"COLORIZATION_LIVE"
                     : L"COLORIZATION_PER_ROOT"));
+            bool backdropApplied = true;
             if (repaintOnly)
             {
                 GlassCore::TextGlow::SoftInvalidateTextGlowClientsForRoot(hRoot);
@@ -1129,32 +1606,42 @@ namespace GlassCore::Root
             }
             else
             {
-                ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
+                backdropApplied = ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
             }
 
             if (!repaintOnly
+                && backdropApplied
                 && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             {
                 GlassCore::ExplorerFrameControl::SyncExplorerFrameBackdropHookFromRegistry();
             }
 
-            if (!IsShellTrayWindowClass(hRoot) && !repaintOnly)
+            if (!IsShellTrayWindowClass(hRoot) && !repaintOnly && backdropApplied)
             {
-                RedrawWindow(hRoot, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
+                // На Win10 (<22000) в режиме SWCA RDW_FRAME запускает WM_NCPAINT через DefWindowProc,
+                // из-за чего DWM перерисовывает заголовок окна в непрозрачный белый дефолт.
+                const bool skipWin10SwcaNcFrameRedraw =
+                    Shared::SystemHelper::g_buildNumber < 22000
+                    && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+                const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
+                    ? RDW_INVALIDATE
+                    : (RDW_INVALIDATE | RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
                 if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
                     (void)DwmFlush();
             }
 
             DebugLog(DBG_IMPORTANT,
                 L"[GlassCore][Root] COLORIZATION_PER_ROOT: hwnd=0x%p wave=%u scope=0x%lX pivot=%ld "
-                L"compositionOnly=%u repaintOnly=%u active=%u RootBackdropMode=%u",
+                L"compositionOnly=%u repaintOnly=%u active=%u applied=%u RootBackdropMode=%u",
                 hRoot,
                 wave,
-                liveRootScope,
-                WndCompat::GlassLiveRootScopePivot(liveRootScope),
+                effectiveLiveRootScope,
+                WndCompat::GlassLiveRootScopePivot(effectiveLiveRootScope),
                 compositionOnly ? 1u : 0u,
                 repaintOnly ? 1u : 0u,
                 isActive ? 1u : 0u,
+                backdropApplied ? 1u : 0u,
                 Shared::RootPolicyQuery::ReadRootBackdropMode());
             return;
         }
@@ -1227,9 +1714,13 @@ namespace GlassCore::Root
 
         // Win11 tray: не снимать BlurBehind/ExtendFrame — лишний «глухой» HWND
         // при уже выставленном SWCA Transparent.
-        const bool win11Tray =
-            isTray && Shared::SystemHelper::g_buildNumber >= 22000;
-        if (!win11Tray)
+        // Win10 (<22000) Explorer / Tray: SWCA не расширяет DWM margins, а сброс
+        // ExtendFrameIntoClientArea({0,0,0,0}) уничтожает расширенный заголовок UIRibbon (кнопки окна).
+        const bool skipFrameReset =
+            (isTray && Shared::SystemHelper::g_buildNumber >= 22000)
+            || (Shared::SystemHelper::g_buildNumber < 22000
+                && (isTray || Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot)));
+        if (!skipFrameReset)
         {
             (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
             (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
@@ -1254,11 +1745,21 @@ namespace GlassCore::Root
         }
         else
         {
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                DestroyWin10TrayBorderOverlay(hRoot);
+            }
             DebugLog(L"[GlassCore][Root] OnRootDetach (Tray): hwnd=0x%p", hRoot);
         }
 
         Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
         RemoveRootSwcaApplyCacheEntry(hRoot);
+
+        if (isTray && Shared::SystemHelper::g_buildNumber < 22000 && IsWindow(hRoot))
+        {
+            // Возврат стокового бэкдропа панели задач Win10 (паритет TranslucentTB).
+            PostMessageW(hRoot, WM_DWMCOMPOSITIONCHANGED, 1, 0);
+        }
     }
 
     void ApplyRootLiveCompositionForHwnd(HWND hRoot, bool isActive) noexcept
@@ -1302,18 +1803,15 @@ namespace GlassCore::Root
             ApplyRootSwcaBackdrop(hRoot, isActive);
     }
 
-    void ApplyRootBackdropPolicyForHwnd(HWND hRoot, bool isActive) noexcept
+    bool ApplyRootBackdropPolicyForHwnd(HWND hRoot, bool isActive) noexcept
     {
         if (ShouldSkipRoot(hRoot))
-            return;
+            return false;
         if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
-            return;
+            return false;
 
         if (IsShellTrayWindowClass(hRoot))
-        {
-            ApplyRootSwcaBackdrop(hRoot, isActive);
-            return;
-        }
+            return ApplyRootSwcaBackdrop(hRoot, isActive);
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
         GlassCore::Settings::WindowBackdropEffectContext backdrop{};
@@ -1322,18 +1820,23 @@ namespace GlassCore::Root
         if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeOff)
         {
             if (Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
+            {
                 OnRootDetach(hRoot);
-            return;
+                return true;
+            }
+            return false;
         }
 
         if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeDwm)
         {
             OnRootDwmBackdropApplyImpl(hRoot, isActive);
-            return;
+            return true;
         }
 
         if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeSwca)
-            ApplyRootSwcaBackdrop(hRoot, isActive);
+            return ApplyRootSwcaBackdrop(hRoot, isActive);
+
+        return false;
     }
 
     void ApplyRootBackdropPolicyTransitionForHwnd(HWND hRoot) noexcept
@@ -1363,7 +1866,7 @@ namespace GlassCore::Root
         {
             if (Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
                 OnRootDetach(hRoot);
-            if (!Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+            if (!IsWin11FileExplorerShellRoot(hRoot))
             {
                 RedrawWindow(hRoot, nullptr, nullptr,
                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
@@ -1376,10 +1879,15 @@ namespace GlassCore::Root
             return;
 
         ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
-        if (!Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        if (!IsWin11FileExplorerShellRoot(hRoot))
         {
-            RedrawWindow(hRoot, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            const bool skipWin10SwcaNcFrameRedraw =
+                Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+            const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
+                ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
+                : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
         }
     }
 
@@ -1462,6 +1970,8 @@ namespace GlassCore::Root
                     pfnPostRedraw();
             }
         }
+
+        RememberReapplyFingerprint(BuildReapplyPolicyFingerprint());
 
         const auto appliedRoots = Shared::RootBackdropPolicy::SnapshotGlassAppliedRootHwnds();
         DebugLog(DBG_IMPORTANT,

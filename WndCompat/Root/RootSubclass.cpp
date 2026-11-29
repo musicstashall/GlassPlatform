@@ -37,6 +37,7 @@
 #include <GlassDelphiInputBackground.h>
 #include <GlassComctlScrollHost.h>
 #include <InjectionMode.h>
+#include <Helpers/SwcaBackdrop.h>
 #include <Helpers/ThemeHelper.h>
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
@@ -93,11 +94,19 @@ namespace
         return pfn;
     }
 
-    /// Shell-root и auxiliary: SWCA на Root_Attach не вызываем —
+    /// Win11 shell-root (CabinetWClass/ExploreWClass) обслуживает ExplorerRootSubclassProc;
+    /// на Win10 (<22000) проводник идёт через общий RootSubclassProc.
+    [[nodiscard]] bool IsWin11FileExplorerShellRoot(HWND hRoot) noexcept
+    {
+        return Shared::SystemHelper::g_buildNumber >= 22000
+            && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
+    }
+
+    /// Shell-root Win11 и auxiliary: SWCA на Root_Attach не вызываем —
     /// shell Win11 обслуживает ExplorerRootSubclassProc + DwmSetWindowAttribute IAT.
     [[nodiscard]] bool ShouldSkipRootAttachSwca(HWND hRoot) noexcept
     {
-        if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        if (IsWin11FileExplorerShellRoot(hRoot))
             return true;
         if (const auto pfn = GetIsExplorerAuxiliaryRootFn())
         {
@@ -214,7 +223,7 @@ namespace
         RedrawWindow(hRoot, nullptr, nullptr,
             RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
 
-        if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        if (IsWin11FileExplorerShellRoot(hRoot))
             WndCompat::ExplorerRoot::PostExplorerChromeRedrawIfShellRoot(hRoot);
     }
 
@@ -273,6 +282,9 @@ static void ApplyRootBackdropReapplyOnOwnerThreadImpl(HWND hRoot) noexcept
         return;
     if (WndCompat::IsShuttingDown())
         return;
+
+    // GlassShared — статическая библиотека: синхронизируем копию кэша RootBackdropMode в WndCompat.dll.
+    Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
 
     const bool allowed = WndCompat::IsGlassVisualsAllowed();
     GlassShared::GlassMarkRootBackdropAllowed(hRoot, allowed);
@@ -1046,13 +1058,56 @@ namespace
         {
             if (WndCompat::WinEventHook_GetMode() != Shared::InjectionMode::Full)
                 break;
+            Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
             if (auto* hp = WndCompat::Root::GetRootEventProvider())
             {
                 if (hp->OnRootDwmColorizationChanged)
                     hp->OnRootDwmColorizationChanged(hWnd, wParam, lParam);
             }
-            WndCompat::PostDwmColorizationDispatch(wParam);
+            if (lParam == 0 && wParam >= 1 && wParam <= 0xFFFFu)
+                WndCompat::PostDwmColorizationDispatch(wParam);
             break;
+        }
+
+        case WM_ENTERSIZEMOVE:
+        {
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SetWin10SizeMoveActive(hWnd, true);
+            }
+            break;
+        }
+
+        case WM_EXITSIZEMOVE:
+        {
+            const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SetWin10SizeMoveActive(hWnd, false);
+            }
+            return lr;
+        }
+
+        case WM_WINDOWPOSCHANGED:
+        {
+            const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hWnd);
+            }
+            return lr;
         }
 
             // ── Чёрный фон (основа прозрачности через DWM blur) ──────────────────
@@ -1065,9 +1120,10 @@ namespace
                 return erased != 0 ? erased : TRUE;
             }
 
-            // Shell-проводник на RootSubclassProc (GLASS_DIAG_EXPLORER_USE_ROOT_SUBCLASS): как ExplorerRootSubclass —
-            // не заливаем клиент чёрным, иначе SWCA/DWM не видны (полное «чёрное окно»).
-            if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hWnd))
+            // Shell-проводник Win11 на RootSubclassProc (GLASS_DIAG_EXPLORER_USE_ROOT_SUBCLASS): как ExplorerRootSubclass —
+            // не заливаем клиент чёрным, иначе XAML-мост/SWCA/DWM не видны (полное «чёрное окно»).
+            // На Win10 (<22000) CabinetWClass — классическое Win32-окно и нуждается в чёрной базе под стекло.
+            if (IsWin11FileExplorerShellRoot(hWnd))
                 break;
 
             // VCL-таблицы (TStringGrid/TDrawGrid/TShownValueList) стирают фон
@@ -1222,7 +1278,7 @@ namespace
             if (!GlassShared::GlassIsBackdropAllowedForHwnd(hWnd))
                 break;
 
-            if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hWnd))
+            if (IsWin11FileExplorerShellRoot(hWnd))
                 break;
 
             const GlassShared::GlassControlKind kind = GlassShared::GlassGetWindowKind(hWnd);
@@ -1266,6 +1322,8 @@ namespace
                 Shared::RootNcActiveCache::Set(hWnd, nowNcActive);
 
             // SWCA backdrop на NCACTIVATE — только pre-Win11; Win11 — IAT CAPTION_COLOR / hooks.
+            // Применяем ПОСЛЕ DefSubclassProc: на Win10 вызов DefSubclassProc(WM_NCACTIVATE) поверх
+            // уже применённого SWCA зарисовывает фон под текстом заголовка белым цветом светлой темы.
             if (ncStateChanged
                 && Shared::SystemHelper::g_buildNumber < 22000
                 && !WndCompat::RootBackdropRefreshThrottle::ShouldSkip(hWnd)
@@ -1299,6 +1357,14 @@ namespace
             }
 
             // После обработки меню — ОС уже согласовала foreground; иначе GetForegroundWindow в Refresh устаревает.
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop()
+                && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd))
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hWnd);
+            }
             WndCompat::FinalizeGlassCoreRootActivationVisualUpdate(hWnd, ncActive);
             return lr;
         }
@@ -1323,6 +1389,7 @@ namespace
             break;
 
         case WM_NCDESTROY:
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hWnd);
             RootHandleRootAttachedWndNcDestroy(hWnd);
             break;
 
@@ -1681,6 +1748,10 @@ namespace
 {
     void ApplyBackdropPolicyToTrackedRootsImpl() noexcept
     {
+        // GlassShared — статическая библиотека: без refresh кэш RootBackdropMode в WndCompat.dll
+        // остаётся старым после переключения DWM↔SWCA↔Off в GlassCore_ReapplyOpenRootBackdrops.
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         const bool allowed = WndCompat::IsGlassVisualsAllowed();
 
         if (!allowed)
@@ -1780,15 +1851,22 @@ namespace WndCompat
             return rWnd && rWnd == rFg;
         }();
 
-        if (!Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        const bool isWin11ExplorerShellRoot = IsWin11FileExplorerShellRoot(hRoot);
+        const bool skipWin10SwcaNcFrameRedraw =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+
+        if (!isWin11ExplorerShellRoot)
         {
-            RedrawWindow(hRoot, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
+            const UINT preRdwFlags = skipWin10SwcaNcFrameRedraw
+                ? (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN)
+                : (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
+            RedrawWindow(hRoot, nullptr, nullptr, preRdwFlags);
         }
 
         if (auto* provider = WndCompat::Root::GetRootEventProvider())
         {
-            if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+            if (isWin11ExplorerShellRoot)
             {
                 if (Shared::RootPolicyQuery::UsesSwcaBackdrop())
                     WndCompat::ExplorerRoot::ApplyShellBackdropOnBackdropEnabled(hRoot);
@@ -1811,7 +1889,7 @@ namespace WndCompat
             }
         }
 
-        if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        if (isWin11ExplorerShellRoot)
         {
             RedrawWindow(hRoot, nullptr, nullptr,
                 RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
@@ -1819,8 +1897,10 @@ namespace WndCompat
             return;
         }
 
-        RedrawWindow(hRoot, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+        const UINT postRdwFlags = skipWin10SwcaNcFrameRedraw
+            ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
+            : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+        RedrawWindow(hRoot, nullptr, nullptr, postRdwFlags);
     }
 
     void Root_AttachDropDownNotify(HWND hWnd) noexcept
@@ -1926,6 +2006,9 @@ namespace WndCompat
         // вызове из разных потоков (initial scan thread + WinEvent callback threads).
         if (!WndCompat::Root::ExplorerBridge::TryRegisterRootWindowForAttach(hRoot))
             return;
+
+        // Обновляем локальный кэш RootBackdropMode в WndCompat.dll до маркировки и выбора DWM/SWCA.
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
 
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
@@ -2049,7 +2132,7 @@ namespace WndCompat
         if (!IsWindow(hRoot))
             return;
 
-        if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+        if (IsWin11FileExplorerShellRoot(hRoot))
         {
             ExplorerRoot::Detach(hRoot);
             return;
@@ -2270,6 +2353,8 @@ namespace WndCompat
 
     void PostLiveRootBackdropReapplyImpl(RootLiveBackdropScope scope) noexcept
     {
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         if (!Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
             return;
 
@@ -2306,6 +2391,8 @@ namespace WndCompat
 
     void PostLiveRootColorizationToAppliedRootsImpl(const LPARAM liveRootScope) noexcept
     {
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         if (!Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
             return;
 

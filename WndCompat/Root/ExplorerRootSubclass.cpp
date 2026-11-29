@@ -372,12 +372,14 @@ namespace WndCompat
         {
             if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
                 break;
+            Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
             if (auto* hp = Root::GetRootEventProvider())
             {
                 if (hp->OnRootDwmColorizationChanged)
                     hp->OnRootDwmColorizationChanged(hWnd, wParam, lParam);
             }
-            WndCompat::PostDwmColorizationDispatch(wParam);
+            if (lParam == 0 && wParam >= 1 && wParam <= 0xFFFFu)
+                WndCompat::PostDwmColorizationDispatch(wParam);
             break;
         }
 
@@ -516,6 +518,8 @@ namespace WndCompat::ExplorerRoot
         if (!Root::ExplorerBridge::TryRegisterRootWindowForAttach(hRoot))
             return;
 
+        Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
 
@@ -585,6 +589,8 @@ namespace WndCompat::ExplorerRoot
     {
         if (!IsWindow(hRoot))
             return;
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+            return;
         if (!Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             return;
 
@@ -632,6 +638,10 @@ namespace WndCompat::ExplorerRoot
         const std::unordered_map<ATOM, WndCompat::Root::ExplorerBridge::ClassBrushEntry>& classBrushes,
         DWORD curTid)
     {
+        // На Win10 (<22000) CabinetWClass/ExploreWClass ведутся через общий RootSubclassProc.
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+            return;
+
         for (HWND hWnd : windows)
         {
             if (!IsWindow(hWnd))

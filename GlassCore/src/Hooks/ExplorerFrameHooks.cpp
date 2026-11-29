@@ -315,6 +315,8 @@ namespace GlassCore::ExplorerFrameControl
 
         [[nodiscard]] bool ShouldForceFullFrameMarginsForExplorerShellRoot(HWND hWnd) noexcept
         {
+            // На Win10 (<22000) без OpenGlass/DWMBlurGlass расширение DWM-фрейма {-1,-1,-1,-1}
+            // заливает всю клиентскую область непрозрачным цветом рамки/заголовка поверх SWCA.
             if (Shared::SystemHelper::g_buildNumber < 22000)
                 return false;
             if (ShouldPassthroughExplorerFrameHooks(hWnd))
@@ -739,6 +741,13 @@ namespace GlassCore::ExplorerFrameControl
                     hrPassthrough,
                     dwAttribute);
                 return hrPassthrough;
+            }
+
+            // На Win10 (<22000) отсутствуют DWMWA_SYSTEMBACKDROP_TYPE (38) и DWMWA_CAPTION_COLOR (35);
+            // бэкдроп CabinetWClass/ExploreWClass управляется RootSubclassProc + RootEvents.
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                return orig(hwnd, dwAttribute, pvAttribute, cbAttribute);
             }
 
             // RootBackdropMode: DWM (1) — path 1+2 ниже (подмена + orig, анимация active/inactive).

@@ -4,6 +4,7 @@
 #include <Core/Intercept/HookDispatcher.h>
 #include <Subsystems/RootSwcaGradient.h>
 #include <RootBackdropPolicy.h>
+#include <SystemHelper.h>
 #include <TrayBorderDrawMode.h>
 
 #include <DebugLog.h>
@@ -85,8 +86,9 @@ namespace GlassCore::Hooks::TaskbarHooks
 
         [[nodiscard]] bool IsXamlPaintPath() noexcept
         {
-            return Shared::TrayBorderDrawMode::ReadFromRegistry()
-                == Shared::TrayBorderDrawMode::Mode::Xaml;
+            return Shared::SystemHelper::g_buildNumber >= 22000
+                && Shared::TrayBorderDrawMode::ReadFromRegistry()
+                    == Shared::TrayBorderDrawMode::Mode::Xaml;
         }
 
         /// WCA_ACCENT_POLICY: TRANSPARENT_GRADIENT + gradient=0 (как в трассах Taskbar.dll на трей).
@@ -175,7 +177,43 @@ namespace GlassCore::Hooks::TaskbarHooks
                 return orig(hwnd, pAttrData);
             }
 
-            // DWM path: глотаем «пустой» Accent от Taskbar и переутверждаем Glass SWCA.
+            // Win10 (<22000): Taskbar.dll отсутствует, SWCA на Shell_*TrayWnd вызывает сам explorer.exe
+            // (при фокусе, открытии Пуска, разворачивании окна, WM_DWMCOMPOSITIONCHANGED и т.п.)
+            // с системным GRADIENT/BLUR/ACRYLIC. Глотаем любой WCA_ACCENT_POLICY от explorer.exe
+            // и переутверждаем Glass SWCA (паритет TranslucentTB SWCADetour).
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                if (!pAttrData || !pAttrData->pData
+                    || pAttrData->attribute != kWcaAccentPolicy
+                    || pAttrData->dataSize < sizeof(TrayAccentPolicy))
+                {
+                    return orig(hwnd, pAttrData);
+                }
+
+                if (!Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hwnd))
+                    return orig(hwnd, pAttrData);
+
+                thread_local bool s_inWin10HookReapply{};
+                if (s_inWin10HookReapply)
+                    return orig(hwnd, pAttrData);
+
+                s_inWin10HookReapply = true;
+                auto reapplyGuard = wil::scope_exit([&]() noexcept { s_inWin10HookReapply = false; });
+
+                const auto* const pol = reinterpret_cast<const TrayAccentPolicy*>(pAttrData->pData);
+                DebugLog(
+                    DBG_NORMAL,
+                    L"[GlassCore][TaskbarHooks] Win10 SWCA intercept hwnd=0x%p state=%u flags=0x%X grad=0x%08X -> reapply",
+                    hwnd,
+                    pol->AccentState,
+                    pol->AccentFlags,
+                    pol->dwGradientColor);
+
+                GlassCore::Root::ReapplyTrayRootSwcaAfterTaskbarAccent(hwnd);
+                return TRUE;
+            }
+
+            // DWM path (Win11): глотаем «пустой» Accent от Taskbar.dll и переутверждаем Glass SWCA.
             if (!IsTraySwallowAccentPolicy(pAttrData))
                 return orig(hwnd, pAttrData);
 
@@ -216,10 +254,9 @@ namespace GlassCore::Hooks::TaskbarHooks
                 it->second.moduleAddress = taskbarBase;
 
             if (enable)
-                it->second.EnableHook(HK_SWCA, true);
-            else
-                it->second.DisableAllHooks();
+                return it->second.EnableHook(HK_SWCA, true);
 
+            it->second.DisableAllHooks();
             return true;
         }
 
@@ -231,15 +268,41 @@ namespace GlassCore::Hooks::TaskbarHooks
             return;
 
         const HMODULE taskbar = GetModuleHandleW(L"Taskbar.dll");
-        if (!taskbar)
+        if (taskbar)
+        {
+            // Win11: IAT на Taskbar.dll всегда ON (DWM — защита Glass SWCA; XAML — clear HWND).
+            (void)EnableHooksInternal(reinterpret_cast<PVOID>(taskbar), true); // NOLINT
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCore][TaskbarHooks] Sync paintPath: SWCA IAT ON (Taskbar.dll, BorderDrawMode=%u)",
+                IsXamlPaintPath() ? 1u : 0u);
             return;
+        }
 
-        // IAT всегда ON: DWM — защита Glass SWCA; XAML — clear HWND от тинта Taskbar.
-        (void)EnableHooksInternal(reinterpret_cast<PVOID>(taskbar), true); // NOLINT
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassCore][TaskbarHooks] Sync paintPath: SWCA IAT ON (BorderDrawMode=%u)",
-            IsXamlPaintPath() ? 1u : 0u);
+        // Win10 (<22000): Taskbar.dll нет — SWCA на Shell_*TrayWnd вызывает explorer.exe (и/или twinui.pcshell.dll).
+        if (Shared::SystemHelper::g_buildNumber < 22000 && IsCurrentProcessExplorerExe())
+        {
+            if (const HMODULE hExplorer = GetModuleHandleW(nullptr))
+            {
+                if (EnableHooksInternal(reinterpret_cast<PVOID>(hExplorer), true)) // NOLINT
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT explorer.exe base=0x%p ok=1",
+                        static_cast<void*>(hExplorer));
+                }
+            }
+            if (const HMODULE hTwinUi = GetModuleHandleW(L"twinui.pcshell.dll"))
+            {
+                if (EnableHooksInternal(reinterpret_cast<PVOID>(hTwinUi), true)) // NOLINT
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassCore][TaskbarHooks] Sync Win10: SWCA IAT twinui.pcshell.dll base=0x%p ok=1",
+                        static_cast<void*>(hTwinUi));
+                }
+            }
+        }
     }
 
     void OnTaskbarModuleLoaded(HMODULE module, PCWSTR baseName) noexcept
