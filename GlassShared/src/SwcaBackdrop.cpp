@@ -153,11 +153,10 @@ namespace Shared::SwcaBackdrop
         // GRADIENT_COLOR и MODERN_ACRYLIC_RECIPE в BWM совпадают по биту (1<<1).
         constexpr DWORD kAccentGradientOrModernRecipe = (1u << 1);
         // DwmpUpdateAccentBlurRect (dwmapi.dll ordinal 159) — клиппинг SWCA-бэкдропа
-        // по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS на Win10 (<22000) для окон
-        // с WS_THICKFRAME (убирает ~7-8px выступ на невидимой рамке ресайза).
-        // Бит 1<<9 (0x200) = ACCENT_ENABLE_BLUR_RECT; маска 0xE00 (3584) — проверенная
-        // комбинация Win10 CAccent (ExplorerBlurMica / DWMBlurGlass).
-        constexpr DWORD kAccentEnableBlurRect = (1u << 9) | (1u << 10) | (1u << 11);
+        // по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS на Win10 (<22000).
+        // В udwm.dll CAccent проверяет именно бит 1<<9 (0x200 = ACCENT_ENABLE_BLUR_RECT)
+        // без лишних битов 0x400|0x800 (которые в маске 0xE00 ломали заливку eff=1/2).
+        constexpr DWORD kAccentEnableBlurRect = (1u << 9);
         constexpr DWORD kWcaAccentPolicy = 19u;
         constexpr wchar_t kWin10BlurRectActiveProp[] = L"GlassPlatform.Win10AccentBlurRect";
 
@@ -488,33 +487,28 @@ namespace Shared::SwcaBackdrop
         }
 
         // Win10 (<22000): для топ-левел окон с рамкой (WS_THICKFRAME и неизменяемые WS_DLGFRAME/WS_CAPTION)
-        // включаем ACCENT_ENABLE_BLUR_RECT (0xE00), чтобы DwmpUpdateAccentBlurRect обрезал SWCA точно по
-        // DWMWA_EXTENDED_FRAME_BOUNDS.
-        // Важно: в udwm.dll Win10 маска 0xE00 конфликтует с заливкой ACCENT_ENABLE_GRADIENT_COLOR (0x2):
-        //   - для ACCENT_ENABLE_GRADIENT (1, eff=2) и ACCENT_ENABLE_TRANSPARENTGRADIENT (2, eff=1)
-        //     выставление 0xE00 делает окно полностью прозрачным (фон пропадает);
-        //   - для ACCENT_ENABLE_BLURBEHIND (3, eff=3) с ненулевой альфой 0x200 конфликтует с 0x2.
-        // Поэтому 0xE00 применяем только для Acrylic (4) и BlurBehind (3) без тинта (alpha == 0).
+        // включаем чистый бит ACCENT_ENABLE_BLUR_RECT (0x200, без 0x400|0x800), чтобы
+        // DwmpUpdateAccentBlurRect обрезал SWCA точно по DWMWA_EXTENDED_FRAME_BOUNDS
+        // на всех активных эффектах Win10 (eff=1, 2, 3, 4).
         const bool useWin10BlurRect =
             isWin10
             && !flyoutBackdrop
             && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
-            && IsWin10ClipEligibleRootHwnd(hwnd)
-            && (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
-                || (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
-                    && (((accent.dwGradientColor >> 24) & 0xFFu) == 0u)));
+            && IsWin10ClipEligibleRootHwnd(hwnd);
 
         if (useWin10BlurRect)
         {
-            if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
+            if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
+                && (((accent.dwGradientColor >> 24) & 0xFFu) == 0u))
+            {
                 accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+            }
             accent.AccentFlags |= kAccentEnableBlurRect;
         }
         else if (isWin10 && !flyoutBackdrop)
         {
-            // Сбрасываем blur-rect ДО вызова SWCA без 0xE00: если сначала снять флаг,
-            // udwm.dll может проигнорировать {-1,0,0,0} и оставить «залипший» clip rect
-            // от предыдущего eff=4 (например при переключении 4 → 3/2/1).
+            // Сбрасываем blur-rect ДО вызова SWCA без 0x200, чтобы udwm.dll не оставлял
+            // старый clip rect при отключении эффекта (eff=0 / detach).
             SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
         }
 
