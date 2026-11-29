@@ -1152,8 +1152,6 @@ namespace GlassCore::Animation
                 snapRoot.reset();
 
                 (void)DwmFlush();
-                GlassCore::FlyoutFrame::LogWin10PostUncloakSurfaceDiag(
-                    hWnd, isMenu ? L"Menu" : (IsWindowClass(hWnd, L"ComboLBox") ? L"ComboLBox" : L"DropDown"));
             }
             else
             {
