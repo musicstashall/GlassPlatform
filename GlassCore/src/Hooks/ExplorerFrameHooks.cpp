@@ -315,10 +315,12 @@ namespace GlassCore::ExplorerFrameControl
 
         [[nodiscard]] bool ShouldForceFullFrameMarginsForExplorerShellRoot(HWND hWnd) noexcept
         {
+            // На Win10 (<22000) без OpenGlass/DWMBlurGlass расширение DWM-фрейма {-1,-1,-1,-1}
+            // заливает всю клиентскую область непрозрачным цветом рамки/заголовка поверх SWCA.
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+                return false;
             if (ShouldPassthroughExplorerFrameHooks(hWnd))
                 return false;
-            if (Shared::SystemHelper::g_buildNumber < 22000)
-                return Shared::RootPolicyQuery::UsesSwcaBackdrop();
             return true;
         }
 

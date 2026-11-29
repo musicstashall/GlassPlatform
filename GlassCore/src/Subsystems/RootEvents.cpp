@@ -775,50 +775,6 @@ namespace GlassCore::Root
             return false;
         }
 
-        /// Win10 (<22000): проверяет, безопасно ли расширять DWM-фрейм ({-1,-1,-1,-1})
-        /// для классического root-окна под SWCA (исключаем UWP/ApplicationFrameWindow,
-        /// безредиректные окна и не-GA_ROOT).
-        bool ShouldExtendWin10SwcaRootFrame(HWND hRoot) noexcept
-        {
-            if (!hRoot || !IsWindow(hRoot))
-                return false;
-            if (GetAncestor(hRoot, GA_ROOT) != hRoot)
-                return false;
-
-            const LONG_PTR exStyle = GetWindowLongPtrW(hRoot, GWL_EXSTYLE);
-            if ((exStyle & WS_EX_NOREDIRECTIONBITMAP) != 0)
-                return false;
-
-            wchar_t cls[64]{};
-            if (GetClassNameW(hRoot, cls, static_cast<int>(std::size(cls))) > 0)
-            {
-                if (_wcsicmp(cls, L"ApplicationFrameWindow") == 0
-                    || _wcsicmp(cls, L"CASCADIA_HOSTING_WINDOW_CLASS") == 0)
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        /// Win10 (<22000) Explorer: восстанавливает верхний margin заголовка/UIRibbon
-        /// вместо {0,0,0,0}, чтобы при снятии SWCA не пропадали кнопки заголовка.
-        void RestoreWin10ExplorerStockTopMargin(HWND hRoot) noexcept
-        {
-            if (!hRoot || !IsWindow(hRoot))
-                return;
-            int capH = GlassCore::ExplorerFrameControl::GetExplorerStockTopMargin(hRoot);
-            if (capH <= 0)
-            {
-                capH = GetSystemMetrics(SM_CYCAPTION)
-                    + GetSystemMetrics(SM_CYSIZEFRAME)
-                    + GetSystemMetrics(SM_CXPADDEDBORDER);
-            }
-            const MARGINS stockMargins{ 0, 0, capH, 0 };
-            (void)DwmExtendFrameIntoClientArea(hRoot, &stockMargins);
-        }
-
         /// Общая логика SWCA применения backdrop для root-окон.
         bool ApplyRootSwcaBackdrop(HWND hRoot, bool active) noexcept
         {
@@ -942,21 +898,14 @@ namespace GlassCore::Root
             }
 
             // Win10 (<22000):
-            // На Windows 10 (18363 и др.) SetWindowCompositionAttribute(WCA_ACCENT_POLICY)
-            // для уже видимых окон оставляет старый непрозрачный белый NC-фон заголовка при
-            // MARGINS{0,0,0,0}, а обнуление margins для CabinetWClass ломает кнопки UIRibbon.
-            // Паритет Translucent Windows (Win10) / MicaForEveryone:
-            //   1) не обнуляем margins в {0,0,0,0} при активном SWCA-эффекте;
-            //   2) применяем SWCA-эффект (ApplyBackdropEffect);
-            //   3) расширяем DWM-фрейм на всё окно DwmExtendFrameIntoClientArea({-1,-1,-1,-1}),
-            //      что синхронно переводит CTopLevelWindow::UpdateNCAreaBackground на стекло
-            //      как для новых, так и для уже открытых до старта окон (включая Проводник).
+            // 1) Не вызываем DwmExtendFrameIntoClientArea({-1,-1,-1,-1}): без OpenGlass/DWMBlurGlass
+            //    на Win10 18363 DWM-фрейм непрозрачный, и его расширение заливает всю клиентскую
+            //    область сплошным цветом заголовка поверх SWCA.
+            // 2) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) не обнуляем margins в {0,0,0,0} —
+            //    сохраняем нативный верхний margin, чтобы на деактивации не пропадали кнопки окна.
+            // 3) На повторных REAPPLY/NCACTIVATE не сбрасываем DWM-фрейм и DwmEnableBlurBehindWindow(FALSE).
             const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
             const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
-            const bool win10ExtendFullFrame =
-                isWin10
-                && backdrop.effectType >= 1u
-                && ShouldExtendWin10SwcaRootFrame(hRoot);
 
             if (!isWin10)
             {
@@ -971,13 +920,8 @@ namespace GlassCore::Root
             }
             else
             {
-                if (!win10ExtendFullFrame)
-                {
-                    if (explorerShellRoot)
-                        RestoreWin10ExplorerStockTopMargin(hRoot);
-                    else if (!wasAlreadyApplied || backdrop.effectType == 0u)
-                        (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-                }
+                if (!explorerShellRoot && (!wasAlreadyApplied || backdrop.effectType == 0u))
+                    (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
                 const bool skipWin10BlurReset =
                     wasAlreadyApplied
@@ -999,16 +943,6 @@ namespace GlassCore::Root
             // effectType уже engine-нативный (0-8), маппинг не нужен.
             // На Win10 ApplyBackdropEffect сам вызывает EnableWindowDarkMode один раз (без дублей).
             GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
-
-            if (win10ExtendFullFrame)
-            {
-                const HRESULT extHr = Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, true);
-                DebugLog(DBG_IMPORTANT,
-                    L"[GlassCore][Root] Win10 SWCA ExtendFrame(-1) hwnd=0x%p explorer=%d hr=0x%08X",
-                    hRoot,
-                    explorerShellRoot ? 1 : 0,
-                    static_cast<unsigned>(extHr));
-            }
 
             // FileBrows SetWindowBlur Win11 22000–22499: после SWCA — DWMWA_CAPTION_COLOR
             // (донор: effType 0/1 с StartAero; у нас UI-типы 1–4, Mica — kRootEngineEffectMica).
@@ -1772,25 +1706,16 @@ namespace GlassCore::Root
 
         // Win11 tray: не снимать BlurBehind/ExtendFrame — лишний «глухой» HWND
         // при уже выставленном SWCA Transparent.
-        // Win10 (<22000) Tray: не трогаем DwmExtendFrame/BlurBehind (паритет TranslucentTB).
-        // Win10 (<22000) Explorer: вместо {0,0,0,0} восстанавливаем верхний margin заголовка/UIRibbon,
-        // чтобы при снятии SWCA не пропадали кнопки заголовка.
-        const bool isWin10Explorer =
-            Shared::SystemHelper::g_buildNumber < 22000
-            && !isTray
-            && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
-        const bool skipFrameReset = isTray || isWin10Explorer;
+        // Win10 (<22000) Explorer / Tray: SWCA не расширяет DWM margins, а сброс
+        // ExtendFrameIntoClientArea({0,0,0,0}) уничтожает расширенный заголовок UIRibbon (кнопки окна).
+        const bool skipFrameReset =
+            (isTray && Shared::SystemHelper::g_buildNumber >= 22000)
+            || (Shared::SystemHelper::g_buildNumber < 22000
+                && (isTray || Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot)));
         if (!skipFrameReset)
         {
             (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
             (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-        }
-        else if (isWin10Explorer)
-        {
-            (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
-            RestoreWin10ExplorerStockTopMargin(hRoot);
-            GlassCore::ExplorerFrameControl::ClearExplorerIATExtendMarker(hRoot);
-            GlassCore::ExplorerFrameControl::ClearExplorerStockTopMarginMarker(hRoot);
         }
 
         if (!isTray)
