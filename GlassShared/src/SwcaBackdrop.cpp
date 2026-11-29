@@ -6,6 +6,7 @@
 #include <Helpers/RegHelper.h>
 #include <Helpers/SystemHelper.h>
 #include <Helpers/WinApiUtils.h>
+#include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
 
 
@@ -453,7 +454,14 @@ namespace Shared::SwcaBackdrop
             }
             else
             {
-                if (!win10ShellTray)
+                // На Win10 (<22000) для уже получившего Glass backdrop root-окна не вызываем
+                // повторно DwmEnableBlurBehindWindow(FALSE) на каждом REAPPLY/NCACTIVATE,
+                // чтобы не сбрасывать состояние NC-рамки DWM.
+                const bool skipWin10RedundantBlurReset =
+                    !windowTransparent
+                    && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
+                    && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hwnd);
+                if (!win10ShellTray && !skipWin10RedundantBlurReset)
                 {
                     DwmMakeWindowTransparent(hwnd, windowTransparent);
                 }

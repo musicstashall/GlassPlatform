@@ -942,15 +942,19 @@ namespace GlassCore::Root
             // 1) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) НЕ вызываем
             //    DwmExtendFrameIntoClientArea({0,0,0,0}) — иначе обнуляется расширенная верхняя
             //    область заголовка UIRibbon и на деактивации пропадают кнопки Свернуть/Развернуть/Закрыть.
-            // 2) Для обычных Win32-окон (!explorerShellRoot) DwmExtendFrameIntoClientArea({0,0,0,0})
-            //    необходим перед SWCA, чтобы dwm.exe перестроил неклиентский заголовок под стекло
-            //    (без него строка заголовка в светлой теме рисуется на белом непрозрачном фоне).
-            // 3) Если окно уже в активном SWCA Acrylic (4), не сбрасываем DWM-фрейм повторно на NCACTIVATE.
+            // 2) Если окно уже получило Glass backdrop (wasAlreadyApplied) или находится в активном
+            //    SWCA Acrylic (4), не сбрасываем DWM-фрейм/blur повторно на REAPPLY/NCACTIVATE.
             const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
             const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
+            const bool needWin10VisibleNcRefresh =
+                isWin10
+                && !wasAlreadyApplied
+                && backdrop.effectType >= 1u
+                && ShouldRefreshWin10VisibleTitlebarNc(hRoot);
             const bool win10SkipDwmReset =
                 isWin10
                 && (explorerShellRoot
+                    || wasAlreadyApplied
                     || (backdrop.effectType >= 4u
                         && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot)));
 
@@ -972,21 +976,21 @@ namespace GlassCore::Root
 
             GlassCore::EffectHelper::EnableWindowDarkMode(hRoot, darkMode);
             GlassCore::Settings::WindowBackdropEffectContext mappedBackdrop = backdrop;
-            // effectType уже engine-нативный (0-8), маппинг не нужен.
-            GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
 
             // Win10 (<22000): если окно уже было видимо к моменту первого SWCA (уже открытые до старта
             // платформы окна или быстрые окна, успевшие показаться до завершения загрузки DLL),
-            // udwm.dll!CTopLevelWindow сохраняет старый непрозрачный NC-визуал заголовка даже после
-            // SWCA / RDW_FRAME / SWP_FRAMECHANGED. Однократное переключение DWMWA_NCRENDERING_POLICY
-            // (DISABLED → DwmFlush → USEWINDOWSTYLE) заставляет DWM пересоздать NC-рамку под SWCA.
-            bool win10DidVisibleNcRefresh = false;
-            if (isWin10
-                && !wasAlreadyApplied
-                && backdrop.effectType >= 1u
-                && ShouldRefreshWin10VisibleTitlebarNc(hRoot))
+            // udwm.dll!CTopLevelWindow сохраняет старый непрозрачный NC-визуал заголовка.
+            // Строгий детерминированный порядок (аналог нового окна до ShowWindow):
+            //   1) ACCENT_DISABLED (0) + DWMNCRP_DISABLED → DwmFlush() (удаляем старую NC-рамку и accent);
+            //   2) ApplyBackdropEffect (переход 0 → 3/4, пока NC-рамки нет) → DwmFlush();
+            //   3) DWMNCRP_USEWINDOWSTYLE → DwmFlush() (DWM создаёт NC-рамку уже поверх активного SWCA,
+            //      без последующего DwmEnableBlurBehindWindow(FALSE)).
+            if (needWin10VisibleNcRefresh)
             {
                 s_inWin10VisibleNcRefresh = true;
+
+                GlassCore::EffectHelper::SetWindowBackdrop(
+                    hRoot, FALSE, 0, GlassCore::EffectHelper::EffectType::None);
 
                 DWMNCRENDERINGPOLICY disableNc = DWMNCRP_DISABLED;
                 const HRESULT disHr = DwmSetWindowAttribute(
@@ -995,24 +999,33 @@ namespace GlassCore::Root
                 if (SUCCEEDED(disHr))
                 {
                     (void)DwmFlush();
+
+                    GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
+                    (void)DwmFlush();
+
                     DWMNCRENDERINGPOLICY restoreNc = DWMNCRP_USEWINDOWSTYLE;
                     resHr = DwmSetWindowAttribute(
                         hRoot, DWMWA_NCRENDERING_POLICY, &restoreNc, sizeof(restoreNc));
-
-                    // Повторно применяем SWCA поверх пересозданной DWM NC-рамки
-                    // (без повторного сброса DwmExtendFrame/BlurBehind).
+                    (void)DwmFlush();
+                }
+                else
+                {
                     GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
-                    win10DidVisibleNcRefresh = true;
                 }
 
                 s_inWin10VisibleNcRefresh = false;
 
                 DebugLog(DBG_IMPORTANT,
-                    L"[GlassCore][Root] Win10 visible NC refresh hwnd=0x%p explorer=%d disHr=0x%08X resHr=0x%08X",
+                    L"[GlassCore][Root] Win10 visible NC refresh (v2) hwnd=0x%p explorer=%d disHr=0x%08X resHr=0x%08X",
                     hRoot,
                     explorerShellRoot ? 1 : 0,
                     static_cast<unsigned>(disHr),
                     static_cast<unsigned>(resHr));
+            }
+            else
+            {
+                // effectType уже engine-нативный (0-8), маппинг не нужен.
+                GlassCore::Settings::ApplyBackdropEffect(hRoot, darkMode, mappedBackdrop);
             }
 
             // FileBrows SetWindowBlur Win11 22000–22499: после SWCA — DWMWA_CAPTION_COLOR
@@ -1062,7 +1075,7 @@ namespace GlassCore::Root
 
             Shared::RootBackdropPolicy::NotifyGlassAppliedRootBackdrop(hRoot);
 
-            if (explorerShellRoot || win10DidVisibleNcRefresh)
+            if (explorerShellRoot)
                 (void)DwmFlush();
             return true;
         }
