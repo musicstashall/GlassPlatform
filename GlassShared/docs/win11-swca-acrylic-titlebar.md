@@ -53,6 +53,22 @@
 активация, а повторный `DwmEnableBlurBehindWindow` после SWCA не нужен. `TriggerWindowNCRendering` здесь не
 используется: он шлёт `WM_NCACTIVATE` и может перезапустить apply → петля posted-сообщений.
 
+## ET5 «современный акрил» и альфа тинта
+
+На Win11 ET5 применяется как `ACCENT_ENABLE_ACRYLICBLURBEHIND` + `AccentFlags |= 0x2`
+(`MODERN_ACRYLIC_RECIPE`). Практика показывает: этот рецепт **игнорирует альфу**
+`GradientColor` — активное и неактивное окно с разной альфой выглядят одинаково, и
+интерполяция альфы не видна.
+
+Поэтому для **root-окна** при ET5:
+- если в `Root\Active` и `Root\Inactive` альфы тинта различаются, root применяется
+  с `AccentFlags = 0` (классический рецепт, альфа учитывается) — иначе per-state
+  прозрачность и её анимация невозможны;
+- если альфы одинаковые, остаётся `MODERN_ACRYLIC_RECIPE`.
+
+Это касается только root-окна; popup/menu/ET5 не меняются. В логе:
+`Win11 ET5: per-state alpha differs; root uses classic acrylic recipe …`.
+
 ## Анимация тинта active↔inactive (S3)
 
 Для `ET 4/5` на Win11 при `WM_NCACTIVATE` и explorer-пути `CAPTION_COLOR` (`reason=NCACTIVATE`,
