@@ -8,9 +8,12 @@
 #include <Helpers/WinApiUtils.h>
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
+#include <RootSwcaRegistryQuery.h>
+#include <Helpers/ThemeHelper.h>
 #include <GlassMessages.h>
 
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -487,6 +490,37 @@ namespace Shared::SwcaBackdrop
                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
+        /// Win11 ET5 «современный акрил» (AccentFlags |= 0x2) на практике игнорирует
+        /// альфу GradientColor: активное/неактивное состояние выглядят одинаково.
+        /// Если в Root\Active|Inactive заданы разные альфы, для root используем
+        /// классический рецепт (flags=0), который альфу учитывает.
+        [[nodiscard]] bool Win11PerStateTintAlphaDiffers() noexcept
+        {
+            const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
+            const DWORD active = Shared::RootSwcaRegistryQuery::ReadRootGradientArgb(darkMode, true);
+            const DWORD inactive = Shared::RootSwcaRegistryQuery::ReadRootGradientArgb(darkMode, false);
+            return ((active ^ inactive) & 0xFF000000u) != 0u;
+        }
+
+        [[nodiscard]] DWORD ResolveWin11AcrylicTintFlags(int effectTypeReg) noexcept
+        {
+            if (effectTypeReg != 5)
+                return 0u;
+            if (Win11PerStateTintAlphaDiffers())
+            {
+                static std::atomic<bool> logged{ false };
+                if (!logged.exchange(true, std::memory_order_relaxed))
+                {
+                    DebugLog(
+                        DBG_IMPORTANT,
+                        L"[GlassShared][SwcaBackdrop] Win11 ET5: per-state alpha differs; "
+                        L"root uses classic acrylic recipe (modern recipe ignores GradientColor alpha)");
+                }
+                return 0u;
+            }
+            return kAccentGradientOrModernRecipe;
+        }
+
         /// Применяет caption/blur/extend-часть режима. Blur-behind для mode>=2 включает
         /// вызывающий код через windowTransparent (DwmMakeWindowTransparent) до SWCA.
         /// Возвращает true, если состояние окна изменилось (нужен NC/frame refresh).
@@ -772,7 +806,7 @@ namespace Shared::SwcaBackdrop
         if (duration > 1000u) duration = 1000u;
 
         const DWORD state = static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
-        const DWORD flags = (effectTypeReg == 5) ? kAccentGradientOrModernRecipe : 0u;
+        const DWORD flags = ResolveWin11AcrylicTintFlags(effectTypeReg);
 
         SetPropDword(hwnd, kWin11TintFromProp, fromAbgr);
         SetPropDword(hwnd, kWin11TintToProp, toAbgr);
@@ -785,11 +819,12 @@ namespace Shared::SwcaBackdrop
 
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] Win11 acrylic tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d dur=%u",
+            L"[GlassShared][SwcaBackdrop] Win11 acrylic tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d flags=0x%X dur=%u",
             hwnd,
             fromAbgr,
             toAbgr,
             effectTypeReg,
+            flags,
             duration);
         return true;
     }
@@ -1037,6 +1072,11 @@ namespace Shared::SwcaBackdrop
         const DWORD win11AcrylicTitlebarMode = win11AcrylicTitlebarRequested
             ? kWin11AcrylicTitlebarMode
             : 0u;
+        if (win11AcrylicTitlebarRequested && effectTypeReg == 5)
+        {
+            accent.AccentFlags &= ~kAccentGradientOrModernRecipe;
+            accent.AccentFlags |= ResolveWin11AcrylicTintFlags(effectTypeReg);
+        }
         if (win11AcrylicTitlebarRequested && win11AcrylicTitlebarMode >= 2u)
             windowTransparent = TRUE;
 
