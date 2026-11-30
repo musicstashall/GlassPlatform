@@ -34,6 +34,29 @@ namespace Shared::SwcaBackdrop
     /// Win11: для hwnd уже применён ненулевой режим заголовка (окно помечено property).
     [[nodiscard]] bool IsWin11AcrylicTitlebarApplied(HWND hwnd) noexcept;
 
+    /// Timer ID интерполяции тинта active↔inactive (WndCompat dispatcher на потоке-владельце).
+    inline constexpr UINT_PTR kWin11AcrylicTintTimerId = 0x4751;
+
+    /// Win11 SWCA acrylic (ET 4/5): прочитать текущий тинт из WCA_ACCENT_POLICY.
+    [[nodiscard]] bool TryGetWin11AcrylicAccentTint(HWND hwnd, DWORD& outAbgr) noexcept;
+
+    /// Подготавливает интерполяцию GradientColor (ABGR) от from к to; состояние — в window properties.
+    /// ET 4 → AccentFlags=0, ET 5 → MODERN_ACRYLIC_RECIPE. Уважает SPI_GETCLIENTAREAANIMATION.
+    /// true — нужно запустить/перезапустить таймер (WM_GLASS_SWCA_TINT_ANIM).
+    [[nodiscard]] bool PrepareWin11AcrylicTintAnimation(
+        HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg, UINT durationMs = 200u) noexcept;
+
+    /// Запускает SetTimer на потоке-владельце окна (вызывать из обработчика WM_GLASS_SWCA_TINT_ANIM).
+    void StartWin11AcrylicTintAnimation(HWND hwnd) noexcept;
+
+    /// Один кадр интерполяции; false — анимация завершена/неактивна (таймер можно убить).
+    [[nodiscard]] bool TickWin11AcrylicTintAnimation(HWND hwnd) noexcept;
+
+    /// Сбрасывает состояние интерполяции (смена эффекта/NoBackdrop/detach).
+    void CancelWin11AcrylicTintAnimation(HWND hwnd) noexcept;
+
+    [[nodiscard]] bool IsWin11AcrylicTintAnimationActive(HWND hwnd) noexcept;
+
     /// Win10 (<22000): обновляет область обрезки SWCA-бэкдропа через DwmpUpdateAccentBlurRect
     /// (dwmapi.dll ordinal 159) по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS, чтобы
     /// SWCA не выступал на невидимую DWM-рамку окон (WS_THICKFRAME / WS_DLGFRAME) слева/справа/снизу.

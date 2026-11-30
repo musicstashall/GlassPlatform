@@ -935,6 +935,35 @@ namespace GlassCore::Root
             // альфа уже в ReadRootSwcaGradientColor(active).
             backdrop.gradientColor = rootGradientArgb;
 
+            // Win11 SWCA acrylic (ET 4/5): анимация тинта active↔inactive ~200 мс.
+            // Не tint-часть применяем сразу (border/extend/caption), тинт стартует с текущего
+            // значения из WCA_ACCENT_POLICY и интерполируется на потоке-владельце окна.
+            bool win11TintAnimation = false;
+            if (Shared::SystemHelper::g_buildNumber >= 22000
+                && (backdrop.effectType == 4u || backdrop.effectType == 5u)
+                && (wcscmp(applyReason, L"NCACTIVATE") == 0
+                    || wcscmp(applyReason, L"CAPTION_COLOR_SWCA_ET") == 0))
+            {
+                // ACCENT_POLICY.dwGradientColor — ABGR; rootGradientArgb — ARGB.
+                auto swapRedBlue = [](DWORD c) noexcept -> DWORD {
+                    return (c & 0xFF00FF00u)
+                        | ((c & 0x00FF0000u) >> 16)
+                        | ((c & 0x000000FFu) << 16);
+                };
+                const DWORD targetTintAbgr = swapRedBlue(rootGradientArgb);
+                DWORD currentTintAbgr = 0;
+                if (Shared::SwcaBackdrop::TryGetWin11AcrylicAccentTint(hRoot, currentTintAbgr)
+                    && currentTintAbgr != targetTintAbgr
+                    && Shared::SwcaBackdrop::PrepareWin11AcrylicTintAnimation(
+                        hRoot, currentTintAbgr, targetTintAbgr,
+                        static_cast<int>(backdrop.effectType), 200u))
+                {
+                    win11TintAnimation = true;
+                    // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.
+                    backdrop.gradientColor = swapRedBlue(currentTintAbgr);
+                }
+            }
+
             if (!isWin10)
                 GlassCore::EffectHelper::EnableWindowDarkMode(hRoot, darkMode);
 
@@ -969,6 +998,12 @@ namespace GlassCore::Root
                 && !GlassCore::ExplorerFrameControl::DidExplorerIATExtendApply(hRoot))
             {
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, true);
+            }
+
+            if (win11TintAnimation)
+            {
+                if (!PostMessageW(hRoot, WndCompat::WM_GLASS_SWCA_TINT_ANIM, 0, 0))
+                    Shared::SwcaBackdrop::CancelWin11AcrylicTintAnimation(hRoot);
             }
 
             if (!isWin10)

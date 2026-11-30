@@ -5,6 +5,7 @@
 #include "Root/RootSubclass.h"
 #include "Root/RootSubclass.h"
 #include <Helpers/RootNcActiveCache.h>
+#include <Helpers/SwcaBackdrop.h>
 #include "Root/RootExplorerSubclassBridge.h"
 
 #include <GlassComctlScrollHost.h>
@@ -292,6 +293,12 @@ namespace WndCompat
             return 0;
         }
 
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TINT_ANIM)
+        {
+            Shared::SwcaBackdrop::StartWin11AcrylicTintAnimation(hWnd);
+            return 0;
+        }
+
         // До guard IsShuttingDown:
         // а после установки shuttingDown шапка не получает Redraw/SWCA (остаются «битые» цвета).
         if (uMsg == ExplorerCompatMsg::WM_GLASS_EXPLORER_CHROME_REDRAW)
@@ -336,6 +343,15 @@ namespace WndCompat
 
         switch (uMsg)
         {
+        case WM_TIMER:
+            if (wParam == Shared::SwcaBackdrop::kWin11AcrylicTintTimerId)
+            {
+                if (!Shared::SwcaBackdrop::TickWin11AcrylicTintAnimation(hWnd))
+                    (void)KillTimer(hWnd, Shared::SwcaBackdrop::kWin11AcrylicTintTimerId);
+                return 0;
+            }
+            break;
+
         case WM_THEMECHANGED:
             GlassCore_TabChroma_RefreshFromTheme(nullptr);
             break;

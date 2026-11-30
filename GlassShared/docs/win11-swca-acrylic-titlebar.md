@@ -9,7 +9,7 @@
 Проводнике заголовок получается стеклянным за счёт принудительного `DwmExtendFrameIntoClientArea`
 из `ExplorerFrameHooks`, но в остальных окнах акрил в заголовок не попадает.
 
-## Решение (S1, диагностический билд)
+## Заголовок (S1, диагностический режим)
 
 `SetWindowBackdrop` для `build >= 22000`, `ET 4/5`, root-режима **SWCA** и подходящего окна
 применяет NC-часть после `SWCA` и до `TriggerWindowNCRendering`:
@@ -43,6 +43,26 @@
 
 `GlassPlatform.Win11AcrylicTitlebarMode` (window property) — применённый режим; нужен, чтобы
 не повторять `SWP_FRAMECHANGED` на каждом `WM_NCACTIVATE`, но переутверждать caption NONE.
+
+## Анимация тинта active↔inactive (S3)
+
+Для `ET 4/5` на Win11 при `WM_NCACTIVATE` и explorer-пути `CAPTION_COLOR` (`reason=NCACTIVATE`,
+`reason=CAPTION_COLOR_SWCA_ET`) `ApplyRootSwcaBackdrop`:
+
+1. читает текущий `GradientColor` через `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)`;
+2. применяет все не-тинтовые части (border/extend/blur/caption) с **текущим** тинтом, чтобы не
+   было скачка;
+3. `PrepareWin11AcrylicTintAnimation` сохраняет from/to/state/flags/duration в window properties
+   (`GlassPlatform.Win11AcrylicTint*`) и постит `WM_GLASS_SWCA_TINT_ANIM` на окно;
+4. `RootSubclassProcShared` / `ExplorerRootSubclassProc` (поток-владелец) ставят `SetTimer`
+   `kWin11AcrylicTintTimerId` с шагом 15 мс; каждый `WM_TIMER` интерполирует ABGR
+   (ease-out cubic, по умолчанию 200 мс) и вызывает `SetWindowCompositionAttribute` напрямую;
+5. последний тик ставит точный целевой тинт и очищает свойства; кэш `SwcaApplySignature`
+   уже хранит целевой `gradientArgb`, поэтому повторный reapply с теми же параметрами — skip.
+
+Отмена: смена эффекта/`NoBackdrop`/detach → `SetWindowBackdrop` вызывает
+`CancelWin11AcrylicTintAnimation` (снимает свойства и таймер); `SPI_GETCLIENTAREAANIMATION=0`
+отключает анимацию. Окно скрыто/свёрнуто — последний тик сразу ставит целевой тинт.
 
 ## Ограничения
 

@@ -973,6 +973,12 @@ namespace
         if (uMsg == WndCompat::WM_GLASS_REAPPLY_ROOT_BACKDROP)
             return RootHandleReapplyRootBackdropMessage(hWnd);
 
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TINT_ANIM)
+        {
+            Shared::SwcaBackdrop::StartWin11AcrylicTintAnimation(hWnd);
+            return 0;
+        }
+
         if (uMsg == WndCompat::WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE)
         {
             WndCompat::RunDeferredThemedChromeSoftInvalidateWithGlassCore(hWnd);
@@ -1023,6 +1029,15 @@ namespace
 
         switch (uMsg)
         {
+        case WM_TIMER:
+            if (wParam == Shared::SwcaBackdrop::kWin11AcrylicTintTimerId)
+            {
+                if (!Shared::SwcaBackdrop::TickWin11AcrylicTintAnimation(hWnd))
+                    (void)KillTimer(hWnd, Shared::SwcaBackdrop::kWin11AcrylicTintTimerId);
+                return 0;
+            }
+            break;
+
         case WM_THEMECHANGED:
             GlassCore_TabChroma_RefreshFromTheme(nullptr);
             break;

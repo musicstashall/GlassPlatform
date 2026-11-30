@@ -80,6 +80,10 @@ namespace WndCompat
     // SendMessageTimeout → RootSubclassProc → RedrawWindow top-level (ThemePaint reload с чужого потока).
     inline constexpr UINT WM_GLASS_INVALIDATE_TOPLEVEL_VISUAL = WM_APP + 0x21C;
 
+    // PostMessage → RootSubclassProc / ExplorerRootSubclassProc → SetTimer интерполяции
+    // SWCA-тинта active↔inactive (Win11, ET 4/5, ~200 мс).
+    inline constexpr UINT WM_GLASS_SWCA_TINT_ANIM = WM_APP + 0x226;
+
     // PostMessage → RootSubclassProc → GlassCore SoftInvalidateTree (InvalidateRect chrome вне nested NCACTIVATE).
     inline constexpr UINT WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE = WM_APP + 0x21D;
 

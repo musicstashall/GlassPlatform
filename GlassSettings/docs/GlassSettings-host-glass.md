@@ -153,8 +153,9 @@ Border / gradient live по-прежнему используют только `
 
 | EffectType | Бэкdrop | Анимация focus | CAPTION_COLOR при mode=2 |
 |------------|---------|----------------|--------------------------|
-| **1–5** | SWCA (`SetWindowCompositionAttribute`) | **нет** | block orig → полный `ApplyRootSwcaBackdrop` (лог `SWCA block CAPTION_COLOR reason=swca_et`) |
-| **6–8** | DWM (blur + SBT / системный переход) | **да** | orig + `ApplyRootSwcaCaptionColorTransition` (без изменений) |
+| **1–3** | SWCA (`SetWindowCompositionAttribute`) | **нет** | block orig → полный `ApplyRootSwcaBackdrop` (лог `SWCA block CAPTION_COLOR reason=swca_et`) |
+| **4–5** | SWCA acrylic | **да**, собственная интерполяция `GradientColor` ~200 мс (см. `win11-swca-acrylic-titlebar.md`); уважает `SPI_GETCLIENTAREAANIMATION` | block orig → полный `ApplyRootSwcaBackdrop` |
+| **6–8** | DWM (blur + SBT / системный переход) | **да** (DWM) | orig + `ApplyRootSwcaCaptionColorTransition` (без изменений) |
 
 **Root border active/inactive:** `WM_NCACTIVATE` → `FinalizeRootActivationVisualUpdate` → **`ApplyRootBorderOnNcActivateChange`**. Не-explorer **ET 1–5 SWCA** — полный `ApplyRootSwcaBackdrop` (`reason=NCACTIVATE`); иначе только `ApplyBorderEffect` (лог **`[Root] NC border`**).
 
