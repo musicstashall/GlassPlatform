@@ -808,6 +808,11 @@ namespace Shared::SwcaBackdrop
         if (!hasActiveProp)
             return;
 
+        // Отсчёт длительности начинается с запуска таймера, а не с Prepare:
+        // между ними успевают пройти extend/caption/reassert и активация окна.
+        // Иначе первый WM_TIMER видит elapsed >= duration и сразу ставит target.
+        SetPropDword(hwnd, kWin11TintStartProp, GetTickCount());
+
         const UINT_PTR timerId = SetTimer(hwnd, kWin11AcrylicTintTimerId, 15, nullptr);
         DebugLog(
             DBG_IMPORTANT,
