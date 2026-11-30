@@ -62,6 +62,8 @@ namespace Shared::RootSwcaRegistryQuery
             return flag.value() != 0;
         }
 
+        if (RegHelper::TryGet<DWORD>({ RegHelper::kBwmRootActivePath }, L"EffectType", 0))
+            return true;
         if (RegHelper::TryGet<DWORD>({ RegHelper::kBwmRootInactivePath }, L"EffectType", 0))
             return true;
 
