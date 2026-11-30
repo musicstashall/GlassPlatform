@@ -56,6 +56,7 @@
   <data name="Runtime_DiagModuleHandler" xml:space="preserve"><value>ModuleHandler</value></data>
   <data name="Runtime_DiagExplorer" xml:space="preserve"><value>Xaml Islands</value></data>
   <data name="Runtime_DiagTaskbar" xml:space="preserve"><value>Xaml VisualTree</value></data>
+  <data name="Runtime_TaskbarIxdeNotActive" xml:space="preserve"><value>TaskbarCompat module loaded, but XAML VisualTree (IXDE) subsystem is not active — taskbar patches were not applied</value></data>
   <data name="Crashes_Section" xml:space="preserve"><value>Crash dumps</value></data>
   <data name="Crashes_SectionDesc" xml:space="preserve"><value>Crash minidumps</value></data>
   <data name="Crashes_TabPlatform" xml:space="preserve"><value>Platform dumps</value></data>
