@@ -178,6 +178,9 @@ namespace Shared::SwcaBackdrop
         // поэтому кэш на property — независимый источник "from" для анимации.
         constexpr wchar_t kSwcaLastTintProp[]      = L"GlassPlatform.SwcaTintLast";
         constexpr wchar_t kSwcaTintCachedProp[]    = L"GlassPlatform.SwcaTintCached";
+        // Последний применённый AccentState: смена ET (3 <-> 4) меняет состояние accent
+        // при том же тинте, и без толчка Win10 показывает материал от прошлого ET.
+        constexpr wchar_t kSwcaLastStateProp[]     = L"GlassPlatform.SwcaStateLast";
         // AccentFlags последнего успешного SetWindowCompositionAttribute: на Win10
         // анимация ET3 должна сохранять blur-rect (0x200) и флаги border (dropShadow).
         constexpr wchar_t kSwcaAppliedFlagsProp[]  = L"GlassPlatform.SwcaTintAppliedFlags";
@@ -723,6 +726,7 @@ namespace Shared::SwcaBackdrop
                 SetPropDword(hwnd, kSwcaLastTintProp, abgr);
                 SetPropDword(hwnd, kSwcaTintCachedProp, 1u);
                 SetPropDword(hwnd, kSwcaAppliedFlagsProp, flags);
+                SetPropDword(hwnd, kSwcaLastStateProp, state);
             }
 
             return true;
@@ -1323,6 +1327,13 @@ namespace Shared::SwcaBackdrop
         const bool win10AcrylicTintChanged =
             isWin10AcrylicTarget && (!hadPrevTint || prevTintAbgr != accent.dwGradientColor);
 
+        // Смена ET (3 <-> 4) меняет AccentState при том же тинте: accent надо пересобрать,
+        // иначе открытые окна остаются на материале прошлого ET (смена ET в GlassSettings).
+        const bool hadPrevState = GetPropW(hwnd, kSwcaLastStateProp) != nullptr;
+        const DWORD prevState = hadPrevState ? GetPropDword(hwnd, kSwcaLastStateProp) : 0u;
+        const bool win10AccentStateChanged =
+            isWin10 && !flyoutBackdrop && hadPrevState && prevState != accent.AccentState;
+
         // Win10 (<22000): для топ-левел окон с рамкой (WS_THICKFRAME и неизменяемые WS_DLGFRAME/WS_CAPTION)
         // включаем чистый бит ACCENT_ENABLE_BLUR_RECT (0x200, без 0x400|0x800), чтобы
         // DwmpUpdateAccentBlurRect обрезал SWCA точно по DWMWA_EXTENDED_FRAME_BOUNDS
@@ -1411,7 +1422,8 @@ namespace Shared::SwcaBackdrop
                     (void)DwmFlush();
                 }
                 else if (!win10ShellTray && IsWindowVisible(hwnd)
-                         && (!win10AlreadyAcrylic || win10AcrylicTintChanged))
+                         && (!win10AlreadyAcrylic || win10AcrylicTintChanged
+                             || win10AccentStateChanged))
                 {
                     // Первый переход в акрил — с DwmFlush (инициализация шейдера).
                     // Смена тинта на уже акриловом окне — без flush: нужен только
@@ -1448,6 +1460,14 @@ namespace Shared::SwcaBackdrop
                 {
                     DwmMakeWindowTransparent(hwnd, windowTransparent);
                 }
+
+                // Переход с акрила на блюр (ET4 -> ET3) тоже требует пересборки accent:
+                // без толчка окно продолжает рисоваться акрилом прошлого ET.
+                if (win10AccentStateChanged && IsWindowVisible(hwnd))
+                {
+                    kickWin10AcrylicSize = true;
+                    kickWin10AcrylicFlush = false;
+                }
                 {
                     std::lock_guard lock(g_win10AcrylicPrimedMutex);
                     g_win10AcrylicPrimed.erase(hwnd);
@@ -1471,6 +1491,7 @@ namespace Shared::SwcaBackdrop
             if (swcaOk)
             {
                 SetPropDword(hwnd, kSwcaAppliedFlagsProp, accent.AccentFlags);
+                SetPropDword(hwnd, kSwcaLastStateProp, accent.AccentState);
             }
 
             if (swcaOk && (isWin11AcrylicEffect || isWin10TintEffect))
@@ -1484,6 +1505,7 @@ namespace Shared::SwcaBackdrop
                 RemovePropW(hwnd, kSwcaLastTintProp);
                 RemovePropW(hwnd, kSwcaTintCachedProp);
                 RemovePropW(hwnd, kSwcaAppliedFlagsProp);
+                RemovePropW(hwnd, kSwcaLastStateProp);
             }
 
             DebugLog(
