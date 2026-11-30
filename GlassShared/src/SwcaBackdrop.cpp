@@ -504,8 +504,11 @@ namespace Shared::SwcaBackdrop
             // проверяем arch-суффиксы: x86-модуль иначе читал бы только ..._Internals(x86).
             static constexpr const wchar_t* kCandidateSubKeys[] = {
                 L"Software\\StanislavKa\\GlassPlatform_Internals\\Root",
+                L"Software\\StanislavKa\\GlassPlatform_Internals",
                 L"Software\\StanislavKa\\GlassPlatform_Internals(x86)\\Root",
                 L"Software\\StanislavKa\\GlassPlatform_Internals(x64)\\Root",
+                // Диагностический fallback на публичный путь (если ключ случайно создан там).
+                L"Software\\StanislavKa\\GlassPlatform\\Root",
             };
 
             const wchar_t* source = L"default";
@@ -520,7 +523,9 @@ namespace Shared::SwcaBackdrop
                 }
             }
 
-            DWORD mode = value.value_or(1u);
+            // До подтверждения минимально достаточного режима default = 3 (extend), т.к. 1/2
+            // на Win11 не дают прозрачный NC. Переключатель по-прежнему позволяет 0/1/2.
+            DWORD mode = value.value_or(3u);
             if (mode > kWin11AcrylicTitlebarModeMax)
                 mode = kWin11AcrylicTitlebarModeMax;
 

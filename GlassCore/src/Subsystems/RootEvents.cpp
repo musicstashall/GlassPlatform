@@ -963,7 +963,7 @@ namespace GlassCore::Root
 
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[GlassCore][Root] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
+                    L"[GlassShared][SwcaBackdrop] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
                     L"current=0x%08X target=0x%08X prepared=%d",
                     hRoot,
                     applyReason,

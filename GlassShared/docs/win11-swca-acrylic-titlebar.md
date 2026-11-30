@@ -17,14 +17,15 @@
 | `Win11AcrylicTitlebarMode` | Поведение |
 |---|---|
 | `0` | как раньше: NC-заголовок не трогаем |
-| `1` (default) | `DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE` |
+| `1` | `DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE` |
 | `2` | `1` + `DwmEnableBlurBehindWindow(TRUE)` |
-| `3` | `2` + `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` (паритет с Проводником) |
+| `3` (default диагностической сборки) | `2` + `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` (паритет с Проводником) |
 
 Ключ (HKCU, fallback HKLM), значение DWORD `Win11AcrylicTitlebarMode`:
 `Software\StanislavKa\GlassPlatform_Internals\Root` — общий для x64 и x86;
-дополнительно читаются `..._Internals(x86)\Root` и `..._Internals(x64)\Root`
-(32-битный процесс, например Rainmeter, исторически использует x86-суффикс).
+дополнительно читаются `..._Internals` (без `\Root`), `..._Internals(x86)\Root`,
+`..._Internals(x64)\Root` и публичный `...\GlassPlatform\Root` как fallback.
+Если ключ не найден, диагностическая сборка использует `3`.
 Режим читается на каждом применении SWCA; для перечитывания достаточно смены
 фокуса/эффекта без перезапуска.
 
