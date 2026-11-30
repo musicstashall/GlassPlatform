@@ -941,6 +941,7 @@ namespace GlassCore::Root
             bool win11TintAnimation = false;
             if (Shared::SystemHelper::g_buildNumber >= 22000
                 && (backdrop.effectType == 4u || backdrop.effectType == 5u)
+                && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot)
                 && (wcscmp(applyReason, L"NCACTIVATE") == 0
                     || wcscmp(applyReason, L"CAPTION_COLOR_SWCA_ET") == 0))
             {
