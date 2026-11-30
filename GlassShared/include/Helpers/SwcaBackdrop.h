@@ -45,7 +45,7 @@ namespace Shared::SwcaBackdrop
 
     /// Подготавливает интерполяцию GradientColor (ABGR) от from к to; состояние — в window properties.
     /// Win11 ET 4 → AccentFlags=0, ET 5 → MODERN_ACRYLIC_RECIPE; Win10 ET 3 → BLURBEHIND,
-    /// ET 4–8 → ACRYLICBLURBEHIND, с флагами последнего применения (blur-rect/border).
+    /// ET 4 → ACRYLICBLURBEHIND, с флагами последнего применения (blur-rect/border).
     /// SPI_GETCLIENTAREAANIMATION. true — нужно запустить таймер (WM_GLASS_SWCA_TINT_ANIM).
     [[nodiscard]] bool PrepareSwcaTintAnimation(
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept;

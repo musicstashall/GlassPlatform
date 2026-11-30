@@ -707,8 +707,9 @@ namespace Shared::SwcaBackdrop
                 return true;
             }
 
-            // Win10: ET3 — blur (3), ET4–8 — acrylic (4, Win10 не поддерживает 0x2).
-            if (effectTypeReg < 3 || effectTypeReg > 8)
+            // Win10: ET3 — blur (3), ET4 — acrylic (4, Win10 не поддерживает 0x2).
+            // Эффекты 5–8 на Win10 не поддерживаются.
+            if (effectTypeReg != 3 && effectTypeReg != 4)
                 return false;
 
             const bool blurEffect = effectTypeReg == 3;
@@ -1059,10 +1060,10 @@ namespace Shared::SwcaBackdrop
         const DWORD build = Shared::SystemHelper::g_buildNumber;
         const bool isWin11AcrylicEffect =
             build >= 22000 && (effectTypeReg == 4 || effectTypeReg == 5);
-        // Win10: ET3 (blur) и ET4–8 (acrylic; 0x2 не поддерживается) задают тинт
-        // альфой GradientColor и могут интерполироваться.
+        // Win10: ET3 (blur) и ET4 (acrylic; 0x2 не поддерживается) задают тинт
+        // альфой GradientColor и могут интерполироваться. ET5–8 на Win10 нет.
         const bool isWin10TintEffect =
-            build < 22000 && effectTypeReg >= 3 && effectTypeReg <= 8 && !flyoutBackdrop;
+            build < 22000 && (effectTypeReg == 3 || effectTypeReg == 4) && !flyoutBackdrop;
 
         const DWORD bodyAbgr = tintAbgr & 0x00FFFFFFu;
         const bool hasTint =

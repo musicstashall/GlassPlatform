@@ -71,7 +71,7 @@
 
 ## Анимация тинта active↔inactive (S3)
 
-Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») и акриловых `ET 4–8` на Windows 10. Включается и
+Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») и `ET 4` (акрил) на Windows 10. Включается и
 настраивается в `Root` (не per-state — переход один и тот же для активного и неактивного окна):
 
 | Параметр | Значение |
@@ -105,7 +105,7 @@
 - Win10 `ET 3` — `ACCENT_ENABLE_BLURBEHIND`, `AccentFlags = 0x2` плюс `0x200` (blur-rect) и
   флаги рамки `dropShadow` из последнего применения; при `alpha == 0` gradient-бит снимается,
   как в обычном `SetWindowBackdrop`;
-- Win10 `ET 4–8` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x200` (+ рамка) без `0x2`,
+- Win10 `ET 4` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x200` (+ рамка) без `0x2`,
   `alpha == 0` поднимается до `0x01` — паритет с Win10-веткой `SetWindowBackdrop`.
 
 Отмена: смена эффекта/`NoBackdrop`/detach → `SetWindowBackdrop` вызывает

@@ -49,7 +49,7 @@
   `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
   Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
 
-### 4. Анимация тинта `eff=3–8` active↔inactive
+### 4. Анимация тинта `eff=3` и `eff=4` active↔inactive
 
 Тинт этих эффектов задаётся альфой `GradientColor` и может интерполироваться. Анимация
 использует тот же механизм, что Win11 `ET 4/5` (`PrepareSwcaTintAnimation` +
@@ -57,8 +57,8 @@
 
 - `ET 3` — кадры как `ACCENT_ENABLE_BLURBEHIND (3)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки
   из последнего применения); при `alpha == 0` бит `0x2` снимается;
-- `ET 4–8` — кадры как `ACCENT_ENABLE_ACRYLICBLURBEHIND (4)` с `AccentFlags = 0x200` (+ рамка),
-  `alpha == 0` поднимается до `0x01`.
+- `ET 4` — кадры как `ACCENT_ENABLE_ACRYLICBLURBEHIND (4)` с `AccentFlags = 0x200` (+ рамка),
+  `alpha == 0` поднимается до `0x01`. `ET 5–8` на Win10 не поддерживаются.
 
 Включение и длительность — `Root\StateTintAnimation` (`1` — включено; нет ключа или `0` —
 выключено, по умолчанию) и `Root\StateTintAnimationDuration` (100/200/300/400 мс, по умолчанию
