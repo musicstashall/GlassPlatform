@@ -962,7 +962,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
         // ET не задан ни для одного состояния — действует эффект по умолчанию.
         return !sawLocalEffect && IsTintAnimationSupportedForEffect(
-            FlyoutEffectNames.ClampComboIndex(FlyoutEffectNames.DefaultRootEffectType));
+            FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.DefaultRootEffectType));
     }
 
     private static int StateTintAnimationDurationPresetIndex(uint? stored)
