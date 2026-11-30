@@ -736,8 +736,9 @@
   <data name="Root_AllowBackdropTitle" xml:space="preserve"><value>Allow backdrop</value></data>
   <data name="Root_AllowBackdropDesc" xml:space="preserve"><value>Allow or deny the backdrop effect application policy</value></data>
   <data name="Root_StateTintAnimationTitle" xml:space="preserve"><value>Window state change animation</value></data>
-  <data name="Root_StateTintAnimationDesc" xml:space="preserve"><value>Smoothly blend between active and inactive window styling</value></data>
-  <data name="Root_StateTintAnimationUnsupportedDesc" xml:space="preserve"><value>Smooth transitions are not available for the selected effect: Windows 10 supports them only for SWCA blur, Windows 11 for acrylic effects</value></data>
+  <data name="Root_StateTintAnimationDesc" xml:space="preserve"><value>Animated transition between active and inactive window state</value></data>
+  <data name="Root_StateTintAnimationDescWin10" xml:space="preserve"><value>Animated transition between active and inactive window state. On Windows 10 it is supported only for the Blur effect.</value></data>
+  <data name="Root_StateTintAnimationDescWin11" xml:space="preserve"><value>Animated transition between active and inactive window state. On Windows 11 DWM effects use the system animation.</value></data>
   <data name="Root_StateTintAnimationDurationUnit" xml:space="preserve"><value>ms</value></data>
   <data name="Root_FullGlassToggle" xml:space="preserve"><value>Full glass</value></data>
   <data name="Root_BackdropModeTitle" xml:space="preserve"><value>Backdrop mode</value></data>

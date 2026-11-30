@@ -742,8 +742,9 @@
   <data name="Root_AllowBackdropTitle" xml:space="preserve"><value>Разрешить backdrop</value></data>
   <data name="Root_AllowBackdropDesc" xml:space="preserve"><value>Разрешить или запретить политику применения эффектов backdrop</value></data>
   <data name="Root_StateTintAnimationTitle" xml:space="preserve"><value>Анимация изменения состояния окон</value></data>
-  <data name="Root_StateTintAnimationDesc" xml:space="preserve"><value>Плавно перетекать между активным и неактивным оформлением окна</value></data>
-  <data name="Root_StateTintAnimationUnsupportedDesc" xml:space="preserve"><value>Для выбранного эффекта плавного перехода нет: на Windows 10 он есть только у «Размытие (SWCA)», на Windows 11 — у акриловых эффектов</value></data>
+  <data name="Root_StateTintAnimationDesc" xml:space="preserve"><value>Анимированный переход между активным и неактивным состоянием окна</value></data>
+  <data name="Root_StateTintAnimationDescWin10" xml:space="preserve"><value>Анимированный переход между активным и неактивным состоянием окна. В Windows 10 поддерживается только для эффекта «Размытие».</value></data>
+  <data name="Root_StateTintAnimationDescWin11" xml:space="preserve"><value>Анимированный переход между активным и неактивным состоянием окна. В Windows 11 для эффектов DWM работает системная анимация.</value></data>
   <data name="Root_StateTintAnimationDurationUnit" xml:space="preserve"><value>мс</value></data>
   <data name="Root_FullGlassToggle" xml:space="preserve"><value>Сплошное стекло</value></data>
   <data name="Root_BackdropModeTitle" xml:space="preserve"><value>Режим backdrop</value></data>

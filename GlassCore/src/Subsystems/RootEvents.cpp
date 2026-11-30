@@ -935,7 +935,7 @@ namespace GlassCore::Root
             // альфа уже в ReadRootSwcaGradientColor(active).
             backdrop.gradientColor = rootGradientArgb;
 
-            // SWCA-тинт (Win11 ET 4/5, Win10 ET 3 и 4): анимация active↔inactive.
+            // SWCA-тинт (Win11 ET 4/5, Win10 ET 2, 3 и 4): анимация active↔inactive.
             // Не tint-часть применяем сразу (border/extend/caption), тинт стартует с текущего
             // значения из WCA_ACCENT_POLICY и интерполируется на потоке-владельце окна.
             // Включение и длительность — Root\StateTintAnimation[Duration] (GlassSettings).
@@ -946,7 +946,9 @@ namespace GlassCore::Root
                     && (backdrop.effectType == 4u || backdrop.effectType == 5u)
                     && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot))
                 || (swcaTintBuild < 22000
-                    && (backdrop.effectType == 3u || backdrop.effectType == 4u));
+                    && (backdrop.effectType == 2u
+                        || backdrop.effectType == 3u
+                        || backdrop.effectType == 4u));
             if (swcaTintAnimatable)
             {
                 // ACCENT_POLICY.dwGradientColor — ABGR; rootGradientArgb — ARGB.

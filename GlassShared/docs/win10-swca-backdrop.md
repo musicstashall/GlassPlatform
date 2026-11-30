@@ -51,15 +51,21 @@
 
 ### 4. Анимация тинта `eff=3` и `eff=4` active↔inactive
 
-Тинт этих эффектов задаётся альфой `GradientColor` и может интерполироваться. Анимация
+Тинт этих эффектов задаётся альфой `GradientColor` и может интерполироваться. `EffectType`
+задаётся **отдельно для активного и неактивного окна** (`Root\Active\EffectType` /
+`Root\Inactive\EffectType`, чтение — `RootSwcaRegistryQuery::ReadRootEffectType(visuallyActive)`),
+поэтому переход может менять и материал: кадры идут в accent целевого состояния, а стартовый
+тинт берётся из текущего `WCA_ACCENT_POLICY`. Анимация
 использует тот же механизм, что Win11 `ET 4/5` (`PrepareSwcaTintAnimation` +
 `kSwcaTintTimerId`):
 
+- `ET 2` — кадры как `ACCENT_ENABLE_GRADIENT (1)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки):
+  сплошной тинт DWM пересчитывает из `GradientColor`, материал не кэшируется;
 - `ET 3` — кадры как `ACCENT_ENABLE_BLURBEHIND (3)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки
-  из последнего применения); при `alpha == 0` бит `0x2` снимается. Каждый кадр дополнительно
-  двигает blur-rect (`SyncWin10AccentBlurRect(force=true)`): блюр с `ACCENT_ENABLE_BLUR_RECT`
-  udwm пересобирает только через `DwmpUpdateAccentBlurRect`, иначе кадр не доезжает до экрана.
-  Это вызов без ресайза окна, дёрганья не даёт;
+  из последнего применения); при `alpha == 0` бит `0x2` снимается. Каждый кадр `ET 2/3`
+  дополнительно двигает blur-rect (`SyncWin10AccentBlurRect(force=true)`): accent с
+  `ACCENT_ENABLE_BLUR_RECT` udwm пересобирает только через `DwmpUpdateAccentBlurRect`, иначе
+  кадр не доезжает до экрана. Это вызов без ресайза окна, дёрганья не даёт;
 - `ET 4` — **без анимации** (`SWCA tint anim skip: win10 acrylic`): акрил нельзя перекрашивать
   кадрами, см. § 4.1. Тинт меняется мгновенно, одним 1px-толчком. `ET 5–8` на Win10 не
   поддерживаются.

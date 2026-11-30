@@ -795,16 +795,18 @@ namespace Shared::SwcaBackdrop
                 return true;
             }
 
-            // Win10: ET3 — blur (3), ET4 — acrylic (4, Win10 не поддерживает 0x2).
-            // Эффекты 5–8 на Win10 не поддерживаются.
-            if (effectTypeReg != 3 && effectTypeReg != 4)
+            // Win10: ET2 — градиент/сплошная (1), ET3 — blur (3), ET4 — acrylic
+            // (4, Win10 не поддерживает 0x2). Эффекты 5–8 на Win10 не поддерживаются.
+            if (effectTypeReg != 2 && effectTypeReg != 3 && effectTypeReg != 4)
                 return false;
 
-            const bool blurEffect = effectTypeReg == 3;
+            const bool acrylicEffect = effectTypeReg == 4;
             state = static_cast<DWORD>(
-                blurEffect ? ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND
-                           : ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
-            flags = blurEffect ? kAccentGradientOrModernRecipe : 0u;
+                acrylicEffect
+                    ? ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND
+                    : (effectTypeReg == 2 ? ACCENT_STATE::ACCENT_ENABLE_GRADIENT
+                                          : ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND));
+            flags = acrylicEffect ? 0u : kAccentGradientOrModernRecipe;
             // Blur-rect и рамка dropShadow не зависят от тинта — переносим их из
             // последнего применения, чтобы кадры не теряли обрезку/границы.
             if (GetPropW(hwnd, kSwcaAppliedFlagsProp) != nullptr)
@@ -968,10 +970,19 @@ namespace Shared::SwcaBackdrop
 
         // Win10 ET3: обычный SetWindowBackdrop снимает gradient-бит, когда alpha==0.
         // Если анимируем ИЗ/В ненулевой альфы, бит нужен на кадрах.
-        if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
-            && ((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
+        // Как в SetWindowBackdrop: 0x2 (gradient recipe) стоит у градиента и блюра,
+        // у блюра при alpha == 0 он снимается (иначе CAccent рисует полностью прозрачно).
+        if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
+            || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT))
         {
             flags |= kAccentGradientOrModernRecipe;
+        }
+        else if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
+        {
+            if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
+                flags |= kAccentGradientOrModernRecipe;
+            else
+                flags &= ~kAccentGradientOrModernRecipe;
         }
 
         if (!IsSwcaTintAnimationEnabled())
@@ -1148,10 +1159,10 @@ namespace Shared::SwcaBackdrop
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
         if (frameOk
             && Shared::SystemHelper::g_buildNumber < 22000
-            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
+            && state != static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
             && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
         {
-            // Кадр легаси-блюра с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
+            // Кадр блюра/градиента с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
             // через DwmpUpdateAccentBlurRect, иначе композиция остаётся на прежнем тинте.
             // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
             SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
@@ -1201,10 +1212,11 @@ namespace Shared::SwcaBackdrop
         const DWORD build = Shared::SystemHelper::g_buildNumber;
         const bool isWin11AcrylicEffect =
             build >= 22000 && (effectTypeReg == 4 || effectTypeReg == 5);
-        // Win10: ET3 (blur) и ET4 (acrylic; 0x2 не поддерживается) задают тинт
-        // альфой GradientColor и могут интерполироваться. ET5–8 на Win10 нет.
+        // Win10: ET2 (сплошная), ET3 (blur) и ET4 (acrylic; 0x2 не поддерживается) задают
+        // тинт альфой GradientColor и могут интерполироваться. ET5–8 на Win10 нет.
         const bool isWin10TintEffect =
-            build < 22000 && (effectTypeReg == 3 || effectTypeReg == 4) && !flyoutBackdrop;
+            build < 22000 && (effectTypeReg == 2 || effectTypeReg == 3 || effectTypeReg == 4)
+            && !flyoutBackdrop;
 
         const DWORD bodyAbgr = tintAbgr & 0x00FFFFFFu;
         const bool hasTint =
