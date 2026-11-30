@@ -476,18 +476,59 @@ namespace Shared::SwcaBackdrop
                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
+        [[nodiscard]] std::optional<DWORD> TryReadWin11TitlebarModeAt(const wchar_t* subKey) noexcept
+        {
+            DWORD value = 0;
+            DWORD size = sizeof(value);
+            if (RegGetValueW(
+                    HKEY_CURRENT_USER, subKey, L"Win11AcrylicTitlebarMode",
+                    RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+            {
+                return value;
+            }
+
+            size = sizeof(value);
+            if (RegGetValueW(
+                    HKEY_LOCAL_MACHINE, subKey, L"Win11AcrylicTitlebarMode",
+                    RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
+            {
+                return value;
+            }
+            return std::nullopt;
+        }
+
         [[nodiscard]] DWORD ReadWin11AcrylicTitlebarModeInternal() noexcept
         {
-            // ВАЖНО: диагностический ключ живёт в GlassPlatform_Internals, а не в публичном
-            // GlassPlatform (RegHelper::Get читает публичный g_regPath). HKCU приоритетнее HKLM.
-            const auto value = Shared::RegHelper::GetValueInternal<DWORD, false>(
-                Shared::RegHelper::g_internalRegPath.data(),
-                { L"Root", L"" },
-                L"Win11AcrylicTitlebarMode",
-                /*maxFallThrough=*/0);
+            // Диагностический ключ живёт в GlassPlatform_Internals (НЕ в публичном GlassPlatform).
+            // Платформа инжектится и в 32-битные процессы (Rainmeter), поэтому кроме neutral-пути
+            // проверяем arch-суффиксы: x86-модуль иначе читал бы только ..._Internals(x86).
+            static constexpr const wchar_t* kCandidateSubKeys[] = {
+                L"Software\\StanislavKa\\GlassPlatform_Internals\\Root",
+                L"Software\\StanislavKa\\GlassPlatform_Internals(x86)\\Root",
+                L"Software\\StanislavKa\\GlassPlatform_Internals(x64)\\Root",
+            };
+
+            const wchar_t* source = L"default";
+            std::optional<DWORD> value{};
+            for (const wchar_t* subKey : kCandidateSubKeys)
+            {
+                value = TryReadWin11TitlebarModeAt(subKey);
+                if (value)
+                {
+                    source = subKey;
+                    break;
+                }
+            }
+
             DWORD mode = value.value_or(1u);
             if (mode > kWin11AcrylicTitlebarModeMax)
                 mode = kWin11AcrylicTitlebarModeMax;
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar mode read=%u source=%s",
+                mode,
+                source);
             return mode;
         }
 

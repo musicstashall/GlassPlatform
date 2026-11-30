@@ -21,9 +21,12 @@
 | `2` | `1` + `DwmEnableBlurBehindWindow(TRUE)` |
 | `3` | `2` + `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` (паритет с Проводником) |
 
-Ключ (HKCU, fallback HKLM): `Software\StanislavKa\GlassPlatform_Internals\Root`,
-значение DWORD `Win11AcrylicTitlebarMode`. Режим читается на каждом применении SWCA; для
-перечитывания достаточно смены фокуса/эффекта без перезапуска.
+Ключ (HKCU, fallback HKLM), значение DWORD `Win11AcrylicTitlebarMode`:
+`Software\StanislavKa\GlassPlatform_Internals\Root` — общий для x64 и x86;
+дополнительно читаются `..._Internals(x86)\Root` и `..._Internals(x64)\Root`
+(32-битный процесс, например Rainmeter, исторически использует x86-суффикс).
+Режим читается на каждом применении SWCA; для перечитывания достаточно смены
+фокуса/эффекта без перезапуска.
 
 ### Eligibility
 
