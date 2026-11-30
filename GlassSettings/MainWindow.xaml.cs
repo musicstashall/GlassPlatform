@@ -277,6 +277,8 @@ public sealed partial class MainWindow : Window
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        // Э0: одной строкой видно, кто владеет accent policy окна и что мешает материалу.
+        WindowBackdropDiagnostics.Trace(this, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
         StartupSplash.Visibility = Visibility.Collapsed;
@@ -292,6 +294,7 @@ public sealed partial class MainWindow : Window
 
         CompositionTarget.Rendered -= OnStartupShellRendered;
         StartupPhaseTrace.MarkWindow("shell:frame-rendered", this);
+        WindowBackdropDiagnostics.Trace(this, "backdrop:shell-frame");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
     }
 
@@ -2920,6 +2923,14 @@ public sealed partial class MainWindow : Window
 
             if (e.ThemeChanged || e.AccentChanged)
                 SyncWindowThemeFromDesktop();
+
+            // Политика материалов ОС изменилась («эффекты прозрачности», экономия заряда, resume).
+            // Контроллер в Fallback сам не оживает: пересоздаём его внутри подключённой цели.
+            if (e.MaterialPolicyChanged && _contentReady)
+            {
+                WindowBackdropService.ReapplyMaterial(this, RootGrid);
+                WindowBackdropDiagnostics.Trace(this, "backdrop:policy-changed");
+            }
         }
         catch (Exception ex)
         {

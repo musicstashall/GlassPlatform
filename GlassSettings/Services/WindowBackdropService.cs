@@ -28,14 +28,51 @@ public static class WindowBackdropService
                 var backdrop = new GlassWindowBackdrop(AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
                 if (!backdrop.NeedsSolidFallback)
+                {
+                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
                     return;
+                }
+
+                // Цель подключилась, но контроллер не создался — материал не активен.
+                WindowBackdropDiagnostics.Trace(window, "backdrop:startup-solid");
             }
-            catch { /* ниже — solid-подложка */ }
+            catch (Exception ex)
+            {
+                WindowBackdropDiagnostics.WriteLine($"attach failed: {ex.GetType().Name}: {ex.Message}");
+                WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-exception");
+            }
+        }
+        else
+        {
+            WindowBackdropDiagnostics.WriteLine(
+                $"no material support: {WindowBackdropDiagnostics.DescribeSupport()}");
+            WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-unsupported");
         }
 
         // Акрил недоступен или контроллер не подключился: фон корня выставляется
         // до первого кадра, чтобы даже прозрачный остров не оставил «дырку» в desktop.
         ApplySolidRootBackground(rootGrid);
+    }
+
+    /// <summary>
+    /// Повторно предъявить материал после смены политики ОС (эффекты прозрачности,
+    /// экономия заряда, RDP). Контроллер в состоянии Fallback сам не оживает
+    /// (microsoft-ui-xaml#9764): пересоздаём его внутри уже подключённой цели.
+    /// <c>Window.SystemBackdrop</c> не переприсваивается.
+    /// </summary>
+    public static void ReapplyMaterial(Window window, Grid rootGrid)
+    {
+        if (window.SystemBackdrop is not GlassWindowBackdrop backdrop)
+            return;
+
+        try { backdrop.ReapplyMaterial(); }
+        catch (Exception ex)
+        {
+            WindowBackdropDiagnostics.WriteLine($"reapply failed: {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        SyncRootBackground(window, rootGrid);
     }
 
     /// <summary>
@@ -47,11 +84,15 @@ public static class WindowBackdropService
     {
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            try { backdrop.TryApplyMode(GlassSettingsRegistry.ReadWindowBackdrop()); }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"GlassSettings backdrop: {ex}"); }
+            // Mica/MicaAlt с Windows 11-профиля на Win10 деградируют до акрила (см. NormalizeForCurrentOs).
+            try { backdrop.TryApplyMode(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()); }
+            catch (Exception ex) { WindowBackdropDiagnostics.WriteLine($"mode apply failed: {ex.GetType().Name}"); }
         }
 
         SyncRootBackground(window, rootGrid);
+
+        if (window.SystemBackdrop is GlassWindowBackdrop applied && applied.NeedsSolidFallback)
+            WindowBackdropDiagnostics.Trace(window, "backdrop:mode-solid");
     }
 
     /// <summary>

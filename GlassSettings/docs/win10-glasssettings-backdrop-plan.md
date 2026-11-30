@@ -1,6 +1,6 @@
 # Бэкдроп окна GlassSettings на Windows 10 — разбор и план
 
-**Статус:** план, кода ещё нет. Решение о реализации — §7 (вопрос 1).
+**Статус:** ступень A реализована (2026-11-30), ступень B отклонена; незакрыт только регресс на Windows (§8 Э4).
 **Область:** только окно `GlassSettings.exe` (`WinUIDesktopWin32WindowClass`) на Windows 10 (< 22000).
 Windows 11 не меняется; политика платформы (BlockList/self-inject) не пересматривается.
 
@@ -20,10 +20,10 @@ Windows 11 не меняется; политика платформы (BlockList
 | Desktop Acrylic (`DesktopAcrylicController`) объявлен Microsoft **поддерживаемым на Windows 10 с WinAppSDK 1.2** (issue 7112 закрыт в 1.2); 2.1.3 ≥ 1.2 | release notes 1.2, GH 7112 |
 | Окно GS создаётся как обычный top-level Win32-класс `WinUIDesktopWin32WindowClass`, style `WS_OVERLAPPEDWINDOW`, без `WS_EX_NOREDIRECTIONBITMAP` | `microsoft-ui-xaml` `dxaml/xcp/dxaml/lib/DesktopWindowImpl.cpp` (`RegisterDesktopWindowClass`, `CreateDesktopWindow`) |
 | В GS `Window.SystemBackdrop` в XAML **не задан**, `RootGrid` без фона; backdrop подключается кодом до `Activate()` | `MainWindow.xaml:8`, `MainWindow.xaml.cs:339` (`AttachStartupBackdrop`) |
-| Фактический режим в комбо: `System` (дефолт) → Mica, если доступна, иначе Acrylic; явный `Acrylic` → только Acrylic | `Services/GlassWindowBackdrop.cs:111-140`, `Core/Registry/AppPreferencesEnums.cs:12` |
+| Фактический режим в комбо: `System` (дефолт) → Mica, если доступна, иначе Acrylic; явный `Acrylic` → только Acrylic | `Services/GlassWindowBackdrop.cs` (`RebuildController`), `Core/Registry/AppPreferencesEnums.cs` (`AppWindowBackdropMode`) |
 | В UI Mica/MicaAlt показываются только с Win11; «Акрил» — на любой ОС | `Controls/AppSettingsPanel.xaml.cs:77-85` |
 | При отсутствии материала служба рисует `SolidBackgroundFillColorBaseBrush` | `Services/WindowBackdropService.cs:19-38,62-85` |
-| Комментарий «на 17763 нет ни Mica, ни Acrylic» **устарел** относительно 1.2+ | `Services/GlassWindowBackdrop.cs:46` |
+| Комментарий «на 17763 нет ни Mica, ни Acrylic» был **устаревшим**; исправлен в ступени A | `Services/GlassWindowBackdrop.cs` (`IsAnyMaterialSupported`) |
 
 Вывод из таблицы: на Win10 у GS **обязан** работать Desktop Acrylic. Если окно непрозрачное — это не «нет материала в ОС», а
 фолбэк/политика/ошибка подключения контроллера. Это и есть предмет разбора.
@@ -65,12 +65,12 @@ accent policy на HWND (WCA 19). Разница только в том, кто 
 
 | # | Причина | Признак | Где срабатывает |
 |---|---|---|---|
-| P1 | `GlassWindowBackdrop.IsAnyMaterialSupported() == false` (Acrylic `IsSupported()` вернул false или бросил) → solid-подложка до первого кадра | в трассе нет `backdrop:target-connected`, в `StartupSplash` фон `SolidBackgroundFillColorBaseBrush`, не «дырка» | `WindowBackdropService.cs:24-38`, `GlassWindowBackdrop.cs:49,205` |
-| P2 | Контроллер создан, но `AddSystemBackdropTarget` вернул false → `ReleaseController()` → `NeedsSolidFallback` → solid | `backdrop:target-connected none(solid)` в трассе | `GlassWindowBackdrop.cs:42,120-140`, `WindowBackdropService.cs:62-78` |
-| P3 | В реестре выбран `Mica`/`MicaAlt` (например, реестр синхронизирован с Win11-профиля) — на Win10 `SafeMicaSupported()==false`, акрил **не подставляется** для явного Mica | `WindowBackdrop=2/3`, `backdrop:mode=Mica ... none(solid)` | `GlassWindowBackdrop.cs:120-140` (ветка `else if`), `ReadWindowBackdrop` |
-| P4 | Состояние `Fallback` у контроллера: выключены «Эффекты прозрачности», включён экономия заряда, RDP/слабый GPU, окно неактивно | материал есть, но сплошной; при возврате фокуса/включении прозрачности оживает | политика WASDK, `FallbackColor` (`GlassWindowBackdrop.cs:151-171`) |
+| P1 | `GlassWindowBackdrop.IsAnyMaterialSupported() == false` (Acrylic `IsSupported()` вернул false или бросил) → solid-подложка до первого кадра | в трассе нет `backdrop:target-connected`, в `StartupSplash` фон `SolidBackgroundFillColorBaseBrush`, не «дырка» | `Services/WindowBackdropService.cs` (`AttachStartupBackdrop`), `GlassWindowBackdrop.IsAnyMaterialSupported` |
+| P2 | Контроллер создан, но `AddSystemBackdropTarget` вернул false → `ReleaseController()` → `NeedsSolidFallback` → solid | `backdrop:target-connected none(solid)` в трассе | `GlassWindowBackdrop` (`NeedsSolidFallback`, `RebuildController`), `WindowBackdropService` (`SyncRootBackground`) |
+| P3 | В реестре выбран `Mica`/`MicaAlt` (например, реестр синхронизирован с Win11-профиля) — на Win10 `SafeMicaSupported()==false`, акрил **не подставляется** для явного Mica | `WindowBackdrop=2/3`, `backdrop:mode=Mica ... none(solid)` | `GlassWindowBackdrop.RebuildController` (ветка `else if`), `ReadWindowBackdrop`; исправлено `NormalizeForCurrentOs()` |
+| P4 | Состояние `Fallback` у контроллера: выключены «Эффекты прозрачности», включён экономия заряда, RDP/слабый GPU, окно неактивно | материал есть, но сплошной; при возврате фокуса/включении прозрачности оживает | политика WASDK, `FallbackColor` (`GlassWindowBackdrop.ApplyThemeColors`) |
 | P5 | `SetHasTransparentBackground(true)` не случился, потому что `SystemBackdrop` присвоили слишком поздно/переприсвоили → остров залил клиент | «opaque→acrylic→opaque», первый кадр непрозрачный, дальше нормально | `MainWindow.xaml.cs:227-280` (порядок `RevealStartupShell`) |
-| P6 | Тема/акцент не совпали: `ApplyThemeColors()` вызывается после `ActualThemeChanged`, но WinUI-конфигурация осталась `Default` | акрил есть, но тон «чужой» | `GlassWindowBackdrop.cs:79-92,151-171` |
+| P6 | Тема/акцент не совпали: `ApplyThemeColors()` вызывается после `ActualThemeChanged`, но WinUI-конфигурация осталась `Default` | акрил есть, но тон «чужой» | `GlassWindowBackdrop` (`OnDefaultSystemBackdropConfigurationChanged`, `ApplyThemeColors`) |
 | P7 | Acrylic включён в Windows **после** старта приложения (пользователь выключил прозрачность, потом включил) — без reapply материал не появляется (GH 9764) | после переключения тумблера прозрачности и возврата в окно — всё ещё solid | сейчас reapply нет |
 
 Дополнительно известно (не наш баг, но влияет на вид): in-app acrylic поверх desktop acrylic считает фон чёрным
@@ -119,7 +119,7 @@ accent policy на HWND (WCA 19). Разница только в том, кто 
 | 9 | XAML `AcrylicBrush` (in-app) | `Microsoft.UI.Xaml.Media` | XAML-композитор | **нет** — размывает содержимое приложения, не рабочий стол | ✔ | да: `AcrylicInAppFillColorDefaultBrush`, `CreateBackdropBrush` |
 | 10 | XAML `CompositionBackdropBrush` | `ICompositor2::CreateBackdropBrush` | XAML-композитор | нет (подложка слоя внутри окна) | ✔ | `UICompat/xaml/brushes/XamlBackdropFactory.cpp`, `XamlBlurBrush.cpp` (GaussianBlur + Flood SOURCE_OVER) |
 | 11 | `DesktopAcrylicController` (WASDK) | WinAppSDK 1.2+ | DWM (через host backdrop) | да, акрил | ✔ | текущий путь GS |
-| 12 | Mica / `MicaController` / `DWMWA_SYSTEMBACKDROP_TYPE` | WinAppSDK / dwmapi | DWM | — | **нет** | только Win11 (`GlassWindowBackdrop.cs:120`, `SwcaBackdrop.cpp:1214-1300`) |
+| 12 | Mica / `MicaController` / `DWMWA_SYSTEMBACKDROP_TYPE` | WinAppSDK / dwmapi | DWM | — | **нет** | только Win11 (`GlassWindowBackdrop.RebuildController`, `SwcaBackdrop.cpp:1214-1300`) |
 | 13 | «Замороженный» фон рабочего стола (PNG обоев под client area) | наш код | XAML | имитация | ✔ | есть инфраструктура (`DesktopWallpaperImageCache`, `CompositionWallpaperPipelineBuilder`) |
 
 Ограничения Win10, которые наследует любой из SWCA-вариантов (`GlassShared/docs/win10-swca-backdrop.md`,
@@ -172,83 +172,65 @@ accent policy на HWND (WCA 19). Разница только в том, кто 
 
 ---
 
-## 7. Рекомендация
+## 7. Решение
 
-**Двухступенчато, с явным владельцем accent policy.**
+**Принято (2026-11-30): только ступень A.** Ступень B (собственный SWCA-акрил из процесса GS,
+`GlassSettings\Win10BackdropEngine`) **не делаем**: на Win10 окно использует штатный Desktop Acrylic
+WinAppSDK. Если понадобится «фирменный» тон платформы — это отдельное решение и отдельный план.
 
-### Ступень A — сначала вылечить штатный путь (обязательно, дешево, риск ~0)
+Логика выбора: стек (WASDK 2.1.3, min 17763, self-contained) **гарантирует** desktop acrylic на Win10,
+поэтому непрозрачный вид объясняется фолбэком/политикой, а не отсутствием материала. Значит чинить надо
+причины (P1–P7), а не добавлять второй движок, который начал бы спорить с WinUI за accent policy окна.
 
-Потому что выбранный стек (WASDK 2.1.3, min 17763, self-contained) **гарантирует** desktop acrylic на Win10,
-а текущий solid-вид объясняется либо отсутствием материала по проверке, либо состоянием `Fallback`.
-Никакого нового движка тут не нужно.
+### Что сделано в ступени A
 
-1. **Э0 — измерение, а не догадка.** Добавить в `GlassSettings.Native.dll` диагностический экспорт
-   `GlassSettings_QueryWindowBackdropState(HWND)`:
-   - `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)` → `AccentState/AccentFlags/dwGradientColor`;
-   - `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`, `GWL_STYLE/GWL_EXSTYLE` (нет ли `WS_EX_NOREDIRECTIONBITMAP`);
-   - `SystemParametersInfo(SPI_GETHIGHCONTRAST)`, `HKCU\…\Personalize\EnableTransparency`,
-     `SYSTEM_POWER_STATUS`/`GetSystemPowerStatus` (Battery Saver), `GetSystemMetrics(SM_REMOTESESSION)`;
-   - логировать вместе с `StartupPhaseTrace`-метками `backdrop:*`.
-   Это одним прогоном отделит P1–P7 друг от друга.
-2. **P1/P2:** логировать `DesktopAcrylicController.IsSupported()` и результат `AddSystemBackdropTarget` в
-   `GlassWindowBackdrop.RebuildController` (сейчас `catch` глушит всё) — сейчас причина solid не видна в логах.
-3. **P3:** на Win10 `Mica`/`MicaAlt` из реестра трактовать как `Acrylic` (в `RebuildController` уже почти так:
-   нужно, чтобы ветка `else if (SafeAcrylicSupported())` срабатывала и для явного Mica на Win10, а не оставляла solid),
-   плюс нормализовать значение при чтении: `ReadWindowBackdrop()` на Win10 → `Min(mode, Acrylic)`. UI уже не показывает
-   Mica на Win10, но реестр мог прийти с другой машины/из бэкапа.
-4. **P4:** уважать политику и не бороться с ней: при `Transparency effects = off`/Battery Saver окно получает
-   сплошной фон темы (это корректное поведение Windows), но **плюс** подписка на `WM_SETTINGCHANGE`/`WM_POWERBROADCAST`
-   с повторным `TryApplyMode` (закрывает GH 9764 — P7).
-5. **P5:** `AttachStartupBackdrop` уже до `Activate()`; закрепить контракт «не переприсваивать `SystemBackdrop`»
-   и убрать `RefreshThemeColors`-гонку (сейчас `OnDefaultSystemBackdropConfigurationChanged` и
-   `RootGrid.ActualThemeChanged` могут идти в разном порядке).
-6. Обновить устаревший комментарий `GlassWindowBackdrop.cs:46` (17763 + Acrylic — поддерживается с 1.2).
+| # | Причина | Правка |
+|---|---|---|
+| — | **Э0: измерение вместо догадок** | Новый экспорт `GlassSettings_QueryWindowBackdropState(HWND)` (`Native/BackdropProbeNative.cpp`): accent policy через `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)` (state/flags/tint + `GetLastError`), `GWL_STYLE/GWL_EXSTYLE`/`WS_EX_NOREDIRECTIONBITMAP`, `DWMWA_CLOAKED`, `SPI_GETHIGHCONTRAST`, `EnableTransparency`, `GetSystemPowerStatus` (сеть/экономия заряда), `SM_REMOTESESSION`, видимость/форграунд, build. C#-обёртка — `NativeHostInterop.Backdrop.cs`, сборка строки — `Services/WindowBackdropDiagnostics.cs` |
+| P1/P2 | Материала нет / контроллер не подключился | `RebuildController` больше не глушит причину: в OutputDebugString уходит `no material: mode=… mica=… acrylic=… -> solid` и `controller failed: …`; `AttachStartupBackdrop`/`ApplyModeFromRegistry` метят `backdrop:startup*`, `backdrop:mode-solid` |
+| P3 | `Mica`/`MicaAlt` из Win11-профиля на Win10 | `AppWindowBackdropModeExtensions.NormalizeForCurrentOs()` (Win10 ⇒ `Acrylic`) применяется в `ApplyModeFromRegistry`; `RebuildController` для `Mica*` без Mica пробует Acrylic и пишет `mode=… -> acrylic (mica unavailable)`. Значение в реестре не переписывается — профиль остаётся общим для Win10/Win11 |
+| P4/P7 | Fallback не оживает сам (GH 9764) | `DesktopEnvironmentWatcher`: `WM_POWERBROADCAST` (`PBT_APMPOWERSTATUSCHANGE/POWERSETTINGCHANGE/APMRESUMEAUTOMATIC`) и `WM_SETTINGCHANGE` → новый флаг `MaterialPolicyChanged`; dedup по снимку `EnableTransparency｜ACLineStatus｜SystemStatusFlag`. `MainWindow.OnDesktopEnvironmentChanged` → `WindowBackdropService.ReapplyMaterial` (пересоздание контроллера **внутри** подключённой цели, `SystemBackdrop` не переприсваивается) |
+| P5 | Гонка/переприсваивание | контракт «присвоен один раз, меняется внутри объекта» сохранён: `ReapplyMaterial` пересобирает только контроллер, `Window.SystemBackdrop` не трогается; `RefreshThemeColors` по-прежнему единственная точка тона |
+| P6 | Тема/тон | без изменений: `ApplyThemeColors()` вызывается в конце `RebuildController`, т.е. и после reapply |
+| — | Устаревший комментарий | `GlassWindowBackdrop.IsAnyMaterialSupported` теперь описывает реальность: Desktop Acrylic с 1.2, Mica — Win11 |
 
-### Ступень B — «стекольный» вид как у остальных окон платформы (по результату Э0)
+Что сознательно **не** делали: не боремся с политикой ОС (при выключенных «эффектах прозрачности» окно
+остаётся на сплошном фоне темы — это корректное поведение Windows), не меняем `FallbackColor`, не трогаем
+`ProcessBlockList`/`kHardList`, не добавляем SWCA-движок.
 
-Нужна, если после A акрил есть, но выглядит иначе, чем у root-окон платформы (другой тинт/альфа, нет
-`SeparateActiveInactive`, нет LiveReload на `Root\Active|Inactive`), либо если Э0 покажет, что WASDK-путь на
-конкретной сборке Win10 не поднимает материал.
+### Диагностика после правок
 
-**B (рекомендуемый вариант) — свой SWCA-акрил из процесса GS, без инжекта:**
+В Debug (F5 / LogViewer) появились строки:
 
-1. `GlassSettings.Native` получает экспорты `GlassSettings_ApplyOwnWindowBackdrop(HWND, BOOL darkMode)` /
-   `GlassSettings_ClearOwnWindowBackdrop(HWND)`, внутри — `Shared::SwcaBackdrop::ApplyChromeFromBwmPart(hwnd, dark, L"Root")`
-   (паритет с `LogViewer`) либо `SetWindowBackdrop(hwnd, FALSE, tint, 4)`. Вызов — **строго на UI-потоке**
-   (1px-толчок требует поток-владелец, `SwcaBackdrop.cpp:455`).
-2. Прозрачность острова обеспечивает **пустой `SystemBackdrop`-подкласс** (без контроллера): нужен только
-   `SetHasTransparentBackground(true)`, материал рисует DWM по нашей accent policy. Это снимает гонку «WinUI
-   перезаписал accent» — контроллера, который пишет свою политику, больше нет.
-3. Реестровый переключатель движка: `GlassSettings\Win10BackdropEngine` = `0` — WinUI-контроллер (дефолт, A),
-   `1` — SWCA (B). Даёт A/B без пересборки и мгновенный откат.
-4. Триггеры переприменения: `RevealStartupShell` (после `Activate`), `WM_SIZE`/`WM_DPICHANGED`/`WM_ACTIVATE`,
-   смена темы (`AppThemeService`), LiveReload `Root\*` (через уже существующие `GlassSettings_ReapplyOpenRootBackdrops…`),
-   смена `WindowBackdrop` в UI.
-5. Root бэкдроп для **других** окон не затрагивается; `kHardList` не правится; `ProcessBlockList` не правится.
+```
+[GlassSettings][Startup] +Nms backdrop:startup | mica=0 acrylic=1 win11=0 | accent=<state>/0x<flags> tint=0x<abgr> os=19045 transp=1 hc=0 rdp=0 ac=1 battSaver=0 vis=0 fg=0 cloak=0 noredir=0
+[GlassSettings][Startup] +Nms backdrop:revealed | …
+[GlassSettings][Startup] +Nms backdrop:shell-frame | …
+[GlassSettings][Backdrop] mode=Mica -> acrylic (mica unavailable)
+[GlassSettings][Startup] +Nms backdrop:policy-changed | …
+```
 
-**Отклонённые варианты:**
-- *B3 «оставить контроллер и дописывать accent поверх»* — WinUI переприменяет политику на каждой активации/подключении
-  цели; получаем мигание тона и гонку.
-- *инжект GlassCompat в собственный процесс* — прямо запрещён политикой (E6-E).
-- *`WS_EX_LAYERED`/`SetLayeredWindowAttributes`, `DwmExtendFrameIntoClientArea(-1)`* — ломают композицию острова
-  или уже отвергнуты (`DwmExtendFrameIntoClientArea` намеренно не применяется).
+`accent=5/…` — accent policy включена (значение ставит WinAppSDK), `accent=nopolicy` — политики на окне нет,
+т.е. прозрачность острова не включилась; `transp=0`/`battSaver=1`/`rdp=1` — политика ОС, материал ожидаемо
+сплошной; `noredir=1` — окно без redirection bitmap (в GS быть не должно).
 
 ---
 
-## 8. Этапы работ и критерии приёмки
+## 8. Статус работ
 
-| Этап | Работа | Файлы | Критерий готовности |
+| Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э0 | Диагностика состояния бэкдропа (accent policy, поддержка, политика ОС) + логи в `backdrop:*` | `GlassSettings/Native/{NativeHost.h, BackdropProbe*.cpp}`, `Services/GlassWindowBackdrop.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs` | На Win10 19045 и 17763 в логе одной строкой видно `IsSupported/AddTarget/accentState/transparency/battery/rdp`; причина solid определяется без догадок |
-| Э1 | P1–P3: логирование причин, нормализация Mica→Acrylic на Win10, обновление комментария | `GlassWindowBackdrop.cs`, `Core/Registry/GlassSettingsRegistry.cs` | `WindowBackdrop=Mica` на Win10 даёт акрил, не solid |
-| Э2 | P4/P7: реакция на `WM_SETTINGCHANGE`/Battery Saver с reapply; замер, игнорирует ли DWM акрил при выключенной прозрачности | `Services/DesktopEnvironmentWatcher.cs`, `MainWindow.xaml.cs` | Включение прозрачности «на ходу» поднимает материал без перезапуска |
-| Э3 | Решение по ступени B (вопрос 1) и, при «да», движок SWCA + `Win10BackdropEngine` | `GlassSettings/Native/*`, `Services/WindowBackdropService.cs` | `Acrylic` в UI на Win10 даёт тот же тон/поведение active↔inactive, что у root-окон; откат на движок 0 работает без перезапуска платформы |
-| Э4 | Регресс Win11 + x86/x64 + DPI + maximize/restore | — | Win11 22H2/24H2: Mica/MicaAlt/Acrylic без изменений; maximize/restore не теряет материал (ср. известный дефект «акрил пропадает после restore») |
+| Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
+| Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
+| Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э3 | Ступень B (SWCA-движок) | **отклонено** решением от 2026-11-30 | — |
+| Э4 | Регресс на Windows: Win10 19045/17763, Win11 22H2/24H2, x64/x86, DPI, maximize/restore | **не выполнено** — нужен прогон на машине, сборка и запуск из Arena не выполняются | — |
 
-Критерии приёмки всей задачи:
+Критерии приёмки (проверяются на Э4):
 1. На Win10 19045 (и 17763) окно GS показывает акрил при включённых эффектах прозрачности — на первом кадре и после
    maximize/restore, смены темы, смены `WindowBackdrop` в UI.
-2. При выключенных эффектах прозрачности/Battery Saver — сплошной фон темы, без «дырки» и без серого артефакта.
+2. При выключенных эффектах прозрачности/Battery Saver — сплошной фон темы, без «дырки» и без серого артефакта;
+   включение прозрачности «на ходу» поднимает материал без перезапуска.
 3. RDP/слабый GPU — фолбэк без падения и без `SolidBackgroundFillColorBaseBrush` поверх акрила.
 4. Никаких новых исключений в `ProcessBlockList`/`kHardList`; самоинжекта нет; Win11 не затронут.
 
@@ -270,12 +252,12 @@ accent policy на HWND (WCA 19). Разница только в том, кто 
 
 ## 10. Открытые вопросы
 
-1. **Ступень B нужна?** Или достаточно, чтобы на Win10 работал штатный Desktop Acrylic (ступень A), а «фирменный»
-   тон платформы в окне параметров не обязателен? От этого зависит, делать ли `GlassSettings_ApplyOwnWindowBackdrop`.
-2. **Что важнее при выключенной прозрачности:** честный сплошной фон (как у Windows) или принудительный акрил
-   в обход политики ОС? Принуждение — отдельное решение пользователя.
-3. **Дефолт `WindowBackdrop` для Win10:** оставить `System` (→ Acrylic) как сейчас или явно писать `Acrylic`
-   при первом запуске на Win10, чтобы реестр не приносил `Mica` с Win11-профиля?
+1. **Регресс Э4** — единственный незакрытый пункт: нужен прогон на Windows 10 19045/17763 и Win11.
+   Матрица — §9, ожидаемые строки диагностики — §7.
+2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
+   Если понадобится, это отдельное решение, а не правка фолбэка.
+3. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
+   `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
 
 ---
 

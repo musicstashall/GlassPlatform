@@ -28,4 +28,5 @@
   </ItemGroup>
   <ItemGroup><ClCompile Include="ReflectionProfilesNative.cpp" /></ItemGroup>
   <ItemGroup><ClCompile Include="OpenGlassDwmGuardNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="BackdropProbeNative.cpp" /></ItemGroup>
 </Project>

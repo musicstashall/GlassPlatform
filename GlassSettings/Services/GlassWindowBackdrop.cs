@@ -43,8 +43,10 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     /// <summary>Есть ли на этой ОС системный материал вообще (Mica или Desktop Acrylic).</summary>
     /// <remarks>
-    /// На Win10 10.0.17763 нет ни того, ни другого: там окно сознательно получает непрозрачный
+    /// Desktop Acrylic поддерживается на Windows 10 с WinAppSDK 1.2 (у нас 2.1.3, min 17763),
+    /// Mica — только с Win11. Если ни один контроллер не поддержан, окно получает непрозрачный
     /// solid-фон (см. <see cref="WindowBackdropService"/>), а не «дырку» в desktop.
+    /// Разбор фолбэков: docs/win10-glasssettings-backdrop-plan.md.
     /// </remarks>
     public static bool IsAnyMaterialSupported() => SafeMicaSupported() || SafeAcrylicSupported();
 
@@ -103,6 +105,24 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         return true;
     }
 
+    /// <summary>
+    /// Повторно предъявить активный материал системе.
+    /// </summary>
+    /// <remarks>
+    /// Нужен после смены политики ОС: акрил, включённый пользователем уже после старта приложения
+    /// (эффекты прозрачности / экономия заряда), не появляется сам — контроллер остаётся в
+    /// состоянии Fallback (microsoft-ui-xaml#9764). Пересоздаём контроллер внутри уже
+    /// подключённой цели: <c>Window.SystemBackdrop</c> не трогаем (Э1).
+    /// </remarks>
+    internal void ReapplyMaterial()
+    {
+        if (_target is null || _configuration is null)
+            return;
+
+        RebuildController();
+        StartupPhaseTrace.Mark($"backdrop:reapply {DescribeController()}");
+    }
+
     private string DescribeController() =>
         _mica is not null ? ($"mica kind={_mica.Kind}")
         : _acrylic is not null ? "acrylic"
@@ -117,9 +137,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         // System → Mica, если доступен, иначе Desktop Acrylic. Для явно выбранного
         // Acrylic не подменяем материал на Mica: при отсутствии акрила фон даст RootGrid.
+        // На Win10 Mica нет: сохранённый с другой машины Mica/MicaAlt (реестр, .glassbackup)
+        // деградирует до Acrylic, а не до сплошного фона — «Акрил» в UI есть на любой ОС.
         try
         {
-            if (_mode is not AppWindowBackdropMode.Acrylic && SafeMicaSupported())
+            var wantMica = _mode is not AppWindowBackdropMode.Acrylic;
+
+            if (wantMica && SafeMicaSupported())
             {
                 _mica = new MicaController();
                 _mica.Kind = _mode == AppWindowBackdropMode.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base;
@@ -136,9 +160,26 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
                 else
                     ReleaseController();
             }
+            else
+            {
+                WindowBackdropDiagnostics.WriteLine(
+                    $"no material: mode={_mode} mica={SafeMicaSupported()} acrylic={SafeAcrylicSupported()} -> solid");
+            }
+
+            if (_mica is null && _acrylic is null)
+            {
+                // Сюда попадаем и когда контроллер создан, но отказал AddSystemBackdropTarget.
+                WindowBackdropDiagnostics.WriteLine($"target rejected: mode={_mode} -> solid");
+            }
+            else if (wantMica && _mica is null)
+            {
+                // Win10 (или Mica недоступна): режим Mica/MicaAlt не должен оставлять окно без материала.
+                WindowBackdropDiagnostics.WriteLine($"mode={_mode} -> acrylic (mica unavailable)");
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            WindowBackdropDiagnostics.WriteLine($"controller failed: mode={_mode} {ex.GetType().Name}: {ex.Message}");
             ReleaseController();
             throw;
         }

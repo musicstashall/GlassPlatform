@@ -17,6 +17,21 @@ public enum AppWindowBackdropMode : uint
     MicaAlt = 3
 }
 
+public static class AppWindowBackdropModeExtensions
+{
+    /// <summary>
+    /// Режим, реально применимый на этой ОС. Mica/MicaAlt существуют только с Windows 11,
+    /// поэтому значение, сохранённое на другой машине (реестр, .glassbackup), на Windows 10
+    /// деградирует до <see cref="AppWindowBackdropMode.Acrylic"/> (Desktop Acrylic
+    /// поддерживается с WinAppSDK 1.2), а не до сплошного фона.
+    /// </summary>
+    public static AppWindowBackdropMode NormalizeForCurrentOs(this AppWindowBackdropMode mode) =>
+        GlassSettings.Core.Platform.WindowsOsHelper.IsWindows11OrGreater()
+            || mode is AppWindowBackdropMode.System or AppWindowBackdropMode.Acrylic
+            ? mode
+            : AppWindowBackdropMode.Acrylic;
+}
+
 /// <summary>Стиль шторы WindowBusyOverlay (реестр WindowBusyOverlayMode).</summary>
 public enum WindowBusyOverlayMode : uint
 {

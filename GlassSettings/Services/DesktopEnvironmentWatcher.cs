@@ -18,6 +18,10 @@ namespace GlassSettings.Services;
 public sealed class DesktopEnvironmentWatcher : IDisposable
 {
     private const uint WM_SETTINGCHANGE = 0x001A;
+    private const uint WM_POWERBROADCAST = 0x0218;
+    private const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
+    private const int PBT_POWERSETTINGCHANGE = 0x8014;
+    private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
     private const uint WM_THEMECHANGED = 0x031A;
     private const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
     private static readonly UIntPtr SubclassId = new(0x4753_4553); // GSES
@@ -57,7 +61,13 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
     private bool _pendingAccent;
     private bool _pendingFonts;
     private bool _pendingDisplay;
+    private bool _pendingMaterialPolicy;
     private string? _lastDisplayKey;
+    /// <summary>
+    /// Политика материалов ОС: «эффекты прозрачности» + питание. Контроллер бэкдропа
+    /// в Fallback сам не оживает, поэтому dedup по снимку + reapply (microsoft-ui-xaml#9764).
+    /// </summary>
+    private string? _lastMaterialPolicySignal;
     /// <summary>WM_THEMECHANGED — форс ThemeChanged даже если CurrentTheme/mode ещё не обновились.</summary>
     private bool _forceThemeChanged;
     private string? _lastWallpaperSignal;
@@ -139,6 +149,7 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
         if (_hwnd != IntPtr.Zero)
             Win32WindowSubclass.Install(_hwnd, _subclassProc, SubclassId, out _subclassFn);
 
+        _lastMaterialPolicySignal = TryReadMaterialPolicySignal();
         _lastWallpaperSignal = CurrentWallpaperResolver.TryGetWallpaperRegistrySignal();
         _lastThemeFilePath = TryReadThemeRegistrySignal();
         _lastThemeModeSignal = TryReadThemeModeSignal();
@@ -231,6 +242,19 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
             // Шрифты: SPI_SETNONCLIENTMETRICS + SpifSendChange → перерисовка MessageFont-превью.
             _pendingDisplay = true;
             OnFontsSignal();
+            // «Эффекты прозрачности» (ImmersiveColorSet) приходят сюда же.
+            OnMaterialPolicySignal();
+        }
+        else if (uMsg == WM_POWERBROADCAST)
+        {
+            // Экономия заряда гасит акрил; после снятия контроллер сам не оживает.
+            // wParam — IntPtr, поэтому сравниваем приведённое значение, а не указатель.
+            const int eventCode = (int)wParam.ToInt64();
+            if (eventCode is PBT_APMPOWERSTATUSCHANGE or PBT_POWERSETTINGCHANGE
+                or PBT_APMRESUMEAUTOMATIC)
+            {
+                OnMaterialPolicySignal();
+            }
         }
 
         return Win32WindowSubclass.CallDef(hWnd, uMsg, wParam, lParam);
@@ -244,11 +268,14 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
 
     private void OnFontsSignal() => SchedulePending(fonts: true);
 
+    private void OnMaterialPolicySignal() => SchedulePending(materialPolicy: true);
+
     private void SchedulePending(
         bool wallpaper = false,
         bool theme = false,
         bool accent = false,
-        bool fonts = false)
+        bool fonts = false,
+        bool materialPolicy = false)
     {
         if (_disposed)
             return;
@@ -261,6 +288,8 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
             _pendingAccent = true;
         if (fonts)
             _pendingFonts = true;
+        if (materialPolicy)
+            _pendingMaterialPolicy = true;
 
         if (!_debounceTickAttached)
         {
@@ -293,6 +322,7 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
         var themeChanged = false;
         var accentChanged = false;
         var fontsChanged = false;
+        var materialPolicyChanged = false;
 
         if (_pendingWallpaper)
         {
@@ -340,7 +370,19 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
             fontsChanged = true;
         }
 
-        if (!wallpaperChanged && !themeChanged && !accentChanged && !fontsChanged && !displayChanged)
+        if (_pendingMaterialPolicy)
+        {
+            _pendingMaterialPolicy = false;
+            var signal = TryReadMaterialPolicySignal();
+            if (!string.Equals(_lastMaterialPolicySignal, signal, StringComparison.Ordinal))
+            {
+                _lastMaterialPolicySignal = signal;
+                materialPolicyChanged = true;
+            }
+        }
+
+        if (!wallpaperChanged && !themeChanged && !accentChanged && !fontsChanged
+            && !materialPolicyChanged && !displayChanged)
             return;
 
         Changed?.Invoke(this, new DesktopEnvironmentChangedEventArgs
@@ -349,7 +391,8 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
             WallpaperChanged = wallpaperChanged,
             ThemeChanged = themeChanged,
             AccentChanged = accentChanged,
-            FontsChanged = fontsChanged
+            FontsChanged = fontsChanged,
+            MaterialPolicyChanged = materialPolicyChanged
         });
     }
 
@@ -377,6 +420,40 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
         var startTaskbarPrevalence = TryReadPersonalizeDword(ColorPrevalenceValueName);
         return $"{colorWindowDark}|{appsLight}|{systemLight}|{transparency}|{startTaskbarPrevalence}";
     }
+
+    /// <summary>
+    /// Снимок политики материалов: «эффекты прозрачности» + питание (сеть/батарея, экономия заряда).
+    /// Один и тот же снимок при разных сообщениях не даёт лишних reapply контроллера.
+    /// </summary>
+    private static string TryReadMaterialPolicySignal()
+    {
+        var transparency = TryReadPersonalizeDword(EnableTransparencyValueName);
+
+        var acLine = "-";
+        var batterySaver = "-";
+        if (GetSystemPowerStatus(out var power))
+        {
+            acLine = power.ACLineStatus.ToString();
+            batterySaver = power.SystemStatusFlag != 0 ? "1" : "0";
+        }
+
+        return $"{transparency}|{acLine}|{batterySaver}";
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct SystemPowerStatus
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
     private static string TryReadPersonalizeDword(string valueName)
     {

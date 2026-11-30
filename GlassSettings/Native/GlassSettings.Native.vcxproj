@@ -142,6 +142,7 @@
     <ClCompile Include="BlockListNative.cpp" />
     <ClCompile Include="ReflectionProfilesNative.cpp" />
     <ClCompile Include="OpenGlassDwmGuardNative.cpp" />
+    <ClCompile Include="BackdropProbeNative.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\GlassShared\GlassShared.vcxproj">
