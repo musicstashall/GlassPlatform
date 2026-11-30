@@ -941,9 +941,7 @@ namespace GlassCore::Root
             bool win11TintAnimation = false;
             if (Shared::SystemHelper::g_buildNumber >= 22000
                 && (backdrop.effectType == 4u || backdrop.effectType == 5u)
-                && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot)
-                && (wcscmp(applyReason, L"NCACTIVATE") == 0
-                    || wcscmp(applyReason, L"CAPTION_COLOR_SWCA_ET") == 0))
+                && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot))
             {
                 // ACCENT_POLICY.dwGradientColor — ABGR; rootGradientArgb — ARGB.
                 auto swapRedBlue = [](DWORD c) noexcept -> DWORD {
@@ -953,11 +951,29 @@ namespace GlassCore::Root
                 };
                 const DWORD targetTintAbgr = swapRedBlue(rootGradientArgb);
                 DWORD currentTintAbgr = 0;
-                if (Shared::SwcaBackdrop::TryGetWin11AcrylicAccentTint(hRoot, currentTintAbgr)
-                    && currentTintAbgr != targetTintAbgr
-                    && Shared::SwcaBackdrop::PrepareWin11AcrylicTintAnimation(
+                const bool gotCurrent =
+                    Shared::SwcaBackdrop::TryGetWin11AcrylicAccentTint(hRoot, currentTintAbgr);
+                bool prepared = false;
+                if (gotCurrent && currentTintAbgr != targetTintAbgr)
+                {
+                    prepared = Shared::SwcaBackdrop::PrepareWin11AcrylicTintAnimation(
                         hRoot, currentTintAbgr, targetTintAbgr,
-                        static_cast<int>(backdrop.effectType), 200u))
+                        static_cast<int>(backdrop.effectType), 200u);
+                }
+
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCore][Root] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
+                    L"current=0x%08X target=0x%08X prepared=%d",
+                    hRoot,
+                    applyReason,
+                    active ? 1 : 0,
+                    gotCurrent ? 1 : 0,
+                    currentTintAbgr,
+                    targetTintAbgr,
+                    prepared ? 1 : 0);
+
+                if (prepared)
                 {
                     win11TintAnimation = true;
                     // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.

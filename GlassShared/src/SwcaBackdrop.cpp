@@ -478,11 +478,14 @@ namespace Shared::SwcaBackdrop
 
         [[nodiscard]] DWORD ReadWin11AcrylicTitlebarModeInternal() noexcept
         {
-            DWORD mode = Shared::RegHelper::Get<DWORD>(
+            // ВАЖНО: диагностический ключ живёт в GlassPlatform_Internals, а не в публичном
+            // GlassPlatform (RegHelper::Get читает публичный g_regPath). HKCU приоритетнее HKLM.
+            const auto value = Shared::RegHelper::GetValueInternal<DWORD, false>(
+                Shared::RegHelper::g_internalRegPath.data(),
                 { L"Root", L"" },
                 L"Win11AcrylicTitlebarMode",
-                /*defaultValue=*/1u,
                 /*maxFallThrough=*/0);
+            DWORD mode = value.value_or(1u);
             if (mode > kWin11AcrylicTitlebarModeMax)
                 mode = kWin11AcrylicTitlebarModeMax;
             return mode;
@@ -495,6 +498,22 @@ namespace Shared::SwcaBackdrop
         {
             const DWORD prevMode = static_cast<DWORD>(
                 reinterpret_cast<uintptr_t>(GetPropW(hwnd, kWin11AcrylicTitlebarModeProp)));
+
+            wchar_t cls[64]{};
+            (void)GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls)));
+            const auto style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+            const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar apply hwnd=0x%p class=\"%s\" "
+                L"style=0x%08X ex=0x%08X mode=%u prev=%u",
+                hwnd,
+                cls,
+                style,
+                exStyle,
+                mode,
+                prevMode);
+
             if (prevMode == mode)
             {
                 // Приложение/DWM могли вернуть акцентный caption без смены режима —
@@ -688,9 +707,20 @@ namespace Shared::SwcaBackdrop
         if (effectTypeReg != 4 && effectTypeReg != 5)
             return false;
         if (!ClientAreaAnimationsEnabled())
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic tint anim skip: SPI_GETCLIENTAREAANIMATION=0 hwnd=0x%p",
+                hwnd);
             return false;
+        }
         if (fromAbgr == toAbgr)
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic tint anim skip: same tint 0x%08X hwnd=0x%p",
+                fromAbgr,
+                hwnd);
             return false;
+        }
 
         DWORD duration = durationMs;
         if (duration < 50u) duration = 50u;
