@@ -963,13 +963,15 @@ namespace GlassCore::Root
 
                 const bool perStateTint =
                     Shared::RootSwcaRegistryQuery::UsesPerWindowStateRootParams();
+                const auto separateFlag = Shared::RegHelper::TryGet<DWORD>(
+                    { L"Root" }, L"SeparateActiveInactive", 0);
                 const DWORD tintActiveArgb = ReadRootSwcaGradientColor(true);
                 const DWORD tintInactiveArgb = ReadRootSwcaGradientColor(false);
 
                 DebugLog(
                     DBG_IMPORTANT,
                     L"[GlassShared][SwcaBackdrop] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
-                    L"current=0x%08X target=0x%08X prepared=%d separate=%d "
+                    L"current=0x%08X target=0x%08X prepared=%d separate=%d flag=%d "
                     L"tintActive=0x%08X tintInactive=0x%08X",
                     hRoot,
                     applyReason,
@@ -979,6 +981,9 @@ namespace GlassCore::Root
                     targetTintAbgr,
                     prepared ? 1 : 0,
                     perStateTint ? 1 : 0,
+                    separateFlag.has_value()
+                        ? static_cast<int>(separateFlag.value())
+                        : -1,
                     tintActiveArgb,
                     tintInactiveArgb);
 
