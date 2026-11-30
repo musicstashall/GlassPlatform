@@ -181,9 +181,6 @@ namespace Shared::SwcaBackdrop
         // AccentFlags последнего успешного SetWindowCompositionAttribute: на Win10
         // анимация ET3 должна сохранять blur-rect (0x200) и флаги border (dropShadow).
         constexpr wchar_t kSwcaAppliedFlagsProp[]  = L"GlassPlatform.SwcaTintAppliedFlags";
-        // Win10 ET4: кадры идут легаси-блюром (он перекрашивает тинт сам), финальный
-        // кадр возвращает акрил — см. PrepareSwcaTintAnimation.
-        constexpr wchar_t kSwcaTintAcrylicFinalProp[] = L"GlassPlatform.SwcaTintAcrylicFinal";
 
         // Пользовательская настройка длительности/включения анимации (Root, не per-state:
         // переход active↔inactive один и тот же для обоих состояний).
@@ -675,7 +672,6 @@ namespace Shared::SwcaBackdrop
             RemovePropW(hwnd, kSwcaTintStartProp);
             RemovePropW(hwnd, kSwcaTintDurationProp);
             RemovePropW(hwnd, kSwcaTintTickCountProp);
-            RemovePropW(hwnd, kSwcaTintAcrylicFinalProp);
         }
 
         [[nodiscard]] bool ApplyRawSwcaAccent(HWND hwnd, DWORD state, DWORD flags, DWORD abgr) noexcept
@@ -732,33 +728,16 @@ namespace Shared::SwcaBackdrop
             return true;
         }
 
-        /// Финальный кадр анимации тинта: ставит точный целевой тинт и, если кадры на
-        /// Win10-акриле шли блюром, возвращает акрил 1px-толчком (без него композиция
-        /// осталась бы на блюре/прежнем тинте).
+        /// Финальный кадр анимации тинта: ставит точный целевой тинт без толчков и без
+        /// подмены состояния — кадры идут в том же accent, что и финал (Win10 ET4 сюда
+        /// не доходит, см. PrepareSwcaTintAnimation).
         [[nodiscard]] bool ApplySwcaTintAnimationFinalFrame(HWND hwnd) noexcept
         {
-            const DWORD frameState = GetPropDword(hwnd, kSwcaTintStateProp);
-            const DWORD frameFlags = GetPropDword(hwnd, kSwcaTintFlagsProp);
-            const DWORD to = GetPropDword(hwnd, kSwcaTintToProp);
-            const bool acrylicFinal =
-                GetPropW(hwnd, kSwcaTintAcrylicFinalProp) != nullptr
-                && Shared::SystemHelper::g_buildNumber < 22000;
-
-            const DWORD finalState = acrylicFinal
-                ? static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
-                : frameState;
-            const DWORD finalFlags = acrylicFinal
-                ? (frameFlags & ~kAccentGradientOrModernRecipe)
-                : frameFlags;
-
-            const bool ok = ApplyRawSwcaAccent(hwnd, finalState, finalFlags, to);
-            if (ok && acrylicFinal)
-            {
-                KickWin10AcrylicWindowSize(hwnd, /*flush=*/false, /*log=*/false);
-                if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
-                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
-            }
-            return ok;
+            return ApplyRawSwcaAccent(
+                hwnd,
+                GetPropDword(hwnd, kSwcaTintStateProp),
+                GetPropDword(hwnd, kSwcaTintFlagsProp),
+                GetPropDword(hwnd, kSwcaTintToProp));
         }
 
         /// Акцентная политика, которой соответствует текущий backdrop окна:
@@ -991,28 +970,22 @@ namespace Shared::SwcaBackdrop
             return false;
         }
 
-        // Win10 ET4: акрил не перекрашивает тинт между кадрами (accent пересобирается
-        // только на изменении размера окна), а кадровые 1px-толчки дают мерцание и
-        // дёрганье (LogViewer-5). Поэтому кадры идут легаси-блюром — он перекрашивает
-        // тинт каждым SWCA, — а финальный кадр возвращает акрил.
-        // Развёрнутые окна не анимируем: вернуть акрил на maximized-окне нечем
-        // (SetWindowPos по нему сдвигает restored-rect), а оставить окно в блюре нельзя.
-        bool acrylicFinal = false;
+        // Win10 ET4 не анимируем: акрил не перекрашивает тинт между кадрами — accent
+        // пересобирается только на изменении размера окна. Кадровые 1px-толчки дают
+        // мерцание и дёрганье (LogViewer-5), кадры легаси-блюром — видимую подмену
+        // материала и ресайз в финале (LogViewer-6). Поэтому тинт меняется мгновенно,
+        // одним толчком в SetWindowBackdrop.
         if (Shared::SystemHelper::g_buildNumber < 22000
             && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
         {
-            if (IsZoomed(hwnd))
-            {
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: maximized acrylic hwnd=0x%p",
-                    hwnd);
-                return false;
-            }
-            acrylicFinal = true;
-            state = static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND);
-            if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
-                flags |= kAccentGradientOrModernRecipe;
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: win10 acrylic hwnd=0x%p "
+                L"from=0x%08X to=0x%08X",
+                hwnd,
+                fromAbgr,
+                toAbgr);
+            return false;
         }
 
         const DWORD duration = ReadSwcaTintAnimationDurationMs();
@@ -1025,20 +998,17 @@ namespace Shared::SwcaBackdrop
         SetPropDword(hwnd, kSwcaTintDurationProp, duration);
         SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
         SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
-        if (acrylicFinal)
-            SetPropDword(hwnd, kSwcaTintAcrylicFinalProp, 1u);
 
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d state=%u flags=0x%X dur=%u acrylicFinal=%d",
+            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d state=%u flags=0x%X dur=%u",
             hwnd,
             fromAbgr,
             toAbgr,
             effectTypeReg,
             state,
             flags,
-            duration,
-            acrylicFinal ? 1 : 0);
+            duration);
         return true;
     }
 
@@ -1098,14 +1068,11 @@ namespace Shared::SwcaBackdrop
         const DWORD elapsed = GetTickCount() - start;
         if (elapsed >= duration || !IsWindowVisible(hwnd) || IsIconic(hwnd))
         {
-            const bool acrylicFinal =
-                GetPropW(hwnd, kSwcaTintAcrylicFinalProp) != nullptr
-                && Shared::SystemHelper::g_buildNumber < 22000;
             const bool finalOk = ApplySwcaTintAnimationFinalFrame(hwnd);
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SWCA tint anim final hwnd=0x%p tick=%u "
-                L"elapsed=%lu dur=%lu visible=%d iconic=%d to=0x%08X ok=%d acrylicFinal=%d",
+                L"elapsed=%lu dur=%lu visible=%d iconic=%d to=0x%08X ok=%d",
                 hwnd,
                 tickCount,
                 static_cast<unsigned long>(elapsed),
@@ -1113,8 +1080,7 @@ namespace Shared::SwcaBackdrop
                 IsWindowVisible(hwnd) ? 1 : 0,
                 IsIconic(hwnd) ? 1 : 0,
                 to,
-                finalOk ? 1 : 0,
-                acrylicFinal ? 1 : 0);
+                finalOk ? 1 : 0);
             ClearSwcaTintAnimationProps(hwnd);
             return false;
         }
