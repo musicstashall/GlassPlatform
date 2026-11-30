@@ -49,6 +49,18 @@
   `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
   Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
 
+### 4. Анимация тинта `eff=3` active↔inactive
+
+`Blur (3)` — единственный эффект Win10, где тинт задаётся альфой `GradientColor` и потому
+может интерполироваться. Анимация использует тот же механизм, что Win11 `ET 4/5`
+(`PrepareSwcaTintAnimation` + `kSwcaTintTimerId`), но кадры применяются как
+`ACCENT_ENABLE_BLURBEHIND (3)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки из последнего
+применения); при `alpha == 0` бит `0x2` снимается, как в обычном `SetWindowBackdrop`.
+
+Включение и длительность — `Root\StateTintAnimation` (нет ключа — включено) и
+`Root\StateTintAnimationDuration` (200/300/400 мс, по умолчанию 200). Включается только при
+разных тинтах активного/неактивного окна (`Root\Active` / `Root\Inactive`).
+
 ## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
 
 - **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.

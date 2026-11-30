@@ -16,6 +16,16 @@
                 Visibility="Collapsed" />
             <ctrl:RootFullGlassRow x:Name="FullGlassRow" />
             <ctrl:SettingsFlatGateRow
+                x:Name="StateTintAnimationRow"
+                GateToggled="StateTintAnimationGate_OnToggled">
+                <ctrl:SettingsFlatGateRow.HeaderActions>
+                    <ComboBox
+                        x:Name="StateTintAnimationDurationCombo"
+                        MinWidth="116"
+                        SelectionChanged="StateTintAnimationDurationCombo_OnSelectionChanged" />
+                </ctrl:SettingsFlatGateRow.HeaderActions>
+            </ctrl:SettingsFlatGateRow>
+            <ctrl:SettingsFlatGateRow
                 x:Name="CornerRow"
                 GateToggled="CornerGate_OnToggled" />
             <ctrl:PopupScopeSegmentBar

@@ -244,7 +244,7 @@ Native: `GlassSettings_InstallOpenGlassService`, `GlassSettings_QueryOpenGlassSe
 
 DWM vs SWCA **не выбирается в UI** — только хост по pipeline.
 
-Страница Root-окна: спойлер **«Разрешить backdrop»** ([`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml)) с тем же toggle в `HeaderActions`. `CanNavigate` на Hub: **ON** → можно зайти в Root-окна; **OFF** → навигация закрыта (NoBackdrop=1).
+Страница Root-окна: спойлер **«Разрешить backdrop»** ([`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml)) с тем же toggle в `HeaderActions`. Второй сверху — не разворотная строка **«Анимация изменения состояния окон»** (`SettingsFlatGateRow` + `ComboBox` 200/300/400 мс); пишет `Root\StateTintAnimation` и `Root\StateTintAnimationDuration` (см. [`docs/registry.md`](../../docs/registry.md)). `CanNavigate` на Hub: **ON** → можно зайти в Root-окна; **OFF** → навигация закрыта (NoBackdrop=1).
 
 Паттерн загрузки: `_loading` + `Loaded` → sync из реестра без live reload; user change → `WriteBwmDword` + `RootBackdropLiveReload.NotifyNoBackdropChange` (`NotifyRootNoBackdropChanged` → `ResetReapplyFingerprint` → `NotifyDwmColorizationChanged`; **`SignalReloadRender`** — только из `PublishRootBackdropMode` при смене mode; **без** локального `ReapplyOpenRootBackdropsIfEngineLoaded` в GlassSettings — иначе sweep глобального OFF затронет превью UI хоста).
 

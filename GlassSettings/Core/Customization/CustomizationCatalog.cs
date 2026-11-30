@@ -134,6 +134,8 @@ public static class CustomizationCatalog
         var list = new List<RegistryParameterRef>
         {
             RegistryParameterRef.Glass("Root", "NoBackdrop"),
+            RegistryParameterRef.Glass("Root", "StateTintAnimation"),
+            RegistryParameterRef.Glass("Root", "StateTintAnimationDuration"),
         };
 
         if (WindowsOsHelper.IsWindows11OrGreater())

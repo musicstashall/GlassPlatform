@@ -48,6 +48,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private bool _controlIconGateArmed;
     private int _lastControlIconPivotIndex;
 
+    private static readonly int[] StateTintAnimationDurationsMs = [200, 300, 400];
+
     private static readonly string[] ControlIconPivotHeaderKeys =
     [
         "Glass_ControlIcon_Ribbon",
@@ -101,6 +103,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         GradientExpander.IconGlyph = SettingsSectionGlyphs.ForKind(SettingsSectionGlyphs.SectionKind.Gradient);
         BorderExpander.IconGlyph = "\uF6C7";
         CornerRow.IconGlyph = "\uEE49";
+        StateTintAnimationRow.IconGlyph = SettingsSectionGlyphs.Animation;
         DrawThemeRow.IconGlyph = "\uF1BA";
 
         // Win10: углы не поддерживаются — строка остаётся видимой, но заблокирована.
@@ -191,6 +194,10 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         FullGlassRow.ApplyLocalizedStrings(
             GlassSettingsResources.Get("Root_AllowBackdropTitle"),
             GlassSettingsResources.Get("Root_AllowBackdropDesc"));
+
+        StateTintAnimationRow.Title = GlassSettingsResources.Get("Root_StateTintAnimationTitle");
+        StateTintAnimationRow.Description = GlassSettingsResources.Get("Root_StateTintAnimationDesc");
+        PopulateStateTintAnimationDurations();
 
         if (RootPivot.Items.Count >= 2)
         {
@@ -382,6 +389,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         if (_cornersSupported)
             CornerRow.UnsavedScope = SettingsCommitScope.ForFlyoutParameterGroup(RootCornerRegSub, FlyoutParameterGroup.Corners);
         ControlIconExpander.UnsavedScope = SettingsCommitScope.ForRootControlIcon(_controlIconKind);
+        StateTintAnimationRow.UnsavedScope = SettingsCommitScope.ForArea(CustomizationAreaId.Root);
     }
 
     public SettingsCommitScope GetCommitScope() =>
@@ -429,6 +437,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _themeAlphaSlider.IsEnabled = DrawThemeRow.IsGateOn;
         SettingsSliderCommit.SyncCommittedValue(_themeAlphaSlider, _themeAlphaSlider.Value);
         ReloadControlIconSection();
+        ReloadStateTintAnimationRow();
         _loading = false;
         ApplyPageTopNoticesUi();
         UpdatePickerDefaultStates();
@@ -882,5 +891,83 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _controlIconGateArmed = true;
         AfterControlIconMutation();
         ReloadControlIconSection();
+    }
+
+    /// <summary>Пресеты длительности анимации тинта: 200 / 300 / 400 мс.</summary>
+    private void PopulateStateTintAnimationDurations()
+    {
+        var selected = StateTintAnimationDurationCombo.SelectedIndex;
+        var prevLoading = _loading;
+        _loading = true;
+        try
+        {
+            var unit = GlassSettingsResources.Get("Root_StateTintAnimationDurationUnit");
+            StateTintAnimationDurationCombo.Items.Clear();
+            foreach (var ms in StateTintAnimationDurationsMs)
+                StateTintAnimationDurationCombo.Items.Add($"{ms} {unit}");
+
+            if (selected >= 0)
+                StateTintAnimationDurationCombo.SelectedIndex = selected;
+        }
+        finally
+        {
+            _loading = prevLoading;
+        }
+    }
+
+    private void ReloadStateTintAnimationRow()
+    {
+        // Нет ключа — анимация включена: сохраняем поведение до появления настройки.
+        var enabled = GlassRegistry.ReadDword("Root", "StateTintAnimation") is not 0u;
+        StateTintAnimationRow.IsGateOn = enabled;
+        StateTintAnimationDurationCombo.SelectedIndex = StateTintAnimationDurationPresetIndex(
+            GlassRegistry.ReadDword("Root", "StateTintAnimationDuration"));
+        StateTintAnimationDurationCombo.IsEnabled = enabled;
+    }
+
+    private static int StateTintAnimationDurationPresetIndex(uint? stored)
+    {
+        if (stored is null)
+            return 0;
+
+        var bestIndex = 0;
+        var bestDelta = uint.MaxValue;
+        for (var i = 0; i < StateTintAnimationDurationsMs.Length; i++)
+        {
+            var preset = (uint)StateTintAnimationDurationsMs[i];
+            var delta = stored.Value >= preset ? stored.Value - preset : preset - stored.Value;
+            if (delta < bestDelta)
+            {
+                bestDelta = delta;
+                bestIndex = i;
+            }
+        }
+
+        return bestIndex;
+    }
+
+    private void StateTintAnimationGate_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+
+        var enabled = StateTintAnimationRow.IsGateOn;
+        if ((GlassRegistry.ReadDword("Root", "StateTintAnimation") is not 0u) == enabled)
+            return;
+
+        SettingsSession.Current.WriteGlassDword("Root", "StateTintAnimation", enabled ? 1u : 0u);
+        StateTintAnimationDurationCombo.IsEnabled = enabled;
+    }
+
+    private void StateTintAnimationDurationCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || StateTintAnimationDurationCombo.SelectedIndex < 0)
+            return;
+
+        var ms = (uint)StateTintAnimationDurationsMs[StateTintAnimationDurationCombo.SelectedIndex];
+        if (GlassRegistry.ReadDword("Root", "StateTintAnimationDuration") == ms)
+            return;
+
+        SettingsSession.Current.WriteGlassDword("Root", "StateTintAnimationDuration", ms);
     }
 }

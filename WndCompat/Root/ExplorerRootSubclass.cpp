@@ -298,7 +298,7 @@ namespace WndCompat
             DebugLog(
                 L"[WndCompat][Root] WM_GLASS_SWCA_TINT_ANIM received hwnd=0x%p",
                 hWnd);
-            Shared::SwcaBackdrop::StartWin11AcrylicTintAnimation(hWnd);
+            Shared::SwcaBackdrop::StartSwcaTintAnimation(hWnd);
             return 0;
         }
 
@@ -353,10 +353,10 @@ namespace WndCompat
         switch (uMsg)
         {
         case WM_TIMER:
-            if (wParam == Shared::SwcaBackdrop::kWin11AcrylicTintTimerId)
+            if (wParam == Shared::SwcaBackdrop::kSwcaTintTimerId)
             {
-                if (!Shared::SwcaBackdrop::TickWin11AcrylicTintAnimation(hWnd))
-                    (void)KillTimer(hWnd, Shared::SwcaBackdrop::kWin11AcrylicTintTimerId);
+                if (!Shared::SwcaBackdrop::TickSwcaTintAnimation(hWnd))
+                    (void)KillTimer(hWnd, Shared::SwcaBackdrop::kSwcaTintTimerId);
                 return 0;
             }
             break;

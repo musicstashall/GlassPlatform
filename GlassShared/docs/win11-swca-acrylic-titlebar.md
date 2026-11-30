@@ -71,26 +71,45 @@
 
 ## Анимация тинта active↔inactive (S3)
 
-Для `ET 4/5` на Win11 при `WM_NCACTIVATE` и explorer-пути `CAPTION_COLOR` (`reason=NCACTIVATE`,
+Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») на Windows 10. Включается и
+настраивается в `Root` (не per-state — переход один и тот же для активного и неактивного окна):
+
+| Параметр | Значение |
+|---|---|
+| `Root\StateTintAnimation` | `0` — без анимации; нет ключа или `1` — анимация включена |
+| `Root\StateTintAnimationDuration` | Длительность в мс; пресеты GlassSettings — 200 / 300 / 400, движок принимает 50…1000; по умолчанию 200 |
+
+При `WM_NCACTIVATE` и explorer-пути `CAPTION_COLOR` (`reason=NCACTIVATE`,
 `reason=CAPTION_COLOR_SWCA_ET`) `ApplyRootSwcaBackdrop`:
 
-1. читает текущий `GradientColor` через `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)`;
-   если GWCA не отдаёт accent policy (напр. `class="#32770"`, в логах `got=0`), берёт последний
-   применённый тинт из window property `GlassPlatform.Win11AcrylicLastTint` (пишется в
-   `SetWindowBackdrop`/`ApplyRawWin11Accent` вместе с маркером `…TintCached`);
+1. читает текущий `GradientColor` через `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)`
+   (состояния 3 и 4); если GWCA не отдаёт accent policy (напр. `class="#32770"` и Win10 18363,
+   в логах `got=0`), берёт последний применённый тинт из window property
+   `GlassPlatform.SwcaTintLast` (пишется в `SetWindowBackdrop`/`ApplyRawSwcaAccent` вместе с
+   маркером `…SwcaTintCached`);
 2. применяет все не-тинтовые части (border/extend/blur/caption) с **текущим** тинтом, чтобы не
    было скачка;
-3. `PrepareWin11AcrylicTintAnimation` сохраняет from/to/state/flags/duration в window properties
-   (`GlassPlatform.Win11AcrylicTint*`) и постит `WM_GLASS_SWCA_TINT_ANIM` на окно;
+3. `PrepareSwcaTintAnimation` сохраняет from/to/state/flags/duration в window properties
+   (`GlassPlatform.SwcaTint*`) и постит `WM_GLASS_SWCA_TINT_ANIM` на окно;
 4. `RootSubclassProcShared` / `ExplorerRootSubclassProc` (поток-владелец) ставят `SetTimer`
-   `kWin11AcrylicTintTimerId` с шагом 15 мс; каждый `WM_TIMER` интерполирует ABGR
-   (ease-out cubic, по умолчанию 200 мс) и вызывает `SetWindowCompositionAttribute` напрямую;
+   `kSwcaTintTimerId` с шагом 15 мс; каждый `WM_TIMER` интерполирует ABGR (ease-out cubic)
+   и вызывает `SetWindowCompositionAttribute` напрямую;
 5. последний тик ставит точный целевой тинт и очищает свойства; кэш `SwcaApplySignature`
    уже хранит целевой `gradientArgb`, поэтому повторный reapply с теми же параметрами — skip.
 
+Акцентная политика кадров:
+
+- Win11 `ET 4` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0`;
+- Win11 `ET 5` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x2` (или `0`, если
+  состояния различаются по альфе — см. раздел выше);
+- Win10 `ET 3` — `ACCENT_ENABLE_BLURBEHIND`, `AccentFlags = 0x2` плюс `0x200` (blur-rect) и
+  флаги рамки `dropShadow` из последнего применения; при `alpha == 0` gradient-бит снимается,
+  как в обычном `SetWindowBackdrop`.
+
 Отмена: смена эффекта/`NoBackdrop`/detach → `SetWindowBackdrop` вызывает
-`CancelWin11AcrylicTintAnimation` (снимает свойства и таймер); `SPI_GETCLIENTAREAANIMATION=0`
-отключает анимацию. Окно скрыто/свёрнуто — последний тик сразу ставит целевой тинт.
+`CancelSwcaTintAnimation` (снимает свойства и таймер); `SPI_GETCLIENTAREAANIMATION=0` и
+`Root\StateTintAnimation=0` отключают анимацию. Окно скрыто/свёрнуто — последний тик сразу
+ставит целевой тинт.
 
 ## Ограничения
 
@@ -98,6 +117,7 @@
   рисует DWM.
 - `ET 3` «Размытие (SWCA)» остаётся доступным только на Win10; на Win11 пункт виден, но
   заблокирован в GlassSettings (движок сохраняет прежнее поведение для значения 3 в реестре).
+  Анимация тинта для `ET 3` реализована только на Win10.
 - Если приложение перезаписывает caption/extend **позже** отложенного reassert (свой таймер,
   отложенный вызов), потребуется точечный хук `dwmapi!DwmSetWindowAttribute` /
   `DwmExtendFrameIntoClientArea` для всех root-окон, кроме Проводника (следующий этап, при

@@ -935,13 +935,18 @@ namespace GlassCore::Root
             // альфа уже в ReadRootSwcaGradientColor(active).
             backdrop.gradientColor = rootGradientArgb;
 
-            // Win11 SWCA acrylic (ET 4/5): анимация тинта active↔inactive ~200 мс.
+            // SWCA-тинт (Win11 ET 4/5, Win10 ET 3): анимация active↔inactive.
             // Не tint-часть применяем сразу (border/extend/caption), тинт стартует с текущего
             // значения из WCA_ACCENT_POLICY и интерполируется на потоке-владельце окна.
-            bool win11TintAnimation = false;
-            if (Shared::SystemHelper::g_buildNumber >= 22000
-                && (backdrop.effectType == 4u || backdrop.effectType == 5u)
-                && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot))
+            // Включение и длительность — Root\StateTintAnimation[Duration] (GlassSettings).
+            bool swcaTintAnimation = false;
+            const DWORD swcaTintBuild = Shared::SystemHelper::g_buildNumber;
+            const bool swcaTintAnimatable =
+                (swcaTintBuild >= 22000
+                    && (backdrop.effectType == 4u || backdrop.effectType == 5u)
+                    && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot))
+                || (swcaTintBuild < 22000 && backdrop.effectType == 3u);
+            if (swcaTintAnimatable)
             {
                 // ACCENT_POLICY.dwGradientColor — ABGR; rootGradientArgb — ARGB.
                 auto swapRedBlue = [](DWORD c) noexcept -> DWORD {
@@ -952,13 +957,13 @@ namespace GlassCore::Root
                 const DWORD targetTintAbgr = swapRedBlue(rootGradientArgb);
                 DWORD currentTintAbgr = 0;
                 const bool gotCurrent =
-                    Shared::SwcaBackdrop::TryGetWin11AcrylicAccentTint(hRoot, currentTintAbgr);
+                    Shared::SwcaBackdrop::TryGetSwcaAccentTint(hRoot, currentTintAbgr);
                 bool prepared = false;
                 if (gotCurrent && currentTintAbgr != targetTintAbgr)
                 {
-                    prepared = Shared::SwcaBackdrop::PrepareWin11AcrylicTintAnimation(
+                    prepared = Shared::SwcaBackdrop::PrepareSwcaTintAnimation(
                         hRoot, currentTintAbgr, targetTintAbgr,
-                        static_cast<int>(backdrop.effectType), 200u);
+                        static_cast<int>(backdrop.effectType));
                 }
 
                 const bool perStateTint =
@@ -989,7 +994,7 @@ namespace GlassCore::Root
 
                 if (prepared)
                 {
-                    win11TintAnimation = true;
+                    swcaTintAnimation = true;
                     // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.
                     backdrop.gradientColor = swapRedBlue(currentTintAbgr);
                 }
@@ -1031,10 +1036,10 @@ namespace GlassCore::Root
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, true);
             }
 
-            if (win11TintAnimation)
+            if (swcaTintAnimation)
             {
                 if (!PostMessageW(hRoot, WndCompat::WM_GLASS_SWCA_TINT_ANIM, 0, 0))
-                    Shared::SwcaBackdrop::CancelWin11AcrylicTintAnimation(hRoot);
+                    Shared::SwcaBackdrop::CancelSwcaTintAnimation(hRoot);
             }
 
             if (!isWin10)
