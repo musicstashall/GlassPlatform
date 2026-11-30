@@ -295,6 +295,9 @@ namespace WndCompat
 
         if (uMsg == WndCompat::WM_GLASS_SWCA_TINT_ANIM)
         {
+            DebugLog(
+                L"[WndCompat][Root] WM_GLASS_SWCA_TINT_ANIM received hwnd=0x%p",
+                hWnd);
             Shared::SwcaBackdrop::StartWin11AcrylicTintAnimation(hWnd);
             return 0;
         }
