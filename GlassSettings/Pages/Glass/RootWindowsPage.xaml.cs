@@ -48,7 +48,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private bool _controlIconGateArmed;
     private int _lastControlIconPivotIndex;
 
-    private static readonly int[] StateTintAnimationDurationsMs = [200, 300, 400];
+    private static readonly int[] StateTintAnimationDurationsMs = [100, 200, 300, 400];
+    private const int StateTintAnimationDefaultDurationIndex = 1; // 200 мс
 
     private static readonly string[] ControlIconPivotHeaderKeys =
     [
@@ -893,7 +894,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         ReloadControlIconSection();
     }
 
-    /// <summary>Пресеты длительности анимации тинта: 200 / 300 / 400 мс.</summary>
+    /// <summary>Пресеты длительности анимации тинта: 100 / 200 / 300 / 400 мс.</summary>
     private void PopulateStateTintAnimationDurations()
     {
         var selected = StateTintAnimationDurationCombo.SelectedIndex;
@@ -917,9 +918,9 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
     private void ReloadStateTintAnimationRow()
     {
-        // Нет ключа — анимация включена: сохраняем поведение до появления настройки.
+        // Нет ключа — анимация выключена (переходы мгновенные).
         var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
-        var enabled = stored is null || stored.Value != 0u;
+        var enabled = stored is not null && stored.Value != 0u;
         StateTintAnimationRow.IsGateOn = enabled;
         StateTintAnimationDurationCombo.SelectedIndex = StateTintAnimationDurationPresetIndex(
             GlassRegistry.ReadDword("Root", "StateTintAnimationDuration"));
@@ -929,7 +930,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private static int StateTintAnimationDurationPresetIndex(uint? stored)
     {
         if (stored is null)
-            return 0;
+            return StateTintAnimationDefaultDurationIndex;
 
         var bestIndex = 0;
         var bestDelta = uint.MaxValue;
@@ -954,7 +955,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
         var enabled = StateTintAnimationRow.IsGateOn;
         var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
-        var currentlyEnabled = stored is null || stored.Value != 0u;
+        var currentlyEnabled = stored is not null && stored.Value != 0u;
         if (currentlyEnabled == enabled)
             return;
 

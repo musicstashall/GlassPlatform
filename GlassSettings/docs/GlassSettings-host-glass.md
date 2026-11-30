@@ -154,7 +154,7 @@ Border / gradient live по-прежнему используют только `
 | EffectType | Бэкdrop | Анимация focus | CAPTION_COLOR при mode=2 |
 |------------|---------|----------------|--------------------------|
 | **1–3** | SWCA (`SetWindowCompositionAttribute`) | **нет** | block orig → полный `ApplyRootSwcaBackdrop` (лог `SWCA block CAPTION_COLOR reason=swca_et`) |
-| **4–5** | SWCA acrylic | **да**, собственная интерполяция `GradientColor` 200/300/400 мс (см. `win11-swca-acrylic-titlebar.md`); отключается `Root\StateTintAnimation=0`, уважает `SPI_GETCLIENTAREAANIMATION`. На Win10 то же для `ET 3` | block orig → полный `ApplyRootSwcaBackdrop` |
+| **4–5** | SWCA acrylic | **да**, собственная интерполяция `GradientColor` 100/200/300/400 мс (см. `win11-swca-acrylic-titlebar.md`); включается `Root\StateTintAnimation=1` (по умолчанию выключено), уважает `SPI_GETCLIENTAREAANIMATION`. На Win10 то же для `ET 3–8` | block orig → полный `ApplyRootSwcaBackdrop` |
 | **6–8** | DWM (blur + SBT / системный переход) | **да** (DWM) | orig + `ApplyRootSwcaCaptionColorTransition` (без изменений) |
 
 **Root border active/inactive:** `WM_NCACTIVATE` → `FinalizeRootActivationVisualUpdate` → **`ApplyRootBorderOnNcActivateChange`**. Не-explorer **ET 1–5 SWCA** — полный `ApplyRootSwcaBackdrop` (`reason=NCACTIVATE`); иначе только `ApplyBorderEffect` (лог **`[Root] NC border`**).
@@ -244,7 +244,7 @@ Native: `GlassSettings_InstallOpenGlassService`, `GlassSettings_QueryOpenGlassSe
 
 DWM vs SWCA **не выбирается в UI** — только хост по pipeline.
 
-Страница Root-окна: спойлер **«Разрешить backdrop»** ([`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml)) с тем же toggle в `HeaderActions`. Второй сверху — не разворотная строка **«Анимация изменения состояния окон»** (`SettingsFlatGateRow` + `ComboBox` 200/300/400 мс); пишет `Root\StateTintAnimation` и `Root\StateTintAnimationDuration` (см. [`docs/registry.md`](../../docs/registry.md)). `CanNavigate` на Hub: **ON** → можно зайти в Root-окна; **OFF** → навигация закрыта (NoBackdrop=1).
+Страница Root-окна: спойлер **«Разрешить backdrop»** ([`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml)) с тем же toggle в `HeaderActions`. Второй сверху — не разворотная строка **«Анимация изменения состояния окон»** (`SettingsFlatGateRow` + `ComboBox` 100/200/300/400 мс, по умолчанию выключено); пишет `Root\StateTintAnimation` и `Root\StateTintAnimationDuration` (по умолчанию 200 мс; см. [`docs/registry.md`](../../docs/registry.md)). `CanNavigate` на Hub: **ON** → можно зайти в Root-окна; **OFF** → навигация закрыта (NoBackdrop=1).
 
 Паттерн загрузки: `_loading` + `Loaded` → sync из реестра без live reload; user change → `WriteBwmDword` + `RootBackdropLiveReload.NotifyNoBackdropChange` (`NotifyRootNoBackdropChanged` → `ResetReapplyFingerprint` → `NotifyDwmColorizationChanged`; **`SignalReloadRender`** — только из `PublishRootBackdropMode` при смене mode; **без** локального `ReapplyOpenRootBackdropsIfEngineLoaded` в GlassSettings — иначе sweep глобального OFF затронет превью UI хоста).
 

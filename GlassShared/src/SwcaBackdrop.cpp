@@ -661,6 +661,14 @@ namespace Shared::SwcaBackdrop
             {
                 flags &= ~kAccentGradientOrModernRecipe;
             }
+            // Win10 acrylic (state 4): SetWindowBackdrop поднимает alpha==0 до 0x01,
+            // иначе CAccentAcrylicBlurBehind полностью прозрачен.
+            if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
+                && Shared::SystemHelper::g_buildNumber < 22000
+                && ((abgr >> 24) & 0xFFu) == 0u)
+            {
+                abgr = (abgr & 0x00FFFFFFu) | 0x01000000u;
+            }
 
             const FnSWCA swcaFn = ResolveSWCA();
             if (!swcaFn)
@@ -699,11 +707,15 @@ namespace Shared::SwcaBackdrop
                 return true;
             }
 
-            if (effectTypeReg != 3)
+            // Win10: ET3 — blur (3), ET4–8 — acrylic (4, Win10 не поддерживает 0x2).
+            if (effectTypeReg < 3 || effectTypeReg > 8)
                 return false;
 
-            state = static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND);
-            flags = kAccentGradientOrModernRecipe;
+            const bool blurEffect = effectTypeReg == 3;
+            state = static_cast<DWORD>(
+                blurEffect ? ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND
+                           : ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+            flags = blurEffect ? kAccentGradientOrModernRecipe : 0u;
             // Blur-rect и рамка dropShadow не зависят от тинта — переносим их из
             // последнего применения, чтобы кадры не теряли обрезку/границы.
             if (GetPropW(hwnd, kSwcaAppliedFlagsProp) != nullptr)
@@ -837,8 +849,8 @@ namespace Shared::SwcaBackdrop
         {
             return value.value() != 0u;
         }
-        // Нет ключа — анимация включена (поведение до появления настройки).
-        return true;
+        // Нет ключа — анимация выключена: переходы состояний мгновенные.
+        return false;
     }
 
     UINT ReadSwcaTintAnimationDurationMs() noexcept
@@ -1047,10 +1059,10 @@ namespace Shared::SwcaBackdrop
         const DWORD build = Shared::SystemHelper::g_buildNumber;
         const bool isWin11AcrylicEffect =
             build >= 22000 && (effectTypeReg == 4 || effectTypeReg == 5);
-        // Win10 ET3 — единственный Win10-эффект, где тинт задаётся альфой GradientColor
-        // и может интерполироваться (blur-behind, flags=0x2).
+        // Win10: ET3 (blur) и ET4–8 (acrylic; 0x2 не поддерживается) задают тинт
+        // альфой GradientColor и могут интерполироваться.
         const bool isWin10TintEffect =
-            build < 22000 && effectTypeReg == 3 && !flyoutBackdrop;
+            build < 22000 && effectTypeReg >= 3 && effectTypeReg <= 8 && !flyoutBackdrop;
 
         const DWORD bodyAbgr = tintAbgr & 0x00FFFFFFu;
         const bool hasTint =

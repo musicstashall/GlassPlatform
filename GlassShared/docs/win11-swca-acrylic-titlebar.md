@@ -71,13 +71,13 @@
 
 ## Анимация тинта active↔inactive (S3)
 
-Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») на Windows 10. Включается и
+Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») и акриловых `ET 4–8` на Windows 10. Включается и
 настраивается в `Root` (не per-state — переход один и тот же для активного и неактивного окна):
 
 | Параметр | Значение |
 |---|---|
-| `Root\StateTintAnimation` | `0` — без анимации; нет ключа или `1` — анимация включена |
-| `Root\StateTintAnimationDuration` | Длительность в мс; пресеты GlassSettings — 200 / 300 / 400, движок принимает 50…1000; по умолчанию 200 |
+| `Root\StateTintAnimation` | `1` — анимация включена; нет ключа или `0` — без анимации (по умолчанию) |
+| `Root\StateTintAnimationDuration` | Длительность в мс; пресеты GlassSettings — 100 / 200 / 300 / 400, движок принимает 50…1000; по умолчанию 200 |
 
 При `WM_NCACTIVATE` и explorer-пути `CAPTION_COLOR` (`reason=NCACTIVATE`,
 `reason=CAPTION_COLOR_SWCA_ET`) `ApplyRootSwcaBackdrop`:
@@ -104,12 +104,14 @@
   состояния различаются по альфе — см. раздел выше);
 - Win10 `ET 3` — `ACCENT_ENABLE_BLURBEHIND`, `AccentFlags = 0x2` плюс `0x200` (blur-rect) и
   флаги рамки `dropShadow` из последнего применения; при `alpha == 0` gradient-бит снимается,
-  как в обычном `SetWindowBackdrop`.
+  как в обычном `SetWindowBackdrop`;
+- Win10 `ET 4–8` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x200` (+ рамка) без `0x2`,
+  `alpha == 0` поднимается до `0x01` — паритет с Win10-веткой `SetWindowBackdrop`.
 
 Отмена: смена эффекта/`NoBackdrop`/detach → `SetWindowBackdrop` вызывает
 `CancelSwcaTintAnimation` (снимает свойства и таймер); `SPI_GETCLIENTAREAANIMATION=0` и
-`Root\StateTintAnimation=0` отключают анимацию. Окно скрыто/свёрнуто — последний тик сразу
-ставит целевой тинт.
+`Root\StateTintAnimation=0` отключают анимацию (по умолчанию она выключена; включается
+значением `1`). Окно скрыто/свёрнуто — последний тик сразу ставит целевой тинт.
 
 ## Ограничения
 

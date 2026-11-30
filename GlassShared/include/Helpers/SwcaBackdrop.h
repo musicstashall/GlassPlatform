@@ -37,15 +37,15 @@ namespace Shared::SwcaBackdrop
     /// (или из кэша последнего применённого тинта, если GWCA не отдаёт accent policy).
     [[nodiscard]] bool TryGetSwcaAccentTint(HWND hwnd, DWORD& outAbgr) noexcept;
 
-    /// `Root\StateTintAnimation` (0 — выключено, нет ключа — включено).
+    /// `Root\StateTintAnimation` (1 — включено; нет ключа или 0 — выключено).
     [[nodiscard]] bool IsSwcaTintAnimationEnabled() noexcept;
 
-    /// `Root\StateTintAnimationDuration` в мс (пресеты UI: 200/300/400; допускается 50…1000).
+    /// `Root\StateTintAnimationDuration` в мс (пресеты UI: 100/200/300/400; допускается 50…1000).
     [[nodiscard]] UINT ReadSwcaTintAnimationDurationMs() noexcept;
 
     /// Подготавливает интерполяцию GradientColor (ABGR) от from к to; состояние — в window properties.
-    /// Win11 ET 4 → AccentFlags=0, ET 5 → MODERN_ACRYLIC_RECIPE; Win10 ET 3 → BLURBEHIND
-    /// с флагами последнего применения (blur-rect/border). Уважает настройку и
+    /// Win11 ET 4 → AccentFlags=0, ET 5 → MODERN_ACRYLIC_RECIPE; Win10 ET 3 → BLURBEHIND,
+    /// ET 4–8 → ACRYLICBLURBEHIND, с флагами последнего применения (blur-rect/border).
     /// SPI_GETCLIENTAREAANIMATION. true — нужно запустить таймер (WM_GLASS_SWCA_TINT_ANIM).
     [[nodiscard]] bool PrepareSwcaTintAnimation(
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept;

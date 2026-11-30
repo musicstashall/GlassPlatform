@@ -112,8 +112,8 @@ GlassSettings пишет часть этих значений в `HKCU\Software\
 | Параметр | Описание |
 |----------|----------|
 | `NoBackdrop` | `1` — не применять backdrop (переключатель «Сплошное стекло» выключен). Нет ключа — backdrop разрешён |
-| `StateTintAnimation` | `0` — без анимации перехода active↔inactive; нет ключа или `1` — анимация включена. Работает при `EffectType` 4 и 5 на Windows 11 и при `EffectType` 3 на Windows 10 |
-| `StateTintAnimationDuration` | Длительность анимации в миллисекундах. Пресеты в GlassSettings — 200, 300, 400; по умолчанию 200 |
+| `StateTintAnimation` | `1` — анимация перехода active↔inactive; нет ключа или `0` — без анимации (по умолчанию). Работает при `EffectType` 4 и 5 на Windows 11 и при `EffectType` 3–8 на Windows 10 |
+| `StateTintAnimationDuration` | Длительность анимации в миллисекундах. Пресеты в GlassSettings — 100, 200, 300, 400; по умолчанию 200 |
 | `SeparateActiveInactive` | `0` — один набор для активного и неактивного окна, `1` — раздельно (`Root\Active` и `Root\Inactive`). Нет ключа — раздельный режим, если в `Root\Inactive` уже есть параметры |
 | `CornerType` | Углы окна на Windows 11. Шкала как в таблице оформления |
 | `GlassDrawThemeConstantAlpha` | В `Root\Active` и `Root\Inactive`: непрозрачность DrawTheme, 0–255. Нет ключа — 255 |
