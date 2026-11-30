@@ -249,7 +249,7 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
         {
             // Экономия заряда гасит акрил; после снятия контроллер сам не оживает.
             // wParam — IntPtr, поэтому сравниваем приведённое значение, а не указатель.
-            const int eventCode = (int)wParam.ToInt64();
+            var eventCode = (int)wParam.ToInt64();
             if (eventCode is PBT_APMPOWERSTATUSCHANGE or PBT_POWERSETTINGCHANGE
                 or PBT_APMRESUMEAUTOMATIC)
             {
