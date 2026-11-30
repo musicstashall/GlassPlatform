@@ -121,6 +121,14 @@ internal static class WindowBackdropDiagnostics
         }
     }
 
-    [Conditional("DEBUG")]
-    public static void WriteLine(string text) => Debug.WriteLine($"[GlassSettings][Backdrop] {text}");
+    /// <summary>
+    /// Строка диагностики в Output. Не <c>[Conditional]</c>, чтобы аргументы (и переменные
+    /// в <c>catch</c>) оставались использованными в Release; сам вывод отключён.
+    /// </summary>
+    public static void WriteLine(string text)
+    {
+#if DEBUG
+        Debug.WriteLine($"[GlassSettings][Backdrop] {text}");
+#endif
+    }
 }

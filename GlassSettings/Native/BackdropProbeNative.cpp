@@ -4,6 +4,7 @@
 #include <cstddef>
 
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "advapi32.lib")
 
 // Зонд состояния бэкдропа окна GlassSettings (Debug-диагностика, план
 // GlassSettings/docs/win10-glasssettings-backdrop-plan.md, Э0).
