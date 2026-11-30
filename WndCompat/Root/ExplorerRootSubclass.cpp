@@ -299,6 +299,12 @@ namespace WndCompat
             return 0;
         }
 
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TITLEBAR_REASSERT)
+        {
+            Shared::SwcaBackdrop::ReassertWin11AcrylicTitlebar(hWnd);
+            return 0;
+        }
+
         // До guard IsShuttingDown:
         // а после установки shuttingDown шапка не получает Redraw/SWCA (остаются «битые» цвета).
         if (uMsg == ExplorerCompatMsg::WM_GLASS_EXPLORER_CHROME_REDRAW)

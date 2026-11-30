@@ -979,6 +979,12 @@ namespace
             return 0;
         }
 
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TITLEBAR_REASSERT)
+        {
+            Shared::SwcaBackdrop::ReassertWin11AcrylicTitlebar(hWnd);
+            return 0;
+        }
+
         if (uMsg == WndCompat::WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE)
         {
             WndCompat::RunDeferredThemedChromeSoftInvalidateWithGlassCore(hWnd);

@@ -8,6 +8,7 @@
 #include <Helpers/WinApiUtils.h>
 #include <RootBackdropPolicy.h>
 #include <RootPolicyQuery.h>
+#include <GlassMessages.h>
 
 
 #include <cstdint>
@@ -165,6 +166,12 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kWin11TintFlagsProp[]    = L"GlassPlatform.Win11AcrylicTintFlags";
         constexpr wchar_t kWin11TintStartProp[]    = L"GlassPlatform.Win11AcrylicTintStart";
         constexpr wchar_t kWin11TintDurationProp[] = L"GlassPlatform.Win11AcrylicTintDuration";
+
+        // Последний применённый тинт SWCA-акрила. GetWindowCompositionAttribute
+        // не отдаёт accent policy для части окон (напр. class="#32770"),
+        // поэтому кэш на property — независимый источник "from" для анимации.
+        constexpr wchar_t kWin11AcrylicLastTintProp[]    = L"GlassPlatform.Win11AcrylicLastTint";
+        constexpr wchar_t kWin11AcrylicTintCachedProp[]  = L"GlassPlatform.Win11AcrylicTintCached";
 
         [[nodiscard]] bool ReadCachedWin10FrameInsets(HWND hwnd, LONG& left, LONG& right, LONG& bottom) noexcept
         {
@@ -537,6 +544,18 @@ namespace Shared::SwcaBackdrop
                     const COLORREF none = kDwmColorNone;
                     (void)DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &none, sizeof(none));
                 }
+                // Caption NONE без extend на активации возвращает непрозрачный NC.
+                if (mode >= 3)
+                    (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, true);
+
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar hwnd=0x%p mode=%u prev=%u blur=%d extend=%d",
+                    hwnd,
+                    mode,
+                    prevMode,
+                    mode >= 2 ? 1 : 0,
+                    mode >= 3 ? 1 : 0);
                 return false;
             }
 
@@ -628,6 +647,12 @@ namespace Shared::SwcaBackdrop
             data.pvData = &accent;
             data.cbData = sizeof(accent);
             (void)swcaFn(hwnd, &data);
+
+            if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            {
+                SetPropDword(hwnd, kWin11AcrylicLastTintProp, abgr);
+                SetPropDword(hwnd, kWin11AcrylicTintCachedProp, 1u);
+            }
         }
 
         [[nodiscard]] bool ClientAreaAnimationsEnabled() noexcept
@@ -690,24 +715,59 @@ namespace Shared::SwcaBackdrop
         return GetPropW(hwnd, kWin11AcrylicTitlebarModeProp) != nullptr;
     }
 
+    void ReassertWin11AcrylicTitlebar(HWND hwnd) noexcept
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return;
+
+        const DWORD mode = GetPropDword(hwnd, kWin11AcrylicTitlebarModeProp);
+        if (mode == 0)
+            return;
+
+        if (mode >= 1)
+        {
+            const COLORREF none = kDwmColorNone;
+            (void)DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &none, sizeof(none));
+        }
+        if (mode >= 3)
+            (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, true);
+
+        DebugLog(
+            DBG_IMPORTANT,
+            L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar reassert hwnd=0x%p mode=%u",
+            hwnd,
+            mode);
+
+        // Только перерисовка NC: TriggerWindowNCRendering шлёт WM_NCACTIVATE и может
+        // снова запустить apply → отложенный reassert (петля posted-сообщений).
+        (void)RedrawWindow(
+            hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+    }
+
     bool TryGetWin11AcrylicAccentTint(HWND hwnd, DWORD& outAbgr) noexcept
     {
         if (!hwnd || !IsWindow(hwnd))
             return false;
         const FnSWCA gwcaFn = ResolveGWCA();
-        if (!gwcaFn)
-            return false;
+        if (gwcaFn)
+        {
+            ACCENT_POLICY accent{};
+            WINDOWCOMPOSITIONATTRIBUTEDATA data{};
+            data.dwAttribute = kWcaAccentPolicy;
+            data.pvData = &accent;
+            data.cbData = sizeof(accent);
+            if (gwcaFn(hwnd, &data)
+                && accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            {
+                outAbgr = accent.dwGradientColor;
+                return true;
+            }
+        }
 
-        ACCENT_POLICY accent{};
-        WINDOWCOMPOSITIONATTRIBUTEDATA data{};
-        data.dwAttribute = kWcaAccentPolicy;
-        data.pvData = &accent;
-        data.cbData = sizeof(accent);
-        if (!gwcaFn(hwnd, &data))
+        // Fallback: GWCA не отдаёт accent policy для ряда классов окон.
+        if (GetPropW(hwnd, kWin11AcrylicTintCachedProp) == nullptr)
             return false;
-        if (accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
-            return false;
-        outAbgr = accent.dwGradientColor;
+        outAbgr = GetPropDword(hwnd, kWin11AcrylicLastTintProp);
         return true;
     }
 
@@ -839,6 +899,8 @@ namespace Shared::SwcaBackdrop
 
         const FnSWCA swcaFn = ResolveSWCA();
         const DWORD build = Shared::SystemHelper::g_buildNumber;
+        const bool isWin11AcrylicEffect =
+            build >= 22000 && (effectTypeReg == 4 || effectTypeReg == 5);
 
         const DWORD bodyAbgr = tintAbgr & 0x00FFFFFFu;
         const bool hasTint =
@@ -1143,6 +1205,17 @@ namespace Shared::SwcaBackdrop
             const BOOL swcaOk = swcaFn(hwnd, &data);
             const DWORD swcaErr = swcaOk ? 0u : GetLastError();
 
+            if (isWin11AcrylicEffect && swcaOk)
+            {
+                SetPropDword(hwnd, kWin11AcrylicLastTintProp, accent.dwGradientColor);
+                SetPropDword(hwnd, kWin11AcrylicTintCachedProp, 1u);
+            }
+            else if (build >= 22000 && !isWin11AcrylicEffect)
+            {
+                RemovePropW(hwnd, kWin11AcrylicLastTintProp);
+                RemovePropW(hwnd, kWin11AcrylicTintCachedProp);
+            }
+
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SetWindowBackdrop hwnd=0x%p eff=%d "
@@ -1201,6 +1274,15 @@ namespace Shared::SwcaBackdrop
         else if (RestoreWin11AcrylicTitlebarFrame(hwnd))
         {
             ncRendering = TRUE;
+        }
+
+        // Приложение/DWM возвращают системный caption уже после нашего reapply
+        // (WM_ACTIVATE/WM_ACTIVATEAPP идут после WM_NCACTIVATE). Отложенный
+        // reassert выполняется на потоке-владельце после текущей очереди сообщений.
+        if (win11AcrylicTitlebarRequested && win11AcrylicTitlebarMode >= 1u)
+        {
+            (void)PostMessageW(
+                hwnd, WndCompat::WM_GLASS_SWCA_TITLEBAR_REASSERT, 0, 0);
         }
 
         // FIX: Для меню с анимацией и effectType=6-8 откладываем TriggerWindowNCRendering

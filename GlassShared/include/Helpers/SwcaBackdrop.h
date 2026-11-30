@@ -35,6 +35,10 @@ namespace Shared::SwcaBackdrop
     /// Win11: для hwnd уже применён ненулевой режим заголовка (окно помечено property).
     [[nodiscard]] bool IsWin11AcrylicTitlebarApplied(HWND hwnd) noexcept;
 
+    /// Win11: отложенно переутверждает caption NONE (+blur/extend) на потоке-владельце
+    /// после WM_NCACTIVATE/WM_ACTIVATE, когда приложение/DWM успели вернуть системный заголовок.
+    void ReassertWin11AcrylicTitlebar(HWND hwnd) noexcept;
+
     /// Timer ID интерполяции тинта active↔inactive (WndCompat dispatcher на потоке-владельце).
     inline constexpr UINT_PTR kWin11AcrylicTintTimerId = 0x4751;
 
