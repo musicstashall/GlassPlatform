@@ -73,8 +73,13 @@ namespace Shared::RootSwcaRegistryQuery
             L"GlassDrawThemeConstantAlpha",
         };
 
+        // Активный набор тоже включает режим «по состоянию»: иначе значения,
+        // записанные только в Root\Active (пользователь правил активное окно),
+        // молча игнорировались бы и оба состояния читали Root\.
         for (const auto name : kProbeNames)
         {
+            if (RegHelper::TryGet<DWORD>({ RegHelper::kBwmRootActivePath }, name, 0))
+                return true;
             if (RegHelper::TryGet<DWORD>({ RegHelper::kBwmRootInactivePath }, name, 0))
                 return true;
         }

@@ -961,17 +961,26 @@ namespace GlassCore::Root
                         static_cast<int>(backdrop.effectType), 200u);
                 }
 
+                const bool perStateTint =
+                    Shared::RootSwcaRegistryQuery::UsesPerWindowStateRootParams();
+                const DWORD tintActiveArgb = ReadRootSwcaGradientColor(true);
+                const DWORD tintInactiveArgb = ReadRootSwcaGradientColor(false);
+
                 DebugLog(
                     DBG_IMPORTANT,
                     L"[GlassShared][SwcaBackdrop] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
-                    L"current=0x%08X target=0x%08X prepared=%d",
+                    L"current=0x%08X target=0x%08X prepared=%d separate=%d "
+                    L"tintActive=0x%08X tintInactive=0x%08X",
                     hRoot,
                     applyReason,
                     active ? 1 : 0,
                     gotCurrent ? 1 : 0,
                     currentTintAbgr,
                     targetTintAbgr,
-                    prepared ? 1 : 0);
+                    prepared ? 1 : 0,
+                    perStateTint ? 1 : 0,
+                    tintActiveArgb,
+                    tintInactiveArgb);
 
                 if (prepared)
                 {
