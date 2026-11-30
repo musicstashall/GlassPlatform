@@ -103,11 +103,12 @@ public static class CustomizationCatalog
         return false;
     }
 
-    /// <summary>Есть ли SWCA-ключи в Root\Inactive.</summary>
-    public static bool IsRootInactiveSectionActive() =>
+    /// <summary>Есть ли SWCA-ключи в Root\Active или Root\Inactive.</summary>
+    public static bool IsRootStateSectionActive() =>
+        IsFlyoutSectionActive("Root\\Active") ||
         IsFlyoutSectionActive("Root\\Inactive");
 
-    /// <summary>Root\SeparateActiveInactive или эвристика по Inactive.</summary>
+    /// <summary>Root\SeparateActiveInactive или эвристика по Active/Inactive.</summary>
     public static bool IsRootPerWindowStateScope()
     {
         var flag = GlassRegistry.ReadDword("Root", "SeparateActiveInactive");
@@ -115,7 +116,7 @@ public static class CustomizationCatalog
             return false;
         if (flag is 1)
             return true;
-        return IsRootInactiveSectionActive();
+        return IsRootStateSectionActive();
     }
 
     /// <summary>Отслеживаемые BWM-параметры подраздела flyout (Menu, DropDown, …).</summary>
@@ -133,6 +134,8 @@ public static class CustomizationCatalog
         var list = new List<RegistryParameterRef>
         {
             RegistryParameterRef.Glass("Root", "NoBackdrop"),
+            RegistryParameterRef.Glass("Root", "StateTintAnimation"),
+            RegistryParameterRef.Glass("Root", "StateTintAnimationDuration"),
         };
 
         if (WindowsOsHelper.IsWindows11OrGreater())

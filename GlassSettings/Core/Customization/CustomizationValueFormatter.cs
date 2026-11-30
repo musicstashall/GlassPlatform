@@ -20,6 +20,11 @@ internal static class CustomizationValueFormatter
         "NoBackdrop" => value == 0
             ? GlassSettingsResources.Get("Root_FullGlassToggle")
             : GlassSettingsResources.Get("Custom_Off"),
+        "StateTintAnimation" => value != 0
+            ? GlassSettingsResources.Get("Custom_On")
+            : GlassSettingsResources.Get("Custom_Off"),
+        "StateTintAnimationDuration" =>
+            $"{value} {GlassSettingsResources.Get("Root_StateTintAnimationDurationUnit")}",
         "BlurDeviation" => value.ToString(),
         "BlurOptimization" => value switch
         {

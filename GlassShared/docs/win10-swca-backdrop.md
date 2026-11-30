@@ -49,6 +49,94 @@
   `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
   Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
 
+### 4. Анимация тинта `eff=2`, `eff=3` и `eff=4` active↔inactive
+
+Тинт этих эффектов задаётся альфой `GradientColor` и может интерполироваться. `EffectType`
+задаётся **отдельно для активного и неактивного окна** (`Root\Active\EffectType` /
+`Root\Inactive\EffectType`, чтение — `RootSwcaRegistryQuery::ReadRootEffectType(visuallyActive)`),
+поэтому переход может менять и материал: кадры идут в accent целевого состояния, а стартовый
+тинт берётся из текущего `WCA_ACCENT_POLICY`. Анимация
+использует тот же механизм, что Win11 `ET 4/5` (`PrepareSwcaTintAnimation` +
+`kSwcaTintTimerId`):
+
+- `ET 2` — кадры как `ACCENT_ENABLE_GRADIENT (1)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки):
+  сплошной тинт DWM пересчитывает из `GradientColor`, материал не кэшируется;
+- `ET 3` — кадры как `ACCENT_ENABLE_BLURBEHIND (3)` с `AccentFlags = 0x2 | 0x200` (+ флаги рамки
+  из последнего применения); при `alpha == 0` бит `0x2` снимается. Каждый кадр `ET 2/3`
+  дополнительно двигает blur-rect (`SyncWin10AccentBlurRect(force=true)`): accent с
+  `ACCENT_ENABLE_BLUR_RECT` udwm пересобирает только через `DwmpUpdateAccentBlurRect`, иначе
+  кадр не доезжает до экрана. Это вызов без ресайза окна, дёрганья не даёт;
+- `ET 4` — **без анимации** (`SWCA tint anim skip: win10 acrylic`): акрил нельзя перекрашивать
+  кадрами, см. § 4.1. Тинт меняется мгновенно, одним 1px-толчком. `ET 5–8` на Win10 не
+  поддерживаются.
+
+Включение и длительность — `Root\StateTintAnimation` (`1` — включено; нет ключа или `0` —
+выключено, по умолчанию) и `Root\StateTintAnimationDuration` (100/200/300/400 мс, по умолчанию
+200). Анимация видна только при разных тинтах активного/неактивного окна
+(`Root\Active` / `Root\Inactive`).
+
+### 4.1 Win10-акрил: смена тинта требует пересборки accent
+
+На Windows 10 18363 «голый» `SetWindowCompositionAttribute` с `ACCENT_ENABLE_ACRYLICBLURBEHIND`
+обновляет accent policy (GWCA отдаёт новый `GradientColor`), но `udwm.dll!CAccentAcrylicBlurBehind`
+не перерисовывает композицию: окно остаётся на том тинте, с которым accent был собран.
+В логе `LogViewer-3` окно `0xA0264` получило неактивный тинт `0xFFF0B977` в момент
+`KickWin10AcrylicSize` и после активации (`SetWindowBackdrop … tintAbgr=0x9EDDDDDD ok=1`) не менялось.
+`ET 3` (BLURBEHIND) этого не требует: легаси-блюр перерисовывает тинт сам.
+
+Поэтому для Win10-акрила:
+
+- при **реальной смене тинта** (сравнение с `GlassPlatform.SwcaTintLast`, т.е. не reassert тем же
+  цветом) выполняется 1px-толчок `KickWin10AcrylicWindowSize(..., flush=false)` — пересборка accent
+  на обновлении размера. `DwmFlush` здесь не нужен: он только ждал бы кадр на потоке-владельце
+  каждого окна; `flush=true` остаётся для первого перехода в акрил (инициализация шейдера);
+- кадры анимации на `ET 4` **не запускаются вовсе** (`SWCA tint anim skip: win10 acrylic`). Проверены
+  три способа, все дают видимый дефект:
+  - кадры без толчков — композиция не обновляется, переход не виден;
+  - кадровые 1px-толчки — мерцание и дёрганье (`LogViewer-5`: ~8 ресайзов на переход,
+    поток-владелец занят ими, от кадров остаётся один);
+  - кадры легаси-блюром с возвратом акрила в финале — меньше, но всё равно дёргает
+    (`LogViewer-6`: подмена материала в конце перехода плюс ресайз финального кадра).
+- поэтому на `ET 4` тинт применяется сразу, одним 1px-толчком, как при выключенной анимации:
+  цвет меняется корректно и без рывков. `ET 3` на Win10 и `ET 4/5` на Win11 анимируются как прежде.
+
+`ACCENT_POLICY.dwAnimationId` пробовали инкрементировать как более дешёвый сигнал пересборки —
+эффекта нет (`LogViewer-4`), поле остаётся `0`, как в остальных состояниях Win10. Кадровые
+`DwmpUpdateAccentBlurRect` тоже не перерисовывают композицию (S8).
+
+### 4.1.1 Смена ET у открытых окон требует пересборки
+
+`SetWindowBackdrop` помнит последний применённый `AccentState` (`GlassPlatform.SwcaStateLast`).
+Если ET меняется без смены тинта (ET4 → ET3 и обратно), accent всё равно надо пересобрать: без
+толчка окно продолжает рисоваться материалом прошлого ET — смену ET в GlassSettings на открытых
+окнах не было видно. Поэтому толчок выполняется и по смене состояния (с `flush=false`), а не только
+по смене тинта.
+
+Стоимость перехода 3 → 4 на медленной машине (виртуалка) видна глазом: полная перерисовка окна
+сверху вниз. Её давали два лишних шага в ветке акрила:
+
+- `DwmMakeWindowTransparent(hwnd, FALSE)` перед SWCA — на Win10 `windowTransparent` всегда `FALSE`,
+  то есть это был чистый сброс композиции `DwmEnableBlurBehindWindow(FALSE)`; для Explorer он и так
+  пропускался (`skipWin10RedundantBlurReset`). Теперь сброс выполняется только когда blur-behind
+  действительно надо включить (`windowTransparent == TRUE`);
+- `DwmFlush()` в толчке (`flush = !win10AlreadyAcrylic`). На VM он ждёт сотни мс — в `LogViewer-7`
+  переход занимал 0.3–0.6 с. Теперь `DwmFlush` делается только на первой инициализации акрила для
+  окна (prop `GlassPlatform.Win10AcrylicEver`), дальше толчок идёт с `flush=0`.
+
+### 4.2 Скрытые окна не анимируются
+
+`PrepareSwcaTintAnimation` не запускает анимацию, если окно невидимо или свёрнуто
+(`skip: hidden` в логе): обычное применение сразу ставит целевой тинт. Такие окна давали
+`final` на первом же тике (`visible=0`) и задерживали первый кадр видимых окон на 100–400 мс —
+`WM_GLASS_SWCA_TINT_ANIM` обрабатывается после того, как поток-владелец закончит применение
+ко всем окнам.
+
+### 4.3 Диагностика кадров
+
+`SWCA tint anim tick … value=0x… ok=1` — кадр принят SWCA; `SWCA tint anim final … to=0x… ok=1` —
+финальный тинт; `SWCA tint anim frame FAILED … err=…` — `SetWindowCompositionAttribute` вернул
+ошибку (кадр не применён).
+
 ## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
 
 - **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.

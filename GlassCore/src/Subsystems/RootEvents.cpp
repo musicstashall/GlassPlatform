@@ -935,6 +935,74 @@ namespace GlassCore::Root
             // альфа уже в ReadRootSwcaGradientColor(active).
             backdrop.gradientColor = rootGradientArgb;
 
+            // SWCA-тинт (Win11 ET 4/5, Win10 ET 2, 3 и 4): анимация active↔inactive.
+            // Не tint-часть применяем сразу (border/extend/caption), тинт стартует с текущего
+            // значения из WCA_ACCENT_POLICY и интерполируется на потоке-владельце окна.
+            // Включение и длительность — Root\StateTintAnimation[Duration] (GlassSettings).
+            bool swcaTintAnimation = false;
+            const DWORD swcaTintBuild = Shared::SystemHelper::g_buildNumber;
+            const bool swcaTintAnimatable =
+                (swcaTintBuild >= 22000
+                    && (backdrop.effectType == 4u || backdrop.effectType == 5u)
+                    && Shared::SwcaBackdrop::IsWin11AcrylicTitlebarEligible(hRoot))
+                || (swcaTintBuild < 22000
+                    && (backdrop.effectType == 2u
+                        || backdrop.effectType == 3u
+                        || backdrop.effectType == 4u));
+            if (swcaTintAnimatable)
+            {
+                // ACCENT_POLICY.dwGradientColor — ABGR; rootGradientArgb — ARGB.
+                auto swapRedBlue = [](DWORD c) noexcept -> DWORD {
+                    return (c & 0xFF00FF00u)
+                        | ((c & 0x00FF0000u) >> 16)
+                        | ((c & 0x000000FFu) << 16);
+                };
+                const DWORD targetTintAbgr = swapRedBlue(rootGradientArgb);
+                DWORD currentTintAbgr = 0;
+                const bool gotCurrent =
+                    Shared::SwcaBackdrop::TryGetSwcaAccentTint(hRoot, currentTintAbgr);
+                bool prepared = false;
+                if (gotCurrent && currentTintAbgr != targetTintAbgr)
+                {
+                    prepared = Shared::SwcaBackdrop::PrepareSwcaTintAnimation(
+                        hRoot, currentTintAbgr, targetTintAbgr,
+                        static_cast<int>(backdrop.effectType));
+                }
+
+                const bool perStateTint =
+                    Shared::RootSwcaRegistryQuery::UsesPerWindowStateRootParams();
+                const auto separateFlag = Shared::RegHelper::TryGet<DWORD>(
+                    { L"Root" }, L"SeparateActiveInactive", 0);
+                const DWORD tintActiveArgb = ReadRootSwcaGradientColor(true);
+                const DWORD tintInactiveArgb = ReadRootSwcaGradientColor(false);
+
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint probe hwnd=0x%p reason=%s active=%d got=%d "
+                    L"current=0x%08X target=0x%08X prepared=%d separate=%d flag=%d "
+                    L"tintActive=0x%08X tintInactive=0x%08X",
+                    hRoot,
+                    applyReason,
+                    active ? 1 : 0,
+                    gotCurrent ? 1 : 0,
+                    currentTintAbgr,
+                    targetTintAbgr,
+                    prepared ? 1 : 0,
+                    perStateTint ? 1 : 0,
+                    separateFlag.has_value()
+                        ? static_cast<int>(separateFlag.value())
+                        : -1,
+                    tintActiveArgb,
+                    tintInactiveArgb);
+
+                if (prepared)
+                {
+                    swcaTintAnimation = true;
+                    // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.
+                    backdrop.gradientColor = swapRedBlue(currentTintAbgr);
+                }
+            }
+
             if (!isWin10)
                 GlassCore::EffectHelper::EnableWindowDarkMode(hRoot, darkMode);
 
@@ -950,7 +1018,10 @@ namespace GlassCore::Root
                 && Shared::SystemHelper::g_buildNumber >= 22000
                 && Shared::SystemHelper::g_buildNumber < 22500
                 && backdrop.effectType >= 1
-                && backdrop.effectType != GlassCore::Settings::kRootEngineEffectMica)
+                && backdrop.effectType != GlassCore::Settings::kRootEngineEffectMica
+                // Win11 SWCA acrylic (ET 4/5): caption уже DWMWA_COLOR_NONE, иначе
+                // непрозрачный цвет заголовка перекрывает акрил.
+                && !Shared::SwcaBackdrop::IsWin11AcrylicTitlebarApplied(hRoot))
             {
                 const COLORREF cr = RGB(
                     static_cast<BYTE>((rootGradientArgb >> 16) & 0xFF),
@@ -966,6 +1037,12 @@ namespace GlassCore::Root
                 && !GlassCore::ExplorerFrameControl::DidExplorerIATExtendApply(hRoot))
             {
                 (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, true);
+            }
+
+            if (swcaTintAnimation)
+            {
+                if (!PostMessageW(hRoot, WndCompat::WM_GLASS_SWCA_TINT_ANIM, 0, 0))
+                    Shared::SwcaBackdrop::CancelSwcaTintAnimation(hRoot);
             }
 
             if (!isWin10)

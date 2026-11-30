@@ -48,6 +48,9 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private bool _controlIconGateArmed;
     private int _lastControlIconPivotIndex;
 
+    private static readonly int[] StateTintAnimationDurationsMs = [100, 200, 300, 400];
+    private const int StateTintAnimationDefaultDurationIndex = 1; // 200 мс
+
     private static readonly string[] ControlIconPivotHeaderKeys =
     [
         "Glass_ControlIcon_Ribbon",
@@ -101,10 +104,11 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         GradientExpander.IconGlyph = SettingsSectionGlyphs.ForKind(SettingsSectionGlyphs.SectionKind.Gradient);
         BorderExpander.IconGlyph = "\uF6C7";
         CornerRow.IconGlyph = "\uEE49";
+        StateTintAnimationRow.IconGlyph = SettingsSectionGlyphs.Animation;
         DrawThemeRow.IconGlyph = "\uF1BA";
 
-        if (!_cornersSupported)
-            CornerRow.Visibility = Visibility.Collapsed;
+        // Win10: углы не поддерживаются — строка остаётся видимой, но заблокирована.
+        CornerRow.IsGateLocked = !_cornersSupported;
 
         _effectCombo = new ComboBox { MinWidth = 200 };
         FlyoutEffectNames.PopulateCombo(_effectCombo);
@@ -114,20 +118,17 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             OnEffectChanged);
         EffectRow.HeaderActions = _effectCombo;
 
-        if (_cornersSupported)
+        _cornerCombo = new ComboBox { MinWidth = 200, IsEnabled = _cornersSupported };
+        FlyoutCornerNames.PopulateCombo(_cornerCombo);
+        _cornerCombo.SelectionChanged += (_, _) =>
         {
-            _cornerCombo = new ComboBox { MinWidth = 200 };
-            FlyoutCornerNames.PopulateCombo(_cornerCombo);
-            _cornerCombo.SelectionChanged += (_, _) =>
-            {
-                if (_loading || !CornerRow.IsGateOn)
-                    return;
+            if (!_cornersSupported || _loading || !CornerRow.IsGateOn)
+                return;
 
-                OnCornerTypeCommitted();
-            };
-            _cornerInlineLabel.Control = _cornerCombo;
-            CornerRow.HeaderActions = _cornerInlineLabel;
-        }
+            OnCornerTypeCommitted();
+        };
+        _cornerInlineLabel.Control = _cornerCombo;
+        CornerRow.HeaderActions = _cornerInlineLabel;
 
         _themeAlphaSlider = SettingsSliderFactory.Create(0, 255);
         SettingsSliderCommit.Attach(
@@ -195,6 +196,11 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             GlassSettingsResources.Get("Root_AllowBackdropTitle"),
             GlassSettingsResources.Get("Root_AllowBackdropDesc"));
 
+        StateTintAnimationRow.Title = GlassSettingsResources.Get("Root_StateTintAnimationTitle");
+        StateTintAnimationRow.Description =
+            GlassSettingsResources.Get(StateTintAnimationDescriptionKey());
+        PopulateStateTintAnimationDurations();
+
         if (RootPivot.Items.Count >= 2)
         {
             ((PivotItem)RootPivot.Items[0]).Header = GlassSettingsResources.Get("Dwm_PivotActive");
@@ -215,19 +221,16 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         BorderPanel.Description = borderDesc;
         _noBorderLabel.Text = GlassSettingsResources.Get("Flyout_NoBorder");
 
-        if (_cornersSupported)
-        {
-            CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
-            CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
-            _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
+        CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
+        CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
+        _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
 
-            var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
-            if (_cornerCombo is not null)
-            {
-                FlyoutCornerNames.PopulateCombo(_cornerCombo);
-                if (cornerIndex >= 0)
-                    _cornerCombo.SelectedIndex = cornerIndex;
-            }
+        var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
+        if (_cornerCombo is not null)
+        {
+            FlyoutCornerNames.PopulateCombo(_cornerCombo);
+            if (cornerIndex >= 0)
+                _cornerCombo.SelectedIndex = cornerIndex;
         }
 
         DrawThemeRow.Title = GlassSettingsResources.Get("Flyout_DrawThemeAlpha");
@@ -388,6 +391,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         if (_cornersSupported)
             CornerRow.UnsavedScope = SettingsCommitScope.ForFlyoutParameterGroup(RootCornerRegSub, FlyoutParameterGroup.Corners);
         ControlIconExpander.UnsavedScope = SettingsCommitScope.ForRootControlIcon(_controlIconKind);
+        StateTintAnimationRow.UnsavedScope = SettingsCommitScope.ForArea(CustomizationAreaId.Root);
     }
 
     public SettingsCommitScope GetCommitScope() =>
@@ -428,14 +432,14 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _noBorderSwitch.IsOn = FlyoutPartRegistry.ReadNoBorderColorForUi(_regSub);
         BorderPicker.SetColor(border);
         BorderPanel.IsEnabled = BorderExpander.IsGateOn;
-        if (_cornersSupported)
-            ReloadCornerRow();
+        ReloadCornerRow();
         var alphaOpt = GlassRegistry.ReadDword(_regSub, "GlassDrawThemeConstantAlpha");
         DrawThemeRow.IsGateOn = alphaOpt is not null;
         _themeAlphaSlider!.Value = alphaOpt ?? 255;
         _themeAlphaSlider.IsEnabled = DrawThemeRow.IsGateOn;
         SettingsSliderCommit.SyncCommittedValue(_themeAlphaSlider, _themeAlphaSlider.Value);
         ReloadControlIconSection();
+        ReloadStateTintAnimationRow();
         _loading = false;
         ApplyPageTopNoticesUi();
         UpdatePickerDefaultStates();
@@ -470,7 +474,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     {
         CornerRow.IsGateOn = IsRootCornerTypePresentForUi();
         _cornerCombo!.SelectedIndex = (int)Math.Clamp(ReadRootCornerTypeForUi(), 0u, 3u);
-        _cornerCombo.IsEnabled = CornerRow.IsGateOn;
+        _cornerCombo.IsEnabled = _cornersSupported && CornerRow.IsGateOn;
     }
 
     private static bool IsRootCornerTypePresentForUi() =>
@@ -889,5 +893,100 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _controlIconGateArmed = true;
         AfterControlIconMutation();
         ReloadControlIconSection();
+    }
+
+    /// <summary>Пресеты длительности анимации тинта: 100 / 200 / 300 / 400 мс.</summary>
+    private void PopulateStateTintAnimationDurations()
+    {
+        var selected = StateTintAnimationDurationCombo.SelectedIndex;
+        var prevLoading = _loading;
+        _loading = true;
+        try
+        {
+            var unit = GlassSettingsResources.Get("Root_StateTintAnimationDurationUnit");
+            StateTintAnimationDurationCombo.Items.Clear();
+            foreach (var ms in StateTintAnimationDurationsMs)
+                StateTintAnimationDurationCombo.Items.Add($"{ms} {unit}");
+
+            if (selected >= 0)
+                StateTintAnimationDurationCombo.SelectedIndex = selected;
+        }
+        finally
+        {
+            _loading = prevLoading;
+        }
+    }
+
+    private void ReloadStateTintAnimationRow()
+    {
+        // Нет ключа — анимация выключена (переходы мгновенные).
+        var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
+        var enabled = stored is not null && stored.Value != 0u;
+        StateTintAnimationRow.IsGateOn = enabled;
+        // Блокировать переключатель нельзя: ET задаётся отдельно для активного и неактивного
+        // состояния, поэтому переход может анимироваться даже если текущий ET её не умеет.
+        StateTintAnimationRow.Description =
+            GlassSettingsResources.Get(StateTintAnimationDescriptionKey());
+        StateTintAnimationDurationCombo.SelectedIndex = StateTintAnimationDurationPresetIndex(
+            GlassRegistry.ReadDword("Root", "StateTintAnimationDuration"));
+        StateTintAnimationDurationCombo.IsEnabled = enabled;
+    }
+
+    /// <summary>
+    /// Подпись под переключателем: где анимация перехода вообще возможна. Переключатель при этом
+    /// не блокируется — ET задаётся отдельно для активного и неактивного состояния, и переход
+    /// может анимироваться, даже если текущий ET кадров не даёт (он сменится при активации).
+    /// </summary>
+    private static string StateTintAnimationDescriptionKey() =>
+        WindowsOsHelper.IsWindows11OrGreater()
+            ? "Root_StateTintAnimationDescWin11"
+            : "Root_StateTintAnimationDescWin10";
+
+    private static int StateTintAnimationDurationPresetIndex(uint? stored)
+    {
+        if (stored is null)
+            return StateTintAnimationDefaultDurationIndex;
+
+        var bestIndex = 0;
+        var bestDelta = uint.MaxValue;
+        for (var i = 0; i < StateTintAnimationDurationsMs.Length; i++)
+        {
+            var preset = (uint)StateTintAnimationDurationsMs[i];
+            var delta = stored.Value >= preset ? stored.Value - preset : preset - stored.Value;
+            if (delta < bestDelta)
+            {
+                bestDelta = delta;
+                bestIndex = i;
+            }
+        }
+
+        return bestIndex;
+    }
+
+    private void StateTintAnimationGate_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+            return;
+
+        var enabled = StateTintAnimationRow.IsGateOn;
+        var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
+        var currentlyEnabled = stored is not null && stored.Value != 0u;
+        if (currentlyEnabled == enabled)
+            return;
+
+        SettingsSession.Current.WriteGlassDword("Root", "StateTintAnimation", enabled ? 1u : 0u);
+        StateTintAnimationDurationCombo.IsEnabled = enabled;
+    }
+
+    private void StateTintAnimationDurationCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || StateTintAnimationDurationCombo.SelectedIndex < 0)
+            return;
+
+        var ms = (uint)StateTintAnimationDurationsMs[StateTintAnimationDurationCombo.SelectedIndex];
+        if (GlassRegistry.ReadDword("Root", "StateTintAnimationDuration") == ms)
+            return;
+
+        SettingsSession.Current.WriteGlassDword("Root", "StateTintAnimationDuration", ms);
     }
 }

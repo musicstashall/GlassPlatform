@@ -742,6 +742,10 @@
   <data name="Param_BackdropDwm" xml:space="preserve"><value>DWM</value></data>
   <data name="Root_AllowBackdropTitle" xml:space="preserve"><value>Разрешить backdrop</value></data>
   <data name="Root_AllowBackdropDesc" xml:space="preserve"><value>Разрешить или запретить политику применения эффектов backdrop</value></data>
+  <data name="Root_StateTintAnimationTitle" xml:space="preserve"><value>Анимация изменения состояния окон</value></data>
+  <data name="Root_StateTintAnimationDescWin10" xml:space="preserve"><value>Анимированный переход между активным и неактивным состоянием окна. В Windows 10 для эффекта «Классический акрил» анимация не поддерживается.</value></data>
+  <data name="Root_StateTintAnimationDescWin11" xml:space="preserve"><value>Анимированный переход между активным и неактивным состоянием окна. В Windows 11 для эффектов DWM работает системная анимация.</value></data>
+  <data name="Root_StateTintAnimationDurationUnit" xml:space="preserve"><value>мс</value></data>
   <data name="Root_FullGlassToggle" xml:space="preserve"><value>Сплошное стекло</value></data>
   <data name="Root_BackdropModeTitle" xml:space="preserve"><value>Режим backdrop</value></data>
   <data name="Root_BackdropModeDesc" xml:space="preserve"><value>Изменение политики применения эффектов backdrop</value></data>

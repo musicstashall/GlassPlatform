@@ -18,12 +18,55 @@ namespace Shared::SwcaBackdrop
     /// и окно по-прежнему находится в ACCENT_ENABLE_ACRYLICBLURBEHIND.
     [[nodiscard]] bool IsWin10AcrylicPrimed(HWND hwnd) noexcept;
 
+    /// Win11: окно подходит для прозрачного SWCA-акрилового заголовка
+    /// (GA_ROOT, WS_THICKFRAME/WS_DLGFRAME, не layered/UWP/tray/tooltip/tool-window,
+    /// не IsHwndBackdropExempt, root-режим = SWCA).
+    [[nodiscard]] bool IsWin11AcrylicTitlebarEligible(HWND hwnd) noexcept;
+
+    /// Win11: для hwnd уже применён ненулевой режим заголовка (окно помечено property).
+    [[nodiscard]] bool IsWin11AcrylicTitlebarApplied(HWND hwnd) noexcept;
+
+    /// Win11: отложенно переутверждает caption NONE (+blur/extend) на потоке-владельце
+    /// после WM_NCACTIVATE/WM_ACTIVATE, когда приложение/DWM успели вернуть системный заголовок.
+    void ReassertWin11AcrylicTitlebar(HWND hwnd) noexcept;
+
+    /// Timer ID интерполяции тинта active↔inactive (WndCompat dispatcher на потоке-владельце).
+    inline constexpr UINT_PTR kSwcaTintTimerId = 0x4751;
+
+    /// SWCA (Win11 ET 4/5, Win10 ET 3): прочитать текущий тинт из WCA_ACCENT_POLICY
+    /// (или из кэша последнего применённого тинта, если GWCA не отдаёт accent policy).
+    [[nodiscard]] bool TryGetSwcaAccentTint(HWND hwnd, DWORD& outAbgr) noexcept;
+
+    /// `Root\StateTintAnimation` (1 — включено; нет ключа или 0 — выключено).
+    [[nodiscard]] bool IsSwcaTintAnimationEnabled() noexcept;
+
+    /// `Root\StateTintAnimationDuration` в мс (пресеты UI: 100/200/300/400; допускается 50…1000).
+    [[nodiscard]] UINT ReadSwcaTintAnimationDurationMs() noexcept;
+
+    /// Подготавливает интерполяцию GradientColor (ABGR) от from к to; состояние — в window properties.
+    /// Win11 ET 4 → AccentFlags=0, ET 5 → MODERN_ACRYLIC_RECIPE; Win10 ET 3 → BLURBEHIND,
+    /// ET 4 → ACRYLICBLURBEHIND, с флагами последнего применения (blur-rect/border).
+    /// SPI_GETCLIENTAREAANIMATION. true — нужно запустить таймер (WM_GLASS_SWCA_TINT_ANIM).
+    [[nodiscard]] bool PrepareSwcaTintAnimation(
+        HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept;
+
+    /// Запускает SetTimer на потоке-владельце окна (вызывать из обработчика WM_GLASS_SWCA_TINT_ANIM).
+    void StartSwcaTintAnimation(HWND hwnd) noexcept;
+
+    /// Один кадр интерполяции; false — анимация завершена/неактивна (таймер можно убить).
+    [[nodiscard]] bool TickSwcaTintAnimation(HWND hwnd) noexcept;
+
+    /// Сбрасывает состояние интерполяции (смена эффекта/NoBackdrop/detach).
+    void CancelSwcaTintAnimation(HWND hwnd) noexcept;
+
+    [[nodiscard]] bool IsSwcaTintAnimationActive(HWND hwnd) noexcept;
+
     /// Win10 (<22000): обновляет область обрезки SWCA-бэкдропа через DwmpUpdateAccentBlurRect
     /// (dwmapi.dll ordinal 159) по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS, чтобы
     /// SWCA не выступал на невидимую DWM-рамку окон (WS_THICKFRAME / WS_DLGFRAME) слева/справа/снизу.
     /// При reset=true сбрасывает область в {-1,0,0,0} и снимает маркер с окна.
     /// При force=false пропускает повторный вызов DWM, если вычисленный rect не изменился.
-    void SyncWin10AccentBlurRect(HWND hwnd, bool reset = false, bool force = false) noexcept;
+    void SyncWin10AccentBlurRect(HWND hwnd, bool reset = false, bool force = false, bool log = true) noexcept;
 
     /// Win10 (<22000): помечает активный цикл ресайза/перетаскивания (WM_ENTERSIZEMOVE/WM_EXITSIZEMOVE),
     /// чтобы во время live-ресайза использовать кэшированные отступы рамки без отставания DWMWA_EXTENDED_FRAME_BOUNDS.

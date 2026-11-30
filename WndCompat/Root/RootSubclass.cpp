@@ -973,6 +973,21 @@ namespace
         if (uMsg == WndCompat::WM_GLASS_REAPPLY_ROOT_BACKDROP)
             return RootHandleReapplyRootBackdropMessage(hWnd);
 
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TINT_ANIM)
+        {
+            DebugLog(
+                L"[WndCompat][Root] WM_GLASS_SWCA_TINT_ANIM received hwnd=0x%p",
+                hWnd);
+            Shared::SwcaBackdrop::StartSwcaTintAnimation(hWnd);
+            return 0;
+        }
+
+        if (uMsg == WndCompat::WM_GLASS_SWCA_TITLEBAR_REASSERT)
+        {
+            Shared::SwcaBackdrop::ReassertWin11AcrylicTitlebar(hWnd);
+            return 0;
+        }
+
         if (uMsg == WndCompat::WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE)
         {
             WndCompat::RunDeferredThemedChromeSoftInvalidateWithGlassCore(hWnd);
@@ -1023,6 +1038,15 @@ namespace
 
         switch (uMsg)
         {
+        case WM_TIMER:
+            if (wParam == Shared::SwcaBackdrop::kSwcaTintTimerId)
+            {
+                if (!Shared::SwcaBackdrop::TickSwcaTintAnimation(hWnd))
+                    (void)KillTimer(hWnd, Shared::SwcaBackdrop::kSwcaTintTimerId);
+                return 0;
+            }
+            break;
+
         case WM_THEMECHANGED:
             GlassCore_TabChroma_RefreshFromTheme(nullptr);
             break;
