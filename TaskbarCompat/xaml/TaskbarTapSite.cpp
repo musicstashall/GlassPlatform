@@ -686,6 +686,13 @@ namespace TaskbarCompat
         if (!pUnkSite)
         {
             // Cleanup: SetSite(nullptr) — Unadvise через ShutdownActiveWatcher().
+            // Сессию ТAP нужно снять ДО выпуска m_site: g_activeVts указывает на m_site,
+            // а RunShutdownSession вызывает UnadviseVisualTreeChange через него. Без этого
+            // watcher остаётся advisен в LVT после отключения IXDE, objectCount не обнуляется,
+            // TaskbarCompat не выгружается после стопа, а RestoreAll не отрабатывает — патчи
+            // трея (меню/тултипы) остаются применёнными в выгружающемся образе.
+            TaskbarTapSite::ShutdownActiveWatcher();
+
             if (m_site)
             {
                 m_site->Release();

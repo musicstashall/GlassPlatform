@@ -1309,6 +1309,8 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         RequestUnload(entry.Pid);
     }
 
+    private const int EndProcessGraceMs = 3000;
+
     private static void EndProcess(uint pid, bool hardKill)
     {
         if (pid == 0 || pid == (uint)Environment.ProcessId)
@@ -1317,16 +1319,32 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         try
         {
             using var process = Process.GetProcessById(unchecked((int)pid));
+            var isExplorer =
+                string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+
             if (hardKill)
             {
-                // Жёстко, как «Завершить задачу» / дерево в Диспетчере задач.
+                // Жёстко, как «Завершить дерево задач» в Диспетчере задач — TerminateProcess.
                 process.Kill(entireProcessTree: true);
+                RestartExplorerIfNeeded(isExplorer);
                 return;
             }
 
-            // Стандартная остановка: WM_CLOSE главному окну; иначе TerminateProcess.
-            if (!process.CloseMainWindow())
-                process.Kill(entireProcessTree: false);
+            // Стандартная остановка, как «Завершить задачу»: WM_CLOSE главному окну,
+            // затем — если процесс не вышел за кванс ожидания — TerminateProcess.
+            process.CloseMainWindow();
+            if (!process.WaitForExit(EndProcessGraceMs))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: false);
+                }
+                catch (InvalidOperationException)
+                {
+                    // между WaitForExit и Kill процесс уже вышел
+                }
+            }
+            RestartExplorerIfNeeded(isExplorer);
         }
         catch (ArgumentException)
         {
@@ -1339,6 +1357,24 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         catch (System.ComponentModel.Win32Exception)
         {
             // отказ в доступе
+        }
+    }
+
+    private static void RestartExplorerIfNeeded(bool isExplorer)
+    {
+        if (!isExplorer)
+            return;
+
+        try
+        {
+            // Поведение как в Диспетчере задач: после завершения explorer.exe оболочку
+            // восстанавливает сам Windows, но при жёстком TerminateProcess перезапуск не
+            // происходит — запускаем explorer явно, чтобы панель задач вернулась.
+            Process.Start(new ProcessStartInfo("explorer.exe"));
+        }
+        catch (Exception)
+        {
+            // перезапуск не критичен — пользователь всегда может запустить explorer вручную
         }
     }
 }
