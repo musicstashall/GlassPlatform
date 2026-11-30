@@ -486,25 +486,32 @@ HRESULT TaskbarCompat_PrepareXamlDiagnostics() noexcept
     DebugLog(DBG_IMPORTANT, L"[TaskbarCompat][XamlDiag] TAP DLL path: %s", g_tapDllFullPath);
 
     // Новый сеанс: сначала TAP готов для Notify из конкурирующего потока explorer до RegisterGlassCore.
-    g_ixdeSurfaceInterestOrKick.store(0, std::memory_order_release);
+    // Интерес, набитый уведомлениями о мостах/трее ДО Prepare (WndCompat сканирует трей при старте
+    // explorer раньше, чем TaskbarCompat инициализируется), сохраняется — иначе IXDE never стартует
+    // и таскбар остаётся без патчей до следующего цикла платформы.
     g_tapPathReady.store(true, std::memory_order_release);
 
     RegisterGlassCoreXamlDllNotifyFromTaskbarCompat();
 
+    // Если интерес уже набит (мосты пришли до Prepare), стартовать IXDE сейчас,
+    // а не ждать следующего уведомления о мосте.
+    ScheduleIxdeThreadIfPossible();
+
     DebugLog(
         DBG_IMPORTANT,
-        L"[TaskbarCompat][XamlDiag] Prepared: IXDE после интереса трея (TrackBar/мост) + ModuleHandler WUX)");
+        L"[TaskbarCompat][XamlDiag] Prepared: IXDE после интереса трея (TrackBar/мост) + ModuleHandler WUX, interest=%d",
+        static_cast<int>(g_ixdeSurfaceInterestOrKick.load(std::memory_order_acquire)));
     return S_OK;
 }
 
 __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyTrayTrackBarHwnd(HWND hwnd) noexcept
 {
-    if (!g_tapPathReady.load(std::memory_order_acquire))
-    {
-        DebugLog(DBG_WARNING, L"[TaskbarCompat][XamlDiag] NotifyTrayTrackBar: TAP path not ready — пропуск");
-        return FALSE;
-    }
-
+    // Уведомление может прийти от WndCompat ДО TaskbarCompat_PrepareXamlDiagnostics:
+    // WndCompat грузится раньше и сканирует мосты трея ещё при старте explorer.
+    // Отбрасывать интерес нельзя — иначе IXDE никогда не стартует и таскбар остаётся
+    // без патчей до следующего цикла платформы (древний баг «панели не получил патчи
+    // при старте»). Интерес набивается независимо от готовности TAP; Prepare запустит
+    // IXDE-поток, как только g_tapPathReady станет true.
     if (g_ixdeSucceeded.load(std::memory_order_acquire))
         return TRUE;
 
@@ -517,12 +524,6 @@ __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyTrayTrackBarHwnd(HWND hwnd
 
 __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyContentBridgeWindow(HWND hwnd) noexcept
 {
-    if (!g_tapPathReady.load(std::memory_order_acquire))
-    {
-        DebugLog(DBG_WARNING, L"[TaskbarCompat][XamlDiag] NotifyContentBridge: TAP path not ready — пропуск");
-        return FALSE;
-    }
-
     if (g_ixdeSucceeded.load(std::memory_order_acquire))
         return TRUE;
 

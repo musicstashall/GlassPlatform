@@ -41,3 +41,17 @@
 ## Выгрузка
 
 `TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → `RestoreAllFills` (tray + InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → Unadvise. Без отдельных Wait под смежные панели.
+
+## Особенности старта (race WndCompat ↔ TaskbarCompat)
+
+`WndCompat.dll` грузится раньше `TaskbarCompat.dll` при старте `explorer.exe` и сканирует мосты трея уже до того, как `TaskbarCompat_PrepareXamlDiagnostics()` поднимет `g_tapPathReady`. Экспорты `TaskbarCompat_NotifyTrayTrackBarHwnd` / `TaskbarCompat_NotifyContentBridgeWindow` принимают уведомления **до** готовности TAP — интерес IXDE накапливается независимо от `g_tapPathReady`, и `PrepareXamlDiagnostics()` вызывает `ScheduleIxdeThreadIfPossible()` в конце, чтобы IXDE стартовал сразу, если интерес уже набит.
+
+Если уведомление отбрасывать из-за `!g_tapPathReady`, IXDE никогда не стартует и панель задач остаётся без патчей до следующего цикла платформы.
+
+## Особенности выгрузки (shutdown)
+
+`SetSiteImpl(nullptr)` вызывает `TaskbarTapSite::ShutdownActiveWatcher()` **до** выпуска `m_site`:
+- `g_activeVts` указывает на `m_site`, а `RunShutdownSession()` вызывает `UnadviseVisualTreeChange` через него.
+- Без предварительного `ShutdownActiveWatcher()` watcher остаётся advisen в LVT после отключения IXDE, `objectCount` не обнуляется, `TaskbarCompat` не выгружается после стопа, а `RestoreAllFills` не отрабатывает — патчи трея (меню/тултипы) остаются применёнными в выгружающемся образе.
+
+`WM_GLASS_TASKBAR_XAML_SHUTDOWN` с пустым `lParam` означает, что `ShutdownActiveWatcher()` попал в ветку «нет активного watcher» и не выполнил `Unadvise`/`Release` watcher/VTS.

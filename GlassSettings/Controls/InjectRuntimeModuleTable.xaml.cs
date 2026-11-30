@@ -36,9 +36,10 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         public uint Pid { get; set; }
         public InjectRuntimeEntry Entry { get; set; } = null!;
         public bool Zebra { get; set; }
-        public uint AppliedModuleBits { get; set; } = uint.MaxValue;
-        public InjectRuntimeBeacon? AppliedBeacon { get; set; }
-        public string? AppliedIconKey { get; set; }
+    public uint AppliedModuleBits { get; set; } = uint.MaxValue;
+    public uint AppliedDiagFlags { get; set; } = uint.MaxValue;
+    public InjectRuntimeBeacon? AppliedBeacon { get; set; }
+    public string? AppliedIconKey { get; set; }
         public int IconLoadGeneration { get; set; }
     }
 
@@ -705,23 +706,45 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
 
         var bitsChanged = force
             || row.AppliedModuleBits != entry.ModuleBits
+            || row.AppliedDiagFlags != entry.DiagFlags
             || row.AppliedBeacon != entry.Beacon;
         if (bitsChanged)
         {
             row.AppliedModuleBits = entry.ModuleBits;
+            row.AppliedDiagFlags = entry.DiagFlags;
             row.AppliedBeacon = entry.Beacon;
 
             var brush = InjectRuntimeRowModel.BrushFor(entry.Beacon);
             var bits = (NativeHostInterop.InjectModuleBits)entry.ModuleBits;
+
+            // TaskbarCompat загружен (ModuleBits.Taskbar), но IXDE/визуальное дерево
+            // не активировано (DiagFlags.Taskbar не установлен) — панель не получила
+            // патчи. Точка в колонке Task окрашивается предупреждающим цветом с tooltip.
+            bool taskbarLoaded = bits.HasFlag(NativeHostInterop.InjectModuleBits.Taskbar);
+            bool taskbarIxdeActive = (entry.DiagFlags & (uint)NativeHostInterop.InjectDiagFlags.Taskbar) != 0;
+            var taskbarWarningBrush = (taskbarLoaded && !taskbarIxdeActive)
+                ? ProcessStatusColors.Starting
+                : null;
+
             for (var i = 0; i < Modules.Length; i++)
             {
                 var cell = row.ModuleCells[i];
                 var on = bits.HasFlag(Modules[i].Bit);
+                var cellBrush = brush;
+                string? cellToolTip = null;
+
+                if (on && taskbarWarningBrush is { } twb
+                    && Modules[i].Bit == NativeHostInterop.InjectModuleBits.Taskbar)
+                {
+                    cellBrush = twb;
+                    cellToolTip = GlassSettingsResources.Get("Runtime_TaskbarIxdeNotActive");
+                }
+
                 if (on)
                 {
                     if (cell.Children.Count == 1 && cell.Children[0] is Ellipse ellipse)
                     {
-                        ellipse.Fill = brush;
+                        ellipse.Fill = cellBrush;
                     }
                     else
                     {
@@ -730,15 +753,20 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
                         {
                             Width = 8,
                             Height = 8,
-                            Fill = brush,
+                            Fill = cellBrush,
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center,
                         });
                     }
+                    if (cellToolTip is { Length: > 0 })
+                        ToolTipService.SetToolTip(cell, cellToolTip);
+                    else
+                        ToolTipService.SetToolTip(cell, null);
                 }
                 else if (cell.Children.Count > 0)
                 {
                     cell.Children.Clear();
+                    ToolTipService.SetToolTip(cell, null);
                 }
             }
         }
@@ -1309,6 +1337,8 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         RequestUnload(entry.Pid);
     }
 
+    private const int EndProcessGraceMs = 3000;
+
     private static void EndProcess(uint pid, bool hardKill)
     {
         if (pid == 0 || pid == (uint)Environment.ProcessId)
@@ -1317,16 +1347,32 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         try
         {
             using var process = Process.GetProcessById(unchecked((int)pid));
+            var isExplorer =
+                string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+
             if (hardKill)
             {
-                // Жёстко, как «Завершить задачу» / дерево в Диспетчере задач.
+                // Жёстко, как «Завершить дерево задач» в Диспетчере задач — TerminateProcess.
                 process.Kill(entireProcessTree: true);
+                RestartExplorerIfNeeded(isExplorer);
                 return;
             }
 
-            // Стандартная остановка: WM_CLOSE главному окну; иначе TerminateProcess.
-            if (!process.CloseMainWindow())
-                process.Kill(entireProcessTree: false);
+            // Стандартная остановка, как «Завершить задачу»: WM_CLOSE главному окну,
+            // затем — если процесс не вышел за кванс ожидания — TerminateProcess.
+            process.CloseMainWindow();
+            if (!process.WaitForExit(EndProcessGraceMs))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: false);
+                }
+                catch (InvalidOperationException)
+                {
+                    // между WaitForExit и Kill процесс уже вышел
+                }
+            }
+            RestartExplorerIfNeeded(isExplorer);
         }
         catch (ArgumentException)
         {
@@ -1339,6 +1385,24 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
         catch (System.ComponentModel.Win32Exception)
         {
             // отказ в доступе
+        }
+    }
+
+    private static void RestartExplorerIfNeeded(bool isExplorer)
+    {
+        if (!isExplorer)
+            return;
+
+        try
+        {
+            // Поведение как в Диспетчере задач: после завершения explorer.exe оболочку
+            // восстанавливает сам Windows, но при жёстком TerminateProcess перезапуск не
+            // происходит — запускаем explorer явно, чтобы панель задач вернулась.
+            Process.Start(new ProcessStartInfo("explorer.exe"));
+        }
+        catch (Exception)
+        {
+            // перезапуск не критичен — пользователь всегда может запустить explorer вручную
         }
     }
 }
