@@ -103,8 +103,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         CornerRow.IconGlyph = "\uEE49";
         DrawThemeRow.IconGlyph = "\uF1BA";
 
-        if (!_cornersSupported)
-            CornerRow.Visibility = Visibility.Collapsed;
+        // Win10: углы не поддерживаются — строка остаётся видимой, но заблокирована.
+        CornerRow.IsGateLocked = !_cornersSupported;
 
         _effectCombo = new ComboBox { MinWidth = 200 };
         FlyoutEffectNames.PopulateCombo(_effectCombo);
@@ -114,20 +114,17 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             OnEffectChanged);
         EffectRow.HeaderActions = _effectCombo;
 
-        if (_cornersSupported)
+        _cornerCombo = new ComboBox { MinWidth = 200, IsEnabled = _cornersSupported };
+        FlyoutCornerNames.PopulateCombo(_cornerCombo);
+        _cornerCombo.SelectionChanged += (_, _) =>
         {
-            _cornerCombo = new ComboBox { MinWidth = 200 };
-            FlyoutCornerNames.PopulateCombo(_cornerCombo);
-            _cornerCombo.SelectionChanged += (_, _) =>
-            {
-                if (_loading || !CornerRow.IsGateOn)
-                    return;
+            if (!_cornersSupported || _loading || !CornerRow.IsGateOn)
+                return;
 
-                OnCornerTypeCommitted();
-            };
-            _cornerInlineLabel.Control = _cornerCombo;
-            CornerRow.HeaderActions = _cornerInlineLabel;
-        }
+            OnCornerTypeCommitted();
+        };
+        _cornerInlineLabel.Control = _cornerCombo;
+        CornerRow.HeaderActions = _cornerInlineLabel;
 
         _themeAlphaSlider = SettingsSliderFactory.Create(0, 255);
         SettingsSliderCommit.Attach(
@@ -215,19 +212,16 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         BorderPanel.Description = borderDesc;
         _noBorderLabel.Text = GlassSettingsResources.Get("Flyout_NoBorder");
 
-        if (_cornersSupported)
-        {
-            CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
-            CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
-            _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
+        CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
+        CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
+        _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
 
-            var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
-            if (_cornerCombo is not null)
-            {
-                FlyoutCornerNames.PopulateCombo(_cornerCombo);
-                if (cornerIndex >= 0)
-                    _cornerCombo.SelectedIndex = cornerIndex;
-            }
+        var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
+        if (_cornerCombo is not null)
+        {
+            FlyoutCornerNames.PopulateCombo(_cornerCombo);
+            if (cornerIndex >= 0)
+                _cornerCombo.SelectedIndex = cornerIndex;
         }
 
         DrawThemeRow.Title = GlassSettingsResources.Get("Flyout_DrawThemeAlpha");
@@ -428,8 +422,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _noBorderSwitch.IsOn = FlyoutPartRegistry.ReadNoBorderColorForUi(_regSub);
         BorderPicker.SetColor(border);
         BorderPanel.IsEnabled = BorderExpander.IsGateOn;
-        if (_cornersSupported)
-            ReloadCornerRow();
+        ReloadCornerRow();
         var alphaOpt = GlassRegistry.ReadDword(_regSub, "GlassDrawThemeConstantAlpha");
         DrawThemeRow.IsGateOn = alphaOpt is not null;
         _themeAlphaSlider!.Value = alphaOpt ?? 255;
@@ -470,7 +463,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     {
         CornerRow.IsGateOn = IsRootCornerTypePresentForUi();
         _cornerCombo!.SelectedIndex = (int)Math.Clamp(ReadRootCornerTypeForUi(), 0u, 3u);
-        _cornerCombo.IsEnabled = CornerRow.IsGateOn;
+        _cornerCombo.IsEnabled = _cornersSupported && CornerRow.IsGateOn;
     }
 
     private static bool IsRootCornerTypePresentForUi() =>

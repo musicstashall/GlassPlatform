@@ -324,6 +324,8 @@ public sealed partial class PopupHubPage : Page
         RebuildCornerRowHeader();
 
         PopulateCornerCombo();
+        if (!_cornersSupported)
+            _cornerCombo.IsEnabled = false;
         ConfigureAnimationRows();
         if (_cornersSupported)
         {
@@ -378,16 +380,12 @@ public sealed partial class PopupHubPage : Page
         _shadowInlineLabel.Control = _shadowSwitch;
         CornerRow.HeaderActions = _shadowInlineLabel;
 
-        if (_cornersSupported)
-        {
-            _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
-            _cornerInlineLabel.Control = _cornerCombo;
-            CornerRow.HeaderSlider = _cornerInlineLabel;
-        }
-        else
-        {
-            CornerRow.HeaderSlider = null;
-        }
+        // Win10: комбо «Форма» видимо, но заблокировано (углы поддерживаются только на Win11).
+        _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
+        _cornerInlineLabel.Control = _cornerCombo;
+        CornerRow.HeaderSlider = _cornerInlineLabel;
+        if (!_cornersSupported)
+            _cornerCombo.IsEnabled = false;
 
         CornerRow.RefreshHeaderLayout();
     }
@@ -1089,8 +1087,7 @@ public sealed partial class PopupHubPage : Page
             : 0;
         _shadowSwitch.IsOn = FlyoutPartRegistry.ReadEffectiveDword(_regSub, "EnableDropShadow", 0) != 0;
         CornerRow.IsGateOn = FlyoutCornerRegistry.IsAnyPresent(_regSub);
-        if (_cornersSupported)
-            _cornerCombo.IsEnabled = CornerRow.IsGateOn;
+        _cornerCombo.IsEnabled = _cornersSupported && CornerRow.IsGateOn;
         _shadowSwitch.IsEnabled = CornerRow.IsGateOn;
 
         GradientExpander.IsGateOn = FlyoutThemeRegistry.IsGradientPresent(_regSub);
@@ -1122,8 +1119,7 @@ public sealed partial class PopupHubPage : Page
             : 0;
         _shadowSwitch.IsOn = FlyoutSeparateScopeUi.ReadDropShadowForUi(_regSub);
         CornerRow.IsGateOn = FlyoutCornerRegistry.IsAnyPresent(_regSub);
-        if (_cornersSupported)
-            _cornerCombo.IsEnabled = CornerRow.IsGateOn;
+        _cornerCombo.IsEnabled = _cornersSupported && CornerRow.IsGateOn;
         _shadowSwitch.IsEnabled = CornerRow.IsGateOn;
 
         GradientExpander.IsGateOn = FlyoutThemeRegistry.IsGradientPresent(_regSub);
@@ -1686,7 +1682,7 @@ public sealed partial class PopupHubPage : Page
         if (_loading) return;
         if (CornerRow.IsGateOn)
         {
-            _cornerCombo.IsEnabled = true;
+            _cornerCombo.IsEnabled = _cornersSupported;
             _shadowSwitch.IsEnabled = true;
             return;
         }

@@ -13,6 +13,9 @@ public static class FlyoutEffectNames
     public const uint MaxWin10EffectTypeIndex = 4;
     public const uint MaxWin11EffectTypeIndex = 8;
 
+    /// <summary>ET3 «Размытие (SWCA)» не поддерживается на Win11: пункт виден, но заблокирован.</summary>
+    public const uint Win11UnsupportedSwcaBlurIndex = 3;
+
     public static uint MaxSupportedEffectTypeIndex =>
         WindowsOsHelper.IsWindows11OrGreater() ? MaxWin11EffectTypeIndex : MaxWin10EffectTypeIndex;
 
@@ -32,7 +35,14 @@ public static class FlyoutEffectNames
         combo.Items.Clear();
         var items = GlassSettingsResources.GetSemicolonList(ComboItemsResourceKey);
         var maxCount = Math.Min(items.Length, (int)MaxSupportedEffectTypeIndex + 1);
+        var win11 = WindowsOsHelper.IsWindows11OrGreater();
         for (var i = 0; i < maxCount; i++)
-            combo.Items.Add(items[i]);
+        {
+            combo.Items.Add(new ComboBoxItem
+            {
+                Content = items[i],
+                IsEnabled = !(win11 && i == Win11UnsupportedSwcaBlurIndex),
+            });
+        }
     }
 }

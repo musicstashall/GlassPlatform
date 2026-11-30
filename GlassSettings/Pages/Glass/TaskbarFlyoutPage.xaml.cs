@@ -62,10 +62,10 @@ public sealed partial class TaskbarFlyoutPage : Page
         ZonesRow.IconGlyph = "\uE736";
 
         if (!_cornersSupported)
-        {
-            CornerRow.Visibility = Visibility.Collapsed;
             ZonesRow.Visibility = Visibility.Collapsed;
-        }
+
+        // Win10: строка «Тип углов» видима, но заблокирована целиком.
+        CornerRow.IsGateLocked = !_cornersSupported;
 
         PaintPathBar.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -77,22 +77,19 @@ public sealed partial class TaskbarFlyoutPage : Page
             OnEffectChanged);
         EffectRow.HeaderActions = _effectCombo;
 
-        if (_cornersSupported)
+        _cornerCombo = new ComboBox { MinWidth = 200, IsEnabled = _cornersSupported };
+        PopulateCornerComboForCurrentPath();
+        _cornerCombo.SelectionChanged += (_, _) =>
         {
-            _cornerCombo = new ComboBox { MinWidth = 200 };
-            PopulateCornerComboForCurrentPath();
-            _cornerCombo.SelectionChanged += (_, _) =>
-            {
-                if (_loading || !CornerRow.IsGateOn)
-                    return;
-                if (_cornerCombo.SelectedIndex < 0)
-                    return;
+            if (!_cornersSupported || _loading || !CornerRow.IsGateOn)
+                return;
+            if (_cornerCombo.SelectedIndex < 0)
+                return;
 
-                OnCornerTypeCommitted();
-            };
-            _cornerInlineLabel.Control = _cornerCombo;
-            CornerRow.HeaderActions = _cornerInlineLabel;
-        }
+            OnCornerTypeCommitted();
+        };
+        _cornerInlineLabel.Control = _cornerCombo;
+        CornerRow.HeaderActions = _cornerInlineLabel;
 
         GradientPicker.UseLivePreview = true;
         BorderPicker.UseLivePreview = true;
@@ -292,19 +289,16 @@ public sealed partial class TaskbarFlyoutPage : Page
 
         PaintPathBar.ApplyLocalizedStrings();
 
-        if (_cornersSupported)
-        {
-            CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
-            CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
-            _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
+        CornerRow.Title = GlassSettingsResources.Get("Flyout_CornerType");
+        CornerRow.Description = GlassSettingsResources.Get("Flyout_CornerTypeDesc");
+        _cornerInlineLabel.Label = GlassSettingsResources.Get("ParamLabel_CornerType");
 
-            var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
-            if (_cornerCombo is not null)
-            {
-                PopulateCornerComboForCurrentPath();
-                if (cornerIndex >= 0 && cornerIndex < _cornerCombo.Items.Count)
-                    _cornerCombo.SelectedIndex = cornerIndex;
-            }
+        var cornerIndex = _cornerCombo?.SelectedIndex ?? -1;
+        if (_cornerCombo is not null)
+        {
+            PopulateCornerComboForCurrentPath();
+            if (cornerIndex >= 0 && cornerIndex < _cornerCombo.Items.Count)
+                _cornerCombo.SelectedIndex = cornerIndex;
         }
     }
 
@@ -371,13 +365,13 @@ public sealed partial class TaskbarFlyoutPage : Page
         CornerRow.IsGateOn = _cornersSupported && cornerPresent;
         if (GlassRegistry.ReadDword(cornerSub, "CornerType").HasValue)
             _cornerGateArmed = false;
-        if (_cornersSupported && _cornerCombo is not null)
+        if (_cornerCombo is not null)
         {
             PopulateCornerComboForCurrentPath();
             var maxCorner = paintXaml ? 5u : 3u;
             var cornerVal = ReadCornerTypeLocalOrDefault(cornerSub, paintXaml);
             _cornerCombo.SelectedIndex = (int)Math.Clamp(cornerVal, 0u, maxCorner);
-            _cornerCombo.IsEnabled = CornerRow.IsGateOn;
+            _cornerCombo.IsEnabled = _cornersSupported && CornerRow.IsGateOn;
         }
 
         SyncSeparateZonesUi(paintXaml);
@@ -845,7 +839,7 @@ public sealed partial class TaskbarFlyoutPage : Page
 
     private void CornerGate_OnToggled(object sender, RoutedEventArgs e)
     {
-        if (_loading) return;
+        if (!_cornersSupported || _loading) return;
         var cornerSub = CornerRegSub();
         if (CornerRow.IsGateOn)
         {

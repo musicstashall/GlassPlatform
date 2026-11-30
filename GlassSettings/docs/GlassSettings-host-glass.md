@@ -158,6 +158,15 @@ Border / gradient live по-прежнему используют только `
 
 **Root border active/inactive:** `WM_NCACTIVATE` → `FinalizeRootActivationVisualUpdate` → **`ApplyRootBorderOnNcActivateChange`**. Не-explorer **ET 1–5 SWCA** — полный `ApplyRootSwcaBackdrop` (`reason=NCACTIVATE`); иначе только `ApplyBorderEffect` (лог **`[Root] NC border`**).
 
+**Доступность контролов по ОС (без пояснений в UI):**
+
+| ОС | Что блокируется |
+|----|-----------------|
+| Windows 11 | В списке `EffectType` пункт `3` «Размытие (SWCA)» — `IsEnabled=false` (индексы не сдвигаются, значение в реестре применяется как раньше) |
+| Windows 10 | Углы: `RootWindowsPage` — весь спойлер «Тип углов» вместе с тумблером; `PopupHubPage` — только комбо «Форма» (тумблер теней работает); `TaskbarFlyoutPage` — спойлер «Тип углов» целиком. Строки видимы, комбо создаются всегда. `TaskbarAdjacentWindowsPage` не блокируется отдельно |
+
+Блокировка строки — `SettingsFlatGateRow.IsGateLocked` (держит `GateSwitch.IsEnabled=false` и header-контролы); комбо углов дополнительно получают `IsEnabled=false`.
+
 **RootBackdropMode:** Explorer IAT [`ExplorerFrameHooks`](../../GlassCore/src/Hooks/ExplorerFrameHooks.cpp): ENTER-лог с **`RootBackdropMode`**. **DWM** (`==1`) — path 1+2 (path 2 skip: ET=1, Mica, Acrylic). **SWCA** (`==2`) — block `SYSTEMBACKDROP_TYPE`; CAPTION_COLOR — см. таблицу ET выше. Live border: `lParam |= kGlassLiveRootScopeCompositionOnly` → `ApplyRootLiveCompositionForHwnd`.
 
 **Проверка (LogViewer):**

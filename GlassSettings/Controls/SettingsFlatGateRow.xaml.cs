@@ -104,6 +104,14 @@ public sealed partial class SettingsFlatGateRow : UserControl, ISettingsGateSect
 
 
 
+    /// <summary>Строка видима, но недоступна: тумблер и header-контролы заблокированы.</summary>
+    public static readonly DependencyProperty IsGateLockedProperty =
+        DependencyProperty.Register(
+            nameof(IsGateLocked),
+            typeof(bool),
+            typeof(SettingsFlatGateRow),
+            new PropertyMetadata(false, (d, _) => ((SettingsFlatGateRow)d).UpdateCardVisualState()));
+
     private bool _suppress;
     private bool _hasParallelWarning;
 
@@ -311,6 +319,14 @@ public sealed partial class SettingsFlatGateRow : UserControl, ISettingsGateSect
 
 
 
+
+    /// <summary>Заблокировать тумблер строки, оставив её видимой (Win10: углы не поддерживаются).</summary>
+    public bool IsGateLocked
+    {
+        get => (bool)GetValue(IsGateLockedProperty);
+        set => SetValue(IsGateLockedProperty, value);
+    }
+
     private static void OnTitleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
 
     {
@@ -347,6 +363,8 @@ public sealed partial class SettingsFlatGateRow : UserControl, ISettingsGateSect
 
             row.ApplyHeaderControls();
 
+            row.UpdateCardVisualState();
+
         }
 
     }
@@ -364,6 +382,8 @@ public sealed partial class SettingsFlatGateRow : UserControl, ISettingsGateSect
             row._headerSliderContent = e.NewValue;
 
             row.ApplyHeaderControls();
+
+            row.UpdateCardVisualState();
 
         }
 
@@ -421,13 +441,13 @@ public sealed partial class SettingsFlatGateRow : UserControl, ISettingsGateSect
 
     {
 
-        GateSwitch.IsEnabled = true;
+        GateSwitch.IsEnabled = !IsGateLocked;
 
         HeaderChrome.ApplyGateVisual(GateSwitch.IsOn);
 
         // Dim только снижает Opacity — комбо остаётся кликабельным. Явно блокируем HeaderActions.
         if (_headerActionsContent is Microsoft.UI.Xaml.Controls.Control actionsControl)
-            actionsControl.IsEnabled = GateSwitch.IsOn;
+            actionsControl.IsEnabled = !IsGateLocked && GateSwitch.IsOn;
 
         SyncActionsBelowGateChrome();
 
