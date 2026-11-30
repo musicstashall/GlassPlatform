@@ -49,7 +49,7 @@
   `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
   Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
 
-### 4. Анимация тинта `eff=3` и `eff=4` active↔inactive
+### 4. Анимация тинта `eff=2`, `eff=3` и `eff=4` active↔inactive
 
 Тинт этих эффектов задаётся альфой `GradientColor` и может интерполироваться. `EffectType`
 задаётся **отдельно для активного и неактивного окна** (`Root\Active\EffectType` /
@@ -131,22 +131,7 @@
 `WM_GLASS_SWCA_TINT_ANIM` обрабатывается после того, как поток-владелец закончит применение
 ко всем окнам.
 
-### 4.3 Проверка по логу: пиксельный сэмпл
-
-Успех `SetWindowCompositionAttribute`/`DwmpUpdateAccentBlurRect` не доказывает, что композиция
-обновилась, поэтому в логе есть сэмпл реального пикселя окна: `GetPixel` с экранного DC в точке
-`left + 16, top + 8` (полоса заголовка), только Win10 и только если окно видно и точка не перекрыта
-другим окном (`0x000000` — сэмпл не снят).
-
-- `SWCA tint anim frame … value=0x… pix=0xRRGGBB` — цвет окна на экране **до** кадра;
-- `SWCA tint anim final … pixBefore=… pixAfter=…` — до и после финального кадра (между ними `DwmFlush`);
-- `SetWindowBackdrop … pix=0xRRGGBB` — цвет на экране в момент применения.
-
-Если `pix` во время перехода плавно идёт от старого тинта к новому — кадры доезжают до экрана.
-Если `pix` стоит на месте до `final`, а `pixAfter` прыгает на целевой тинт — до экрана доезжает
-только финал.
-
-### 4.4 Диагностика кадров
+### 4.3 Диагностика кадров
 
 `SWCA tint anim tick … value=0x… ok=1` — кадр принят SWCA; `SWCA tint anim final … to=0x… ok=1` —
 финальный тинт; `SWCA tint anim frame FAILED … err=…` — `SetWindowCompositionAttribute` вернул

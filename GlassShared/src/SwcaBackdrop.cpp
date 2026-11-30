@@ -735,40 +735,6 @@ namespace Shared::SwcaBackdrop
             return true;
         }
 
-        /// Диагностика «доезжают ли кадры до экрана»: сэмпл реального пикселя окна с
-        /// экранного DC (уже композит DWM с бэкдропом). Только Win10; 0 — сэмпл не снят
-        /// (окно не на экране или точка перекрыта другим окном).
-        [[nodiscard]] DWORD SampleWin10WindowPixel(HWND hwnd) noexcept
-        {
-            if (Shared::SystemHelper::g_buildNumber >= 22000)
-                return 0u;
-            if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd))
-                return 0u;
-
-            RECT rc{};
-            if (!GetWindowRect(hwnd, &rc))
-                return 0u;
-            if ((rc.right - rc.left) < 64 || (rc.bottom - rc.top) < 64)
-                return 0u;
-
-            // Точка в полосе заголовка, обычно без текста и кнопок.
-            const POINT pt{ rc.left + 16, rc.top + 8 };
-            const HWND hit = WindowFromPoint(pt);
-            if (!hit || GetAncestor(hit, GA_ROOT) != GetAncestor(hwnd, GA_ROOT))
-                return 0u;
-
-            const HDC dc = GetDC(nullptr);
-            if (!dc)
-                return 0u;
-            const COLORREF c = GetPixel(dc, pt.x, pt.y);
-            ReleaseDC(nullptr, dc);
-            if (c == CLR_INVALID)
-                return 0u;
-            return (static_cast<DWORD>(GetRValue(c)) << 16)
-                | (static_cast<DWORD>(GetGValue(c)) << 8)
-                | static_cast<DWORD>(GetBValue(c));
-        }
-
         /// Финальный кадр анимации тинта: ставит точный целевой тинт без толчков и без
         /// подмены состояния — кадры идут в том же accent, что и финал (Win10 ET4 сюда
         /// не доходит, см. PrepareSwcaTintAnimation).
@@ -1120,19 +1086,11 @@ namespace Shared::SwcaBackdrop
         const DWORD elapsed = GetTickCount() - start;
         if (elapsed >= duration || !IsWindowVisible(hwnd) || IsIconic(hwnd))
         {
-            const DWORD finalPixBefore = SampleWin10WindowPixel(hwnd);
             const bool finalOk = ApplySwcaTintAnimationFinalFrame(hwnd);
-            DWORD finalPixAfter = 0u;
-            if (finalOk)
-            {
-                (void)DwmFlush();
-                finalPixAfter = SampleWin10WindowPixel(hwnd);
-            }
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SWCA tint anim final hwnd=0x%p tick=%u "
-                L"elapsed=%lu dur=%lu visible=%d iconic=%d to=0x%08X ok=%d "
-                L"pixBefore=0x%06X pixAfter=0x%06X",
+                L"elapsed=%lu dur=%lu visible=%d iconic=%d to=0x%08X ok=%d",
                 hwnd,
                 tickCount,
                 static_cast<unsigned long>(elapsed),
@@ -1140,9 +1098,7 @@ namespace Shared::SwcaBackdrop
                 IsWindowVisible(hwnd) ? 1 : 0,
                 IsIconic(hwnd) ? 1 : 0,
                 to,
-                finalOk ? 1 : 0,
-                finalPixBefore,
-                finalPixAfter);
+                finalOk ? 1 : 0);
             ClearSwcaTintAnimationProps(hwnd);
             return false;
         }
@@ -1155,7 +1111,6 @@ namespace Shared::SwcaBackdrop
         const double eased = 1.0 - inv * inv * inv;
 
         const DWORD frameAbgr = LerpAbgr(from, to, eased);
-        const DWORD pixBefore = SampleWin10WindowPixel(hwnd);
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
         if (frameOk
             && Shared::SystemHelper::g_buildNumber < 22000
@@ -1167,18 +1122,18 @@ namespace Shared::SwcaBackdrop
             // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
             SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
         }
-        // pix — пиксель окна на экране ДО кадра: по последовательности pix видно,
-        // доезжают ли кадры до экрана или окно стоит на прежнем тинте до final.
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim frame hwnd=0x%p tick=%u "
-            L"elapsed=%lu value=0x%08X ok=%d pix=0x%06X",
-            hwnd,
-            tickCount,
-            static_cast<unsigned long>(elapsed),
-            frameAbgr,
-            frameOk ? 1 : 0,
-            pixBefore);
+        if (tickCount <= 2u)
+        {
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
+                L"elapsed=%lu value=0x%08X ok=%d",
+                hwnd,
+                tickCount,
+                static_cast<unsigned long>(elapsed),
+                frameAbgr,
+                frameOk ? 1 : 0);
+        }
         return true;
     }
 
@@ -1590,8 +1545,7 @@ namespace Shared::SwcaBackdrop
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SetWindowBackdrop hwnd=0x%p eff=%d "
                 L"dropShadow=%d backdrop=%u AccentState=%u AccentFlags=0x%X "
-                L"tintAbgr=0x%08X nc=%d transparent=%d flyout=%d swca=1 ok=%d err=%lu "
-                L"pix=0x%06X",
+                L"tintAbgr=0x%08X nc=%d transparent=%d flyout=%d swca=1 ok=%d err=%lu",
                 hwnd,
                 effectTypeReg,
                 dropShadow ? 1 : 0,
@@ -1603,8 +1557,7 @@ namespace Shared::SwcaBackdrop
                 windowTransparent ? 1 : 0,
                 flyoutBackdrop ? 1 : 0,
                 swcaOk ? 1 : 0,
-                static_cast<unsigned long>(swcaErr),
-                SampleWin10WindowPixel(hwnd));
+                static_cast<unsigned long>(swcaErr));
 
             if (isWin10 && !flyoutBackdrop)
             {

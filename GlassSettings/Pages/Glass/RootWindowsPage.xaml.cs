@@ -575,7 +575,6 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
         WriteDword("EffectType", index);
         _effectGateArmed = false;
-        ReloadStateTintAnimationRow();
         SwcaDwmBackdropNoticeCoordinator.NotifyEffectOrScopeChanged();
         ApplyPageTopNoticesUi();
     }
@@ -597,7 +596,6 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             _effectGateArmed = true;
             _effectCombo!.IsEnabled = true;
             _effectCombo.SelectedIndex = (int)ReadEffectTypeComboIndexForUi();
-            ReloadStateTintAnimationRow();
             return;
         }
 
