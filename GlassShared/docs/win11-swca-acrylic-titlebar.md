@@ -22,9 +22,9 @@
 | `3` (default диагностической сборки) | `2` + `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` (паритет с Проводником) |
 
 Ключ (HKCU, fallback HKLM), значение DWORD `Win11AcrylicTitlebarMode`:
-`Software\StanislavKa\GlassPlatform_Internals\Root` — общий для x64 и x86;
-дополнительно читаются `..._Internals` (без `\Root`), `..._Internals(x86)\Root`,
-`..._Internals(x64)\Root` и публичный `...\GlassPlatform\Root` как fallback.
+`Software\StanislavKa\GlassPlatform_Internals\Root` для 64-битной платформы и
+`Software\StanislavKa\GlassPlatform_Internals(x86)\Root` для 32-битной
+(каждая платформа читает свой `g_internalRegPath`; 64-битная не трогает 32-битные ключи).
 Если ключ не найден, диагностическая сборка использует `3`.
 Режим читается на каждом применении SWCA; для перечитывания достаточно смены
 фокуса/эффекта без перезапуска.

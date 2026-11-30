@@ -23,7 +23,8 @@ namespace Shared::SwcaBackdrop
     /// 0 = как раньше (не трогать NC), 1 = caption DWMWA_COLOR_NONE,
     /// 2 = caption NONE + DwmEnableBlurBehindWindow(TRUE),
     /// 3 = caption NONE + blur-behind + DwmExtendFrameIntoClientArea(-1) (паритет с Проводником).
-    /// Значение вне 0…3 приводится к 0…3.
+    /// До подтверждения минимального режима default диагностической сборки = 3.
+    /// Значение вне 0…3 приводится к 0…3. Каждая платформа читает свой g_internalRegPath.
     [[nodiscard]] DWORD ReadWin11AcrylicTitlebarMode() noexcept;
 
     /// Win11: окно подходит для прозрачного SWCA-акрилового заголовка

@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -476,64 +477,31 @@ namespace Shared::SwcaBackdrop
                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
-        [[nodiscard]] std::optional<DWORD> TryReadWin11TitlebarModeAt(const wchar_t* subKey) noexcept
-        {
-            DWORD value = 0;
-            DWORD size = sizeof(value);
-            if (RegGetValueW(
-                    HKEY_CURRENT_USER, subKey, L"Win11AcrylicTitlebarMode",
-                    RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
-            {
-                return value;
-            }
-
-            size = sizeof(value);
-            if (RegGetValueW(
-                    HKEY_LOCAL_MACHINE, subKey, L"Win11AcrylicTitlebarMode",
-                    RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
-            {
-                return value;
-            }
-            return std::nullopt;
-        }
-
         [[nodiscard]] DWORD ReadWin11AcrylicTitlebarModeInternal() noexcept
         {
             // Диагностический ключ живёт в GlassPlatform_Internals (НЕ в публичном GlassPlatform).
-            // Платформа инжектится и в 32-битные процессы (Rainmeter), поэтому кроме neutral-пути
-            // проверяем arch-суффиксы: x86-модуль иначе читал бы только ..._Internals(x86).
-            static constexpr const wchar_t* kCandidateSubKeys[] = {
-                L"Software\\StanislavKa\\GlassPlatform_Internals\\Root",
-                L"Software\\StanislavKa\\GlassPlatform_Internals",
-                L"Software\\StanislavKa\\GlassPlatform_Internals(x86)\\Root",
-                L"Software\\StanislavKa\\GlassPlatform_Internals(x64)\\Root",
-                // Диагностический fallback на публичный путь (если ключ случайно создан там).
-                L"Software\\StanislavKa\\GlassPlatform\\Root",
-            };
+            // Каждая платформа (x64/x86) читает свой g_internalRegPath: смешивать arch-ветки
+            // между 64- и 32-платформой нельзя. HKCU приоритетнее HKLM.
+            const auto value = Shared::RegHelper::GetValueInternal<DWORD, false>(
+                Shared::RegHelper::g_internalRegPath.data(),
+                { L"Root", L"" },
+                L"Win11AcrylicTitlebarMode",
+                /*maxFallThrough=*/0);
 
-            const wchar_t* source = L"default";
-            std::optional<DWORD> value{};
-            for (const wchar_t* subKey : kCandidateSubKeys)
-            {
-                value = TryReadWin11TitlebarModeAt(subKey);
-                if (value)
-                {
-                    source = subKey;
-                    break;
-                }
-            }
-
-            // До подтверждения минимально достаточного режима default = 3 (extend), т.к. 1/2
-            // на Win11 не дают прозрачный NC. Переключатель по-прежнему позволяет 0/1/2.
+            // До подтверждения минимально достаточного режима default = 3 (caption+blur+extend):
+            // mode 1/2 на Win11 не дают прозрачный NC. Переключатель по-прежнему 0…3.
             DWORD mode = value.value_or(3u);
             if (mode > kWin11AcrylicTitlebarModeMax)
                 mode = kWin11AcrylicTitlebarModeMax;
 
+            std::wstring keyPath{ Shared::RegHelper::g_internalRegPath };
+            keyPath += L"\\Root";
             DebugLog(
                 DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar mode read=%u source=%s",
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar mode read=%u valuePresent=%d key=%s",
                 mode,
-                source);
+                value.has_value() ? 1 : 0,
+                keyPath.c_str());
             return mode;
         }
 
