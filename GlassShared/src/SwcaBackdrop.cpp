@@ -154,7 +154,9 @@ namespace Shared::SwcaBackdrop
         constexpr DWORD    kDwmwaCaptionColor    = 35u;
         constexpr COLORREF kDwmColorNone         = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
         constexpr COLORREF kDwmColorDefault      = 0xFFFFFFFFu; // DWMWA_COLOR_DEFAULT
-        constexpr DWORD    kWin11AcrylicTitlebarModeMax = 3u;
+        // Заголовок на Win11 для SWCA ET4/5: caption NONE + blur-behind + extend.
+        // Это не пользовательская настройка, отдельного ключа реестра нет.
+        constexpr DWORD    kWin11AcrylicTitlebarMode = 3u;
         constexpr wchar_t  kWin11AcrylicTitlebarModeProp[] =
             L"GlassPlatform.Win11AcrylicTitlebarMode";
 
@@ -484,34 +486,6 @@ namespace Shared::SwcaBackdrop
                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
 
-        [[nodiscard]] DWORD ReadWin11AcrylicTitlebarModeInternal() noexcept
-        {
-            // Диагностический ключ живёт в GlassPlatform_Internals (НЕ в публичном GlassPlatform).
-            // Каждая платформа (x64/x86) читает свой g_internalRegPath: смешивать arch-ветки
-            // между 64- и 32-платформой нельзя. HKCU приоритетнее HKLM.
-            const auto value = Shared::RegHelper::GetValueInternal<DWORD, false>(
-                Shared::RegHelper::g_internalRegPath.data(),
-                { L"Root", L"" },
-                L"Win11AcrylicTitlebarMode",
-                /*maxFallThrough=*/0);
-
-            // До подтверждения минимально достаточного режима default = 3 (caption+blur+extend):
-            // mode 1/2 на Win11 не дают прозрачный NC. Переключатель по-прежнему 0…3.
-            DWORD mode = value.value_or(3u);
-            if (mode > kWin11AcrylicTitlebarModeMax)
-                mode = kWin11AcrylicTitlebarModeMax;
-
-            std::wstring keyPath{ Shared::RegHelper::g_internalRegPath };
-            keyPath += L"\\Root";
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar mode read=%u valuePresent=%d key=%s",
-                mode,
-                value.has_value() ? 1 : 0,
-                keyPath.c_str());
-            return mode;
-        }
-
         /// Применяет caption/blur/extend-часть режима. Blur-behind для mode>=2 включает
         /// вызывающий код через windowTransparent (DwmMakeWindowTransparent) до SWCA.
         /// Возвращает true, если состояние окна изменилось (нужен NC/frame refresh).
@@ -682,11 +656,6 @@ namespace Shared::SwcaBackdrop
         DWORD build = GetWindowsBuildNumber();
         DWORD attr = (build < 22000) ? 19u : 20u;
         DwmSetWindowAttribute(hwnd, attr, &dark, sizeof(dark));
-    }
-
-    DWORD ReadWin11AcrylicTitlebarMode() noexcept
-    {
-        return ReadWin11AcrylicTitlebarModeInternal();
     }
 
     bool IsWin11AcrylicTitlebarEligible(HWND hwnd) noexcept
@@ -1008,14 +977,14 @@ namespace Shared::SwcaBackdrop
         }
 
         // Win11 (>=22000) SWCA acrylic (ET 4/5): акрил должен рисоваться и в NC-заголовке.
-        // v1: диагностический режим (0…3) из GlassPlatform_Internals\Root.
+        // Режим фиксированный (caption NONE + blur + extend), реестрового переключателя нет.
         const bool win11AcrylicTitlebarRequested =
             build >= 22000
             && !flyoutBackdrop
             && (effectTypeReg == 4 || effectTypeReg == 5)
             && IsWin11AcrylicTitlebarEligible(hwnd);
         const DWORD win11AcrylicTitlebarMode = win11AcrylicTitlebarRequested
-            ? ReadWin11AcrylicTitlebarModeInternal()
+            ? kWin11AcrylicTitlebarMode
             : 0u;
         if (win11AcrylicTitlebarRequested && win11AcrylicTitlebarMode >= 2u)
             windowTransparent = TRUE;

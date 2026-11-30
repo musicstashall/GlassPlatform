@@ -18,15 +18,6 @@ namespace Shared::SwcaBackdrop
     /// и окно по-прежнему находится в ACCENT_ENABLE_ACRYLICBLURBEHIND.
     [[nodiscard]] bool IsWin10AcrylicPrimed(HWND hwnd) noexcept;
 
-    /// Win11 (>=22000) SWCA acrylic (ET 4/5): диагностический режим заголовка из
-    /// HKCU\\Software\\StanislavKa\\GlassPlatform_Internals\\Root\\Win11AcrylicTitlebarMode:
-    /// 0 = как раньше (не трогать NC), 1 = caption DWMWA_COLOR_NONE,
-    /// 2 = caption NONE + DwmEnableBlurBehindWindow(TRUE),
-    /// 3 = caption NONE + blur-behind + DwmExtendFrameIntoClientArea(-1) (паритет с Проводником).
-    /// До подтверждения минимального режима default диагностической сборки = 3.
-    /// Значение вне 0…3 приводится к 0…3. Каждая платформа читает свой g_internalRegPath.
-    [[nodiscard]] DWORD ReadWin11AcrylicTitlebarMode() noexcept;
-
     /// Win11: окно подходит для прозрачного SWCA-акрилового заголовка
     /// (GA_ROOT, WS_THICKFRAME/WS_DLGFRAME, не layered/UWP/tray/tooltip/tool-window,
     /// не IsHwndBackdropExempt, root-режим = SWCA).

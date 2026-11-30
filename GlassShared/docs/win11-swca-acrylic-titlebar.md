@@ -9,25 +9,18 @@
 Проводнике заголовок получается стеклянным за счёт принудительного `DwmExtendFrameIntoClientArea`
 из `ExplorerFrameHooks`, но в остальных окнах акрил в заголовок не попадает.
 
-## Заголовок (S1, диагностический режим)
+## Заголовок
 
 `SetWindowBackdrop` для `build >= 22000`, `ET 4/5`, root-режима **SWCA** и подходящего окна
 применяет NC-часть после `SWCA` и до `TriggerWindowNCRendering`:
 
-| `Win11AcrylicTitlebarMode` | Поведение |
-|---|---|
-| `0` | как раньше: NC-заголовок не трогаем |
-| `1` | `DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE` |
-| `2` | `1` + `DwmEnableBlurBehindWindow(TRUE)` |
-| `3` (default диагностической сборки) | `2` + `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` (паритет с Проводником) |
+- `DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE`;
+- `DwmEnableBlurBehindWindow(TRUE)` (через `windowTransparent`);
+- `DwmExtendFrameIntoEntireClientArea(hwnd, TRUE)` — паритет с Проводником.
 
-Ключ (HKCU, fallback HKLM), значение DWORD `Win11AcrylicTitlebarMode`:
-`Software\StanislavKa\GlassPlatform_Internals\Root` для 64-битной платформы и
-`Software\StanislavKa\GlassPlatform_Internals(x86)\Root` для 32-битной
-(каждая платформа читает свой `g_internalRegPath`; 64-битная не трогает 32-битные ключи).
-Если ключ не найден, диагностическая сборка использует `3`.
-Режим читается на каждом применении SWCA; для перечитывания достаточно смены
-фокуса/эффекта без перезапуска.
+Это не пользовательская настройка: отдельного параметра реестра нет, поведение одинаковое
+для всех подходящих окон. `Root\EffectType` / `Root\Active` / `Root\Inactive` по-прежнему
+задают сам эффект и его тинт; заголовок лишь делает NC-часть прозрачной для ET4/5.
 
 ### Eligibility
 
@@ -45,8 +38,9 @@
 
 ### Состояние окна
 
-`GlassPlatform.Win11AcrylicTitlebarMode` (window property) — применённый режим; нужен, чтобы
-не повторять `SWP_FRAMECHANGED` на каждом `WM_NCACTIVATE`, но переутверждать caption NONE.
+`GlassPlatform.Win11AcrylicTitlebarMode` (window property) — маркер, что к окну уже применён
+акриловый NC-заголовок; нужен, чтобы не повторять `SWP_FRAMECHANGED` на каждом `WM_NCACTIVATE`,
+но переутверждать caption NONE и extend.
 
 ### Отложенный reassert после активации
 
