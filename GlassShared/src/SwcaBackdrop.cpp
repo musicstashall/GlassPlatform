@@ -181,6 +181,9 @@ namespace Shared::SwcaBackdrop
         // Последний применённый AccentState: смена ET (3 <-> 4) меняет состояние accent
         // при том же тинте, и без толчка Win10 показывает материал от прошлого ET.
         constexpr wchar_t kSwcaLastStateProp[]     = L"GlassPlatform.SwcaStateLast";
+        // Акрил на этом окне уже инициализировался (один раз за время жизни окна):
+        // повторные переходы в акрил не должны ждать DwmFlush (на VM это сотни мс).
+        constexpr wchar_t kWin10AcrylicEverProp[] = L"GlassPlatform.Win10AcrylicEver";
         // AccentFlags последнего успешного SetWindowCompositionAttribute: на Win10
         // анимация ET3 должна сохранять blur-rect (0x200) и флаги border (dropShadow).
         constexpr wchar_t kSwcaAppliedFlagsProp[]  = L"GlassPlatform.SwcaTintAppliedFlags";
@@ -1452,7 +1455,12 @@ namespace Shared::SwcaBackdrop
                 const bool skipWin10RedundantBlurReset =
                     !windowTransparent
                     && Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hwnd);
-                if (!win10ShellTray && !win10AlreadyAcrylic && !skipWin10RedundantBlurReset)
+                // На Win10 windowTransparent всегда FALSE (DWM blur-behind платформа не включает),
+                // т.е. здесь выполнялся только сброс композиции DwmEnableBlurBehindWindow(FALSE).
+                // На медленной машине сброс виден как «окно исчезло и перерисовалось» при
+                // переключении ET 3 -> 4, а для Explorer он и так пропускался.
+                if (!win10ShellTray && !win10AlreadyAcrylic && !skipWin10RedundantBlurReset
+                    && windowTransparent)
                 {
                     DwmMakeWindowTransparent(hwnd, windowTransparent);
                 }
@@ -1480,11 +1488,14 @@ namespace Shared::SwcaBackdrop
                          && (!win10AlreadyAcrylic || win10AcrylicTintChanged
                              || win10AccentStateChanged))
                 {
-                    // Первый переход в акрил — с DwmFlush (инициализация шейдера).
-                    // Смена тинта на уже акриловом окне — без flush: нужен только
-                    // пересчёт accent в udwm, иначе поток-владелец окна ждёт кадр.
+                    // DwmFlush нужен только на самой первой инициализации шейдера акрила
+                    // для этого окна: на медленной машине (VM) он ждёт сотни мс и это видно
+                    // как полная перерисовка окна при переключении ET 3 -> 4.
+                    const bool everPrimed = (GetPropW(hwnd, kWin10AcrylicEverProp) != nullptr);
                     kickWin10AcrylicSize = true;
-                    kickWin10AcrylicFlush = !win10AlreadyAcrylic;
+                    kickWin10AcrylicFlush = !win10AlreadyAcrylic && !everPrimed;
+                    if (!everPrimed)
+                        SetPropW(hwnd, kWin10AcrylicEverProp, reinterpret_cast<HANDLE>(1));
                 }
 
                 {

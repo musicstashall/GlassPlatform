@@ -106,6 +106,17 @@
 окнах не было видно. Поэтому толчок выполняется и по смене состояния (с `flush=false`), а не только
 по смене тинта.
 
+Стоимость перехода 3 → 4 на медленной машине (виртуалка) видна глазом: полная перерисовка окна
+сверху вниз. Её давали два лишних шага в ветке акрила:
+
+- `DwmMakeWindowTransparent(hwnd, FALSE)` перед SWCA — на Win10 `windowTransparent` всегда `FALSE`,
+  то есть это был чистый сброс композиции `DwmEnableBlurBehindWindow(FALSE)`; для Explorer он и так
+  пропускался (`skipWin10RedundantBlurReset`). Теперь сброс выполняется только когда blur-behind
+  действительно надо включить (`windowTransparent == TRUE`);
+- `DwmFlush()` в толчке (`flush = !win10AlreadyAcrylic`). На VM он ждёт сотни мс — в `LogViewer-7`
+  переход занимал 0.3–0.6 с. Теперь `DwmFlush` делается только на первой инициализации акрила для
+  окна (prop `GlassPlatform.Win10AcrylicEver`), дальше толчок идёт с `flush=0`.
+
 ### 4.2 Скрытые окна не анимируются
 
 `PrepareSwcaTintAnimation` не запускает анимацию, если окно невидимо или свёрнуто
