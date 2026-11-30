@@ -700,16 +700,12 @@ namespace GlassCore::Root
             return false;
         }
 
-        [[nodiscard]] bool ResolveRootVisuallyActiveForColorization(
-            HWND hRoot,
-            LPARAM liveRootScope) noexcept
+        /// Визуально активно ли окно (его root — foreground) — состояние для per-state параметров Root.
+        /// Pivot live-scope (вкладка «Активное»/«Неактивное», из которой пришла правка) здесь НЕ
+        /// участвует: он говорит лишь о том, какой ключ изменили, а состояние резолвится по каждому
+        /// окну отдельно — иначе неактивные окна получают цвет активного и держат его до активации.
+        [[nodiscard]] bool ResolveRootVisuallyActiveForColorization(HWND hRoot) noexcept
         {
-            const LPARAM pivot = WndCompat::GlassLiveRootScopePivot(liveRootScope);
-            if (pivot == WndCompat::kGlassLiveRootScopeActive)
-                return true;
-            if (pivot == WndCompat::kGlassLiveRootScopeInactive)
-                return false;
-
             const HWND fg = GetForegroundWindow();
             if (!fg)
                 return false;
@@ -1166,8 +1162,7 @@ namespace GlassCore::Root
 
     void OnRootDwmBackdropApply(HWND hRoot)
     {
-        const bool visuallyActive = ResolveRootVisuallyActiveForColorization(
-            hRoot, WndCompat::kGlassLiveRootScopeInfer);
+        const bool visuallyActive = ResolveRootVisuallyActiveForColorization(hRoot);
         OnRootDwmBackdropApplyImpl(hRoot, visuallyActive);
     }
 
@@ -1650,7 +1645,12 @@ namespace GlassCore::Root
                 [[maybe_unused]] const bool syncedOg = SyncOpenGlassFromRootGradients();
             }
 
-            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot, effectiveLiveRootScope);
+            // Pivot из lParam (kGlassLiveRootScopeActive|Inactive) = вкладка GlassSettings
+            // («Активное»/«Неактивное»), из которой пришла правка. Состояние КАЖДОГО окна резолвим
+            // заново по foreground: если применить состояние вкладки ко всем окнам, неактивное окно
+            // получит тинт/рамку/ET активного и будет держать их до NCACTIVATE — live-reload
+            // «не доходит» до неактивных окон, они остаются в прежнем цвете, пока не активируются.
+            const bool isActive = ResolveRootVisuallyActiveForColorization(hRoot);
             const bool compositionOnly =
                 WndCompat::GlassLiveRootScopeIsCompositionOnly(effectiveLiveRootScope);
             const bool repaintOnly =
@@ -1849,6 +1849,12 @@ namespace GlassCore::Root
         if (IsShellTrayWindowClass(hRoot))
         {
             ApplyRootSwcaBackdrop(hRoot, isActive);
+            // Панель задач: тот же толчок композиции на Win10 (см. ветку SWCA ниже).
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(
+                    hRoot, /*reset=*/false, /*force=*/true, /*log=*/false);
+            }
             return;
         }
 
@@ -1877,7 +1883,18 @@ namespace GlassCore::Root
         }
 
         if (backdrop.rootBackdropMode == GlassCore::Settings::kRootBackdropModeSwca)
+        {
             ApplyRootSwcaBackdrop(hRoot, isActive);
+            // Win10 (<22000): udwm отдаёт новый SWCA-тинт в композицию после пересборки accent
+            // через DwmpUpdateAccentBlurRect. Активное окно перерисовывается само, а НЕактивное
+            // без этого остаётся на прежнем тинте до активации — live-reload «не доходит»
+            // до неактивных окон. Для окон без blur-rect prop вызов — no-op.
+            if (Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                Shared::SwcaBackdrop::SyncWin10AccentBlurRect(
+                    hRoot, /*reset=*/false, /*force=*/true, /*log=*/false);
+            }
+        }
     }
 
     bool ApplyRootBackdropPolicyForHwnd(HWND hRoot, bool isActive) noexcept

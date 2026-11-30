@@ -35,6 +35,9 @@ public static class RootWindowsLiveReload
     /// <summary>
     /// EffectType, gradient/border color, CornerType — WM_DWMCOLORIZATIONCHANGED
     /// по g_rootWindows ∩ DidGlassApplyRootBackdrop; lParam = pivot + CompositionOnly [+ RepaintOnly].
+    /// Pivot — диагностика (вкладка «Активное»/«Неактивное», из которой пришла правка): состояние
+    /// каждого окна движок резолвит сам по foreground. Иначе неактивное окно получает цвет активного
+    /// и держит его до активации — live-reload «не доходит» до неактивных окон.
     /// </summary>
     internal static void PostLiveRootComposition(
         string? regSub = null,
