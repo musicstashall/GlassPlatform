@@ -652,7 +652,7 @@ namespace Shared::SwcaBackdrop
             RemovePropW(hwnd, kSwcaTintTickCountProp);
         }
 
-        void ApplyRawSwcaAccent(HWND hwnd, DWORD state, DWORD flags, DWORD abgr) noexcept
+        [[nodiscard]] bool ApplyRawSwcaAccent(HWND hwnd, DWORD state, DWORD flags, DWORD abgr) noexcept
         {
             // Win10 ET3: SetWindowBackdrop снимает gradient-бит при alpha==0 — повторяем,
             // чтобы кадры анимации и финальный тинт совпадали с обычным применением.
@@ -672,7 +672,7 @@ namespace Shared::SwcaBackdrop
 
             const FnSWCA swcaFn = ResolveSWCA();
             if (!swcaFn)
-                return;
+                return false;
             ACCENT_POLICY accent{};
             accent.AccentState = state;
             accent.AccentFlags = flags;
@@ -682,7 +682,18 @@ namespace Shared::SwcaBackdrop
             data.pvData = &accent;
             data.cbData = sizeof(accent);
             if (!swcaFn(hwnd, &data))
-                return;
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim frame FAILED hwnd=0x%p state=%u "
+                    L"flags=0x%X abgr=0x%08X err=%lu",
+                    hwnd,
+                    state,
+                    flags,
+                    abgr,
+                    static_cast<unsigned long>(GetLastError()));
+                return false;
+            }
 
             if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
                 || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
@@ -691,6 +702,28 @@ namespace Shared::SwcaBackdrop
                 SetPropDword(hwnd, kSwcaTintCachedProp, 1u);
                 SetPropDword(hwnd, kSwcaAppliedFlagsProp, flags);
             }
+
+            // Win10 (<22000) акрил: udwm.dll!CAccentAcrylicBlurBehind не перерисовывает
+            // GradientColor по «голому» SetWindowCompositionAttribute — accent policy
+            // обновляется (GWCA отдаёт новый тинт), а композиция остаётся на прежнем.
+            // Повторяем путь обычного применения: DwmpUpdateAccentBlurRect помечает
+            // бэкдроп грязным и заставляет udwm пересчитать accent с тинтом кадра.
+            // Лог не пишем — иначе каждый кадр даёт строку (SyncWin10AccentBlurRect force).
+            if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
+                && Shared::SystemHelper::g_buildNumber < 22000
+                && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+            {
+                if (const FnDwmpUpdateAccentBlurRect fn = ResolveDwmpUpdateAccentBlurRect())
+                {
+                    const RECT rcBlur = ComputeWin10AccentBlurRect(hwnd);
+                    if (SUCCEEDED(fn(hwnd, &rcBlur)))
+                    {
+                        std::lock_guard lock(g_win10BlurRectCacheMutex);
+                        g_win10BlurRectCache[hwnd] = rcBlur;
+                    }
+                }
+            }
+            return true;
         }
 
         /// Акцентная политика, которой соответствует текущий backdrop окна:
@@ -908,6 +941,20 @@ namespace Shared::SwcaBackdrop
                 hwnd);
             return false;
         }
+        // Скрытое/свёрнутое окно кадров не покажет: обычное применение сразу ставит
+        // целевой тинт. Раньше такие окна всё равно получали таймер и десятки кадров —
+        // в логе это ~половина всех анимаций (final на первом же тике, visible=0),
+        // и именно их обработка задерживала первый кадр видимых окон на 100–400 мс.
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+        {
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: hidden hwnd=0x%p visible=%d iconic=%d",
+                hwnd,
+                IsWindowVisible(hwnd) ? 1 : 0,
+                IsIconic(hwnd) ? 1 : 0);
+            return false;
+        }
 
         const DWORD duration = ReadSwcaTintAnimationDurationMs();
 
@@ -962,7 +1009,7 @@ namespace Shared::SwcaBackdrop
         if (timerId == 0)
         {
             // Таймер не создался — сразу фиксируем целевой тинт.
-            ApplyRawSwcaAccent(
+            (void)ApplyRawSwcaAccent(
                 hwnd,
                 GetPropDword(hwnd, kSwcaTintStateProp),
                 GetPropDword(hwnd, kSwcaTintFlagsProp),
@@ -993,17 +1040,19 @@ namespace Shared::SwcaBackdrop
         const DWORD elapsed = GetTickCount() - start;
         if (elapsed >= duration || !IsWindowVisible(hwnd) || IsIconic(hwnd))
         {
+            const bool finalOk = ApplyRawSwcaAccent(hwnd, state, flags, to);
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SWCA tint anim final hwnd=0x%p tick=%u "
-                L"elapsed=%lu dur=%lu visible=%d iconic=%d",
+                L"elapsed=%lu dur=%lu visible=%d iconic=%d to=0x%08X ok=%d",
                 hwnd,
                 tickCount,
                 static_cast<unsigned long>(elapsed),
                 static_cast<unsigned long>(duration),
                 IsWindowVisible(hwnd) ? 1 : 0,
-                IsIconic(hwnd) ? 1 : 0);
-            ApplyRawSwcaAccent(hwnd, state, flags, to);
+                IsIconic(hwnd) ? 1 : 0,
+                to,
+                finalOk ? 1 : 0);
             ClearSwcaTintAnimationProps(hwnd);
             return false;
         }
@@ -1015,17 +1064,19 @@ namespace Shared::SwcaBackdrop
         const double inv = 1.0 - t;
         const double eased = 1.0 - inv * inv * inv;
 
-        ApplyRawSwcaAccent(hwnd, state, flags, LerpAbgr(from, to, eased));
+        const DWORD frameAbgr = LerpAbgr(from, to, eased);
+        const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
         if (tickCount <= 2u)
         {
             DebugLog(
                 DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
-                L"elapsed=%lu value=0x%08X",
+                L"elapsed=%lu value=0x%08X ok=%d",
                 hwnd,
                 tickCount,
                 static_cast<unsigned long>(elapsed),
-                LerpAbgr(from, to, eased));
+                frameAbgr,
+                frameOk ? 1 : 0);
         }
         return true;
     }

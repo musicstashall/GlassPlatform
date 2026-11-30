@@ -65,6 +65,30 @@
 200). Анимация видна только при разных тинтах активного/неактивного окна
 (`Root\Active` / `Root\Inactive`).
 
+### 4.1 Кадры Win10-акрила: принудительный пересчёт accent rect
+
+На Windows 10 18363 «голый» `SetWindowCompositionAttribute` с `ACCENT_ENABLE_ACRYLICBLURBEHIND`
+обновляет accent policy (GWCA отдаёт новый `GradientColor`), но `udwm.dll!CAccentAcrylicBlurBehind`
+не перерисовывает композицию: активное/неактивное окно и кадры тинта выглядят одинаково.
+Поэтому после каждого кадра Win10-акрила (`state == 4`, build < 22000, у окна активен
+`GlassPlatform.Win10AccentBlurRect`) выполняется `DwmpUpdateAccentBlurRect` с текущим тинтом —
+тот же путь, что и после обычного `SetWindowBackdrop`. Кадры `ET 3` (BLURBEHIND) этого не требуют:
+легаси-блюр перерисовывает тинт сам.
+
+### 4.2 Скрытые окна не анимируются
+
+`PrepareSwcaTintAnimation` не запускает анимацию, если окно невидимо или свёрнуто
+(`skip: hidden` в логе): обычное применение сразу ставит целевой тинт. Такие окна давали
+`final` на первом же тике (`visible=0`) и задерживали первый кадр видимых окон на 100–400 мс —
+`WM_GLASS_SWCA_TINT_ANIM` обрабатывается после того, как поток-владелец закончит применение
+ко всем окнам.
+
+### 4.3 Диагностика кадров
+
+`SWCA tint anim tick … value=0x… ok=1` — кадр принят SWCA; `SWCA tint anim final … to=0x… ok=1` —
+финальный тинт; `SWCA tint anim frame FAILED … err=…` — `SetWindowCompositionAttribute` вернул
+ошибку (кадр не применён).
+
 ## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
 
 - **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.

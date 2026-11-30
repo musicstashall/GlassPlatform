@@ -106,7 +106,13 @@
   флаги рамки `dropShadow` из последнего применения; при `alpha == 0` gradient-бит снимается,
   как в обычном `SetWindowBackdrop`;
 - Win10 `ET 4` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x200` (+ рамка) без `0x2`,
-  `alpha == 0` поднимается до `0x01` — паритет с Win10-веткой `SetWindowBackdrop`.
+  `alpha == 0` поднимается до `0x01` — паритет с Win10-веткой `SetWindowBackdrop`; после каждого
+  кадра дополнительно вызывается `DwmpUpdateAccentBlurRect` (см. `win10-swca-backdrop.md` § 4.1),
+  иначе udwm оставляет композицию на старом тинте.
+
+Скрытые и свёрнутые окна не анимируются: `PrepareSwcaTintAnimation` пишет `skip: hidden`
+и обычное применение сразу ставит целевой тинт. Это убирает половину «пустых» анимаций
+(`final` на первом тике, `visible=0`) и задержку первого кадра видимых окон.
 
 Отмена: смена эффекта/`NoBackdrop`/detach → `SetWindowBackdrop` вызывает
 `CancelSwcaTintAnimation` (снимает свойства и таймер); `SPI_GETCLIENTAREAANIMATION=0` и
