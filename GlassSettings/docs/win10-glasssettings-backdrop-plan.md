@@ -263,6 +263,37 @@ backdrop:startup | accent=none err=87 os=18363 transp=1 hc=0 rdp=0 ac=1 battSave
 Win11 (`>= 22000`) не затронут: `IsApplicable()` = `!IsWindows11OrGreater()`, нативные экспорты
 там сразу возвращают `FALSE`/nothing.
 
+### 7.2. UPD: материал окна GS больше не берётся из `Root\Active|Inactive` (Э1-AC2)
+
+Первая версия Э1-AC вызывала `ApplyChromeFromBwmPart(hwnd, dark, L"Root")` — готовую функцию
+root-окон. С механикой accent policy оттуда приходил и чужой вкус: тинт
+(`kDefaultLightGradientArgb = 0x9EDDDDDD`, α≈0.62) и `EffectType` из политики обоев. Отсюда
+наблюдаемое: слабое размытие с низкой альфой и никакой реакции на смену `WindowBackdrop` в UI.
+Для surfaces пользователя это неверно: окно настроек — не root-поверхность, его материал задают
+настройки GS, а не политика рабочего стола (включая `EffectType=0`, который погасил бы окно).
+
+Теперь материал окна GS — собственный профиль:
+
+| Что | Значение |
+|---|---|
+| Акрил (`WindowBackdrop` = `System`/`Acrylic`/`Mica`/`MicaAlt` на Win10) | SWCA `ET4` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) |
+| Размытие (новый режим `Blur` = 4, только Win10) | SWCA `ET3` (`ACCENT_ENABLE_BLURBEHIND`) |
+| Тинт | тема GS: светлая `#F3F3F3` α 0.88 (`0xE0F3F3F3` ABGR), тёмная `#202020` α 0.90 (`0xE6202020`) — по решению от 2026-11-30 «как системный акрил» |
+| Где | `Services/Win10BackdropProfile.cs`, нативный экспорт `GlassSettings_ApplyWin10WindowBackdrop(hwnd, dark, et, tint)` → `SetWindowBackdrop(hwnd, FALSE, tint, et)` |
+
+Механика платформы остаётся целиком: обрезка `0x200` + `DwmpUpdateAccentBlurRect`, 1px-толчок при
+пересборке accent на 18363, dedup по тинту/`AccentState`. `Root`-ключи больше не читаются:
+`EffectType`, тинт и `RootBackdropMode` политики обоев на окно GS не влияют.
+
+Ограничение Win10, которое нельзя обойти: в SWCA-акриле нет шума, сатурации и настраиваемого
+радиуса размытия — они есть только у материалов Win11. «Системная» плотность на Win10 достигается
+тинтом (сейчас α 0.88/0.90). Если поверхность всё ещё выглядит слабо размытой, единственный рычаг —
+альфа тинта (см. §10 п.4), материал другой структуры на Win10 недоступен.
+
+Смена режима теперь видна: `WindowBackdropService.ApplyModeFromRegistry` на Win10 сразу вызывает
+`Win10SwcaBackdropService.ApplyNow()` с новым профилем (раньше `TryApplyMode` был no-op, потому что
+контроллера на Win10 нет). Ключ дедупа включает `et|tint`, метка `win10-swca:apply` печатает `et=3|4`.
+
 Отдельно про политику ОС: если пользователь выключил «эффекты прозрачности» или включил экономию заряда,
 `ApplyChromeFromBwmPart` всё равно поставит accent по `EffectType`, но акрил в этом состоянии DWM рисует как
 сплошной — это штатный фолбэк, а не обход политики (см. §10 п.2). Если же сама политика платформы вернёт
@@ -277,6 +308,7 @@ Win11 (`>= 22000`) не затронут: `IsApplicable()` = `!IsWindows11OrGrea
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC2 | Свой профиль материала окна GS (ET3/ET4 + тинт по теме GS) вместо `Root\Active|Inactive`; режим `Blur` в списке Win10; смена режима переприменяется | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Native/BackdropProbeNative.cpp`, `Core/Registry/AppPreferencesEnums.cs`, `Controls/AppSettingsPanel.xaml.cs`, `Strings/*/Resources.resw` |
 | Э1-AC | Win10: accent policy ставит GlassSettings (`Shared::SwcaBackdrop`), контроллер WinUI на Win10 не создаётся, повтор по resize/activate/theme/policy, фоном владеет сервис | **сделано** (по журналу 18363) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/Win10SwcaBackdropService.cs`, `Services/GlassWindowBackdrop.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э3 | Ступень B (свой движок + реестровый переключатель) | **отклонено** решением от 2026-11-30 | — |
 | Э4 | Регресс на Windows: Win10 19045/17763, Win11 22H2/24H2, x64/x86, DPI, maximize/restore | **не выполнено** — нужен прогон на машине, сборка и запуск из Arena не выполняются | — |
@@ -299,7 +331,7 @@ Win11 (`>= 22000`) не затронут: `IsApplicable()` = `!IsWindows11OrGrea
 | прозрачность выкл | сплошной фон темы | то же | то же |
 | Battery Saver вкл | фолбэк | фолбэк | Mica не страдает |
 | maximize → restore | материал сохраняется | то же | то же |
-| смена `WindowBackdrop` на ходу | без мигания | то же | то же |
+| смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3) | то же | то же (Mica/Acrylic) |
 | RDP | фолбэк | фолбэк | фолбэк |
 | x86 сборка | ок | ок | ок |
 
@@ -308,14 +340,20 @@ Win11 (`>= 22000`) не затронут: `IsApplicable()` = `!IsWindows11OrGrea
 ## 10. Открытые вопросы
 
 1. **Регресс Э4** — нужен прогон на Windows 10 (18363 ✅ получен, нужны 19045 и 17763) и Win11.
-   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC ожидаемые строки:
+   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC/Э1-AC2 ожидаемые строки:
    `backdrop:target-connected swca(win10)` (контроллер WinUI на Win10 не создаётся) и
-   `win10-swca:apply dark=1 accent=4/0x200 tint=0x9EDDDDDD owns=1`
-   (state 4 — акрил; `0x200` — обрезка accent по клиентской области; конкретные flags/тинт зависят
-   от `Root\Active|Inactive`).`owns=0` при включённом root-эффекте — признак того, что accent не встал.
+   `win10-swca:apply dark=1 et=4 accent=4/0x200 tint=0xE6202020 owns=1`
+   (state 4 — акрил; `0x200` — обрезка accent по клиентской области; тинт — профиль GS: светлая
+   `0xE0F3F3F3`, тёмная `0xE6202020`, режим «Размытие» даёт `et=3 accent=3`). `owns=0` — accent встал
+   выключенным, окно обязано остаться на сплошном фоне.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
-3. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
+3. **Плотность акрила на Win10** — зафиксирована в `Win10BackdropProfile` (α 0.88 светлая / 0.90 тёмная,
+   решение от 2026-11-30 «как системный акрил»). Если на реальном мониторе поверхность выглядит слабо
+   размытой, рычаг один — альфа тинта (или отдельный реестровый пресет, §7.2); радиуса/шума в
+   SWCA-акриле Win10 нет. Порядок проверки: сначала строка `win10-swca:apply … et=4 accent=4/0x200
+   tint=0xE6…` (материал доехал), затем визуальная плотность.
+4. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
    `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
 
 ---

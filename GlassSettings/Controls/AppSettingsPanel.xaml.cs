@@ -82,6 +82,12 @@ public sealed partial class AppSettingsPanel : UserControl
             AddBackdropItem(AppWindowBackdropMode.Mica, GlassSettingsResources.Get("Effect_Mica"));
             AddBackdropItem(AppWindowBackdropMode.MicaAlt, GlassSettingsResources.Get("Effect_MicaAlt"));
         }
+        else
+        {
+            // Win10: Mica нет, но акрил и легаси blur — разные материалы (SWCA ET4/ET3),
+            // поэтому список из двух пунктов честно переключает то, что видно.
+            AddBackdropItem(AppWindowBackdropMode.Blur, GlassSettingsResources.Get("AppSettings_BackdropBlur"));
+        }
         AddBackdropItem(AppWindowBackdropMode.System, GlassSettingsResources.Get("AppSettings_BackdropSystem"));
 
         LanguageCombo.Items.Clear();
@@ -96,7 +102,8 @@ public sealed partial class AppSettingsPanel : UserControl
         try
         {
             SelectTheme(GlassSettingsRegistry.ReadAppTheme());
-            SelectBackdrop(GlassSettingsRegistry.ReadWindowBackdrop());
+            // На Win11 сохранённое «Размытие» показываем как «Акрил»: такого материала там нет.
+            SelectBackdrop(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs());
             SelectLanguage(GlassSettingsRegistry.ReadAppUiLanguage());
             BusyOverlaySwitch.IsOn =
                 GlassSettingsRegistry.ReadWindowBusyOverlayMode() == WindowBusyOverlayMode.AcrylicChrome;

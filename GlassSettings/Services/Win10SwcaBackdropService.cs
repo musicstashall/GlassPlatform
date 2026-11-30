@@ -114,23 +114,32 @@ internal static class Win10SwcaBackdropService
             return false;
 
         var dark = AppThemeVisualResolver.ResolveIsDarkMode();
-        if (!NativeHostInterop.TryApplyWin10WindowBackdrop(hwnd, dark))
+        // Материал окна GS — свой профиль (ET 3/4 + тинт по теме), а не Root\Active|Inactive:
+        // политика обоев не должна ни отключать, ни перекрашивать поверхность настроек.
+        var profile = Win10BackdropProfile.Resolve(
+            GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
+            dark);
+        if (!NativeHostInterop.TryApplyWin10WindowBackdrop(
+                hwnd, dark, profile.EffectType, profile.TintAbgr))
             return false;
 
         _lastAppliedKey = CurrentKey();
-        // Политика платформы (Root\Active\EffectType=0, RootBackdropMode=0) могла оставить
-        // accent выключенным — тогда окно обязано получить сплошной фон темы, а не прозрачность.
-        // GWCA может не отдать политику и после успешного применения (на 18363 он отвечал err=87
-        // на окне без accent). Поэтому «не прочитали» = «владеем»: сплошная кисть поверх только что
-        // поставленного акрила была бы хуже прозрачного окна. Не владеем только при явном DISABLED.
+        // Материал ставит наш профиль, но окно всё равно обязано иметь сплошной фон, если accent
+        // в итоге выключен (например, окно не подошло под SWCA). GWCA может не отдать политику и
+        // после успешного применения (на 18363 он отвечал err=87 на окне без accent), поэтому
+        // «не прочитали» = «владеем»: сплошная кисть поверх акрила хуже прозрачного окна.
+        // Не владеем только при явном DISABLED.
         var hasAccent = TryProbeAccent(out var probe);
         OwnsMaterial = !hasAccent || probe.AccentState is > 0u and <= 5u;
         SyncRootOwnership();
         WindowBackdropDiagnostics.Trace(
             _window,
             hasAccent
-                ? $"win10-swca:apply dark={(dark ? 1 : 0)} accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8} owns={(OwnsMaterial ? 1 : 0)}"
-                : $"win10-swca:apply dark={(dark ? 1 : 0)} accent=nopolicy owns={(OwnsMaterial ? 1 : 0)}");
+                ? $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} "
+                    + $"accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8} "
+                    + $"owns={(OwnsMaterial ? 1 : 0)}"
+                : $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} accent=nopolicy "
+                    + $"owns={(OwnsMaterial ? 1 : 0)}");
         return true;
     }
 
@@ -248,7 +257,11 @@ internal static class Win10SwcaBackdropService
     {
         var dark = AppThemeVisualResolver.ResolveIsDarkMode();
         var zoomed = _hwnd != IntPtr.Zero && IsZoomed(_hwnd);
-        return $"{(dark ? 1 : 0)}|{(zoomed ? 1 : 0)}|{GlassSettingsRegistry.ReadWindowBackdrop()}";
+        // В ключе — то, что реально меняет материал: режим (ET), тема (тинт), состояние окна.
+        var profile = Win10BackdropProfile.Resolve(
+            GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
+            dark);
+        return $"{(dark ? 1 : 0)}|{(zoomed ? 1 : 0)}|{profile.EffectType}|0x{profile.TintAbgr:X8}";
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

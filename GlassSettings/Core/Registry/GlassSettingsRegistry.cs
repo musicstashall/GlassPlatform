@@ -122,7 +122,7 @@ public static partial class GlassSettingsRegistry
 
     public static AppWindowBackdropMode ReadWindowBackdrop(AppWindowBackdropMode defaultValue = AppWindowBackdropMode.System) =>
 
-        ReadEnum(WindowBackdropValue, defaultValue, static v => v <= (uint)AppWindowBackdropMode.MicaAlt);
+        ReadEnum(WindowBackdropValue, defaultValue, static v => v <= (uint)AppWindowBackdropMode.Blur);
 
 
 

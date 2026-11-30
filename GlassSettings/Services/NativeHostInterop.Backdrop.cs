@@ -52,17 +52,17 @@ public static partial class NativeHostInterop
     }
 
     /// <summary>
-    /// Win10 (&lt; 22000): поставить окну SWCA-акрил путём платформы (`Root\Active|Inactive`).
-    /// Вызывать только на UI-потоке окна. false — не Win10 или окно не подошло.
+    /// Win10 (&lt; 22000): поставить окну материал по профилю GS (<paramref name="effectType"/> 3/4
+    /// и тинт ABGR). Вызывать только на UI-потоке окна. false — не Win10, окно или профиль не подошли.
     /// </summary>
-    public static bool TryApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode)
+    public static bool TryApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode, int effectType, uint tintAbgr)
     {
         if (hwnd == IntPtr.Zero)
             return false;
 
         try
         {
-            return Native_ApplyWin10WindowBackdrop(hwnd, darkMode);
+            return Native_ApplyWin10WindowBackdrop(hwnd, darkMode, effectType, tintAbgr);
         }
         catch (DllNotFoundException)
         {
@@ -100,7 +100,11 @@ public static partial class NativeHostInterop
 
     [DllImport(Dll, EntryPoint = "GlassSettings_ApplyWin10WindowBackdrop")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_ApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode);
+    private static extern bool Native_ApplyWin10WindowBackdrop(
+        IntPtr hwnd,
+        bool darkMode,
+        int effectType,
+        uint tintAbgr);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_ClearWin10WindowBackdrop")]
     private static extern void Native_ClearWin10WindowBackdrop(IntPtr hwnd);

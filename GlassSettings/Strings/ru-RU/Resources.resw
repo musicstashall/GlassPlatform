@@ -225,6 +225,7 @@
   <data name="AppSettings_BackdropDescription" xml:space="preserve"><value>Выберите тип эффекта backdrop</value></data>
   <data name="AppSettings_BackdropTypeLabel" xml:space="preserve"><value>Тип эффекта</value></data>
   <data name="AppSettings_BackdropAcrylic" xml:space="preserve"><value>Acrylic</value></data>
+  <data name="AppSettings_BackdropBlur" xml:space="preserve"><value>Размытие</value></data>
   <data name="AppSettings_BackdropSystem" xml:space="preserve"><value>Системный</value></data>
   <data name="AppSettings_BusyOverlayHeader" xml:space="preserve"><value>Штора блокировки</value></data>
   <data name="AppSettings_BusyOverlayDescription" xml:space="preserve"><value>Вид окна, когда оно недоступно, например под диалогом</value></data>

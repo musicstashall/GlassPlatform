@@ -107,12 +107,16 @@ public static class WindowBackdropService
 
         SyncRootBackground(window, rootGrid);
 
-        // На Win10 контроллер не создаётся вообще (материал ставит SWCA-путь): «solid» здесь
-        // означал бы не отказ материала, а передачу владения — поэтому отдельная метка.
+        // На Win10 контроллера нет вообще: режим живёт только в accent policy окна GS, поэтому
+        // здесь же пересобираем профиль и предъявляем материал — иначе переключение в UI
+        // ни на что не влияло (TryApplyMode выше на Win10 — no-op).
         if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.ApplyNow();
             WindowBackdropDiagnostics.Trace(
                 window,
                 $"backdrop:mode-swca owns={(Win10SwcaBackdropService.OwnsMaterial ? 1 : 0)}");
+        }
         else if (window.SystemBackdrop is GlassWindowBackdrop applied)
             WindowBackdropDiagnostics.Trace(
                 window,

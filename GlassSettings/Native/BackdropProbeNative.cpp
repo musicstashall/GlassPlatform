@@ -15,11 +15,14 @@
 // accent policy чужого владельца, политика ОС (прозрачность, Battery Saver, RDP) или
 // состояние Fallback. Зонд только читает состояние.
 //
-// Win10-путь (Э1-AC, «ступень A+»): на сборках < 22000 WinAppSDK 2.1.3 не включает
-// host backdrop на HWND — окно после Activate остаётся с `accent=nopolicy` и акрила нет.
-// Поэтому на Win10 accent policy ставит сама GlassSettings тем же кодом платформы, что и
-// для root-окон (Shared::SwcaBackdrop, паритет с LogViewer), а WinUI-контроллер отвечает
-// только за прозрачность острова. На Win11 ничего не меняется.
+// Win10-путь (Э1-AC2): на сборках < 22000 WinAppSDK 2.1.3 не включает host backdrop на HWND —
+// окно после Activate остаётся с `accent=nopolicy` и акрила нет. Поэтому accent policy ставит
+// сама GlassSettings тем же кодом платформы (Shared::SwcaBackdrop — обрезка 0x200, 1px-толчок
+// на 18363, dedup по тинту/состоянию), но с СОБСТВЕННЫМ материалом окна GS: ET и тинт приходят
+// из C# (Win10BackdropProfile), а не из Root\Active|Inactive. Иначе окно настроек красится
+// политикой обоев: слабый тинт (kDefaultLightGradientArgb 0x9EDDDDDD) и ET чужого окна, из-за
+// чего и «слабое размытие», и отсутствие реакции на смену WindowBackdrop.
+// WinUI-контроллер на Win10 не создаётся (материал он не рисует, а в Fallback заливает окно).
 
 extern "C"
 {
@@ -209,23 +212,31 @@ extern "C"
         return TRUE;
     }
 
-    /// Win10 (< 22000): поставить окну акрил тем же путём, что у root-окон платформы
-    /// (`Root\Active|Inactive` EffectType, тинт и GlassOpacity). Вызывать на UI-потоке окна:
-    /// 1px-толчок 1px в Shared::SwcaBackdrop требует поток-владелец.
-    /// true — окно ушло в SWCA-акрил, false — не Win10/окно не подошло.
+    /// Win10 (< 22000): поставить окну GS материал по профилю окна (ET 3/4 + тинт ABGR).
+    /// Вызывать на UI-потоке окна: 1px-толчок внутри Shared::SwcaBackdrop требует поток-владелец.
+    /// true — accent policy выставлена, false — не Win10/окно не подошло.
     __declspec(dllexport) BOOL WINAPI GlassSettings_ApplyWin10WindowBackdrop(
-        HWND hwnd, BOOL darkMode) noexcept
+        HWND hwnd, BOOL darkMode, int effectType, unsigned long tintAbgr) noexcept
     {
         if (!hwnd || !::IsWindow(hwnd))
             return FALSE;
         if (Shared::SystemHelper::g_buildNumber >= 22000)
             return FALSE;
 
+        // Профиль окна GS — только материалы Win10: 3 (blur) и 4 (acrylic). Всё остальное
+        // (Win11 Mica/Acrylic-8, None) свелось бы к другому эффекту или к пустому окну.
+        if (effectType != 3 && effectType != 4)
+            return FALSE;
+
         try
         {
-            // ThemeHelper резолвит тёмную тему по реестру — так же, как WndCompat для root-окон.
             const bool dark = darkMode != FALSE;
-            Shared::SwcaBackdrop::ApplyChromeFromBwmPart(hwnd, dark, L"Root");
+            Shared::SwcaBackdrop::SetImmersiveDarkMode(hwnd, dark ? TRUE : FALSE);
+            Shared::SwcaBackdrop::SetWindowBackdrop(
+                hwnd,
+                /*dropShadow=*/FALSE,
+                static_cast<DWORD>(tintAbgr),
+                effectType);
         }
         catch (...)
         {

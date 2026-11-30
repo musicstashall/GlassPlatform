@@ -163,7 +163,11 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         // деградирует до Acrylic, а не до сплошного фона — «Акрил» в UI есть на любой ОС.
         try
         {
-            var wantMica = _mode is not AppWindowBackdropMode.Acrylic;
+            // Mica — только System/Mica/MicaAlt. Acrylic и Blur (Win11: NormalizeForCurrentOs → Acrylic)
+            // должны получить именно Desktop Acrylic, без подмены на Mica.
+            var wantMica = _mode is AppWindowBackdropMode.System
+                or AppWindowBackdropMode.Mica
+                or AppWindowBackdropMode.MicaAlt;
 
             if (wantMica && SafeMicaSupported())
             {
