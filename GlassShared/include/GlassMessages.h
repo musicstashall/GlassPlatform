@@ -118,6 +118,8 @@ namespace WndCompat
     inline constexpr UINT WM_GLASS_DWMCOLORIZATION_DISPATCH = WM_APP + 0x218;
 
     /// lParam live PostMessage WM_DWMCOLORIZATIONCHANGED (wParam=0): pivot Root\\Active|Inactive + флаги.
+    /// Pivot — диагностика (из какой вкладки GlassSettings пришла правка); состояние каждого окна
+    /// движок резолвит сам (active/inactive по foreground), иначе неактивные окна получают тинт активного.
     inline constexpr LPARAM kGlassLiveRootScopeInfer    = 0;
     inline constexpr LPARAM kGlassLiveRootScopeActive   = 1;
     inline constexpr LPARAM kGlassLiveRootScopeInactive = 2;
