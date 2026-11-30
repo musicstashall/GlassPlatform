@@ -1,6 +1,9 @@
 # Бэкдроп окна GlassSettings на Windows 10 — разбор и план
 
-**Статус:** ступень A реализована (2026-11-30), ступень B отклонена; незакрыт только регресс на Windows (§8 Э4).
+**Статус:** ступень A реализована (2026-11-30); по прогону на **18363** выяснилось, что WinAppSDK 2.1.3
+не включает host backdrop на этом билде (`accent=none`, err=87) — добавлен узкий вариант **Э1-AC**
+(accent policy на Win10 ставит сама GlassSettings через `Shared::SwcaBackdrop`, §7.1). Полный SWCA-движок
+(ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4.
 **Область:** только окно `GlassSettings.exe` (`WinUIDesktopWin32WindowClass`) на Windows 10 (< 22000).
 Windows 11 не меняется; политика платформы (BlockList/self-inject) не пересматривается.
 
@@ -216,6 +219,50 @@ WinAppSDK. Если понадобится «фирменный» тон пла�
 
 ---
 
+## 7.1. UPD: прогон на Windows 10 18363 — accent policy не включается
+
+Журнал с машины (Windows 10 **18363**, сборка < 22000):
+
+```
+backdrop:target-connected acrylic
+backdrop:startup | accent=none err=87 os=18363 transp=1 hc=0 rdp=0 ac=1 battSaver=0 vis=0 fg=0 cloak=0 noredir=0
+```
+
+Читается однозначно:
+
+- `backdrop:target-connected acrylic` — `DesktopAcrylicController` создан и цель подключена, т.е. P1/P2 здесь **нет**;
+- `accent=none err=87` (`ERROR_INVALID_PARAMETER`) — на HWND **нет accent policy**: WinUI на этой сборке
+  не выполнил `Theming_TryEnableHostBackdropBrush`, поэтому DWM нечего рисовать под прозрачным островом;
+- `transp=1 hc=0 rdp=0 battSaver=0` — политика ОС материал не запрещает;
+- `os=18363` — Win10 **1909**, а не 17763: значит проблема не в «старой» сборке, а в том, что путь
+  `SetXamlIslandRootBackground` → host backdrop на Win10 в этой версии WinAppSDK не срабатывает вовсе;
+- `vis=0` — метка снята до `Activate()`, это норма для `backdrop:startup`.
+
+**Вывод.** На Win10 «провайдером» accent policy должен быть не WinAppSDK, а сама GlassSettings.
+Это ровно тот же код, которым платформа красит root-окна (`Shared::SwcaBackdrop`), и он уже линкуется
+в `GlassSettings.Native` — инжект не нужен, политика `ProcessBlockList`/`kHardList` не затрагивается.
+Ступень B (свой движок с реестровым переключателем и перехватом владения) остаётся отклонённой:
+здесь нет нового движка, есть только выставление accent policy тем же API, что использует WinUI на Win11.
+
+### Что добавлено (Э1-AC)
+
+| Слой | Изменение |
+|---|---|
+| `Native/BackdropProbeNative.cpp` | `GlassSettings_ApplyWin10WindowBackdrop(HWND, BOOL dark)` → `Shared::SwcaBackdrop::ApplyChromeFromBwmPart(hwnd, dark, L"Root")` (тинт, альфа и `EffectType` из `Root\Active|Inactive`, `SeparateActiveInactive` работает как у root-окон); `GlassSettings_ClearWin10WindowBackdrop(HWND)` → `SetWindowBackdrop(...,0,0)` + сброс blur-rect. Оба — no-op на Win11 |
+| `Services/NativeHostInterop.Backdrop.cs` | P/Invoke этих двух экспортов |
+| `Services/Win10SwcaBackdropService.cs` (новый) | Подписки окна: `Activated`, `AppWindow.Changed` (size/position/visibility), `WM_EXITSIZEMOVE`, `WM_DPICHANGED`, `WM_SETTINGCHANGE`, `WM_DWMCOLORIZATIONCOLORCHANGED` → повторное применение с дебаунсом 60–200 мс. Ключ `dark|zoomed|WindowBackdrop` не даёт «толкать» окно зря. Живой ресайз намеренно не трогается (1px-толчок дёргал бы окно) |
+| `MainWindow.xaml.cs` | `Attach` + `ApplyNow` в `RevealStartupShell` (после `Activate`, до первого кадра shell), повтор по смене темы/акцента/политики ОС и в `ApplyAppPreferencesFromRegistry`, `Detach` в закрытии окна |
+
+Почему порядок именно такой: accent policy можно ставить только на видимое окно
+(1px-толчок `SwcaBackdrop` требует поток-владелец и видимость), а на неактивном/скрытом окне
+тинт берётся из `Root\Inactive`. `ApplyNow` вызывается после `Activate()`, поэтому активное
+состояние применяется сразу и первый кадр shell уже с материалом.
+
+Win11 (`>= 22000`) не затронут: `IsApplicable()` = `!IsWindows11OrGreater()`, нативные экспорты
+там сразу возвращают `FALSE`/nothing.
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
@@ -223,7 +270,8 @@ WinAppSDK. Если понадобится «фирменный» тон пла�
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
-| Э3 | Ступень B (SWCA-движок) | **отклонено** решением от 2026-11-30 | — |
+| Э1-AC | Win10: accent policy ставит GlassSettings (`Shared::SwcaBackdrop`), повтор по resize/activate/theme/policy | **сделано** (по журналу 18363) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/Win10SwcaBackdropService.cs`, `MainWindow.xaml.cs` |
+| Э3 | Ступень B (свой движок + реестровый переключатель) | **отклонено** решением от 2026-11-30 | — |
 | Э4 | Регресс на Windows: Win10 19045/17763, Win11 22H2/24H2, x64/x86, DPI, maximize/restore | **не выполнено** — нужен прогон на машине, сборка и запуск из Arena не выполняются | — |
 
 Критерии приёмки (проверяются на Э4):
@@ -252,8 +300,10 @@ WinAppSDK. Если понадобится «фирменный» тон пла�
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — единственный незакрытый пункт: нужен прогон на Windows 10 19045/17763 и Win11.
-   Матрица — §9, ожидаемые строки диагностики — §7.
+1. **Регресс Э4** — нужен прогон на Windows 10 (18363 ✅ получен, нужны 19045 и 17763) и Win11.
+   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC ожидаемая строка:
+   `accent=4/0x200 tint=0x9EDDDDDD os=18363 transp=1 …` (state 4 — акрил; `0x200` — обрезка
+   accent по клиентской области; конкретные flags/тинт зависят от `Root\Active|Inactive`).
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:

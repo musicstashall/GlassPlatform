@@ -91,8 +91,13 @@ public static class WindowBackdropService
 
         SyncRootBackground(window, rootGrid);
 
-        if (window.SystemBackdrop is GlassWindowBackdrop applied && applied.NeedsSolidFallback)
-            WindowBackdropDiagnostics.Trace(window, "backdrop:mode-solid");
+        if (window.SystemBackdrop is GlassWindowBackdrop applied)
+        {
+            if (applied.NeedsSolidFallback)
+                WindowBackdropDiagnostics.Trace(window, "backdrop:mode-solid");
+            else
+                WindowBackdropDiagnostics.Trace(window, "backdrop:mode-applied");
+        }
     }
 
     /// <summary>

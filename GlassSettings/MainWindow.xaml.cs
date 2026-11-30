@@ -277,6 +277,10 @@ public sealed partial class MainWindow : Window
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        // Win10: WinAppSDK 2.1.3 не включает host backdrop на HWND (accent=none после Activate),
+        // поэтому акрил ставит SWCA-путь платформы. После Activate и до первого кадра shell.
+        Win10SwcaBackdropService.Attach(this);
+        Win10SwcaBackdropService.ApplyNow();
         // Э0: одной строкой видно, кто владеет accent policy окна и что мешает материалу.
         WindowBackdropDiagnostics.Trace(this, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
@@ -516,7 +520,11 @@ public sealed partial class MainWindow : Window
         ApplyWindowBusyOverlayFill();
         // Режим материала меняется внутри подключённого backdrop — без переприсваивания SystemBackdrop.
         if (_contentReady)
+        {
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+            // Win10: материал рисует DWM, поэтому после смены режима accent policy предъявляется заново.
+            Win10SwcaBackdropService.ScheduleReapply(80);
+        }
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         ApplyHostedDialogTheme();
         ApplyWindowTopNoticeChrome();
@@ -1650,6 +1658,7 @@ public sealed partial class MainWindow : Window
             StopDesktopEnvironmentWatcher();
             ShutdownPhaseTrace.Mark("StopDesktopEnvironmentWatcher");
             StopRegistrySnapshotWatch();
+            Win10SwcaBackdropService.Detach();
             _preferencesWatcher?.Dispose();
             _preferencesWatcher = null;
 
@@ -2922,13 +2931,18 @@ public sealed partial class MainWindow : Window
             }
 
             if (e.ThemeChanged || e.AccentChanged)
+            {
                 SyncWindowThemeFromDesktop();
+                Win10SwcaBackdropService.ScheduleReapply();
+            }
 
             // Политика материалов ОС изменилась («эффекты прозрачности», экономия заряда, resume).
             // Контроллер в Fallback сам не оживает: пересоздаём его внутри подключённой цели.
             if (e.MaterialPolicyChanged && _contentReady)
             {
                 WindowBackdropService.ReapplyMaterial(this, RootGrid);
+                // Win10: материал рисует DWM по accent policy — её нужно предъявить заново.
+                Win10SwcaBackdropService.ScheduleReapply(160);
                 WindowBackdropDiagnostics.Trace(this, "backdrop:policy-changed");
             }
         }

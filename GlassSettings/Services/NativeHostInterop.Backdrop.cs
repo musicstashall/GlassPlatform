@@ -51,9 +51,57 @@ public static partial class NativeHostInterop
         }
     }
 
+    /// <summary>
+    /// Win10 (&lt; 22000): поставить окну SWCA-акрил путём платформы (`Root\Active|Inactive`).
+    /// Вызывать только на UI-потоке окна. false — не Win10 или окно не подошло.
+    /// </summary>
+    public static bool TryApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            return Native_ApplyWin10WindowBackdrop(hwnd, darkMode);
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Win10: снять SWCA-акрил окна (ACCENT_DISABLED + сброс области обрезки).</summary>
+    public static void ClearWin10WindowBackdrop(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        try
+        {
+            Native_ClearWin10WindowBackdrop(hwnd);
+        }
+        catch (DllNotFoundException)
+        {
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+    }
+
     [DllImport(Dll, EntryPoint = "GlassSettings_QueryWindowBackdropState")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Native_QueryWindowBackdropState(
         IntPtr hwnd,
         ref WindowBackdropProbe probe);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_ApplyWin10WindowBackdrop")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_ApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_ClearWin10WindowBackdrop")]
+    private static extern void Native_ClearWin10WindowBackdrop(IntPtr hwnd);
 }

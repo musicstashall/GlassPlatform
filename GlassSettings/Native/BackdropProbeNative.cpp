@@ -1,18 +1,25 @@
 #include <Windows.h>
 #include <dwmapi.h>
+#include <Helpers/SwcaBackdrop.h>
+#include <Helpers/SystemHelper.h>
 
 #include <cstddef>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "advapi32.lib")
 
-// Зонд состояния бэкдропа окна GlassSettings (Debug-диагностика, план
-// GlassSettings/docs/win10-glasssettings-backdrop-plan.md, Э0).
+// Бэкдроп окна GlassSettings: зонд состояния (Debug) и Win10-путь акрила.
+// План: GlassSettings/docs/win10-glasssettings-backdrop-plan.md.
 //
-// Задача — одной строкой ответить, ПОЧЕМУ окно без материала: отказ контроллера,
-// accent policy чужого владельца (WinUI/FrameworkUdk), политика ОС (прозрачность,
-// Battery Saver, RDP) или окно в состоянии Fallback. Здесь только чтение состояния,
-// никаких изменений accent policy: применяет материал исключительно WinAppSDK.
+// Зонд (Э0) одной строкой отвечает, ПОЧЕМУ окно без материала: отказ контроллера,
+// accent policy чужого владельца, политика ОС (прозрачность, Battery Saver, RDP) или
+// состояние Fallback. Зонд только читает состояние.
+//
+// Win10-путь (Э1-AC, «ступень A+»): на сборках < 22000 WinAppSDK 2.1.3 не включает
+// host backdrop на HWND — окно после Activate остаётся с `accent=nopolicy` и акрила нет.
+// Поэтому на Win10 accent policy ставит сама GlassSettings тем же кодом платформы, что и
+// для root-окон (Shared::SwcaBackdrop, паритет с LogViewer), а WinUI-контроллер отвечает
+// только за прозрачность острова. На Win11 ничего не меняется.
 
 extern "C"
 {
@@ -200,5 +207,50 @@ extern "C"
         }
 
         return TRUE;
+    }
+
+    /// Win10 (< 22000): поставить окну акрил тем же путём, что у root-окон платформы
+    /// (`Root\Active|Inactive` EffectType, тинт и GlassOpacity). Вызывать на UI-потоке окна:
+    /// 1px-толчок 1px в Shared::SwcaBackdrop требует поток-владелец.
+    /// true — окно ушло в SWCA-акрил, false — не Win10/окно не подошло.
+    __declspec(dllexport) BOOL WINAPI GlassSettings_ApplyWin10WindowBackdrop(
+        HWND hwnd, BOOL darkMode) noexcept
+    {
+        if (!hwnd || !::IsWindow(hwnd))
+            return FALSE;
+        if (Shared::SystemHelper::g_buildNumber >= 22000)
+            return FALSE;
+
+        try
+        {
+            // ThemeHelper резолвит тёмную тему по реестру — так же, как WndCompat для root-окон.
+            const bool dark = darkMode != FALSE;
+            Shared::SwcaBackdrop::ApplyChromeFromBwmPart(hwnd, dark, L"Root");
+        }
+        catch (...)
+        {
+            return FALSE;
+        }
+
+        return TRUE;
+    }
+
+    /// Win10 (< 22000): снять SWCA-акрил окна (перед передачей окна WinUI-контроллеру или
+    /// при выключении материала): ACCENT_DISABLED + сброс области обрезки accent.
+    __declspec(dllexport) void WINAPI GlassSettings_ClearWin10WindowBackdrop(HWND hwnd) noexcept
+    {
+        if (!hwnd || !::IsWindow(hwnd))
+            return;
+        if (Shared::SystemHelper::g_buildNumber >= 22000)
+            return;
+
+        try
+        {
+            Shared::SwcaBackdrop::SetWindowBackdrop(hwnd, FALSE, 0, 0);
+            Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
+        }
+        catch (...)
+        {
+        }
     }
 }
