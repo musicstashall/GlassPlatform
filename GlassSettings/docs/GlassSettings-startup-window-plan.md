@@ -1,6 +1,7 @@
 # GlassSettings — старт окна без костылей: живой акрил в первом кадре (план)
 
 **Актуальная схема:** [Э8.1 — полнооконная акриловая заставка](#15-э81--полнооконная-акриловая-заставка). Разделы 1–14 — исходный план и история его реализации.
+**Windows 10:** почему на Win10 окно получает непрозрачный фон и какие есть варианты — отдельный разбор и план: [win10-glasssettings-backdrop-plan.md](win10-glasssettings-backdrop-plan.md).
 **Цель:** окно создаётся и показывается штатно (`new MainWindow()` → один `Activate()`), без park/cloak/hidden-from-switchers/solid-bootstrap/двух fade, и **первый кадр XAML содержит живой backdrop** — как в [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery).
 Журнал предыдущих попыток и отвергнутые ветки: [GlassSettings-startup-white-flash.md](GlassSettings-startup-white-flash.md). Связанное: [GlassSettings-WinUI.md](GlassSettings-WinUI.md), [GlassSettings-development.md](GlassSettings-development.md).
 

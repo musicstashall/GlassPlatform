@@ -53,6 +53,7 @@ GlassSettings (сборка Native выполняется его target) → Gla
 | Visual styles | [docs/GlassSettings-visual-styles.md](docs/GlassSettings-visual-styles.md) |
 | Startup white flash (журнал попыток) | [docs/GlassSettings-startup-white-flash.md](docs/GlassSettings-startup-white-flash.md) |
 | Штатный старт окна + полнооконная акриловая заставка (план, финальная схема — §15) | [docs/GlassSettings-startup-window-plan.md](docs/GlassSettings-startup-window-plan.md) |
+| Бэкдроп окна на Windows 10: механизм WinUI, путь «Пуск», варианты, план | [docs/win10-glasssettings-backdrop-plan.md](docs/win10-glasssettings-backdrop-plan.md) |
 | Мастер ink (TextVisualTuning) | [docs/TextVisualTuningWizard.md](docs/TextVisualTuningWizard.md) |
 
 ## Отражения OpenGlass
