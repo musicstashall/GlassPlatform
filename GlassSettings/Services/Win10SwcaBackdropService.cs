@@ -1,7 +1,9 @@
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using WinRT.Interop;
 
 namespace GlassSettings.Services;
@@ -28,6 +30,7 @@ internal static class Win10SwcaBackdropService
     private static readonly UIntPtr SubclassId = new(0x4753_5731); // GSW1
 
     private static Window? _window;
+    private static Grid? _rootGrid;
     private static IntPtr _hwnd;
     private static Win32WindowSubclass.Proc? _subclassProc;
     private static IntPtr _subclassFn;
@@ -35,17 +38,29 @@ internal static class Win10SwcaBackdropService
     private static bool _attached;
     private static string? _lastAppliedKey;
 
-    /// <summary>Нужен ли SWCA-путь: Win10 и есть штатный материал (иначе действует solid-подложка).</summary>
-    public static bool IsApplicable() =>
-        !WindowsOsHelper.IsWindows11OrGreater() && GlassWindowBackdrop.IsAnyMaterialSupported();
+    /// <summary>
+    /// Материал окна сейчас рисует SWCA (accent policy стоит и не в состоянии DISABLED).
+    /// Пока это так, <c>RootGrid.Background</c> держит этот сервис: иначе снятый фон из
+    /// <c>WindowBackdropService.SyncRootBackground</c> превратился бы в «дырку» в desktop,
+    /// если политика платформы выключит root-эффект уже после первого применения.
+    /// </summary>
+    public static bool OwnsMaterial { get; private set; }
+
+    /// <summary>
+    /// Нужен ли SWCA-путь: любая сборка Win10 (&lt; 22000). Поддержка материала WinAppSDK здесь
+    /// не проверяется намеренно — accent policy ставит платформа, а не WinAppSDK; если SWCA
+    /// окажется выключен политикой, окно само вернётся к сплошному фону (`OwnsMaterial=false`).
+    /// </summary>
+    public static bool IsApplicable() => !WindowsOsHelper.IsWindows11OrGreater();
 
     /// <summary>Подписка на события окна. Идемпотентно; снимается в <see cref="Detach"/>.</summary>
-    public static void Attach(Window window)
+    public static void Attach(Window window, Grid rootGrid)
     {
         if (!IsApplicable())
             return;
 
         _window = window;
+        _rootGrid = rootGrid;
         _hwnd = WindowNative.GetWindowHandle(window);
         if (_hwnd == IntPtr.Zero)
             return;
@@ -82,6 +97,8 @@ internal static class Win10SwcaBackdropService
         _reapplyTimer?.Stop();
         _reapplyTimer = null;
         _lastAppliedKey = null;
+        OwnsMaterial = false;
+        _rootGrid = null;
         _hwnd = IntPtr.Zero;
         _window = null;
     }
@@ -101,8 +118,35 @@ internal static class Win10SwcaBackdropService
             return false;
 
         _lastAppliedKey = CurrentKey();
-        WindowBackdropDiagnostics.Trace(_window, $"win10-swca:apply dark={(dark ? 1 : 0)}");
+        // Политика платформы (Root\Active\EffectType=0, RootBackdropMode=0) могла оставить
+        // accent выключенным — тогда окно обязано получить сплошной фон темы, а не прозрачность.
+        // GWCA может не отдать политику и после успешного применения (на 18363 он отвечал err=87
+        // на окне без accent). Поэтому «не прочитали» = «владеем»: сплошная кисть поверх только что
+        // поставленного акрила была бы хуже прозрачного окна. Не владеем только при явном DISABLED.
+        var hasAccent = TryProbeAccent(out var probe);
+        OwnsMaterial = !hasAccent || probe.AccentState is > 0u and <= 5u;
+        SyncRootOwnership();
+        WindowBackdropDiagnostics.Trace(
+            _window,
+            hasAccent
+                ? $"win10-swca:apply dark={(dark ? 1 : 0)} accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8} owns={(OwnsMaterial ? 1 : 0)}"
+                : $"win10-swca:apply dark={(dark ? 1 : 0)} accent=nopolicy owns={(OwnsMaterial ? 1 : 0)}");
         return true;
+    }
+
+    /// <summary>
+    /// Фон корня принадлежит сервису, пока он владеет материалом: акрил рисует DWM,
+    /// поэтому <c>RootGrid.Background</c> должен быть пустым; иначе — сплошной фон темы.
+    /// </summary>
+    private static void SyncRootOwnership()
+    {
+        if (_rootGrid is null)
+            return;
+
+        if (OwnsMaterial)
+            _rootGrid.Background = null;
+        else
+            WindowBackdropService.ApplySolidRootBackground(_rootGrid);
     }
 
     /// <summary>
@@ -132,6 +176,8 @@ internal static class Win10SwcaBackdropService
 
         NativeHostInterop.ClearWin10WindowBackdrop(_hwnd);
         _lastAppliedKey = null;
+        OwnsMaterial = false;
+        SyncRootOwnership();
     }
 
     private static void OnReapplyTick(DispatcherQueueTimer sender, object args)
@@ -146,7 +192,7 @@ internal static class Win10SwcaBackdropService
         // Но если на окне accent policy нет (частый случай на Win10: WinAppSDK её не ставит),
         // применяем независимо от ключа — иначе материал не появится никогда.
         var key = CurrentKey();
-        if (string.Equals(_lastAppliedKey, key, StringComparison.Ordinal) && HasAccentPolicy())
+        if (string.Equals(_lastAppliedKey, key, StringComparison.Ordinal) && TryProbeAccent(out _))
             return;
 
         ApplyNow();
@@ -187,12 +233,14 @@ internal static class Win10SwcaBackdropService
         return Win32WindowSubclass.CallDef(hWnd, uMsg, wParam, lParam);
     }
 
-    private static bool HasAccentPolicy()
+    /// <summary>Есть ли на окне accent policy (иначе применять надо всегда — это и есть случай 18363).</summary>
+    private static bool TryProbeAccent(out NativeHostInterop.WindowBackdropProbe probe)
     {
+        probe = default;
         if (_hwnd == IntPtr.Zero)
             return false;
 
-        return NativeHostInterop.TryQueryWindowBackdropState(_hwnd, out var probe)
+        return NativeHostInterop.TryQueryWindowBackdropState(_hwnd, out probe)
             && probe.HasAccentPolicy != 0;
     }
 

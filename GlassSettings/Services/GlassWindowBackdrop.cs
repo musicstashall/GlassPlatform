@@ -1,3 +1,4 @@
+using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -39,6 +40,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     public AppWindowBackdropMode Mode => _mode;
 
     // До подключения цели фон не нужен: контроллер создаст OnTargetConnected.
+    // Win10 при этом «нет контроллера» = материал ставит SWCA-путь, а не отказ:
+    // фоном до первого применения владеет WindowBackdropService, дальше — Win10SwcaBackdropService.
     internal bool NeedsSolidFallback => _target is not null && _mica is null && _acrylic is null;
 
     /// <summary>Есть ли на этой ОС системный материал вообще (Mica или Desktop Acrylic).</summary>
@@ -96,7 +99,10 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// </summary>
     public bool TryApplyMode(AppWindowBackdropMode mode)
     {
-        if (_mode == mode && (_mica is not null || _acrylic is not null || _target is null))
+        // Win10: контроллеров нет по замыслу — смена режима здесь ничего не пересоздаёт,
+        // материал переставляет SWCA-путь (MainWindow вызывает его отдельно).
+        if (_mode == mode && (!WindowsOsHelper.IsWindows11OrGreater()
+                              || _mica is not null || _acrylic is not null || _target is null))
             return false;
 
         _mode = mode;
@@ -116,7 +122,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// </remarks>
     internal void ReapplyMaterial()
     {
-        if (_target is null || _configuration is null)
+        // Win10: контроллера нет; политику ОС отражает повторное применение SWCA в MainWindow.
+        if (_target is null || _configuration is null || !WindowsOsHelper.IsWindows11OrGreater())
             return;
 
         RebuildController();
@@ -126,6 +133,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private string DescribeController() =>
         _mica is not null ? ($"mica kind={_mica.Kind}")
         : _acrylic is not null ? "acrylic"
+        // Win10: контроллера нет намеренно — материал ставит SWCA-путь (см. RebuildController).
+        : !WindowsOsHelper.IsWindows11OrGreater() ? "swca(win10)"
         : "none(solid)";
 
     private void RebuildController()
@@ -134,6 +143,19 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         if (_target is null || _configuration is null)
             return;
+
+        // Windows 10: host backdrop на HWND не включается (журнал 18363: accent=none err=87 после
+        // target-connected), поэтому материал ставит SWCA-путь — Services/Win10SwcaBackdropService,
+        // тем же кодом платформы, что у root-окон. Контроллер WinUI на Win10 не создаётся: он ничего
+        // не рисует сам, но в состоянии Fallback кладёт непрозрачный FallbackColor поверх акрила
+        // (docs/win10-glasssettings-backdrop-plan.md, §7.1). Прозрачность острова даёт само
+        // присваивание SystemBackdrop (SetHasTransparentBackground), контроллер для этого не нужен.
+        if (!WindowsOsHelper.IsWindows11OrGreater())
+        {
+            WindowBackdropDiagnostics.WriteLine($"win10: controller skipped (mode={_mode}) -> swca owns material");
+            ApplyThemeColors();
+            return;
+        }
 
         // System → Mica, если доступен, иначе Desktop Acrylic. Для явно выбранного
         // Acrylic не подменяем материал на Mica: при отсутствии акрила фон даст RootGrid.

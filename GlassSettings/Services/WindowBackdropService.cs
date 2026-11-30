@@ -21,7 +21,12 @@ public static class WindowBackdropService
         if (window.SystemBackdrop is not null)
             return;
 
-        if (GlassWindowBackdrop.IsAnyMaterialSupported())
+        // Win10: материал ставит SWCA-путь (Win10SwcaBackdropService), а не WinAppSDK, поэтому
+        // присваивание SystemBackdrop здесь нужно ради одного — прозрачности острова
+        // (SetHasTransparentBackground в put_SystemBackdrop, §2 плана). Оно не зависит от того,
+        // поддержал ли WinAppSDK-контроллер материал, поэтому на Win10 гейт IsAnyMaterialSupported
+        // не применяется: если SWCA ничего не поставит, фон вернёт OwnsMaterial=false.
+        if (Win10SwcaBackdropService.IsApplicable() || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try
             {
@@ -30,6 +35,17 @@ public static class WindowBackdropService
                 if (!backdrop.NeedsSolidFallback)
                 {
                     WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
+                    return;
+                }
+
+                // Win10: контроллера нет намеренно — материал ставит SWCA-путь после Activate.
+                // Сплошной фон до этого момента нужен, чтобы стартовый кадр не был «дыркой».
+                if (Win10SwcaBackdropService.IsApplicable())
+                {
+                    // Акрил появится после Activate; до этого прозрачный остров был бы «дыркой»
+                    // в desktop, поэтому стартовый кадр идёт на сплошном фоне темы.
+                    ApplySolidRootBackground(rootGrid);
+                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-swca");
                     return;
                 }
 
@@ -91,13 +107,16 @@ public static class WindowBackdropService
 
         SyncRootBackground(window, rootGrid);
 
-        if (window.SystemBackdrop is GlassWindowBackdrop applied)
-        {
-            if (applied.NeedsSolidFallback)
-                WindowBackdropDiagnostics.Trace(window, "backdrop:mode-solid");
-            else
-                WindowBackdropDiagnostics.Trace(window, "backdrop:mode-applied");
-        }
+        // На Win10 контроллер не создаётся вообще (материал ставит SWCA-путь): «solid» здесь
+        // означал бы не отказ материала, а передачу владения — поэтому отдельная метка.
+        if (Win10SwcaBackdropService.IsApplicable())
+            WindowBackdropDiagnostics.Trace(
+                window,
+                $"backdrop:mode-swca owns={(Win10SwcaBackdropService.OwnsMaterial ? 1 : 0)}");
+        else if (window.SystemBackdrop is GlassWindowBackdrop applied)
+            WindowBackdropDiagnostics.Trace(
+                window,
+                applied.NeedsSolidFallback ? "backdrop:mode-solid" : "backdrop:mode-applied");
     }
 
     /// <summary>
@@ -107,6 +126,16 @@ public static class WindowBackdropService
     /// </summary>
     public static void SyncRootBackground(Window window, Grid rootGrid)
     {
+        // Win10: материал рисует SWCA (Win10SwcaBackdropService), фоном владеет он —
+        // здесь фон трогать нельзя, иначе под акрил ляжет сплошная кисть. Тон контроллера
+        // (FallbackColor) всё равно синхронизируем: он виден в состоянии Fallback.
+        if (Win10SwcaBackdropService.OwnsMaterial)
+        {
+            if (window.SystemBackdrop is GlassWindowBackdrop owned)
+                owned.RefreshThemeColors();
+            return;
+        }
+
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
             if (!backdrop.NeedsSolidFallback)
@@ -124,7 +153,8 @@ public static class WindowBackdropService
         ApplySolidRootBackground(rootGrid);
     }
 
-    private static void ApplySolidRootBackground(Grid rootGrid) =>
+    /// <summary>Сплошная подложка темы: единственный «нет материала» фон окна.</summary>
+    internal static void ApplySolidRootBackground(Grid rootGrid) =>
         rootGrid.Background = AppThemeVisualResolver.ResolveThemeResourceBrush("SolidBackgroundFillColorBaseBrush")
             ?? new SolidColorBrush(AppThemeVisualResolver.ResolveIsDarkMode()
                 ? Color.FromArgb(255, 0x20, 0x20, 0x20)

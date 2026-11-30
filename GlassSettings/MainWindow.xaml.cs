@@ -279,7 +279,7 @@ public sealed partial class MainWindow : Window
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
         // Win10: WinAppSDK 2.1.3 не включает host backdrop на HWND (accent=none после Activate),
         // поэтому акрил ставит SWCA-путь платформы. После Activate и до первого кадра shell.
-        Win10SwcaBackdropService.Attach(this);
+        Win10SwcaBackdropService.Attach(this, RootGrid);
         Win10SwcaBackdropService.ApplyNow();
         // Э0: одной строкой видно, кто владеет accent policy окна и что мешает материалу.
         WindowBackdropDiagnostics.Trace(this, "backdrop:revealed");
@@ -437,6 +437,9 @@ public sealed partial class MainWindow : Window
             RefreshMirrorStripChrome();
             // solid-подложка на ПК без материала (17763) обязана следить за темой.
             WindowBackdropService.SyncRootBackground(this, RootGrid);
+            // Win10: тема могла прийти из реестра GlassSettings, а не из WM_SETTINGCHANGE —
+            // SWCA-тинт берётся по dark-флагу, поэтому переприменяем.
+            Win10SwcaBackdropService.ScheduleReapply();
         };
         HookNavigationUserCardLayout();
     }
