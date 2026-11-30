@@ -148,6 +148,14 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kWin10FrameInsetsProp[]    = L"GlassPlatform.Win10FrameInsets";
         constexpr wchar_t kWin10InSizeMoveProp[]     = L"GlassPlatform.Win10InSizeMove";
 
+        // Win11 (>=22000) SWCA acrylic: caption/NC заголовка.
+        constexpr DWORD    kDwmwaCaptionColor    = 35u;
+        constexpr COLORREF kDwmColorNone         = 0xFFFFFFFEu; // DWMWA_COLOR_NONE
+        constexpr COLORREF kDwmColorDefault      = 0xFFFFFFFFu; // DWMWA_COLOR_DEFAULT
+        constexpr DWORD    kWin11AcrylicTitlebarModeMax = 3u;
+        constexpr wchar_t  kWin11AcrylicTitlebarModeProp[] =
+            L"GlassPlatform.Win11AcrylicTitlebarMode";
+
         [[nodiscard]] bool ReadCachedWin10FrameInsets(HWND hwnd, LONG& left, LONG& right, LONG& bottom) noexcept
         {
             const uintptr_t packed = reinterpret_cast<uintptr_t>(GetPropW(hwnd, kWin10FrameInsetsProp));
@@ -445,6 +453,103 @@ namespace Shared::SwcaBackdrop
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_DRAWFRAME |
                     SWP_NOACTIVATE);
         }
+
+        void RequestWin11FrameRecalc(HWND hwnd) noexcept
+        {
+            SetWindowPos(
+                hwnd,
+                nullptr,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                    SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+
+        [[nodiscard]] DWORD ReadWin11AcrylicTitlebarModeInternal() noexcept
+        {
+            DWORD mode = Shared::RegHelper::Get<DWORD>(
+                { L"Root", L"" },
+                L"Win11AcrylicTitlebarMode",
+                /*defaultValue=*/1u,
+                /*maxFallThrough=*/0);
+            if (mode > kWin11AcrylicTitlebarModeMax)
+                mode = kWin11AcrylicTitlebarModeMax;
+            return mode;
+        }
+
+        /// Применяет caption/blur/extend-часть режима. Blur-behind для mode>=2 включает
+        /// вызывающий код через windowTransparent (DwmMakeWindowTransparent) до SWCA.
+        /// Возвращает true, если состояние окна изменилось (нужен NC/frame refresh).
+        [[nodiscard]] bool ApplyWin11AcrylicTitlebarFrame(HWND hwnd, DWORD mode) noexcept
+        {
+            const DWORD prevMode = static_cast<DWORD>(
+                reinterpret_cast<uintptr_t>(GetPropW(hwnd, kWin11AcrylicTitlebarModeProp)));
+            if (prevMode == mode)
+            {
+                // Приложение/DWM могли вернуть акцентный caption без смены режима —
+                // переутверждаем NONE на каждом reapply, без лишнего frame recalc.
+                if (mode >= 1)
+                {
+                    const COLORREF none = kDwmColorNone;
+                    (void)DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &none, sizeof(none));
+                }
+                return false;
+            }
+
+            if (mode >= 1)
+            {
+                const COLORREF none = kDwmColorNone;
+                (void)DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &none, sizeof(none));
+            }
+
+            if (mode >= 3)
+                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, true);
+            else if (prevMode >= 3)
+                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, false);
+
+            SetPropW(hwnd, kWin11AcrylicTitlebarModeProp, reinterpret_cast<HANDLE>(static_cast<uintptr_t>(mode)));
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar hwnd=0x%p mode=%u prev=%u blur=%d extend=%d",
+                hwnd,
+                mode,
+                prevMode,
+                mode >= 2 ? 1 : 0,
+                mode >= 3 ? 1 : 0);
+
+            RequestWin11FrameRecalc(hwnd);
+            return true;
+        }
+
+        /// Снимает caption NONE/extend, если окно помечено GlassPlatform.Win11AcrylicTitlebarMode.
+        /// Blur-behind снимает вызывающий код (DwmMakeWindowTransparent(FALSE)) — здесь не трогаем,
+        /// чтобы не ломать не-SWCA ветки ET 6–8.
+        [[nodiscard]] bool RestoreWin11AcrylicTitlebarFrame(HWND hwnd) noexcept
+        {
+            const DWORD prevMode = static_cast<DWORD>(
+                reinterpret_cast<uintptr_t>(GetPropW(hwnd, kWin11AcrylicTitlebarModeProp)));
+            if (prevMode == 0)
+                return false;
+
+            const COLORREF defColor = kDwmColorDefault;
+            (void)DwmSetWindowAttribute(hwnd, kDwmwaCaptionColor, &defColor, sizeof(defColor));
+            if (prevMode >= 3)
+                (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, false);
+
+            RemovePropW(hwnd, kWin11AcrylicTitlebarModeProp);
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win11 acrylic titlebar restored hwnd=0x%p prevMode=%u",
+                hwnd,
+                prevMode);
+
+            RequestWin11FrameRecalc(hwnd);
+            return true;
+        }
     } // namespace
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept
@@ -452,6 +557,37 @@ namespace Shared::SwcaBackdrop
         DWORD build = GetWindowsBuildNumber();
         DWORD attr = (build < 22000) ? 19u : 20u;
         DwmSetWindowAttribute(hwnd, attr, &dark, sizeof(dark));
+    }
+
+    DWORD ReadWin11AcrylicTitlebarMode() noexcept
+    {
+        return ReadWin11AcrylicTitlebarModeInternal();
+    }
+
+    bool IsWin11AcrylicTitlebarEligible(HWND hwnd) noexcept
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+            return false;
+        if (!Shared::RootPolicyQuery::UsesSwcaBackdrop())
+            return false;
+        if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hwnd))
+            return false;
+        if (!IsWin10ClipEligibleRootHwnd(hwnd))
+            return false;
+
+        const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+        if ((exStyle & (WS_EX_LAYERED | WS_EX_TOOLWINDOW)) != 0u)
+            return false;
+        return true;
+    }
+
+    bool IsWin11AcrylicTitlebarApplied(HWND hwnd) noexcept
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+        return GetPropW(hwnd, kWin11AcrylicTitlebarModeProp) != nullptr;
     }
 
     void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering, bool flyoutBackdrop) noexcept
@@ -566,6 +702,19 @@ namespace Shared::SwcaBackdrop
             accent.AccentFlags = dropShadow ? kAccentBorderAll : 0u;
             break;
         }
+
+        // Win11 (>=22000) SWCA acrylic (ET 4/5): акрил должен рисоваться и в NC-заголовке.
+        // v1: диагностический режим (0…3) из GlassPlatform_Internals\\Root.
+        const bool win11AcrylicTitlebarRequested =
+            build >= 22000
+            && !flyoutBackdrop
+            && (effectTypeReg == 4 || effectTypeReg == 5)
+            && IsWin11AcrylicTitlebarEligible(hwnd);
+        const DWORD win11AcrylicTitlebarMode = win11AcrylicTitlebarRequested
+            ? ReadWin11AcrylicTitlebarModeInternal()
+            : 0u;
+        if (win11AcrylicTitlebarRequested && win11AcrylicTitlebarMode >= 2u)
+            windowTransparent = TRUE;
 
         // Порядок как BlackWindowManager EffectHelper::SetWindowBackdrop:
         // DWMWA legacy Mica (1029) → DWMWA_SYSTEMBACKDROP_TYPE → DwmMakeWindowTransparent → SWCA → NC refresh.
@@ -784,6 +933,18 @@ namespace Shared::SwcaBackdrop
             bb.hRgnBlur   = CreateRectRgn(0, 0, -1, -1);
             DwmEnableBlurBehindWindow(hwnd, &bb);
             DeleteObject(bb.hRgnBlur);
+        }
+
+        // Win11 SWCA acrylic titlebar: caption NONE (+ optional blur/extend) и обязательный
+        // откат при выходе из ET 4/5 / NoBackdrop / detach.
+        if (win11AcrylicTitlebarRequested && win11AcrylicTitlebarMode >= 1u)
+        {
+            if (ApplyWin11AcrylicTitlebarFrame(hwnd, win11AcrylicTitlebarMode))
+                ncRendering = TRUE;
+        }
+        else if (RestoreWin11AcrylicTitlebarFrame(hwnd))
+        {
+            ncRendering = TRUE;
         }
 
         // FIX: Для меню с анимацией и effectType=6-8 откладываем TriggerWindowNCRendering

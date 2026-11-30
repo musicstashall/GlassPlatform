@@ -18,6 +18,22 @@ namespace Shared::SwcaBackdrop
     /// и окно по-прежнему находится в ACCENT_ENABLE_ACRYLICBLURBEHIND.
     [[nodiscard]] bool IsWin10AcrylicPrimed(HWND hwnd) noexcept;
 
+    /// Win11 (>=22000) SWCA acrylic (ET 4/5): диагностический режим заголовка из
+    /// HKCU\\Software\\StanislavKa\\GlassPlatform_Internals\\Root\\Win11AcrylicTitlebarMode:
+    /// 0 = как раньше (не трогать NC), 1 = caption DWMWA_COLOR_NONE,
+    /// 2 = caption NONE + DwmEnableBlurBehindWindow(TRUE),
+    /// 3 = caption NONE + blur-behind + DwmExtendFrameIntoClientArea(-1) (паритет с Проводником).
+    /// Значение вне 0…3 приводится к 0…3.
+    [[nodiscard]] DWORD ReadWin11AcrylicTitlebarMode() noexcept;
+
+    /// Win11: окно подходит для прозрачного SWCA-акрилового заголовка
+    /// (GA_ROOT, WS_THICKFRAME/WS_DLGFRAME, не layered/UWP/tray/tooltip/tool-window,
+    /// не IsHwndBackdropExempt, root-режим = SWCA).
+    [[nodiscard]] bool IsWin11AcrylicTitlebarEligible(HWND hwnd) noexcept;
+
+    /// Win11: для hwnd уже применён ненулевой режим заголовка (окно помечено property).
+    [[nodiscard]] bool IsWin11AcrylicTitlebarApplied(HWND hwnd) noexcept;
+
     /// Win10 (<22000): обновляет область обрезки SWCA-бэкдропа через DwmpUpdateAccentBlurRect
     /// (dwmapi.dll ordinal 159) по видимым границам DWMWA_EXTENDED_FRAME_BOUNDS, чтобы
     /// SWCA не выступал на невидимую DWM-рамку окон (WS_THICKFRAME / WS_DLGFRAME) слева/справа/снизу.

@@ -950,7 +950,10 @@ namespace GlassCore::Root
                 && Shared::SystemHelper::g_buildNumber >= 22000
                 && Shared::SystemHelper::g_buildNumber < 22500
                 && backdrop.effectType >= 1
-                && backdrop.effectType != GlassCore::Settings::kRootEngineEffectMica)
+                && backdrop.effectType != GlassCore::Settings::kRootEngineEffectMica
+                // Win11 SWCA acrylic (ET 4/5): caption уже DWMWA_COLOR_NONE, иначе
+                // непрозрачный цвет заголовка перекрывает акрил.
+                && !Shared::SwcaBackdrop::IsWin11AcrylicTitlebarApplied(hRoot))
             {
                 const COLORREF cr = RGB(
                     static_cast<BYTE>((rootGradientArgb >> 16) & 0xFF),
