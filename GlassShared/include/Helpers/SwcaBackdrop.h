@@ -66,7 +66,7 @@ namespace Shared::SwcaBackdrop
     /// SWCA не выступал на невидимую DWM-рамку окон (WS_THICKFRAME / WS_DLGFRAME) слева/справа/снизу.
     /// При reset=true сбрасывает область в {-1,0,0,0} и снимает маркер с окна.
     /// При force=false пропускает повторный вызов DWM, если вычисленный rect не изменился.
-    void SyncWin10AccentBlurRect(HWND hwnd, bool reset = false, bool force = false) noexcept;
+    void SyncWin10AccentBlurRect(HWND hwnd, bool reset = false, bool force = false, bool log = true) noexcept;
 
     /// Win10 (<22000): помечает активный цикл ресайза/перетаскивания (WM_ENTERSIZEMOVE/WM_EXITSIZEMOVE),
     /// чтобы во время live-ресайза использовать кэшированные отступы рамки без отставания DWMWA_EXTENDED_FRAME_BOUNDS.

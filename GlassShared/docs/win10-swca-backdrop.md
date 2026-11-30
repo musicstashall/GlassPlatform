@@ -114,7 +114,22 @@
 `WM_GLASS_SWCA_TINT_ANIM` обрабатывается после того, как поток-владелец закончит применение
 ко всем окнам.
 
-### 4.3 Диагностика кадров
+### 4.3 Проверка по логу: пиксельный сэмпл
+
+Успех `SetWindowCompositionAttribute`/`DwmpUpdateAccentBlurRect` не доказывает, что композиция
+обновилась, поэтому в логе есть сэмпл реального пикселя окна: `GetPixel` с экранного DC в точке
+`left + 16, top + 8` (полоса заголовка), только Win10 и только если окно видно и точка не перекрыта
+другим окном (`0x000000` — сэмпл не снят).
+
+- `SWCA tint anim frame … value=0x… pix=0xRRGGBB` — цвет окна на экране **до** кадра;
+- `SWCA tint anim final … pixBefore=… pixAfter=…` — до и после финального кадра (между ними `DwmFlush`);
+- `SetWindowBackdrop … pix=0xRRGGBB` — цвет на экране в момент применения.
+
+Если `pix` во время перехода плавно идёт от старого тинта к новому — кадры доезжают до экрана.
+Если `pix` стоит на месте до `final`, а `pixAfter` прыгает на целевой тинт — до экрана доезжает
+только финал.
+
+### 4.4 Диагностика кадров
 
 `SWCA tint anim tick … value=0x… ok=1` — кадр принят SWCA; `SWCA tint anim final … to=0x… ok=1` —
 финальный тинт; `SWCA tint anim frame FAILED … err=…` — `SetWindowCompositionAttribute` вернул
