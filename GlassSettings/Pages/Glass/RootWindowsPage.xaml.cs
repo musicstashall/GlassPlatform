@@ -918,7 +918,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     private void ReloadStateTintAnimationRow()
     {
         // Нет ключа — анимация включена: сохраняем поведение до появления настройки.
-        var enabled = GlassRegistry.ReadDword("Root", "StateTintAnimation") is not 0u;
+        var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
+        var enabled = stored is null || stored.Value != 0u;
         StateTintAnimationRow.IsGateOn = enabled;
         StateTintAnimationDurationCombo.SelectedIndex = StateTintAnimationDurationPresetIndex(
             GlassRegistry.ReadDword("Root", "StateTintAnimationDuration"));
@@ -952,7 +953,9 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             return;
 
         var enabled = StateTintAnimationRow.IsGateOn;
-        if ((GlassRegistry.ReadDword("Root", "StateTintAnimation") is not 0u) == enabled)
+        var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
+        var currentlyEnabled = stored is null || stored.Value != 0u;
+        if (currentlyEnabled == enabled)
             return;
 
         SettingsSession.Current.WriteGlassDword("Root", "StateTintAnimation", enabled ? 1u : 0u);
