@@ -1098,6 +1098,16 @@ namespace Shared::SwcaBackdrop
 
         const DWORD frameAbgr = LerpAbgr(from, to, eased);
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
+        if (frameOk
+            && Shared::SystemHelper::g_buildNumber < 22000
+            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
+            && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+        {
+            // Кадр легаси-блюра с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
+            // через DwmpUpdateAccentBlurRect, иначе композиция остаётся на прежнем тинте.
+            // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
+            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true);
+        }
         if (tickCount <= 2u)
         {
             DebugLog(
