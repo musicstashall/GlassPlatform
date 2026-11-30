@@ -30,10 +30,16 @@ internal readonly record struct Win10BackdropProfile(int EffectType, uint TintAb
     /// <summary>То же состояние (4) + MODERN_ACRYLIC_RECIPE — «Современный акрил» (режим по умолчанию).</summary>
     private const int EffectTypeAcrylicModern = 5;
 
-    /// <summary>Дефолт ET, светлая тема: <c>kDefaultLightGradientArgb</c> 0x9E DDDDDD (α 0.62).</summary>
-    private const uint LightTintAbgr = 0x9EDDDDDD;
+    /// <summary>
+    /// Светлая тема: <c>#E6E6E6</c> α 0.30 (0x4D E6E6E6). Дефолт ET для светлой темы
+    /// (<c>kDefaultLightGradientArgb</c> 0x9E DDDDDD, α 0.62) в окне читается как сплошная
+    /// белёсая плита — у root-окон за ним обои, у окна настроек за ним тот же светлый фон,
+    /// и акрил «пропадает». Поэтому альфа выровнена по тёмной теме: прозрачность одинаковая,
+    /// цвет — светлый нейтральный.
+    /// </summary>
+    private const uint LightTintAbgr = 0x4DE6E6E6;
 
-    /// <summary>Дефолт ET, тёмная тема: <c>kDefaultDarkGradientArgb</c> 0x41 2B2B2B (α 0.25).</summary>
+    /// <summary>Тёмная тема: <c>kDefaultDarkGradientArgb</c> 0x41 2B2B2B (α 0.25).</summary>
     private const uint DarkTintAbgr = 0x412B2B2B;
 
     /// <summary>Профиль под сохранённый режим и текущую тему окна.</summary>

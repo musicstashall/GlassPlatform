@@ -132,14 +132,16 @@ internal static class Win10SwcaBackdropService
         var hasAccent = TryProbeAccent(out var probe);
         OwnsMaterial = !hasAccent || probe.AccentState is > 0u and <= 5u;
         SyncRootOwnership();
+        // Фон корня печатается всегда: «плотный фон» бывает и от кисти поверх материала.
+        var bg = WindowBackdropDiagnostics.DescribeRootBackground(_rootGrid);
         WindowBackdropDiagnostics.Trace(
             _window,
             hasAccent
                 ? $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} "
                     + $"accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8} "
-                    + $"owns={(OwnsMaterial ? 1 : 0)}"
+                    + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}"
                 : $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} accent=nopolicy "
-                    + $"owns={(OwnsMaterial ? 1 : 0)}");
+                    + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}");
         return true;
     }
 

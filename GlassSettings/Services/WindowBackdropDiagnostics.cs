@@ -80,6 +80,51 @@ internal static class WindowBackdropDiagnostics
             $"noredir={probe.NoRedirectionBitmap}");
     }
 
+    /// <summary>
+    /// Что лежит в фоне корня: <c>bg=null</c> (сквозь окно виден материал), <c>bg=solid:&lt;цвет&gt;</c>
+    /// (сплошная подложка поверх материала) или <c>bg=brush:&lt;тип&gt;</c>. Без этого невозможно
+    /// отличить «акрил не применился» от «акрил есть, но закрыт кистью» — оба выглядят как
+    /// плотный фон.
+    /// </summary>
+    public static string DescribeRootBackground(Microsoft.UI.Xaml.Controls.Panel? root)
+    {
+        if (root is null)
+            return "bg=none(root=null)";
+
+        return root.Background switch
+        {
+            null => "bg=null",
+            Microsoft.UI.Xaml.Media.SolidColorBrush solid =>
+                $"bg=solid:#{solid.Color.A:X2}{solid.Color.R:X2}{solid.Color.G:X2}{solid.Color.B:X2}",
+            { } brush => $"bg=brush:{brush.GetType().Name}",
+        };
+    }
+
+    /// <summary>Дополнение к строке зонда: фон корня и тема, по которой выбран тинт.</summary>
+    public static string DescribeRootAndTheme(Microsoft.UI.Xaml.Controls.Panel? root, string phase) =>
+        $"{phase} | {DescribeProbe(ShellWindow)} | {DescribeRootBackground(root)} | "
+        + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")}";
+
+    /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
+    [Conditional("DEBUG")]
+    public static void TraceRootAndTheme(Microsoft.UI.Xaml.Controls.Panel? root, string phase) =>
+        StartupPhaseTrace.Mark(DescribeRootAndTheme(root, phase));
+
+    private static Microsoft.UI.Xaml.Window? ShellWindow
+    {
+        get
+        {
+            try
+            {
+                return App.ShellWindow;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
     /// <summary>Короткая строка для метки фазы: только то, что меняется между кадрами.</summary>
     [Conditional("DEBUG")]
     public static void TraceShort(Microsoft.UI.Xaml.Window? window, string phase) =>

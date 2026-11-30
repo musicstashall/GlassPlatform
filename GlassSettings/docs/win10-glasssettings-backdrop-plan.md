@@ -279,7 +279,7 @@ root-окон. С механикой accent policy оттуда приходил
 |---|---|
 | Акрил (`WindowBackdrop` = `System`/`Acrylic`/`Mica`/`MicaAlt` на Win10) | SWCA `ET4` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) |
 | Размытие (новый режим `Blur` = 4, только Win10) | SWCA `ET3` (`ACCENT_ENABLE_BLURBEHIND`) |
-| Тинт | дефолт ET: светлая `#DDDDDD` α 0.62 (`0x9EDDDDDD`), тёмная `#2B2B2B` α 0.25 (`0x412B2B2B`) — см. §7.3 |
+| Тинт | светлая `#E6E6E6` α 0.30 (`0x4DE6E6E6`), тёмная `#2B2B2B` α 0.25 (`0x412B2B2B`) — см. §7.4 |
 | Где | `Services/Win10BackdropProfile.cs`, нативный экспорт `GlassSettings_ApplyWin10WindowBackdrop(hwnd, dark, et, tint)` → `SetWindowBackdrop(hwnd, FALSE, tint, et)` |
 
 Механика платформы остаётся целиком: обрезка `0x200` + `DwmpUpdateAccentBlurRect`, 1px-толчок при
@@ -330,6 +330,32 @@ Win10 проявляется на изменении размера окна, а
 
 ---
 
+### 7.4. UPD: светлая тема — прозрачность как в тёмной (Э1-AC4)
+
+Прогон Э1-AC3: в тёмной теме акрил виден, в светлой — «фон плотный». Разбор:
+
+- дефолт ET для светлой темы — α 0.62 (`0x9EDDDDDD`). У root-окон за акрилом обои, а у окна
+  настроек за акрилом собственный светлый фон: 62 % светлого тинта поверх светлого дают почти
+  однородную белёсую плиту, в которой размытие не читается. В тёмной теме α 0.25 — потому и видно;
+- арифметика перекоса: тёмная тема ≈ 0.25·43 + 0.75·фон, светлая ≈ 0.62·221 + 0.38·фон, т.е.
+  светлая плита втрое плотнее при том же материале.
+
+Решение: прозрачность **одинаковая в обеих темах**, различается только цвет тинта.
+
+| Тема | Тинт (ABGR) | α | Цвет |
+|---|---|---|---|
+| светлая | `0x4DE6E6E6` | 0.30 | `#E6E6E6` (нейтральный светлый) |
+| тёмная | `0x412B2B2B` | 0.25 | `#2B2B2B` (дефолт ET) |
+
+**Диагностика «плотного фона».** Строка теперь отличает «материал не применился» от «материал есть,
+но закрыт кистью»: `bg=null` (сквозь окно виден материал), `bg=solid:#AARRGGBB` (сплошная подложка
+корня), `bg=brush:<тип>`; плюс `theme=light|dark`, по которой выбран тинт. Печатается в
+`win10-swca:apply … want=0x4DE6E6E6 owns=1 bg=null` и в `backdrop:revealed` / `backdrop:shell-frame`
+(`bg=` и `theme=`). Если в светлой теме снова плотно — по этой строке сразу видно, виноват тинт
+(`accent=4`, `bg=null`) или кисть (`bg=solid:…`).
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
@@ -337,6 +363,7 @@ Win10 проявляется на изменении размера окна, а
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC4 | Светлая тема: α 0.30 вместо 0.62 (прозрачность как в тёмной); диагностика `bg=`/`theme=` в строках бэкдропа | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/Win10SwcaBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1-AC3 | Дефолт ET для тинта (α 0.62/0.25), режим по умолчанию ET5, материал под заставкой сразу после `Activate` | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` (`ActivateAtStartup`, `ApplyStartupBackdropForSplash`), `Services/WindowBackdropService.cs` |
 | Э1-AC2 | Свой профиль материала окна GS (ET3/ET4 + тинт по теме GS) вместо `Root\Active|Inactive`; режим `Blur` в списке Win10; смена режима переприменяется | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Native/BackdropProbeNative.cpp`, `Core/Registry/AppPreferencesEnums.cs`, `Controls/AppSettingsPanel.xaml.cs`, `Strings/*/Resources.resw` |
 | Э1-AC | Win10: accent policy ставит GlassSettings (`Shared::SwcaBackdrop`), контроллер WinUI на Win10 не создаётся, повтор по resize/activate/theme/policy, фоном владеет сервис | **сделано** (по журналу 18363) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/Win10SwcaBackdropService.cs`, `Services/GlassWindowBackdrop.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
@@ -378,10 +405,10 @@ Win10 проявляется на изменении размера окна, а
    выключенным, окно обязано остаться на сплошном фоне.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
-3. **Плотность акрила на Win10** — дефолт ET (α 0.62 светлая / 0.25 тёмная, §7.3). Промежуточный
-   вариант «плотность системного WinUI-акрила» (α 0.88/0.90) отвергнут: на SWCA-акриле Win10 он
-   читается как сплошная плита, окно «не просвечивает». Если понадобится регулировка — только альфа
-   тинта (радиуса/шума/сатурации в SWCA-акриле Win10 нет), отдельным ключом GS.
+3. **Плотность акрила на Win10** — α 0.30 в обеих темах (§7.4; цвет: светлая `#E6E6E6`, тёмная
+   `#2B2B2B`). Отвергнуты: «плотность системного WinUI-акрила» α 0.88/0.90 (сплошная плита) и дефолт
+   ET для светлой темы α 0.62 (в светлой теме акрил не читается). Регулируется только альфа тинта —
+   радиуса/шума/сатурации в SWCA-акриле Win10 нет; при необходимости — отдельным ключом GS.
 4. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
    `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
 

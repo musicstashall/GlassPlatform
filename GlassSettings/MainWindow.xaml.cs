@@ -309,8 +309,9 @@ public sealed partial class MainWindow : Window
         // переприменяется под shell — режим/тема могли измениться, пока строилось дерево.
         Win10SwcaBackdropService.Attach(this, RootGrid);
         Win10SwcaBackdropService.ApplyNow();
-        // Э0: одной строкой видно, кто владеет accent policy окна и что мешает материалу.
-        WindowBackdropDiagnostics.Trace(this, "backdrop:revealed");
+        // Э0: одной строкой видно, кто владеет accent policy окна, что мешает материалу
+        // и не закрыт ли он кистью фона корня.
+        WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
         StartupSplash.Visibility = Visibility.Collapsed;
@@ -326,7 +327,7 @@ public sealed partial class MainWindow : Window
 
         CompositionTarget.Rendered -= OnStartupShellRendered;
         StartupPhaseTrace.MarkWindow("shell:frame-rendered", this);
-        WindowBackdropDiagnostics.Trace(this, "backdrop:shell-frame");
+        WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:shell-frame");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
     }
 
