@@ -743,6 +743,7 @@
   <data name="Root_AllowBackdropDesc" xml:space="preserve"><value>Разрешить или запретить политику применения эффектов backdrop</value></data>
   <data name="Root_StateTintAnimationTitle" xml:space="preserve"><value>Анимация изменения состояния окон</value></data>
   <data name="Root_StateTintAnimationDesc" xml:space="preserve"><value>Плавно перетекать между активным и неактивным оформлением окна</value></data>
+  <data name="Root_StateTintAnimationUnsupportedDesc" xml:space="preserve"><value>Для выбранного эффекта плавного перехода нет: на Windows 10 он есть только у «Размытие (SWCA)», на Windows 11 — у акриловых эффектов</value></data>
   <data name="Root_StateTintAnimationDurationUnit" xml:space="preserve"><value>мс</value></data>
   <data name="Root_FullGlassToggle" xml:space="preserve"><value>Сплошное стекло</value></data>
   <data name="Root_BackdropModeTitle" xml:space="preserve"><value>Режим backdrop</value></data>

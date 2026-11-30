@@ -574,6 +574,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
 
         WriteDword("EffectType", index);
         _effectGateArmed = false;
+        // Смена ET меняет доступность анимации тинта (Win10 ET3 / Win11 ET4-5).
+        ReloadStateTintAnimationRow();
         SwcaDwmBackdropNoticeCoordinator.NotifyEffectOrScopeChanged();
         ApplyPageTopNoticesUi();
     }
@@ -595,6 +597,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             _effectGateArmed = true;
             _effectCombo!.IsEnabled = true;
             _effectCombo.SelectedIndex = (int)ReadEffectTypeComboIndexForUi();
+            ReloadStateTintAnimationRow();
             return;
         }
 
@@ -921,10 +924,45 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         // Нет ключа — анимация выключена (переходы мгновенные).
         var stored = GlassRegistry.ReadDword("Root", "StateTintAnimation");
         var enabled = stored is not null && stored.Value != 0u;
+        var supported = IsTintAnimationSupportedForRootEffects();
         StateTintAnimationRow.IsGateOn = enabled;
+        StateTintAnimationRow.IsEnabled = supported;
+        StateTintAnimationRow.Description = GlassSettingsResources.Get(
+            supported ? "Root_StateTintAnimationDesc" : "Root_StateTintAnimationUnsupportedDesc");
         StateTintAnimationDurationCombo.SelectedIndex = StateTintAnimationDurationPresetIndex(
             GlassRegistry.ReadDword("Root", "StateTintAnimationDuration"));
-        StateTintAnimationDurationCombo.IsEnabled = enabled;
+        StateTintAnimationDurationCombo.IsEnabled = enabled && supported;
+    }
+
+    /// <summary>
+    /// Анимация тинта возможна там, где ОС перерисовывает промежуточные кадры: Win11 — акриловые
+    /// ET 4/5, Win10 — только ET 3 (легаси-блюр). На Win10 акрил (ET 4) перекрашивается лишь
+    /// пересборкой accent по ресайзу, поэтому кадров у него нет (docs/win10-swca-backdrop.md § 4.1).
+    /// </summary>
+    private static bool IsTintAnimationSupportedForEffect(uint effectIndex) =>
+        WindowsOsHelper.IsWindows11OrGreater() ? effectIndex is 4u or 5u : effectIndex == 3u;
+
+    /// <summary>
+    /// ET задаётся отдельно для Active и Inactive, а переключатель анимации один: оставляем его
+    /// доступным, если анимируется хотя бы один из выбранных эффектов.
+    /// </summary>
+    private bool IsTintAnimationSupportedForRootEffects()
+    {
+        string[] effectSubs = [RootRegSub, "Root\\Active", "Root\\Inactive"];
+        var sawLocalEffect = false;
+        foreach (var sub in effectSubs)
+        {
+            if (!FlyoutEffectRegistry.IsPresent(sub))
+                continue;
+            sawLocalEffect = true;
+            if (IsTintAnimationSupportedForEffect(
+                    FlyoutEffectNames.ClampComboIndex(FlyoutEffectRegistry.ReadUiIndex(sub))))
+                return true;
+        }
+
+        // ET не задан ни для одного состояния — действует эффект по умолчанию.
+        return !sawLocalEffect && IsTintAnimationSupportedForEffect(
+            FlyoutEffectNames.ClampComboIndex(FlyoutEffectNames.DefaultRootEffectType));
     }
 
     private static int StateTintAnimationDurationPresetIndex(uint? stored)
