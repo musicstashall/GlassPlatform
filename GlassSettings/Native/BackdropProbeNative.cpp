@@ -223,9 +223,10 @@ extern "C"
         if (Shared::SystemHelper::g_buildNumber >= 22000)
             return FALSE;
 
-        // Профиль окна GS — только материалы Win10: 3 (blur) и 4 (acrylic). Всё остальное
-        // (Win11 Mica/Acrylic-8, None) свелось бы к другому эффекту или к пустому окну.
-        if (effectType != 3 && effectType != 4)
+        // Профиль окна GS — только материалы Win10: 3 (blur), 4 (классический акрил),
+        // 5 (современный акрил; на Win10 SwcaBackdrop снимает MODERN_ACRYLIC_RECIPE).
+        // Остальное (Win11 Mica, None) свелось бы к другому эффекту или к пустому окну.
+        if (effectType != 3 && effectType != 4 && effectType != 5)
             return FALSE;
 
         try

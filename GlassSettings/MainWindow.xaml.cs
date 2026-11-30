@@ -100,12 +100,40 @@ public sealed partial class MainWindow : Window
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
+            // Win10: материал заставки. Акрил ставится сразу за Activate и до первого кадра
+            // заставки — иначе окно до RevealStartupShell остаётся на сплошной подложке
+            // (сборка shell под заставкой может занимать секунды).
+            Win10SwcaBackdropService.Attach(this, RootGrid);
+            ApplyStartupBackdropForSplash();
         }
         catch (Exception ex)
         {
             CompositionTarget.Rendered -= OnStartupSplashRendered;
             FailStartup(ex);
         }
+    }
+
+    /// <summary>
+    /// Материал под заставкой (Windows 10).
+    /// <para>
+    /// Акрил ставится сразу за <c>Activate()</c>: accent policy на видимом окне держится сама,
+    /// а сборка shell под заставкой занимает заметное время — иначе всё это время окно выглядит
+    /// сплошным. Если политика платформы выключила материал (<c>OwnsMaterial=false</c>), окно
+    /// получает сплошной фон темы, чтобы не быть «дыркой» в desktop.
+    /// </para>
+    /// </summary>
+    private void ApplyStartupBackdropForSplash()
+    {
+        if (!Win10SwcaBackdropService.ApplyNow())
+            return;
+
+        StartupPhaseTrace.MarkWindow("splash:backdrop", this);
+
+        // Блюр (ET3) на Win10 проявляется только после изменения размера окна — у заставки
+        // ресайза нет, поэтому для режима «Размытие» досылаем материал после первого кадра.
+        var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+        if (mode == AppWindowBackdropMode.Blur)
+            Win10SwcaBackdropService.ScheduleReapply(120);
     }
 
     private void OnStartupSplashRendered(object? sender, RenderedEventArgs args)
@@ -277,8 +305,8 @@ public sealed partial class MainWindow : Window
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
-        // Win10: WinAppSDK 2.1.3 не включает host backdrop на HWND (accent=none после Activate),
-        // поэтому акрил ставит SWCA-путь платформы. После Activate и до первого кадра shell.
+        // Win10: материал уже стоит со времён заставки (ActivateAtStartup); здесь он
+        // переприменяется под shell — режим/тема могли измениться, пока строилось дерево.
         Win10SwcaBackdropService.Attach(this, RootGrid);
         Win10SwcaBackdropService.ApplyNow();
         // Э0: одной строкой видно, кто владеет accent policy окна и что мешает материалу.

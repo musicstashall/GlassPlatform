@@ -38,13 +38,11 @@ public static class WindowBackdropService
                     return;
                 }
 
-                // Win10: контроллера нет намеренно — материал ставит SWCA-путь после Activate.
-                // Сплошной фон до этого момента нужен, чтобы стартовый кадр не был «дыркой».
+                // Win10: контроллера нет намеренно — материал ставит SWCA-путь сразу за Activate
+                // (MainWindow.ActivateAtStartup), т.е. до первого кадра заставки. Сплошной фон
+                // здесь не ставим: он закрыл бы уже применённый акрил под заставкой.
                 if (Win10SwcaBackdropService.IsApplicable())
                 {
-                    // Акрил появится после Activate; до этого прозрачный остров был бы «дыркой»
-                    // в desktop, поэтому стартовый кадр идёт на сплошном фоне темы.
-                    ApplySolidRootBackground(rootGrid);
                     WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-swca");
                     return;
                 }

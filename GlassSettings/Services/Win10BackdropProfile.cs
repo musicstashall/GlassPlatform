@@ -4,48 +4,52 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Материал окна GlassSettings на Windows 10 в терминах SWCA accent policy:
-/// <c>EffectType</c> (3 — легаси blur, 4 — акрил) и тинт <c>GradientColor</c> в ABGR.
+/// <c>EffectType</c> (3 — размытие, 4 — классический акрил, 5 — современный акрил) и тинт
+/// <c>GradientColor</c> в ABGR.
 /// <para>
-/// Тинт задаётся здесь, а не берётся из <c>Root\Active|Inactive</c>: у окна GS своя поверхность,
-/// и политика обоев пользователя (включая <c>EffectType=0</c> для root-окон) не должна ни
-/// отключать, ни перекрашивать материал настроек. Плотности повторяют системный акрил WinUI:
-/// светлая <c>#F3F3F3</c> α 0.88, тёмная <c>#202020</c> α 0.90 (по решению от 2026-11-30 —
-/// «как системный акрил»); радиуса/шума/сатурации в SWCA-акриле Win10 нет, регулируется тинт.
+/// Тинт по умолчанию — <b>тот же, что у эффектов платформы</b>
+/// (<c>RootSwcaRegistryQuery::kDefaultLightGradientArgb / kDefaultDarkGradientArgb</c>):
+/// светлая <c>#DDDDDD</c> α 0.62, тёмная <c>#2B2B2B</c> α 0.25. Раньше здесь стояла плотность
+/// системного WinUI-акрила (α 0.88/0.90) — она на Win10 в SWCA-акриле читается как сплошная
+/// плита: «акрил вообще не просвечивает». Решение от 2026-11-30: параметры по умолчанию,
+/// как в ET (см. docs/win10-glasssettings-backdrop-plan.md §7.3).
+/// </para>
+/// <para>
+/// Политика обоев (<c>Root</c>) при этом не читается: цвета — константы дефолта ET, применяемые
+/// к окну GS. Если пользователь менял тинт root-окон, окно настроек это не повторяет.
 /// </para>
 /// </summary>
 internal readonly record struct Win10BackdropProfile(int EffectType, uint TintAbgr)
 {
-    /// <summary>SWCA ACCENT_ENABLE_BLURBEHIND — легаси blur (режим «Размытие»).</summary>
+    /// <summary>SWCA ACCENT_ENABLE_BLURBEHIND — размытие (режим «Размытие»).</summary>
     private const int EffectTypeBlur = 3;
 
-    /// <summary>SWCA ACCENT_ENABLE_ACRYLICBLURBEHIND — акрил (все остальные режимы).</summary>
+    /// <summary>SWCA ACCENT_ENABLE_ACRYLICBLURBEHIND — классический акрил.</summary>
     private const int EffectTypeAcrylic = 4;
 
-    /// <summary>Альфа тинта системного акрила: светлая тема (0.88).</summary>
-    private const byte LightAlpha = 0xE0;
+    /// <summary>То же состояние (4) + MODERN_ACRYLIC_RECIPE — «Современный акрил» (режим по умолчанию).</summary>
+    private const int EffectTypeAcrylicModern = 5;
 
-    /// <summary>Альфа тинта системного акрила: тёмная тема (0.90).</summary>
-    private const byte DarkAlpha = 0xE6;
+    /// <summary>Дефолт ET, светлая тема: <c>kDefaultLightGradientArgb</c> 0x9E DDDDDD (α 0.62).</summary>
+    private const uint LightTintAbgr = 0x9EDDDDDD;
+
+    /// <summary>Дефолт ET, тёмная тема: <c>kDefaultDarkGradientArgb</c> 0x41 2B2B2B (α 0.25).</summary>
+    private const uint DarkTintAbgr = 0x412B2B2B;
 
     /// <summary>Профиль под сохранённый режим и текущую тему окна.</summary>
     public static Win10BackdropProfile Resolve(AppWindowBackdropMode mode, bool darkMode)
     {
-        var tint = darkMode ? DarkTint(DarkAlpha) : LightTint(LightAlpha);
+        var tint = darkMode ? DarkTintAbgr : LightTintAbgr;
 
-        // Blur (ET3) на Win10 — легаси blur: тот же тинт, другой материал (мягче, без «молочного» слоя).
-        return new Win10BackdropProfile(
-            mode == AppWindowBackdropMode.Blur ? EffectTypeBlur : EffectTypeAcrylic,
-            tint);
+        // ET3 — размытие, ET4 — классический акрил, ET5 — современный акрил (тот же AccentState,
+        // в SwcaBackdrop для Win10 он снимает MODERN_ACRYLIC_RECIPE, т.е. ET5 ≈ ET4 по факту).
+        var effectType = mode switch
+        {
+            AppWindowBackdropMode.Blur => EffectTypeBlur,
+            AppWindowBackdropMode.Acrylic => EffectTypeAcrylic,
+            _ => EffectTypeAcrylicModern,
+        };
+
+        return new Win10BackdropProfile(effectType, tint);
     }
-
-    /// <summary>
-    /// Тинт акрила в ABGR: <c>SwcaBackdrop::SetWindowBackdrop</c> ждёт именно этот порядок
-    /// (<c>0xAABBGGRR</c>), поэтому серый цвет не зависит от перестановки каналов.
-    /// </summary>
-    private static uint LightTint(byte alpha) => PackAbgr(alpha, 0xF3, 0xF3, 0xF3);
-
-    private static uint DarkTint(byte alpha) => PackAbgr(alpha, 0x20, 0x20, 0x20);
-
-    private static uint PackAbgr(byte a, byte r, byte g, byte b) =>
-        ((uint)a << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
 }

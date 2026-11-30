@@ -103,7 +103,7 @@ internal static class Win10SwcaBackdropService
         _window = null;
     }
 
-    /// <summary>Применить сразу (окно уже видно и активно). false — окно не подошло.</summary>
+    /// <summary>Применить материал к уже показанному окну (заставка или shell).</summary>
     public static bool ApplyNow()
     {
         if (!IsApplicable() || _hwnd == IntPtr.Zero || _window is null)

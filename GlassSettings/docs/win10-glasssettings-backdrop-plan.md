@@ -2,7 +2,8 @@
 
 **Статус:** ступень A реализована (2026-11-30); по прогону на **18363** выяснилось, что WinAppSDK 2.1.3
 не включает host backdrop на этом билде (`accent=none`, err=87) — добавлен узкий вариант **Э1-AC**
-(accent policy на Win10 ставит сама GlassSettings через `Shared::SwcaBackdrop`, §7.1). Полный SWCA-движок
+(accent policy на Win10 ставит сама GlassSettings через `Shared::SwcaBackdrop`, §7.1), затем Э1-AC2
+(свой профиль вместо `Root`, §7.2) и Э1-AC3 (дефолт ET для тинта + материал под заставкой, §7.3). Полный SWCA-движок
 (ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4.
 **Область:** только окно `GlassSettings.exe` (`WinUIDesktopWin32WindowClass`) на Windows 10 (< 22000).
 Windows 11 не меняется; политика платформы (BlockList/self-inject) не пересматривается.
@@ -278,7 +279,7 @@ root-окон. С механикой accent policy оттуда приходил
 |---|---|
 | Акрил (`WindowBackdrop` = `System`/`Acrylic`/`Mica`/`MicaAlt` на Win10) | SWCA `ET4` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) |
 | Размытие (новый режим `Blur` = 4, только Win10) | SWCA `ET3` (`ACCENT_ENABLE_BLURBEHIND`) |
-| Тинт | тема GS: светлая `#F3F3F3` α 0.88 (`0xE0F3F3F3` ABGR), тёмная `#202020` α 0.90 (`0xE6202020`) — по решению от 2026-11-30 «как системный акрил» |
+| Тинт | дефолт ET: светлая `#DDDDDD` α 0.62 (`0x9EDDDDDD`), тёмная `#2B2B2B` α 0.25 (`0x412B2B2B`) — см. §7.3 |
 | Где | `Services/Win10BackdropProfile.cs`, нативный экспорт `GlassSettings_ApplyWin10WindowBackdrop(hwnd, dark, et, tint)` → `SetWindowBackdrop(hwnd, FALSE, tint, et)` |
 
 Механика платформы остаётся целиком: обрезка `0x200` + `DwmpUpdateAccentBlurRect`, 1px-толчок при
@@ -301,6 +302,34 @@ root-окон. С механикой accent policy оттуда приходил
 
 ---
 
+### 7.3. UPD: плотность по умолчанию — как в ET, заставка получает материал (Э1-AC3)
+
+Прогон Э1-AC2 показал: акрил **не просвечивает вовсе**. Причина — тинт. В SWCA-акриле Win10 нет
+ни шума, ни сатурации, ни радиуса размытия; видимая «плотность» задаётся только альфой
+`GradientColor`, и α 0.88/0.90 (плотность системного WinUI-акрила) на этом материале читается как
+сплошная плита. Исправлено:
+
+| Что | Было (Э1-AC2) | Стало (Э1-AC3) |
+|---|---|---|
+| Тинт светлой темы | `0xE0F3F3F3` (α 0.88) | `0x9EDDDDDD` (α 0.62) — `kDefaultLightGradientArgb` |
+| Тинт тёмной темы | `0xE6202020` (α 0.90) | `0x412B2B2B` (α 0.25) — `kDefaultDarkGradientArgb` |
+| Режим по умолчанию (`System`/`Mica`/`MicaAlt`) | `ET4` | `ET5` (современный акрил; на Win10 в `SwcaBackdrop` снимает `MODERN_ACRYLIC_RECIPE`, т.е. ≈ `ET4`) |
+| Режим `Acrylic` | `ET4` | `ET4` |
+| Режим `Blur` | `ET3` | `ET3` |
+
+Дефолты взяты из `RootSwcaRegistryQuery` — это те же цвета, с которыми платформа рисует ET на
+root-окнах (то есть «параметры по умолчанию, как в ET»). Чтения `Root` по-прежнему нет: значения —
+константы дефолта, а не пользовательский тинт обоев.
+
+**Заставка.** Материал ставится в `ActivateAtStartup` сразу за `Activate()` — до первого кадра
+заставки (`splash:backdrop`). Раньше акрил появлялся только в `RevealStartupShell`, а всё время
+сборки shell под заставкой окно стояло на сплошной подложке. Сплошной фон в
+`AttachStartupBackdrop` для Win10 больше не выставляется: он закрывал бы уже применённый акрил.
+Для режима «Размытие» (ET3) после первого кадра досылается повторное применение: легаси-блюр
+Win10 проявляется на изменении размера окна, а у заставки ресайза нет.
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
@@ -308,6 +337,7 @@ root-окон. С механикой accent policy оттуда приходил
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC3 | Дефолт ET для тинта (α 0.62/0.25), режим по умолчанию ET5, материал под заставкой сразу после `Activate` | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` (`ActivateAtStartup`, `ApplyStartupBackdropForSplash`), `Services/WindowBackdropService.cs` |
 | Э1-AC2 | Свой профиль материала окна GS (ET3/ET4 + тинт по теме GS) вместо `Root\Active|Inactive`; режим `Blur` в списке Win10; смена режима переприменяется | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Native/BackdropProbeNative.cpp`, `Core/Registry/AppPreferencesEnums.cs`, `Controls/AppSettingsPanel.xaml.cs`, `Strings/*/Resources.resw` |
 | Э1-AC | Win10: accent policy ставит GlassSettings (`Shared::SwcaBackdrop`), контроллер WinUI на Win10 не создаётся, повтор по resize/activate/theme/policy, фоном владеет сервис | **сделано** (по журналу 18363) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/Win10SwcaBackdropService.cs`, `Services/GlassWindowBackdrop.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э3 | Ступень B (свой движок + реестровый переключатель) | **отклонено** решением от 2026-11-30 | — |
@@ -340,19 +370,18 @@ root-окон. С механикой accent policy оттуда приходил
 ## 10. Открытые вопросы
 
 1. **Регресс Э4** — нужен прогон на Windows 10 (18363 ✅ получен, нужны 19045 и 17763) и Win11.
-   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC/Э1-AC2 ожидаемые строки:
-   `backdrop:target-connected swca(win10)` (контроллер WinUI на Win10 не создаётся) и
-   `win10-swca:apply dark=1 et=4 accent=4/0x200 tint=0xE6202020 owns=1`
-   (state 4 — акрил; `0x200` — обрезка accent по клиентской области; тинт — профиль GS: светлая
-   `0xE0F3F3F3`, тёмная `0xE6202020`, режим «Размытие» даёт `et=3 accent=3`). `owns=0` — accent встал
+   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC2/Э1-AC3 ожидаемые строки:
+   `splash:backdrop` (материал под заставкой), `backdrop:target-connected swca(win10)` (контроллер
+   WinUI на Win10 не создаётся) и `win10-swca:apply dark=1 et=5 accent=4/0x200 tint=0x412B2B2B owns=1`
+   (state 4 — акрил; `0x200` — обрезка accent по клиентской области; тинт — дефолт ET: светлая
+   `0x9EDDDDDD`, тёмная `0x412B2B2B`, режим «Размытие» даёт `et=3 accent=3`). `owns=0` — accent встал
    выключенным, окно обязано остаться на сплошном фоне.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
-3. **Плотность акрила на Win10** — зафиксирована в `Win10BackdropProfile` (α 0.88 светлая / 0.90 тёмная,
-   решение от 2026-11-30 «как системный акрил»). Если на реальном мониторе поверхность выглядит слабо
-   размытой, рычаг один — альфа тинта (или отдельный реестровый пресет, §7.2); радиуса/шума в
-   SWCA-акриле Win10 нет. Порядок проверки: сначала строка `win10-swca:apply … et=4 accent=4/0x200
-   tint=0xE6…` (материал доехал), затем визуальная плотность.
+3. **Плотность акрила на Win10** — дефолт ET (α 0.62 светлая / 0.25 тёмная, §7.3). Промежуточный
+   вариант «плотность системного WinUI-акрила» (α 0.88/0.90) отвергнут: на SWCA-акриле Win10 он
+   читается как сплошная плита, окно «не просвечивает». Если понадобится регулировка — только альфа
+   тинта (радиуса/шума/сатурации в SWCA-акриле Win10 нет), отдельным ключом GS.
 4. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
    `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
 
