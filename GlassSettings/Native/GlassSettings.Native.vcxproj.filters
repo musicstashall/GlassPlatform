@@ -29,4 +29,9 @@
   <ItemGroup><ClCompile Include="ReflectionProfilesNative.cpp" /></ItemGroup>
   <ItemGroup><ClCompile Include="OpenGlassDwmGuardNative.cpp" /></ItemGroup>
   <ItemGroup><ClCompile Include="BackdropProbeNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="BlockListNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="DefaultProcessListsNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="MaintenanceSetupTicketNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="RegistrySanityNative.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="SymbolModuleInfo.cpp" /></ItemGroup>
 </Project>

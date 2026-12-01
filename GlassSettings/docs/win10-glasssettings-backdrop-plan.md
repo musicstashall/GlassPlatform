@@ -427,6 +427,30 @@ win10-swca:apply dark=0 et=5 accent=nopolicy want=0x4DE6E6E6 owns=1 bg=null | �
 
 ---
 
+### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
+
+С виртуалки пришёл список из 20 «ошибок» `C1083` (`Windows.h`, `crtdbg.h`) и два `MSB8003`
+(`WindowsSDKDir не определено`), в том числе по `BackdropProbeNative.cpp`. Разбор: это одна причина —
+**на машине не установлен Windows SDK**. `MSB8003` печатает `Microsoft.CppBuild.targets`, когда
+`WindowsSDKDir` пуст; после этого ломается любой TU с `#include <Windows.h>` (в том числе
+`GlassShared/SharedPch.h` и старые файлы `GlassSettings/Native/*.cpp`, которые эти правки не трогали),
+а `crtdbg.h`/`yvals.h` падают из-за отсутствия `ucrt` того же SDK.
+
+Признаки, что виноват не код:
+
+- в списке есть файлы, которых наши коммиты не касались (`AtlasPreviewGenerator.cpp`,
+  `ShellSparsePackage.cpp`, `BlockListNative.cpp`, …);
+- ошибка всегда «первый инклюд `Windows.h`», без ошибок синтаксиса/типов;
+- на рабочей машине тот же коммит собирается.
+
+Лечение — установить Windows 11/10 SDK (и C++ v14.x ATL/MFC) через VS Installer; инструкция и запрет
+«лечить» это правкой кода/vcxproj — в [contributing/build.md](../../contributing/build.md)
+(раздел «MSB8003 + лавина C1083»). Со стороны репозитория сделан только гигиенический шаг: в
+`GlassSettings/Native/GlassSettings.Native.vcxproj.filters` досняты файлы, которые давно есть в
+`vcxproj`, но отсутствовали в списке фильтров (на сборку не влияет, чинит отображение в Solution Explorer).
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
