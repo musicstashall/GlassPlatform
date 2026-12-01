@@ -4,9 +4,9 @@
 не включает host backdrop на этом билде (`accent=none`, err=87) — добавлен узкий вариант **Э1-AC**
 (accent policy на Win10 ставит сама GlassSettings через `Shared::SwcaBackdrop`, §7.1), затем Э1-AC2
 (свой профиль вместо `Root`, §7.2) и Э1-AC3 (дефолт ET для тинта + материал под заставкой, §7.3). Полный SWCA-движок
-(ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4. По журналу `LogViewer-3.txt` закрыт
-разбор светлой темы: материал встаёт в обеих темах (`primed=1`), плотную светлую плиту давали слои
-WinUI — §7.8 (Э1-AC7).
+(ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4. По журналам `LogViewer-3/4.txt` закрыт
+разбор светлой темы: материал встаёт в обеих темах (`primed=1`), плиту давала сумма слоёв и белого
+тинта — §7.8/§7.9 (Э1-AC7, Э1-AC8). §7.9 также меняет семантику режима «Системный» на Win10.
 **Область:** только окно `GlassSettings.exe` (`WinUIDesktopWin32WindowClass`) на Windows 10 (< 22000).
 Windows 11 не меняется; политика платформы (BlockList/self-inject) не пересматривается.
 
@@ -478,6 +478,47 @@ hosted-диалога) намеренно плотная: это отдельн�
 
 ---
 
+### 7.9. UPD: «Системный» = без бэкдропа, тёмная плотнее, светлая прозрачнее (Э1-AC8)
+
+Журнал `LogViewer-4.txt` (18363, светлая тема) — подтверждение, что слои применились:
+
+```
++945ms  win10-swca:apply primed=1 dark=0 et=4 accent=nopolicy want=0x4DFFFFFF owns=1 bg=null
++4164ms backdrop:revealed | … | bg=null | theme=light | surfaces=layer:0x3D card:0x57 alt:0x66
++15232ms win10-swca:apply primed=1 dark=0 et=3 accent=nopolicy want=0x4DFFFFFF   (Размытие)
++21348ms win10-swca:apply primed=1 dark=0 et=5 accent=nopolicy want=0x4DFFFFFF   (Системный!)
++27689ms backdrop:mode=Acrylic swca(win10)
+```
+
+`surfaces=layer:0x3D card:0x57 alt:0x66` — перекрытие из `App.xaml` **работает** (не `0x80/0xB3/
+0xFF`). Тем не менее визуально акрила нет: сумма «слой α .24 + карточка α .34 + белый тинт α .30»
+поверх размытия даёт ровную светлую заливку. И отдельный дефект: `mode=System → et=5`, то есть
+пункт «Системный» применял тот же акрил, что и «Акрил».
+
+| Требование | Как сделано |
+|---|---|
+| Тёмная: ещё плотнее | тинт α 0.55 → **0.75** (`0xBF2B2B2B`). Потолок 0.80: α 0.88/0.90 ранее отвергнута как «акрил не просвечивает» |
+| Светлая: акрил не подтверждается | α тинта 0.30 → **0.22** (`0x38FFFFFF`) **и** слои ещё прозрачнее: `LayerFillColorDefault` .24 → **.15** (`#26`), `CardBackgroundFillColorDefault` .34 → **.24** (`#3D`), Secondary .26 → **.18** (`#2E`), `LayerFillColorAlt` .40 → **.30** (`#4D`), `LayerOnAcrylic` .15 → **.10** (`#1A`) |
+| «Системный» = без бэкдропа | `Win10BackdropProfile.Resolve(System)` → `EffectType 0`; `Win10SwcaBackdropService.ApplyNone` снимает accent (`GlassSettings_ClearWin10WindowBackdrop`) и ставит **дефолтный системный фон** (`SolidBackgroundFillColorBaseBrush`), `OwnsMaterial=false`. Идемпотентно по ключу, троттлинг/подавление — как у обычного применения |
+| «Системный» на старте | `WindowBackdropService.AttachStartupBackdrop`: при этом режиме `SystemBackdrop` не присваивается вовсе (прозрачность острова не нужна), сразу ставится сплошной фон — метка `backdrop:startup-system`. Иначе окно стартовало бы прозрачным и светило desktop до первого `ApplyNone` |
+| Возврат из «Системного» | `ApplyNow` видит новый ключ (`EffectType 4/3`) и применяет материал заново; досылы (`ReassertAfterFrame`) в этом режиме не сбрасывают `_lastAppliedKey`, чтобы не дёргать снятие accent по кругу |
+| UI | пункт переименован в «Системный (без эффекта)» / “System (no effect)”, описание карточки уточнено: «Системный — без эффекта, обычный фон приложения» |
+
+Ожидаемые строки после прогона:
+
+```
+win10-swca:apply primed=1 dark=1 et=4 want=0xBF2B2B2B …      (тёмная, акрил — плотнее)
+win10-swca:apply primed=1 dark=0 et=4 want=0x38FFFFFF …      (светлая, акрил — прозрачнее)
+backdrop:revealed … surfaces=layer:0x26 card:0x3D alt:0x4D   (слои ещё прозрачнее)
+win10-swca:none off=1 owns=0 bg=solid:#FF… theme=…           (режим «Системный»)
+```
+
+`win10-swca:none` — новая метка: accent снят, фоном владеет сплошная кисть, окно выглядит как
+обычное приложение. Если после смены «Системный» → «Акрил» материал не возвращается, значит
+`ClearWin10WindowBackdrop` прошёл, но ключ не сменился — смотреть пару строк `mode=…` и `apply`.
+
+---
+
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
 
 С виртуалки пришёл список из 20 «ошибок» `C1083` (`Windows.h`, `crtdbg.h`) и два `MSB8003`
@@ -509,6 +550,7 @@ hosted-диалога) намеренно плотная: это отдельн�
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC8 | «Системный» = без бэкдропа (accent снимается, дефолтный системный фон); тёмный тинт α 0.75; светлый α 0.22 и слои .15/.24/.18/.30/.10 | **сделано** (2026-12-01, нужен прогон) | `Services/Win10BackdropProfile.cs`, `Services/Win10SwcaBackdropService.cs`, `App.xaml`, `Strings/{en-US,ru-RU}/Resources.resw` |
 | Э1-AC7 | Светлая тема: полупрозрачные слои `Layer`/`Card` в `App.xaml` (причина «акрила нет»), α тинта 0.30; тёмная уплотнена до 0.55; в лог добавлены фактические альфы `surfaces=` | **сделано** (2026-12-01, нужен прогон) | `App.xaml`, `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs` |
 | Э1-AC6 | Проверяемый успех по `IsWin10AcrylicPrimed`, досыл после кадра (`ReassertAfterFrame`), плотность α 0.45/0.40, метка `primed=` | **сделано** (2026-11-30, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/Win10SwcaBackdropService.cs`, `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` |
 | Э1-AC5 | Хотфикс петли «применение → 1px-толчок → DidSizeChange → применение»: идемпотентность по ключу без GWCA, события только после shell, подавление 400 мс, лимит 4/с, лог по изменению | **сделано** (2026-11-30, требует прогона) | `Services/Win10SwcaBackdropService.cs`, `Services/WindowBackdropDiagnostics.cs`, `MainWindow.xaml.cs` |
@@ -537,7 +579,7 @@ hosted-диалога) намеренно плотная: это отдельн�
 | прозрачность выкл | сплошной фон темы | то же | то же |
 | Battery Saver вкл | фолбэк | фолбэк | Mica не страдает |
 | maximize → restore | материал сохраняется | то же | то же |
-| смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3) | то же | то же (Mica/Acrylic) |
+| смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3); «Системный» снимает материал (`win10-swca:none`) | то же | то же (Mica/Acrylic) |
 | RDP | фолбэк | фолбэк | фолбэк |
 | x86 сборка | ок | ок | ок |
 
@@ -554,21 +596,26 @@ hosted-диалога) намеренно плотная: это отдельн�
    выключенным, окно обязано остаться на сплошном фоне.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
-3. **Плотность акрила на Win10** (§7.8): **тёмная α 0.55** (`0x8C2B2B2B` — просьба «уплотнить»),
-   **светлая α 0.30** (`0x4DFFFFFF`). Плотность в светлой теме задаётся не тинтом, а слоями XAML —
-   см. п. 4. Отвергнуты: «плотность системного WinUI-акрила» α 0.88/0.90 (сплошная плита), дефолт ET
+3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),
+   **светлая α 0.22** (`0x38FFFFFF`). Плотность в светлой теме — это сумма «слои + тинт»,
+   поэтому движемся с двух сторон: тинт ниже, слои прозрачнее — см. п. 4. Отвергнуты: «плотность системного WinUI-акрила» α 0.88/0.90 (сплошная плита), дефолт ET
    для светлой темы α 0.62 и α 0.45/0.30 как «лечение» светлой темы (тинт под слоями — картинка не
    менялась). Радиуса/шума/сатурации в SWCA-акриле Win10 нет — только альфа тинта.
 4. **Плотность поверхностей XAML** (§7.8) — Light-значения WinUI-слоёв почти непрозрачны
    (`CardBackgroundFillColorDefault` α .70 белым, `LayerFillColorDefault` α .50, `LayerFillColorAlt`
    непрозрачный), из-за чего материал не виден; в Dark они же α .05–.30. Перекрыты в
-   `App.xaml`/`ThemeDictionaries/Light`: `#57FFFFFF` / `#3DFFFFFF` / `#66FFFFFF` (+ Secondary α .26,
-   `LayerOnAcrylic` α .15). Dark намеренно не переопределён — там плотность даёт тинт. Если после
+   `App.xaml`/`ThemeDictionaries/Light`: `#3DFFFFFF` (.24) / `#26FFFFFF` (.15) / `#4DFFFFFF` (.30)
+   (+ Secondary .18, `LayerOnAcrylic` .10). Dark намеренно не переопределён — там плотность даёт
+   тинт. Если акрил в светлой теме всё ещё не читается, следующий шаг — не нулевая альфа слоёв
+   (читаемость), а проверка того, что материал вообще доходит до DWM на этой машине (RDP/GPU). Если после
    прогона светлая тема всё ещё плотная, смотреть `surfaces=` в `backdrop:revealed`: `card:0xB3` =
    перекрытие не применилось (тогда порядок/ключ словаря), `card:0x57` = применилось и искать надо
    не в слоях.
-5. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
-   `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
+5. **Дефолт `WindowBackdrop`** — оставлен `System`. **Семантика изменилась (§7.9):** на Win10
+   `System` = без бэкдропа + дефолтный системный фон, поэтому «из коробки» окно непрозрачное, а
+   материал включается выбором «Акрил»/«Размытие». На Win11 `System` по-прежнему → Mica.
+   `Mica`/`MicaAlt` с Win11-профиля на Win10 применяются как акрил (`NormalizeForCurrentOs`), само
+   значение в реестре не переписывается.
 
 ---
 

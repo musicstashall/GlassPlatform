@@ -23,37 +23,39 @@
                 WinUI считает их в расчёте на НЕПРОЗРАЧНОЕ окно, и в Light-теме они почти
                 плотные, а в Dark — почти прозрачные:
 
-                    кисть                              Light        Dark
-                    LayerFillColorDefault              #80FFFFFF     #4C3A3A3A   (α .50 / .30)
-                    CardBackgroundFillColorDefault     #B3FFFFFF     #0DFFFFFF   (α .70 / .05)
-                    CardBackgroundFillColorSecondary   #80F6F6F6     #08FFFFFF
-                    LayerFillColorAlt                  #FFFFFF       #0DFFFFFF   (α 1.00 / .05)
-                    LayerOnAcrylicFillColorDefault     #40FFFFFF     #09FFFFFF
+                    кисть                              Light (WinUI)  →  Light (здесь)   Dark (WinUI)
+                    LayerFillColorDefault              #80FFFFFF .50  →  #26FFFFFF .15    #4C3A3A3A .30
+                    CardBackgroundFillColorDefault     #B3FFFFFF .70  →  #3DFFFFFF .24    #0DFFFFFF .05
+                    CardBackgroundFillColorSecondary   #80F6F6F6 .50  →  #2EF6F6F6 .18    #08FFFFFF
+                    LayerFillColorAlt                  #FFFFFF  1.00  →  #4DFFFFFF .30    #0DFFFFFF .05
+                    LayerOnAcrylicFillColorDefault     #40FFFFFF .25  →  #1AFFFFFF .10    #09FFFFFF
 
                 Отсюда и дефект «в светлой теме акрила нет»: в тёмной теме карточки α .05 —
                 материал за ними виден; в светлой те же карточки α .70 белым, и прозрачное
                 окно читается как сплошная светлая плита, хотя accent policy стоит
                 (журнал 18363: `primed=1 dark=0`, `bg=null`). Тинт тут бессилен — он ПОД этим
-                слоем (α .45/.30/.20 дали одинаковую картинку).
+                слоем (α .62/.45/.30 дали одну и ту же картинку).
 
-                Поэтому перекрываем только Light и только поверхности: α снижена до уровня, при
-                котором материал читается, цвет остаётся светлым — контраст текста не страдает.
+                Первый заход (.24/.34/.26) подтвердился в журнале (`surfaces=layer:0x3D
+                card:0x57 alt:0x66`), но акрила на экране всё равно не было: слой + карточка +
+                белый тинт α .30 складываются в плотную заливку. Поэтому α снижена ещё раз:
+                материал должно быть видно, а читаемость держат светлые тона, а не плотность.
                 Плотность тёмной темы не меняем: там её задаёт тинт (Win10BackdropProfile).
                 Записи главного словаря приоритетнее merged, так что порядок слияния не важен;
                 фактические значения видны в логе `surfaces:` (WindowBackdropDiagnostics).
             -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <!-- Слой под контентом (~35 мест): α .50 → .24 (#3D). -->
-                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#3DFFFFFF" />
-                    <!-- Основная поверхность карточек: α .70 → .34 (#57). -->
-                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#57FFFFFF" />
-                    <!-- Строка/чередование: α .50 → .26 (#42). -->
-                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#42F6F6F6" />
-                    <!-- Подложка превью/инфо-блоков: было непрозрачным белым, стало α .40 (#66). -->
-                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#66FFFFFF" />
-                    <!-- Слой поверх in-app акрила (файловый пикер): α .25 → .15 (#26). -->
-                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#26FFFFFF" />
+                    <!-- Слой под контентом (~35 мест): α .50 → .15 (#26). -->
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#26FFFFFF" />
+                    <!-- Основная поверхность карточек: α .70 → .24 (#3D). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#3DFFFFFF" />
+                    <!-- Строка/чередование: α .50 → .18 (#2E). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#2EF6F6F6" />
+                    <!-- Подложка превью/инфо-блоков: было непрозрачным белым, стало α .30 (#4D). -->
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#4DFFFFFF" />
+                    <!-- Слой поверх in-app акрила (файловый пикер): α .25 → .10 (#1A). -->
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#1AFFFFFF" />
                 </ResourceDictionary>
                 <!--
                     Dark: ровно значения WinUI (не меняем вид). Нужен, потому что у каждого словаря

@@ -127,6 +127,8 @@ internal static class Win10SwcaBackdropService
             _attached = false;
         }
 
+        // Accent policy живёт на HWND и умирает вместе с окном, поэтому на выходе её не снимаем:
+        // лишний вызов показал бы «пустое» окно под шторой в последние ~100 мс жизни процесса.
         _reapplyTimer?.Stop();
         _reapplyTimer = null;
         _lastAppliedKey = null;
@@ -181,6 +183,13 @@ internal static class Win10SwcaBackdropService
         var profile = Win10BackdropProfile.Resolve(
             GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
             dark);
+
+        // «Системный» на Win10 — это отсутствие материала, а не ещё один акрил: снимаем accent
+        // policy и отдаём окно дефолтному системному фону (On = false, сплошная кисть ниже).
+        // Раньше сюда приходил ET5, поэтому пункт «Системный» визуально дублировал «Акрил».
+        if (profile.IsNone)
+            return ApplyNone(hwnd, currentKey);
+
         // 1px-толчок внутри SwcaBackdrop придёт к нам как DidSizeChange/WM_SIZE: на это время
         // изменения окна игнорируются, иначе получается бесконечная петля переприменений.
         // Подавление снимается по таймеру, а не сразу: события приходят и после возврата
@@ -231,6 +240,43 @@ internal static class Win10SwcaBackdropService
                     + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}"
                 : $"win10-swca:apply primed=1 dark={(dark ? 1 : 0)} et={profile.EffectType} accent=nopolicy "
                     + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}");
+        return true;
+    }
+
+    /// <summary>
+    /// Режим «Системный»: снять accent policy с окна и показать дефолтный системный фон.
+    /// Идемпотентно по тому же ключу — повторные события окна ничего не делают.
+    /// </summary>
+    private static bool ApplyNone(IntPtr hwnd, string key)
+    {
+        if (string.Equals(_lastAppliedKey, key, StringComparison.Ordinal))
+            return false;
+
+        _applying = true;
+        _suppressUntil = NowMs + 400;
+        try
+        {
+            NativeHostInterop.ClearWin10WindowBackdrop(hwnd);
+        }
+        finally
+        {
+            _applying = false;
+        }
+
+        _lastAppliedKey = key;
+        OwnsMaterial = false;
+        SyncRootOwnership();
+
+        var bg = WindowBackdropDiagnostics.DescribeRootBackground(_rootGrid);
+        if (!string.Equals(_lastLoggedKey, "none|" + bg, StringComparison.Ordinal))
+        {
+            _lastLoggedKey = "none|" + bg;
+            WindowBackdropDiagnostics.Trace(
+                _window,
+                $"win10-swca:none off=1 owns=0 {bg} "
+                + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")}");
+        }
+
         return true;
     }
 
@@ -303,8 +349,12 @@ internal static class Win10SwcaBackdropService
         if (_reassertPending)
         {
             // Досыл = «сделать ещё раз при том же ключе»: пересборка accent на уже отрисованном окне.
+            // Для «Системного» повтор бессмысленен (снимать нечего), но и вреден: ApplyNone
+            // увидел бы тот же ключ и не тронул состояние — поэтому сбрасываем ключ только когда
+            // материал должен быть.
             _reassertPending = false;
-            _lastAppliedKey = null;
+            if (!Win10BackdropProfile.IsNoneMode())
+                _lastAppliedKey = null;
         }
 
         // Ключ (тема|zoomed|режим|тинт) и частоту проверяет ApplyNow. Раньше здесь стояла ещё

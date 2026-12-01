@@ -26,6 +26,16 @@ public static class WindowBackdropService
         // (SetHasTransparentBackground в put_SystemBackdrop, §2 плана). Оно не зависит от того,
         // поддержал ли WinAppSDK-контроллер материал, поэтому на Win10 гейт IsAnyMaterialSupported
         // не применяется: если SWCA ничего не поставит, фон вернёт OwnsMaterial=false.
+        // Режим «Системный» на Win10 — это отказ от материала: прозрачным окно иметь нельзя,
+        // иначе сквозь него будет desktop. Сплошной фон ставит SWCA-путь (ApplyNow → ApplyNone),
+        // а SystemBackdrop (и прозрачность острова) не нужен вовсе.
+        if (Win10SwcaBackdropService.IsApplicable() && Win10BackdropProfile.IsNoneMode())
+        {
+            ApplySolidRootBackground(rootGrid);
+            WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-system");
+            return;
+        }
+
         if (Win10SwcaBackdropService.IsApplicable() || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try

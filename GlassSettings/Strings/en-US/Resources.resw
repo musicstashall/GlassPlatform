@@ -219,11 +219,11 @@
   <data name="AppSettings_ThemeDark" xml:space="preserve"><value>Dark</value></data>
   <data name="AppSettings_ThemeSystem" xml:space="preserve"><value>System</value></data>
   <data name="AppSettings_BackdropHeader" xml:space="preserve"><value>Background behind window</value></data>
-  <data name="AppSettings_BackdropDescription" xml:space="preserve"><value>Choose the backdrop effect type</value></data>
+  <data name="AppSettings_BackdropDescription" xml:space="preserve"><value>Window material. "System" means no effect — the regular app background</value></data>
   <data name="AppSettings_BackdropTypeLabel" xml:space="preserve"><value>Effect type</value></data>
   <data name="AppSettings_BackdropAcrylic" xml:space="preserve"><value>Acrylic</value></data>
   <data name="AppSettings_BackdropBlur" xml:space="preserve"><value>Blur</value></data>
-  <data name="AppSettings_BackdropSystem" xml:space="preserve"><value>System</value></data>
+  <data name="AppSettings_BackdropSystem" xml:space="preserve"><value>System (no effect)</value></data>
   <data name="AppSettings_BusyOverlayHeader" xml:space="preserve"><value>Busy overlay</value></data>
   <data name="AppSettings_BusyOverlayDescription" xml:space="preserve"><value>Window appearance when unavailable, for example under a dialog</value></data>
   <data name="AppSettings_BusyOverlayModeAcrylic" xml:space="preserve"><value>Acrylic</value></data>
