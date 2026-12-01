@@ -865,9 +865,37 @@ Runtime-переключение темы из панели GS помечает�
 native-fault-diagnostics=installed
 backdrop:win10-host-brush=transparent-black
 host=connected brush=transparent-black ... configTheme=Dark
-pix=(NativeBlur,overlay=1) win(...) screen(...)
+pix=(NativeBlur,overlay=1,splash=0) win(...) screen(...)
 apply:skip-duplicate ... snapshot=theme=Dark;backdrop=Blur;overlay=AcrylicChrome
 ```
+
+### 7.16. Прогон 18363 после AC14: полнооконная Light-штора и слишком поздняя application-theme
+
+Второй append-log подтвердил transparent-black host, native owner и успешные ET3/ET4 writes.
+Native faults нет, все четыре процесса имеют штатный `Session END`. Новый решающий признак:
+
+- Dark Acrylic/Blur видимы при тех же native-параметрах;
+- в проблемных Light/System→Light кадрах `dialogVisible=1`, `busyVisible=1`, `overlay=1`, а итоговый
+  кадр почти сплошной белый (`l=249/250`);
+- полнооконный `WindowBusyOverlayFill` был `AcrylicBrush`. На прозрачном Win10 composition host
+  его Light fallback закрывал desktop SWCA белой XAML-поверхностью;
+- при старте с сохранённой темой, отличной от системной, поздняя запись
+  `Application.RequestedTheme` из `OnLaunched` стабильно падала с `0x80131515`. Поэтому splash
+  строился из ресурсов системной темы даже при правильно выбранном native tint.
+
+Исправление AC15:
+
+1. На Win10 busy overlay сохраняет прежний цвет/альфу chrome, но использует полупрозрачный
+   `SolidColorBrush`, а не полнооконный in-app AcrylicBrush. Он больше не создаёт собственный
+   белый composition fallback поверх ET3/ET4. Win11 сохраняет прежний brush path.
+2. `Application.RequestedTheme` устанавливается в конструкторе `App` **до** `InitializeComponent`;
+   `OnLaunched` теперь только проверяет и логирует `preInitialize=...`, без запрещённой повторной
+   записи.
+3. Сохранённый Win10 ET ставится на скрытый HWND до `Activate()`, затем один раз принудительно
+   подтверждается на уже видимом окне. Это убирает окно между первым DWM-кадром и прежним
+   `ApplySplash` после показа.
+4. `backdrop:splash-frame` теперь содержит pixel probe. После закрытия busy overlay отдельно
+   пишутся чистые `backdrop:overlay-hidden:frame` и `:settled` с `overlay=0`.
 
 ---
 
@@ -897,12 +925,14 @@ apply:skip-duplicate ... snapshot=theme=Dark;backdrop=Blur;overlay=AcrylicChrome
 
 ## 8. Статус работ
 
-> **Э1-AC14 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). `GlassWindowBackdrop` явно назначает
-> target кисть transparent black, а shell подтверждает SWCA перед первым кадром. Разбор — §7.15.
+> **Э1-AC15 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Full-window busy chrome больше не создаёт
+> белый Acrylic fallback, application-theme ставится до App.xaml, а сохранённый ET — до показа
+> HWND с подтверждением после `Activate()`. Разбор — §7.16.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
+| Э1-AC15 | Удалён full-window Acrylic fallback busy-шторы; application-theme до App.xaml; hidden-HWND splash prime; pixel probe splash/после overlay | **сделано** (2026-12-01, нужен прогон 18363) | `App.xaml.cs`, `Services/{AppThemeService,WindowBusyOverlayService,Win10SwcaBackdropService,WindowBackdropDiagnostics}.cs`, `MainWindow.xaml.cs` |
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1-AC14 | Явный transparent-black host Win10; forced write между splash/shell; единый theme pipeline без SWCA на сыром `WM_SETTINGCHANGE`; dedup RegNotify; pixel probe при overlay; native-fault marker | **сделано** (2026-12-01, нужен прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService,WindowBackdropDiagnostics,AppPreferencesCoordinator,GlassSettingsDiagnosticLog,NativeHostInterop.Backdrop}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
@@ -947,11 +977,12 @@ apply:skip-duplicate ... snapshot=theme=Dark;backdrop=Blur;overlay=AcrylicChrome
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC14 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.13/§7.15: `brush=transparent-black`,
+1. **Регресс Э4** — нужен прогон Э1-AC15 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.13/§7.16: `brush=transparent-black`,
    `reason=acrylic et=4 state=4 owner=NativeAcrylic`, `reason=blur et=3 state=3 owner=NativeBlur`,
-   `reason=system et=0 state=0 owner=None`. `splash:backdrop` должен сразу иметь сохранённый
-   native owner, а до `shell:ready` должен быть второй forced write того же режима;
+   `reason=system et=0 state=0 owner=None`. `backdrop:splash-prime-hidden` должен предшествовать
+   `activate:begin`, затем `phase=splash-visible`; первый splash pixel и чистые
+   `backdrop:overlay-hidden:*` должны показывать ожидаемую тему/материал;
    `read=unavailable(87)` на 18363 допустим и не является отказом записи.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.

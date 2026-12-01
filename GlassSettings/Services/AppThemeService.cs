@@ -6,52 +6,81 @@ namespace GlassSettings.Services;
 /// <summary>Тема окна GlassSettings: пользовательский выбор или следование системе.</summary>
 public static class AppThemeService
 {
+    private static string _preInitializeResult = "not-called";
+
     public static bool ShouldFollowDesktopTheme() =>
         GlassSettingsRegistry.ReadAppTheme() == AppThemeMode.System;
 
     /// <summary>
-    /// Задать Application.RequestedTheme до создания первого окна.
-    /// После InitializeComponent окна WinUI бросает COMException при смене темы приложения.
+    /// Единственная допустимая точка смены <see cref="Application.RequestedTheme"/>:
+    /// конструктор App до <c>InitializeComponent()</c>. В OnLaunched WinUI 3 2.1.3 уже
+    /// возвращает COMException 0x80131515, если тема отличается от системной.
     /// </summary>
+    public static void ApplyApplicationThemeBeforeInitialize(Application application)
+    {
+        try
+        {
+            var mode = GlassSettingsRegistry.ReadAppTheme();
+            var target = ResolveApplicationTheme(mode);
+            var before = application.RequestedTheme;
+            if (before != target)
+                application.RequestedTheme = target;
+            _preInitializeResult = $"ok mode={mode} requested={before}->{application.RequestedTheme}";
+        }
+        catch (Exception ex)
+        {
+            // Файловый logger намеренно ещё не запущен: второй instance не должен создавать
+            // новую сессию до SingleInstance.TryAcquire(). Результат допечатается в OnLaunched.
+            _preInitializeResult = $"failed 0x{ex.HResult:X8} {ex.GetType().Name}";
+        }
+    }
+
+    /// <summary>Проверить и залогировать тему, установленную до загрузки App.xaml.</summary>
     public static void ApplyApplicationThemeAtStartup()
     {
         try
         {
             var mode = GlassSettingsRegistry.ReadAppTheme();
-            ApplicationTheme target;
-
-            if (mode == AppThemeMode.System)
-            {
-                var elementTheme = WindowThemeBootstrap.ResolveElementTheme();
-                if (elementTheme == ElementTheme.Default)
-                {
-                    var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
-                    target = isDark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-                }
-                else
-                {
-                    target = elementTheme == ElementTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-                }
-            }
-            else
-            {
-                target = mode == AppThemeMode.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
-            }
-
+            var target = ResolveApplicationTheme(mode);
             var before = Application.Current.RequestedTheme;
             GlassSettingsDiagnosticLog.Write(
                 "Theme",
-                $"startup-application-theme: begin gsMode={mode} before={before} target={target}");
+                $"startup-application-theme: begin gsMode={mode} before={before} target={target} "
+                + $"preInitialize={_preInitializeResult}");
+
+            // Нормальный путь уже совпадает. Повторная запись после InitializeComponent запрещена;
+            // не маскируем исходную ошибку второй гарантированно неудачной попыткой.
             if (before != target)
-                Application.Current.RequestedTheme = target;
+            {
+                GlassSettingsDiagnosticLog.Write(
+                    "Theme",
+                    $"startup-application-theme: mismatch requested={before} target={target}; "
+                    + "runtime write skipped");
+                return;
+            }
+
             GlassSettingsDiagnosticLog.Write(
                 "Theme",
-                $"startup-application-theme: end gsMode={mode} requested={Application.Current.RequestedTheme}");
+                $"startup-application-theme: end gsMode={mode} requested={before}");
         }
         catch (Exception ex)
         {
             GlassSettingsDiagnosticLog.WriteException("Theme", "ApplyApplicationThemeAtStartup failed", ex);
         }
+    }
+
+    private static ApplicationTheme ResolveApplicationTheme(AppThemeMode mode)
+    {
+        if (mode != AppThemeMode.System)
+            return mode == AppThemeMode.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
+
+        var elementTheme = WindowThemeBootstrap.ResolveElementTheme();
+        if (elementTheme != ElementTheme.Default)
+            return elementTheme == ElementTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
+
+        return AppThemeVisualResolver.ResolveIsDarkMode()
+            ? ApplicationTheme.Dark
+            : ApplicationTheme.Light;
     }
 
     public static void ApplyFromRegistry(FrameworkElement root, string source = "registry") =>

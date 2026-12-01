@@ -126,13 +126,21 @@ internal static class Win10SwcaBackdropService
         _suppressUntil = 0;
     }
 
-    public static bool ApplySplash()
+    public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
     {
         if (_window is not { } window)
             return false;
 
+        // Первый SWCA policy ставится ещё на скрытый HWND до Activate(), чтобы первый видимый
+        // DWM-кадр и естественный initial-size commit уже знали сохранённый ET. После Activate()
+        // запись повторяется на подключённой и видимой composition target.
+        if (forceNativeWrite)
+        {
+            _lastAccentAttempt = null;
+            WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={_mode} phase=splash-visible");
+        }
         ApplyCurrent();
-        WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, "backdrop:splash-active");
+        WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
         return true;
     }
 

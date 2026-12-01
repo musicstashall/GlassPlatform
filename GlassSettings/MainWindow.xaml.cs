@@ -81,8 +81,10 @@ public sealed partial class MainWindow : Window
     private bool _startupActivated;
     private bool _startupPostNavScheduled;
 
-    internal bool IsBackdropSampleObscured => StartupSplash.Visibility == Visibility.Visible
-        || HostedDialogHost.Visibility == Visibility.Visible || WindowBusyOverlay.Visibility == Visibility.Visible;
+    internal bool IsBackdropSampleObscured => HostedDialogHost.Visibility == Visibility.Visible
+        || WindowBusyOverlay.Visibility == Visibility.Visible;
+
+    internal bool IsStartupSplashVisible => StartupSplash.Visibility == Visibility.Visible;
 
     internal void ActivateAtStartup()
     {
@@ -100,12 +102,19 @@ public sealed partial class MainWindow : Window
         try
         {
             CompositionTarget.Rendered += OnStartupSplashRendered;
+            Win10SwcaBackdropService.Attach(this, RootGrid);
+            if (Win10SwcaBackdropService.ApplySplash(phase: "backdrop:splash-prime-hidden"))
+                StartupPhaseTrace.MarkWindow("splash:backdrop-primed", this);
+
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
-            Win10SwcaBackdropService.Attach(this, RootGrid);
-            if (Win10SwcaBackdropService.ApplySplash())
+            if (Win10SwcaBackdropService.ApplySplash(
+                    forceNativeWrite: true,
+                    phase: "backdrop:splash-active"))
+            {
                 StartupPhaseTrace.MarkWindow("splash:backdrop", this);
+            }
         }
         catch (Exception ex)
         {
@@ -126,7 +135,10 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        WindowBackdropDiagnostics.TraceWin10Snapshot(this, RootGrid, "backdrop:splash-frame");
+        WindowBackdropDiagnostics.TraceWin10Snapshot(
+            this,
+            RootGrid,
+            $"backdrop:splash-frame | {WindowBackdropDiagnostics.DescribePixelProbe()}");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
     }
 
@@ -1806,6 +1818,10 @@ public sealed partial class MainWindow : Window
 
         WindowBusyOverlay.Visibility = Visibility.Collapsed;
         WindowBusyOverlayService.RaiseOverlayBecameIdle();
+        WindowBackdropDiagnostics.TraceAfterWin10OverlayHidden(
+            this,
+            RootGrid,
+            "backdrop:overlay-hidden");
     }
 
     /// <summary>После hosted-диалога / шторы — sync session notice с финальным dirty.</summary>

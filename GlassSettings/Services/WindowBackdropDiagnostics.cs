@@ -35,6 +35,7 @@ internal static class WindowBackdropDiagnostics
     private static readonly HashSet<string> MarkedPhases = new(StringComparer.Ordinal);
 
     private static Action? _cancelModeTrace;
+    private static Action? _cancelOverlayTrace;
 
     public static string DescribeSupport()
     {
@@ -179,6 +180,55 @@ internal static class WindowBackdropDiagnostics
         _cancelModeTrace = null;
     }
 
+    /// <summary>
+    /// Чистый кадр после снятия полнооконной busy-шторы. Theme-transition samples внутри
+    /// диалога помечены overlay=1 и показывают итоговую композицию со шторой; этот зонд
+    /// отдельно подтверждает, что сам native backdrop остаётся видим после её закрытия.
+    /// </summary>
+    public static void TraceAfterWin10OverlayHidden(Window window, Panel? root, string phase)
+    {
+        if (!Win10SwcaBackdropService.IsApplicable())
+            return;
+
+        _cancelOverlayTrace?.Invoke();
+        var timer = window.DispatcherQueue.CreateTimer();
+        var active = true;
+        _cancelOverlayTrace = Cancel;
+        CompositionTarget.Rendered += OnRendered;
+        timer.Interval = TimeSpan.FromMilliseconds(250);
+        timer.IsRepeating = false;
+        timer.Tick += OnDelayedSample;
+        timer.Start();
+
+        void OnRendered(object? sender, RenderedEventArgs args)
+        {
+            if (!active || root?.XamlRoot?.IsHostVisible != true)
+                return;
+
+            CompositionTarget.Rendered -= OnRendered;
+            TraceWin10Snapshot(window, root, $"{phase}:frame | {DescribePixelProbe()}");
+        }
+
+        void OnDelayedSample(DispatcherQueueTimer sender, object args)
+        {
+            if (!active)
+                return;
+
+            Cancel();
+            _cancelOverlayTrace = null;
+            if (root?.XamlRoot?.IsHostVisible == true)
+                TraceWin10Snapshot(window, root, $"{phase}:settled | {DescribePixelProbe()}");
+        }
+
+        void Cancel()
+        {
+            active = false;
+            CompositionTarget.Rendered -= OnRendered;
+            timer.Tick -= OnDelayedSample;
+            timer.Stop();
+        }
+    }
+
     public static void TraceWin10Snapshot(Window window, Panel? root, string phase)
     {
         if (Win10SwcaBackdropService.IsApplicable())
@@ -195,6 +245,7 @@ internal static class WindowBackdropDiagnostics
         if (window is null)
             return "pix=none(window)";
         var overlay = window is MainWindow { IsBackdropSampleObscured: true };
+        var splash = window is MainWindow { IsStartupSplashVisible: true };
 
         IntPtr hwnd;
         try
@@ -218,7 +269,8 @@ internal static class WindowBackdropDiagnostics
         var screenStats = Measure(hwnd, fromScreen: true);
         // При открытом dialog/busy overlay центр показывает именно дефектную итоговую
         // composition-поверхность. Раньше этот самый важный кадр терялся как skip(overlay).
-        return $"pix=({owner},overlay={(overlay ? 1 : 0)}) win({windowStats}) screen({screenStats})";
+        return $"pix=({owner},overlay={(overlay ? 1 : 0)},splash={(splash ? 1 : 0)}) "
+            + $"win({windowStats}) screen({screenStats})";
     }
 
     private static string Measure(IntPtr hwnd, bool fromScreen)

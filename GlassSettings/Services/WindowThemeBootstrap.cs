@@ -5,7 +5,7 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Синхронизация ElementTheme окна GlassSettings с AppsUseLightTheme (Personalize).
-/// Application.RequestedTheme — только в AppThemeService.ApplyApplicationThemeAtStartup (до первого окна).
+/// Application.RequestedTheme — только в AppThemeService.ApplyApplicationThemeBeforeInitialize (до App.xaml).
 /// </summary>
 public static class WindowThemeBootstrap
 {
