@@ -145,6 +145,9 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
+        // Акрил применялся до первого кадра (до Reveal): на Win10 шейдер акрила иногда
+        // инициализируется только при изменении размера уже отрисованного окна — досыл один раз.
+        Win10SwcaBackdropService.ReassertAfterFrame();
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
     }
 
@@ -327,6 +330,8 @@ public sealed partial class MainWindow : Window
 
         CompositionTarget.Rendered -= OnStartupShellRendered;
         StartupPhaseTrace.MarkWindow("shell:frame-rendered", this);
+        // Тот же досыл для режима, выбранного в реестре (System/Acrylic), если первый не сработал.
+        Win10SwcaBackdropService.ReassertAfterFrame();
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:shell-frame");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
     }

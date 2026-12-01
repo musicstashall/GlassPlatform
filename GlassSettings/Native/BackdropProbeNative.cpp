@@ -244,6 +244,13 @@ extern "C"
             return FALSE;
         }
 
+        // Единственная проверка, которая не зависит от GetWindowCompositionAttribute
+        // (на 18363 он отвечает ERROR_INVALID_PARAMETER даже когда accent уже стоит):
+        // SwcaBackdrop помечает окно property при переходе в Win10-акрил.
+        // Для ET3 (блюр) маркера нет — возвращаем TRUE по факту вызова.
+        if (effectType == 4 || effectType == 5)
+            return Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hwnd) ? TRUE : FALSE;
+
         return TRUE;
     }
 

@@ -31,16 +31,17 @@ internal readonly record struct Win10BackdropProfile(int EffectType, uint TintAb
     private const int EffectTypeAcrylicModern = 5;
 
     /// <summary>
-    /// Светлая тема: <c>#E6E6E6</c> α 0.30 (0x4D E6E6E6). Дефолт ET для светлой темы
+    /// Светлая тема: <c>#F0F0F0</c> α 0.45 (0x73 F0F0F0). Дефолт ET для светлой темы
     /// (<c>kDefaultLightGradientArgb</c> 0x9E DDDDDD, α 0.62) в окне читается как сплошная
-    /// белёсая плита — у root-окон за ним обои, у окна настроек за ним тот же светлый фон,
-    /// и акрил «пропадает». Поэтому альфа выровнена по тёмной теме: прозрачность одинаковая,
-    /// цвет — светлый нейтральный.
+    /// белёсая плита, а α 0.30 — как «слишком прозрачно» (решение 2026-11-30: плотность выше).
     /// </summary>
-    private const uint LightTintAbgr = 0x4DE6E6E6;
+    private const uint LightTintAbgr = 0x73F0F0F0;
 
-    /// <summary>Тёмная тема: <c>kDefaultDarkGradientArgb</c> 0x41 2B2B2B (α 0.25).</summary>
-    private const uint DarkTintAbgr = 0x412B2B2B;
+    /// <summary>
+    /// Тёмная тема: α 0.40 (0x66 2B2B2B) вместо дефолтных 0.25 — при 0.25 акрил выглядел
+    /// слишком прозрачным (решение 2026-11-30). Цвет — дефолт ET (<c>kDefaultDarkGradientArgb</c>).
+    /// </summary>
+    private const uint DarkTintAbgr = 0x662B2B2B;
 
     /// <summary>Профиль под сохранённый режим и текущую тему окна.</summary>
     public static Win10BackdropProfile Resolve(AppWindowBackdropMode mode, bool darkMode)

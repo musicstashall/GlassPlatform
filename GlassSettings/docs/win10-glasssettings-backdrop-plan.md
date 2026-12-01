@@ -390,6 +390,43 @@ Win10 проявляется на изменении размера окна, а
 
 ---
 
+### 7.6. UPD: проверяемый признак акрила, досыл после кадра, плотность (Э1-AC6)
+
+Журнал с виртуалки (18363) после Э1-AC5:
+
+```
+backdrop:mode=Acrylic swca(win10)
+win10-swca:apply dark=1 et=4 accent=nopolicy want=0x412B2B2B owns=1 bg=null | … accent=none err=87 …
+backdrop:mode=System swca(win10)
+win10-swca:apply dark=0 et=5 accent=nopolicy want=0x4DE6E6E6 owns=1 bg=null | … accent=none err=87 …
+```
+
+Читается так:
+
+- **петли больше нет** — на смену режима ровно одна строка, на старте ни одной лишней;
+- смена режима доходит до нативного вызова в обеих темах (`et=4` в тёмной, `et=5` в светлой),
+  `bg=null` — кисть корня не мешает;
+- но `accent=none err=87` — `GetWindowCompositionAttribute` на 18363 не отдаёт accent даже после
+  успешного `SetWindowCompositionAttribute`, т.е. **проверить нечем**: `owns=1` в этом случае был
+  догадкой («не прочитали — считаем своим»), а не фактом;
+- «в тёмной работает, в светлой нет» — либо материал не встаёт (нечем проверить), либо в светлой
+  теме применённый тинт не читается на светлом фоне. Признак один и тот же в логе — отсюда догадки.
+
+Правки:
+
+| Что | Как |
+|---|---|
+| Проверяемый успех | Нативный экспорт после `SetWindowBackdrop` возвращает `IsWin10AcrylicPrimed(hwnd)` для `ET4/5` — это window property платформы, независимая от GWCA. Ложь больше не глушит материал: `_lastAppliedKey` сбрасывается, и следующий сигнал пробует снова |
+| Досыл после кадра | `ReassertAfterFrame()` из `splash:frame-rendered` и `shell:frame-rendered`: на Win10 шейдер акрила инициализируется на первом изменении размера уже отрисованного окна. Досыл = один повтор с `_lastAppliedKey = null`, без снятия запрета на события заставки |
+| Плотность | По замечанию «слишком прозрачно»: светлая `0x73F0F0F0` (α 0.45), тёмная `0x662B2B2B` (α 0.40) |
+| Метка | `win10-swca:apply primed=1 …` — печатается только при реально подтверждённом акриле |
+
+Если после этой сборки акрила нет и в логе нет ни одной строки `primed=1`, значит
+`IsWin10AcrylicPrimed` возвращает ложь — материал не встаёт на HWND, и следующий шаг уже не про
+тинт, а про сам accent (смотреть `SwcaBackdrop`-лог модуля: `SetWindowBackdrop` пишет свой `DebugLog`).
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
@@ -397,6 +434,7 @@ Win10 проявляется на изменении размера окна, а
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC6 | Проверяемый успех по `IsWin10AcrylicPrimed`, досыл после кадра (`ReassertAfterFrame`), плотность α 0.45/0.40, метка `primed=` | **сделано** (2026-11-30, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/Win10SwcaBackdropService.cs`, `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` |
 | Э1-AC5 | Хотфикс петли «применение → 1px-толчок → DidSizeChange → применение»: идемпотентность по ключу без GWCA, события только после shell, подавление 400 мс, лимит 4/с, лог по изменению | **сделано** (2026-11-30, требует прогона) | `Services/Win10SwcaBackdropService.cs`, `Services/WindowBackdropDiagnostics.cs`, `MainWindow.xaml.cs` |
 | Э1-AC4 | Светлая тема: α 0.30 вместо 0.62 (прозрачность как в тёмной); диагностика `bg=`/`theme=` в строках бэкдропа | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/Win10SwcaBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1-AC3 | Дефолт ET для тинта (α 0.62/0.25), режим по умолчанию ET5, материал под заставкой сразу после `Activate` | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` (`ActivateAtStartup`, `ApplyStartupBackdropForSplash`), `Services/WindowBackdropService.cs` |

@@ -66,6 +66,9 @@ internal static class Win10SwcaBackdropService
     /// <summary>Защита от реентерабельности: применение идёт с UI-потока и двигает окно.</summary>
     private static bool _applying;
 
+    /// <summary>Однократный досыл материала после кадра (акрил Win10 инициализируется на ресайзе).</summary>
+    private static bool _reassertPending;
+
     private static long NowMs => Environment.TickCount64;
 
     /// <summary>
@@ -129,6 +132,7 @@ internal static class Win10SwcaBackdropService
         _lastAppliedKey = null;
         _lastLoggedKey = null;
         _eventsEnabled = false;
+        _reassertPending = false;
         RecentApplies.Clear();
         OwnsMaterial = false;
         _rootGrid = null;
@@ -195,7 +199,12 @@ internal static class Win10SwcaBackdropService
         }
 
         if (!applied)
+        {
+            // Ключ не фиксируем: материал не встал, значит следующий сигнал должен попробовать снова
+            // (иначе одна неудача на старте глушит материал до смены темы/режима).
+            _lastAppliedKey = null;
             return false;
+        }
 
         _lastAppliedKey = currentKey;
         // Материал ставит наш профиль, но окно всё равно обязано иметь сплошной фон, если accent
@@ -217,10 +226,10 @@ internal static class Win10SwcaBackdropService
         WindowBackdropDiagnostics.Trace(
             _window,
             hasAccent
-                ? $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} "
+                ? $"win10-swca:apply primed=1 dark={(dark ? 1 : 0)} et={profile.EffectType} "
                     + $"accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8} "
                     + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}"
-                : $"win10-swca:apply dark={(dark ? 1 : 0)} et={profile.EffectType} accent=nopolicy "
+                : $"win10-swca:apply primed=1 dark={(dark ? 1 : 0)} et={profile.EffectType} accent=nopolicy "
                     + $"want=0x{profile.TintAbgr:X8} owns={(OwnsMaterial ? 1 : 0)} {bg}");
         return true;
     }
@@ -247,10 +256,6 @@ internal static class Win10SwcaBackdropService
     public static void ScheduleReapply(int delayMs = 120)
     {
         if (!IsApplicable() || _window is null)
-            return;
-
-        // На заставке материал уже стоит: повторы там не нужны и только грузят UI-поток.
-        if (!_eventsEnabled)
             return;
 
         var queue = _window.DispatcherQueue;
@@ -280,11 +285,27 @@ internal static class Win10SwcaBackdropService
         sender.Tick -= OnReapplyTick;
         sender.Stop();
 
-        if (_window is null || !IsApplicable() || !_eventsEnabled)
+        if (_window is null || !IsApplicable())
+            return;
+
+        // На заставке события окна не обрабатываются, но явный досыл материала — да.
+        if (!_eventsEnabled && !_reassertPending)
             return;
 
         if (NowMs < _suppressUntil)
+        {
+            // Досыл откладываем, а не теряем: толчок мог ещё не осесть.
+            if (_reassertPending)
+                ScheduleReapply(200);
             return;
+        }
+
+        if (_reassertPending)
+        {
+            // Досыл = «сделать ещё раз при том же ключе»: пересборка accent на уже отрисованном окне.
+            _reassertPending = false;
+            _lastAppliedKey = null;
+        }
 
         // Ключ (тема|zoomed|режим|тинт) и частоту проверяет ApplyNow. Раньше здесь стояла ещё
         // проверка через GetWindowCompositionAttribute, но на Win10 18363 она отвечает ошибкой,
@@ -300,13 +321,35 @@ internal static class Win10SwcaBackdropService
         ScheduleReapply(120);
     }
 
+    /// <summary>
+    /// Дослать материал после кадра: на Win10 акрил иногда не проявляется, пока окно не
+    /// переживёт изменение размера (шейдер <c>CAccentAcrylicBlurBehind</c> инициализируется
+    /// на первом изменении размера). Один досыл после кадра, с подавлением само-событий.
+    /// </summary>
+    public static void ReassertAfterFrame()
+    {
+        if (!IsApplicable() || _window is null)
+            return;
+
+        _reassertPending = true;
+        ScheduleReapply(150);
+    }
+
     // Тинт active/inactive раздаёт сам SwcaBackdrop (Root\Active|Inactive), поэтому
     // переприменяем на любой активации — без разбора состояния.
-    private static void OnWindowActivated(object? sender, WindowActivatedEventArgs e) =>
+    private static void OnWindowActivated(object? sender, WindowActivatedEventArgs e)
+    {
+        if (!_eventsEnabled)
+            return;
+
         ScheduleReapply(60);
+    }
 
     private static void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (!_eventsEnabled)
+            return;
+
         // Наша собственная пересборка accent двигает окно на 1px: это не повод применять снова.
         if (NowMs < _suppressUntil)
             return;
