@@ -208,6 +208,32 @@ internal static class Win10SwcaBackdropService
         if (profile.IsNone)
             return ApplyNone(hwnd, currentKey);
 
+        // КАНАЛ WCA ОДИН. WinAppSDK держит host backdrop окна через ту же WCA_ACCENT_POLICY (19)
+        // (план §2 п.4), поэтому наше SetWindowCompositionAttribute затирает материал
+        // контроллера и переводит его в Fallback: в кадре оказывается непрозрачный
+        // FallbackColor (#F3F3F3 в светлой / #202020 в тёмной). В журнале 7 это видно по времени
+        // (`backdrop:mode=Blur` +127191 → наш accent +127274) и по `pix` (l=225 / l=47 при
+        // контрастных обоях). Поэтому при живом контроллере accent policy не трогаем вообще:
+        // режим «Акрил» целиком ведёт контроллер.
+        if ((_window?.SystemBackdrop as GlassWindowBackdrop)?.HasLiveController == true)
+        {
+            // Контроллер мог только что подключиться (смена режима) — состояние публикуем.
+            OwnsMaterial = true;
+            SyncRootOwnership();
+            _lastAppliedKey = currentKey;
+            if (!string.Equals(_lastLoggedKey, "controller|" + currentKey, StringComparison.Ordinal))
+            {
+                _lastLoggedKey = "controller|" + currentKey;
+                WindowBackdropDiagnostics.Trace(
+                    _window,
+                    $"win10-swca:controller-owns accent=untouched dark={(dark ? 1 : 0)} "
+                    + $"et={profile.EffectType} wants=0x{profile.TintAbgr:X8} owns=1 "
+                    + WindowBackdropDiagnostics.DescribeRootBackground(_rootGrid));
+            }
+
+            return true;
+        }
+
         // 1px-толчок внутри SwcaBackdrop придёт к нам как DidSizeChange/WM_SIZE: на это время
         // изменения окна игнорируются, иначе получается бесконечная петля переприменений.
         // Подавление снимается по таймеру, а не сразу: события приходят и после возврата

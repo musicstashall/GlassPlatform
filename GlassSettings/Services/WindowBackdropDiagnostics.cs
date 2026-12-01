@@ -235,9 +235,18 @@ internal static class WindowBackdropDiagnostics
             return "pix=none(hwnd)";
         }
 
+        // Кто сейчас владеет материалом: контроллер (host backdrop через WCA 19) или наш
+        // accent policy. Это и есть ответ на «почему FallbackColor в кадре».
+        var owner = (window.SystemBackdrop as GlassWindowBackdrop) switch
+        {
+            null => "nowindow",
+            { HasLiveController: true } => "controller",
+            _ => "accent",
+        };
+
         var windowStats = Measure(hwnd, fromScreen: false);
         var screenStats = Measure(hwnd, fromScreen: true);
-        return $"pix=win({windowStats}) screen({screenStats})";
+        return $"pix=({owner}) win({windowStats}) screen({screenStats})";
     }
 
     private static string Measure(IntPtr hwnd, bool fromScreen)

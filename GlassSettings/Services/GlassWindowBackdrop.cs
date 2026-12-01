@@ -47,7 +47,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// <summary>
     /// Материал ставит живой контроллер (WinUI). На Win10 это единственный источник материала:
     /// accent policy SWCA даёт обрезку и тинт, но не размытие (журнал 18363, ET3 ≡ ET4).
-    /// Используется как источник правды для <c>Win10SwcaBackdropService.OwnsMaterial</c>.
     /// </summary>
     internal bool HasLiveController => _mica is not null || _acrylic is not null;
 
@@ -106,8 +105,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// </summary>
     public bool TryApplyMode(AppWindowBackdropMode mode)
     {
-        // Смена режима пересобирает контроллер на любой ОС: на Win10 он отвечает за материал
-        // (Desktop Acrylic), SWCA-путь добавляет accent policy и обрезку.
+        // Смена режима пересобирает контроллер на любой ОС. На Win10 контроллер есть только
+        // у «Акрила» (и у Win11-режимов): для «Размытия»/«Системного» RebuildController сам его
+        // снимет, и канал WCA останется за SWCA-путём.
         if (_mode == mode && (_mica is not null || _acrylic is not null || _target is null))
             return false;
 
@@ -130,6 +130,12 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     {
         // Обе ОС: пересоздать контроллер внутри уже подключённой цели (Fallback сам не оживает).
         if (_target is null || _configuration is null)
+            return;
+
+        // Уже живой контроллер не трогаем: пересоздание — это disconnect+reconnect цели,
+        // то есть гарантированный непрозрачный кадр на каждом событии темы/политики ОС.
+        // В журнале 7 это была пачка `backdrop:reapply` (20 с, 5 с, 3.6 с, 0.9 с…).
+        if (HasLiveController)
             return;
 
         RebuildController();
@@ -173,8 +179,18 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             return;
         }
 
+        // «Размытие» на Win10 — ЛЕГАСИ ACCENT_ENABLE_BLURBEHIND, и он живёт только в accent
+        // policy: Desktop Acrylic контроллер в этом режиме не нужен, а его presence мешает —
+        // нечем отличить режимы. Поэтому канал WCA у «Размытия» ведёт SWCA-путь один.
+        if (win10 && _mode == AppWindowBackdropMode.Blur)
+        {
+            WindowBackdropDiagnostics.WriteLine("win10: blur mode -> accent only, no controller");
+            ApplyThemeColors();
+            return;
+        }
+
         if (win10)
-            WindowBackdropDiagnostics.WriteLine($"win10: controller (mode={_mode}) + swca accent");
+            WindowBackdropDiagnostics.WriteLine($"win10: controller (mode={_mode})");
 
         // System → Mica, если доступен, иначе Desktop Acrylic. Для явно выбранного
         // Acrylic не подменяем материал на Mica: при отсутствии акрила фон даст RootGrid.
@@ -245,7 +261,24 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             if (_mica is not null)
                 _mica.FallbackColor = fallback;
             if (_acrylic is not null)
+            {
                 _acrylic.FallbackColor = fallback;
+
+                // На Win10 плотность раньше задавал accent policy (тинт 0x38FFFFFF / 0xBF2B2B2B).
+                // Канал WCA теперь у контроллера, поэтому тон и плотность переезжают сюда —
+                // иначе «Акрил» стал бы системным акрилом по умолчанию, игнорируя настройку.
+                if (!WindowsOsHelper.IsWindows11OrGreater())
+                {
+                    var profile = Win10BackdropProfile.Resolve(
+                        GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
+                        dark);
+                    var tint = profile.TintAbgr;
+                    var alpha = (byte)((tint >> 24) & 0xFF);
+                    _acrylic.TintColor = Color.FromArgb(
+                        255, (byte)(tint & 0xFF), (byte)((tint >> 8) & 0xFF), (byte)((tint >> 16) & 0xFF));
+                    _acrylic.TintOpacity = alpha / 255.0;
+                }
+            }
         }
         catch
         {
