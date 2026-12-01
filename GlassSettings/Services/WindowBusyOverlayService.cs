@@ -44,7 +44,7 @@ public static class WindowBusyOverlayService
     }
 
     private static Brush GetDimBrush() => Win10SwcaBackdropService.IsApplicable()
-        ? new SolidColorBrush(Colors.Black)
+        ? new SolidColorBrush(Color.FromArgb(255, 0, 0, 0))
         : AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
             ?? WindowBackdropService.GetAcrylicInAppChromeBrush();
 
