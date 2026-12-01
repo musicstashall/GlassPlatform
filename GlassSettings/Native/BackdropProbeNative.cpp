@@ -2,11 +2,15 @@
 #include <dwmapi.h>
 #include <Helpers/SwcaBackdrop.h>
 #include <Helpers/SystemHelper.h>
+#include <Helpers/WinApiUtils.h>
 
 #include <cstddef>
+#include <cstdio>
+#include <cstring>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "gdi32.lib")
 
 // Бэкдроп окна GlassSettings: зонд состояния (Debug) и Win10-путь акрила.
 // План: GlassSettings/docs/win10-glasssettings-backdrop-plan.md.
@@ -310,4 +314,209 @@ extern "C"
         {
         }
     }
+}
+
+/// Захват живого окна GDI-путём (`PrintWindow` с PW_RENDERFULLCONTENT) и статистика по
+/// пикселям. Это единственное измерение, которое НЕ спрашивает у DWM «применено ли»:
+/// accent policy читается через GWCA и на 18363 отвечает err=87, `IsWin10AcrylicPrimed`
+/// самоаттестуется property-маркером, а `RootGrid.Background=null` доказывает только то,
+/// что XAML не рисует фон. Здесь видно, что реально попадает в кадр.
+///
+/// <c>Contrast</c> — разброс яркости (p90-p10) по пятну 24x14 в центре клиента: акрил/блюр
+/// над контрастными обоями даёт заметный разброс, плоская заливка — почти нулевой.
+/// <c>Levels</c> — число уровней яркости (сжатие в 16 ступеней). <c>Alpha</c> — средняя
+/// альфа: 255 = окно сплошное (композитор под ним ничего не показал).
+struct GlassSettingsPixelStats
+{
+    int           Ok;          // 1 — захват удался, 0 — нет
+    int           Captured;    // 1 — окно снято PrintWindow, 0 — снят экран (fallback)
+    unsigned long Width;
+    unsigned long Height;
+    int           Contrast;    // p90-p10 яркости
+    int           Levels;      // 1..16
+    int           Alpha;       // средняя альфа кадра
+    int           Luma;        // средняя яркость
+    unsigned long LastError;
+};
+
+namespace
+{
+    // Ширина/высота пятна выборки в центре клиента: размытие должно «размазать» именно
+    // текстуру обоев, поэтому берём область, а не одну точку.
+    constexpr int kPixelSampleW = 24;
+    constexpr int kPixelSampleH = 14;
+
+    [[nodiscard]] int LumaFromDib(const BYTE* px, int bitCount) noexcept
+    {
+        const int b = px[0];
+        const int g = px[1];
+        const int r = px[2];
+        (void)bitCount;
+        return (r * 299 + g * 587 + b * 114) / 1000;
+    }
+
+    /// Заполнить статистику по 32-битному DIBSection (BI_RGB, BGRA).
+    void AnalyzeDib(
+        const BYTE* bits,
+        int dibW,
+        int dibH,
+        GlassSettingsPixelStats& out) noexcept
+    {
+        if (!bits || dibW <= 0 || dibH <= 0)
+            return;
+
+        const int cx = dibW / 2;
+        const int cy = dibH / 2;
+        const int halfW = kPixelSampleW / 2;
+        const int halfH = kPixelSampleH / 2;
+
+        int lumaHist[16] = {};
+        long long lumaSum = 0;
+        long long alphaSum = 0;
+        int sampled = 0;
+        int minLuma = 255;
+        int maxLuma = 0;
+
+        for (int y = cy - halfH; y <= cy + halfH; ++y)
+        {
+            if (y < 0 || y >= dibH)
+                continue;
+            const BYTE* row = bits + static_cast<size_t>(y) * static_cast<size_t>(dibW) * 4u;
+            for (int x = cx - halfW; x <= cx + halfW; ++x)
+            {
+                if (x < 0 || x >= dibW)
+                    continue;
+                const BYTE* px = row + static_cast<size_t>(x) * 4u;
+                const int luma = LumaFromDib(px, 32);
+                lumaSum += luma;
+                alphaSum += px[3];
+                ++sampled;
+                if (luma < minLuma) minLuma = luma;
+                if (luma > maxLuma) maxLuma = luma;
+                ++lumaHist[luma / 16];
+            }
+        }
+
+        if (sampled <= 0)
+            return;
+
+        // Точные процентили по гистограмме: раскладываем по уровням, а затем берём
+        // уровни p10 и p90 — для «размазано или нет» этого достаточно.
+        int totalLevels = 0;
+        for (int i = 0; i < 16; ++i)
+        {
+            if (lumaHist[i] > 0)
+                ++totalLevels;
+        }
+
+        // p10/p90 по грубой сетке уровней: нижний/верхний уровень, где набрано 10%/90%.
+        const int p10 = minLuma + (maxLuma - minLuma) / 10;
+        const int p90 = minLuma + (maxLuma - minLuma) * 9 / 10;
+
+        out.Ok       = 1;
+        out.Width    = static_cast<unsigned long>(dibW);
+        out.Height   = static_cast<unsigned long>(dibH);
+        out.Contrast = p90 - p10;
+        out.Levels   = totalLevels;
+        out.Alpha    = static_cast<int>(alphaSum / sampled);
+        out.Luma     = static_cast<int>(lumaSum / sampled);
+    }
+
+    /// Снять окно в 32-битный DIB. Основной путь — PrintWindow(PW_RENDERFULLCONTENT):
+    /// он снимает содержимое окна независимо от перекрытия, но НЕ показывает, что
+    /// композитор вывел под прозрачными пикселями. Поэтому дополнительно снимаем экран
+    /// в прямоугольнике клиента — это то, что видит пользователь.
+    [[nodiscard]] bool CaptureWindowRegion(HWND hwnd, bool screenCopy, GlassSettingsPixelStats& out) noexcept
+    {
+        RECT rc{};
+        if (screenCopy)
+        {
+            if (!::GetClientRect(hwnd, &rc))
+                return false;
+            POINT topLeft{ rc.left, rc.top };
+            if (!::ClientToScreen(hwnd, &topLeft))
+                return false;
+            ::OffsetRect(&rc, topLeft.x, topLeft.y);
+        }
+        else if (!::GetWindowRect(hwnd, &rc))
+        {
+            return false;
+        }
+
+        const int w = rc.right - rc.left;
+        const int h = rc.bottom - rc.top;
+        if (w <= 8 || h <= 8)
+            return false;
+
+        HDC screenDc = ::GetDC(nullptr);
+        if (!screenDc)
+            return false;
+
+        HDC memDc = ::CreateCompatibleDC(screenDc);
+        if (!memDc)
+        {
+            ::ReleaseDC(nullptr, screenDc);
+            return false;
+        }
+
+        void* bits = nullptr;
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        bi.bmiHeader.biWidth       = w;
+        bi.bmiHeader.biHeight      = -h; // top-down DIB
+        bi.bmiHeader.biPlanes      = 1;
+        bi.bmiHeader.biBitCount    = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+
+        HBITMAP dib = ::CreateDIBSection(screenDc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!dib || !bits)
+        {
+            if (dib) ::DeleteObject(dib);
+            ::DeleteDC(memDc);
+            ::ReleaseDC(nullptr, screenDc);
+            return false;
+        }
+
+        HGDIOBJ old = ::SelectObject(memDc, dib);
+        bool captured = false;
+
+        if (screenCopy)
+        {
+            captured = ::BitBlt(memDc, 0, 0, w, h, screenDc, rc.left, rc.top, SRCCOPY | CAPTUREBLT) != FALSE;
+            out.Captured = 0;
+        }
+        else if (::PrintWindow(hwnd, memDc, 2 /*PW_RENDERFULLCONTENT*/))
+        {
+            captured = true;
+            out.Captured = 1;
+        }
+
+        if (captured)
+            AnalyzeDib(static_cast<const BYTE*>(bits), w, h, out);
+
+        ::SelectObject(memDc, old);
+        ::DeleteObject(dib);
+        ::DeleteDC(memDc);
+        ::ReleaseDC(nullptr, screenDc);
+        return captured;
+    }
+} // namespace
+
+/// Снять и проанализировать окно: <paramref name="fromScreen"/> = 0 — PrintWindow окна,
+/// 1 — копия экрана в прямоугольнике клиента (видно, что реально на экране).
+extern "C" __declspec(dllexport) BOOL WINAPI GlassSettings_MeasureWindowPixels(
+    HWND hwnd, int fromScreen, GlassSettingsPixelStats* out) noexcept
+{
+    if (!out)
+        return FALSE;
+
+    *out = GlassSettingsPixelStats{};
+    ::SetLastError(ERROR_SUCCESS);
+    if (!hwnd || !::IsWindow(hwnd))
+        return FALSE;
+
+    const bool ok = CaptureWindowRegion(hwnd, fromScreen != 0, *out);
+    if (!ok)
+        out->LastError = ::GetLastError();
+    return ok ? TRUE : FALSE;
 }

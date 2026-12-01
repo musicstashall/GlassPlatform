@@ -44,6 +44,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     // фоном до первого применения владеет WindowBackdropService, дальше — Win10SwcaBackdropService.
     internal bool NeedsSolidFallback => _target is not null && _mica is null && _acrylic is null;
 
+    /// <summary>
+    /// Материал ставит живой контроллер (WinUI). На Win10 это единственный источник материала:
+    /// accent policy SWCA даёт обрезку и тинт, но не размытие (журнал 18363, ET3 ≡ ET4).
+    /// Используется как источник правды для <c>Win10SwcaBackdropService.OwnsMaterial</c>.
+    /// </summary>
+    internal bool HasLiveController => _mica is not null || _acrylic is not null;
+
     /// <summary>Есть ли на этой ОС системный материал вообще (Mica или Desktop Acrylic).</summary>
     /// <remarks>
     /// Desktop Acrylic поддерживается на Windows 10 с WinAppSDK 1.2 (у нас 2.1.3, min 17763),
@@ -99,10 +106,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// </summary>
     public bool TryApplyMode(AppWindowBackdropMode mode)
     {
-        // Win10: контроллеров нет по замыслу — смена режима здесь ничего не пересоздаёт,
-        // материал переставляет SWCA-путь (MainWindow вызывает его отдельно).
-        if (_mode == mode && (!WindowsOsHelper.IsWindows11OrGreater()
-                              || _mica is not null || _acrylic is not null || _target is null))
+        // Смена режима пересобирает контроллер на любой ОС: на Win10 он отвечает за материал
+        // (Desktop Acrylic), SWCA-путь добавляет accent policy и обрезку.
+        if (_mode == mode && (_mica is not null || _acrylic is not null || _target is null))
             return false;
 
         _mode = mode;
@@ -122,8 +128,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// </remarks>
     internal void ReapplyMaterial()
     {
-        // Win10: контроллера нет; политику ОС отражает повторное применение SWCA в MainWindow.
-        if (_target is null || _configuration is null || !WindowsOsHelper.IsWindows11OrGreater())
+        // Обе ОС: пересоздать контроллер внутри уже подключённой цели (Fallback сам не оживает).
+        if (_target is null || _configuration is null)
             return;
 
         RebuildController();
@@ -133,8 +139,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private string DescribeController() =>
         _mica is not null ? ($"mica kind={_mica.Kind}")
         : _acrylic is not null ? "acrylic"
-        // Win10: контроллера нет намеренно — материал ставит SWCA-путь (см. RebuildController).
-        : !WindowsOsHelper.IsWindows11OrGreater() ? "swca(win10)"
+        // Win10: контроллер отказал — материал в этом случае ставит только SWCA-путь.
+        : !WindowsOsHelper.IsWindows11OrGreater() ? "swca(win10,no-controller)"
         : "none(solid)";
 
     private void RebuildController()
@@ -144,18 +150,31 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         if (_target is null || _configuration is null)
             return;
 
-        // Windows 10: host backdrop на HWND не включается (журнал 18363: accent=none err=87 после
-        // target-connected), поэтому материал ставит SWCA-путь — Services/Win10SwcaBackdropService,
-        // тем же кодом платформы, что у root-окон. Контроллер WinUI на Win10 не создаётся: он ничего
-        // не рисует сам, но в состоянии Fallback кладёт непрозрачный FallbackColor поверх акрила
-        // (docs/win10-glasssettings-backdrop-plan.md, §7.1). Прозрачность острова даёт само
-        // присваивание SystemBackdrop (SetHasTransparentBackground), контроллер для этого не нужен.
-        if (!WindowsOsHelper.IsWindows11OrGreater())
+        // Windows 10: контроллер Desktop Acrylic СОЗДАЁТСЯ (как было до 8c12d79). Это и есть
+        // «акрил из ранних коммитов»: полный рецепт — контроллер на цели + прозрачный остров
+        // (SetHasTransparentBackground от put_SystemBackdrop) + accent policy SWCA для HWND.
+        // Отказ от контроллера (8c12d79) оставлял accent policy единственным источником
+        // материала, а на 18363 udwm не собирает шейдер CAccentAcrylicBlurBehind для этого
+        // окна: в кадр попадает ровный тинт. Отсюда все симптомы — в светлой теме белый тинт
+        // α 0.22 над обоями неотличим от сплошного фона, а ET3 и ET4 выглядят одинаково
+        // (журнал 6: размытия нет ни в одном из режимов). В тёмной теме тот же тинт α 0.75
+        // давал «похоже на акрил», из-за чего дефект читался как «только светлая тема».
+        // Тон Fallback (единственный видимый при отказе контроллера) уже совпадает с
+        // подложкой shell — ApplyThemeColors ниже.
+        var win10 = !WindowsOsHelper.IsWindows11OrGreater();
+
+        // «Системный» на Win10 — отказ от бэкдропа (см. Win10BackdropProfile): контроллер здесь
+        // нарисовал бы акрил и вернул ровно тот дефект, который лечили — «Системный» выглядел
+        // как «Акрил». На Win11 Mica остаётся материалом системного режима.
+        if (win10 && Win10BackdropProfile.IsNoneMode())
         {
-            WindowBackdropDiagnostics.WriteLine($"win10: controller skipped (mode={_mode}) -> swca owns material");
+            WindowBackdropDiagnostics.WriteLine("win10: system mode -> no controller");
             ApplyThemeColors();
             return;
         }
+
+        if (win10)
+            WindowBackdropDiagnostics.WriteLine($"win10: controller (mode={_mode}) + swca accent");
 
         // System → Mica, если доступен, иначе Desktop Acrylic. Для явно выбранного
         // Acrylic не подменяем материал на Mica: при отсутствии акрила фон даст RootGrid.

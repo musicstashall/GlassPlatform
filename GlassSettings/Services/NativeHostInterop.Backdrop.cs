@@ -97,6 +97,49 @@ public static partial class NativeHostInterop
         }
     }
 
+    /// <summary>
+    /// Статистика пикселей окна: единственное измерение «что реально на экране».
+    /// Спрашивать у DWM «применён ли accent» на 18363 бессмысленно (GWCA отвечает err=87),
+    /// поэтому материал подтверждается содержимым кадра.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowPixelStats
+    {
+        public int Ok;
+        public int Captured;
+        public uint Width;
+        public uint Height;
+        public int Contrast;
+        public int Levels;
+        public int Alpha;
+        public int Luma;
+        public uint LastError;
+    }
+
+    /// <summary>
+    /// Снять окно и вернуть статистику пикселей. <paramref name="fromScreen"/> = false —
+    /// PrintWindow окна, true — копия экрана в прямоугольнике клиента (то, что видит пользователь).
+    /// </summary>
+    public static bool TryMeasureWindowPixels(IntPtr hwnd, bool fromScreen, out WindowPixelStats stats)
+    {
+        stats = default;
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            return Native_MeasureWindowPixels(hwnd, fromScreen, ref stats);
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Win10: снять SWCA-акрил окна (ACCENT_DISABLED + сброс области обрезки).</summary>
     public static void ClearWin10WindowBackdrop(IntPtr hwnd)
     {
@@ -114,6 +157,13 @@ public static partial class NativeHostInterop
         {
         }
     }
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_MeasureWindowPixels")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_MeasureWindowPixels(
+        IntPtr hwnd,
+        [MarshalAs(UnmanagedType.Bool)] bool fromScreen,
+        ref WindowPixelStats stats);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_QueryWindowBackdropState")]
     [return: MarshalAs(UnmanagedType.Bool)]

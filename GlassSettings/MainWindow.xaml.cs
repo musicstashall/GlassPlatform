@@ -469,7 +469,8 @@ public sealed partial class MainWindow : Window
             ApplyWindowBusyOverlayFill();
             NavigationPaneChromeService.Apply(NavView, _layoutMode);
             RefreshMirrorStripChrome();
-            // solid-подложка на ПК без материала (17763) обязана следить за темой.
+            // Контроллер держит FallbackColor по теме, фон корня — по наличию материала.
+            WindowBackdropService.ReapplyMaterial(this, RootGrid);
             WindowBackdropService.SyncRootBackground(this, RootGrid);
             // Win10: тема могла прийти из реестра GlassSettings, а не из WM_SETTINGCHANGE —
             // SWCA-тинт берётся по dark-флагу, поэтому переприменяем.
@@ -2970,6 +2971,8 @@ public sealed partial class MainWindow : Window
             if (e.ThemeChanged || e.AccentChanged)
             {
                 SyncWindowThemeFromDesktop();
+                // Контроллер держит FallbackColor: без пересоздания тон остаётся прошлой темы.
+                WindowBackdropService.ReapplyMaterial(this, RootGrid);
                 Win10SwcaBackdropService.ScheduleReapply();
             }
 

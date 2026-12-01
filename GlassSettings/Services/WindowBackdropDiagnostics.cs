@@ -185,6 +185,12 @@ internal static class WindowBackdropDiagnostics
             return "raw=none(hwnd)";
         }
 
+        // Материал ставит живой контроллер: «голый» accent поверх него ничего не доказывает,
+        // зато на 8 с замораживает обычный путь (FreezeForDiagnostics ниже) — это уже мешало
+        // кадру заставки. Эталон нужен только когда контроллера нет.
+        if ((window.SystemBackdrop as GlassWindowBackdrop)?.HasLiveController == true)
+            return "raw=skip(controller)";
+
         // Состояние accent — то же, что ставит обычный путь: 4 = акрил, 3 = блюр.
         var state = profile.EffectType == 3 ? 3 : 4;
         var ok = NativeHostInterop.TryApplyWin10RawAccent(hwnd, state, profile.TintAbgr);
@@ -196,6 +202,50 @@ internal static class WindowBackdropDiagnostics
             Win10SwcaBackdropService.FreezeForDiagnostics(8000);
 
         return $"raw={(ok ? 1 : 0)} state={state} want=0x{profile.TintAbgr:X8}";
+    }
+
+    /// <summary>
+    /// Что реально в кадре: статистика пикселей окна и экрана.
+    /// <para>
+    /// Все прежние признаки материал подтверждали косвенно: <c>primed=</c> — это marker property,
+    /// который <c>SwcaBackdrop</c> ставит ДО вызова SWCA (самоаттестация), <c>accent=none err=87</c> —
+    /// отказ GWCA на 18363, <c>bg=null</c> — лишь отсутствие кисти у корня. Пока под окном
+    /// рисуется сплошной фон вместо размытия, различить «акрил есть» и «акрила нет» нечем.
+    /// </para>
+    /// <para>
+    /// <c>pix=</c> снимает окно (PrintWindow) и экран: <c>c=</c> (contrast, p90-p10), <c>lv=</c>
+    /// (уровней яркости), <c>a=</c> (средняя альфа), <c>l=</c> (средняя яркость). У плоской заливки
+    /// <c>c</c> ≈ 0 при <c>a=255</c>; у работающего размытия над контрастными обоями <c>c</c>
+    /// заметно больше нуля, а у настоящего акрила ещё и <c>lv</c> &gt; 1.
+    /// </para>
+    /// </summary>
+    public static string DescribePixelProbe()
+    {
+        var window = ShellWindow;
+        if (window is null)
+            return "pix=none(window)";
+
+        IntPtr hwnd;
+        try
+        {
+            hwnd = WindowNative.GetWindowHandle(window);
+        }
+        catch
+        {
+            return "pix=none(hwnd)";
+        }
+
+        var windowStats = Measure(hwnd, fromScreen: false);
+        var screenStats = Measure(hwnd, fromScreen: true);
+        return $"pix=win({windowStats}) screen({screenStats})";
+    }
+
+    private static string Measure(IntPtr hwnd, bool fromScreen)
+    {
+        if (!NativeHostInterop.TryMeasureWindowPixels(hwnd, fromScreen, out var stats))
+            return $"fail({stats.LastError})";
+
+        return $"c={stats.Contrast} lv={stats.Levels} a={stats.Alpha} l={stats.Luma}";
     }
 
     /// <summary>
@@ -310,6 +360,7 @@ internal static class WindowBackdropDiagnostics
         $"{phase} | {DescribeProbe(ShellWindow)} | {DescribeRootBackground(root)} | "
         + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")} | "
         + DescribeSurfaceBrushes() + " | " + DescribeOpaqueSurfaces(root) + " | "
+        + DescribePixelProbe() + " | "
         + DescribeRawAccentProbe() + " | " + WallpaperContrastProbe.Describe();
 
     /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>

@@ -79,10 +79,15 @@ internal static class Win10SwcaBackdropService
     private static long NowMs => Environment.TickCount64;
 
     /// <summary>
-    /// Материал окна сейчас рисует SWCA (accent policy стоит и не в состоянии DISABLED).
-    /// Пока это так, <c>RootGrid.Background</c> держит этот сервис: иначе снятый фон из
-    /// <c>WindowBackdropService.SyncRootBackground</c> превратился бы в «дырку» в desktop,
-    /// если политика платформы выключит root-эффект уже после первого применения.
+    /// Материал окна сейчас должен быть в кадре. Пока это так, <c>RootGrid.Background</c>
+    /// держит этот сервис: <c>null</c> — чтобы XAML не заливал клиент, иначе материал не виден.
+    /// <para>
+    /// С 8c12d79 значение считается здесь, но реально материал ставит композитор, и на 18363
+    /// accent policy САМА не рисует ничего (шейдер акрила не собирается — журнал 6: ET3 и ET4
+    /// одинаковы). Поэтому «владеем» производное от живого контроллера WinUI
+    /// (<see cref="GlassWindowBackdrop.HasLiveController"/>): если контроллер отказал, прозрачный
+    /// корень дал бы «дырку» в desktop, и фон обязан остаться сплошным.
+    /// </para>
     /// </summary>
     public static bool OwnsMaterial { get; private set; }
 
@@ -229,13 +234,14 @@ internal static class Win10SwcaBackdropService
         }
 
         _lastAppliedKey = currentKey;
-        // Материал ставит наш профиль, но окно всё равно обязано иметь сплошной фон, если accent
-        // в итоге выключен (например, окно не подошло под SWCA). GWCA может не отдать политику и
-        // после успешного применения (на 18363 он отвечал err=87 на окне без accent), поэтому
-        // «не прочитали» = «владеем»: сплошная кисть поверх акрила хуже прозрачного окна.
-        // Не владеем только при явном DISABLED.
         var hasAccent = TryProbeAccent(out var probe);
-        OwnsMaterial = !hasAccent || probe.AccentState is > 0u and <= 5u;
+        // «Владеем» = материал реально есть в кадре, а не «accent, возможно, стоит».
+        // На 18363 GWCA отвечает err=87, поэтому прежняя формула (!hasAccent → владеем) снимала
+        // сплошной фон даже когда материал не рисовался, и окно оставалось с ровным тинтом.
+        // Источник правды — живой контроллер WinUI (Desktop Acrylic).
+        // Смена режима пересобирает контроллер (WindowBackdropService.ApplyModeFromRegistry
+        // вызывает TryApplyMode ДО этого метода) — OwnsMaterial читается заново, а не по кэшу.
+        OwnsMaterial = (_window?.SystemBackdrop as GlassWindowBackdrop)?.HasLiveController == true;
         SyncRootOwnership();
         // Журнал переприменений — лавина в файл лога. Печатаем только смену состояния.
         var logKey = $"{dark}|{profile.EffectType}|{profile.TintAbgr:X8}|{OwnsMaterial}"
@@ -302,6 +308,8 @@ internal static class Win10SwcaBackdropService
         if (_rootGrid is null)
             return;
 
+        // Материала нет (контроллер не встал): сплошной фон. Прозрачный корень без материала —
+        // это «дырка» в desktop, что хуже плотного окна.
         if (OwnsMaterial)
             _rootGrid.Background = null;
         else
