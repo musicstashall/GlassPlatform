@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -22,8 +21,7 @@ internal static class WindowBackdropDiagnostics
         return $"{phase} | {support} | {probe}";
     }
 
-    /// <summary>Однократная метка в <see cref="StartupPhaseTrace"/> (Debug) + Output.</summary>
-    [Conditional("DEBUG")]
+    /// <summary>Однократная метка в постоянный журнал и Output.</summary>
     public static void Trace(Window? window, string phase)
     {
         // Одна метка на фазу за жизнь процесса: раньше вызовы из событий окна писали строку
@@ -36,9 +34,7 @@ internal static class WindowBackdropDiagnostics
 
     private static readonly HashSet<string> MarkedPhases = new(StringComparer.Ordinal);
 
-#if DEBUG
     private static Action? _cancelModeTrace;
-#endif
 
     public static string DescribeSupport()
     {
@@ -136,10 +132,8 @@ internal static class WindowBackdropDiagnostics
             { } brush => brush.GetType().Name,
         };
 
-    [Conditional("DEBUG")]
     public static void TraceWin10Mode(Window window, Panel? root, AppWindowBackdropMode mode)
     {
-#if DEBUG
         CancelWin10ModeTrace();
         TraceWin10Snapshot(window, root, $"backdrop:mode={mode}");
         var timer = window.DispatcherQueue.CreateTimer();
@@ -177,19 +171,14 @@ internal static class WindowBackdropDiagnostics
             timer.Tick -= OnDelayedSample;
             timer.Stop();
         }
-#endif
     }
 
-    [Conditional("DEBUG")]
     public static void CancelWin10ModeTrace()
     {
-#if DEBUG
         _cancelModeTrace?.Invoke();
         _cancelModeTrace = null;
-#endif
     }
 
-    [Conditional("DEBUG")]
     public static void TraceWin10Snapshot(Window window, Panel? root, string phase)
     {
         if (Win10SwcaBackdropService.IsApplicable())
@@ -354,8 +343,7 @@ internal static class WindowBackdropDiagnostics
         + DescribeSurfaceBrushes() + " | " + DescribeOpaqueSurfaces(root) + " | "
         + DescribePixelProbe() + " | " + WallpaperContrastProbe.Describe();
 
-    /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
-    [Conditional("DEBUG")]
+    /// <summary>Метка фазы с фоном корня в постоянном журнале.</summary>
     public static void TraceRootAndTheme(Panel? root, string phase)
     {
         StartupPhaseTrace.Mark(DescribeRootAndTheme(root, phase));
@@ -381,7 +369,6 @@ internal static class WindowBackdropDiagnostics
     }
 
     /// <summary>Короткая строка для метки фазы: только то, что меняется между кадрами.</summary>
-    [Conditional("DEBUG")]
     public static void TraceShort(Window? window, string phase) =>
         StartupPhaseTrace.Mark($"{phase} | {DescribeProbe(window)}");
 
@@ -421,14 +408,7 @@ internal static class WindowBackdropDiagnostics
         }
     }
 
-    /// <summary>
-    /// Строка диагностики в Output. Не <c>[Conditional]</c>, чтобы аргументы (и переменные
-    /// в <c>catch</c>) оставались использованными в Release; сам вывод отключён.
-    /// </summary>
-    public static void WriteLine(string text)
-    {
-#if DEBUG
-        Debug.WriteLine($"[GlassSettings][Backdrop] {text}");
-#endif
-    }
+    /// <summary>Строка диагностики backdrop в постоянный журнал и Output.</summary>
+    public static void WriteLine(string text) =>
+        GlassSettingsDiagnosticLog.Write("Backdrop", text);
 }

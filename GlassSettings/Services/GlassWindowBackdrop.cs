@@ -56,6 +56,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         ReleaseController();
         _target = null;
         _configuration = null;
+        StartupPhaseTrace.Mark($"backdrop:target-disconnected mode={_mode} {DescribeController()}");
 
         if (_win10)
             Win10SwcaBackdropService.OnTargetChanged(this);
@@ -66,6 +67,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         XamlRoot xamlRoot)
     {
         base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+        StartupPhaseTrace.Mark(
+            $"backdrop:configuration-changed mode={_mode} {DescribeController()} {DescribeWin10Host()}");
 
         if (_win10)
             Win10SwcaBackdropService.OnTargetChanged(this);

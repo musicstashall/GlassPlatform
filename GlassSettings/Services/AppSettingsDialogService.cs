@@ -15,6 +15,7 @@ public static class AppSettingsDialogService
 
         var panel = new AppSettingsPanel();
         _activePanel = panel;
+        GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: opening");
 
         try
         {
@@ -28,6 +29,7 @@ public static class AppSettingsDialogService
         }
         finally
         {
+            GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: closed");
             _activePanel = null;
         }
     }
@@ -37,6 +39,7 @@ public static class AppSettingsDialogService
         if (_activePanel is null)
             return;
 
+        GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: apply-active-theme");
         App.ShellWindow?.ApplyHostedDialogTheme();
     }
 
@@ -49,4 +52,7 @@ public static class AppSettingsDialogService
         _activePanel.RefreshLocalizedContent();
         App.ShellWindow?.ApplyHostedDialogTheme();
     }
+
+    internal static string DescribeActiveThemeState() =>
+        _activePanel?.DescribeThemeDiagnostics() ?? "settingsPanel=closed";
 }

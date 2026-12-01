@@ -805,6 +805,24 @@ win10-swca:write reason=system   et=0 set=ok setErr=0 state=0 ... owner=None bg=
 `read=unavailable(87)` на 18363 остаётся ожидаемым: источником истины является результат самой
 записи, а не неподдерживаемое чтение GWCA.
 
+### 7.14. Постоянная диагностика темы GlassSettings
+
+`GlassSettings-diagnostics.log` создаётся на рабочем столе и открывается с `FileMode.Append`:
+новый запуск добавляет сессию, не стирая предыдущие. Запись идёт через фоновую single-reader
+очередь, чтобы файловый I/O сам не менял тайминг UI при переключении темы. Вывод работает в Debug и Release. В начале
+сессии записываются версия/архитектура, `AppsUseLightTheme`, `SystemUsesLightTheme`, выбранный
+`AppTheme` самого GS, вычисленная тема, `Application.RequestedTheme`, backdrop и прозрачность.
+
+Runtime-переключение темы из панели GS помечается отдельно от применения `.theme`:
+
+- `settings-ui: selection` / `registry-written` — сам выбор Light/Dark/System и состояние ComboBox;
+- `Preferences request/coalesced/apply` — очередь DispatcherQueue и схлопывание RegNotify;
+- `apply-mode`, `preferences:*` — `RequestedTheme`/`ActualTheme` корня и порядок chrome/backdrop;
+- `root-actual-theme-changed`, `nav-actual-theme-changed`, `hosted-dialog-theme` — фактические события;
+- `theme:transition:*:frame` и `:settled` — первый кадр и снимок через 500 мс, включая фон корня,
+  кисть диалога, busy overlay, открытый Popup, surface alpha, opaque/pixel/backdrop-зонды;
+- исключения XAML/Task и фазы startup/shutdown также пишутся в тот же файл.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -839,10 +857,11 @@ win10-swca:write reason=system   et=0 set=ok setErr=0 state=0 ... owner=None bg=
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
+| Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
 | Э1-AC12 | Один native-владелец ET4/ET3/ET0; Win10 host без контроллера; сохранённый режим на заставке; явный solid по теме; применение настроек через один dispatcher-pass | **сделано** (2026-12-01, нужен прогон) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,Win10BackdropProfile,WindowBackdropService,AppPreferencesCoordinator,GlassSettingsToolTipService}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
+| Э1-AC13 | Append-журнал на рабочем столе; снимок системной/GS-темы при старте; трасса UI → dispatcher → Requested/ActualTheme → frame/settled, dialog/chrome/backdrop и исключений | **сделано** (2026-11-30, нужен прогон) | `Services/{GlassSettingsDiagnosticLog,AppThemeDiagnostics,StartupPhaseTrace,AppThemeService,AppPreferencesCoordinator,WindowThemeBootstrap}.cs`, `Controls/AppSettingsPanel.xaml.cs`, `MainWindow.xaml.cs` |
 | Э1-AC9 | Диагностика «материала нет вообще»: контраст обоев (`wall=`), непрозрачные слои (`opaque=`), исторический raw-зонд | **история** — `raw=`/freeze удалены после перехода на `WindowBackdropWriteResult` | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/WallpaperContrastProbe.cs`, `Services/Win10SwcaBackdropService.cs` |
 | Э1-AC8 | «Системный» = без бэкдропа (accent снимается, дефолтный системный фон); тёмный тинт α 0.75; светлый α 0.22 и слои .15/.24/.18/.30/.10 | **сделано** (2026-12-01, нужен прогон) | `Services/Win10BackdropProfile.cs`, `Services/Win10SwcaBackdropService.cs`, `App.xaml`, `Strings/{en-US,ru-RU}/Resources.resw` |
 | Э1-AC7 | Светлая тема: полупрозрачные слои `Layer`/`Card` в `App.xaml` (причина «акрила нет»), α тинта 0.30; тёмная уплотнена до 0.55; в лог добавлены фактические альфы `surfaces=` | **сделано** (2026-12-01, нужен прогон) | `App.xaml`, `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs` |

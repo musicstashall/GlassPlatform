@@ -42,12 +42,24 @@ internal static class TitleBarThemeHelper
         {
             var hwnd = WindowNative.GetWindowHandle(window);
             var darkMode = dark ? 1 : 0;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeBefore20H1, ref darkMode, sizeof(int));
-            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkMode, sizeof(int));
+            var legacyResult = DwmSetWindowAttribute(
+                hwnd,
+                DwmwaUseImmersiveDarkModeBefore20H1,
+                ref darkMode,
+                sizeof(int));
+            var currentResult = DwmSetWindowAttribute(
+                hwnd,
+                DwmwaUseImmersiveDarkMode,
+                ref darkMode,
+                sizeof(int));
+            GlassSettingsDiagnosticLog.Write(
+                "Theme",
+                $"titlebar-dwm: dark={dark} hwnd=0x{hwnd.ToInt64():X} "
+                + $"attr19=0x{legacyResult:X8} attr20=0x{currentResult:X8}");
         }
-        catch
+        catch (Exception ex)
         {
-            /* ignore */
+            GlassSettingsDiagnosticLog.WriteException("Theme", $"titlebar-dwm failed dark={dark}", ex);
         }
     }
 
@@ -102,10 +114,18 @@ internal static class TitleBarThemeHelper
                 titleBar.ButtonBackgroundColor = bg;
                 titleBar.ButtonInactiveBackgroundColor = inactiveBg;
             }
+
+            GlassSettingsDiagnosticLog.Write(
+                "Theme",
+                $"titlebar-colors: dark={dark} preferred={preferred} extended={extendsContentIntoTitleBar} "
+                + $"background=#{bg.A:X2}{bg.R:X2}{bg.G:X2}{bg.B:X2}");
         }
-        catch
+        catch (Exception ex)
         {
-            /* ignore */
+            GlassSettingsDiagnosticLog.WriteException(
+                "Theme",
+                $"titlebar-colors failed dark={dark} preferred={preferred}",
+                ex);
         }
     }
 

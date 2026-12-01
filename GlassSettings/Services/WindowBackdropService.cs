@@ -67,6 +67,10 @@ public static class WindowBackdropService
 
     public static void ReapplyMaterial(Window window, Grid rootGrid, bool materialPolicyChanged = false)
     {
+        WindowBackdropDiagnostics.WriteLine(
+            $"reapply: policyChanged={materialPolicyChanged} "
+            + $"mode={GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()} "
+            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
         if (Win10SwcaBackdropService.IsApplicable())
         {
             Win10SwcaBackdropService.Refresh(materialPolicyChanged);
@@ -93,15 +97,22 @@ public static class WindowBackdropService
     /// </summary>
     public static void ApplyModeFromRegistry(Window window, Grid rootGrid)
     {
+        var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+        WindowBackdropDiagnostics.WriteLine(
+            $"apply-mode: begin mode={mode} "
+            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
         if (Win10SwcaBackdropService.IsApplicable())
         {
-            Win10SwcaBackdropService.ApplyMode(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs());
+            Win10SwcaBackdropService.ApplyMode(mode);
+            WindowBackdropDiagnostics.WriteLine(
+                $"apply-mode: end mode={mode} owner={Win10SwcaBackdropService.Owner} "
+                + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
             return;
         }
 
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            try { backdrop.TryApplyMode(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()); }
+            try { backdrop.TryApplyMode(mode); }
             catch (Exception ex) { WindowBackdropDiagnostics.WriteLine($"mode apply failed: {ex.GetType().Name}"); }
         }
 
@@ -110,6 +121,9 @@ public static class WindowBackdropService
             WindowBackdropDiagnostics.Trace(
                 window,
                 applied.NeedsSolidFallback ? "backdrop:mode-solid" : "backdrop:mode-applied");
+        WindowBackdropDiagnostics.WriteLine(
+            $"apply-mode: end mode={mode} "
+            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
     }
 
     /// <summary>

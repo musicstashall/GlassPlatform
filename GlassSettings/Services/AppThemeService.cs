@@ -38,17 +38,24 @@ public static class AppThemeService
                 target = mode == AppThemeMode.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
             }
 
-            if (Application.Current.RequestedTheme != target)
+            var before = Application.Current.RequestedTheme;
+            GlassSettingsDiagnosticLog.Write(
+                "Theme",
+                $"startup-application-theme: begin gsMode={mode} before={before} target={target}");
+            if (before != target)
                 Application.Current.RequestedTheme = target;
+            GlassSettingsDiagnosticLog.Write(
+                "Theme",
+                $"startup-application-theme: end gsMode={mode} requested={Application.Current.RequestedTheme}");
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings ApplyApplicationThemeAtStartup: {ex}");
+            GlassSettingsDiagnosticLog.WriteException("Theme", "ApplyApplicationThemeAtStartup failed", ex);
         }
     }
 
-    public static void ApplyFromRegistry(FrameworkElement root) =>
-        ApplyMode(GlassSettingsRegistry.ReadAppTheme(), root);
+    public static void ApplyFromRegistry(FrameworkElement root, string source = "registry") =>
+        ApplyMode(GlassSettingsRegistry.ReadAppTheme(), root, source);
 
     /// <summary>Тема для произвольного элемента (диалог, панель) без смены Application.RequestedTheme.</summary>
     public static void ApplyThemeToElement(FrameworkElement element)
@@ -61,25 +68,49 @@ public static class AppThemeService
     internal static void ApplyElementThemeOnly(FrameworkElement element)
     {
         var mode = GlassSettingsRegistry.ReadAppTheme();
-        if (mode == AppThemeMode.System)
-            element.RequestedTheme = ElementTheme.Default;
-        else
-            element.RequestedTheme = mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
+        var target = mode == AppThemeMode.System
+            ? ElementTheme.Default
+            : mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
+        var before = element.RequestedTheme;
+        if (before != target)
+            element.RequestedTheme = target;
+
+        if (before != target)
+        {
+            GlassSettingsDiagnosticLog.Write(
+                "Theme",
+                $"element-theme: {element.GetType().Name}#{element.Name} "
+                + $"mode={mode} requested={before}->{target} actual={element.ActualTheme} loaded={element.IsLoaded}");
+        }
     }
 
-    public static void ApplyMode(AppThemeMode mode, FrameworkElement root)
+    public static void ApplyMode(AppThemeMode mode, FrameworkElement root, string source = "direct")
     {
-        if (mode == AppThemeMode.System)
+        AppThemeDiagnostics.Trace($"apply-mode:begin source={source} target={mode}", root);
+        try
         {
-            WindowThemeBootstrap.ApplyToRoot(root);
-            return;
+            if (mode == AppThemeMode.System)
+            {
+                WindowThemeBootstrap.ApplyToRoot(root);
+                AppThemeDiagnostics.Trace($"apply-mode:end source={source} target={mode}", root);
+                return;
+            }
+
+            var theme = mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
+
+            if (root.RequestedTheme != theme)
+                root.RequestedTheme = theme;
+
+            WindowThemeBootstrap.ScheduleExpanderRefreshPublic(root);
+            AppThemeDiagnostics.Trace($"apply-mode:end source={source} target={mode}", root);
         }
-
-        var theme = mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
-
-        if (root.RequestedTheme != theme)
-            root.RequestedTheme = theme;
-
-        WindowThemeBootstrap.ScheduleExpanderRefreshPublic(root);
+        catch (Exception ex)
+        {
+            GlassSettingsDiagnosticLog.WriteException(
+                "Theme",
+                $"apply-mode failed source={source} target={mode}",
+                ex);
+            throw;
+        }
     }
 }

@@ -345,7 +345,7 @@ public sealed partial class MainWindow : Window
         Title = SingleInstance.WindowTitle;
 
         // Тема — до backdrop: FallbackColor контроллера берёт тон из неё.
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        AppThemeService.ApplyFromRegistry(RootGrid, "startup-root");
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);
         TrySetWindowIcon();
@@ -435,12 +435,20 @@ public sealed partial class MainWindow : Window
         EnforceMinWindowSize();
         RootGrid.ActualThemeChanged += (_, _) =>
         {
+            AppThemeDiagnostics.Trace(
+                "root-actual-theme-changed:begin",
+                RootGrid,
+                DescribeThemeChrome());
             ApplyWindowBusyOverlayFill();
             NavigationPaneChromeService.Apply(NavView, _layoutMode);
             RefreshMirrorStripChrome();
             WindowBackdropService.ReapplyMaterial(this, RootGrid);
             if (!Win10SwcaBackdropService.IsApplicable())
                 WindowBackdropService.SyncRootBackground(this, RootGrid);
+            AppThemeDiagnostics.Trace(
+                "root-actual-theme-changed:end",
+                RootGrid,
+                DescribeThemeChrome());
         };
         HookNavigationUserCardLayout();
     }
@@ -517,17 +525,27 @@ public sealed partial class MainWindow : Window
         UpdateBackButton();
 
     /// <summary>Применить тему и backdrop из реестра GlassSettings.</summary>
-    public void ApplyAppPreferencesFromRegistry()
+    public void ApplyAppPreferencesFromRegistry(string source = "coordinator")
     {
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        AppThemeDiagnostics.Trace("preferences:begin", RootGrid, $"source={source} | {DescribeThemeChrome()}");
+
+        AppThemeService.ApplyFromRegistry(RootGrid, $"preferences:{source}");
+        AppThemeDiagnostics.Trace("preferences:root-theme-applied", RootGrid, $"source={source}");
+
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         ApplyWindowBusyOverlayFill();
+        AppThemeDiagnostics.Trace("preferences:overlay-chrome-applied", RootGrid, $"source={source} | {DescribeThemeChrome()}");
+
         // Режим материала меняется внутри подключённого backdrop — без переприсваивания SystemBackdrop.
         if (_contentReady)
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        AppThemeDiagnostics.Trace("preferences:backdrop-applied", RootGrid, $"source={source} | {DescribeThemeChrome()}");
+
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         ApplyHostedDialogTheme();
         ApplyWindowTopNoticeChrome();
+        AppThemeDiagnostics.Trace("preferences:end", RootGrid, $"source={source} | {DescribeThemeChrome()}");
+        AppThemeDiagnostics.ScheduleTransitionTrace(this, RootGrid, source, DescribeThemeChrome);
     }
 
     private readonly List<SettingsUnsavedNoticeStrip> _mirrorStrips = new();
@@ -1358,6 +1376,7 @@ public sealed partial class MainWindow : Window
         if (HostedDialogHost.Visibility != Visibility.Visible)
             return;
 
+        AppThemeDiagnostics.Trace("hosted-dialog-theme:begin", RootGrid, DescribeThemeChrome());
         AppThemeService.ApplyThemeToElement(HostedDialogHost);
         AppThemeService.ApplyThemeToElement(DialogShadowRect);
         AppThemeService.ApplyThemeToElement(HostedDialogSurface);
@@ -1365,7 +1384,18 @@ public sealed partial class MainWindow : Window
             AppThemeService.ApplyThemeToElement(contentRoot);
 
         WindowBackdropService.ApplyAcrylicInAppChromeBackground(HostedDialogSurface);
+        AppThemeDiagnostics.Trace("hosted-dialog-theme:end", RootGrid, DescribeThemeChrome());
     }
+
+    private string DescribeThemeChrome() =>
+        $"navActual={NavView.ActualTheme} "
+        + $"dialogVisible={(HostedDialogHost.Visibility == Visibility.Visible ? 1 : 0)} "
+        + $"dialogRequested={HostedDialogHost.RequestedTheme} dialogActual={HostedDialogHost.ActualTheme} "
+        + $"dialogBg={AppThemeDiagnostics.DescribeBrush(HostedDialogSurface.Background)} "
+        + $"busyVisible={(WindowBusyOverlay.Visibility == Visibility.Visible ? 1 : 0)} "
+        + $"busyFill={AppThemeDiagnostics.DescribeBrush(WindowBusyOverlayFill.Fill)} "
+        + $"{AppSettingsDialogService.DescribeActiveThemeState()} "
+        + WindowBackdropDiagnostics.DescribeRootBackground(RootGrid);
 
     internal void RefreshHostedDialogTitle(string title)
     {
@@ -1713,6 +1743,7 @@ public sealed partial class MainWindow : Window
 
         // Окно уже скрыто — жёсткий Exit без «улёта» в угол; Application.Exit оставляет процесс на 5–10 с.
         ShutdownPhaseTrace.Mark("before Environment.Exit");
+        GlassSettingsDiagnosticLog.EndSession();
         Environment.Exit(0);
     }
 
@@ -2869,6 +2900,7 @@ public sealed partial class MainWindow : Window
     {
         NavView.ActualThemeChanged += (_, _) =>
         {
+            AppThemeDiagnostics.Trace("nav-actual-theme-changed", RootGrid, DescribeThemeChrome());
             TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
             UpdateBackButton();
         };
@@ -2913,6 +2945,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            GlassSettingsDiagnosticLog.Write(
+                "Desktop",
+                $"environment-changed wallpaper={e.WallpaperChanged} theme={e.ThemeChanged} "
+                + $"accent={e.AccentChanged} materialPolicy={e.MaterialPolicyChanged}");
             if (e.WallpaperChanged)
             {
                 DesktopWallpaperImageCache.NotifyWallpaperChanged(DispatcherQueue);
@@ -2944,7 +2980,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings OnDesktopEnvironmentChanged: {ex}");
+            GlassSettingsDiagnosticLog.WriteException("Desktop", "OnDesktopEnvironmentChanged failed", ex);
         }
     }
 
@@ -2991,14 +3027,20 @@ public sealed partial class MainWindow : Window
     private void SyncWindowThemeFromDesktop()
     {
         if (!AppThemeService.ShouldFollowDesktopTheme())
+        {
+            AppThemeDiagnostics.Trace("desktop-theme-change:ignored-gs-theme-is-explicit", RootGrid);
             return;
+        }
 
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        AppThemeDiagnostics.Trace("desktop-theme-change:begin", RootGrid, DescribeThemeChrome());
+        AppThemeService.ApplyFromRegistry(RootGrid, "desktop-theme-change");
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         UpdateBackButton();
         RefreshMirrorStripChrome();
         ApplyHostedDialogTheme();
+        AppThemeDiagnostics.Trace("desktop-theme-change:end", RootGrid, DescribeThemeChrome());
+        AppThemeDiagnostics.ScheduleTransitionTrace(this, RootGrid, "desktop-theme-change", DescribeThemeChrome);
     }
 
     private void StartGlassSettingsPreferencesWatcher()

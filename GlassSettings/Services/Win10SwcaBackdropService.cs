@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
@@ -463,7 +462,6 @@ internal static class Win10SwcaBackdropService
         return Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
     }
 
-    [Conditional("DEBUG")]
     private static void TraceWrite(string reason, int effectType, NativeHostInterop.WindowBackdropWriteResult result)
     {
         var set = result.SetAttempted == 0 ? "unavailable" : result.SetSucceeded != 0 ? "ok" : "fail";
