@@ -124,16 +124,13 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void ApplyStartupBackdropForSplash()
     {
+        // Одно применение на заставку. Режим «Размытие» (ET3) на заставке может проявиться не
+        // сразу, но досылать его отсюда нельзя: переприменение двигает окно (1px-толчок), а на
+        // заставке это давало петлю «применение → изменение размера → переприменение».
         if (!Win10SwcaBackdropService.ApplyNow())
             return;
 
         StartupPhaseTrace.MarkWindow("splash:backdrop", this);
-
-        // Блюр (ET3) на Win10 проявляется только после изменения размера окна — у заставки
-        // ресайза нет, поэтому для режима «Размытие» досылаем материал после первого кадра.
-        var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
-        if (mode == AppWindowBackdropMode.Blur)
-            Win10SwcaBackdropService.ScheduleReapply(120);
     }
 
     private void OnStartupSplashRendered(object? sender, RenderedEventArgs args)
@@ -309,6 +306,9 @@ public sealed partial class MainWindow : Window
         // переприменяется под shell — режим/тема могли измениться, пока строилось дерево.
         Win10SwcaBackdropService.Attach(this, RootGrid);
         Win10SwcaBackdropService.ApplyNow();
+        // События окна (resize/activation/policy) подключаются только теперь: на заставке
+        // любая их реакция бессмысленна и раньше зацикливала переприменение.
+        Win10SwcaBackdropService.EnableWindowEvents();
         // Э0: одной строкой видно, кто владеет accent policy окна, что мешает материалу
         // и не закрыт ли он кистью фона корня.
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");

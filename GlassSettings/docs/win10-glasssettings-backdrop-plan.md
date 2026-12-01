@@ -356,6 +356,40 @@ Win10 проявляется на изменении размера окна, а
 
 ---
 
+### 7.5. Хотфикс: лавина логов и зависание на заставке (Э1-AC5)
+
+Симптом: после Э1-AC3/AC4 окно висело на заставке, не отвечало, и в журнал шла лавина строк.
+Причина — **петля обратной связи**:
+
+1. `ApplyNow` → `SetWindowBackdrop` → `KickWin10AcrylicWindowSize` — реальный `SetWindowPos`
+   на ±1px (пересборка accent на Win10, канон `win10-swca-backdrop.md` §3);
+2. этот 1px приходит нам же как `AppWindow.Changed(DidSizeChange)` и `WM_SIZE` → `ScheduleReapply`;
+3. дедуп по ключу опирался на `GetWindowCompositionAttribute`, а на **18363 он отвечает
+   `ERROR_INVALID_PARAMETER`** → `TryProbeAccent` возвращал `false` → «применяем всегда»;
+4. на заставке (построение дерева, CAM-пересчёт каждый кадр) пункт 3 давал непрерывную
+   цепочку применений, каждое из которых опять двигало окно.
+
+Плюс два усилителя: `ScheduleReapply(120)` для режима «Размытие» вызывался прямо на заставке, а
+`WindowBackdropDiagnostics.Trace` печатал полную строку (с зондом и поддержкой контроллеров) на
+каждое применение.
+
+Заслонки (все обязательны, по одной петлю не рвут):
+
+| # | Заслонка | Место |
+|---|---|---|
+| 1 | Идемпотентность по ключу `тема|zoomed|режим|тинт` — повтор при том же ключе не делается никогда | `Win10SwcaBackdropService.ApplyNow` |
+| 2 | События окна (`Activated`, `AppWindow.Changed`, подкласс) включаются только после показа shell | `EnableWindowEvents` (из `RevealStartupShell`) |
+| 3 | 400 мс после нашего же толчка изменения окна игнорируются (`_suppressUntil`) | `ApplyNow` → `OnAppWindowChanged`, `OnSubclassMessage`, `OnReapplyTick` |
+| 4 | Флаг `_applying` (реентерабельность) + не больше 4 применений в секунду | `ApplyNow` |
+| 5 | Лог только при смене состояния (`_lastLoggedKey`) и одна метка на фазу (`MarkedPhases`) | `Win10SwcaBackdropService`, `WindowBackdropDiagnostics` |
+| 6 | На заставке — ровно одно применение, без досылов | `ApplyStartupBackdropForSplash` |
+
+Урок: `KickWin10AcrylicWindowSize` — это изменение размера окна, поэтому любой reapply-хук на
+`WM_SIZE`/`DidSizeChange` обязан быть подавлен на время толчка, а дедуп не должен зависеть от
+`GetWindowCompositionAttribute` (на Win10 18363 он не отвечает).
+
+---
+
 ## 8. Статус работ
 
 | Этап | Работа | Статус | Файлы |
@@ -363,6 +397,7 @@ Win10 проявляется на изменении размера окна, а
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC5 | Хотфикс петли «применение → 1px-толчок → DidSizeChange → применение»: идемпотентность по ключу без GWCA, события только после shell, подавление 400 мс, лимит 4/с, лог по изменению | **сделано** (2026-11-30, требует прогона) | `Services/Win10SwcaBackdropService.cs`, `Services/WindowBackdropDiagnostics.cs`, `MainWindow.xaml.cs` |
 | Э1-AC4 | Светлая тема: α 0.30 вместо 0.62 (прозрачность как в тёмной); диагностика `bg=`/`theme=` в строках бэкдропа | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/Win10SwcaBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1-AC3 | Дефолт ET для тинта (α 0.62/0.25), режим по умолчанию ET5, материал под заставкой сразу после `Activate` | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` (`ActivateAtStartup`, `ApplyStartupBackdropForSplash`), `Services/WindowBackdropService.cs` |
 | Э1-AC2 | Свой профиль материала окна GS (ET3/ET4 + тинт по теме GS) вместо `Root\Active|Inactive`; режим `Blur` в списке Win10; смена режима переприменяется | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Native/BackdropProbeNative.cpp`, `Core/Registry/AppPreferencesEnums.cs`, `Controls/AppSettingsPanel.xaml.cs`, `Strings/*/Resources.resw` |

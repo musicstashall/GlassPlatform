@@ -110,6 +110,7 @@ public static class WindowBackdropService
         // ни на что не влияло (TryApplyMode выше на Win10 — no-op).
         if (Win10SwcaBackdropService.IsApplicable())
         {
+            // Смена режима меняет ключ, поэтому применение пройдёт; при том же ключе — no-op.
             Win10SwcaBackdropService.ApplyNow();
             WindowBackdropDiagnostics.Trace(
                 window,

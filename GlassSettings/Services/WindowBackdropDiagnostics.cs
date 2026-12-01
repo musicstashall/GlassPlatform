@@ -26,8 +26,17 @@ internal static class WindowBackdropDiagnostics
 
     /// <summary>Однократная метка в <see cref="StartupPhaseTrace"/> (Debug) + Output.</summary>
     [Conditional("DEBUG")]
-    public static void Trace(Microsoft.UI.Xaml.Window? window, string phase) =>
+    public static void Trace(Microsoft.UI.Xaml.Window? window, string phase)
+    {
+        // Одна метка на фазу за жизнь процесса: раньше вызовы из событий окна писали строку
+        // (зонд + поддержка контроллеров) на каждое переприменение — это и была «лавина логов».
+        if (!MarkedPhases.Add(phase))
+            return;
+
         StartupPhaseTrace.Mark(Describe(window, phase));
+    }
+
+    private static readonly HashSet<string> MarkedPhases = new(StringComparer.Ordinal);
 
     public static string DescribeSupport()
     {

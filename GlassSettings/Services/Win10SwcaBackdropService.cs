@@ -24,6 +24,14 @@ namespace GlassSettings.Services;
 /// включение «эффектов прозрачности» требуют повторного применения. Все вызовы идут на
 /// UI-потоке: 1px-толчок внутри <c>SwcaBackdrop</c> требует поток-владелец окна.
 /// </para>
+/// <para>
+/// Против лавины переприменений (окно «висит» на заставке) стоят четыре заслонки:
+/// 1. применение идемпотентно по ключу тема + zoomed + режим + тинт;
+/// 2. события окна включаются лишь после показа shell — <see cref="EnableWindowEvents"/>;
+/// 3. изменения окна игнорируются 400 мс после нашего же 1px-толчка — <c>_suppressUntil</c>;
+/// 4. не больше 4 переприменений в секунду и лог только при смене состояния.
+/// Без этого получалась петля «применение -> DidSizeChange -> переприменение».
+/// </para>
 /// </summary>
 internal static class Win10SwcaBackdropService
 {
@@ -37,6 +45,28 @@ internal static class Win10SwcaBackdropService
     private static DispatcherQueueTimer? _reapplyTimer;
     private static bool _attached;
     private static string? _lastAppliedKey;
+    private static string? _lastLoggedKey;
+
+    /// <summary>
+    /// События окна учитываются только после показа shell. На заставке идёт построение дерева:
+    /// любое переприменение там бессмысленно (материал уже стоит) и опасно — см. <see cref="_suppressUntil"/>.
+    /// </summary>
+    private static bool _eventsEnabled;
+
+    /// <summary>
+    /// До какого момента игнорировать изменения окна: их причина — наш же 1px-толчок внутри
+    /// <c>SwcaBackdrop</c> (пересборка accent). Без этого получалась петля
+    /// «применение → толчок → DidSizeChange → переприменение» — окно не отвечало.
+    /// </summary>
+    private static long _suppressUntil;
+
+    /// <summary>Метки последних применений: не чаще одного раза в 150 мс и не более 4 в секунду.</summary>
+    private static readonly Queue<long> RecentApplies = new();
+
+    /// <summary>Защита от реентерабельности: применение идёт с UI-потока и двигает окно.</summary>
+    private static bool _applying;
+
+    private static long NowMs => Environment.TickCount64;
 
     /// <summary>
     /// Материал окна сейчас рисует SWCA (accent policy стоит и не в состоянии DISABLED).
@@ -97,17 +127,45 @@ internal static class Win10SwcaBackdropService
         _reapplyTimer?.Stop();
         _reapplyTimer = null;
         _lastAppliedKey = null;
+        _lastLoggedKey = null;
+        _eventsEnabled = false;
+        RecentApplies.Clear();
         OwnsMaterial = false;
         _rootGrid = null;
         _hwnd = IntPtr.Zero;
         _window = null;
     }
 
-    /// <summary>Применить материал к уже показанному окну (заставка или shell).</summary>
+    /// <summary>
+    /// Применить материал к уже показанному окну (заставка или shell). Повтор при том же
+    /// ключе (тема/zoomed/режим/тинт) не делается никогда: каждое применение — это реальный
+    /// 1px <c>SetWindowPos</c> внутри <c>SwcaBackdrop</c>, а их лавина вешала окно на заставке.
+    /// Явная смена режима/темы меняет ключ, поэтому проходит сама.
+    /// </summary>
     public static bool ApplyNow()
     {
         if (!IsApplicable() || _hwnd == IntPtr.Zero || _window is null)
             return false;
+
+        // Реентерабельность: применение двигает окно (1px-толчок), и синхронные события
+        // (AppWindow.Changed, WM_SIZE) могли вернуться сюда же.
+        if (_applying)
+            return false;
+
+        // Идемпотентность: тот же материал при том же ключе повторять нечего — 1px-толчок
+        // внутри SwcaBackdrop это реальный SetWindowPos, на пачке вызовов окно «висит».
+        var currentKey = CurrentKey();
+        if (string.Equals(_lastAppliedKey, currentKey, StringComparison.Ordinal))
+            return false;
+
+        // Последняя линия обороны: не больше 4 применений в секунду. Считаем только реальные
+        // вызовы, поэтому проверка стоит после дешёвых отсечек по ключу.
+        var now = NowMs;
+        while (RecentApplies.Count > 0 && now - RecentApplies.Peek() > 1000)
+            RecentApplies.Dequeue();
+        if (RecentApplies.Count >= 4)
+            return false;
+        RecentApplies.Enqueue(now);
 
         var hwnd = WindowNative.GetWindowHandle(_window);
         if (hwnd == IntPtr.Zero)
@@ -119,11 +177,27 @@ internal static class Win10SwcaBackdropService
         var profile = Win10BackdropProfile.Resolve(
             GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
             dark);
-        if (!NativeHostInterop.TryApplyWin10WindowBackdrop(
-                hwnd, dark, profile.EffectType, profile.TintAbgr))
+        // 1px-толчок внутри SwcaBackdrop придёт к нам как DidSizeChange/WM_SIZE: на это время
+        // изменения окна игнорируются, иначе получается бесконечная петля переприменений.
+        // Подавление снимается по таймеру, а не сразу: события приходят и после возврата
+        // размера (асинхронная доставка WM_SIZE / AppWindow.Changed).
+        _applying = true;
+        _suppressUntil = NowMs + 400;
+        var applied = false;
+        try
+        {
+            applied = NativeHostInterop.TryApplyWin10WindowBackdrop(
+                hwnd, dark, profile.EffectType, profile.TintAbgr);
+        }
+        finally
+        {
+            _applying = false;
+        }
+
+        if (!applied)
             return false;
 
-        _lastAppliedKey = CurrentKey();
+        _lastAppliedKey = currentKey;
         // Материал ставит наш профиль, но окно всё равно обязано иметь сплошной фон, если accent
         // в итоге выключен (например, окно не подошло под SWCA). GWCA может не отдать политику и
         // после успешного применения (на 18363 он отвечал err=87 на окне без accent), поэтому
@@ -132,7 +206,13 @@ internal static class Win10SwcaBackdropService
         var hasAccent = TryProbeAccent(out var probe);
         OwnsMaterial = !hasAccent || probe.AccentState is > 0u and <= 5u;
         SyncRootOwnership();
-        // Фон корня печатается всегда: «плотный фон» бывает и от кисти поверх материала.
+        // Журнал переприменений — лавина в файл лога. Печатаем только смену состояния.
+        var logKey = $"{dark}|{profile.EffectType}|{profile.TintAbgr:X8}|{OwnsMaterial}"
+            + (hasAccent ? $"|{probe.AccentState}|{probe.AccentFlags:X}|{probe.GradientAbgr:X8}" : "|nopolicy");
+        if (string.Equals(_lastLoggedKey, logKey, StringComparison.Ordinal))
+            return true;
+
+        _lastLoggedKey = logKey;
         var bg = WindowBackdropDiagnostics.DescribeRootBackground(_rootGrid);
         WindowBackdropDiagnostics.Trace(
             _window,
@@ -169,6 +249,10 @@ internal static class Win10SwcaBackdropService
         if (!IsApplicable() || _window is null)
             return;
 
+        // На заставке материал уже стоит: повторы там не нужны и только грузят UI-поток.
+        if (!_eventsEnabled)
+            return;
+
         var queue = _window.DispatcherQueue;
         _reapplyTimer ??= queue.CreateTimer();
         _reapplyTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
@@ -196,17 +280,24 @@ internal static class Win10SwcaBackdropService
         sender.Tick -= OnReapplyTick;
         sender.Stop();
 
-        if (_window is null || !IsApplicable())
+        if (_window is null || !IsApplicable() || !_eventsEnabled)
             return;
 
-        // Ключ (тема|zoomed|режим) отсекает холостые применения после активации.
-        // Но если на окне accent policy нет (частый случай на Win10: WinAppSDK её не ставит),
-        // применяем независимо от ключа — иначе материал не появится никогда.
-        var key = CurrentKey();
-        if (string.Equals(_lastAppliedKey, key, StringComparison.Ordinal) && TryProbeAccent(out _))
+        if (NowMs < _suppressUntil)
             return;
 
+        // Ключ (тема|zoomed|режим|тинт) и частоту проверяет ApplyNow. Раньше здесь стояла ещё
+        // проверка через GetWindowCompositionAttribute, но на Win10 18363 она отвечает ошибкой,
+        // из-за чего dedup не срабатывал и каждое событие окна давало новое применение.
         ApplyNow();
+    }
+
+    /// <summary>Разрешить события окна: вызывается при показе shell, после построения дерева.</summary>
+    public static void EnableWindowEvents()
+    {
+        _eventsEnabled = true;
+        // Материал ставился под заставку; shell мог сменить тему/режим — сверяемся один раз.
+        ScheduleReapply(120);
     }
 
     // Тинт active/inactive раздаёт сам SwcaBackdrop (Root\Active|Inactive), поэтому
@@ -216,6 +307,10 @@ internal static class Win10SwcaBackdropService
 
     private static void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        // Наша собственная пересборка accent двигает окно на 1px: это не повод применять снова.
+        if (NowMs < _suppressUntil)
+            return;
+
         if (args.DidSizeChange || args.DidPositionChange || args.DidVisibilityChange)
             ScheduleReapply();
     }
@@ -232,6 +327,9 @@ internal static class Win10SwcaBackdropService
         const uint WM_DPICHANGED = 0x02E0;
         const uint WM_SETTINGCHANGE = 0x001A;
         const uint WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+
+        if (NowMs < _suppressUntil)
+            return Win32WindowSubclass.CallDef(hWnd, uMsg, wParam, lParam);
 
         if (uMsg is WM_EXITSIZEMOVE or WM_DPICHANGED or WM_DWMCOLORIZATIONCOLORCHANGED)
             ScheduleReapply();
