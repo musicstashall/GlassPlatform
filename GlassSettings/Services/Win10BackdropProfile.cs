@@ -31,17 +31,22 @@ internal readonly record struct Win10BackdropProfile(int EffectType, uint TintAb
     private const int EffectTypeAcrylicModern = 5;
 
     /// <summary>
-    /// Светлая тема: <c>#F0F0F0</c> α 0.45 (0x73 F0F0F0). Дефолт ET для светлой темы
-    /// (<c>kDefaultLightGradientArgb</c> 0x9E DDDDDD, α 0.62) в окне читается как сплошная
-    /// белёсая плита, а α 0.30 — как «слишком прозрачно» (решение 2026-11-30: плотность выше).
+    /// Светлая тема: <c>#FFFFFF</c> α 0.30 (0x4D FFFFFF).
     /// </summary>
-    private const uint LightTintAbgr = 0x73F0F0F0;
+    /// <remarks>
+    /// Тинт <b>не был</b> причиной «в светлой теме акрила нет»: α 0.62, 0.45 и 0.30 проверены на
+    /// 18363 при <c>primed=1</c> — картинка не менялась. Плотную светлую плиту давало не это,
+    /// а слои XAML поверх материала (Light-значения WinUI почти непрозрачны, перекрыты в
+    /// App.xaml/ThemeDictionaries, см. §7.8 плана). Поэтому здесь держим среднюю плотность:
+    /// материал виден потому, что слои стали полупрозрачными, а не потому что тинт почти пустой.
+    /// </remarks>
+    private const uint LightTintAbgr = 0x4DFFFFFF;
 
     /// <summary>
-    /// Тёмная тема: α 0.40 (0x66 2B2B2B) вместо дефолтных 0.25 — при 0.25 акрил выглядел
-    /// слишком прозрачным (решение 2026-11-30). Цвет — дефолт ET (<c>kDefaultDarkGradientArgb</c>).
+    /// Тёмная тема: α 0.55 (0x8C 2B2B2B) — по замечанию «уплотнить материал» (было 0.40, до этого
+    /// 0.25). Цвет — дефолт ET (<c>kDefaultDarkGradientArgb</c>).
     /// </summary>
-    private const uint DarkTintAbgr = 0x662B2B2B;
+    private const uint DarkTintAbgr = 0x8C2B2B2B;
 
     /// <summary>Профиль под сохранённый режим и текущую тему окна.</summary>
     public static Win10BackdropProfile Resolve(AppWindowBackdropMode mode, bool darkMode)

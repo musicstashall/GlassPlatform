@@ -4,7 +4,9 @@
 не включает host backdrop на этом билде (`accent=none`, err=87) — добавлен узкий вариант **Э1-AC**
 (accent policy на Win10 ставит сама GlassSettings через `Shared::SwcaBackdrop`, §7.1), затем Э1-AC2
 (свой профиль вместо `Root`, §7.2) и Э1-AC3 (дефолт ET для тинта + материал под заставкой, §7.3). Полный SWCA-движок
-(ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4.
+(ступень B) по-прежнему отклонён; незакрыт регресс по §8 Э4. По журналу `LogViewer-3.txt` закрыт
+разбор светлой темы: материал встаёт в обеих темах (`primed=1`), плотную светлую плиту давали слои
+WinUI — §7.8 (Э1-AC7).
 **Область:** только окно `GlassSettings.exe` (`WinUIDesktopWin32WindowClass`) на Windows 10 (< 22000).
 Windows 11 не меняется; политика платформы (BlockList/self-inject) не пересматривается.
 
@@ -427,6 +429,55 @@ win10-swca:apply dark=0 et=5 accent=nopolicy want=0x4DE6E6E6 owns=1 bg=null | �
 
 ---
 
+### 7.8. UPD: причина «в светлой теме акрила нет» — не тинт, а плотные слои WinUI (Э1-AC7)
+
+Журнал с 18363 (`LogViewer-3.txt`), обе сессии, только строки материала:
+
+```
++1070ms win10-swca:apply primed=1 dark=1 et=4 accent=nopolicy want=0x662B2B2B owns=1 bg=null   (тёмная)
++30635ms win10-swca:apply primed=1 dark=1 et=3 …
++38761ms win10-swca:apply primed=1 dark=1 et=5 …
++946ms  win10-swca:apply primed=1 dark=0 et=5 accent=nopolicy want=0x73F0F0F0 owns=1 bg=null   (светлая)
++12164ms win10-swca:apply primed=1 dark=0 et=3 …
++20995ms win10-swca:apply primed=1 dark=0 et=4 …
+```
+
+Читается однозначно:
+
+- **материал встаёт в обеих темах** — `primed=1` (это window property `SwcaBackdrop`, не GWCA) и
+  `dark=0` в светлой сессии; смена режима ET 5 → 3 → 4 даёт по одной строке, петли нет;
+- `bg=null` — кисть корня не мешает, досылы после кадра отработали;
+- при этом тинт в светлой теме уже перебирался трижды (α 0.62 → 0.45 → 0.30) и **картинка не
+  менялась**. Значит материал виден (или закрыт) не тинтом.
+
+Причина — **поверхности XAML**: WinUI считает их для непрозрачного окна, и Light-значения почти
+плотные, а Dark — почти прозрачные:
+
+| Кисть | Light | Dark |
+|---|---|---|
+| `LayerFillColorDefault` | `#80FFFFFF` (α .50) | `#4C3A3A3A` (α .30) |
+| `CardBackgroundFillColorDefault` | `#B3FFFFFF` (α .70) | `#0DFFFFFF` (α .05) |
+| `CardBackgroundFillColorSecondary` | `#80F6F6F6` | `#08FFFFFF` |
+| `LayerFillColorAlt` | `#FFFFFF` (непрозрачная) | `#0DFFFFFF` |
+| `LayerOnAcrylicFillColorDefault` | `#40FFFFFF` | `#09FFFFFF` |
+
+Поэтому в тёмной теме акрил «работает» (карточки α .05 — материал за ними виден), а в светлой та же
+сетка карточек α .70 белым даёт ровную плиту поверх акрила. Это же объясняет, почему тёмную тему
+просили «уплотнить»: она реально прозрачна, чего для читаемости мало.
+
+| Что | Как |
+|---|---|
+| Слои Light | `App.xaml`: `ThemeDictionaries/Light` перекрывает `LayerFillColorDefaultBrush` (`#3DFFFFFF`, α .24), `CardBackgroundFillColorDefaultBrush` (`#57FFFFFF`, α .34), `CardBackgroundFillColorSecondaryBrush` (`#42F6F6F6`, α .26), `LayerFillColorAltBrush` (`#66FFFFFF`, α .40), `LayerOnAcrylicFillColorDefaultBrush` (`#26FFFFFF`, α .15). Записи главного словаря приоритетнее merged, поэтому порядок слияния с `XamlControlsResources` не важен |
+| Слои Dark | Те же ключи с **точными значениями WinUI** (`#4C3A3A3A`, `#0DFFFFFF`, `#08FFFFFF`, `#0DFFFFFF`, `#09FFFFFF`) — вид не меняется. Нужны, потому что в словаре активной темы должны быть все ключи: пропуск даёт неудачный lookup при переключении темы. Плотность тёмной задаёт тинт (§7.6), не слои |
+| Плотность тёмной | α 0.40 → **0.55** (`0x8C2B2B2B`) — по замечанию «уплотнить» |
+| Плотность светлой | α 0.45 → **0.30** (`0x4DFFFFFF`): при полупрозрачных слоях почти пустой тинт не нужен, а плотный закрывает размытие |
+| Проверка в логе | в `backdrop:revealed` / `backdrop:shell-frame` добавлено `surfaces=layer:0x.. card:0x.. alt:0x..` — фактические альфы. `card:0x57` = перекрытие применилось; `card:0xB3` = нет, искать в словарях |
+
+Что остаётся в стороне: `AcrylicInAppFillColorDefaultBrush` (`MainWindow.xaml:251` — поверхность
+hosted-диалога) намеренно плотная: это отдельная панель над окном, а не слой shell.
+
+---
+
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
 
 С виртуалки пришёл список из 20 «ошибок» `C1083` (`Windows.h`, `crtdbg.h`) и два `MSB8003`
@@ -458,6 +509,7 @@ win10-swca:apply dark=0 et=5 accent=nopolicy want=0x4DE6E6E6 owns=1 bg=null | �
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC7 | Светлая тема: полупрозрачные слои `Layer`/`Card` в `App.xaml` (причина «акрила нет»), α тинта 0.30; тёмная уплотнена до 0.55; в лог добавлены фактические альфы `surfaces=` | **сделано** (2026-12-01, нужен прогон) | `App.xaml`, `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs` |
 | Э1-AC6 | Проверяемый успех по `IsWin10AcrylicPrimed`, досыл после кадра (`ReassertAfterFrame`), плотность α 0.45/0.40, метка `primed=` | **сделано** (2026-11-30, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/Win10SwcaBackdropService.cs`, `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` |
 | Э1-AC5 | Хотфикс петли «применение → 1px-толчок → DidSizeChange → применение»: идемпотентность по ключу без GWCA, события только после shell, подавление 400 мс, лимит 4/с, лог по изменению | **сделано** (2026-11-30, требует прогона) | `Services/Win10SwcaBackdropService.cs`, `Services/WindowBackdropDiagnostics.cs`, `MainWindow.xaml.cs` |
 | Э1-AC4 | Светлая тема: α 0.30 вместо 0.62 (прозрачность как в тёмной); диагностика `bg=`/`theme=` в строках бэкдропа | **сделано** (2026-11-30) | `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/Win10SwcaBackdropService.cs`, `MainWindow.xaml.cs` |
@@ -502,11 +554,20 @@ win10-swca:apply dark=0 et=5 accent=nopolicy want=0x4DE6E6E6 owns=1 bg=null | �
    выключенным, окно обязано остаться на сплошном фоне.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
-3. **Плотность акрила на Win10** — α 0.30 в обеих темах (§7.4; цвет: светлая `#E6E6E6`, тёмная
-   `#2B2B2B`). Отвергнуты: «плотность системного WinUI-акрила» α 0.88/0.90 (сплошная плита) и дефолт
-   ET для светлой темы α 0.62 (в светлой теме акрил не читается). Регулируется только альфа тинта —
-   радиуса/шума/сатурации в SWCA-акриле Win10 нет; при необходимости — отдельным ключом GS.
-4. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
+3. **Плотность акрила на Win10** (§7.8): **тёмная α 0.55** (`0x8C2B2B2B` — просьба «уплотнить»),
+   **светлая α 0.30** (`0x4DFFFFFF`). Плотность в светлой теме задаётся не тинтом, а слоями XAML —
+   см. п. 4. Отвергнуты: «плотность системного WinUI-акрила» α 0.88/0.90 (сплошная плита), дефолт ET
+   для светлой темы α 0.62 и α 0.45/0.30 как «лечение» светлой темы (тинт под слоями — картинка не
+   менялась). Радиуса/шума/сатурации в SWCA-акриле Win10 нет — только альфа тинта.
+4. **Плотность поверхностей XAML** (§7.8) — Light-значения WinUI-слоёв почти непрозрачны
+   (`CardBackgroundFillColorDefault` α .70 белым, `LayerFillColorDefault` α .50, `LayerFillColorAlt`
+   непрозрачный), из-за чего материал не виден; в Dark они же α .05–.30. Перекрыты в
+   `App.xaml`/`ThemeDictionaries/Light`: `#57FFFFFF` / `#3DFFFFFF` / `#66FFFFFF` (+ Secondary α .26,
+   `LayerOnAcrylic` α .15). Dark намеренно не переопределён — там плотность даёт тинт. Если после
+   прогона светлая тема всё ещё плотная, смотреть `surfaces=` в `backdrop:revealed`: `card:0xB3` =
+   перекрытие не применилось (тогда порядок/ключ словаря), `card:0x57` = применилось и искать надо
+   не в слоях.
+5. **Дефолт `WindowBackdrop`** — оставлен `System` (→ Acrylic). Реестр с Win11-профиля больше не даёт solid:
    `Mica`/`MicaAlt` на Win10 применяются как акрил (`NormalizeForCurrentOs`), само значение не переписывается.
 
 ---

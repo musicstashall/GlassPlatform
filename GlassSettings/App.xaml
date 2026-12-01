@@ -17,6 +17,58 @@
                 <ResourceDictionary Source="Themes/GlassSettingsBreadcrumbBar.xaml" />
                 <ResourceDictionary Source="Resources/PreviewBrushes.xaml" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!--
+                Полупрозрачные поверхности Light-темы под материал окна (акрил/блюр Win10).
+                WinUI считает их в расчёте на НЕПРОЗРАЧНОЕ окно, и в Light-теме они почти
+                плотные, а в Dark — почти прозрачные:
+
+                    кисть                              Light        Dark
+                    LayerFillColorDefault              #80FFFFFF     #4C3A3A3A   (α .50 / .30)
+                    CardBackgroundFillColorDefault     #B3FFFFFF     #0DFFFFFF   (α .70 / .05)
+                    CardBackgroundFillColorSecondary   #80F6F6F6     #08FFFFFF
+                    LayerFillColorAlt                  #FFFFFF       #0DFFFFFF   (α 1.00 / .05)
+                    LayerOnAcrylicFillColorDefault     #40FFFFFF     #09FFFFFF
+
+                Отсюда и дефект «в светлой теме акрила нет»: в тёмной теме карточки α .05 —
+                материал за ними виден; в светлой те же карточки α .70 белым, и прозрачное
+                окно читается как сплошная светлая плита, хотя accent policy стоит
+                (журнал 18363: `primed=1 dark=0`, `bg=null`). Тинт тут бессилен — он ПОД этим
+                слоем (α .45/.30/.20 дали одинаковую картинку).
+
+                Поэтому перекрываем только Light и только поверхности: α снижена до уровня, при
+                котором материал читается, цвет остаётся светлым — контраст текста не страдает.
+                Плотность тёмной темы не меняем: там её задаёт тинт (Win10BackdropProfile).
+                Записи главного словаря приоритетнее merged, так что порядок слияния не важен;
+                фактические значения видны в логе `surfaces:` (WindowBackdropDiagnostics).
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <!-- Слой под контентом (~35 мест): α .50 → .24 (#3D). -->
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#3DFFFFFF" />
+                    <!-- Основная поверхность карточек: α .70 → .34 (#57). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#57FFFFFF" />
+                    <!-- Строка/чередование: α .50 → .26 (#42). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#42F6F6F6" />
+                    <!-- Подложка превью/инфо-блоков: было непрозрачным белым, стало α .40 (#66). -->
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#66FFFFFF" />
+                    <!-- Слой поверх in-app акрила (файловый пикер): α .25 → .15 (#26). -->
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#26FFFFFF" />
+                </ResourceDictionary>
+                <!--
+                    Dark: ровно значения WinUI (не меняем вид). Нужен, потому что у каждого словаря
+                    темы должны быть ВСЕ ключи: пропуск ключа в активной теме — это неудачный lookup при
+                    переключении темы, а не «взять из merged». Плотность тёмной темы задаёт тинт.
+                -->
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#4C3A3A3A" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#08FFFFFF" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#09FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <Style TargetType="Page">
                 <Setter Property="Background" Value="Transparent" />
             </Style>

@@ -109,10 +109,38 @@ internal static class WindowBackdropDiagnostics
         };
     }
 
+    /// <summary>
+    /// Фактическая альфа слоёв XAML в текущей теме: <c>surfaces=layer:0x3D card:0x57 …</c>.
+    /// <para>
+    /// Это доказательство по дефекту «в светлой теме акрила нет»: материал встаёт в обеих темах
+    /// (<c>primed=1</c>), но видимую плиту дают поверхности WinUI. В Light-теме
+    /// <c>CardBackgroundFillColorDefault</c> по умолчанию α .70 белым (в Dark — α .05), поэтому
+    /// окно выглядело сплошным. Если в журнале <c>card:0x57</c>, перекрытие из App.xaml
+    /// применилось; если снова <c>0xB3</c> — не применилось, и искать надо в словарях.
+    /// </para>
+    /// </summary>
+    public static string DescribeSurfaceBrushes()
+    {
+        // LayerFillColorDefault: α .50 в Light против .30 в Dark; CardBackgroundFillColorDefault:
+        // α .70 против .05 — самый большой разрыв между темами.
+        return $"surfaces=layer:{DescribeAlpha("LayerFillColorDefaultBrush")}"
+            + $" card:{DescribeAlpha("CardBackgroundFillColorDefaultBrush")}"
+            + $" alt:{DescribeAlpha("LayerFillColorAltBrush")}";
+    }
+
+    private static string DescribeAlpha(string resourceKey) =>
+        AppThemeVisualResolver.ResolveThemeResourceBrush(resourceKey) switch
+        {
+            Microsoft.UI.Xaml.Media.SolidColorBrush solid => $"0x{solid.Color.A:X2}",
+            null => "none",
+            { } brush => brush.GetType().Name,
+        };
+
     /// <summary>Дополнение к строке зонда: фон корня и тема, по которой выбран тинт.</summary>
     public static string DescribeRootAndTheme(Microsoft.UI.Xaml.Controls.Panel? root, string phase) =>
         $"{phase} | {DescribeProbe(ShellWindow)} | {DescribeRootBackground(root)} | "
-        + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")}";
+        + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")} | "
+        + DescribeSurfaceBrushes();
 
     /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
     [Conditional("DEBUG")]
