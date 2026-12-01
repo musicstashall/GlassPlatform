@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using GlassSettings.Core.Registry;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
