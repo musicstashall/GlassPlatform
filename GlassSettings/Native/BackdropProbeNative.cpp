@@ -254,6 +254,44 @@ extern "C"
         return TRUE;
     }
 
+    /// Win10: «эталонное» применение акрила БЕЗ обвязки платформы (без blur-rect 0x200,
+    /// без 1px-толчка, без анимации и dedup) — только SetWindowCompositionAttribute.
+    /// <para>
+    /// Нужно для одного вопроса: рисует ли DWM материал на этом окне вообще. Если с эталоном
+    /// акрил виден, а с обычным путём нет — виновата обвязка (blur-rect/толчок), а не ОС;
+    /// если не виден и с эталоном — материал не композитится (RDP/GPU/политика), и крутить
+    /// альфу и слои бессмысленно.
+    /// </para>
+    __declspec(dllexport) BOOL WINAPI GlassSettings_ApplyWin10RawAccent(
+        HWND hwnd, int accentState, unsigned long tintAbgr) noexcept
+    {
+        if (!hwnd || !::IsWindow(hwnd))
+            return FALSE;
+        if (Shared::SystemHelper::g_buildNumber >= 22000)
+            return FALSE;
+
+        using FnSWCA = BOOL(WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBUTEDATA_PROBE*);
+        HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+        auto swca = user32
+            ? reinterpret_cast<FnSWCA>(::GetProcAddress(user32, "SetWindowCompositionAttribute"))
+            : nullptr;
+        if (!swca)
+            return FALSE;
+
+        if (((tintAbgr >> 24) & 0xFFu) == 0u)
+            tintAbgr |= 0x01000000u; // CAccentAcrylicBlurBehind с alpha==0 полностью прозрачен
+
+        ACCENT_POLICY_PROBE accent{};
+        accent.AccentState = static_cast<DWORD>(accentState);
+        accent.AccentFlags = 0;
+        accent.GradientColor = tintAbgr;
+        WINDOWCOMPOSITIONATTRIBUTEDATA_PROBE data{};
+        data.Attribute = kAttrAccentPolicy;
+        data.Data = &accent;
+        data.SizeOfData = sizeof(accent);
+        return swca(hwnd, &data) ? TRUE : FALSE;
+    }
+
     /// Win10 (< 22000): снять SWCA-акрил окна (перед передачей окна WinUI-контроллеру или
     /// при выключении материала): ACCENT_DISABLED + сброс области обрезки accent.
     __declspec(dllexport) void WINAPI GlassSettings_ClearWin10WindowBackdrop(HWND hwnd) noexcept

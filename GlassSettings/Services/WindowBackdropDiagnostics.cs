@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Text;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using WinRT.Interop;
 
 namespace GlassSettings.Services;
@@ -17,7 +20,7 @@ namespace GlassSettings.Services;
 internal static class WindowBackdropDiagnostics
 {
     /// <summary>Снимок одного зонда: строка для Output и/или лога фазы.</summary>
-    public static string Describe(Microsoft.UI.Xaml.Window? window, string phase)
+    public static string Describe(Window? window, string phase)
     {
         var support = DescribeSupport();
         var probe = DescribeProbe(window);
@@ -26,7 +29,7 @@ internal static class WindowBackdropDiagnostics
 
     /// <summary>Однократная метка в <see cref="StartupPhaseTrace"/> (Debug) + Output.</summary>
     [Conditional("DEBUG")]
-    public static void Trace(Microsoft.UI.Xaml.Window? window, string phase)
+    public static void Trace(Window? window, string phase)
     {
         // Одна метка на фазу за жизнь процесса: раньше вызовы из событий окна писали строку
         // (зонд + поддержка контроллеров) на каждое переприменение — это и была «лавина логов».
@@ -37,6 +40,13 @@ internal static class WindowBackdropDiagnostics
     }
 
     private static readonly HashSet<string> MarkedPhases = new(StringComparer.Ordinal);
+
+    /// <summary>Эталонный accent применяется только в Debug-сборке (не в Release).</summary>
+#if DEBUG
+    private static readonly bool DiagnosticRawAccentEnabled = true;
+#else
+    private static readonly bool DiagnosticRawAccentEnabled = false;
+#endif
 
     public static string DescribeSupport()
     {
@@ -49,7 +59,7 @@ internal static class WindowBackdropDiagnostics
         return builder.ToString();
     }
 
-    public static string DescribeProbe(Microsoft.UI.Xaml.Window? window)
+    public static string DescribeProbe(Window? window)
     {
         if (window is null)
             return "probe=none(window=null)";
@@ -95,7 +105,7 @@ internal static class WindowBackdropDiagnostics
     /// отличить «акрил не применился» от «акрил есть, но закрыт кистью» — оба выглядят как
     /// плотный фон.
     /// </summary>
-    public static string DescribeRootBackground(Microsoft.UI.Xaml.Controls.Panel? root)
+    public static string DescribeRootBackground(Panel? root)
     {
         if (root is null)
             return "bg=none(root=null)";
@@ -103,7 +113,7 @@ internal static class WindowBackdropDiagnostics
         return root.Background switch
         {
             null => "bg=null",
-            Microsoft.UI.Xaml.Media.SolidColorBrush solid =>
+            SolidColorBrush solid =>
                 $"bg=solid:#{solid.Color.A:X2}{solid.Color.R:X2}{solid.Color.G:X2}{solid.Color.B:X2}",
             { } brush => $"bg=brush:{brush.GetType().Name}",
         };
@@ -131,23 +141,177 @@ internal static class WindowBackdropDiagnostics
     private static string DescribeAlpha(string resourceKey) =>
         AppThemeVisualResolver.ResolveThemeResourceBrush(resourceKey) switch
         {
-            Microsoft.UI.Xaml.Media.SolidColorBrush solid => $"0x{solid.Color.A:X2}",
+            SolidColorBrush solid => $"0x{solid.Color.A:X2}",
             null => "none",
             { } brush => brush.GetType().Name,
         };
 
+    /// <summary>
+    /// Эталонный акрил в обход обвязки платформы: один SWCA-вызов, без blur-rect, без 1px-толчка,
+    /// без dedup. Вызывается ТОЛЬКО диагностикой (Debug) в режиме «Акрил»/«Размытие».
+    /// <para>
+    /// Зачем: если акрил виден после этого вызова, а после обычного пути нет — виновата обвязка
+    /// (`kAccentEnableBlurRect`/толчок в <c>SwcaBackdrop</c>). Если и здесь не видно — материал
+    /// не композитится на этом окне (RDP/GPU/политика), и правки альфы/слоёв ничего не изменят.
+    /// </para>
+    /// </summary>
+    public static string DescribeRawAccentProbe()
+    {
+        // Только Debug: в Release метод остаётся вызываемым, но ничего не применяет.
+        if (!DiagnosticRawAccentEnabled)
+            return "raw=off(release)";
+
+        var window = ShellWindow;
+        if (window is null)
+            return "raw=none(window)";
+
+        var profile = Win10BackdropProfile.Resolve(
+            Core.Registry.GlassSettingsRegistry.ReadWindowBackdrop()
+                .NormalizeForCurrentOs(),
+            AppThemeVisualResolver.ResolveIsDarkMode());
+        if (profile.IsNone)
+            return "raw=skip(system)";
+
+        IntPtr hwnd;
+        try
+        {
+            hwnd = WindowNative.GetWindowHandle(window);
+        }
+        catch
+        {
+            return "raw=none(hwnd)";
+        }
+
+        // Состояние accent — то же, что ставит обычный путь: 4 = акрил, 3 = блюр.
+        var state = profile.EffectType == 3 ? 3 : 4;
+        var ok = NativeHostInterop.TryApplyWin10RawAccent(hwnd, state, profile.TintAbgr);
+
+        // Эталон должен успеть попасть в кадр и провисеть: обычный путь не трогает accent 8 с,
+        // иначе первый же досыл после кадра вернёт обвязку и вывод «виновата обвязка» станет
+        // неотличим от «ничего не изменилось».
+        if (ok)
+            Win10SwcaBackdropService.FreezeForDiagnostics(8000);
+
+        return $"raw={(ok ? 1 : 0)} state={state} want=0x{profile.TintAbgr:X8}";
+    }
+
+    /// <summary>
+    /// Кто закрывает материал: обход визуального дерева и поиск непрозрачных поверхностей,
+    /// покрывающих окно. Это последний шаг диагностики «акрила не видно» — вместо перебора
+    /// альф показывает конкретный элемент.
+    /// <para>
+    /// Считается только то, что реально может закрыть окно: непрозрачный (<c>Opacity=1</c>)
+    /// <c>Panel</c>/<c>Border</c>/<c>Shape</c> с непрозрачной кистью, чья площадь в корневых
+    /// координатах ≥ 40 % окна. Прозрачные и полупрозрачные в отчёт не попадают.
+    /// </para>
+    /// </summary>
+    public static string DescribeOpaqueSurfaces(FrameworkElement? root)
+    {
+        if (root is null || root.XamlRoot is null)
+            return "opaque=none(root)";
+
+        double windowArea;
+        try
+        {
+            windowArea = root.ActualWidth * root.ActualHeight;
+        }
+        catch
+        {
+            return "opaque=none(size)";
+        }
+
+        if (windowArea <= 0)
+            return "opaque=none(size)";
+
+        var findings = new List<string>();
+        var visited = 0;
+        try
+        {
+            Walk(root, 0);
+        }
+        catch
+        {
+            return "opaque=err";
+        }
+
+        return findings.Count == 0
+            ? $"opaque=none(visits={visited})"
+            : $"opaque={string.Join(',', findings)}";
+
+        void Walk(DependencyObject node, int depth)
+        {
+            // Глубина 24 — с запасом: окно не глубже, а бесконечные деревья шаблонов не нужны.
+            if (depth > 24 || findings.Count >= 6 || visited >= 4000)
+                return;
+
+            var count = VisualTreeHelper.GetChildrenCount(node);
+            for (var i = 0; i < count; i++)
+            {
+                visited++;
+                var child = VisualTreeHelper.GetChild(node, i);
+                if (child is UIElement element)
+                    Inspect(element);
+
+                Walk(child, depth + 1);
+            }
+        }
+
+        void Inspect(UIElement element)
+        {
+            if (element.Visibility != Visibility.Visible || element.Opacity < 0.99)
+                return;
+
+            Brush? brush = element switch
+            {
+                Border border => border.Background,
+                Panel panel => panel.Background,
+                Shape shape => shape.Fill,
+                _ => null,
+            };
+
+            // Только сплошная непрозрачная кисть: градиент/изображение закроют окно так же,
+            // но их прозрачность считается иначе, и для этого дефекта они не встречались.
+            if (brush is not SolidColorBrush { Color.A: 255 } solid)
+                return;
+
+            double width;
+            double height;
+            try
+            {
+                var bounds = element.TransformToVisual(root)
+                    .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                width = bounds.Width;
+                height = bounds.Height;
+            }
+            catch
+            {
+                return;
+            }
+
+            if (width <= 0 || height <= 0 || width * height < windowArea * 0.40)
+                return;
+
+            var name = string.IsNullOrEmpty(element.Name) ? "?" : element.Name;
+            findings.Add(
+                $"{element.GetType().Name}#{name}"
+                + $"#{solid.Color.R:X2}{solid.Color.G:X2}{solid.Color.B:X2}"
+                + $":{width * height / windowArea:P0}");
+        }
+    }
+
     /// <summary>Дополнение к строке зонда: фон корня и тема, по которой выбран тинт.</summary>
-    public static string DescribeRootAndTheme(Microsoft.UI.Xaml.Controls.Panel? root, string phase) =>
+    public static string DescribeRootAndTheme(Panel? root, string phase) =>
         $"{phase} | {DescribeProbe(ShellWindow)} | {DescribeRootBackground(root)} | "
         + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")} | "
-        + DescribeSurfaceBrushes();
+        + DescribeSurfaceBrushes() + " | " + DescribeOpaqueSurfaces(root) + " | "
+        + DescribeRawAccentProbe() + " | " + WallpaperContrastProbe.Describe();
 
     /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
     [Conditional("DEBUG")]
-    public static void TraceRootAndTheme(Microsoft.UI.Xaml.Controls.Panel? root, string phase) =>
+    public static void TraceRootAndTheme(Panel? root, string phase) =>
         StartupPhaseTrace.Mark(DescribeRootAndTheme(root, phase));
 
-    private static Microsoft.UI.Xaml.Window? ShellWindow
+    private static Window? ShellWindow
     {
         get
         {
@@ -164,7 +328,7 @@ internal static class WindowBackdropDiagnostics
 
     /// <summary>Короткая строка для метки фазы: только то, что меняется между кадрами.</summary>
     [Conditional("DEBUG")]
-    public static void TraceShort(Microsoft.UI.Xaml.Window? window, string phase) =>
+    public static void TraceShort(Window? window, string phase) =>
         StartupPhaseTrace.Mark($"{phase} | {DescribeProbe(window)}");
 
     private static string SafeSupported(Func<bool> check)

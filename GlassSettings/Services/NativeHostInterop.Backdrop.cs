@@ -74,6 +74,29 @@ public static partial class NativeHostInterop
         }
     }
 
+    /// <summary>
+    /// Win10: «эталонное» применение accent без обвязки платформы (без blur-rect/1px-толчка).
+    /// Диагностика: если акрил виден только так — виновата обвязка, а не ОС.
+    /// </summary>
+    public static bool TryApplyWin10RawAccent(IntPtr hwnd, int accentState, uint tintAbgr)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            return Native_ApplyWin10RawAccent(hwnd, accentState, tintAbgr);
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Win10: снять SWCA-акрил окна (ACCENT_DISABLED + сброс области обрезки).</summary>
     public static void ClearWin10WindowBackdrop(IntPtr hwnd)
     {
@@ -104,6 +127,13 @@ public static partial class NativeHostInterop
         IntPtr hwnd,
         bool darkMode,
         int effectType,
+        uint tintAbgr);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_ApplyWin10RawAccent")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_ApplyWin10RawAccent(
+        IntPtr hwnd,
+        int accentState,
         uint tintAbgr);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_ClearWin10WindowBackdrop")]

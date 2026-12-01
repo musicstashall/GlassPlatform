@@ -69,6 +69,13 @@ internal static class Win10SwcaBackdropService
     /// <summary>Однократный досыл материала после кадра (акрил Win10 инициализируется на ресайзе).</summary>
     private static bool _reassertPending;
 
+    /// <summary>
+    /// До какого момента обычный путь не трогает accent: на экране диагностический эталон
+    /// (<see cref="NativeHostInterop.TryApplyWin10RawAccent"/>). Только для сборки Debug и только
+    /// по явному вызову из диагностики.
+    /// </summary>
+    private static long _rawFreezeUntil;
+
     private static long NowMs => Environment.TickCount64;
 
     /// <summary>
@@ -151,6 +158,12 @@ internal static class Win10SwcaBackdropService
     public static bool ApplyNow()
     {
         if (!IsApplicable() || _hwnd == IntPtr.Zero || _window is null)
+            return false;
+
+        // Диагностический эталон (DescribeRawAccentProbe) ставит accent напрямую, без нашего
+        // blur-rect/толчка. Пока он «на экране», обычный путь не должен его перебивать —
+        // иначе проверить эталон невозможно.
+        if (NowMs < _rawFreezeUntil)
             return false;
 
         // Реентерабельность: применение двигает окно (1px-толчок), и синхронные события
@@ -312,6 +325,15 @@ internal static class Win10SwcaBackdropService
         _reapplyTimer.Tick += OnReapplyTick;
         _reapplyTimer.Stop();
         _reapplyTimer.Start();
+    }
+
+    /// <summary>
+    /// Заморозить обычный путь на <paramref name="ms"/>, чтобы диагностический эталон акрила
+    /// остался на экране. Вызывается только диагностикой.
+    /// </summary>
+    public static void FreezeForDiagnostics(int ms)
+    {
+        _rawFreezeUntil = NowMs + Math.Max(0, ms);
     }
 
     /// <summary>Снять SWCA-акрил с окна (выход из приложения/выключение материала).</summary>

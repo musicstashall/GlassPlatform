@@ -519,6 +519,54 @@ win10-swca:none off=1 owns=0 bg=solid:#FF… theme=…           (режим «�
 
 ---
 
+### 7.10. UPD: диагностика «материала нет вообще» — три измерения вместо перебора альфы (Э1-AC9)
+
+Журнал `LogViewer-5.txt` (18363, светлая тема) после §7.9:
+
+```
++957ms   win10-swca:apply primed=1 dark=0 et=4 accent=nopolicy want=0x38FFFFFF owns=1 bg=null
++4756ms  backdrop:revealed … bg=null | theme=light | surfaces=layer:0x26 card:0x3D alt:0x4D
++13180ms win10-swca:apply primed=1 dark=0 et=3 accent=nopolicy want=0x38FFFFFF   (Размытие)
++23093ms win10-swca:none off=1 owns=0 bg=solid:#FFF3F3F3 theme=light             (Системный)
+```
+
+Всё, что делает C#, сработало: материал применён (`primed=1`), слои прозрачные
+(`.26/.3D/.4D`), «Системный» реально снимает accent и даёт сплошной `#F3F3F3`. При этом
+пользователь не видит **ни намёка** на материал. Значит перебирать альфу дальше бессмысленно —
+нужно измерить то, что до сих пор не измерялось.
+
+Три измерения добавлены в строку `backdrop:revealed`/`backdrop:shell-frame`:
+
+| Измерение | Метка | Что означает |
+|---|---|---|
+| Контраст обоев | `wall=… contrast=N levels=K verdict=flat/low/varied` | Размытие — это свёртка фона. При ровной заливке (`contrast < 8`, `verdict=flat`) материал **физически неотличим** от фона: размывать нечего. Диагностируется по уменьшенной копии обоев (48×27, разброс 10-90 перцентиля яркости) |
+| Непрозрачные слои дерева | `opaque=` | Обход визуального дерева: непрозрачные `Panel`/`Border`/`Shape` с площадью ≥ 40 % окна, с именем и цветом. `opaque=none` — закрывающего слоя нет |
+| Эталонный accent | `raw=1 state=4 want=0x…` | Один `SetWindowCompositionAttribute` **без** обвязки платформы (ни `0x200`, ни 1px-толчка, ни dedup) + заморозка обычного пути на 8 с. Только Debug |
+
+### Главная гипотеза
+
+`opaque=none` + `raw=1` + `wall=… verdict=flat` — материал применён и не закрыт, но размывать
+нечего: за окном ровный фон (однотонные обои / сплошной цвет / слайд-шоу на однотонном кадре).
+В тёмной теме «эффект» создаёт тинт `#2B2B2B` с альфой, а не размытие, — поэтому тёмная
+«выглядит работающей», а светлая (белый тинт поверх белого) не даёт никакой разницы.
+
+Проверка одной фразой: **поставить обои с крупным контрастным рисунком** (или открыть окно
+поверх другого контрастного окна) и посмотреть на `wall=… verdict=varied`. Если после этого
+акрил появляется — код в порядке, и дальше обсуждать нечего: останется только разница плотности
+тинта между темами.
+
+| Что | Как |
+|---|---|
+| Эталонный accent | `Native/BackdropProbeNative.cpp`: `GlassSettings_ApplyWin10RawAccent(hwnd, state, tint)` — сырой SWCA; `NativeHostInterop.TryApplyWin10RawAccent`; вызов из `WindowBackdropDiagnostics.DescribeRawAccentProbe` (только Debug) |
+| Заморозка | `Win10SwcaBackdropService.FreezeForDiagnostics(ms)` — обычный путь не перебивает эталон 8 с |
+| Слои | `WindowBackdropDiagnostics.DescribeOpaqueSurfaces` — поиск непрозрачных поверхностей ≥ 40 % окна |
+| Обои | `Services/WallpaperContrastProbe.cs` — контраст/число уровней яркости по миниатюре обоев |
+
+Стоимость: всё считается один раз на фазу (`StartupPhaseTrace.Mark` дедуплицирует), обои
+декодируются в фоне один раз за процесс.
+
+---
+
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
 
 С виртуалки пришёл список из 20 «ошибок» `C1083` (`Windows.h`, `crtdbg.h`) и два `MSB8003`
@@ -550,6 +598,7 @@ win10-swca:none off=1 owns=0 bg=solid:#FF… theme=…           (режим «�
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
+| Э1-AC9 | Диагностика «материала нет вообще»: контраст обоев (`wall=`), непрозрачные слои (`opaque=`), эталонный accent без обвязки (`raw=`) + заморозка обычного пути | **сделано** (2026-12-01, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/WallpaperContrastProbe.cs`, `Services/Win10SwcaBackdropService.cs` |
 | Э1-AC8 | «Системный» = без бэкдропа (accent снимается, дефолтный системный фон); тёмный тинт α 0.75; светлый α 0.22 и слои .15/.24/.18/.30/.10 | **сделано** (2026-12-01, нужен прогон) | `Services/Win10BackdropProfile.cs`, `Services/Win10SwcaBackdropService.cs`, `App.xaml`, `Strings/{en-US,ru-RU}/Resources.resw` |
 | Э1-AC7 | Светлая тема: полупрозрачные слои `Layer`/`Card` в `App.xaml` (причина «акрила нет»), α тинта 0.30; тёмная уплотнена до 0.55; в лог добавлены фактические альфы `surfaces=` | **сделано** (2026-12-01, нужен прогон) | `App.xaml`, `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs` |
 | Э1-AC6 | Проверяемый успех по `IsWin10AcrylicPrimed`, досыл после кадра (`ReassertAfterFrame`), плотность α 0.45/0.40, метка `primed=` | **сделано** (2026-11-30, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/Win10SwcaBackdropService.cs`, `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` |
