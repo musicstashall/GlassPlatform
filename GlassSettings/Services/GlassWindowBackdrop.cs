@@ -272,11 +272,14 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
                     var profile = Win10BackdropProfile.Resolve(
                         GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
                         dark);
+                    // Профиль хранит тинт в ABGR (формат accent policy), а Color.FromArgb ждёт
+                    // R,G,B — поэтому B (младший байт) идёт последним, R (биты 16..23) первым.
                     var tint = profile.TintAbgr;
                     var alpha = (byte)((tint >> 24) & 0xFF);
                     _acrylic.TintColor = Color.FromArgb(
-                        255, (byte)(tint & 0xFF), (byte)((tint >> 8) & 0xFF), (byte)((tint >> 16) & 0xFF));
-                    _acrylic.TintOpacity = alpha / 255.0;
+                        255, (byte)((tint >> 16) & 0xFF), (byte)((tint >> 8) & 0xFF), (byte)(tint & 0xFF));
+                    // TintOpacity — float: деление на 255.0 даёт double (CS0266).
+                    _acrylic.TintOpacity = alpha / 255f;
                 }
             }
         }
