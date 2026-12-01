@@ -823,6 +823,52 @@ Runtime-переключение темы из панели GS помечает�
   кисть диалога, busy overlay, открытый Popup, surface alpha, opaque/pixel/backdrop-зонды;
 - исключения XAML/Task и фазы startup/shutdown также пишутся в тот же файл.
 
+### 7.15. Прогон 18363: белая composition-поверхность и недетерминированный первый кадр
+
+Постоянный лог и снимок `баг1.jpg` отделили успешную запись SWCA от реально видимого кадра:
+
+- native-вызовы ET3/ET4 возвращали `set=ok`, но первый shell-кадр оставался почти однотонным
+  (`screen levels=2` при `wall levels=10–12`);
+- при Light→Dark корень, NavView и диалог уже имели `ActualTheme=Dark`, `bg=null`, однако весь
+  XAML-island оставался белым. `Application.RequestedTheme` при этом закономерно оставался темой
+  старта: WinUI не разрешает безопасно менять его после создания окна;
+- SWCA был применён под заставкой, а раскрытие уже собранного shell не подтверждало accent:
+  ключ идемпотентности считал `effect|tint|size|DPI` неизменившимся;
+- `WM_SETTINGCHANGE` отдельно запускал native reapply между registry-записями системной темы и
+  мог поставить светлый tint под ещё тёмный XAML;
+- pixel probe пропускал именно кадры с открытым dialog/busy overlay как `pix=skip(overlay)`.
+
+Исправленная схема:
+
+1. На Win10 `GlassWindowBackdrop` явно назначает target кисть **transparent black** из
+   `Windows.UI.Composition.Compositor`. Для него создаётся и удерживается
+   `Windows.System.DispatcherQueueController`. Пустой callback больше не оставляет неявную белую
+   поверхность стартовой application-theme; transparent white не используется из-за
+   непредумноженных RGB-каналов.
+2. Host подключается до `Activate()` даже при сохранённом `System`: opaque root даёт solid, зато
+   System→Blur/Acrylic не создаёт composition target посреди кадра.
+3. Перед скрытием заставки выполняется один принудительный SWCA write для уже собранного shell.
+   Обычные activation/reapply остаются идемпотентными.
+4. `SystemBackdropConfiguration.Theme` синхронизируется с вычисленной темой GS в том же проходе,
+   что root/backdrop. `Application.RequestedTheme` по-прежнему меняется только до первого окна.
+5. SWCA-сервис больше не обрабатывает `WM_SETTINGCHANGE` параллельно: theme/accent/transparency
+   дебаунсит `DesktopEnvironmentWatcher`, который сначала синхронизирует XAML-тему.
+6. Повторный RegNotify с уже применённым снимком `theme|backdrop|overlay` пишет
+   `apply:skip-duplicate`, но не запускает второй refresh.
+7. Pixel probe измеряет итоговый кадр и при overlay (`overlay=1`), а native VEH best-effort
+   добавляет в этот же append-log одну строку `[NativeFault]` с exception code/address для AV,
+   illegal instruction, heap corruption и `0xC0000409`, которые проходят через vectored handler.
+
+Ожидаемые новые маркеры:
+
+```text
+native-fault-diagnostics=installed
+backdrop:win10-host-brush=transparent-black
+host=connected brush=transparent-black ... configTheme=Dark
+pix=(NativeBlur,overlay=1) win(...) screen(...)
+apply:skip-duplicate ... snapshot=theme=Dark;backdrop=Blur;overlay=AcrylicChrome
+```
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -851,13 +897,14 @@ Runtime-переключение темы из панели GS помечает�
 
 ## 8. Статус работ
 
-> **Э1-AC12 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). `GlassWindowBackdrop` даёт только
-> прозрачную composition target; `DesktopAcrylicController` на Win10 не создаётся. Разбор — §7.13.
+> **Э1-AC14 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). `GlassWindowBackdrop` явно назначает
+> target кисть transparent black, а shell подтверждает SWCA перед первым кадром. Разбор — §7.15.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
+| Э1-AC14 | Явный transparent-black host Win10; forced write между splash/shell; единый theme pipeline без SWCA на сыром `WM_SETTINGCHANGE`; dedup RegNotify; pixel probe при overlay; native-fault marker | **сделано** (2026-12-01, нужен прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService,WindowBackdropDiagnostics,AppPreferencesCoordinator,GlassSettingsDiagnosticLog,NativeHostInterop.Backdrop}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
 | Э1-AC12 | Один native-владелец ET4/ET3/ET0; Win10 host без контроллера; сохранённый режим на заставке; явный solid по теме; применение настроек через один dispatcher-pass | **сделано** (2026-12-01, нужен прогон) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,Win10BackdropProfile,WindowBackdropService,AppPreferencesCoordinator,GlassSettingsToolTipService}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
@@ -900,11 +947,12 @@ Runtime-переключение темы из панели GS помечает�
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC12 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.13: `reason=acrylic et=4 state=4 owner=NativeAcrylic`,
-   `reason=blur et=3 state=3 owner=NativeBlur`, `reason=system et=0 state=0 owner=None`.
-   `splash:backdrop` должен сразу иметь сохранённый native owner; `read=unavailable(87)` на 18363
-   допустим и не является отказом записи.
+1. **Регресс Э4** — нужен прогон Э1-AC14 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.13/§7.15: `brush=transparent-black`,
+   `reason=acrylic et=4 state=4 owner=NativeAcrylic`, `reason=blur et=3 state=3 owner=NativeBlur`,
+   `reason=system et=0 state=0 owner=None`. `splash:backdrop` должен сразу иметь сохранённый
+   native owner, а до `shell:ready` должен быть второй forced write того же режима;
+   `read=unavailable(87)` на 18363 допустим и не является отказом записи.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),

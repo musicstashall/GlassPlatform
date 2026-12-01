@@ -1,11 +1,19 @@
+using GlassSettings.Core.Registry;
+
 namespace GlassSettings.Services;
 
 /// <summary>Применение настроек приложения к главному окну и открытому диалогу.</summary>
 public static class AppPreferencesCoordinator
 {
+    private readonly record struct PreferencesSnapshot(
+        AppThemeMode Theme,
+        AppWindowBackdropMode Backdrop,
+        WindowBusyOverlayMode BusyOverlay);
+
     private static readonly HashSet<string> PendingSources = new(StringComparer.Ordinal);
     private static bool _applyQueued;
     private static int _requestId;
+    private static PreferencesSnapshot? _lastApplied;
 
     /// <summary>
     /// Применить последний снимок реестра одним проходом dispatcher. SelectionChanged у ComboBox
@@ -51,11 +59,24 @@ public static class AppPreferencesCoordinator
 
     private static void ApplyNow(string sources)
     {
-        GlassSettingsDiagnosticLog.Write("Preferences", $"apply:begin sources={sources}");
+        var snapshot = ReadSnapshot();
+        if (App.ShellWindow is not null && _lastApplied == snapshot)
+        {
+            GlassSettingsDiagnosticLog.Write(
+                "Preferences",
+                $"apply:skip-duplicate sources={sources} snapshot={DescribeSnapshot(snapshot)}");
+            return;
+        }
+
+        GlassSettingsDiagnosticLog.Write(
+            "Preferences",
+            $"apply:begin sources={sources} snapshot={DescribeSnapshot(snapshot)}");
         try
         {
             App.ShellWindow?.ApplyAppPreferencesFromRegistry(sources);
             AppSettingsDialogService.ApplyToActiveDialog();
+            if (App.ShellWindow is not null)
+                _lastApplied = snapshot;
             GlassSettingsDiagnosticLog.Write("Preferences", $"apply:end sources={sources}");
         }
         catch (Exception ex)
@@ -64,6 +85,14 @@ public static class AppPreferencesCoordinator
             throw;
         }
     }
+
+    private static PreferencesSnapshot ReadSnapshot() => new(
+        GlassSettingsRegistry.ReadAppTheme(),
+        GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
+        GlassSettingsRegistry.ReadWindowBusyOverlayMode());
+
+    private static string DescribeSnapshot(PreferencesSnapshot snapshot) =>
+        $"theme={snapshot.Theme};backdrop={snapshot.Backdrop};overlay={snapshot.BusyOverlay}";
 
     private static string TakeSources()
     {

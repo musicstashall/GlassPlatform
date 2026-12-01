@@ -23,25 +23,31 @@ public static class WindowBackdropService
             return;
 
         var win10 = Win10SwcaBackdropService.IsApplicable();
-        if (win10 && GlassSettingsRegistry.ReadWindowBackdrop() == AppWindowBackdropMode.System)
-        {
-            ApplySolidRootBackground(rootGrid);
-            WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-system");
-            return;
-        }
+        var startupMode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
 
         if (win10 || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try
             {
-                var backdrop = new GlassWindowBackdrop(AppWindowBackdropMode.Acrylic);
+                // Win10 host подключается и в System: непрозрачный root всё равно даёт solid,
+                // зато последующий System→Blur/Acrylic не создаёт composition target на ходу.
+                var backdrop = new GlassWindowBackdrop(
+                    win10 ? startupMode : AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
+                if (win10 && startupMode == AppWindowBackdropMode.System)
+                    ApplySolidRootBackground(rootGrid);
                 WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:host-connected");
-                // Win10: контроллера быть не должно. Достаточно подключённой composition target;
-                // ET3/ET4 применит Win10SwcaBackdropService сразу после Activate().
-                if (win10 ? backdrop.IsTargetConnected : !backdrop.NeedsSolidFallback)
+                // Win10: контроллера быть не должно, но target обязан иметь явно прозрачную
+                // кисть. ET3/ET4 применит Win10SwcaBackdropService сразу после Activate().
+                if (win10
+                    ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
+                    : !backdrop.NeedsSolidFallback)
                 {
-                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
+                    WindowBackdropDiagnostics.TraceShort(
+                        window,
+                        win10 && startupMode == AppWindowBackdropMode.System
+                            ? "backdrop:startup-system"
+                            : "backdrop:startup");
                     return;
                 }
 
@@ -95,7 +101,7 @@ public static class WindowBackdropService
     /// материал меняется внутри уже подключённого backdrop — без переприсваивания
     /// <c>Window.SystemBackdrop</c> и без мигания.
     /// </summary>
-    public static void ApplyModeFromRegistry(Window window, Grid rootGrid)
+    public static void ApplyModeFromRegistry(Window window, Grid rootGrid, bool forceNativeWrite = false)
     {
         var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
         WindowBackdropDiagnostics.WriteLine(
@@ -103,7 +109,7 @@ public static class WindowBackdropService
             + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
         if (Win10SwcaBackdropService.IsApplicable())
         {
-            Win10SwcaBackdropService.ApplyMode(mode);
+            Win10SwcaBackdropService.ApplyMode(mode, forceNativeWrite);
             WindowBackdropDiagnostics.WriteLine(
                 $"apply-mode: end mode={mode} owner={Win10SwcaBackdropService.Owner} "
                 + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));

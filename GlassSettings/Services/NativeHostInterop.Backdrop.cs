@@ -8,6 +8,17 @@ namespace GlassSettings.Services;
 /// </summary>
 public static partial class NativeHostInterop
 {
+    internal static bool InstallNativeCrashDiagnostics(string? logPath)
+    {
+        if (string.IsNullOrWhiteSpace(logPath))
+            return false;
+
+        try { return Native_InstallCrashDiagnostics(logPath); }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (BadImageFormatException) { return false; }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct WindowBackdropProbe
     {
@@ -138,6 +149,15 @@ public static partial class NativeHostInterop
             return false;
         }
     }
+
+    [DllImport(
+        Dll,
+        EntryPoint = "GlassSettings_InstallCrashDiagnosticsV1",
+        ExactSpelling = true,
+        CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_InstallCrashDiagnostics(
+        [MarshalAs(UnmanagedType.LPWStr)] string logPath);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_MeasureWindowPixels")]
     [return: MarshalAs(UnmanagedType.Bool)]

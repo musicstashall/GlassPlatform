@@ -283,7 +283,7 @@ public sealed partial class MainWindow : Window
 
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
-        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid, forceNativeWrite: true);
         Win10SwcaBackdropService.EnableWindowEvents();
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;

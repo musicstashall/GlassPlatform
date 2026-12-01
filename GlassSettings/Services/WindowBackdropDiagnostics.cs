@@ -194,8 +194,7 @@ internal static class WindowBackdropDiagnostics
         var window = ShellWindow;
         if (window is null)
             return "pix=none(window)";
-        if (Win10SwcaBackdropService.IsApplicable() && window is MainWindow { IsBackdropSampleObscured: true })
-            return "pix=skip(overlay)";
+        var overlay = window is MainWindow { IsBackdropSampleObscured: true };
 
         IntPtr hwnd;
         try
@@ -217,7 +216,9 @@ internal static class WindowBackdropDiagnostics
 
         var windowStats = Measure(hwnd, fromScreen: false);
         var screenStats = Measure(hwnd, fromScreen: true);
-        return $"pix=({owner}) win({windowStats}) screen({screenStats})";
+        // При открытом dialog/busy overlay центр показывает именно дефектную итоговую
+        // composition-поверхность. Раньше этот самый важный кадр терялся как skip(overlay).
+        return $"pix=({owner},overlay={(overlay ? 1 : 0)}) win({windowStats}) screen({screenStats})";
     }
 
     private static string Measure(IntPtr hwnd, bool fromScreen)

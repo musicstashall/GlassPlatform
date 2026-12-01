@@ -39,6 +39,9 @@ internal static class GlassSettingsDiagnosticLog
         Write("Session", $"BEGIN pid={Environment.ProcessId} version={version} "
             + $"os={Environment.OSVersion.VersionString} process={RuntimeInformation.ProcessArchitecture} "
             + $"framework={RuntimeInformation.FrameworkDescription} path={_path ?? "unavailable"}");
+        Write(
+            "Session",
+            $"native-fault-diagnostics={(NativeHostInterop.InstallNativeCrashDiagnostics(_path) ? "installed" : "unavailable")}");
         WriteStartupThemeSnapshot("launch");
     }
 

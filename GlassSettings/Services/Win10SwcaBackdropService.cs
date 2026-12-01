@@ -36,6 +36,7 @@ internal static class Win10SwcaBackdropService
     private static IntPtr _subclassFn;
     private static AppWindowBackdropMode _mode;
     private static AppWindowBackdropMode? _queuedMode;
+    private static bool _queuedForceNativeWrite;
     private static MaterialOwner _owner;
     private static bool? _solidDark;
     private static string? _policyBlock;
@@ -111,6 +112,7 @@ internal static class Win10SwcaBackdropService
         _hwnd = IntPtr.Zero;
         _subclassFn = IntPtr.Zero;
         _queuedMode = null;
+        _queuedForceNativeWrite = false;
         _owner = MaterialOwner.None;
         _solidDark = null;
         _policyBlock = null;
@@ -134,7 +136,7 @@ internal static class Win10SwcaBackdropService
         return true;
     }
 
-    public static void ApplyMode(AppWindowBackdropMode mode)
+    public static void ApplyMode(AppWindowBackdropMode mode, bool forceNativeWrite = false)
     {
         if (_window is not { } window)
             return;
@@ -142,18 +144,24 @@ internal static class Win10SwcaBackdropService
         {
             var needsQueue = _queuedMode is null;
             _queuedMode = mode;
+            _queuedForceNativeWrite |= forceNativeWrite;
             if (needsQueue)
             {
                 window.DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_window == window && _queuedMode is { } latest)
-                        ApplyMode(latest);
+                    if (_window != window || _queuedMode is not { } latest)
+                        return;
+                    var force = _queuedForceNativeWrite;
+                    _queuedMode = null;
+                    _queuedForceNativeWrite = false;
+                    ApplyMode(latest, force);
                 });
             }
             return;
         }
 
         _queuedMode = null;
+        _queuedForceNativeWrite = false;
         var changed = _mode != mode;
         if (changed)
         {
@@ -164,6 +172,13 @@ internal static class Win10SwcaBackdropService
                 && (_nativeAccentNeedsClear || _owner != MaterialOwner.None);
             _clearRetryQueued = false;
             _lastAccentAttempt = null;
+        }
+        else if (forceNativeWrite)
+        {
+            // Splash и shell используют разные XAML-сцены. Даже если mode/tint/size те же,
+            // после раскрытия shell accent надо подтвердить до его первого кадра.
+            _lastAccentAttempt = null;
+            WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={mode} phase=shell-reveal");
         }
 
         ApplyCurrent(refreshPolicy: true);
@@ -442,7 +457,6 @@ internal static class Win10SwcaBackdropService
 
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
-        const uint WM_SETTINGCHANGE = 0x001A;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
@@ -452,12 +466,16 @@ internal static class Win10SwcaBackdropService
             _inSizeMove = true;
         if (msg == WM_EXITSIZEMOVE)
             _inSizeMove = false;
-        if (!_applying && msg is (WM_EXITSIZEMOVE or WM_DPICHANGED or WM_WTSSESSION_CHANGE or WM_SETTINGCHANGE))
+        if (!_applying && msg is (WM_EXITSIZEMOVE or WM_DPICHANGED or WM_WTSSESSION_CHANGE))
         {
-            if (msg is WM_WTSSESSION_CHANGE or WM_SETTINGCHANGE)
+            if (msg == WM_WTSSESSION_CHANGE)
                 _lastAccentAttempt = null;
             ScheduleReapply(refreshClip: msg is WM_EXITSIZEMOVE or WM_DPICHANGED);
         }
+        // WM_SETTINGCHANGE здесь намеренно не обрабатывается. DesktopEnvironmentWatcher
+        // дебаунсит тему/акцент/прозрачность и сначала синхронизирует RootGrid. Прямой reapply
+        // раньше читал AppsUseLightTheme между двумя registry-записями, ставил светлый tint
+        // под ещё тёмный XAML и создавал второй нативный переход во время WM_THEMECHANGED.
 
         return Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
     }

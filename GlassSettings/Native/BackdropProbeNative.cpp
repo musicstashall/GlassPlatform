@@ -13,6 +13,7 @@
 #pragma comment(lib, "gdi32.lib")
 
 #ifdef _M_IX86
+#pragma comment(linker, "/EXPORT:GlassSettings_InstallCrashDiagnosticsV1=_GlassSettings_InstallCrashDiagnosticsV1@4")
 #pragma comment(linker, "/EXPORT:GlassSettings_QueryWindowBackdropState=_GlassSettings_QueryWindowBackdropState@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
 #endif
@@ -45,6 +46,79 @@ extern "C"
 
 namespace
 {
+    // Managed sinks не видят native AV/fail-fast. VEH best-effort пишет одну аварийную метку
+    // прямо в тот же append-only файл, не обращаясь к managed logger; затем исключение
+    // продолжает обычный путь. Это диагностика, не обработчик восстановления.
+    wchar_t g_crashLogPath[32768]{};
+    PVOID g_vectoredExceptionHandler = nullptr;
+    volatile LONG g_nativeFaultRecorded = 0;
+
+    [[nodiscard]] bool IsFatalNativeException(DWORD code) noexcept
+    {
+        return code == EXCEPTION_ACCESS_VIOLATION
+            || code == EXCEPTION_ILLEGAL_INSTRUCTION
+            || code == 0xC0000374u // STATUS_HEAP_CORRUPTION
+            || code == 0xC0000409u; // STATUS_STACK_BUFFER_OVERRUN / fail-fast
+    }
+
+    LONG CALLBACK RecordNativeFault(EXCEPTION_POINTERS* pointers) noexcept
+    {
+        const auto* record = pointers ? pointers->ExceptionRecord : nullptr;
+        if (!record || !IsFatalNativeException(record->ExceptionCode)
+            || ::InterlockedCompareExchange(&g_nativeFaultRecorded, 1, 0) != 0
+            || g_crashLogPath[0] == L'\0')
+        {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        HANDLE file = ::CreateFileW(
+            g_crashLogPath,
+            FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH,
+            nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return EXCEPTION_CONTINUE_SEARCH;
+
+        SYSTEMTIME now{};
+        ::GetLocalTime(&now);
+        const ULONG_PTR info0 = record->NumberParameters > 0 ? record->ExceptionInformation[0] : 0;
+        const ULONG_PTR info1 = record->NumberParameters > 1 ? record->ExceptionInformation[1] : 0;
+        char line[768]{};
+        const int length = _snprintf_s(
+            line,
+            sizeof(line),
+            _TRUNCATE,
+            "%04u-%02u-%02u %02u:%02u:%02u.%03u "
+            "[pid:%lu native-tid:%lu] [NativeFault] first-chance code=0x%08lX "
+            "flags=0x%08lX address=%p parameters=%lu info0=0x%llX info1=0x%llX\r\n",
+            now.wYear,
+            now.wMonth,
+            now.wDay,
+            now.wHour,
+            now.wMinute,
+            now.wSecond,
+            now.wMilliseconds,
+            static_cast<unsigned long>(::GetCurrentProcessId()),
+            static_cast<unsigned long>(::GetCurrentThreadId()),
+            static_cast<unsigned long>(record->ExceptionCode),
+            static_cast<unsigned long>(record->ExceptionFlags),
+            record->ExceptionAddress,
+            static_cast<unsigned long>(record->NumberParameters),
+            static_cast<unsigned long long>(info0),
+            static_cast<unsigned long long>(info1));
+        if (length > 0)
+        {
+            DWORD written = 0;
+            (void)::WriteFile(file, line, static_cast<DWORD>(length), &written, nullptr);
+            (void)::FlushFileBuffers(file);
+        }
+        ::CloseHandle(file);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
     struct OSVERSIONINFOW_PROBE
     {
         DWORD dwOSVersionInfoSize;
@@ -127,6 +201,23 @@ namespace
 
 extern "C"
 {
+    __declspec(dllexport) BOOL WINAPI GlassSettings_InstallCrashDiagnosticsV1(
+        const wchar_t* logPath) noexcept
+    {
+        if (!logPath || !*logPath)
+            return FALSE;
+
+        const size_t length = wcsnlen_s(logPath, _countof(g_crashLogPath));
+        if (length == 0 || length >= _countof(g_crashLogPath))
+            return FALSE;
+        memcpy(g_crashLogPath, logPath, (length + 1) * sizeof(wchar_t));
+        ::InterlockedExchange(&g_nativeFaultRecorded, 0);
+
+        if (!g_vectoredExceptionHandler)
+            g_vectoredExceptionHandler = ::AddVectoredExceptionHandler(1, RecordNativeFault);
+        return g_vectoredExceptionHandler ? TRUE : FALSE;
+    }
+
     __declspec(dllexport) BOOL WINAPI GlassSettings_QueryWindowBackdropState(
         HWND hwnd,
         GlassSettingsBackdropProbe* out) noexcept

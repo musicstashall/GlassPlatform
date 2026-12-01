@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition;
@@ -21,7 +22,15 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private DesktopAcrylicController? _acrylic;
     private ICompositionSupportsSystemBackdrop? _target;
     private SystemBackdropConfiguration? _configuration;
+    private Windows.UI.Composition.CompositionColorBrush? _win10TransparentBrush;
     private AppWindowBackdropMode _mode;
+
+    // ICompositionSupportsSystemBackdrop принимает кисть системного compositor, а не
+    // Microsoft.UI.Composition. WinUI DispatcherQueue для него недостаточно: на Win10
+    // нужен Windows.System.DispatcherQueue на UI-потоке. Controller и compositor живут
+    // до конца процесса, чтобы прозрачный target не потерял устройство между темами.
+    private static Windows.UI.Composition.Compositor? _win10Compositor;
+    private static IntPtr _windowsDispatcherQueueController;
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
 
@@ -29,8 +38,11 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     internal bool IsTargetConnected => _target is not null;
 
-    // На Win10 отсутствие контроллера штатно: material owner находится в Win10SwcaBackdropService.
-    internal bool NeedsSolidFallback => !_win10 && IsTargetConnected && !HasLiveController;
+    // На Win10 отсутствие контроллера штатно, но прозрачная composition-кисть обязательна:
+    // без неё XAML-island сохраняет белую поверхность стартовой Application-theme.
+    internal bool NeedsSolidFallback => _win10
+        ? IsTargetConnected && _win10TransparentBrush is null
+        : IsTargetConnected && !HasLiveController;
 
     internal bool HasLiveController => !_win10 && (_mica is not null || _acrylic is not null);
 
@@ -43,19 +55,27 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         _configuration = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
 
         if (_win10)
+        {
+            AttachWin10TransparentHost(connectedTarget);
+            SynchronizeConfigurationTheme();
             Win10SwcaBackdropService.OnTargetChanged(this);
+        }
         else
+        {
             RebuildController();
+        }
 
         StartupPhaseTrace.Mark($"backdrop:target-connected {DescribeController()}");
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
-        base.OnTargetDisconnected(disconnectedTarget);
         ReleaseController();
+        if (_win10)
+            DetachWin10TransparentHost(disconnectedTarget);
         _target = null;
         _configuration = null;
+        base.OnTargetDisconnected(disconnectedTarget);
         StartupPhaseTrace.Mark($"backdrop:target-disconnected mode={_mode} {DescribeController()}");
 
         if (_win10)
@@ -71,14 +91,21 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             $"backdrop:configuration-changed mode={_mode} {DescribeController()} {DescribeWin10Host()}");
 
         if (_win10)
+        {
+            SynchronizeConfigurationTheme();
             Win10SwcaBackdropService.OnTargetChanged(this);
+        }
         else
+        {
             ApplyThemeColors();
+        }
     }
 
     public void RefreshThemeColors()
     {
-        if (!_win10)
+        if (_win10)
+            SynchronizeConfigurationTheme();
+        else
             ApplyThemeColors();
     }
 
@@ -113,7 +140,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     {
         _mode = mode;
         ReleaseController();
-        return _target is not null;
+        SynchronizeConfigurationTheme();
+        return _target is not null && _win10TransparentBrush is not null;
     }
 
     internal string DescribeWin10Host()
@@ -123,6 +151,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             var input = _configuration?.IsInputActive;
             var highContrast = _configuration?.IsHighContrast;
             return $"host={(_target is null ? "disconnected" : "connected")} "
+                + $"brush={(_win10TransparentBrush is null ? "none" : "transparent-black")} "
                 + $"inputActive={Flag(input)} configHc={Flag(highContrast)} "
                 + $"configTheme={_configuration?.Theme.ToString() ?? "none"}";
         }
@@ -142,6 +171,88 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             return $"mica kind={_mica.Kind}";
         return _acrylic is not null ? "acrylic" : "none(solid)";
     }
+
+    private void AttachWin10TransparentHost(ICompositionSupportsSystemBackdrop target)
+    {
+        DetachWin10TransparentHost(target);
+        try
+        {
+            var compositor = GetWin10Compositor();
+            // Transparent BLACK обязателен: transparent white не premultiplied и на Win10
+            // даёт белую haze-поверхность при runtime-смене темы корня.
+            _win10TransparentBrush = compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+            target.SystemBackdrop = _win10TransparentBrush;
+            StartupPhaseTrace.Mark("backdrop:win10-host-brush=transparent-black");
+        }
+        catch (Exception ex)
+        {
+            _win10TransparentBrush = null;
+            WindowBackdropDiagnostics.WriteLine(
+                $"win10 transparent host failed: 0x{ex.HResult:X8} {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void DetachWin10TransparentHost(ICompositionSupportsSystemBackdrop target)
+    {
+        try { target.SystemBackdrop = null; }
+        catch { /* target может уже быть отключён compositor-ом */ }
+        try { _win10TransparentBrush?.Dispose(); }
+        catch { /* best effort */ }
+        _win10TransparentBrush = null;
+    }
+
+    private static Windows.UI.Composition.Compositor GetWin10Compositor()
+    {
+        if (_win10Compositor is not null)
+            return _win10Compositor;
+
+        if (Windows.System.DispatcherQueue.GetForCurrentThread() is null)
+        {
+            var options = new DispatcherQueueOptions
+            {
+                Size = Marshal.SizeOf<DispatcherQueueOptions>(),
+                ThreadType = 2,    // DQTYPE_THREAD_CURRENT
+                ApartmentType = 2, // DQTAT_COM_STA
+            };
+            var hr = CreateDispatcherQueueController(in options, out _windowsDispatcherQueueController);
+            Marshal.ThrowExceptionForHR(hr);
+        }
+
+        return _win10Compositor = new Windows.UI.Composition.Compositor();
+    }
+
+    private void SynchronizeConfigurationTheme()
+    {
+        if (_configuration is null)
+            return;
+
+        try
+        {
+            var theme = AppThemeVisualResolver.ResolveIsDarkMode()
+                ? SystemBackdropTheme.Dark
+                : SystemBackdropTheme.Light;
+            if (_configuration.Theme != theme)
+                _configuration.Theme = theme;
+        }
+        catch (Exception ex)
+        {
+            WindowBackdropDiagnostics.WriteLine(
+                $"win10 configuration theme failed: 0x{ex.HResult:X8} {ex.GetType().Name}");
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DispatcherQueueOptions
+    {
+        public int Size;
+        public int ThreadType;
+        public int ApartmentType;
+    }
+
+    [DllImport("CoreMessaging.dll", ExactSpelling = true)]
+    private static extern int CreateDispatcherQueueController(
+        in DispatcherQueueOptions options,
+        out IntPtr dispatcherQueueController);
 
     private void RebuildController()
     {
