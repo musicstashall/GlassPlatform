@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using GlassSettings.Core.Registry;
-using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -112,8 +111,8 @@ internal static class WindowBackdropDiagnostics
     /// <summary>
     /// Фактическая альфа слоёв XAML в текущей теме: <c>surfaces=layer:0x3D card:0x57 …</c>.
     /// <para>
-    /// Это доказательство по дефекту «в светлой теме акрила нет»: материал встаёт в обеих темах
-    /// (<c>primed=1</c>), но видимую плиту дают поверхности WinUI. В Light-теме
+    /// Это проверка по дефекту «в светлой теме акрила нет»: даже при успешной записи native
+    /// accent (<c>set=ok state=3/4</c>) видимую плиту могут дать поверхности WinUI. В Light-теме
     /// <c>CardBackgroundFillColorDefault</c> по умолчанию α .70 белым (в Dark — α .05), поэтому
     /// окно выглядело сплошным. Если в журнале <c>card:0x57</c>, перекрытие из App.xaml
     /// применилось; если снова <c>0xB3</c> — не применилось, и искать надо в словарях.
@@ -190,13 +189,6 @@ internal static class WindowBackdropDiagnostics
     }
 
     [Conditional("DEBUG")]
-    public static void TraceWin10Controller(GlassWindowBackdrop backdrop, SystemBackdropState? signaledState)
-    {
-        if (ShellWindow is { } window && ReferenceEquals(window.SystemBackdrop, backdrop))
-            TraceWin10Snapshot(window, window.Content as Panel, $"backdrop:state-changed signaled={signaledState?.ToString() ?? "unavailable"}");
-    }
-
-    [Conditional("DEBUG")]
     public static void TraceWin10Snapshot(Window window, Panel? root, string phase)
     {
         if (Win10SwcaBackdropService.IsApplicable())
@@ -205,7 +197,7 @@ internal static class WindowBackdropDiagnostics
 
     private static string DescribeWin10Material(Window? window) =>
         $"owner={Win10SwcaBackdropService.Owner} "
-        + ((window?.SystemBackdrop as GlassWindowBackdrop)?.DescribeWin10Acrylic() ?? "acrylicState=none");
+        + ((window?.SystemBackdrop as GlassWindowBackdrop)?.DescribeWin10Host() ?? "host=none");
 
     public static string DescribePixelProbe()
     {

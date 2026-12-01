@@ -11,11 +11,23 @@ using WinRT.Interop;
 
 namespace GlassSettings.Services;
 
+/// <summary>
+/// Единственный владелец WCA_ACCENT_POLICY окна GlassSettings на Windows 10.
+/// Acrylic = native SWCA ET4, Blur = native SWCA ET3, System = ET0 + solid-фон.
+/// WinUI DesktopAcrylicController здесь намеренно не участвует: на Win10 он пишет в тот же
+/// WCA_ACCENT_POLICY, поэтому совместное использование неизбежно переводило контроллер в Fallback.
+/// </summary>
 internal static class Win10SwcaBackdropService
 {
-    private enum MaterialOwner { None, WinUiController, NativeBlur }
+    private enum MaterialOwner { None, NativeAcrylic, NativeBlur }
 
-    private readonly record struct BlurKey(uint Tint, int Width, int Height, uint Dpi, bool Maximized);
+    private readonly record struct AccentKey(
+        int EffectType,
+        uint Tint,
+        int Width,
+        int Height,
+        uint Dpi,
+        bool Maximized);
 
     private static readonly UIntPtr SubclassId = new(0x4753_5731);
     private static readonly Win32WindowSubclass.Proc SubclassProc = OnSubclassMessage;
@@ -28,11 +40,10 @@ internal static class Win10SwcaBackdropService
     private static MaterialOwner _owner;
     private static bool? _solidDark;
     private static string? _policyBlock;
-    private static bool _recoverAcrylic;
-    private static bool _nativeBlurNeedsClear;
+    private static bool _nativeAccentNeedsClear;
     private static bool _systemClearPending;
     private static bool _clearRetryQueued;
-    private static BlurKey? _lastBlurAttempt;
+    private static AccentKey? _lastAccentAttempt;
     private static DispatcherQueueTimer? _reapplyTimer;
     private static bool _refreshClipPending;
     private static long _suppressUntil;
@@ -42,7 +53,7 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
 
     private static bool HasPendingClear => _systemClearPending ||
-        (_nativeBlurNeedsClear && _owner != MaterialOwner.NativeBlur);
+        (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
 
     internal static string Owner => _owner.ToString();
 
@@ -60,9 +71,8 @@ internal static class Win10SwcaBackdropService
         _window = window;
         _root = root;
         _hwnd = hwnd;
-        _mode = window.SystemBackdrop is GlassWindowBackdrop
-            ? AppWindowBackdropMode.Acrylic
-            : AppWindowBackdropMode.System;
+        // Заставка сразу получает именно сохранённый режим, а не временный Acrylic.
+        _mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
         _policyBlock = ReadPolicyBlock();
     }
 
@@ -105,11 +115,10 @@ internal static class Win10SwcaBackdropService
         _owner = MaterialOwner.None;
         _solidDark = null;
         _policyBlock = null;
-        _recoverAcrylic = false;
-        _nativeBlurNeedsClear = false;
+        _nativeAccentNeedsClear = false;
         _systemClearPending = false;
         _clearRetryQueued = false;
-        _lastBlurAttempt = null;
+        _lastAccentAttempt = null;
         _eventsEnabled = false;
         _sessionNotifications = false;
         _inSizeMove = false;
@@ -152,10 +161,10 @@ internal static class Win10SwcaBackdropService
             CancelReapply();
             WindowBackdropDiagnostics.CancelWin10ModeTrace();
             _mode = mode;
-            _recoverAcrylic = false;
-            _systemClearPending = mode == AppWindowBackdropMode.System && window.SystemBackdrop is GlassWindowBackdrop;
+            _systemClearPending = mode == AppWindowBackdropMode.System
+                && (_nativeAccentNeedsClear || _owner != MaterialOwner.None);
             _clearRetryQueued = false;
-            _lastBlurAttempt = null;
+            _lastAccentAttempt = null;
         }
 
         ApplyCurrent(refreshPolicy: true);
@@ -164,7 +173,7 @@ internal static class Win10SwcaBackdropService
     }
 
     public static void Refresh(bool materialPolicyChanged = false) =>
-        ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode == AppWindowBackdropMode.Blur);
+        ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
 
     internal static void OnTargetChanged(GlassWindowBackdrop backdrop)
     {
@@ -190,12 +199,31 @@ internal static class Win10SwcaBackdropService
             dark = AppThemeVisualResolver.ResolveIsDarkMode();
             if (refreshPolicy)
                 UpdatePolicy();
-            if (_mode == AppWindowBackdropMode.Acrylic)
-                ApplyAcrylic(window, dark);
-            else if (_mode == AppWindowBackdropMode.Blur)
-                ApplyBlur(window, dark, refreshClip);
-            else
-                ApplySystem(window, dark);
+
+            switch (_mode)
+            {
+                case AppWindowBackdropMode.Acrylic:
+                    ApplyNativeMaterial(
+                        window,
+                        dark,
+                        AppWindowBackdropMode.Acrylic,
+                        Win10BackdropProfile.EffectTypeAcrylic,
+                        MaterialOwner.NativeAcrylic,
+                        refreshClip);
+                    break;
+                case AppWindowBackdropMode.Blur:
+                    ApplyNativeMaterial(
+                        window,
+                        dark,
+                        AppWindowBackdropMode.Blur,
+                        Win10BackdropProfile.EffectTypeBlur,
+                        MaterialOwner.NativeBlur,
+                        refreshClip);
+                    break;
+                default:
+                    ApplySystem(window, dark);
+                    break;
+            }
         }
         catch (Exception ex)
         {
@@ -216,73 +244,55 @@ internal static class Win10SwcaBackdropService
         }
     }
 
-    private static void ApplyAcrylic(Window window, bool dark)
+    private static void ApplyNativeMaterial(
+        Window window,
+        bool dark,
+        AppWindowBackdropMode mode,
+        int effectType,
+        MaterialOwner owner,
+        bool refreshClip)
     {
-        if (_nativeBlurNeedsClear && !ClearAccent(dark, "handoff-to-acrylic"))
+        var backdrop = EnsureBackdrop(window, mode);
+        if (!backdrop.TryApplyWin10Mode(mode) || !backdrop.IsTargetConnected)
         {
             SetOwner(MaterialOwner.None, dark);
-            return;
-        }
-
-        var backdrop = EnsureBackdrop(window, AppWindowBackdropMode.Acrylic);
-        var recover = _recoverAcrylic && backdrop.CanRecoverWin10Acrylic();
-        _recoverAcrylic &= !recover;
-        SetOwner(backdrop.TryApplyWin10Mode(AppWindowBackdropMode.Acrylic, recover)
-            ? MaterialOwner.WinUiController : MaterialOwner.None, dark);
-    }
-
-    private static void ApplyBlur(Window window, bool dark, bool refreshClip)
-    {
-        if (_policyBlock is { } block)
-        {
-            SetOwner(MaterialOwner.None, dark);
-            if (window.SystemBackdrop is GlassWindowBackdrop existing && !existing.TryApplyWin10Mode(_mode))
-                return;
-            if (_nativeBlurNeedsClear)
-                ClearAccent(dark, block);
-            return;
-        }
-
-        var backdrop = EnsureBackdrop(window, AppWindowBackdropMode.Blur);
-        if (!backdrop.TryApplyWin10Mode(AppWindowBackdropMode.Blur))
-        {
-            SetOwner(MaterialOwner.None, dark);
-            return;
-        }
-        if (!backdrop.IsTargetConnected)
-        {
-            SetOwner(MaterialOwner.None, dark);
-            _lastBlurAttempt = null;
-            if (_nativeBlurNeedsClear)
+            _lastAccentAttempt = null;
+            if (_nativeAccentNeedsClear)
                 ClearAccent(dark, "target-lost");
             return;
         }
 
-        var tint = Win10BackdropProfile.ResolveTint(dark);
-        var key = ReadBlurKey(window, tint);
-        if (!refreshClip && _lastBlurAttempt == key)
+        if (_policyBlock is { } block)
         {
-            if (HasPendingClear)
-                ClearAccent(dark, "blur-rollback");
+            SetOwner(MaterialOwner.None, dark);
+            _lastAccentAttempt = null;
+            if (_nativeAccentNeedsClear)
+                ClearAccent(dark, block);
             return;
         }
 
-        var result = WriteAccent(dark, Win10BackdropProfile.EffectTypeBlur, tint);
-        _nativeBlurNeedsClear |= result.SetSucceeded != 0;
-        var applied = result.IsApplied;
-        _lastBlurAttempt = ReadBlurKey(window, tint);
-        SetOwner(applied ? MaterialOwner.NativeBlur : MaterialOwner.None, dark);
-        TraceWrite("blur", Win10BackdropProfile.EffectTypeBlur, result);
-        if (!applied && _nativeBlurNeedsClear)
-            ClearAccent(dark, "blur-rollback");
+        var tint = Win10BackdropProfile.ResolveTint(dark);
+        var key = ReadAccentKey(window, effectType, tint);
+        if (!refreshClip && _lastAccentAttempt == key && _owner == owner)
+            return;
+
+        var result = WriteAccent(dark, effectType, tint);
+        _nativeAccentNeedsClear |= result.SetSucceeded != 0;
+        _lastAccentAttempt = ReadAccentKey(window, effectType, tint);
+        SetOwner(result.IsApplied ? owner : MaterialOwner.None, dark);
+        TraceWrite(mode == AppWindowBackdropMode.Acrylic ? "acrylic" : "blur", effectType, result);
+
+        if (!result.IsApplied && _nativeAccentNeedsClear)
+            ClearAccent(dark, "material-rollback");
     }
 
     private static void ApplySystem(Window window, bool dark)
     {
         SetOwner(MaterialOwner.None, dark);
-        if (window.SystemBackdrop is GlassWindowBackdrop backdrop && !backdrop.TryApplyWin10Mode(AppWindowBackdropMode.System))
-            return;
-        if (_systemClearPending || _nativeBlurNeedsClear)
+        _lastAccentAttempt = null;
+        if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
+            _ = backdrop.TryApplyWin10Mode(AppWindowBackdropMode.System);
+        if (_systemClearPending || _nativeAccentNeedsClear)
             _systemClearPending = !ClearAccent(dark, "system");
     }
 
@@ -300,7 +310,10 @@ internal static class Win10SwcaBackdropService
     {
         var result = WriteAccent(dark, Win10BackdropProfile.EffectTypeNone, 0);
         if (result.IsApplied)
-            _nativeBlurNeedsClear = false;
+        {
+            _nativeAccentNeedsClear = false;
+            _lastAccentAttempt = null;
+        }
         TraceWrite(reason, Win10BackdropProfile.EffectTypeNone, result);
         return result.IsApplied;
     }
@@ -324,7 +337,7 @@ internal static class Win10SwcaBackdropService
             }
             else if (_solidDark != dark || root.Background is null)
             {
-                WindowBackdropService.ApplySolidRootBackground(root);
+                WindowBackdropService.ApplySolidRootBackground(root, dark);
                 _solidDark = dark;
             }
         }
@@ -334,14 +347,9 @@ internal static class Win10SwcaBackdropService
     private static void UpdatePolicy()
     {
         var block = ReadPolicyBlock();
-        if (block is not null)
-            _recoverAcrylic = false;
-        else if (_policyBlock is not null && _mode == AppWindowBackdropMode.Acrylic)
-            _recoverAcrylic = true;
-
         if (!string.Equals(block, _policyBlock, StringComparison.Ordinal))
         {
-            _lastBlurAttempt = null;
+            _lastAccentAttempt = null;
             WindowBackdropDiagnostics.WriteLine($"win10: policy={block ?? "allowed"}");
         }
         _policyBlock = block;
@@ -364,10 +372,10 @@ internal static class Win10SwcaBackdropService
         catch { return "unavailable"; }
     }
 
-    private static BlurKey ReadBlurKey(Window window, uint tint)
+    private static AccentKey ReadAccentKey(Window window, int effectType, uint tint)
     {
         var size = window.AppWindow.Size;
-        return new BlurKey(tint, size.Width, size.Height, GetDpiForWindow(_hwnd), IsZoomed(_hwnd));
+        return new AccentKey(effectType, tint, size.Width, size.Height, GetDpiForWindow(_hwnd), IsZoomed(_hwnd));
     }
 
     private static void ScheduleReapply(bool refreshClip = false)
@@ -426,9 +434,11 @@ internal static class Win10SwcaBackdropService
     {
         if (_applying || _inSizeMove)
             return;
-        if (args.DidVisibilityChange || ((_mode == AppWindowBackdropMode.Blur || HasPendingClear)
+        if (args.DidVisibilityChange || ((_mode != AppWindowBackdropMode.System || HasPendingClear)
             && (args.DidSizeChange || args.DidPresenterChange)))
+        {
             ScheduleReapply(refreshClip: args.DidPresenterChange);
+        }
     }
 
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
@@ -444,7 +454,11 @@ internal static class Win10SwcaBackdropService
         if (msg == WM_EXITSIZEMOVE)
             _inSizeMove = false;
         if (!_applying && msg is (WM_EXITSIZEMOVE or WM_DPICHANGED or WM_WTSSESSION_CHANGE or WM_SETTINGCHANGE))
+        {
+            if (msg is WM_WTSSESSION_CHANGE or WM_SETTINGCHANGE)
+                _lastAccentAttempt = null;
             ScheduleReapply(refreshClip: msg is WM_EXITSIZEMOVE or WM_DPICHANGED);
+        }
 
         return Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
     }

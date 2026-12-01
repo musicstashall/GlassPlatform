@@ -116,8 +116,9 @@ internal static class GlassSettingsToolTipService
 
         try
         {
-            popup.ShouldConstrainToRootBounds = false;
-
+            // ToolTip.Loaded/Opened приходят уже после открытия Popup. В этот момент WinUI
+            // запрещает менять ShouldConstrainToRootBounds (E_FAIL в LogViewer-8), а попытка
+            // обрывала метод до установки backdrop. Оставляем штатное ограничение tooltip.
             if (popup.SystemBackdrop is null)
                 popup.SystemBackdrop = new DesktopAcrylicBackdrop();
 
@@ -138,11 +139,8 @@ internal static class GlassSettingsToolTipService
         }
     }
 
-    private static void RestoreToolTipBackground(ToolTip toolTip)
-    {
-        if (Application.Current.Resources["AcrylicInAppFillColorDefaultBrush"] is Brush brush)
-            toolTip.Background = brush;
-    }
+    private static void RestoreToolTipBackground(ToolTip toolTip) =>
+        toolTip.Background = WindowBackdropService.GetAcrylicInAppChromeBrush();
 
     private static Popup? FindPopupForToolTip(ToolTip toolTip)
     {

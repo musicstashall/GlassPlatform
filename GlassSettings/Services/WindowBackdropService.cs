@@ -13,8 +13,9 @@ namespace GlassSettings.Services;
 public static class WindowBackdropService
 {
     /// <summary>
-    /// Подключить полнооконный Desktop Acrylic до <c>Activate()</c>. Сохранённый режим
-    /// возвращается при показе shell, без повторного присваивания <c>SystemBackdrop</c>.
+    /// Подключить прозрачный host до <c>Activate()</c>. На Win10 сохранённый ET3/ET4
+    /// применяется к заставке сразу после Activate; на Win11 создаётся штатный контроллер.
+    /// При показе shell <c>SystemBackdrop</c> не переприсваивается.
     /// </summary>
     public static void AttachStartupBackdrop(Window window, Grid rootGrid)
     {
@@ -35,8 +36,10 @@ public static class WindowBackdropService
             {
                 var backdrop = new GlassWindowBackdrop(AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
-                WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:acrylic-connected");
-                if (win10 ? backdrop.HasLiveController : !backdrop.NeedsSolidFallback)
+                WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:host-connected");
+                // Win10: контроллера быть не должно. Достаточно подключённой composition target;
+                // ET3/ET4 применит Win10SwcaBackdropService сразу после Activate().
+                if (win10 ? backdrop.IsTargetConnected : !backdrop.NeedsSolidFallback)
                 {
                     WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
                     return;
@@ -57,8 +60,8 @@ public static class WindowBackdropService
             WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-unsupported");
         }
 
-        // Акрил недоступен или контроллер не подключился: фон корня выставляется
-        // до первого кадра, чтобы даже прозрачный остров не оставил «дырку» в desktop.
+        // Composition target/контроллер не подключился: фон корня выставляется до первого
+        // кадра, чтобы прозрачный остров не оставил «дырку» в desktop.
         ApplySolidRootBackground(rootGrid);
     }
 
@@ -139,23 +142,31 @@ public static class WindowBackdropService
         ApplySolidRootBackground(rootGrid);
     }
 
-    /// <summary>Сплошная подложка темы: единственный «нет материала» фон окна.</summary>
-    internal static void ApplySolidRootBackground(Grid rootGrid) =>
-        rootGrid.Background = AppThemeVisualResolver.ResolveThemeResourceBrush("SolidBackgroundFillColorBaseBrush")
-            ?? new SolidColorBrush(AppThemeVisualResolver.ResolveIsDarkMode()
-                ? Color.FromArgb(255, 0x20, 0x20, 0x20)
-                : Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
+    /// <summary>
+    /// Сплошная подложка темы: единственный «нет материала» фон окна.
+    /// Цвет создаётся явно, а не берётся как Brush из неактивного Application theme dictionary:
+    /// после runtime-переключения темы такой Brush сохранял цвет стартовой темы (LogViewer-8:
+    /// configTheme=Dark, но bg=#FFF3F3F3).
+    /// </summary>
+    internal static void ApplySolidRootBackground(Grid rootGrid, bool? dark = null)
+    {
+        var useDark = dark ?? AppThemeVisualResolver.ResolveIsDarkMode();
+        rootGrid.Background = new SolidColorBrush(useDark
+            ? Color.FromArgb(255, 0x20, 0x20, 0x20)
+            : Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
+    }
 
     /// <summary>In-app acrylic для overlay UI (pane, диалоги).</summary>
     public static Brush GetAcrylicInAppChromeBrush() =>
         GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
-    /// <summary>In-app acrylic с учётом AppTheme из реестра GlassSettings.</summary>
-    public static void ApplyAcrylicInAppChromeBackground(Border border)
-    {
-        border.Background = AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
-            ?? GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
-    }
+    /// <summary>
+    /// In-app acrylic с учётом AppTheme из реестра GlassSettings. Кисть создаётся заново:
+    /// объект AcrylicBrush из theme dictionary привязан к Application.RequestedTheme старта и
+    /// при runtime-смене темы мог оставить светлую непрозрачную панель в тёмном окне.
+    /// </summary>
+    public static void ApplyAcrylicInAppChromeBackground(Border border) =>
+        border.Background = GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)
@@ -173,8 +184,7 @@ public static class WindowBackdropService
     /// WinUI по умолчанию использует AcrylicInAppFillColorDefaultBrush; прозрачный pane даёт «дырку».
     /// </summary>
     public static Brush GetNavigationOverlayPaneBrush() =>
-        AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
-        ?? GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
+        GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
     private static Color ScaleAlpha(Color color, float scale)
     {
@@ -184,9 +194,6 @@ public static class WindowBackdropService
 
     private static Brush GetAcrylicInAppFillBrush(bool isDark)
     {
-        if (AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush") is Brush themeBrush)
-            return themeBrush;
-
         return new AcrylicBrush
         {
             TintColor = isDark

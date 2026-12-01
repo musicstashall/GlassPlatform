@@ -46,7 +46,7 @@ namespace Shared::SwcaBackdrop
     /// Timer ID интерполяции тинта active↔inactive (WndCompat dispatcher на потоке-владельце).
     inline constexpr UINT_PTR kSwcaTintTimerId = 0x4751;
 
-    /// SWCA (Win11 ET 4/5, Win10 ET 3): прочитать текущий тинт из WCA_ACCENT_POLICY
+    /// SWCA (Win11 ET 4/5, Win10 ET 3/4): прочитать текущий тинт из WCA_ACCENT_POLICY
     /// (или из кэша последнего применённого тинта, если GWCA не отдаёт accent policy).
     [[nodiscard]] bool TryGetSwcaAccentTint(HWND hwnd, DWORD& outAbgr) noexcept;
 

@@ -221,7 +221,9 @@ extern "C"
             out->SetError = ERROR_NOT_SUPPORTED;
             return;
         }
-        if (effectType != 0 && effectType != 3)
+        // GlassSettings — единственный владелец WCA_ACCENT_POLICY этого HWND:
+        // 0 = System/no backdrop, 3 = Blur, 4 = Acrylic. ET5+ на Win10 не используем.
+        if (effectType != 0 && effectType != 3 && effectType != 4)
         {
             out->SetError = ERROR_INVALID_PARAMETER;
             return;
@@ -240,7 +242,11 @@ extern "C"
             return;
         }
 
-        if (effectType == 3)
+        // Тот же chrome-preamble, что у эталонного LogViewer::ApplyWindowBackdrop:
+        // старый DWM blur/frame не должен конкурировать с выбранным SWCA ET.
+        (void)Shared::WinApiUtils::EnableBlurBehindWindow(hwnd, false);
+        (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, false);
+        if (effectType == 3 || effectType == 4)
             Shared::SwcaBackdrop::SetImmersiveDarkMode(hwnd, darkMode);
         Shared::SwcaBackdrop::SetWindowBackdrop(hwnd, FALSE, tintAbgr, effectType, false, false, out);
     }

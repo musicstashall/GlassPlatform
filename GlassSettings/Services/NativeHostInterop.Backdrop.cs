@@ -3,9 +3,8 @@ using System.Runtime.InteropServices;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Зонд состояния бэкдропа окна (GlassSettings.Native → accent policy, политика ОС).
-/// Только чтение: материал применяет WinAppSDK, зонд ничего не меняет.
-/// План: GlassSettings/docs/win10-glasssettings-backdrop-plan.md (Э0).
+/// Нативный контракт backdrop окна: read-only зонд состояния/политики, измерение пикселей
+/// и проверяемая запись собственного WCA_ACCENT_POLICY для GlassSettings на Windows 10.
 /// </summary>
 public static partial class NativeHostInterop
 {

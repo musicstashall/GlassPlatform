@@ -2998,6 +2998,7 @@ public sealed partial class MainWindow : Window
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         UpdateBackButton();
         RefreshMirrorStripChrome();
+        ApplyHostedDialogTheme();
     }
 
     private void StartGlassSettingsPreferencesWatcher()

@@ -502,7 +502,7 @@ hosted-диалога) намеренно плотная: это отдельн�
 | «Системный» = без бэкдропа | `Win10BackdropProfile.Resolve(System)` → `EffectType 0`; `Win10SwcaBackdropService.ApplyNone` снимает accent (`GlassSettings_ClearWin10WindowBackdrop`) и ставит **дефолтный системный фон** (`SolidBackgroundFillColorBaseBrush`), `OwnsMaterial=false`. Идемпотентно по ключу, троттлинг/подавление — как у обычного применения |
 | «Системный» на старте | `WindowBackdropService.AttachStartupBackdrop`: при этом режиме `SystemBackdrop` не присваивается вовсе (прозрачность острова не нужна), сразу ставится сплошной фон — метка `backdrop:startup-system`. Иначе окно стартовало бы прозрачным и светило desktop до первого `ApplyNone` |
 | Возврат из «Системного» | `ApplyNow` видит новый ключ (`EffectType 4/3`) и применяет материал заново; досылы (`ReassertAfterFrame`) в этом режиме не сбрасывают `_lastAppliedKey`, чтобы не дёргать снятие accent по кругу |
-| UI | пункт переименован в «Системный (без эффекта)» / “System (no effect)”, описание карточки уточнено: «Системный — без эффекта, обычный фон приложения» |
+| UI | пункт называется строго «Системный» / “System” (уточнения в скобках отменены); семантика «без бэкдропа» описана текстом карточки |
 
 Ожидаемые строки после прогона:
 
@@ -568,6 +568,10 @@ win10-swca:none off=1 owns=0 bg=solid:#FF… theme=…           (режим «�
 ---
 
 ### 7.11. UPD: причина найдена — регрессия `8c12d79`, контроллер WinUI на Win10 был нужен (Э1-AC10)
+
+> **Исторический диагноз, отменён §7.13.** `LogViewer-8` показал, что контроллер на 18363
+> остаётся в `Fallback` даже когда ручной SWCA его не трогает. Разбор полезен как история
+> ошибочной самоаттестации `primed=`, но описанная ниже реализация больше не действует.
 
 Журнал `LogViewer-6.txt` (18363, светлая тема) закрыл все три гипотезы §7.10:
 
@@ -655,6 +659,10 @@ pix=win(c=… lv=… a=… l=…) screen(c=… lv=… a=… l=…)
 
 ### 7.12. UPD: канал `WCA_ACCENT_POLICY` один — контроллер и SWCA не могут владеть им вместе (Э1-AC11)
 
+> **Диагноз конфликта верен; таблица разделённого владения ниже отменена §7.13.** На 18363
+> `DesktopAcrylicController` не стал рабочим владельцем даже в режиме «Акрил». Итоговая схема:
+> один native-владелец для ET4/ET3/ET0, а WinUI-объект — только прозрачный host.
+
 Журнал `LogViewer-7.txt` (18363) после §7.11. В файле комментарий пользователя:
 
 > Переключение типов в светлой теме, затем переключение темы на тёмную и снова переключение
@@ -732,6 +740,73 @@ pix=win(c=… lv=… a=… l=…) screen(c=… lv=… a=… l=…)
 
 ---
 
+### 7.13. `LogViewer-8`: один native-владелец ET4/ET3/ET0 и атомарная тема (Э1-AC12)
+
+Снимки и журнал после разделения владельцев из §7.12 показали два независимых дефекта:
+
+```text
+backdrop:splash-active | owner=WinUiController acrylicState=Fallback inputActive=1
+backdrop:mode=Acrylic  | owner=WinUiController acrylicState=Fallback inputActive=1
+win10-swca:write reason=blur et=3 set=ok state=3 ... owner=NativeBlur
+backdrop:mode=System   | configTheme=Dark bg=solid:#FFF3F3F3
+```
+
+1. Контроллер не конфликтует с ручным SWCA в режиме «Акрил», но всё равно остаётся в
+   `Fallback`. Следовательно, считать факт `AddSystemBackdropTarget=true` живым материалом нельзя.
+2. Native ET3 реально виден на снимках в обеих темах. Проверяемый контракт записи (`set=ok`,
+   `state=3`, успешный clip) работает.
+3. «Системный» после runtime-смены темы брал объект `Brush` из словаря стартовой темы: тема уже
+   Dark, а фон всё ещё светлый `#F3F3F3`. Это не дефект DWM.
+4. Заставка всегда запускалась через временный Acrylic-контроллер, даже если в реестре сохранён
+   Blur, поэтому первый кадр и shell имели разных владельцев.
+
+Итоговая модель на Windows 10 теперь одна и проверяемая:
+
+| Режим | Владелец `WCA_ACCENT_POLICY` | Запись | Фон корня |
+|---|---|---|---|
+| «Акрил» | `Win10SwcaBackdropService` | ET4 / `ACCENT_ENABLE_ACRYLICBLURBEHIND` | `null` только при `WindowBackdropWriteResult.IsApplied` |
+| «Размытие» | тот же сервис | ET3 / `ACCENT_ENABLE_BLURBEHIND` | то же |
+| «Системный» | тот же сервис снимает прежний accent | ET0 / `ACCENT_DISABLED` | явный `#F3F3F3` или `#202020` |
+
+`GlassWindowBackdrop` на Win10 не создаёт `DesktopAcrylicController`. Он нужен только для
+подключённой composition target и прозрачности XAML-island. Поэтому один атрибут 19 больше не
+делят два механизма, `FallbackColor` контроллера не может перекрыть материал, а ET3 ↔ ET4 —
+настоящая смена `AccentState`, а не смена имени режима.
+
+Нативный экспорт допускает только ET0/ET3/ET4, проверяет build, HWND, PID и UI-поток и возвращает
+`WindowBackdropWriteResult`. Перед записью он выполняет тот же chrome-preamble, что эталонный
+`LogViewer`: снимает старый DWM blur/frame, затем вызывает `SetWindowBackdrop`. Win11 отсекается
+до записи и не затронут.
+
+Дополнительные согласования:
+
+- `ApplySplash` берёт сохранённый `WindowBackdrop` сразу в `Attach`, поэтому заставка показывает
+  выбранный ET3/ET4, а не временный fallback-контроллер;
+- ключ идемпотентности включает `EffectType|Tint|size|DPI|maximized`; после собственного SWCA
+  действует подавление 400 мс, а activation проходит через тот же dedup и не перезаписывает
+  неизменившийся accent (GWCA на 18363 по-прежнему не умеет подтвердить состояние);
+- solid-фон и in-app AcrylicBrush диалога создаются явно по выбранной теме, без повторного
+  использования объектов Brush из словаря стартовой `Application.RequestedTheme`;
+- применение `AppTheme`/backdrop ставится на следующий проход DispatcherQueue: Popup ComboBox
+  успевает закрыться, а локальная запись и RegNotify схлопываются в один атомарный проход;
+- tooltip больше не меняет `Popup.ShouldConstrainToRootBounds` после открытия (повторный E_FAIL из
+  `LogViewer-8`); штатное ограничение сохраняется, а `DesktopAcrylicBackdrop` устанавливается;
+- light tint остаётся `0x38FFFFFF` (α 0.22), dark — `0xBF2B2B2B` (α 0.75);
+- название UI остаётся строго «Системный» / “System”.
+
+Ожидаемые строки следующего прогона:
+
+```text
+win10-swca:write reason=acrylic et=4 set=ok setErr=0 state=4 ... owner=NativeAcrylic bg=null
+win10-swca:write reason=blur     et=3 set=ok setErr=0 state=3 ... owner=NativeBlur bg=null
+win10-swca:write reason=system   et=0 set=ok setErr=0 state=0 ... owner=None bg=solid:#FF202020
+```
+
+`read=unavailable(87)` на 18363 остаётся ожидаемым: источником истины является результат самой
+записи, а не неподдерживаемое чтение GWCA.
+
+---
+
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
 
 С виртуалки пришёл список из 20 «ошибок» `C1083` (`Windows.h`, `crtdbg.h`) и два `MSB8003`
@@ -758,17 +833,17 @@ pix=win(c=… lv=… a=… l=…) screen(c=… lv=… a=… l=…)
 
 ## 8. Статус работ
 
-> **Э1-AC11 (актуально):** канал `WCA_ACCENT_POLICY` один — владеет им либо контроллер
-> («Акрил»), либо наш SWCA («Размытие»), но никогда оба сразу. Иначе материал контроллера
-> падает в `Fallback` и в кадре оказывается `FallbackColor`. Разбор — §7.12; история
-> (регрессия `8c12d79`) — §7.11.
+> **Э1-AC12 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). `GlassWindowBackdrop` даёт только
+> прозрачную composition target; `DesktopAcrylicController` на Win10 не создаётся. Разбор — §7.13.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs` (без изменений), `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
 | Э2 | P4/P7: `WM_POWERBROADCAST`/`WM_SETTINGCHANGE` → `MaterialPolicyChanged` → `ReapplyMaterial` | **сделано** | `Services/DesktopEnvironmentWatcher.cs`, `Services/DesktopEnvironmentChangedEventArgs.cs`, `MainWindow.xaml.cs` |
-| Э1-AC9 | Диагностика «материала нет вообще»: контраст обоев (`wall=`), непрозрачные слои (`opaque=`), эталонный accent без обвязки (`raw=`) + заморозка обычного пути | **сделано** (2026-12-01, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/WallpaperContrastProbe.cs`, `Services/Win10SwcaBackdropService.cs` |
+| Э1-AC12 | Один native-владелец ET4/ET3/ET0; Win10 host без контроллера; сохранённый режим на заставке; явный solid по теме; применение настроек через один dispatcher-pass | **сделано** (2026-12-01, нужен прогон) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,Win10BackdropProfile,WindowBackdropService,AppPreferencesCoordinator,GlassSettingsToolTipService}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
+| Э1-AC9 | Диагностика «материала нет вообще»: контраст обоев (`wall=`), непрозрачные слои (`opaque=`), исторический raw-зонд | **история** — `raw=`/freeze удалены после перехода на `WindowBackdropWriteResult` | `Native/BackdropProbeNative.cpp`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/WallpaperContrastProbe.cs`, `Services/Win10SwcaBackdropService.cs` |
 | Э1-AC8 | «Системный» = без бэкдропа (accent снимается, дефолтный системный фон); тёмный тинт α 0.75; светлый α 0.22 и слои .15/.24/.18/.30/.10 | **сделано** (2026-12-01, нужен прогон) | `Services/Win10BackdropProfile.cs`, `Services/Win10SwcaBackdropService.cs`, `App.xaml`, `Strings/{en-US,ru-RU}/Resources.resw` |
 | Э1-AC7 | Светлая тема: полупрозрачные слои `Layer`/`Card` в `App.xaml` (причина «акрила нет»), α тинта 0.30; тёмная уплотнена до 0.55; в лог добавлены фактические альфы `surfaces=` | **сделано** (2026-12-01, нужен прогон) | `App.xaml`, `Services/Win10BackdropProfile.cs`, `Services/WindowBackdropDiagnostics.cs` |
 | Э1-AC6 | Проверяемый успех по `IsWin10AcrylicPrimed`, досыл после кадра (`ReassertAfterFrame`), плотность α 0.45/0.40, метка `primed=` | **сделано** (2026-11-30, нужен прогон) | `Native/BackdropProbeNative.cpp`, `Services/Win10SwcaBackdropService.cs`, `Services/Win10BackdropProfile.cs`, `MainWindow.xaml.cs` |
@@ -798,7 +873,7 @@ pix=win(c=… lv=… a=… l=…) screen(c=… lv=… a=… l=…)
 | прозрачность выкл | сплошной фон темы | то же | то же |
 | Battery Saver вкл | фолбэк | фолбэк | Mica не страдает |
 | maximize → restore | материал сохраняется | то же | то же |
-| смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3); «Системный» снимает материал (`win10-swca:none`) | то же | то же (Mica/Acrylic) |
+| смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3); «Системный» пишет ET0 (`reason=system`) | то же | то же (Mica/Acrylic) |
 | RDP | фолбэк | фолбэк | фолбэк |
 | x86 сборка | ок | ок | ок |
 
@@ -806,13 +881,11 @@ pix=win(c=… lv=… a=… l=…) screen(c=… lv=… a=… l=…)
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон на Windows 10 (18363 ✅ получен, нужны 19045 и 17763) и Win11.
-   Матрица — §9, ожидаемые строки диагностики — §7/§7.1. После Э1-AC2/Э1-AC3 ожидаемые строки:
-   `splash:backdrop` (материал под заставкой), `backdrop:target-connected swca(win10)` (контроллер
-   WinUI на Win10 не создаётся) и `win10-swca:apply dark=1 et=5 accent=4/0x200 tint=0x412B2B2B owns=1`
-   (state 4 — акрил; `0x200` — обрезка accent по клиентской области; тинт — дефолт ET: светлая
-   `0x9EDDDDDD`, тёмная `0x412B2B2B`, режим «Размытие» даёт `et=3 accent=3`). `owns=0` — accent встал
-   выключенным, окно обязано остаться на сплошном фоне.
+1. **Регресс Э4** — нужен прогон Э1-AC12 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.13: `reason=acrylic et=4 state=4 owner=NativeAcrylic`,
+   `reason=blur et=3 state=3 owner=NativeBlur`, `reason=system et=0 state=0 owner=None`.
+   `splash:backdrop` должен сразу иметь сохранённый native owner; `read=unavailable(87)` на 18363
+   допустим и не является отказом записи.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),

@@ -28,8 +28,8 @@ public static class AppWindowBackdropModeExtensions
     /// <summary>
     /// Режим, реально применимый на этой ОС. Mica/MicaAlt существуют только с Windows 11,
     /// поэтому значение, сохранённое на другой машине (реестр, .glassbackup), на Windows 10
-    /// деградирует до <see cref="AppWindowBackdropMode.Acrylic"/> (Desktop Acrylic
-    /// поддерживается с WinAppSDK 1.2), а не до сплошного фона.
+    /// деградирует до <see cref="AppWindowBackdropMode.Acrylic"/> (native SWCA ET4),
+    /// а не до сплошного фона.
     /// </summary>
     public static AppWindowBackdropMode NormalizeForCurrentOs(this AppWindowBackdropMode mode)
     {

@@ -247,7 +247,7 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
         }
         else if (uMsg == WM_POWERBROADCAST)
         {
-            // Экономия заряда гасит акрил; после снятия контроллер сам не оживает.
+            // Экономия заряда гасит материал; после снятия политики нужен явный reapply.
             // wParam — IntPtr, поэтому сравниваем приведённое значение, а не указатель.
             var eventCode = (int)wParam.ToInt64();
             if (eventCode is PBT_APMPOWERSTATUSCHANGE or PBT_POWERSETTINGCHANGE
@@ -423,7 +423,7 @@ public sealed class DesktopEnvironmentWatcher : IDisposable
 
     /// <summary>
     /// Снимок политики материалов: «эффекты прозрачности» + питание (сеть/батарея, экономия заряда).
-    /// Один и тот же снимок при разных сообщениях не даёт лишних reapply контроллера.
+    /// Один и тот же снимок при разных сообщениях не даёт лишних reapply материала.
     /// </summary>
     private static string TryReadMaterialPolicySignal()
     {
