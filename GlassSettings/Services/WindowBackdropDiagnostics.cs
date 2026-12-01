@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -11,15 +12,6 @@ using WinRT.Interop;
 
 namespace GlassSettings.Services;
 
-/// <summary>
-/// Диагностика бэкдропа окна GlassSettings: почему окно получило материал или осталось на
-/// сплошной подложке. Пишет одну строку с состоянием accent policy (её владелец — WinAppSDK
-/// через <c>Theming_TryEnableHostBackdropBrush</c>), поддержкой контроллеров и политикой ОС.
-/// Состояние только читается; ничего не применяет и не переприсваивает.
-/// <para>
-/// План и таблица причин P1–P7: docs/win10-glasssettings-backdrop-plan.md.
-/// </para>
-/// </summary>
 internal static class WindowBackdropDiagnostics
 {
     /// <summary>Снимок одного зонда: строка для Output и/или лога фазы.</summary>
@@ -44,11 +36,8 @@ internal static class WindowBackdropDiagnostics
 
     private static readonly HashSet<string> MarkedPhases = new(StringComparer.Ordinal);
 
-    /// <summary>Эталонный accent применяется только в Debug-сборке (не в Release).</summary>
 #if DEBUG
-    private static readonly bool DiagnosticRawAccentEnabled = true;
-#else
-    private static readonly bool DiagnosticRawAccentEnabled = false;
+    private static Action? _cancelModeTrace;
 #endif
 
     public static string DescribeSupport()
@@ -80,13 +69,11 @@ internal static class WindowBackdropDiagnostics
         if (!NativeHostInterop.TryQueryWindowBackdropState(hwnd, out var probe))
             return "probe=unavailable";
 
-        // accent=5 — host backdrop (этот путь включает WinAppSDK), accent=nopolicy — политики нет,
-        // accent=none+err — вызов GetWindowCompositionAttribute не удался.
+        var win10 = Win10SwcaBackdropService.IsApplicable();
         var accent = probe.HasAccentPolicy != 0
-            ? $"accent={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8}"
-            : probe.LastError == 0
-                ? "accent=nopolicy"
-                : $"accent=none err={probe.LastError}";
+            ? $"{(win10 ? "read" : "accent")}={probe.AccentState}/0x{probe.AccentFlags:X} tint=0x{probe.GradientAbgr:X8}"
+            : win10 ? $"read=unavailable({probe.LastError})"
+            : probe.LastError == 0 ? "accent=nopolicy" : $"accent=none err={probe.LastError}";
 
         return string.Join(' ',
             accent,
@@ -149,81 +136,84 @@ internal static class WindowBackdropDiagnostics
             { } brush => brush.GetType().Name,
         };
 
-    /// <summary>
-    /// Эталонный акрил в обход обвязки платформы: один SWCA-вызов, без blur-rect, без 1px-толчка,
-    /// без dedup. Вызывается ТОЛЬКО диагностикой (Debug) в режиме «Акрил»/«Размытие».
-    /// <para>
-    /// Зачем: если акрил виден после этого вызова, а после обычного пути нет — виновата обвязка
-    /// (`kAccentEnableBlurRect`/толчок в <c>SwcaBackdrop</c>). Если и здесь не видно — материал
-    /// не композитится на этом окне (RDP/GPU/политика), и правки альфы/слоёв ничего не изменят.
-    /// </para>
-    /// </summary>
-    public static string DescribeRawAccentProbe()
+    [Conditional("DEBUG")]
+    public static void TraceWin10Mode(Window window, Panel? root, AppWindowBackdropMode mode)
     {
-        // Только Debug: в Release метод остаётся вызываемым, но ничего не применяет.
-        if (!DiagnosticRawAccentEnabled)
-            return "raw=off(release)";
+#if DEBUG
+        CancelWin10ModeTrace();
+        TraceWin10Snapshot(window, root, $"backdrop:mode={mode}");
+        var timer = window.DispatcherQueue.CreateTimer();
+        var active = true;
+        _cancelModeTrace = Cancel;
+        CompositionTarget.Rendered += OnRendered;
+        timer.Interval = TimeSpan.FromMilliseconds(400);
+        timer.IsRepeating = false;
+        timer.Tick += OnDelayedSample;
+        timer.Start();
 
-        var window = ShellWindow;
-        if (window is null)
-            return "raw=none(window)";
-
-        // NormalizeForCurrentOs — extension из GlassSettings.Core.Registry (using добавлен выше).
-        var profile = Win10BackdropProfile.Resolve(
-            GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
-            AppThemeVisualResolver.ResolveIsDarkMode());
-        if (profile.IsNone)
-            return "raw=skip(system)";
-
-        IntPtr hwnd;
-        try
+        void OnRendered(object? sender, RenderedEventArgs args)
         {
-            hwnd = WindowNative.GetWindowHandle(window);
-        }
-        catch
-        {
-            return "raw=none(hwnd)";
+            if (!active || root?.XamlRoot?.IsHostVisible != true)
+                return;
+
+            CompositionTarget.Rendered -= OnRendered;
+            TraceWin10Snapshot(window, root, $"backdrop:mode-frame mode={mode}");
         }
 
-        // Материал ставит живой контроллер: «голый» accent поверх него ничего не доказывает,
-        // зато на 8 с замораживает обычный путь (FreezeForDiagnostics ниже) — это уже мешало
-        // кадру заставки. Эталон нужен только когда контроллера нет.
-        if ((window.SystemBackdrop as GlassWindowBackdrop)?.HasLiveController == true)
-            return "raw=skip(controller)";
+        void OnDelayedSample(DispatcherQueueTimer sender, object args)
+        {
+            if (!active)
+                return;
 
-        // Состояние accent — то же, что ставит обычный путь: 4 = акрил, 3 = блюр.
-        var state = profile.EffectType == 3 ? 3 : 4;
-        var ok = NativeHostInterop.TryApplyWin10RawAccent(hwnd, state, profile.TintAbgr);
+            CancelWin10ModeTrace();
+            if (root?.XamlRoot?.IsHostVisible == true)
+                TraceWin10Snapshot(window, root, $"backdrop:mode-delayed mode={mode} | {DescribePixelProbe()}");
+        }
 
-        // Эталон должен успеть попасть в кадр и провисеть: обычный путь не трогает accent 8 с,
-        // иначе первый же досыл после кадра вернёт обвязку и вывод «виновата обвязка» станет
-        // неотличим от «ничего не изменилось».
-        if (ok)
-            Win10SwcaBackdropService.FreezeForDiagnostics(8000);
-
-        return $"raw={(ok ? 1 : 0)} state={state} want=0x{profile.TintAbgr:X8}";
+        void Cancel()
+        {
+            active = false;
+            CompositionTarget.Rendered -= OnRendered;
+            timer.Tick -= OnDelayedSample;
+            timer.Stop();
+        }
+#endif
     }
 
-    /// <summary>
-    /// Что реально в кадре: статистика пикселей окна и экрана.
-    /// <para>
-    /// Все прежние признаки материал подтверждали косвенно: <c>primed=</c> — это marker property,
-    /// который <c>SwcaBackdrop</c> ставит ДО вызова SWCA (самоаттестация), <c>accent=none err=87</c> —
-    /// отказ GWCA на 18363, <c>bg=null</c> — лишь отсутствие кисти у корня. Пока под окном
-    /// рисуется сплошной фон вместо размытия, различить «акрил есть» и «акрила нет» нечем.
-    /// </para>
-    /// <para>
-    /// <c>pix=</c> снимает окно (PrintWindow) и экран: <c>c=</c> (contrast, p90-p10), <c>lv=</c>
-    /// (уровней яркости), <c>a=</c> (средняя альфа), <c>l=</c> (средняя яркость). У плоской заливки
-    /// <c>c</c> ≈ 0 при <c>a=255</c>; у работающего размытия над контрастными обоями <c>c</c>
-    /// заметно больше нуля, а у настоящего акрила ещё и <c>lv</c> &gt; 1.
-    /// </para>
-    /// </summary>
+    [Conditional("DEBUG")]
+    public static void CancelWin10ModeTrace()
+    {
+#if DEBUG
+        _cancelModeTrace?.Invoke();
+        _cancelModeTrace = null;
+#endif
+    }
+
+    [Conditional("DEBUG")]
+    public static void TraceWin10Controller(GlassWindowBackdrop backdrop, SystemBackdropState? signaledState)
+    {
+        if (ShellWindow is { } window && ReferenceEquals(window.SystemBackdrop, backdrop))
+            TraceWin10Snapshot(window, window.Content as Panel, $"backdrop:state-changed signaled={signaledState?.ToString() ?? "unavailable"}");
+    }
+
+    [Conditional("DEBUG")]
+    public static void TraceWin10Snapshot(Window window, Panel? root, string phase)
+    {
+        if (Win10SwcaBackdropService.IsApplicable())
+            StartupPhaseTrace.Mark($"{phase} | {DescribeWin10Material(window)} {DescribeRootBackground(root)} | {DescribeProbe(window)}");
+    }
+
+    private static string DescribeWin10Material(Window? window) =>
+        $"owner={Win10SwcaBackdropService.Owner} "
+        + ((window?.SystemBackdrop as GlassWindowBackdrop)?.DescribeWin10Acrylic() ?? "acrylicState=none");
+
     public static string DescribePixelProbe()
     {
         var window = ShellWindow;
         if (window is null)
             return "pix=none(window)";
+        if (Win10SwcaBackdropService.IsApplicable() && window is MainWindow { IsBackdropSampleObscured: true })
+            return "pix=skip(overlay)";
 
         IntPtr hwnd;
         try
@@ -235,14 +225,13 @@ internal static class WindowBackdropDiagnostics
             return "pix=none(hwnd)";
         }
 
-        // Кто сейчас владеет материалом: контроллер (host backdrop через WCA 19) или наш
-        // accent policy. Это и есть ответ на «почему FallbackColor в кадре».
-        var owner = (window.SystemBackdrop as GlassWindowBackdrop) switch
-        {
-            null => "nowindow",
-            { HasLiveController: true } => "controller",
-            _ => "accent",
-        };
+        var owner = Win10SwcaBackdropService.IsApplicable() ? Win10SwcaBackdropService.Owner
+            : (window.SystemBackdrop as GlassWindowBackdrop) switch
+            {
+                null => "nowindow",
+                { HasLiveController: true } => "controller",
+                _ => "accent",
+            };
 
         var windowStats = Measure(hwnd, fromScreen: false);
         var screenStats = Measure(hwnd, fromScreen: true);
@@ -367,10 +356,10 @@ internal static class WindowBackdropDiagnostics
     /// <summary>Дополнение к строке зонда: фон корня и тема, по которой выбран тинт.</summary>
     public static string DescribeRootAndTheme(Panel? root, string phase) =>
         $"{phase} | {DescribeProbe(ShellWindow)} | {DescribeRootBackground(root)} | "
+        + (Win10SwcaBackdropService.IsApplicable() ? DescribeWin10Material(ShellWindow) + " | " : "")
         + $"theme={(AppThemeVisualResolver.ResolveIsDarkMode() ? "dark" : "light")} | "
         + DescribeSurfaceBrushes() + " | " + DescribeOpaqueSurfaces(root) + " | "
-        + DescribePixelProbe() + " | "
-        + DescribeRawAccentProbe() + " | " + WallpaperContrastProbe.Describe();
+        + DescribePixelProbe() + " | " + WallpaperContrastProbe.Describe();
 
     /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
     [Conditional("DEBUG")]

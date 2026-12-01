@@ -33,10 +33,19 @@ public static partial class NativeHostInterop
 
     public static bool TryQueryWindowBackdropState(IntPtr hwnd, out WindowBackdropProbe probe)
     {
-        probe = default;
-        if (hwnd == IntPtr.Zero)
-            return false;
+        if (hwnd != IntPtr.Zero)
+            return TryQueryBackdropState(hwnd, out probe);
 
+        probe = default;
+        return false;
+    }
+
+    internal static bool TryReadWin10BackdropPolicy(out WindowBackdropProbe probe) =>
+        TryQueryBackdropState(IntPtr.Zero, out probe);
+
+    private static bool TryQueryBackdropState(IntPtr hwnd, out WindowBackdropProbe probe)
+    {
+        probe = default;
         try
         {
             return Native_QueryWindowBackdropState(hwnd, ref probe);
@@ -49,59 +58,50 @@ public static partial class NativeHostInterop
         {
             return false;
         }
+        catch (BadImageFormatException)
+        {
+            return false;
+        }
     }
 
-    /// <summary>
-    /// Win10 (&lt; 22000): поставить окну материал по профилю GS (<paramref name="effectType"/> 3/4
-    /// и тинт ABGR). Вызывать только на UI-потоке окна. false — не Win10, окно или профиль не подошли.
-    /// </summary>
-    public static bool TryApplyWin10WindowBackdrop(IntPtr hwnd, bool darkMode, int effectType, uint tintAbgr)
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowBackdropWriteResult
     {
-        if (hwnd == IntPtr.Zero)
-            return false;
+        public int SetAttempted;
+        public int SetSucceeded;
+        public uint SetError;
+        public uint AccentState;
+        public uint AccentFlags;
+        public uint TintAbgr;
+        public int ClipRequired;
+        public int ClipResult;
 
+        public readonly bool IsApplied =>
+            SetAttempted != 0 && SetSucceeded != 0 && (ClipRequired == 0 || ClipResult >= 0);
+    }
+
+    internal static WindowBackdropWriteResult WriteWin10WindowBackdrop(
+        IntPtr hwnd, bool darkMode, int effectType, uint tintAbgr)
+    {
         try
         {
-            return Native_ApplyWin10WindowBackdrop(hwnd, darkMode, effectType, tintAbgr);
+            Native_WriteWin10WindowBackdropV1(hwnd, darkMode, effectType, tintAbgr, out var result);
+            return result;
         }
         catch (DllNotFoundException)
         {
-            return false;
+            return new WindowBackdropWriteResult { SetError = 126 };
         }
         catch (EntryPointNotFoundException)
         {
-            return false;
+            return new WindowBackdropWriteResult { SetError = 127 };
+        }
+        catch (BadImageFormatException)
+        {
+            return new WindowBackdropWriteResult { SetError = 193 };
         }
     }
 
-    /// <summary>
-    /// Win10: «эталонное» применение accent без обвязки платформы (без blur-rect/1px-толчка).
-    /// Диагностика: если акрил виден только так — виновата обвязка, а не ОС.
-    /// </summary>
-    public static bool TryApplyWin10RawAccent(IntPtr hwnd, int accentState, uint tintAbgr)
-    {
-        if (hwnd == IntPtr.Zero)
-            return false;
-
-        try
-        {
-            return Native_ApplyWin10RawAccent(hwnd, accentState, tintAbgr);
-        }
-        catch (DllNotFoundException)
-        {
-            return false;
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Статистика пикселей окна: единственное измерение «что реально на экране».
-    /// Спрашивать у DWM «применён ли accent» на 18363 бессмысленно (GWCA отвечает err=87),
-    /// поэтому материал подтверждается содержимым кадра.
-    /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct WindowPixelStats
     {
@@ -140,24 +140,6 @@ public static partial class NativeHostInterop
         }
     }
 
-    /// <summary>Win10: снять SWCA-акрил окна (ACCENT_DISABLED + сброс области обрезки).</summary>
-    public static void ClearWin10WindowBackdrop(IntPtr hwnd)
-    {
-        if (hwnd == IntPtr.Zero)
-            return;
-
-        try
-        {
-            Native_ClearWin10WindowBackdrop(hwnd);
-        }
-        catch (DllNotFoundException)
-        {
-        }
-        catch (EntryPointNotFoundException)
-        {
-        }
-    }
-
     [DllImport(Dll, EntryPoint = "GlassSettings_MeasureWindowPixels")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Native_MeasureWindowPixels(
@@ -171,21 +153,11 @@ public static partial class NativeHostInterop
         IntPtr hwnd,
         ref WindowBackdropProbe probe);
 
-    [DllImport(Dll, EntryPoint = "GlassSettings_ApplyWin10WindowBackdrop")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_ApplyWin10WindowBackdrop(
+    [DllImport(Dll, EntryPoint = "GlassSettings_WriteWin10WindowBackdropV1", ExactSpelling = true)]
+    private static extern void Native_WriteWin10WindowBackdropV1(
         IntPtr hwnd,
-        bool darkMode,
+        [MarshalAs(UnmanagedType.Bool)] bool darkMode,
         int effectType,
-        uint tintAbgr);
-
-    [DllImport(Dll, EntryPoint = "GlassSettings_ApplyWin10RawAccent")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_ApplyWin10RawAccent(
-        IntPtr hwnd,
-        int accentState,
-        uint tintAbgr);
-
-    [DllImport(Dll, EntryPoint = "GlassSettings_ClearWin10WindowBackdrop")]
-    private static extern void Native_ClearWin10WindowBackdrop(IntPtr hwnd);
+        uint tintAbgr,
+        out WindowBackdropWriteResult result);
 }

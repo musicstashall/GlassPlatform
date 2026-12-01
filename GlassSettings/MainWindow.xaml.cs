@@ -81,6 +81,9 @@ public sealed partial class MainWindow : Window
     private bool _startupActivated;
     private bool _startupPostNavScheduled;
 
+    internal bool IsBackdropSampleObscured => StartupSplash.Visibility == Visibility.Visible
+        || HostedDialogHost.Visibility == Visibility.Visible || WindowBusyOverlay.Visibility == Visibility.Visible;
+
     internal void ActivateAtStartup()
     {
         if (_startupActivated)
@@ -100,37 +103,15 @@ public sealed partial class MainWindow : Window
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
-            // Win10: материал заставки. Акрил ставится сразу за Activate и до первого кадра
-            // заставки — иначе окно до RevealStartupShell остаётся на сплошной подложке
-            // (сборка shell под заставкой может занимать секунды).
             Win10SwcaBackdropService.Attach(this, RootGrid);
-            ApplyStartupBackdropForSplash();
+            if (Win10SwcaBackdropService.ApplySplash())
+                StartupPhaseTrace.MarkWindow("splash:backdrop", this);
         }
         catch (Exception ex)
         {
             CompositionTarget.Rendered -= OnStartupSplashRendered;
             FailStartup(ex);
         }
-    }
-
-    /// <summary>
-    /// Материал под заставкой (Windows 10).
-    /// <para>
-    /// Акрил ставится сразу за <c>Activate()</c>: accent policy на видимом окне держится сама,
-    /// а сборка shell под заставкой занимает заметное время — иначе всё это время окно выглядит
-    /// сплошным. Если политика платформы выключила материал (<c>OwnsMaterial=false</c>), окно
-    /// получает сплошной фон темы, чтобы не быть «дыркой» в desktop.
-    /// </para>
-    /// </summary>
-    private void ApplyStartupBackdropForSplash()
-    {
-        // Одно применение на заставку. Режим «Размытие» (ET3) на заставке может проявиться не
-        // сразу, но досылать его отсюда нельзя: переприменение двигает окно (1px-толчок), а на
-        // заставке это давало петлю «применение → изменение размера → переприменение».
-        if (!Win10SwcaBackdropService.ApplyNow())
-            return;
-
-        StartupPhaseTrace.MarkWindow("splash:backdrop", this);
     }
 
     private void OnStartupSplashRendered(object? sender, RenderedEventArgs args)
@@ -145,9 +126,7 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        // Акрил применялся до первого кадра (до Reveal): на Win10 шейдер акрила иногда
-        // инициализируется только при изменении размера уже отрисованного окна — досыл один раз.
-        Win10SwcaBackdropService.ReassertAfterFrame();
+        WindowBackdropDiagnostics.TraceWin10Snapshot(this, RootGrid, "backdrop:splash-frame");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
     }
 
@@ -305,15 +284,7 @@ public sealed partial class MainWindow : Window
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
-        // Win10: материал уже стоит со времён заставки (ActivateAtStartup); здесь он
-        // переприменяется под shell — режим/тема могли измениться, пока строилось дерево.
-        Win10SwcaBackdropService.Attach(this, RootGrid);
-        Win10SwcaBackdropService.ApplyNow();
-        // События окна (resize/activation/policy) подключаются только теперь: на заставке
-        // любая их реакция бессмысленна и раньше зацикливала переприменение.
         Win10SwcaBackdropService.EnableWindowEvents();
-        // Э0: одной строкой видно, кто владеет accent policy окна, что мешает материалу
-        // и не закрыт ли он кистью фона корня.
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
@@ -330,8 +301,6 @@ public sealed partial class MainWindow : Window
 
         CompositionTarget.Rendered -= OnStartupShellRendered;
         StartupPhaseTrace.MarkWindow("shell:frame-rendered", this);
-        // Тот же досыл для режима, выбранного в реестре (System/Acrylic), если первый не сработал.
-        Win10SwcaBackdropService.ReassertAfterFrame();
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:shell-frame");
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
     }
@@ -469,12 +438,9 @@ public sealed partial class MainWindow : Window
             ApplyWindowBusyOverlayFill();
             NavigationPaneChromeService.Apply(NavView, _layoutMode);
             RefreshMirrorStripChrome();
-            // Контроллер держит FallbackColor по теме, фон корня — по наличию материала.
             WindowBackdropService.ReapplyMaterial(this, RootGrid);
-            WindowBackdropService.SyncRootBackground(this, RootGrid);
-            // Win10: тема могла прийти из реестра GlassSettings, а не из WM_SETTINGCHANGE —
-            // SWCA-тинт берётся по dark-флагу, поэтому переприменяем.
-            Win10SwcaBackdropService.ScheduleReapply();
+            if (!Win10SwcaBackdropService.IsApplicable())
+                WindowBackdropService.SyncRootBackground(this, RootGrid);
         };
         HookNavigationUserCardLayout();
     }
@@ -558,11 +524,7 @@ public sealed partial class MainWindow : Window
         ApplyWindowBusyOverlayFill();
         // Режим материала меняется внутри подключённого backdrop — без переприсваивания SystemBackdrop.
         if (_contentReady)
-        {
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
-            // Win10: материал рисует DWM, поэтому после смены режима accent policy предъявляется заново.
-            Win10SwcaBackdropService.ScheduleReapply(80);
-        }
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         ApplyHostedDialogTheme();
         ApplyWindowTopNoticeChrome();
@@ -2971,18 +2933,12 @@ public sealed partial class MainWindow : Window
             if (e.ThemeChanged || e.AccentChanged)
             {
                 SyncWindowThemeFromDesktop();
-                // Контроллер держит FallbackColor: без пересоздания тон остаётся прошлой темы.
                 WindowBackdropService.ReapplyMaterial(this, RootGrid);
-                Win10SwcaBackdropService.ScheduleReapply();
             }
 
-            // Политика материалов ОС изменилась («эффекты прозрачности», экономия заряда, resume).
-            // Контроллер в Fallback сам не оживает: пересоздаём его внутри подключённой цели.
             if (e.MaterialPolicyChanged && _contentReady)
             {
-                WindowBackdropService.ReapplyMaterial(this, RootGrid);
-                // Win10: материал рисует DWM по accent policy — её нужно предъявить заново.
-                Win10SwcaBackdropService.ScheduleReapply(160);
+                WindowBackdropService.ReapplyMaterial(this, RootGrid, materialPolicyChanged: true);
                 WindowBackdropDiagnostics.Trace(this, "backdrop:policy-changed");
             }
         }

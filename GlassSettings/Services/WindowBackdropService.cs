@@ -21,41 +21,27 @@ public static class WindowBackdropService
         if (window.SystemBackdrop is not null)
             return;
 
-        // Материал ставит живой контроллер WinUI (Desktop Acrylic) — на Win10 он тоже создаётся,
-        // иначе в кадре остаётся ровный тинт accent policy; SWCA-путь добавляет accent policy и
-        // обрезку по клиенту. Прозрачность острова даёт сам put_SystemBackdrop
-        // (SetHasTransparentBackground, §2 плана).
-        // Режим «Системный» на Win10 — это отказ от материала: прозрачным окно быть не должно.
-        // Сплошной фон ставит SWCA-путь (ApplyNow → ApplyNone), SystemBackdrop не нужен.
-        if (Win10SwcaBackdropService.IsApplicable() && Win10BackdropProfile.IsNoneMode())
+        var win10 = Win10SwcaBackdropService.IsApplicable();
+        if (win10 && GlassSettingsRegistry.ReadWindowBackdrop() == AppWindowBackdropMode.System)
         {
             ApplySolidRootBackground(rootGrid);
             WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-system");
             return;
         }
 
-        if (Win10SwcaBackdropService.IsApplicable() || GlassWindowBackdrop.IsAnyMaterialSupported())
+        if (win10 || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try
             {
                 var backdrop = new GlassWindowBackdrop(AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
-                if (!backdrop.NeedsSolidFallback)
+                WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:acrylic-connected");
+                if (win10 ? backdrop.HasLiveController : !backdrop.NeedsSolidFallback)
                 {
                     WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
                     return;
                 }
 
-                // Win10: контроль материала — за SWCA-путём. Он вернёт OwnsMaterial только при
-                // живом контроллере, значит и «дырки» в desktop не будет. Сплошной фон здесь
-                // ставить нельзя: кисть закрыла бы материал, когда контроллер поднимется.
-                if (Win10SwcaBackdropService.IsApplicable())
-                {
-                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-swca");
-                    return;
-                }
-
-                // Цель подключилась, но контроллер не создался — материал не активен.
                 WindowBackdropDiagnostics.Trace(window, "backdrop:startup-solid");
             }
             catch (Exception ex)
@@ -76,14 +62,14 @@ public static class WindowBackdropService
         ApplySolidRootBackground(rootGrid);
     }
 
-    /// <summary>
-    /// Повторно предъявить материал после смены политики ОС (эффекты прозрачности,
-    /// экономия заряда, RDP). Контроллер в состоянии Fallback сам не оживает
-    /// (microsoft-ui-xaml#9764): пересоздаём его внутри уже подключённой цели.
-    /// <c>Window.SystemBackdrop</c> не переприсваивается.
-    /// </summary>
-    public static void ReapplyMaterial(Window window, Grid rootGrid)
+    public static void ReapplyMaterial(Window window, Grid rootGrid, bool materialPolicyChanged = false)
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.Refresh(materialPolicyChanged);
+            return;
+        }
+
         if (window.SystemBackdrop is not GlassWindowBackdrop backdrop)
             return;
 
@@ -104,27 +90,20 @@ public static class WindowBackdropService
     /// </summary>
     public static void ApplyModeFromRegistry(Window window, Grid rootGrid)
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.ApplyMode(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs());
+            return;
+        }
+
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            // Mica/MicaAlt с Windows 11-профиля на Win10 деградируют до акрила (см. NormalizeForCurrentOs).
             try { backdrop.TryApplyMode(GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()); }
             catch (Exception ex) { WindowBackdropDiagnostics.WriteLine($"mode apply failed: {ex.GetType().Name}"); }
         }
 
         SyncRootBackground(window, rootGrid);
-
-        // Win10: режим живёт либо в контроллере («Акрил»), либо в accent policy («Размытие»),
-        // либо нигде («Системный»). Сервис сам решает, чей канал WCA сейчас, поэтому зовём
-        // его всегда: он же публикует OwnsMaterial и приводит фон корня в соответствие.
-        if (Win10SwcaBackdropService.IsApplicable())
-        {
-            // Смена режима меняет ключ, поэтому применение пройдёт; при том же ключе — no-op.
-            Win10SwcaBackdropService.ApplyNow();
-            WindowBackdropDiagnostics.Trace(
-                window,
-                $"backdrop:mode-swca owns={(Win10SwcaBackdropService.OwnsMaterial ? 1 : 0)}");
-        }
-        else if (window.SystemBackdrop is GlassWindowBackdrop applied)
+        if (window.SystemBackdrop is GlassWindowBackdrop applied)
             WindowBackdropDiagnostics.Trace(
                 window,
                 applied.NeedsSolidFallback ? "backdrop:mode-solid" : "backdrop:mode-applied");
@@ -137,22 +116,14 @@ public static class WindowBackdropService
     /// </summary>
     public static void SyncRootBackground(Window window, Grid rootGrid)
     {
-        // Win10: материалом распоряжается Win10SwcaBackdropService (он же знает, жив ли
-        // контроллер), фоном владеет он — здесь фон трогать нельзя, иначе под акрил ляжет
-        // сплошная кисть. Тон контроллера (FallbackColor) всё равно синхронизируем.
-        if (Win10SwcaBackdropService.OwnsMaterial)
+        if (Win10SwcaBackdropService.IsApplicable())
         {
-            if (window.SystemBackdrop is GlassWindowBackdrop owned)
-                owned.RefreshThemeColors();
-
-            // Материалом владеет SWCA-сервис: фон корня не трогаем вообще.
+            Win10SwcaBackdropService.Refresh();
             return;
         }
 
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            // Фон снимается только под ЖИВОЙ материал: NeedsSolidFallback=false на Win10 бывало
-            // и при «контроллера нет вовсе» — тогда прозрачный корень давал ровный тинт/дырку.
             if (backdrop.HasLiveController)
             {
                 backdrop.RefreshThemeColors();

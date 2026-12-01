@@ -5,9 +5,22 @@
 
 namespace Shared::SwcaBackdrop
 {
+    struct WindowBackdropWriteResult
+    {
+        BOOL SetAttempted{};
+        BOOL SetSucceeded{};
+        DWORD SetError{};
+        DWORD AccentState{};
+        DWORD AccentFlags{};
+        DWORD TintAbgr{};
+        BOOL ClipRequired{};
+        HRESULT ClipResult{};
+    };
+
     /// Реестр BWM: тип эффекта (engine 0…8); для part=Root — Root\Active|Inactive\EffectType.
     /// skipNcRendering: если true, пропускает TriggerWindowNCRendering (для отложенного вызова после cloaking).
-    void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering = false, bool flyoutBackdrop = false) noexcept;
+    void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering = false,
+        bool flyoutBackdrop = false, WindowBackdropWriteResult* result = nullptr) noexcept;
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept;
 
