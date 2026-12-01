@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using WinRT.Interop;
 
@@ -308,8 +310,14 @@ internal static class WindowBackdropDiagnostics
 
     /// <summary>Метка фазы с фоном корня (Debug, как и остальные <c>backdrop:*</c>).</summary>
     [Conditional("DEBUG")]
-    public static void TraceRootAndTheme(Panel? root, string phase) =>
+    public static void TraceRootAndTheme(Panel? root, string phase)
+    {
         StartupPhaseTrace.Mark(DescribeRootAndTheme(root, phase));
+        // Ответ по обоям приходит из фонового измерения: допечатываем его отдельной строкой,
+        // когда оно готово, — иначе `wall=pending` в одноразовой метке потерял бы главный вывод.
+        // Фаза задаётся до первого измерения: если оно уже идёт, метка всё равно будет допечатана.
+        _ = WallpaperContrastProbe.Describe(phase + ":wall");
+    }
 
     private static Window? ShellWindow
     {
