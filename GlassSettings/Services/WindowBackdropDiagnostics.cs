@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -167,9 +168,9 @@ internal static class WindowBackdropDiagnostics
         if (window is null)
             return "raw=none(window)";
 
+        // NormalizeForCurrentOs — extension из GlassSettings.Core.Registry (using добавлен выше).
         var profile = Win10BackdropProfile.Resolve(
-            Core.Registry.GlassSettingsRegistry.ReadWindowBackdrop()
-                .NormalizeForCurrentOs(),
+            GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs(),
             AppThemeVisualResolver.ResolveIsDarkMode());
         if (profile.IsNone)
             return "raw=skip(system)";
@@ -251,14 +252,15 @@ internal static class WindowBackdropDiagnostics
             {
                 visited++;
                 var child = VisualTreeHelper.GetChild(node, i);
-                if (child is UIElement element)
+                // ActualWidth/ActualHeight/Name объявлены на FrameworkElement, а не на UIElement.
+                if (child is FrameworkElement element)
                     Inspect(element);
 
                 Walk(child, depth + 1);
             }
         }
 
-        void Inspect(UIElement element)
+        void Inspect(FrameworkElement element)
         {
             if (element.Visibility != Visibility.Visible || element.Opacity < 0.99)
                 return;
@@ -297,7 +299,9 @@ internal static class WindowBackdropDiagnostics
             findings.Add(
                 $"{element.GetType().Name}#{name}"
                 + $"#{solid.Color.R:X2}{solid.Color.G:X2}{solid.Color.B:X2}"
-                + $":{width * height / windowArea:P0}");
+                // InvariantCulture: в логе не должно быть запятых/пробелов из региональных
+                // настроек — иначе «:85 %» и «:85%» в разных локалях ломают разбор строки.
+                + $":{(width * height / windowArea).ToString("P0", System.Globalization.CultureInfo.InvariantCulture)}");
         }
     }
 
