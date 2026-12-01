@@ -96,8 +96,13 @@ dir "C:\Program Files (x86)\Windows Kits\10\Include"
 Исправление (Windows-компоненты через VS Installer, права администратора):
 
 1. Visual Studio Installer → «Изменить» → «Отдельные компоненты»;
-2. поставить **Windows 11 SDK** (или Windows 10 SDK) и **C++ v14.x ATL/MFC** (он тянет ucrt);
+2. поставить **Windows 11 SDK 10.0.26100.x** и **C++ v14.x ATL/MFC** (он тянет ucrt);
    заодно проверить «MSVC v143 — C++ x64/x86 build tools» и «Инструменты сборки C++»;
+   почему именно 26100: у `GlassSettings.csproj` TFM `net9.0-windows10.0.26100.0` — SDK 22621 его не
+   покрывает (нет WinRT-проекции/`Windows.winmd` нужной версии), а C++-проекты с
+   `<WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>` берут последний установленный SDK,
+   так что 26100 подходит и им. Ставить оба пакета не нужно — SDK обратно совместим, а минимум
+   `TargetPlatformMinVersion 10.0.17763` от версии установленного SDK не зависит;
 3. закрыть и открыть VS, затем пересобрать из корня solution.
 
 Отдельно: **нельзя «лечить» это правкой кода** — не добавлять `#include`-обходы, не переносить
