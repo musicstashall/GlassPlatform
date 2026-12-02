@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -8,105 +10,252 @@ using Windows.UI;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Единственный backdrop окна GlassSettings: Mica / MicaAlt / Desktop Acrylic поверх одного объекта.
-///
-/// Контракт (см. <c>GlassSettings/docs/GlassSettings-startup-window-plan.md</c>, Э1):
-/// 1. объект присваивается <c>Window.SystemBackdrop</c> ровно один раз и до <c>Activate()</c>:
-///    WinUI подключает цель при готовке острова, поэтому материал попадает в первый кадр.
-///    Переприсваивание (XamlIsland::UpdateSystemBackdrop) рвёт связь с целью и выключает
-///    прозрачность острова — отсюда «opaque→acrylic→opaque» в журналах старта;
-/// 2. смена режима — <see cref="TryApplyMode"/>: пересоздаётся только контроллер внутри
-///    уже подключённой цели;
-/// 3. <c>Window.SystemBackdrop</c> не обнуляется, пока материал поддерживается (null вернул
-///    бы остров непрозрачным);
-/// 4. <see cref="MicaController.FallbackColor"/> задаётся явно: состояние Fallback (окно
-///    неактивно, «эффекты прозрачности» выключены, Mica недоступна) не должно выглядеть серым дефектом.
-///
-/// Контроллер принадлежит только этому объекту и закрывается (<c>Dispose</c>) при отключении
-/// цели либо при смене материала — как в деструкторе C++-аналога WinUI
-/// (<c>RemoveSystemBackdropTarget</c> + <c>Close</c>).
+/// Composition host окна и системные контроллеры backdrop.
+/// На Windows 10 объект нужен только для прозрачности XAML-island: материалом каждого HWND
+/// единолично владеет соответствующий native SWCA-сервис через WCA_ACCENT_POLICY. На Windows 11
+/// материалом по-прежнему владеют штатные Mica/DesktopAcrylicController.
 /// </summary>
 public sealed class GlassWindowBackdrop : SystemBackdrop
 {
+    private readonly bool _win10 = !WindowsOsHelper.IsWindows11OrGreater();
     private MicaController? _mica;
     private DesktopAcrylicController? _acrylic;
     private ICompositionSupportsSystemBackdrop? _target;
     private SystemBackdropConfiguration? _configuration;
+    private Windows.UI.Composition.CompositionColorBrush? _win10HostBrush;
     private AppWindowBackdropMode _mode;
+
+    // ICompositionSupportsSystemBackdrop принимает кисть системного compositor, а не
+    // Microsoft.UI.Composition. WinUI DispatcherQueue для него недостаточно: на Win10
+    // нужен Windows.System.DispatcherQueue на UI-потоке. Controller и compositor живут
+    // до конца процесса, чтобы прозрачный target не потерял устройство между темами.
+    private static Windows.UI.Composition.Compositor? _win10Compositor;
+    private static IntPtr _windowsDispatcherQueueController;
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
 
-    public AppWindowBackdropMode Mode => _mode;
+    internal event EventHandler? TargetConnectionChanged;
 
-    // До подключения цели фон не нужен: контроллер создаст OnTargetConnected.
-    internal bool NeedsSolidFallback => _target is not null && _mica is null && _acrylic is null;
+    internal bool IsTargetConnected => _target is not null;
 
-    /// <summary>Есть ли на этой ОС системный материал вообще (Mica или Desktop Acrylic).</summary>
-    /// <remarks>
-    /// На Win10 10.0.17763 нет ни того, ни другого: там окно сознательно получает непрозрачный
-    /// solid-фон (см. <see cref="WindowBackdropService"/>), а не «дырку» в desktop.
-    /// </remarks>
+    // На Win10 отсутствие контроллера штатно, но composition host-кисть обязательна:
+    // без неё XAML-island сохраняет белую поверхность стартовой Application-theme. Обычно
+    // кисть прозрачна; только Light Blur получает управляемый полупрозрачный tint.
+    internal bool NeedsSolidFallback => _win10
+        ? IsTargetConnected && _win10HostBrush is null
+        : IsTargetConnected && !HasLiveController;
+
+    internal bool HasLiveController => !_win10 && (_mica is not null || _acrylic is not null);
+
     public static bool IsAnyMaterialSupported() => SafeMicaSupported() || SafeAcrylicSupported();
 
     protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)
     {
         base.OnTargetConnected(connectedTarget, xamlRoot);
-
         _target = connectedTarget;
-        // Theme / IsInputActive / IsHighContrast ведёт фреймворк — конфигурация не наша.
         _configuration = GetDefaultSystemBackdropConfiguration(connectedTarget, xamlRoot);
-        RebuildController();
-        // Зонд Э7: материал активен с этого момента. Сравнивать нужно с кадровой меткой запуска
-        // (`splash:frame-rendered` / `shell:frame-rendered`, `CompositionTarget.Rendered`): если она
-        // раньше подключения цели, кадр ушёл без материала — это и есть «стартует без акрила».
-        StartupPhaseTrace.Mark($"backdrop:target-connected {DescribeController()}");
+
+        if (_win10)
+        {
+            AttachWin10HostBrush(connectedTarget);
+            SynchronizeConfigurationTheme();
+            NotifyWin10TargetConnectionChanged();
+        }
+        else
+        {
+            RebuildController();
+        }
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
-        base.OnTargetDisconnected(disconnectedTarget);
-
         ReleaseController();
+        if (_win10)
+            DetachWin10HostBrush(disconnectedTarget);
         _target = null;
         _configuration = null;
+        base.OnTargetDisconnected(disconnectedTarget);
+
+        if (_win10)
+            NotifyWin10TargetConnectionChanged();
     }
 
-    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
+    protected override void OnDefaultSystemBackdropConfigurationChanged(
+        ICompositionSupportsSystemBackdrop target,
+        XamlRoot xamlRoot)
     {
         base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
 
-        // Явный FallbackColor отключает автоматическую смену тона контроллером по теме
-        // (docs/api-specs/XamlBackdrop/xaml-backdrop-api.md) — синхронизируем вручную.
-        ApplyThemeColors();
+        if (_win10)
+        {
+            SynchronizeConfigurationTheme();
+            UpdateWin10HostBrush();
+            Win10SwcaBackdropService.OnTargetChanged(this);
+        }
+        else
+        {
+            ApplyThemeColors();
+        }
     }
 
-    /// <summary>
-    /// Пересчитать Fallback/Tint по текущей теме приложения. Фреймворк сам зовёт
-    /// <see cref="OnDefaultSystemBackdropConfigurationChanged"/> при смене темы XamlRoot, но
-    /// принудительная тема из реестра GlassSettings может не изменить «системную» конфигурацию —
-    /// вызываем после RootGrid.ActualThemeChanged.
-    /// </summary>
-    public void RefreshThemeColors() => ApplyThemeColors();
+    public void RefreshThemeColors()
+    {
+        if (_win10)
+        {
+            SynchronizeConfigurationTheme();
+            UpdateWin10HostBrush();
+        }
+        else
+        {
+            ApplyThemeColors();
+        }
+    }
 
-    /// <summary>
-    /// Сменить материал, не трогая <c>Window.SystemBackdrop</c>. false — ничего делать не
-    /// нужно (режим тот же и контроллер жив уже или цель ещё не подключена).
-    /// </summary>
     public bool TryApplyMode(AppWindowBackdropMode mode)
     {
+        if (_win10)
+            return TryApplyWin10Mode(mode);
         if (_mode == mode && (_mica is not null || _acrylic is not null || _target is null))
             return false;
 
         _mode = mode;
         RebuildController();
-        StartupPhaseTrace.Mark($"backdrop:mode={mode} {DescribeController()}");
         return true;
     }
 
-    private string DescribeController() =>
-        _mica is not null ? ($"mica kind={_mica.Kind}")
-        : _acrylic is not null ? "acrylic"
-        : "none(solid)";
+    internal void ReapplyMaterial()
+    {
+        if (_win10 || _target is null || _configuration is null || HasLiveController)
+            return;
+
+        RebuildController();
+    }
+
+    /// <summary>
+    /// На Win10 контроллер намеренно не создаётся: DesktopAcrylicController и ручной SWCA
+    /// пишут в один WCA_ACCENT_POLICY и затирают друг друга. Метод только синхронизирует режим
+    /// host-объекта, его tint-кисть и подтверждает, что composition target подключена.
+    /// </summary>
+    internal bool TryApplyWin10Mode(AppWindowBackdropMode mode)
+    {
+        _mode = mode;
+        ReleaseController();
+        SynchronizeConfigurationTheme();
+        UpdateWin10HostBrush();
+        return _target is not null && _win10HostBrush is not null;
+    }
+
+    private void NotifyWin10TargetConnectionChanged()
+    {
+        Win10SwcaBackdropService.OnTargetChanged(this);
+        try { TargetConnectionChanged?.Invoke(this, EventArgs.Empty); }
+        catch { /* lifecycle observer не должен ронять composition callback */ }
+    }
+
+    private void AttachWin10HostBrush(ICompositionSupportsSystemBackdrop target)
+    {
+        DetachWin10HostBrush(target);
+        try
+        {
+            var compositor = GetWin10Compositor();
+            var color = ResolveWin10HostBrushColor();
+            _win10HostBrush = compositor.CreateColorBrush(color);
+            target.SystemBackdrop = _win10HostBrush;
+        }
+        catch
+        {
+            _win10HostBrush = null;
+        }
+    }
+
+    private void UpdateWin10HostBrush()
+    {
+        if (_win10HostBrush is null)
+            return;
+
+        try
+        {
+            var color = ResolveWin10HostBrushColor();
+            if (_win10HostBrush.Color != color)
+                _win10HostBrush.Color = color;
+        }
+        catch
+        {
+            // Потерянный composition target будет восстановлен следующим подключением.
+        }
+    }
+
+    private Color ResolveWin10HostBrushColor()
+    {
+        var lightBlur = _mode == AppWindowBackdropMode.Blur
+            && !AppThemeVisualResolver.ResolveIsDarkMode();
+        return lightBlur
+            ? Color.FromArgb(Win10LightBlurHostTintAlpha, 255, 255, 255)
+            : Color.FromArgb(0, 0, 0, 0);
+    }
+
+    private const byte Win10LightBlurHostTintAlpha = 0x33;
+
+    private void DetachWin10HostBrush(ICompositionSupportsSystemBackdrop target)
+    {
+        try { target.SystemBackdrop = null; }
+        catch { /* target может уже быть отключён compositor-ом */ }
+        try { _win10HostBrush?.Dispose(); }
+        catch { /* best effort */ }
+        _win10HostBrush = null;
+    }
+
+    private static Windows.UI.Composition.Compositor GetWin10Compositor()
+    {
+        if (_win10Compositor is not null)
+            return _win10Compositor;
+
+        if (Windows.System.DispatcherQueue.GetForCurrentThread() is null)
+        {
+            var options = new DispatcherQueueOptions
+            {
+                Size = Marshal.SizeOf<DispatcherQueueOptions>(),
+                ThreadType = 2,    // DQTYPE_THREAD_CURRENT
+                ApartmentType = 2, // DQTAT_COM_STA
+            };
+            var hr = CreateDispatcherQueueController(in options, out _windowsDispatcherQueueController);
+            Marshal.ThrowExceptionForHR(hr);
+        }
+
+        return _win10Compositor = new Windows.UI.Composition.Compositor();
+    }
+
+    private void SynchronizeConfigurationTheme()
+    {
+        if (_configuration is null)
+            return;
+
+        try
+        {
+            var theme = AppThemeVisualResolver.ResolveIsDarkMode()
+                ? SystemBackdropTheme.Dark
+                : SystemBackdropTheme.Light;
+            if (_configuration.Theme != theme)
+                _configuration.Theme = theme;
+        }
+        catch
+        {
+            // Конфигурация может быть уже отсоединена compositor-ом.
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DispatcherQueueOptions
+    {
+        public int Size;
+        public int ThreadType;
+        public int ApartmentType;
+    }
+
+    [DllImport("CoreMessaging.dll", ExactSpelling = true)]
+    private static extern int CreateDispatcherQueueController(
+        in DispatcherQueueOptions options,
+        out IntPtr dispatcherQueueController);
 
     private void RebuildController()
     {
@@ -115,14 +264,18 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         if (_target is null || _configuration is null)
             return;
 
-        // System → Mica, если доступен, иначе Desktop Acrylic. Для явно выбранного
-        // Acrylic не подменяем материал на Mica: при отсутствии акрила фон даст RootGrid.
         try
         {
-            if (_mode is not AppWindowBackdropMode.Acrylic && SafeMicaSupported())
+            var wantMica = _mode is AppWindowBackdropMode.System
+                or AppWindowBackdropMode.Mica
+                or AppWindowBackdropMode.MicaAlt;
+
+            if (wantMica && SafeMicaSupported())
             {
-                _mica = new MicaController();
-                _mica.Kind = _mode == AppWindowBackdropMode.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base;
+                _mica = new MicaController
+                {
+                    Kind = _mode == AppWindowBackdropMode.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base
+                };
                 if (_mica.AddSystemBackdropTarget(_target))
                     _mica.SetSystemBackdropConfiguration(_configuration);
                 else
@@ -148,7 +301,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     private void ApplyThemeColors()
     {
-        // Тон SolidBackgroundFillColorBase: Fallback совпадает с подложкой shell → не виден как артефакт.
         var dark = AppThemeVisualResolver.ResolveIsDarkMode();
         var fallback = dark
             ? Color.FromArgb(255, 0x20, 0x20, 0x20)
@@ -163,7 +315,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         }
         catch
         {
-            /* кастомизация материала не влияет на корректность backdrop */
+            // Кастомизация fallback не должна ронять окно.
         }
     }
 
@@ -186,31 +338,18 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         }
         catch
         {
-            /* teardown best-effort */
         }
     }
 
     private static bool SafeMicaSupported()
     {
-        try
-        {
-            return MicaController.IsSupported();
-        }
-        catch
-        {
-            return false;
-        }
+        try { return MicaController.IsSupported(); }
+        catch { return false; }
     }
 
     private static bool SafeAcrylicSupported()
     {
-        try
-        {
-            return DesktopAcrylicController.IsSupported();
-        }
-        catch
-        {
-            return false;
-        }
+        try { return DesktopAcrylicController.IsSupported(); }
+        catch { return false; }
     }
 }

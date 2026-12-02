@@ -17,6 +17,39 @@
                 <ResourceDictionary Source="Themes/GlassSettingsBreadcrumbBar.xaml" />
                 <ResourceDictionary Source="Resources/PreviewBrushes.xaml" />
             </ResourceDictionary.MergedDictionaries>
+
+            <!--
+                Полупрозрачные поверхности светлой темы сохраняют видимость материала окна.
+                В тёмной теме используются штатные значения WinUI; её плотность дополнительно
+                задаёт tint профиля Win10.
+            -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <!-- Слой под контентом (~35 мест): α .50 → .15 (#26). -->
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#26FFFFFF" />
+                    <!-- Основная поверхность карточек: α .70 → .24 (#3D). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#3DFFFFFF" />
+                    <!-- Строка/чередование: α .50 → .18 (#2E). -->
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#2EF6F6F6" />
+                    <!-- Подложка превью/инфо-блоков: было непрозрачным белым, стало α .30 (#4D). -->
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#4DFFFFFF" />
+                    <!-- Слой поверх in-app акрила (файловый пикер): α .25 → .10 (#1A). -->
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#1AFFFFFF" />
+                </ResourceDictionary>
+                <!--
+                    Dark: ровно значения WinUI (не меняем вид). Нужен, потому что у каждого словаря
+                    темы должны быть ВСЕ ключи: пропуск ключа в активной теме — это неудачный lookup при
+                    переключении темы, а не «взять из merged». Плотность тёмной темы задаёт тинт.
+                -->
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#4C3A3A3A" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#08FFFFFF" />
+                    <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="LayerOnAcrylicFillColorDefaultBrush" Color="#09FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
             <Style TargetType="Page">
                 <Setter Property="Background" Value="Transparent" />
             </Style>

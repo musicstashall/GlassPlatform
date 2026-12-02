@@ -48,6 +48,7 @@ public sealed partial class TextVisualTuningWindow : Window
     private readonly WizardPreviewCacheStore _previewCache = new();
     private readonly WizardPreviewMapRenderer _mapRenderer;
     private ModalChildWindowScope? _modalScope;
+    private Win10AcrylicWindowBackdropService? _win10AcrylicBackdrop;
     private WizardPageView? _currentPageView;
     private bool _chromeReady;
     private bool _pageTransitionRunning;
@@ -168,6 +169,8 @@ public sealed partial class TextVisualTuningWindow : Window
     {
         _engine.SelectionChanged -= OnEngineSelectionChanged;
         DetachThemeSubclass();
+        _win10AcrylicBackdrop?.Dispose();
+        _win10AcrylicBackdrop = null;
         _modalScope?.Dispose();
         _modalScope = null;
     }
@@ -269,8 +272,17 @@ public sealed partial class TextVisualTuningWindow : Window
 
     private void RefreshThemeChrome()
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            AppThemeService.ApplyFromRegistry(ThemeSceneRoot);
+            _win10AcrylicBackdrop?.Refresh(forceNativeWrite: true);
+        }
+
         if (_currentPageView is not null)
+        {
             ApplyPromptThemeBrush(_currentPageView.PromptText);
+            ApplyHintThemeBrush(_currentPageView.HintText);
+        }
 
         try
         {
@@ -284,6 +296,9 @@ public sealed partial class TextVisualTuningWindow : Window
 
     private static void ApplyPromptThemeBrush(TextBlock promptText) =>
         promptText.Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush");
+
+    private static void ApplyHintThemeBrush(TextBlock hintText) =>
+        hintText.Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorPrimaryBrush");
 
     private void ConfigureWindowChrome()
     {
@@ -329,13 +344,29 @@ public sealed partial class TextVisualTuningWindow : Window
 
     private void ApplyAcrylicBackdrop()
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            // Внешний root нужен только composition surface; controls сохраняют AppTheme
+            // во внутренней сцене. Сначала задаём тему composition root, затем UI scene —
+            // иначе Win10 может разрешить ThemeResource-кисти сцены как Dark.
+            RootGrid.RequestedTheme = ElementTheme.Dark;
+            AppThemeService.ApplyFromRegistry(ThemeSceneRoot);
+            _win10AcrylicBackdrop = Win10AcrylicWindowBackdropService.TryAttach(
+                this,
+                RootGrid,
+                ThemeSceneRoot);
+            if (_win10AcrylicBackdrop is null)
+                WindowBackdropService.ApplySolidRootBackground(RootGrid);
+            return;
+        }
+
         try
         {
             SystemBackdrop = new DesktopAcrylicBackdrop();
         }
         catch
         {
-            // оставляем фон по умолчанию
+            WindowBackdropService.ApplySolidRootBackground(RootGrid);
         }
     }
 
@@ -412,6 +443,7 @@ public sealed partial class TextVisualTuningWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
         };
+        ApplyHintThemeBrush(hintText);
 
         var hintBorder = new Border
         {

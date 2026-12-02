@@ -8,34 +8,68 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Backdrop окна GlassSettings (один <see cref="GlassWindowBackdrop"/> на окно) и in-app acrylic
-/// для overlay UI. Порядок старта: [GlassSettings-startup-window-plan.md](../docs/GlassSettings-startup-window-plan.md).
+/// для overlay UI.
 /// </summary>
 public static class WindowBackdropService
 {
     /// <summary>
-    /// Подключить полнооконный Desktop Acrylic до <c>Activate()</c>. Сохранённый режим
-    /// возвращается при показе shell, без повторного присваивания <c>SystemBackdrop</c>.
+    /// Подключить composition host до <c>Activate()</c> только для material-режимов.
+    /// Win10 System остаётся обычным opaque XAML-окном без SystemBackdrop; ET3/ET4 получают host.
+    /// На Win11 создаётся штатный контроллер. При показе shell backdrop не переприсваивается.
     /// </summary>
     public static void AttachStartupBackdrop(Window window, Grid rootGrid)
     {
         if (window.SystemBackdrop is not null)
             return;
 
-        if (GlassWindowBackdrop.IsAnyMaterialSupported())
+        var win10 = Win10SwcaBackdropService.IsApplicable();
+        var startupMode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+
+        if (win10 && startupMode == AppWindowBackdropMode.System)
+        {
+            // System на Win10 — отсутствие эффекта и обычная непрозрачная XAML surface.
+            ApplySolidRootBackground(rootGrid);
+            return;
+        }
+
+        if (win10 || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try
             {
-                var backdrop = new GlassWindowBackdrop(AppWindowBackdropMode.Acrylic);
+                var backdrop = new GlassWindowBackdrop(
+                    win10 ? startupMode : AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
-                if (!backdrop.NeedsSolidFallback)
+                if (win10
+                    ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
+                    : !backdrop.NeedsSolidFallback)
+                {
                     return;
+                }
             }
-            catch { /* ниже — solid-подложка */ }
+            catch
+            {
+                // Ни composition host, ни системный контроллер не обязательны для solid fallback.
+            }
         }
 
-        // Акрил недоступен или контроллер не подключился: фон корня выставляется
-        // до первого кадра, чтобы даже прозрачный остров не оставил «дырку» в desktop.
         ApplySolidRootBackground(rootGrid);
+    }
+
+    public static void ReapplyMaterial(Window window, Grid rootGrid, bool materialPolicyChanged = false)
+    {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.Refresh(materialPolicyChanged);
+            return;
+        }
+
+        if (window.SystemBackdrop is not GlassWindowBackdrop backdrop)
+            return;
+
+        try { backdrop.ReapplyMaterial(); }
+        catch { return; }
+
+        SyncRootBackground(window, rootGrid);
     }
 
     /// <summary>
@@ -43,12 +77,19 @@ public static class WindowBackdropService
     /// материал меняется внутри уже подключённого backdrop — без переприсваивания
     /// <c>Window.SystemBackdrop</c> и без мигания.
     /// </summary>
-    public static void ApplyModeFromRegistry(Window window, Grid rootGrid)
+    public static void ApplyModeFromRegistry(Window window, Grid rootGrid, bool forceNativeWrite = false)
     {
+        var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.ApplyMode(mode, forceNativeWrite);
+            return;
+        }
+
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            try { backdrop.TryApplyMode(GlassSettingsRegistry.ReadWindowBackdrop()); }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"GlassSettings backdrop: {ex}"); }
+            try { backdrop.TryApplyMode(mode); }
+            catch { /* solid fallback остаётся активным */ }
         }
 
         SyncRootBackground(window, rootGrid);
@@ -56,14 +97,20 @@ public static class WindowBackdropService
 
     /// <summary>
     /// Синхронизация подложки после смены темы (RootGrid.ActualThemeChanged): пока материал
-    /// активен — фона нет (сквозь него видно системный материал), иначе — solid текущей темы;
+    /// активен — transparent root (сквозь него видно системный материал), иначе — solid текущей темы;
     /// заодно пересчитывается FallbackColor контроллера.
     /// </summary>
     public static void SyncRootBackground(Window window, Grid rootGrid)
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            Win10SwcaBackdropService.Refresh();
+            return;
+        }
+
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
-            if (!backdrop.NeedsSolidFallback)
+            if (backdrop.HasLiveController)
             {
                 backdrop.RefreshThemeColors();
                 rootGrid.Background = null;
@@ -78,22 +125,51 @@ public static class WindowBackdropService
         ApplySolidRootBackground(rootGrid);
     }
 
-    private static void ApplySolidRootBackground(Grid rootGrid) =>
-        rootGrid.Background = AppThemeVisualResolver.ResolveThemeResourceBrush("SolidBackgroundFillColorBaseBrush")
-            ?? new SolidColorBrush(AppThemeVisualResolver.ResolveIsDarkMode()
-                ? Color.FromArgb(255, 0x20, 0x20, 0x20)
-                : Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
+    /// <summary>
+    /// Сплошная подложка темы: единственный фон окна без материала.
+    /// Цвет создаётся явно, чтобы runtime-переключение темы не сохраняло кисть стартового словаря.
+    /// </summary>
+    internal static void ApplySolidRootBackground(Grid rootGrid, bool? dark = null)
+    {
+        var useDark = dark ?? AppThemeVisualResolver.ResolveIsDarkMode();
+        rootGrid.Background = new SolidColorBrush(useDark
+            ? Color.FromArgb(255, 0x20, 0x20, 0x20)
+            : Color.FromArgb(255, 0xF3, 0xF3, 0xF3));
+    }
 
     /// <summary>In-app acrylic для overlay UI (pane, диалоги).</summary>
     public static Brush GetAcrylicInAppChromeBrush() =>
         GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
-    /// <summary>In-app acrylic с учётом AppTheme из реестра GlassSettings.</summary>
-    public static void ApplyAcrylicInAppChromeBackground(Border border)
+    /// <summary>
+    /// In-app acrylic с учётом AppTheme из реестра GlassSettings. Кисть создаётся заново:
+    /// объект AcrylicBrush из theme dictionary привязан к Application.RequestedTheme старта и
+    /// при runtime-смене темы мог оставить светлую непрозрачную панель в тёмном окне.
+    /// </summary>
+    public static void ApplyAcrylicInAppChromeBackground(Border border) =>
+        border.Background = GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
+
+    /// <summary>
+    /// Фон hosted-диалога. На Win10 18363 <see cref="AcrylicBrush"/> переходит в полностью
+    /// непрозрачный FallbackColor, поэтому используем полупрозрачный solid того же chrome-тона.
+    /// На Win11 сохраняется штатный in-app acrylic.
+    /// </summary>
+    public static void ApplyHostedDialogChromeBackground(Border border)
     {
-        border.Background = AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
-            ?? GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
+        var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
+        if (!Win10SwcaBackdropService.IsApplicable())
+        {
+            border.Background = GetAcrylicInAppFillBrush(isDark);
+            return;
+        }
+
+        var chrome = ThemePreviewChromePalette.Create(isDark, accentColor: null).AcrylicBackground;
+        var alpha = isDark ? Win10HostedDialogDarkAlpha : Win10HostedDialogLightAlpha;
+        border.Background = new SolidColorBrush(Color.FromArgb(alpha, chrome.R, chrome.G, chrome.B));
     }
+
+    private const byte Win10HostedDialogLightAlpha = 0xD9;
+    private const byte Win10HostedDialogDarkAlpha = 0xC0;
 
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)
@@ -111,8 +187,7 @@ public static class WindowBackdropService
     /// WinUI по умолчанию использует AcrylicInAppFillColorDefaultBrush; прозрачный pane даёт «дырку».
     /// </summary>
     public static Brush GetNavigationOverlayPaneBrush() =>
-        AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
-        ?? GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
+        GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
     private static Color ScaleAlpha(Color color, float scale)
     {
@@ -122,9 +197,6 @@ public static class WindowBackdropService
 
     private static Brush GetAcrylicInAppFillBrush(bool isDark)
     {
-        if (AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush") is Brush themeBrush)
-            return themeBrush;
-
         return new AcrylicBrush
         {
             TintColor = isDark

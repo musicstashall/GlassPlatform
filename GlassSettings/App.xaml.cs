@@ -9,6 +9,9 @@ public partial class App : Application
 
     public App()
     {
+        // RequestedTheme можно менять только до загрузки App.xaml. В OnLaunched уже поздно:
+        // WinUI 3 2.1.3 возвращает 0x80131515, если сохранённая тема отличается от системной.
+        AppThemeService.ApplyApplicationThemeBeforeInitialize(this);
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
@@ -35,7 +38,6 @@ public partial class App : Application
         // UI-поток: с него нельзя обходить дерево задач планировщика.
         NativeHostInterop.NoteUiThread();
 
-        AppThemeService.ApplyApplicationThemeAtStartup();
         UiLanguageService.ApplyAtStartup();
 
         var window = new MainWindow();

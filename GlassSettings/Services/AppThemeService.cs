@@ -10,41 +10,35 @@ public static class AppThemeService
         GlassSettingsRegistry.ReadAppTheme() == AppThemeMode.System;
 
     /// <summary>
-    /// Задать Application.RequestedTheme до создания первого окна.
-    /// После InitializeComponent окна WinUI бросает COMException при смене темы приложения.
+    /// Установить <see cref="Application.RequestedTheme"/> до загрузки App.xaml.
+    /// После <c>InitializeComponent()</c> WinUI не разрешает менять это свойство.
     /// </summary>
-    public static void ApplyApplicationThemeAtStartup()
+    public static void ApplyApplicationThemeBeforeInitialize(Application application)
     {
         try
         {
-            var mode = GlassSettingsRegistry.ReadAppTheme();
-            ApplicationTheme target;
-
-            if (mode == AppThemeMode.System)
-            {
-                var elementTheme = WindowThemeBootstrap.ResolveElementTheme();
-                if (elementTheme == ElementTheme.Default)
-                {
-                    var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
-                    target = isDark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-                }
-                else
-                {
-                    target = elementTheme == ElementTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
-                }
-            }
-            else
-            {
-                target = mode == AppThemeMode.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
-            }
-
-            if (Application.Current.RequestedTheme != target)
-                Application.Current.RequestedTheme = target;
+            var target = ResolveApplicationTheme(GlassSettingsRegistry.ReadAppTheme());
+            if (application.RequestedTheme != target)
+                application.RequestedTheme = target;
         }
-        catch (Exception ex)
+        catch
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings ApplyApplicationThemeAtStartup: {ex}");
+            // При недоступном реестре WinUI использует тему по умолчанию.
         }
+    }
+
+    private static ApplicationTheme ResolveApplicationTheme(AppThemeMode mode)
+    {
+        if (mode != AppThemeMode.System)
+            return mode == AppThemeMode.Light ? ApplicationTheme.Light : ApplicationTheme.Dark;
+
+        var elementTheme = WindowThemeBootstrap.ResolveElementTheme();
+        if (elementTheme != ElementTheme.Default)
+            return elementTheme == ElementTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light;
+
+        return AppThemeVisualResolver.ResolveIsDarkMode()
+            ? ApplicationTheme.Dark
+            : ApplicationTheme.Light;
     }
 
     public static void ApplyFromRegistry(FrameworkElement root) =>
@@ -57,14 +51,15 @@ public static class AppThemeService
         WindowThemeBootstrap.ScheduleExpanderRefreshPublic(element);
     }
 
-    /// <summary>Только RequestedTheme — без каскадного SettingsAlert/Expander refresh (зеркало notice).</summary>
+    /// <summary>Только RequestedTheme — без каскадного SettingsAlert/Expander refresh.</summary>
     internal static void ApplyElementThemeOnly(FrameworkElement element)
     {
         var mode = GlassSettingsRegistry.ReadAppTheme();
-        if (mode == AppThemeMode.System)
-            element.RequestedTheme = ElementTheme.Default;
-        else
-            element.RequestedTheme = mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
+        var target = mode == AppThemeMode.System
+            ? ElementTheme.Default
+            : mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
+        if (element.RequestedTheme != target)
+            element.RequestedTheme = target;
     }
 
     public static void ApplyMode(AppThemeMode mode, FrameworkElement root)
@@ -76,7 +71,6 @@ public static class AppThemeService
         }
 
         var theme = mode == AppThemeMode.Light ? ElementTheme.Light : ElementTheme.Dark;
-
         if (root.RequestedTheme != theme)
             root.RequestedTheme = theme;
 

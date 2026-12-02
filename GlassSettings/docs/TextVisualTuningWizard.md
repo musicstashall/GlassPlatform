@@ -1,6 +1,5 @@
 # Мастер визуальной настройки ink (TextVisualTuning)
 
-Концепция экранов и параметров: [`GlassSettings/GDI_AntiAliasing_Wizard_Concept_v3.md`](../../GlassSettings/GDI_AntiAliasing_Wizard_Concept_v3.md).  
 Рендер превью: [`glasscore-text.md`](../../GlassCore/docs/glasscore-text.md) (hero / `PaintTextPreviewToBuffer`).
 
 ---
@@ -18,6 +17,16 @@
 | Синхронизация выбора | [`WizardPreviewSelectionSync.cs`](../../GlassSettings/TextWizard/WizardPreviewSelectionSync.cs) | Engine ↔ markers ↔ UI |
 | Bitmap (STA) | [`WizardPreviewBitmapFactory.cs`](../../GlassSettings/TextWizard/WizardPreviewBitmapFactory.cs), [`WizardPreviewRenderScheduler.cs`](../../GlassSettings/TextWizard/WizardPreviewRenderScheduler.cs) | GDI без UI-потока |
 | Карточка | [`WizardInkPreviewCard.xaml.cs`](../../GlassSettings/Controls/WizardInkPreviewCard.xaml.cs) | Пакетная подстановка bitmap |
+
+### Backdrop окна
+
+Окно мастера всегда использует Acrylic и не читает настройку `WindowBackdrop` главного окна.
+На Windows 11 назначается `DesktopAcrylicBackdrop`. На Windows 10 отдельный
+[`Win10AcrylicWindowBackdropService`](../../GlassSettings/Services/Win10AcrylicWindowBackdropService.cs)
+применяет native SWCA ET4 с теми же policy/fallback, startup commit и geometry sync, что и главное
+окно. `RootGrid` отвечает за прозрачную composition surface, а вложенный `ThemeSceneRoot` — за
+фактическую пользовательскую тему controls. Общая архитектура описана в
+[GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md).
 
 ---
 

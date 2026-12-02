@@ -2,7 +2,7 @@
 
 Единая механика плавной смены обоев (и связанных bitmap-слоёв) во всех hero-превью и карточках GlassSettings.
 
-См. также: [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md), [DwmColorizationPage.md](DwmColorizationPage.md), [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md), [GlassSettings-startup-white-flash.md](GlassSettings-startup-white-flash.md).
+См. также: [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md), [DwmColorizationPage.md](DwmColorizationPage.md), [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md).
 
 ---
 
@@ -71,7 +71,7 @@
 |---------|------------------|
 | `DesktopEnvironmentWatcher.WallpaperChanged` | debounce ~120 ms → refresh preview на странице |
 | Cold start | `DesktopWallpaperImageCache.BeginLoad`; `CompositionWallpaperLayersCache.BeginPrewarm` (если OG UI exposed) |
-| Invalidate blur cache | смена обоев → invalidate + re-prewarm ([startup doc](GlassSettings-startup-white-flash.md)) |
+| Invalidate blur cache | смена обоев → invalidate + re-prewarm |
 
 ---
 

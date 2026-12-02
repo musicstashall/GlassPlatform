@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     private int _windowBusyDepth;
     private TaskCompletionSource<HostedDialogResult>? _hostedDialogTcs;
+    private bool _topLevelHostedDialogActive;
     private HostedDialogSnapshot? _hostedDialogParentSnapshot;
     private bool _hostedDialogBackdropDismissEnabled;
     private HostedDialogHeader? _hostedDialogHeader;
@@ -97,9 +98,13 @@ public sealed partial class MainWindow : Window
         try
         {
             CompositionTarget.Rendered += OnStartupSplashRendered;
+            Win10SwcaBackdropService.Attach(this, RootGrid);
+            Win10SwcaBackdropService.ApplySplash();
+
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
+            Win10SwcaBackdropService.ApplySplash(forceNativeWrite: true);
         }
         catch (Exception ex)
         {
@@ -120,7 +125,16 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
+        // Не меняем HWND/DWM внутри CompositionTarget.Rendered: callback ещё выполняется в
+        // render transaction. В dispatcher повторяем только startup splash write: на 18363
+        // именно первый XAML frame завершает создание accent-compatible window surface.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closeInProgress)
+                return;
+            Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
+        });
     }
 
     private async Task PrepareShellUnderSplashAsync()
@@ -276,7 +290,8 @@ public sealed partial class MainWindow : Window
 
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
-        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid, forceNativeWrite: true);
+        Win10SwcaBackdropService.EnableWindowEvents();
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
         StartupSplash.Visibility = Visibility.Collapsed;
@@ -292,11 +307,22 @@ public sealed partial class MainWindow : Window
 
         CompositionTarget.Rendered -= OnStartupShellRendered;
         StartupPhaseTrace.MarkWindow("shell:frame-rendered", this);
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_closeInProgress)
+                return;
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
+        });
     }
 
     /// <summary>XamlRoot окна — для ContentDialog и полноэкранной шторы.</summary>
     public XamlRoot? WindowXamlRoot => RootGrid.XamlRoot;
+
+    // На Win10 с ET3/ET4 внешний RootGrid держит Dark composition semantics, а внутренний root
+    // получает пользовательскую тему. В System (без эффекта) оба root используют тему UI.
+    // На Win11 сохраняем прежний единый root path.
+    private FrameworkElement AppThemeRoot =>
+        Win10SwcaBackdropService.IsApplicable() ? ThemeSceneRoot : RootGrid;
 
     internal FrameworkElement? ActivePageRoot => NavFrame.Content as FrameworkElement;
 
@@ -321,10 +347,29 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(home.SyncSummaryFooterFromSession);
     }
 
+    private void ApplyWindowThemeFromRegistry()
+    {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+            // Dark composition root нужен только активному ET3/ET4: на 18363 он сохраняет
+            // alpha redirection surface. System = отсутствие эффекта и должен стартовать как
+            // обычное opaque XAML-окно в реальной Light/Dark теме, без чёрного erase-кадра.
+            var compositionTheme = mode == AppWindowBackdropMode.System
+                ? (AppThemeVisualResolver.ResolveIsDarkMode() ? ElementTheme.Dark : ElementTheme.Light)
+                : ElementTheme.Dark;
+            if (RootGrid.RequestedTheme != compositionTheme)
+                RootGrid.RequestedTheme = compositionTheme;
+        }
+
+        AppThemeService.ApplyFromRegistry(AppThemeRoot);
+    }
+
     /// <summary>
     /// Содержимое первого кадра: тема корня → backdrop (один раз, до показа) → DWM caption →
     /// бренд/иконка. Цвета <c>AppWindow.TitleBar.*</c> — только после Activate (см. ApplyDeferredWindowChrome).
-    /// RootGrid остаётся без фона: сквозь него и видно системный материал (F4 в плане старта).
+    /// В ET3/ET4 RootGrid остаётся прозрачным для материала; в Win10 System заранее получает
+    /// solid-фон реальной темы и остаётся обычной opaque XAML surface.
     /// </summary>
     private void ApplyStartupChrome()
     {
@@ -335,7 +380,7 @@ public sealed partial class MainWindow : Window
         Title = SingleInstance.WindowTitle;
 
         // Тема — до backdrop: FallbackColor контроллера берёт тон из неё.
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        ApplyWindowThemeFromRegistry();
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);
         TrySetWindowIcon();
@@ -423,13 +468,14 @@ public sealed partial class MainWindow : Window
         CompositionWallpaperLayersCache.AttachPolicyListener(DispatcherQueue);
         HookWindowChrome();
         EnforceMinWindowSize();
-        RootGrid.ActualThemeChanged += (_, _) =>
+        AppThemeRoot.ActualThemeChanged += (_, _) =>
         {
             ApplyWindowBusyOverlayFill();
             NavigationPaneChromeService.Apply(NavView, _layoutMode);
             RefreshMirrorStripChrome();
-            // solid-подложка на ПК без материала (17763) обязана следить за темой.
-            WindowBackdropService.SyncRootBackground(this, RootGrid);
+            WindowBackdropService.ReapplyMaterial(this, RootGrid);
+            if (!Win10SwcaBackdropService.IsApplicable())
+                WindowBackdropService.SyncRootBackground(this, RootGrid);
         };
         HookNavigationUserCardLayout();
     }
@@ -508,12 +554,14 @@ public sealed partial class MainWindow : Window
     /// <summary>Применить тему и backdrop из реестра GlassSettings.</summary>
     public void ApplyAppPreferencesFromRegistry()
     {
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        ApplyWindowThemeFromRegistry();
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         ApplyWindowBusyOverlayFill();
+
         // Режим материала меняется внутри подключённого backdrop — без переприсваивания SystemBackdrop.
         if (_contentReady)
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         ApplyHostedDialogTheme();
         ApplyWindowTopNoticeChrome();
@@ -829,13 +877,41 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Hosted-диалог: штора + панель, крестик, клик по шторе.</summary>
-    internal Task<HostedDialogResult> ShowHostedDialogAsync(
+    internal async Task<HostedDialogResult> ShowHostedDialogAsync(
         HostedDialogSpec spec,
-        Action<HostedDialogHostContext>? configure = null) =>
-        RunHostedDialogAsync(spec, deferPrimaryClose: false, configure);
+        Action<HostedDialogHostContext>? configure = null)
+    {
+        if (!TryBeginTopLevelHostedDialog())
+            return HostedDialogResult.Dismissed;
+
+        try
+        {
+            return await RunHostedDialogAsync(spec, deferPrimaryClose: false, configure)
+                .ConfigureAwait(true);
+        }
+        finally
+        {
+            _topLevelHostedDialogActive = false;
+        }
+    }
 
     /// <summary>Primary → сразу скрыть панель, штора+progress, procedure, Pop.</summary>
     internal async Task<bool> ShowHostedDialogThenRunAsync(HostedDialogSpec spec, Func<Task> procedure)
+    {
+        if (!TryBeginTopLevelHostedDialog())
+            return false;
+
+        try
+        {
+            return await ShowHostedDialogThenRunCoreAsync(spec, procedure).ConfigureAwait(true);
+        }
+        finally
+        {
+            _topLevelHostedDialogActive = false;
+        }
+    }
+
+    private async Task<bool> ShowHostedDialogThenRunCoreAsync(HostedDialogSpec spec, Func<Task> procedure)
     {
         var result = await RunHostedDialogAsync(spec, deferPrimaryClose: true, configure: null)
             .ConfigureAwait(true);
@@ -858,6 +934,15 @@ public sealed partial class MainWindow : Window
             RefreshActivePageSessionNoticeIfDirty();
         }
 
+        return true;
+    }
+
+    private bool TryBeginTopLevelHostedDialog()
+    {
+        if (_topLevelHostedDialogActive)
+            return false;
+
+        _topLevelHostedDialogActive = true;
         return true;
     }
 
@@ -1353,7 +1438,7 @@ public sealed partial class MainWindow : Window
         if (HostedDialogContent.Content is FrameworkElement contentRoot)
             AppThemeService.ApplyThemeToElement(contentRoot);
 
-        WindowBackdropService.ApplyAcrylicInAppChromeBackground(HostedDialogSurface);
+        WindowBackdropService.ApplyHostedDialogChromeBackground(HostedDialogSurface);
     }
 
     internal void RefreshHostedDialogTitle(string title)
@@ -1647,6 +1732,7 @@ public sealed partial class MainWindow : Window
             StopDesktopEnvironmentWatcher();
             ShutdownPhaseTrace.Mark("StopDesktopEnvironmentWatcher");
             StopRegistrySnapshotWatch();
+            Win10SwcaBackdropService.Detach();
             _preferencesWatcher?.Dispose();
             _preferencesWatcher = null;
 
@@ -2919,11 +3005,17 @@ public sealed partial class MainWindow : Window
             }
 
             if (e.ThemeChanged || e.AccentChanged)
+            {
                 SyncWindowThemeFromDesktop();
+                WindowBackdropService.ReapplyMaterial(this, RootGrid);
+            }
+
+            if (e.MaterialPolicyChanged && _contentReady)
+                WindowBackdropService.ReapplyMaterial(this, RootGrid, materialPolicyChanged: true);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings OnDesktopEnvironmentChanged: {ex}");
+            Debug.WriteLine($"GlassSettings desktop environment update: {ex}");
         }
     }
 
@@ -2972,11 +3064,12 @@ public sealed partial class MainWindow : Window
         if (!AppThemeService.ShouldFollowDesktopTheme())
             return;
 
-        AppThemeService.ApplyFromRegistry(RootGrid);
+        ApplyWindowThemeFromRegistry();
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         UpdateBackButton();
         RefreshMirrorStripChrome();
+        ApplyHostedDialogTheme();
     }
 
     private void StartGlassSettingsPreferencesWatcher()

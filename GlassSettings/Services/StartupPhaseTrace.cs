@@ -5,9 +5,8 @@ using WinRT.Interop;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Debug-замеры фаз старта GlassSettings (Output / Debug.WriteLine) + зонд состояния окна.
+/// Debug-замеры фаз старта GlassSettings (Output / Debug.WriteLine) + состояние окна.
 /// Начало отсчёта — <see cref="Begin"/> в конструкторе <c>MainWindow</c>.
-/// План и мотивация: GlassSettings/docs/GlassSettings-startup-window-plan.md (Э0).
 /// </summary>
 internal static class StartupPhaseTrace
 {

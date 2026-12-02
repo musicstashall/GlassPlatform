@@ -5,11 +5,30 @@
 
 namespace Shared::SwcaBackdrop
 {
+    struct WindowBackdropWriteResult
+    {
+        BOOL SetAttempted{};
+        BOOL SetSucceeded{};
+        DWORD SetError{};
+        DWORD AccentState{};
+        DWORD AccentFlags{};
+        DWORD TintAbgr{};
+        BOOL ClipRequired{};
+        HRESULT ClipResult{};
+    };
+
     /// Реестр BWM: тип эффекта (engine 0…8); для part=Root — Root\Active|Inactive\EffectType.
     /// skipNcRendering: если true, пропускает TriggerWindowNCRendering (для отложенного вызова после cloaking).
-    void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering = false, bool flyoutBackdrop = false) noexcept;
+    void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering = false,
+        bool flyoutBackdrop = false, WindowBackdropWriteResult* result = nullptr) noexcept;
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept;
+
+    /// Win10: принудительно завершить DWM composition commit уже записанного ET3/ET4
+    /// через 1px size transition. Вызывается только владельцем HWND; root-путь сам решает,
+    /// когда такой commit нужен. Нужен GlassSettings после записи на скрытый HWND и при
+    /// смене tint без смены AccentState.
+    [[nodiscard]] bool CommitWin10WindowBackdrop(HWND hwnd, bool flush) noexcept;
 
     /// Читает `part` (например `Root`), подмешивает альфу из GlassOpacity, применяет SWCA + рамку Win11 + переход DWM.
     void ApplyChromeFromBwmPart(HWND hwnd, bool darkMode, std::wstring_view part) noexcept;
@@ -33,7 +52,7 @@ namespace Shared::SwcaBackdrop
     /// Timer ID интерполяции тинта active↔inactive (WndCompat dispatcher на потоке-владельце).
     inline constexpr UINT_PTR kSwcaTintTimerId = 0x4751;
 
-    /// SWCA (Win11 ET 4/5, Win10 ET 3): прочитать текущий тинт из WCA_ACCENT_POLICY
+    /// SWCA (Win11 ET 4/5, Win10 ET 3/4): прочитать текущий тинт из WCA_ACCENT_POLICY
     /// (или из кэша последнего применённого тинта, если GWCA не отдаёт accent policy).
     [[nodiscard]] bool TryGetSwcaAccentTint(HWND hwnd, DWORD& outAbgr) noexcept;
 

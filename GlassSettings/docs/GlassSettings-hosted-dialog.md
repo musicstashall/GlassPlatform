@@ -39,7 +39,7 @@
 
 ### Поведение
 
-- Штора (`WindowBusyOverlayService.Push(false)`) + acrylic-панель по центру — если `HostedDialogSpec.ManageOverlay = true` (по умолчанию).
+- Штора (`WindowBusyOverlayService.Push(false)`) + chrome-панель по центру — если `HostedDialogSpec.ManageOverlay = true` (по умолчанию). На Windows 11 панель использует in-app Acrylic; на Windows 10 — полупрозрачный solid, который не перекрывает SWCA.
 - **Проявление панели:** opacity 0→1 за **250 мс** (`HostedDialogRevealAnimator` в `MainWindow.RunHostedDialogAsync`) — единое правило для всех hosted-диалогов.
 - **Крестик** — закрытие без footer «Закрыть».
 - **Клик по шторе** (вне панели) — `Dismissed`; только после показа hosted-панели.
@@ -194,10 +194,6 @@ await CompleteAttachProcessSelectionAsync(exe, overlayAlreadyUp: true);
 
 [`ExecutableFilePickerDialogService.cs`](../../GlassSettings/Services/ExecutableFilePickerDialogService.cs) — hosted-диалог с **edge-to-edge body** (без `WrapBodyWithContentPadding`). Панель: [`ExecutableFilePickerPanel`](../../GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml).
 
-### Системный picker exe (Win32, legacy)
-
-[`ExecutableFilePickerService.cs`](../../GlassSettings/Services/ExecutableFilePickerService.cs) — `WindowBusyOverlayService.Run(..., showProgress: true)`. Win32-диалог из native host; см. [GlassSettings-host-glass.md](GlassSettings-host-glass.md).
-
 ---
 
 ## Anti-patterns
@@ -228,4 +224,3 @@ await CompleteAttachProcessSelectionAsync(exe, overlayAlreadyUp: true);
 | Удаление раздела Popup | `FlyoutSectionRemoveDialogService`, `PopupHubPage` |
 | Выбор процесса | `RunningProcessPickerDialogService`, `RunningProcessPickerPanel`, `ProcessesPage` |
 | Выбор exe-файла (hosted) | `ExecutableFilePickerDialogService`, `ExecutableFilePickerPanel` |
-| Выбор exe-файла (Win32) | `ExecutableFilePickerService` |

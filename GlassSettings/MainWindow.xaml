@@ -6,6 +6,13 @@
     xmlns:ctrl="using:GlassSettings.Controls"
     xmlns:nav="using:GlassSettings.Navigation">
     <Grid x:Name="RootGrid">
+        <!--
+            RootGrid — отдельный composition root. На Win10 он Dark только при ET3/ET4, чтобы
+            WinUI не представлял opaque-white Light redirection surface поверх SWCA. В System
+            (без эффекта) RootGrid использует реальную UI-тему и обычную opaque surface.
+            ThemeSceneRoot всегда хранит пользовательскую Light/Dark тему для controls.
+        -->
+        <Grid x:Name="ThemeSceneRoot">
         <Grid
             x:Name="WindowBlurSourceHost"
             IsHitTestVisible="False"
@@ -185,8 +192,8 @@
                 </Grid>
             </NavigationView>
         </Grid>
-        <!-- Прозрачный слой на всё окно: материал рисует Desktop Acrylic, а не кисть поверх shell. -->
-        <Grid x:Name="StartupSplash" Background="Transparent">
+        <!-- Без полнооконной Background-кисти: splash не создаёт отдельную surface поверх window backdrop. -->
+        <Grid x:Name="StartupSplash">
             <Image
                 x:Name="StartupSplashIcon"
                 Width="108"
@@ -260,6 +267,7 @@
                     </Border>
                 </Border>
             </Grid>
+        </Grid>
         </Grid>
     </Grid>
 </Window>

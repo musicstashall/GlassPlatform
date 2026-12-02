@@ -32,12 +32,18 @@ public static class WindowBusyOverlayService
         var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
         var colors = ThemePreviewChromePalette.Create(isDark, accentColor: null);
         var background = ScaleAlpha(colors.AcrylicBackground, AcrylicChromeAlphaScale);
-        fill.Fill = ThemePreviewChromeBackground.CreateBrush(background);
+
+        // На Win10 полнооконный AcrylicBrush перекрывает SWCA своим fallback. Полупрозрачная
+        // solid-кисть сохраняет тот же chrome-тон и оставляет материал окна видимым.
+        fill.Fill = Win10SwcaBackdropService.IsApplicable()
+            ? new SolidColorBrush(background)
+            : ThemePreviewChromeBackground.CreateBrush(background);
     }
 
-    private static Brush GetDimBrush() =>
-        AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
-        ?? WindowBackdropService.GetAcrylicInAppChromeBrush();
+    private static Brush GetDimBrush() => Win10SwcaBackdropService.IsApplicable()
+        ? new SolidColorBrush(Color.FromArgb(255, 0, 0, 0))
+        : AppThemeVisualResolver.ResolveThemeResourceBrush("AcrylicInAppFillColorDefaultBrush")
+            ?? WindowBackdropService.GetAcrylicInAppChromeBrush();
 
     private static Color ScaleAlpha(Color color, float scale)
     {

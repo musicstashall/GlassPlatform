@@ -8,16 +8,20 @@ namespace GlassSettings.Services;
 public static class AppSettingsDialogService
 {
     private static AppSettingsPanel? _activePanel;
+    private static bool _isShowing;
 
     public static async Task ShowAsync(XamlRoot xamlRoot)
     {
         _ = xamlRoot;
 
-        var panel = new AppSettingsPanel();
-        _activePanel = panel;
+        if (_isShowing)
+            return;
 
+        _isShowing = true;
         try
         {
+            var panel = new AppSettingsPanel();
+            _activePanel = panel;
             _ = await HostedDialogService.ShowAsync(new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Dialog_AppSettingsTitle"),
@@ -29,6 +33,7 @@ public static class AppSettingsDialogService
         finally
         {
             _activePanel = null;
+            _isShowing = false;
         }
     }
 

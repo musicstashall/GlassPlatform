@@ -116,8 +116,7 @@ internal static class GlassSettingsToolTipService
 
         try
         {
-            popup.ShouldConstrainToRootBounds = false;
-
+            // Popup уже открыт: ShouldConstrainToRootBounds на этом этапе менять нельзя.
             if (popup.SystemBackdrop is null)
                 popup.SystemBackdrop = new DesktopAcrylicBackdrop();
 
@@ -138,11 +137,8 @@ internal static class GlassSettingsToolTipService
         }
     }
 
-    private static void RestoreToolTipBackground(ToolTip toolTip)
-    {
-        if (Application.Current.Resources["AcrylicInAppFillColorDefaultBrush"] is Brush brush)
-            toolTip.Background = brush;
-    }
+    private static void RestoreToolTipBackground(ToolTip toolTip) =>
+        toolTip.Background = WindowBackdropService.GetAcrylicInAppChromeBrush();
 
     private static Popup? FindPopupForToolTip(ToolTip toolTip)
     {
