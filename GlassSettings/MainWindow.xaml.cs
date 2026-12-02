@@ -268,14 +268,12 @@ public sealed partial class MainWindow : Window
             if (seededLists > 0)
                 AttachListLiveReload.NotifyAttachListChanged();
             SettingsSession.Current.Capture();
-            try { GlassNavDotDiagnostics.LogStartupCapture(); } catch { }
             StartRegistrySnapshotWatch();
             _ = ProductUpdateCoordinator.RunStartupAsync();
         }
         catch { /* реестр может быть недоступен при первом запуске */ }
 
         RefreshNavUnsavedIndicators();
-        try { GlassNavDotDiagnostics.TryLogOrphanIfNeeded(); } catch { }
         // Карточки без notices: стартовый green/yellow — один present после MarkReady (иначе OpenImmediate рвёт slide-in).
         _home?.Refresh(refreshNotices: false);
     }
