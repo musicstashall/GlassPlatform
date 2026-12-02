@@ -263,7 +263,16 @@ settings_startup = (repo / "GlassSettings/MainWindow.xaml.cs").read_text(encodin
 assert settings_startup.index("SeedDefaultProcessLists()") < settings_startup.index("SettingsSession.Current.Capture()")
 assert "GlassSettings_SeedDefaultProcessLists" in (repo / "GlassSettings/Native/NativeHost.h").read_text(encoding="utf-8")
 assert "#include <windows.h>" not in default_lists and "Software\\\\StanislavKa\\\\GlassPlatform\\\\AttachList" in default_lists
-assert default_lists.count("kModeForbidden }") == 2 and default_lists.count("kModePopupOnly }") == 28 and default_lists.count("kModeFull }") == 34
+# Windows 11 shell UI hosts are a separate AttachList: seeded only on Win11.
+# On Windows 10 they are excluded and, when present in the OS, added to BlockList.
+shell_hosts = ("SearchHost.exe", "ShellExperienceHost.exe", "ShellHost.exe", "StartMenuExperienceHost.exe")
+attach_section = default_lists[default_lists.index("kAttachList[]"):default_lists.index("kWin11ShellAttachList[]")]
+assert attach_section.count("kModeForbidden }") == 2 and attach_section.count("kModePopupOnly }") == 28 and attach_section.count("kModeFull }") == 30
+shell_section = default_lists[default_lists.index("kWin11ShellAttachList[]"):default_lists.index("kBlockListDescription")]
+assert shell_section.count("kModeFull }") == 4
+for name in shell_hosts:
+    assert f'{{ L"{name}", kModeFull }}' in shell_section and f'L"{name}"' not in attach_section, name
+assert "kWin11ShellAttachList" in seed_cpp and "SystemExecutableExists" in seed_cpp and "IsWindows11OrNewer" in seed_cpp
 assert '{ L"explorer.exe", kModeFull }' in default_lists and '{ L"cmd.exe", kModeForbidden }' in default_lists
 assert default_lists.count('        L"') - default_lists.count('        L"BlackWindowManager') == 21
 register = section(engine, "bool InstallEngine::RegisterSelectedProducts()", "void InstallEngine::LaunchSelectedProducts()")

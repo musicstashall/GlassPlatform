@@ -173,6 +173,7 @@ struct FileCheck
 {
     std::wstring componentId;
     std::wstring fileName; // длинное имя из колонки FileName (short|long)
+    std::wstring condition; // Component.Condition из установленного MSI
     unsigned long long size = 0;
     DWORD hash[4]{};
     bool hasHash = false;
@@ -193,11 +194,11 @@ bool EnumProductFiles(MSIHANDLE database, std::vector<FileCheck>& out) noexcept
     out.clear();
     const wchar_t* kSqlWithHash =
         L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName`, "
-        L"`MsiFileHash`.`Hash1`, `MsiFileHash`.`Hash2`, `MsiFileHash`.`Hash3`, `MsiFileHash`.`Hash4` "
+        L"`MsiFileHash`.`Hash1`, `MsiFileHash`.`Hash2`, `MsiFileHash`.`Hash3`, `MsiFileHash`.`Hash4`, `Component`.`Condition` "
         L"FROM `File`, `Component`, `MsiFileHash` "
         L"WHERE `Component`.`Component` = `File`.`Component_` AND `MsiFileHash`.`File_` = `File`.`File`";
     const wchar_t* kSqlPlain =
-        L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName` FROM `File`, `Component` "
+        L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName`, `Component`.`Condition` FROM `File`, `Component` "
         L"WHERE `Component`.`Component` = `File`.`Component_`";
     for (int attempt = 0; attempt < 2; ++attempt)
     {
@@ -229,6 +230,10 @@ bool EnumProductFiles(MSIHANDLE database, std::vector<FileCheck>& out) noexcept
                     for (int i = 0; i < 4; ++i)
                         entry.hash[i] = static_cast<DWORD>(MsiRecordGetInteger(record, 4 + i));
                 }
+                wchar_t condition[256]{};
+                DWORD conditionCch = _countof(condition);
+                if (MsiRecordGetStringW(record, withHash ? 8 : 4, condition, &conditionCch) == ERROR_SUCCESS)
+                    entry.condition = condition;
                 if (!entry.componentId.empty())
                 {
                     out.push_back(std::move(entry));
@@ -351,6 +356,19 @@ bool InstalledBaselineMatches(const std::wstring& path,const wchar_t* code) noex
     if(summary)MsiCloseHandle(summary);MsiCloseHandle(db);return ok;
 }
 
+// Only recognize the condition authored by our platform MSI, not merely a
+// familiar filename from an older/unconditional package or another product.
+[[nodiscard]] bool ExpectedAbsentWin11Component(const FileCheck& file, UINT state,
+                                                 DWORD build, bool openGlassProduct) noexcept
+{
+    return !openGlassProduct && build != 0 && build < 22000 &&
+        file.condition == L"GLASS_WINDOWS_BUILD >= 22000" &&
+        (state == INSTALLSTATE_ABSENT || state == INSTALLSTATE_UNKNOWN) &&
+        (_wcsicmp(file.fileName.c_str(), L"ExplorerCompat.dll") == 0 ||
+         _wcsicmp(file.fileName.c_str(), L"TaskbarCompat.dll") == 0 ||
+         _wcsicmp(file.fileName.c_str(), L"UICompat.dll") == 0);
+}
+
 // Сверка файлов установленного продукта с таблицами File/MsiFileHash установленного
 // MSI и с подписью издателя установщика (повреждение, подмена).
 bool CheckProductFiles(
@@ -376,6 +394,11 @@ bool CheckProductFiles(
         const UINT state = MsiGetComponentPathW(productCode, file.componentId.c_str(), path, &cch);
         if (state != INSTALLSTATE_LOCAL || !path[0])
         {
+            // On Windows 10 these specific components in the new platform MSI
+            // are intentionally absent, not damaged. Keep old/unconditional
+            // packages and missing components on Windows 11 subject to checks.
+            if (ExpectedAbsentWin11Component(file, state, GlassInstallUtil::WindowsBuildNumber(), openGlassProduct))
+                continue;
             // Компонент должен быть установлен локально, но файл недоступен.
             // Хост службы OpenGlass вправе отсутствовать: старые версии запускаются
             // задачей без OpenGlassHost.exe.

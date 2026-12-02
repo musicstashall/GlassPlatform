@@ -10,6 +10,8 @@
     <GlassPayloadStage>$([System.IO.Path]::Combine('$(SolutionRoot)', 'Build', 'SetupPayload', '$(GlassPayloadArch)'))</GlassPayloadStage>
     <GlassHarvestWxs>$(BaseIntermediateOutputPath)$(MSBuildProjectName).Harvest.wxs</GlassHarvestWxs>
     <GlassHarvestScript>$(MSBuildThisFileDirectory)scripts\Generate-HarvestWxs.ps1</GlassHarvestScript>
+    <!-- Windows 11-only payload of the platform packages (see GlassCompat lazy load). -->
+    <GlassWin11OnlyFiles Condition="'$(GlassPayloadArch)' == 'x64' or '$(GlassPayloadArch)' == 'x86'">ExplorerCompat.dll;TaskbarCompat.dll;UICompat.dll</GlassWin11OnlyFiles>
     <GlassProductVersionBase3>$([System.Text.RegularExpressions.Regex]::Match('$(GlassProductVersion)', '^\d+\.\d+\.\d+').Value)</GlassProductVersionBase3>
     <GlassBundleBuildNumberEffective Condition="'$(GlassBundleBuildNumber)' != ''">$(GlassBundleBuildNumber)</GlassBundleBuildNumberEffective>
     <GlassBundleBuildNumberEffective Condition="'$(GlassBundleBuildNumberEffective)' == ''">0</GlassBundleBuildNumberEffective>
@@ -180,7 +182,7 @@
     <MakeDir Directories="$(BaseIntermediateOutputPath)" Condition="!Exists('$(BaseIntermediateOutputPath)')" />
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(GlassPlatformScript)&quot; -MetadataWxi &quot;$(GlassProductMetadataWxi)&quot; -TemplateWxs &quot;$(GlassPlatformTemplate)&quot; -OutWxs &quot;$(GlassPlatformWxs)&quot;" />
     <Exec Condition="'$(_GlassSkipHarvest)' != 'true'"
-      Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(GlassHarvestScript)&quot; -StagingDir &quot;$(GlassPayloadStage)&quot; -OutFile &quot;$(GlassHarvestWxs)&quot; -ComponentGroupId &quot;GlassPayloadFiles&quot; -RootDirectoryId &quot;INSTALLDIR&quot;" />
+      Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(GlassHarvestScript)&quot; -StagingDir &quot;$(GlassPayloadStage)&quot; -OutFile &quot;$(GlassHarvestWxs)&quot; -ComponentGroupId &quot;GlassPayloadFiles&quot; -RootDirectoryId &quot;INSTALLDIR&quot; -Win11OnlyFiles &quot;$(GlassWin11OnlyFiles)&quot;" />
     <ItemGroup>
       <Compile Include="$(GlassPlatformWxs)" />
       <Compile Include="$(GlassHarvestWxs)" Condition="'$(_GlassSkipHarvest)' != 'true'" />

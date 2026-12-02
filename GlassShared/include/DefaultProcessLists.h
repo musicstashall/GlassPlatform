@@ -97,15 +97,22 @@ namespace GlassShared::DefaultProcessLists
         { L"samplecontrols_x64.exe", kModeFull },
         { L"samplecontrols_x86.exe", kModeFull },
         { L"SampleControlsNT_x64.exe", kModeFull },
-        { L"SearchHost.exe", kModeFull },
-        { L"ShellExperienceHost.exe", kModeFull },
-        { L"ShellHost.exe", kModeFull },
-        { L"StartMenuExperienceHost.exe", kModeFull },
         { L"SystemPropertiesAdvanced.exe", kModeFull },
         { L"TreeView.exe", kModeFull },
         { L"unlocker.exe", kModeFull },
         { L"WinRAR.exe", kModeFull },
         { L"winver.exe", kModeFull },
+    };
+
+    // Windows 11 shell UI hosts (UICompat CoreWindow hosts). On Windows 11 they
+    // are seeded into AttachList as Full together with kAttachList. On Windows
+    // 10 they are not written to AttachList at all: those that actually exist
+    // in the OS are written to BlockList instead (see DefaultProcessListsSeed).
+    inline constexpr AttachEntry kWin11ShellAttachList[] = {
+        { L"SearchHost.exe", kModeFull },
+        { L"ShellExperienceHost.exe", kModeFull },
+        { L"ShellHost.exe", kModeFull },
+        { L"StartMenuExperienceHost.exe", kModeFull },
     };
 
     // Default value of the BlockList key: a human-readable note only.
@@ -138,5 +145,6 @@ namespace GlassShared::DefaultProcessLists
     };
 
     inline constexpr unsigned kAttachListCount = static_cast<unsigned>(sizeof(kAttachList) / sizeof(kAttachList[0]));
+    inline constexpr unsigned kWin11ShellAttachListCount = static_cast<unsigned>(sizeof(kWin11ShellAttachList) / sizeof(kWin11ShellAttachList[0]));
     inline constexpr unsigned kBlockListCount = static_cast<unsigned>(sizeof(kBlockList) / sizeof(kBlockList[0]));
 }

@@ -2,7 +2,7 @@
 
 Когда Win32-хук доставляет `GlassCompat.dll` в целевой процесс, система не инжектирует
 весь графический стек слепо. Поток инициализации проходит через проверку остановки
-(`R7`), фильтрацию списков процессов (64 `kAttachList` / 21 `kBlockList`) и строгую
+(`R7`), фильтрацию списков процессов (на Windows 11: 64 `AttachList` / 21 `BlockList`; на Windows 10: 60 / 21 плюс присутствующие системные хосты) и строгую
 классификацию: в `CoreWindow`-хосты **`GlassCore.dll` не загружается никогда**.
 
 ```mermaid
@@ -10,7 +10,7 @@ flowchart TD
   A["DllMain → Init"] --> B["InitWorker"]
   B --> C{"Gate R7<br/>HostAlive доступен, GlassStop снят?"}
   C -->|"Да (R7)"| STOP["Stop / Dead<br/>Abort + Free"]
-  C -->|"Нет"| D{"Allow List?<br/>64 attach · 21 block · 55 built-in"}
+  C -->|"Нет"| D{"Allow List?<br/>60+4 attach · 21 block · 55 built-in"}
   D -->|"Нет"| STOP
   D -->|"Да"| E{"CoreWindow?<br/>UWP / XAML"}
   E -->|"Да (UWP)"| F["UICompat + Eager WndCompat<br/>без GlassCore и GDI-хуков"]

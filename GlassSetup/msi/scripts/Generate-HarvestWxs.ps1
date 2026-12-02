@@ -2,13 +2,16 @@ param(
     [Parameter(Mandatory = $true)][string]$StagingDir,
     [Parameter(Mandatory = $true)][string]$OutFile,
     [Parameter(Mandatory = $true)][string]$ComponentGroupId,
-    [Parameter(Mandatory = $true)][string]$RootDirectoryId
+    [Parameter(Mandatory = $true)][string]$RootDirectoryId,
+    [Parameter(Mandatory = $false)][string]$Win11OnlyFiles = ''
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $StagingDir)) {
     throw "Staging directory not found: $StagingDir"
 }
+
+$win11Only = @($Win11OnlyFiles -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 function Get-StableGuid([string]$relative) {
     $hash = [System.Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($relative))
@@ -95,7 +98,13 @@ foreach ($file in $files) {
     $dirId = $dirIds[$parentRel]
     $compId = Get-SafeId 'cmp_' $rel
     $fileId = Get-SafeId 'fil_' $rel
-    $compLines.Add("      <Component Id=`"$compId`" Directory=`"$dirId`" Guid=`"*`">")
+    $condition = ''
+    if ($win11Only -contains $file.Name) {
+        # WiX v4 uses a Component attribute (not a child Condition element).
+        # VersionNT is manifest-limited, so use the registry build search.
+        $condition = ' Condition="GLASS_WINDOWS_BUILD &gt;= 22000"'
+    }
+    $compLines.Add("      <Component Id=`"$compId`" Directory=`"$dirId`" Guid=`"*`"$condition>")
     $compLines.Add("        <File Id=`"$fileId`" Source=`"$($file.FullName)`" KeyPath=`"yes`" />")
     $compLines.Add('      </Component>')
 }
