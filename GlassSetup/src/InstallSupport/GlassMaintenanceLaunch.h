@@ -18,8 +18,10 @@ struct SetupCommandLine {
 [[nodiscard]] bool BeginControllerChild(std::wstring& error) noexcept;
 [[nodiscard]] bool CompleteControllerChild(bool windowReady) noexcept;
 [[nodiscard]] bool IsControllerChild() noexcept;
+// Best-effort cancellation notification; available only after the commit barrier.
+void SignalControllerStartupCancellation() noexcept;
 [[nodiscard]] bool GetControllerParentWindowRect(RECT& bounds) noexcept;
-enum class ControllerTransition { Continue, Transferred, Failed };
+enum class ControllerTransition { Continue, Transferred, Cancelled, Failed };
 [[nodiscard]] ControllerTransition EnsureCurrentController(const std::wstring& downloaded,
     bool modify,const std::wstring& product,std::wstring& error) noexcept;
 

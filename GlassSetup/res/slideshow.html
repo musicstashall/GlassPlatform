@@ -281,7 +281,8 @@ html[data-glass-app="setup"] #error-copy-command{width:100%;margin:0;border-radi
 #stage[data-mode="complete"] #complete-panel,
 #stage[data-mode="error"] #error-panel{display:block}
 .native-brand{position:absolute;left:48px;top:34px;color:#f5f4fc;font-size:16px;font-weight:600;letter-spacing:.1px;z-index:3}
-.loading-screen{align-items:center;justify-content:center;background:#101225}
+.loading-screen{align-items:center;justify-content:center;flex-direction:column;gap:22px;background:#101225}
+.loading-message{max-width:620px;padding:0 24px;color:#c2c3d5;font-size:15px;line-height:1.6;text-align:center}
 .loading-donut{position:relative;width:48px;height:48px;border:3px solid #494964;border-top-color:#c1b4ff;border-right-color:#a7dddf;border-radius:50%;animation:gp-spin 1s linear infinite}
 @media(prefers-reduced-motion:reduce){.loading-donut{animation:none}}
 .check-screen{background:#101225}
@@ -848,7 +849,7 @@ html[data-glass-app="setup"] #error-copy-command{width:100%;margin:0;border-radi
 <footer class="slideshow-only"><div class="navigation"><div class="dots" id="dots" role="group"></div></div></footer>
 <button class="pause slideshow-only" id="pause" type="button"></button>
 <section id="loading-panel" class="mode-panel loading-screen" role="status" aria-live="polite">
-<span class="loading-donut" aria-hidden="true"></span></section>
+<span class="loading-donut" aria-hidden="true"></span><div id="setup-loading-message" class="loading-message" hidden></div></section>
 <section id="checking-panel" class="mode-panel check-screen" role="status" aria-live="polite">
 <img id="checking-banner" class="check-banner" alt="" aria-hidden="true"><div class="check-overlay"></div><div class="native-brand">GlassPlatform</div>
 <div id="checking-kicker" class="check-kicker"></div><h1 id="checking-title" class="check-title"></h1><div id="checking-copy" class="check-copy"></div>
@@ -2073,6 +2074,6 @@ setLocale(params.get('lang')||window.GLASSPLATFORM_LOCALE||'ru');
 
 window.GlassSlideshow={setLocale,goTo,setPaused,setPlatformVersion,setMode,setCompletionText,setErrorText,setBackground(color){if(CSS.supports('color',color))document.documentElement.style.setProperty('--background',color)},setInterval(ms){if(Number.isFinite(ms)&&ms>=1500){interval=ms;schedule()}},getState(){return{index,locale,paused,interval,mode}}};
 // WebView2 host can send JSON objects, without executing scripts.
-if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener('message',event=>{const m=event.data;if(!m||typeof m!=='object')return;if(m.type==='component-notice-click'){dismissComponentNoticeOnActivity({detail:1});return;}if(m.type==='component-notice-scroll'){dismissComponentNoticeOnActivity({type:'wheel',detail:0});return;}if(m.type==='init'||m.type==='state'){hostState={...hostState,...m,ui:{...(hostState.ui||{}),...(m.ui||{})}};document.documentElement.dataset.glassApp=(window.GLASSPLATFORM_HOST==='unins'||hostState.appMode==='unins')?'unins':'setup';if(m.locale&&m.locale!==locale)setLocale(m.locale);if(typeof m.platformVersion==='string')setPlatformVersion(m.platformVersion);if(typeof m.page==='string')setMode(m.page);if(!hostState.demoTour)demoPointerHeld=false;syncModeText();}});const accept=document.getElementById('license-accept');accept.addEventListener('change',()=>window.chrome.webview.postMessage('accept:'+(accept.checked?'1':'0')));window.chrome.webview.postMessage('ready');}
+if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener('message',event=>{const m=event.data;if(!m||typeof m!=='object')return;if(m.type==='setup-loading'){if(m.locale)setLocale(m.locale);const text=document.getElementById('setup-loading-message');text.textContent=locale==='ru'?'Подготовка установщика: проверяем систему и установленные компоненты…':'Preparing setup: checking your system and installed components…';text.hidden=false;return;}if(m.type==='component-notice-click'){dismissComponentNoticeOnActivity({detail:1});return;}if(m.type==='component-notice-scroll'){dismissComponentNoticeOnActivity({type:'wheel',detail:0});return;}if(m.type==='init'||m.type==='state'){hostState={...hostState,...m,ui:{...(hostState.ui||{}),...(m.ui||{})}};document.documentElement.dataset.glassApp=(window.GLASSPLATFORM_HOST==='unins'||hostState.appMode==='unins')?'unins':'setup';if(m.locale&&m.locale!==locale)setLocale(m.locale);if(typeof m.platformVersion==='string')setPlatformVersion(m.platformVersion);if(typeof m.page==='string')setMode(m.page);if(!hostState.demoTour)demoPointerHeld=false;syncModeText();}});const accept=document.getElementById('license-accept');accept.addEventListener('change',()=>window.chrome.webview.postMessage('accept:'+(accept.checked?'1':'0')));window.chrome.webview.postMessage('ready');}
 Promise.all([...document.images].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve())).then(()=>{assetsReady=true;const pending=pendingMode;pendingMode='';if(pending)setMode(pending);else schedule();});
 </script></body></html>

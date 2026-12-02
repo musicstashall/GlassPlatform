@@ -201,7 +201,7 @@ struct ControllerHandle {
 };
 struct ControllerChildState {
     ControllerHandle parent,ready,commit;
-    bool validated=false,modify=false,startupAckRequired=false;
+    bool validated=false,modify=false,startupAckRequired=false,cancelAckSupported=false,commitReceived=false;
     std::string record;
 } controllerChild;
 struct ControllerLock {
@@ -402,6 +402,7 @@ bool BeginControllerChild(std::wstring& error) noexcept {
         for(size_t i=0;i<args.size();++i){
             if(args[i]==L"--controller-child")requested=true;
             else if(args[i]==L"--controller-startup-ack")controllerChild.startupAckRequired=true;
+            else if(args[i]==L"--controller-cancel-ack")controllerChild.cancelAckSupported=true;
             else if(i+1<args.size()&&args[i]==L"--controller-parent")parent=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-ready")ready=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-commit")commit=args[++i];
@@ -439,8 +440,18 @@ bool CompleteControllerChild(bool windowReady) noexcept {
     HANDLE waits[]={controllerChild.commit.value,controllerChild.parent.value};
     if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0)return false;
     // Recheck the atomic active pointer after the parent has committed it.
-    return GlassMaintenanceCache::ReadControllerRecord()==controllerChild.record&&
+    const bool committed=GlassMaintenanceCache::ReadControllerRecord()==controllerChild.record&&
         (!controllerChild.startupAckRequired||ResetEvent(controllerChild.commit.value));
+    controllerChild.commitReceived=committed;
+    return committed;
+}
+
+void SignalControllerStartupCancellation() noexcept {
+    if(!IsControllerChild()||!controllerChild.startupAckRequired||!controllerChild.cancelAckSupported||!controllerChild.commitReceived)return;
+    // COMMIT was reset after the first barrier. Both events together encode a
+    // cancellation, and READY alone still means startup success. Old parents do
+    // not advertise this optional signal; no new inherited handles are needed.
+    if(SetEvent(controllerChild.commit.value)) (void)SetEvent(controllerChild.ready.value);
 }
 
 bool ConfirmControllerStartup(bool ready) noexcept {
@@ -534,7 +545,7 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         auto number=[](HANDLE h){return std::to_wstring(reinterpret_cast<uintptr_t>(h));};
         auto layout=GlassSetupSourceLayout::directory;
         if(layout.empty())layout=self.substr(0,self.find_last_of(L"\\/"));
-        std::wstring command=ControllerQuote(target)+L" --controller-child --controller-startup-ack --no-self-update --controller-parent "+number(parent.value)+
+        std::wstring command=ControllerQuote(target)+L" --controller-child --controller-startup-ack --controller-cancel-ack --no-self-update --controller-parent "+number(parent.value)+
             L" --controller-ready "+number(ready.value)+L" --controller-commit "+number(commit.value)+
             L" --controller-record "+std::wstring(record.begin(),record.end())+L" --source-layout "+ControllerQuote(layout)+
             L" --controller-catalog "+ControllerQuote(catalogSnapshot.path);
@@ -555,8 +566,26 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         }
         // READY was reset before COMMIT; a second signal now means the child
         // completed startup, not merely window creation. It still gates product UI.
-        if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0||
-           !WriteControllerRecord(L"Confirmed",record)) {
+        const auto startupWait=WaitForMultipleObjects(2,waits,FALSE,30000);
+        // A new child may notify cancellation before its startup worker has
+        // joined; the process can still be alive. Legacy children signal only
+        // READY, or exit with the explicit cancellation code.
+        const bool cancellationSignal=startupWait==WAIT_OBJECT_0 && WaitForSingleObject(commit.value,0)==WAIT_OBJECT_0;
+        if(cancellationSignal||startupWait!=WAIT_OBJECT_0||!WriteControllerRecord(L"Confirmed",record)) {
+            DWORD exitCode=0;
+            const bool cancelled=cancellationSignal || (startupWait==WAIT_OBJECT_0+1 &&
+                GetExitCodeProcess(child.value,&exitCode) && exitCode==ERROR_CANCELLED);
+            if(cancelled) {
+                const bool restored=!previous.empty()?WriteControllerRecord(L"Active",previous):
+                    DeleteFileW((Root()+L"\\Installer\\Active").c_str())!=FALSE;
+                if(restored && DeleteFileW((Root()+L"\\Installer\\Pending").c_str())) {
+                    // A user cancellation is not evidence that this candidate is bad.
+                    GlassInstallLog::Line(L"Controller startup cancelled by user; transition rolled back");
+                    return ControllerTransition::Cancelled;
+                }
+                error=L"Controller cancellation rollback failed; journal retained for recovery";
+                return ControllerTransition::Failed;
+            }
             (void)WriteControllerRecord(L"Rejected",record);
             if(!previous.empty())(void)WriteControllerRecord(L"Active",previous);
             else DeleteFileW((Root()+L"\\Installer\\Active").c_str());

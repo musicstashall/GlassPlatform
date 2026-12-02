@@ -20,7 +20,7 @@ h=r'''
 using HANDLE=void*;using DWORD=unsigned;using ULONGLONG=unsigned long long;using LPWSTR=wchar_t*;
 constexpr int FALSE=0,WAIT_TIMEOUT=258,WAIT_OBJECT_0=0,HANDLE_FLAG_INHERIT=1;
 HANDLE INVALID_HANDLE_VALUE=reinterpret_cast<HANDLE>(-1);
-bool parentAlive=true,signedParent=true,correctImage=true,readyOk=true,committed=true,validHandles=true;DWORD parentPid=10;int readySignals=0,inheritClears=0;
+bool parentAlive=true,signedParent=true,correctImage=true,readyOk=true,committed=true,validHandles=true;DWORD parentPid=10;int readySignals=0,commitSignals=0,inheritClears=0;
 std::vector<std::wstring> args;
 LPWSTR* CommandLineToArgvW(const wchar_t*,int* count){static std::vector<LPWSTR> p;p.clear();for(auto& a:args)p.push_back(a.data());*count=static_cast<int>(p.size());return p.data();}
 const wchar_t* GetCommandLineW(){return L"";}void LocalFree(void*){}
@@ -43,7 +43,7 @@ std::string ReadControllerRecord(const wchar_t* =L"Active"){return committed?std
 }
 bool ResetEvent(HANDLE){return true;}
 bool IsControllerChild();
-bool SetEvent(HANDLE h){assert(h==reinterpret_cast<HANDLE>(12));++readySignals;return readyOk;}
+bool SetEvent(HANDLE h){if(h==reinterpret_cast<HANDLE>(13)){++commitSignals;return true;}assert(h==reinterpret_cast<HANDLE>(12));++readySignals;return readyOk;}
 DWORD WaitForMultipleObjects(int count,HANDLE* waits,int,int timeout){assert(count==2&&timeout==30000&&waits[0]==reinterpret_cast<HANDLE>(13));return committed?WAIT_OBJECT_0:258;}
 // HANDLE
 // STATE
@@ -52,12 +52,16 @@ DWORD WaitForMultipleObjects(int count,HANDLE* waits,int,int timeout){assert(cou
 // COMPLETE
 bool IsControllerChild(){return controllerChild.validated;}
 // CONFIRM
-void reset(){controllerChild.validated=controllerChild.modify=controllerChild.startupAckRequired=false;controllerChild.record.clear();controllerChild.parent.value=controllerChild.ready.value=controllerChild.commit.value=nullptr;
- parentAlive=signedParent=correctImage=readyOk=committed=validHandles=true;parentPid=10;readySignals=inheritClears=0;GlassSetupSourceLayout::directory.clear();
+// CANCEL
+void reset(){controllerChild.validated=controllerChild.modify=controllerChild.startupAckRequired=controllerChild.cancelAckSupported=controllerChild.commitReceived=false;controllerChild.record.clear();controllerChild.parent.value=controllerChild.ready.value=controllerChild.commit.value=nullptr;
+ parentAlive=signedParent=correctImage=readyOk=committed=validHandles=true;parentPid=10;readySignals=commitSignals=inheritClears=0;GlassSetupSourceLayout::directory.clear();
  args={L"setup",L"--controller-child",L"--controller-parent",L"11",L"--controller-ready",L"12",L"--controller-commit",L"13",L"--controller-record",std::wstring(128,'a'),L"--source-layout",L"D:\\original",L"--modify",L"--controller-startup-ack"};}
 int main(){std::wstring error;
  reset();assert(BeginControllerChild(error));assert(controllerChild.validated&&controllerChild.modify&&inheritClears==3&&GlassSetupSourceLayout::directory==L"D:\\original");
  assert(CompleteControllerChild(true)&&readySignals==1);assert(ConfirmControllerStartup(true)&&readySignals==2);
+ reset();args.push_back(L"--controller-cancel-ack");assert(BeginControllerChild(error));SignalControllerStartupCancellation();assert(!commitSignals&&!readySignals);
+ assert(CompleteControllerChild(true));SignalControllerStartupCancellation();assert(commitSignals==1&&readySignals==2);
+ reset();assert(BeginControllerChild(error)&&CompleteControllerChild(true));SignalControllerStartupCancellation();assert(commitSignals==0&&readySignals==1); // Old parent.
  for(int failure=0;failure<8;++failure){reset();
   if(failure==0)parentAlive=false;
   if(failure==1)signedParent=false;
@@ -76,7 +80,7 @@ int main(){std::wstring error;
 }
 '''
 state=s[s.index('struct ControllerChildState {'):s.index('struct ControllerLock {')]
-h=h.replace('// HANDLE',fn('struct ControllerHandle ')+ ';').replace('// STATE',state).replace('// PARSE',fn('bool ParseControllerHandle(')).replace('// BEGIN',fn('bool BeginControllerChild(')).replace('// COMPLETE',fn('bool CompleteControllerChild(')).replace('// CONFIRM',fn('bool ConfirmControllerStartup('))
+h=h.replace('// HANDLE',fn('struct ControllerHandle ')+ ';').replace('// STATE',state).replace('// PARSE',fn('bool ParseControllerHandle(')).replace('// BEGIN',fn('bool BeginControllerChild(')).replace('// COMPLETE',fn('bool CompleteControllerChild(')).replace('// CONFIRM',fn('bool ConfirmControllerStartup(')).replace('// CANCEL',fn('void SignalControllerStartupCancellation('))
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'test.cpp';p.write_text(h);exe=Path(d)/'test'
  subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-pie','-no-pie',str(p),'-o',str(exe)],check=True)

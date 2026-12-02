@@ -30,7 +30,9 @@ constexpr unsigned WS_CLIPCHILDREN=1,WS_CLIPSIBLINGS=2,WS_EX_CONTROLPARENT=4,SS_
 constexpr int IDC_WEBHOST=100,CB_ADDSTRING=1,CB_SETCURSEL=2,WM_SETFONT=3,DM_SETDEFID=4,
  SW_SHOW=1,SW_SHOWNA=2,FALSE=0,TRUE=1,MB_OK=0,MB_ICONERROR=0,kLanguageWebTimer=9,kWebWaitTimeoutMs=10000;
 LANGID gLanguage=MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US); bool gSavedSetupLanguage=false;
-bool native=false,tour=false,accepted=false,runtime=true,saveOk=true;int probes=0,saves=0,acceptChecks=0,identityChecks=0,errors=0;
+bool native=false,tour=false,accepted=false,runtime=true,saveOk=true,child=false;int probes=0,saves=0,acceptChecks=0,identityChecks=0,errors=0;
+bool IsControllerChild(){return child;}
+namespace InstallLog {void Line(const wchar_t*){}}
 bool HasCommandLineSwitch(const wchar_t* name){return std::wstring(name)==L"--demo-native"?native:tour;}
 std::wstring SetupLicenseIdentity(){++identityChecks;return L"identity";}
 namespace Shared {namespace GlassInstallerLaunch {bool IsEulaAccepted(const wchar_t*){++acceptChecks;return accepted;}}}
@@ -59,7 +61,7 @@ struct Installer {
  void LanguageWebReady(){} void LanguageWebMessage(const std::wstring&){} void UpdateLanguageLabels(){++labels;} void LayoutLanguage(){}
  // METHODS
 };
-void reset(){native=tour=accepted=false;runtime=saveOk=true;probes=saves=acceptChecks=identityChecks=errors=0;
+void reset(){native=tour=accepted=child=false;runtime=saveOk=true;probes=saves=acceptChecks=identityChecks=errors=0;
  gSavedSetupLanguage=false;gLanguage=MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);}
 '''
 main=r'''
@@ -83,6 +85,9 @@ int main(){
 #endif
  reset();accepted=true;gSavedSetupLanguage=true;Installer skip;skip.BeginInitialFlow();
  assert(skip.calls==1&&!skip.languageActive_&&identityChecks==1&&acceptChecks==1);
+ reset();child=true;gSavedSetupLanguage=true;accepted=false;Installer inherited;inherited.BeginInitialFlow();
+ assert(inherited.calls==1&&!inherited.languageActive_&&identityChecks==0&&acceptChecks==0&&saves==0);
+ reset();child=true;gSavedSetupLanguage=false;Installer noSaved;noSaved.BeginInitialFlow();assert(noSaved.languageActive_&&noSaved.calls==0);
  reset();gSavedSetupLanguage=true;accepted=false;Installer first;first.BeginInitialFlow();
  assert(first.calls==0&&first.languageActive_&&first.web_.starts==1);
  saveOk=false;first.CompleteLanguageSelection();assert(first.calls==0&&first.languageActive_&&saves==1&&errors==1);
