@@ -897,6 +897,35 @@ Native faults нет, все четыре процесса имеют штатн
 4. `backdrop:splash-frame` теперь содержит pixel probe. После закрытия busy overlay отдельно
    пишутся чистые `backdrop:overlay-hidden:frame` и `:settled` с `overlay=0`.
 
+### 7.17. Прогон AC15: hidden SWCA prime без видимого DWM commit и reentrant dialog
+
+Третий лог снял две неопределённости:
+
+- splash в Light — строго белый (`c=0 lv=1 l=255`), в Dark — строго чёрный
+  (`c=0 lv=1 l=0/14`), хотя owner/host/write корректны. Значит первый кадр содержит theme-clear
+  XAML-root, а не desktop backdrop;
+- SWCA сначала записывается на скрытый HWND. Эта запись заполняет state/tint/prime-кэш, но
+  `KickWin10AcrylicWindowSize` закономерно пропускает скрытое окно. Повтор после `Activate()`
+  видит те же state/tint и уже не делает size commit. Для ET3 смена одного tint вообще не
+  входила в существующие условия kick. Поэтому Light-переход сначала сохранял рабочий тёмный
+  кадр, а через 500 мс становился белым; смена визуального стиля Windows пересоздавала DWM
+  поверхность и случайно возвращала эффект;
+- PID 8680 зарегистрировал четыре `app-settings-dialog: opening`, но один `closed`. Повторный
+  top-level диалог перезаписывал `_hostedDialogTcs` и четыре раза делал overlay Push. После
+  единственного Pop оставалась hit-test штора — точная причина «окно зависло, кнопки не нажимаются».
+
+Схема AC16:
+
+1. Для собственного HWND GlassSettings добавлен отдельный opt-in native commit уже записанного
+   ET3/ET4: 1px `SetWindowPos`, `DwmFlush`, возврат размера. Root-окна платформы его не вызывают.
+   Splash делает commit после `Activate()`, а каждый реальный UI-переход theme/backdrop — после
+   SWCA write. Dedup по-прежнему отсекает неизменившиеся reapply.
+2. `StartupSplash` больше не имеет полнооконной `Background`-кисти: остаются только icon/fallback,
+   а первый видимый DWM commit уже записанного ET3/ET4 выполняется сразу после `Activate()`.
+   В строку SWCA добавлено поле `commit=` (`ok(flush)`, `ok(flush,dedup)` или `fail`).
+3. Одновременно допускается только один top-level hosted dialog; повторное открытие App Settings
+   получает `duplicate ignored`, не меняет TCS и не увеличивает overlay depth.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -925,14 +954,15 @@ Native faults нет, все четыре процесса имеют штатн
 
 ## 8. Статус работ
 
-> **Э1-AC15 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Full-window busy chrome больше не создаёт
-> белый Acrylic fallback, application-theme ставится до App.xaml, а сохранённый ET — до показа
-> HWND с подтверждением после `Activate()`. Разбор — §7.16.
+> **Э1-AC16 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). После видимой ET3/ET4 записи выполняется
+> GlassSettings-only DWM commit; splash не создаёт полнооконную Background surface, а повторный
+> top-level dialog не может оставить hit-test штору. Разбор — §7.17.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC15 | Удалён full-window Acrylic fallback busy-шторы; application-theme до App.xaml; hidden-HWND splash prime; pixel probe splash/после overlay | **сделано** (2026-12-01, нужен прогон 18363) | `App.xaml.cs`, `Services/{AppThemeService,WindowBusyOverlayService,Win10SwcaBackdropService,WindowBackdropDiagnostics}.cs`, `MainWindow.xaml.cs` |
+| Э1-AC16 | Видимый DWM commit ET3/ET4; splash без полнооконной Background surface; запрет reentrant top-level dialogs | **сделано** (2026-11-30, нужен прогон 18363) | `GlassShared/{include/Helpers/SwcaBackdrop.h,src/SwcaBackdrop.cpp}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService,AppSettingsDialogService}.cs`, `MainWindow.xaml{,.cs}` |
+| Э1-AC15 | Удалён full-window Acrylic fallback busy-шторы; application-theme до App.xaml; hidden-HWND splash prime; pixel probe splash/после overlay | **сделано** (2026-12-01, по прогону недостаточно) | `App.xaml.cs`, `Services/{AppThemeService,WindowBusyOverlayService,Win10SwcaBackdropService,WindowBackdropDiagnostics}.cs`, `MainWindow.xaml.cs` |
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
 | Э1-AC14 | Явный transparent-black host Win10; forced write между splash/shell; единый theme pipeline без SWCA на сыром `WM_SETTINGCHANGE`; dedup RegNotify; pixel probe при overlay; native-fault marker | **сделано** (2026-12-01, нужен прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService,WindowBackdropDiagnostics,AppPreferencesCoordinator,GlassSettingsDiagnosticLog,NativeHostInterop.Backdrop}.cs`, `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs` |
 | Э1 | P1–P3: причина solid видна в логе; `Mica`/`MicaAlt` на Win10 → акрил; комментарий про 17763 | **сделано** | `Services/GlassWindowBackdrop.cs`, `Core/Registry/AppPreferencesEnums.cs`, `Services/WindowBackdropService.cs` |
@@ -977,12 +1007,12 @@ Native faults нет, все четыре процесса имеют штатн
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC15 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.13/§7.16: `brush=transparent-black`,
-   `reason=acrylic et=4 state=4 owner=NativeAcrylic`, `reason=blur et=3 state=3 owner=NativeBlur`,
-   `reason=system et=0 state=0 owner=None`. `backdrop:splash-prime-hidden` должен предшествовать
-   `activate:begin`, затем `phase=splash-visible`; первый splash pixel и чистые
-   `backdrop:overlay-hidden:*` должны показывать ожидаемую тему/материал;
+1. **Регресс Э4** — нужен прогон Э1-AC16 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.13/§7.17: `brush=transparent-black`,
+   `reason=acrylic et=4 ... commit=ok(flush) owner=NativeAcrylic`,
+   `reason=blur et=3 ... commit=ok(flush)`, `reason=system et=0 state=0 owner=None`.
+   Первый `backdrop:splash-frame` больше не должен быть однотонным `c=0 lv=1`; повторный клик
+   настроек должен дать `app-settings-dialog: duplicate ignored`, а не второй `opening`;
    `read=unavailable(87)` на 18363 допустим и не является отказом записи.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.

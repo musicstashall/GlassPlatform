@@ -8,17 +8,24 @@ namespace GlassSettings.Services;
 public static class AppSettingsDialogService
 {
     private static AppSettingsPanel? _activePanel;
+    private static bool _isShowing;
 
     public static async Task ShowAsync(XamlRoot xamlRoot)
     {
         _ = xamlRoot;
 
-        var panel = new AppSettingsPanel();
-        _activePanel = panel;
-        GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: opening");
+        if (_isShowing)
+        {
+            GlassSettingsDiagnosticLog.Write("Dialog", "app-settings-dialog: duplicate ignored");
+            return;
+        }
 
+        _isShowing = true;
         try
         {
+            var panel = new AppSettingsPanel();
+            _activePanel = panel;
+            GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: opening");
             _ = await HostedDialogService.ShowAsync(new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Dialog_AppSettingsTitle"),
@@ -31,6 +38,7 @@ public static class AppSettingsDialogService
         {
             GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: closed");
             _activePanel = null;
+            _isShowing = false;
         }
     }
 

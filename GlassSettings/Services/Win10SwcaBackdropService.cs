@@ -51,6 +51,8 @@ internal static class Win10SwcaBackdropService
     private static bool _sessionNotifications;
     private static bool _inSizeMove;
     private static bool _applying;
+    private static bool _visibleCompositionCommitPending;
+    private static string _lastCompositionCommit = "n/a";
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -124,6 +126,8 @@ internal static class Win10SwcaBackdropService
         _sessionNotifications = false;
         _inSizeMove = false;
         _suppressUntil = 0;
+        _visibleCompositionCommitPending = false;
+        _lastCompositionCommit = "n/a";
     }
 
     public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
@@ -139,7 +143,9 @@ internal static class Win10SwcaBackdropService
             _lastAccentAttempt = null;
             WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={_mode} phase=splash-visible");
         }
-        ApplyCurrent();
+        ApplyCurrent(
+            forceCompositionCommit: forceNativeWrite,
+            flushCompositionCommit: forceNativeWrite);
         WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
         return true;
     }
@@ -189,7 +195,13 @@ internal static class Win10SwcaBackdropService
             WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={mode} phase=shell-reveal");
         }
 
-        ApplyCurrent(refreshPolicy: true);
+        // ApplyMode — единственный атомарный проход UI для выбора темы/backdrop. Если запись
+        // реально нужна (dedup проверяется ниже), завершаем её size+flush commit: на 18363
+        // ET3 при смене tint и ET3↔ET4 иначе могут остаться на поверхности прошлого кадра.
+        ApplyCurrent(
+            refreshPolicy: true,
+            forceCompositionCommit: true,
+            flushCompositionCommit: true);
         if (changed)
             WindowBackdropDiagnostics.TraceWin10Mode(window, _root, mode);
     }
@@ -209,7 +221,11 @@ internal static class Win10SwcaBackdropService
         });
     }
 
-    private static void ApplyCurrent(bool refreshPolicy = false, bool refreshClip = false)
+    private static void ApplyCurrent(
+        bool refreshPolicy = false,
+        bool refreshClip = false,
+        bool forceCompositionCommit = false,
+        bool flushCompositionCommit = false)
     {
         if (_applying || _window is not { } window)
             return;
@@ -231,7 +247,9 @@ internal static class Win10SwcaBackdropService
                         AppWindowBackdropMode.Acrylic,
                         Win10BackdropProfile.EffectTypeAcrylic,
                         MaterialOwner.NativeAcrylic,
-                        refreshClip);
+                        refreshClip,
+                        forceCompositionCommit,
+                        flushCompositionCommit);
                     break;
                 case AppWindowBackdropMode.Blur:
                     ApplyNativeMaterial(
@@ -240,7 +258,9 @@ internal static class Win10SwcaBackdropService
                         AppWindowBackdropMode.Blur,
                         Win10BackdropProfile.EffectTypeBlur,
                         MaterialOwner.NativeBlur,
-                        refreshClip);
+                        refreshClip,
+                        forceCompositionCommit,
+                        flushCompositionCommit);
                     break;
                 default:
                     ApplySystem(window, dark);
@@ -272,7 +292,9 @@ internal static class Win10SwcaBackdropService
         AppWindowBackdropMode mode,
         int effectType,
         MaterialOwner owner,
-        bool refreshClip)
+        bool refreshClip,
+        bool forceCompositionCommit,
+        bool flushCompositionCommit)
     {
         var backdrop = EnsureBackdrop(window, mode);
         if (!backdrop.TryApplyWin10Mode(mode) || !backdrop.IsTargetConnected)
@@ -296,9 +318,29 @@ internal static class Win10SwcaBackdropService
         var tint = Win10BackdropProfile.ResolveTint(dark);
         var key = ReadAccentKey(window, effectType, tint);
         if (!refreshClip && _lastAccentAttempt == key && _owner == owner)
+        {
+            // Hidden prime уже записал policy, но не мог commit-нуть невидимый HWND. При
+            // visible confirmation SWCA write дедуплицируем, а DWM size commit всё равно нужен.
+            if (forceCompositionCommit && _visibleCompositionCommitPending)
+            {
+                var committed = NativeHostInterop.CommitWin10WindowBackdrop(
+                    _hwnd,
+                    flushCompositionCommit);
+                _visibleCompositionCommitPending = !committed;
+                _lastCompositionCommit = committed
+                    ? (flushCompositionCommit ? "ok(flush,dedup)" : "ok(dedup)")
+                    : "fail(dedup)";
+                TraceWrite("commit-dedup", effectType, default);
+            }
             return;
+        }
 
-        var result = WriteAccent(dark, effectType, tint);
+        var result = WriteAccent(
+            dark,
+            effectType,
+            tint,
+            forceCompositionCommit,
+            flushCompositionCommit);
         _nativeAccentNeedsClear |= result.SetSucceeded != 0;
         _lastAccentAttempt = ReadAccentKey(window, effectType, tint);
         SetOwner(result.IsApplied ? owner : MaterialOwner.None, dark);
@@ -340,9 +382,35 @@ internal static class Win10SwcaBackdropService
         return result.IsApplied;
     }
 
-    private static NativeHostInterop.WindowBackdropWriteResult WriteAccent(bool dark, int effectType, uint tint)
+    private static NativeHostInterop.WindowBackdropWriteResult WriteAccent(
+        bool dark,
+        int effectType,
+        uint tint,
+        bool forceCompositionCommit = false,
+        bool flushCompositionCommit = false)
     {
         var result = NativeHostInterop.WriteWin10WindowBackdrop(_hwnd, dark, effectType, tint);
+        _lastCompositionCommit = "n/a";
+        var materialApplied = (effectType == Win10BackdropProfile.EffectTypeBlur
+            || effectType == Win10BackdropProfile.EffectTypeAcrylic) && result.IsApplied;
+        if (materialApplied && !IsWindowVisible(_hwnd))
+            _visibleCompositionCommitPending = true;
+
+        if (forceCompositionCommit && materialApplied)
+        {
+            var committed = NativeHostInterop.CommitWin10WindowBackdrop(
+                _hwnd,
+                flushCompositionCommit);
+            _visibleCompositionCommitPending = !committed;
+            _lastCompositionCommit = committed
+                ? (flushCompositionCommit ? "ok(flush)" : "ok")
+                : "fail";
+        }
+        else if (effectType == Win10BackdropProfile.EffectTypeNone && result.IsApplied)
+        {
+            _visibleCompositionCommitPending = false;
+        }
+
         _suppressUntil = Environment.TickCount64 + 400;
         return result;
     }
@@ -494,7 +562,8 @@ internal static class Win10SwcaBackdropService
         var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
         StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
             + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} owner={_owner} {WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
+            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
+            + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(_window));
     }
 
@@ -512,4 +581,8 @@ internal static class Win10SwcaBackdropService
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
 }

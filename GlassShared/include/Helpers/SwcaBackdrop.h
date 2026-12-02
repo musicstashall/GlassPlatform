@@ -24,6 +24,12 @@ namespace Shared::SwcaBackdrop
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept;
 
+    /// Win10: принудительно завершить DWM composition commit уже записанного ET3/ET4
+    /// через 1px size transition. Вызывается только владельцем HWND; root-путь сам решает,
+    /// когда такой commit нужен. Нужен GlassSettings после записи на скрытый HWND и при
+    /// смене tint без смены AccentState.
+    [[nodiscard]] bool CommitWin10WindowBackdrop(HWND hwnd, bool flush) noexcept;
+
     /// Читает `part` (например `Root`), подмешивает альфу из GlassOpacity, применяет SWCA + рамку Win11 + переход DWM.
     void ApplyChromeFromBwmPart(HWND hwnd, bool darkMode, std::wstring_view part) noexcept;
 

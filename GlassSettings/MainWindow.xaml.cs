@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     private int _windowBusyDepth;
     private TaskCompletionSource<HostedDialogResult>? _hostedDialogTcs;
+    private bool _topLevelHostedDialogActive;
     private HostedDialogSnapshot? _hostedDialogParentSnapshot;
     private bool _hostedDialogBackdropDismissEnabled;
     private HostedDialogHeader? _hostedDialogHeader;
@@ -870,13 +871,41 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Hosted-диалог: штора + панель, крестик, клик по шторе.</summary>
-    internal Task<HostedDialogResult> ShowHostedDialogAsync(
+    internal async Task<HostedDialogResult> ShowHostedDialogAsync(
         HostedDialogSpec spec,
-        Action<HostedDialogHostContext>? configure = null) =>
-        RunHostedDialogAsync(spec, deferPrimaryClose: false, configure);
+        Action<HostedDialogHostContext>? configure = null)
+    {
+        if (!TryBeginTopLevelHostedDialog())
+            return HostedDialogResult.Dismissed;
+
+        try
+        {
+            return await RunHostedDialogAsync(spec, deferPrimaryClose: false, configure)
+                .ConfigureAwait(true);
+        }
+        finally
+        {
+            _topLevelHostedDialogActive = false;
+        }
+    }
 
     /// <summary>Primary → сразу скрыть панель, штора+progress, procedure, Pop.</summary>
     internal async Task<bool> ShowHostedDialogThenRunAsync(HostedDialogSpec spec, Func<Task> procedure)
+    {
+        if (!TryBeginTopLevelHostedDialog())
+            return false;
+
+        try
+        {
+            return await ShowHostedDialogThenRunCoreAsync(spec, procedure).ConfigureAwait(true);
+        }
+        finally
+        {
+            _topLevelHostedDialogActive = false;
+        }
+    }
+
+    private async Task<bool> ShowHostedDialogThenRunCoreAsync(HostedDialogSpec spec, Func<Task> procedure)
     {
         var result = await RunHostedDialogAsync(spec, deferPrimaryClose: true, configure: null)
             .ConfigureAwait(true);
@@ -899,6 +928,21 @@ public sealed partial class MainWindow : Window
             RefreshActivePageSessionNoticeIfDirty();
         }
 
+        return true;
+    }
+
+    private bool TryBeginTopLevelHostedDialog()
+    {
+        if (_topLevelHostedDialogActive)
+        {
+            GlassSettingsDiagnosticLog.Write(
+                "Dialog",
+                $"top-level-hosted-dialog: ignored active=1 depth={_windowBusyDepth} "
+                + $"hostVisible={(HostedDialogHost.Visibility == Visibility.Visible ? 1 : 0)}");
+            return false;
+        }
+
+        _topLevelHostedDialogActive = true;
         return true;
     }
 

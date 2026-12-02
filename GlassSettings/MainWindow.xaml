@@ -185,8 +185,8 @@
                 </Grid>
             </NavigationView>
         </Grid>
-        <!-- Прозрачный слой на всё окно: материал рисует Desktop Acrylic, а не кисть поверх shell. -->
-        <Grid x:Name="StartupSplash" Background="Transparent">
+        <!-- Без полнооконной Background-кисти: splash не создаёт отдельную surface поверх window backdrop. -->
+        <Grid x:Name="StartupSplash">
             <Image
                 x:Name="StartupSplashIcon"
                 Width="108"

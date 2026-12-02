@@ -432,7 +432,7 @@ namespace Shared::SwcaBackdrop
         // Программный 1px-толчок ширины (w+1 → DwmFlush → w) с SWP_NOSENDCHANGING|SWP_NOREDRAW
         // работает даже на неизменяемых окнах (без WS_THICKFRAME), не трогает верхнюю кромку
         // и не сбрасывает NC-заголовок в белый дефолт.
-        void KickWin10AcrylicWindowSize(HWND hwnd, bool flush = true, bool log = true) noexcept
+        bool KickWin10AcrylicWindowSize(HWND hwnd, bool flush = true, bool log = true) noexcept
         {
             if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
             {
@@ -448,22 +448,23 @@ namespace Shared::SwcaBackdrop
                         (hwnd && IsZoomed(hwnd)) ? 1 : 0,
                         (hwnd && IsIconic(hwnd)) ? 1 : 0);
                 }
-                return;
+                return false;
             }
 
             DWORD ownerPid = 0;
             const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
-            if (ownerTid == 0 || ownerTid != GetCurrentThreadId())
-                return;
+            if (ownerTid == 0 || ownerTid != GetCurrentThreadId()
+                || ownerPid != GetCurrentProcessId())
+                return false;
 
             RECT rc{};
             if (!GetWindowRect(hwnd, &rc))
-                return;
+                return false;
 
             const int w = rc.right - rc.left;
             const int h = rc.bottom - rc.top;
             if (w <= 2 || h <= 2)
-                return;
+                return false;
 
             const bool hadSizeMoveProp = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
             if (!hadSizeMoveProp)
@@ -474,6 +475,7 @@ namespace Shared::SwcaBackdrop
                 | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW;
 
             const BOOL okGrow = SetWindowPos(hwnd, nullptr, 0, 0, w + 1, h, kKickFlags);
+            BOOL okRestore = FALSE;
             if (okGrow)
             {
                 // flush=false — для смены тинта: пересборку accent делает сам udwm на
@@ -481,12 +483,13 @@ namespace Shared::SwcaBackdrop
                 // на потоке-владельце каждого окна.
                 if (flush)
                     (void)DwmFlush();
-                (void)SetWindowPos(hwnd, nullptr, 0, 0, w, h, kKickFlags);
+                okRestore = SetWindowPos(hwnd, nullptr, 0, 0, w, h, kKickFlags);
             }
 
             if (!hadSizeMoveProp)
                 RemovePropW(hwnd, kWin10InSizeMoveProp);
 
+            const bool committed = okGrow != FALSE && okRestore != FALSE;
             if (log)
             {
                 DebugLog(
@@ -495,9 +498,10 @@ namespace Shared::SwcaBackdrop
                     hwnd,
                     w,
                     h,
-                    okGrow ? 1 : 0,
+                    committed ? 1 : 0,
                     flush ? 1 : 0);
             }
+            return committed;
         }
 
         void TriggerWindowNCRendering(HWND hwnd) noexcept
@@ -814,6 +818,13 @@ namespace Shared::SwcaBackdrop
         DWORD build = GetWindowsBuildNumber();
         DWORD attr = (build < 22000) ? 19u : 20u;
         DwmSetWindowAttribute(hwnd, attr, &dark, sizeof(dark));
+    }
+
+    bool CommitWin10WindowBackdrop(HWND hwnd, bool flush) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000)
+            return false;
+        return KickWin10AcrylicWindowSize(hwnd, flush, true);
     }
 
     bool IsWin11AcrylicTitlebarEligible(HWND hwnd) noexcept

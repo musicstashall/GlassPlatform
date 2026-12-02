@@ -341,6 +341,32 @@ extern "C"
             Shared::SwcaBackdrop::SetImmersiveDarkMode(hwnd, darkMode);
         Shared::SwcaBackdrop::SetWindowBackdrop(hwnd, FALSE, tintAbgr, effectType, false, false, out);
     }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_CommitWin10WindowBackdropV1(
+        HWND hwnd, BOOL flush) noexcept
+    {
+        const auto build = Shared::SystemHelper::g_buildNumber;
+        if (build < 17763 || build >= 22000 || !hwnd || !::IsWindow(hwnd))
+        {
+            ::SetLastError(build < 17763 || build >= 22000
+                ? ERROR_NOT_SUPPORTED
+                : ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+
+        DWORD ownerPid = 0;
+        if (::GetWindowThreadProcessId(hwnd, &ownerPid) != ::GetCurrentThreadId()
+            || ownerPid != ::GetCurrentProcessId())
+        {
+            ::SetLastError(ERROR_ACCESS_DENIED);
+            return FALSE;
+        }
+
+        ::SetLastError(ERROR_SUCCESS);
+        return Shared::SwcaBackdrop::CommitWin10WindowBackdrop(hwnd, flush != FALSE)
+            ? TRUE
+            : FALSE;
+    }
 }
 
 struct GlassSettingsPixelStats

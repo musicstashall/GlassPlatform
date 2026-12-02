@@ -112,6 +112,17 @@ public static partial class NativeHostInterop
         }
     }
 
+    internal static bool CommitWin10WindowBackdrop(IntPtr hwnd, bool flush)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+
+        try { return Native_CommitWin10WindowBackdropV1(hwnd, flush); }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (BadImageFormatException) { return false; }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct WindowPixelStats
     {
@@ -179,4 +190,10 @@ public static partial class NativeHostInterop
         int effectType,
         uint tintAbgr,
         out WindowBackdropWriteResult result);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_CommitWin10WindowBackdropV1", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_CommitWin10WindowBackdropV1(
+        IntPtr hwnd,
+        [MarshalAs(UnmanagedType.Bool)] bool flush);
 }
