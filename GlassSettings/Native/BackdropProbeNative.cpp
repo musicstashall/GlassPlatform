@@ -17,6 +17,7 @@
 #pragma comment(linker, "/EXPORT:GlassSettings_QueryWindowBackdropState=_GlassSettings_QueryWindowBackdropState@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
 #pragma comment(linker, "/EXPORT:GlassSettings_CommitWin10WindowBackdropV1=_GlassSettings_CommitWin10WindowBackdropV1@8")
+#pragma comment(linker, "/EXPORT:GlassSettings_SyncWin10WindowBackdropGeometryV1=_GlassSettings_SyncWin10WindowBackdropGeometryV1@8")
 #endif
 
 static_assert(sizeof(Shared::SwcaBackdrop::WindowBackdropWriteResult) == 8 * sizeof(DWORD));
@@ -375,6 +376,50 @@ extern "C"
         return Shared::SwcaBackdrop::CommitWin10WindowBackdrop(hwnd, flush != FALSE)
             ? TRUE
             : FALSE;
+    }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_SyncWin10WindowBackdropGeometryV1(
+        HWND hwnd, int phase) noexcept
+    {
+        const auto build = Shared::SystemHelper::g_buildNumber;
+        if (build < 17763 || build >= 22000 || !hwnd || !::IsWindow(hwnd))
+        {
+            ::SetLastError(build < 17763 || build >= 22000
+                ? ERROR_NOT_SUPPORTED
+                : ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+
+        DWORD ownerPid = 0;
+        if (::GetWindowThreadProcessId(hwnd, &ownerPid) != ::GetCurrentThreadId()
+            || ownerPid != ::GetCurrentProcessId())
+        {
+            ::SetLastError(ERROR_ACCESS_DENIED);
+            return FALSE;
+        }
+
+        // 0 = WM_WINDOWPOSCHANGED, 1 = WM_ENTERSIZEMOVE, 2 = WM_EXITSIZEMOVE.
+        // В live-resize меняется только приватный client clip уже активного ET3/ET4:
+        // сам WCA_ACCENT_POLICY и его tint/flags повторно не записываются.
+        switch (phase)
+        {
+        case 0:
+            Shared::SwcaBackdrop::SyncWin10AccentBlurRect(
+                hwnd, /*reset=*/false, /*force=*/false, /*log=*/false);
+            break;
+        case 1:
+            Shared::SwcaBackdrop::SetWin10SizeMoveActive(hwnd, true);
+            break;
+        case 2:
+            Shared::SwcaBackdrop::SetWin10SizeMoveActive(hwnd, false);
+            break;
+        default:
+            ::SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+
+        ::SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
 }
 

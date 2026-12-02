@@ -568,20 +568,55 @@ internal static class Win10SwcaBackdropService
 
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
+        const uint WM_WINDOWPOSCHANGED = 0x0047;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
 
         if (msg == WM_ENTERSIZEMOVE)
+        {
             _inSizeMove = true;
+            if (_owner != MaterialOwner.None)
+            {
+                _ = NativeHostInterop.SyncWin10WindowBackdropGeometry(
+                    hwnd,
+                    NativeHostInterop.Win10BackdropGeometryPhase.EnterSizeMove);
+            }
+        }
+
+        // Client blur rect — приватная DWM-геометрия флагов 0x200/0x202. Она не растёт
+        // автоматически вместе с HWND, поэтому обновляем её после DefSubclassProc на каждом
+        // live-size кадре. Сам ET3/ET4 здесь не переписывается и composition kick не запускается.
+        if (msg == WM_WINDOWPOSCHANGED)
+        {
+            var result = Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
+            if (_owner != MaterialOwner.None)
+            {
+                _ = NativeHostInterop.SyncWin10WindowBackdropGeometry(
+                    hwnd,
+                    NativeHostInterop.Win10BackdropGeometryPhase.WindowPosChanged);
+            }
+            return result;
+        }
+
         if (msg == WM_EXITSIZEMOVE)
+        {
+            var result = Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
             _inSizeMove = false;
-        if (!_applying && msg is (WM_EXITSIZEMOVE or WM_DPICHANGED or WM_WTSSESSION_CHANGE))
+            _ = NativeHostInterop.SyncWin10WindowBackdropGeometry(
+                hwnd,
+                NativeHostInterop.Win10BackdropGeometryPhase.ExitSizeMove);
+            if (!_applying)
+                ScheduleReapply(refreshClip: true);
+            return result;
+        }
+
+        if (!_applying && msg is (WM_DPICHANGED or WM_WTSSESSION_CHANGE))
         {
             if (msg == WM_WTSSESSION_CHANGE)
                 _lastAccentAttempt = null;
-            ScheduleReapply(refreshClip: msg is WM_EXITSIZEMOVE or WM_DPICHANGED);
+            ScheduleReapply(refreshClip: msg == WM_DPICHANGED);
         }
         // WM_SETTINGCHANGE здесь намеренно не обрабатывается. DesktopEnvironmentWatcher
         // дебаунсит тему/акцент/прозрачность и сначала синхронизирует RootGrid. Прямой reapply

@@ -123,6 +123,40 @@ public static partial class NativeHostInterop
         catch (BadImageFormatException) { return false; }
     }
 
+    internal enum Win10BackdropGeometryPhase
+    {
+        WindowPosChanged = 0,
+        EnterSizeMove = 1,
+        ExitSizeMove = 2,
+    }
+
+    private static bool _win10GeometrySyncAvailable = true;
+
+    internal static bool SyncWin10WindowBackdropGeometry(
+        IntPtr hwnd,
+        Win10BackdropGeometryPhase phase)
+    {
+        if (hwnd == IntPtr.Zero || !_win10GeometrySyncAvailable)
+            return false;
+
+        try { return Native_SyncWin10WindowBackdropGeometryV1(hwnd, phase); }
+        catch (DllNotFoundException)
+        {
+            _win10GeometrySyncAvailable = false;
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            _win10GeometrySyncAvailable = false;
+            return false;
+        }
+        catch (BadImageFormatException)
+        {
+            _win10GeometrySyncAvailable = false;
+            return false;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct WindowPixelStats
     {
@@ -196,4 +230,10 @@ public static partial class NativeHostInterop
     private static extern bool Native_CommitWin10WindowBackdropV1(
         IntPtr hwnd,
         [MarshalAs(UnmanagedType.Bool)] bool flush);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_SyncWin10WindowBackdropGeometryV1", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_SyncWin10WindowBackdropGeometryV1(
+        IntPtr hwnd,
+        Win10BackdropGeometryPhase phase);
 }

@@ -1203,6 +1203,32 @@ backdrop:splash-frame ... pix=(None,...) ... l≈243
 До первого runtime-перехода в Acrylic/Blur строк `backdrop:win10-host-brush` и
 `win10-swca:write` быть не должно.
 
+#### 7.27. Синхронизация client clip при live-resize (AC27)
+
+Шестнадцатый лог подтвердил AC26 (`System`: `backdrop=<null>`, светлый первый кадр) и успешные
+runtime-переходы в ET3/ET4, но при растягивании окна новая полоса оставалась без материала.
+Повторные успешные SWCA writes после resize не устраняли сам кадр с «дыркой».
+
+Причина — не размер `SystemBackdrop` host и не профиль ET3/ET4. Для сохранённых флагов
+`ACCENT_ENABLE_BLUR_RECT` (`0x200`, у Blur вместе с recipe получается `0x202`) DWM хранит отдельный
+приватный client clip. Политика SWCA остаётся активной при изменении размеров HWND, но этот rect сам
+не расширяется. Сервис намеренно откладывал общий reapply до `WM_EXITSIZEMOVE`, поэтому во время
+live-resize материал продолжал обрезаться старым размером.
+
+AC27 использует уже проверенный механизм `GlassShared::SwcaBackdrop`, который применяется к root-окнам:
+
+1. На `WM_ENTERSIZEMOVE` включается режим стабильных кэшированных frame insets.
+2. После `DefSubclassProc(WM_WINDOWPOSCHANGED)` пересчитывается только приватный accent blur rect по
+   актуальной геометрии HWND. `WCA_ACCENT_POLICY`, tint, ET и flags повторно не записываются;
+   1px composition kick не запускается.
+3. После `DefSubclassProc(WM_EXITSIZEMOVE)` режим снимается и clip принудительно подтверждается;
+   существующий отложенный reapply остаётся финальной проверкой policy/DPI/presenter.
+4. Путь вызывается только при живом native owner ET3/ET4. Win10 System startup AC26 остаётся без
+   `SystemBackdrop` и SWCA; Win11 path, ET3/ET4 profiles и hosted-dialog цвета не меняются.
+
+Ожидаемый результат: при увеличении окна client clip растёт в каждом live-size кадре, поэтому справа
+и снизу не возникает прозрачных/неокрашенных полос; при уменьшении clip так же следует за клиентом.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1231,14 +1257,15 @@ backdrop:splash-frame ... pix=(None,...) ... l≈243
 
 ## 8. Статус работ
 
-> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис
-> только для ET4 («Акрил») и ET3 («Размытие»). «Системный» — реальное отсутствие эффекта:
-> startup без `SystemBackdrop`, с opaque surface и реальной Light/Dark composition theme.
-> Material-параметры AC25 не меняются. Разбор — §7.26.
+> **Э1-AC27 (актуально):** Win10 ET3/ET4 сохраняют `0x200/0x202`, но приватный DWM client clip
+> теперь синхронизируется с геометрией HWND на каждом `WM_WINDOWPOSCHANGED` во время live-resize.
+> SWCA/tint не переписываются. System startup AC26 остаётся без `SystemBackdrop` и SWCA.
+> Разбор — §7.27.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC26 | Win10 System startup без SystemBackdrop host; opaque root в реальной UI-теме вместо принудительного Dark composition root | **сделано** (2026-11-30, нужен визуальный прогон 18363) | `MainWindow.xaml{,.cs}`, `Services/WindowBackdropService.cs` |
+| Э1-AC27 | Live-resize: синхронизация приватного Win10 accent client clip без повторной записи ET3/ET4 | **сделано** (2026-11-30, нужен визуальный прогон 18363) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC26 | Win10 System startup без SystemBackdrop host; opaque root в реальной UI-теме вместо принудительного Dark composition root | **проверено на 18363** (diagnostics-16: первый Light/System frame `l=255`) | `MainWindow.xaml{,.cs}`, `Services/WindowBackdropService.cs` |
 | Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено, принято для Acrylic/Blur** (2026-12-01) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
@@ -1269,8 +1296,8 @@ backdrop:splash-frame ... pix=(None,...) ... l≈243
 | Э4 | Регресс на Windows: Win10 19045/17763, Win11 22H2/24H2, x64/x86, DPI, maximize/restore | **не выполнено** — нужен прогон на машине, сборка и запуск из Arena не выполняются | — |
 
 Критерии приёмки (проверяются на Э4):
-1. На Win10 19045 (и 17763) окно GS показывает акрил при включённых эффектах прозрачности — на первом кадре и после
-   maximize/restore, смены темы, смены `WindowBackdrop` в UI.
+1. На Win10 19045 (и 17763) окно GS показывает акрил при включённых эффектах прозрачности — на первом кадре, во
+   время увеличения/уменьшения окна без непокрытых полос и после maximize/restore, смены темы, смены `WindowBackdrop` в UI.
 2. При выключенных эффектах прозрачности/Battery Saver — сплошной фон темы, без «дырки» и без серого артефакта;
    включение прозрачности «на ходу» поднимает материал без перезапуска.
 3. RDP/слабый GPU — фолбэк без падения и без `SolidBackgroundFillColorBaseBrush` поверх акрила.
@@ -1285,6 +1312,7 @@ backdrop:splash-frame ... pix=(None,...) ... l≈243
 | прозрачность вкл, тема светлая/тёмная | акрил | акрил (если ОС разрешает) | Mica/Acrylic |
 | прозрачность выкл | сплошной фон темы | то же | то же |
 | Battery Saver вкл | фолбэк | фолбэк | Mica не страдает |
+| live-resize: увеличение/уменьшение | материал без непокрытых полос следует за client area | то же | не затронуто |
 | maximize → restore | материал сохраняется | то же | то же |
 | смена `WindowBackdrop` на ходу | материал меняется (Акрил ↔ Размытие, ET4/ET3); «Системный» пишет ET0 (`reason=system`) | то же | то же (Mica/Acrylic) |
 | RDP | фолбэк | фолбэк | фолбэк |
