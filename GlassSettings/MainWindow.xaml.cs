@@ -106,14 +106,14 @@ public sealed partial class MainWindow : Window
         {
             CompositionTarget.Rendered += OnStartupSplashRendered;
             Win10SwcaBackdropService.Attach(this, RootGrid);
-            if (Win10SwcaBackdropService.ArmSplashBeforeShow(
-                    phase: "backdrop:splash-armed-before-show"))
+            if (Win10SwcaBackdropService.PrimeSplashBeforeShow(
+                    phase: "backdrop:splash-prime-before-show"))
             {
-                StartupPhaseTrace.MarkWindow("splash:backdrop-armed-before-show", this);
+                StartupPhaseTrace.MarkWindow("splash:backdrop-primed-before-show", this);
             }
 
-            // Root остаётся чёрным до WM_SHOWWINDOW. Startup-subclass применяет SWCA внутри
-            // ShowWindow и только после успешной записи переводит root в transparent black.
+            // SWCA уже записан на скрытый HWND, а initial root после успешной записи прозрачен.
+            // Первый ShowWindow внутри Activate сам выполняет первую видимую DWM transaction.
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
@@ -137,7 +137,7 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        // Startup SWCA применён внутри WM_SHOWWINDOW до первого отображения. После первого кадра HWND/DWM не меняем:
+        // Startup SWCA применён до ShowWindow. После первого кадра HWND/DWM не меняем:
         // dispatcher только снимает диагностику и запускает подготовку shell.
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -382,8 +382,8 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// Содержимое первого кадра: тема корня → backdrop (один раз, до показа) → DWM caption →
     /// бренд/иконка. Цвета <c>AppWindow.TitleBar.*</c> — только после Activate (см. ApplyDeferredWindowChrome).
-    /// На Win10 RootGrid станет чёрным перед Activate и прозрачным после SWCA внутри
-    /// WM_SHOWWINDOW; в видимом кадре сквозь него виден системный материал (F4 в плане старта).
+    /// На Win10 RootGrid станет чёрным непосредственно перед hidden SWCA и прозрачным после
+    /// успешной записи; в видимом кадре сквозь него виден системный материал (F4 в плане старта).
     /// </summary>
     private void ApplyStartupChrome()
     {

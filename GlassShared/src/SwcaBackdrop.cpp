@@ -1181,7 +1181,7 @@ namespace Shared::SwcaBackdrop
         bool preserveOnResetFailure = false) noexcept;
 
     void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering,
-        bool flyoutBackdrop, WindowBackdropWriteResult* result, bool suppressWin10SizeCommit) noexcept
+        bool flyoutBackdrop, WindowBackdropWriteResult* result) noexcept
     {
         if (result)
             *result = {};
@@ -1514,7 +1514,7 @@ namespace Shared::SwcaBackdrop
                     (void)swcaFn(hwnd, &resetData);
                     (void)DwmFlush();
                 }
-                else if (!suppressWin10SizeCommit && !win10ShellTray && IsWindowVisible(hwnd)
+                else if (!win10ShellTray && IsWindowVisible(hwnd)
                          && (!win10AlreadyAcrylic || win10AcrylicTintChanged
                              || win10AccentStateChanged))
                 {
@@ -1559,7 +1559,7 @@ namespace Shared::SwcaBackdrop
 
                 // Переход с акрила на блюр (ET4 -> ET3) тоже требует пересборки accent:
                 // без толчка окно продолжает рисоваться акрилом прошлого ET.
-                if (!suppressWin10SizeCommit && win10AccentStateChanged && IsWindowVisible(hwnd))
+                if (win10AccentStateChanged && IsWindowVisible(hwnd))
                 {
                     kickWin10AcrylicSize = true;
                     kickWin10AcrylicFlush = false;
