@@ -963,6 +963,38 @@ close есть `backdrop:overlay-hidden:*` с `overlay=0`. Но Light остаё
 перезапуском. Данных для привязки к конкретному действию недостаточно; следующий прогон должен
 показать, исчез ли он вместе с ошибкой TitleBar surface transaction.
 
+#### 7.19. Результат AC17 и схема AC18: стандартный SWCA recipe вместо root-private flags
+
+Пятый лог (`GlassSettings-diagnostics-5.log`, Win10 18363) отделил исправный Dark path от
+неисправного Light path:
+
+- Dark startup/splash/shell и ET3/ET4 стабильно показывают материал;
+- Light startup и runtime ET3/ET4 после `bg=#00000000`, post-frame записи и
+  `commit=ok(flush)` остаются почти сплошными белыми (`l=254..255`);
+- при системном Light→Dark `AppWindowTitleBar.PreferredTheme` четыре раза подряд возвращает
+  `0x88980801 DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED`, после чего зарегистрирован XAML
+  unhandled `0x80004005`;
+- тем самым AC17 опроверг гипотезу «не хватает ещё одной одинаковой post-frame записи/flush».
+
+AC18 меняет именно отличающиеся Light recipe/surface, не повторяя тот же commit:
+
+1. GlassSettings больше не вызывает root-ориентированный `SetWindowBackdrop`, который добавлял
+   private `ACCENT_ENABLE_BLUR_RECT (0x200)` и `DwmpUpdateAccentBlurRect`. Собственный native entry
+   пишет минимальный `WCA_ACCENT_POLICY`: ET3 `flags=2`; ET4 Dark `flags=0`; ET4 Light `flags=2`.
+   Фактические `state/flags/tint` по-прежнему возвращаются в managed diagnostics.
+2. Light `RootGrid` получает premultiplied black с минимальной alpha (`#01000000`), чтобы WinUI/DComp
+   не мог оптимизировать полностью нулевую surface. Проверенный Dark path сохраняет `#00000000`.
+3. Бесполезные post-frame SWCA writes/size-kicks удалены. Post-frame callback теперь только снимает
+   root/pixel probe (`backdrop:scene-frame-probe`) и не выполняет DWM/AppWindow setter-ы.
+4. На Win10 все `AppWindowTitleBar` color/theme setter-ы пропускаются: caption ведут DWM immersive
+   dark mode и тематический XAML `TitleBar`. Win11 path с `PreferredTheme` и цветами не изменён.
+5. Для x86 явно экспортирован уже существующий targeted commit entry (`...@8`).
+
+Ожидаемый короткий прогон AC18: Light startup должен логировать `bg=solid:#01000000`, ET4
+`flags=0x2`, затем varied splash/shell pixels; переключение Acrylic↔Blur должно давать ET4/ET3
+`flags=0x2`. При Windows Light→Dark должны быть `titlebar-colors: skipped-win10-safe` и Dark ET4
+`flags=0x0`, без `SURFACE_BEING_RENDERED`/XAML unhandled.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -991,14 +1023,15 @@ close есть `backdrop:overlay-hidden:*` с `overlay=0`. Но Light остаё
 
 ## 8. Статус работ
 
-> **Э1-AC17 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Light root явно transparent-black;
-> после нового XAML frame ET3/ET4 получает targeted DWM commit, caption retry идёт вне render
-> transaction. Dialog single-flight подтверждён прогоном. Разбор — §7.18.
+> **Э1-AC18 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Для обычного GlassSettings HWND используется
+> стандартный SWCA recipe без private blur-rect; Light root — `#01000000`. Post-frame путь только
+> диагностический, а небезопасные AppWindowTitleBar setters на Win10 не вызываются. Разбор — §7.19.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC17 | Transparent-black RootGrid; post-Rendered ET3/ET4 reassert; финальный DWM flush после restore; retry caption после surface transaction | **сделано** (2026-11-30, нужен прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
+| Э1-AC18 | Стандартные ET3/ET4 flags без root-private blur rect; Light root alpha=1; read-only post-frame probe; Win10-safe titlebar | **сделано** (2026-11-30, нужен прогон 18363) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
+| Э1-AC17 | Transparent-black RootGrid; post-Rendered ET3/ET4 reassert; финальный DWM flush после restore; retry caption после surface transaction | **проверено, недостаточно** (2026-11-30; Light не исправлен, titlebar retry небезопасен) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC16 | Видимый DWM commit ET3/ET4; splash без полнооконной Background surface; запрет reentrant top-level dialogs | **сделано** (2026-11-30, нужен прогон 18363) | `GlassShared/{include/Helpers/SwcaBackdrop.h,src/SwcaBackdrop.cpp}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService,AppSettingsDialogService}.cs`, `MainWindow.xaml{,.cs}` |
 | Э1-AC15 | Удалён full-window Acrylic fallback busy-шторы; application-theme до App.xaml; hidden-HWND splash prime; pixel probe splash/после overlay | **сделано** (2026-12-01, по прогону недостаточно) | `App.xaml.cs`, `Services/{AppThemeService,WindowBusyOverlayService,Win10SwcaBackdropService,WindowBackdropDiagnostics}.cs`, `MainWindow.xaml.cs` |
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
@@ -1045,13 +1078,13 @@ close есть `backdrop:overlay-hidden:*` с `overlay=0`. Но Light остаё
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC17 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.13/§7.18: `brush=transparent-black`, `bg=#00000000`,
-   `win10: post-frame-reassert ... phase=splash-frame|shell-frame|root-theme-frame|preferences-frame|overlay-hidden-frame`, затем
-   `reason=acrylic|blur ... commit=ok(flush)`. Первый `backdrop:splash-frame` больше не должен
-   быть однотонным `c=0 lv=1`; после системной смены темы должен появиться успешный
-   `titlebar-colors`, а не только `...SURFACE_BEING_RENDERED`. `reason=system et=0 state=0`
-   остаётся без material commit; `read=unavailable(87)` на 18363 допустим.
+1. **Регресс Э4** — нужен прогон Э1-AC18 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.19: в Light `bg=#01000000`, ET3/ET4 `flags=0x2`;
+   в Dark ET3 `flags=0x2`, ET4 `flags=0x0`; после кадра — read-only
+   `backdrop:scene-frame-probe`, без `post-frame-reassert`. Первый `backdrop:splash-frame`
+   больше не должен быть однотонным `c=0 lv=1`; после системной смены темы ожидается
+   `titlebar-colors: skipped-win10-safe`, без `SURFACE_BEING_RENDERED` и XAML unhandled.
+   `reason=system et=0 state=0` остаётся без material commit; `read=unavailable(87)` на 18363 допустим.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),

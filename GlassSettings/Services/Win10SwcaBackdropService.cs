@@ -211,28 +211,6 @@ internal static class Win10SwcaBackdropService
     public static void Refresh(bool materialPolicyChanged = false) =>
         ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
 
-    /// <summary>
-    /// Перезаписать текущий ET после того, как WinUI уже отрисовал новую XAML-сцену/тему.
-    /// До Rendered WinUI 3 может пересоздать light content-surface уже после успешного SWCA,
-    /// поэтому startup и ActualThemeChanged вызывают этот узкий post-frame reassert.
-    /// </summary>
-    public static bool ReassertVisibleAfterFrame(string phase)
-    {
-        if (_window is not { } window || !window.AppWindow.IsVisible
-            || _mode == AppWindowBackdropMode.System)
-        {
-            return false;
-        }
-
-        _lastAccentAttempt = null;
-        WindowBackdropDiagnostics.WriteLine($"win10: post-frame-reassert mode={_mode} phase={phase}");
-        ApplyCurrent(
-            refreshPolicy: true,
-            forceCompositionCommit: true,
-            flushCompositionCommit: true);
-        return true;
-    }
-
     internal static void OnTargetChanged(GlassWindowBackdrop backdrop)
     {
         if (_window is not { } window)
@@ -449,13 +427,15 @@ internal static class Win10SwcaBackdropService
             {
                 // null оставляет WinUI право очистить корневую content-surface цветом темы.
                 // На 18363 это даёт ровно белый Light splash/кадр поверх исправного SWCA.
-                // Явная premultiplied transparent-black кисть покрывает весь XAML root альфой 0
-                // и пропускает native accent независимо от RequestedTheme.
+                // Полностью нулевая Light-кисть тоже может быть оптимизирована compositor-ом;
+                // alpha=1 сохраняет реальную premultiplied surface, оставаясь визуально
+                // прозрачной. Для проверенного Dark path сохраняем точный transparent-black.
+                var alpha = dark ? (byte)0 : (byte)1;
                 if (root.Background is not SolidColorBrush brush
-                    || brush.Color.A != 0 || brush.Color.R != 0
+                    || brush.Color.A != alpha || brush.Color.R != 0
                     || brush.Color.G != 0 || brush.Color.B != 0)
                 {
-                    root.Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+                    root.Background = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
                 }
                 _solidDark = null;
             }

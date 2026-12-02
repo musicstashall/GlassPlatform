@@ -81,8 +81,8 @@ public sealed partial class MainWindow : Window
     private bool _pendingUiLanguagePageReload;
     private bool _startupActivated;
     private bool _startupPostNavScheduled;
-    private bool _win10BackdropFrameReassertPending;
-    private string _win10BackdropFrameReassertPhase = "scene-frame";
+    private bool _win10BackdropFrameProbePending;
+    private string _win10BackdropFrameProbePhase = "scene-frame";
 
     internal bool IsBackdropSampleObscured => HostedDialogHost.Visibility == Visibility.Visible
         || WindowBusyOverlay.Visibility == Visibility.Visible;
@@ -139,12 +139,11 @@ public sealed partial class MainWindow : Window
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
         // Не меняем HWND/DWM внутри CompositionTarget.Rendered: callback ещё выполняется в
-        // render transaction. Возвращаемся в dispatcher, затем делаем post-frame SWCA commit.
+        // render transaction. Возвращаемся в dispatcher только для post-frame диагностики.
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_closeInProgress)
                 return;
-            _ = Win10SwcaBackdropService.ReassertVisibleAfterFrame("splash-frame");
             WindowBackdropDiagnostics.TraceWin10Snapshot(
                 this,
                 RootGrid,
@@ -328,7 +327,6 @@ public sealed partial class MainWindow : Window
         {
             if (_closeInProgress)
                 return;
-            _ = Win10SwcaBackdropService.ReassertVisibleAfterFrame("shell-frame");
             WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:shell-frame");
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
         });
@@ -473,7 +471,7 @@ public sealed partial class MainWindow : Window
             RefreshMirrorStripChrome();
             WindowBackdropService.ReapplyMaterial(this, RootGrid);
             if (Win10SwcaBackdropService.IsApplicable())
-                ScheduleWin10BackdropFrameReassert("root-theme-frame");
+                ScheduleWin10BackdropFrameProbe("root-theme-frame");
             else
                 WindowBackdropService.SyncRootBackground(this, RootGrid);
             AppThemeDiagnostics.Trace(
@@ -484,42 +482,41 @@ public sealed partial class MainWindow : Window
         HookNavigationUserCardLayout();
     }
 
-    private void ScheduleWin10BackdropFrameReassert(string phase)
+    private void ScheduleWin10BackdropFrameProbe(string phase)
     {
         // Пока полнооконный dialog/overlay видим, его собственный frame ещё изменится при
-        // закрытии. Не делаем два дорогих DwmFlush: Pop вызовет reassert чистого кадра.
+        // закрытии. Снимаем один probe уже с чистого кадра вместо заведомо obscured sample.
         if (_closeInProgress || IsBackdropSampleObscured)
             return;
 
-        _win10BackdropFrameReassertPhase = phase;
-        if (_win10BackdropFrameReassertPending)
+        _win10BackdropFrameProbePhase = phase;
+        if (_win10BackdropFrameProbePending)
             return;
 
-        _win10BackdropFrameReassertPending = true;
-        CompositionTarget.Rendered += OnWin10BackdropFrameRendered;
+        _win10BackdropFrameProbePending = true;
+        CompositionTarget.Rendered += OnWin10BackdropProbeFrameRendered;
     }
 
-    private void OnWin10BackdropFrameRendered(object? sender, RenderedEventArgs args)
+    private void OnWin10BackdropProbeFrameRendered(object? sender, RenderedEventArgs args)
     {
-        CompositionTarget.Rendered -= OnWin10BackdropFrameRendered;
-        var phase = _win10BackdropFrameReassertPhase;
+        CompositionTarget.Rendered -= OnWin10BackdropProbeFrameRendered;
+        var phase = _win10BackdropFrameProbePhase;
         if (!DispatcherQueue.TryEnqueue(() =>
         {
-            _win10BackdropFrameReassertPending = false;
+            _win10BackdropFrameProbePending = false;
             if (_closeInProgress || RootGrid.XamlRoot?.IsHostVisible != true)
                 return;
 
-            _ = Win10SwcaBackdropService.ReassertVisibleAfterFrame(phase);
-            // AppWindowTitleBar может вернуть DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED во время
-            // системного theme transaction. После выхода из Rendered surface свободна.
-            TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
+            // Только чтение после кадра: никаких SWCA/DWM/AppWindow setter-ов внутри или
+            // сразу после composition transaction. Это сохраняет pixel/root диагностику,
+            // не повторяя AC17 commit, который не исправил Light surface.
             WindowBackdropDiagnostics.TraceWin10Snapshot(
                 this,
                 RootGrid,
-                $"backdrop:scene-frame-reassert phase={phase} | {WindowBackdropDiagnostics.DescribePixelProbe()}");
+                $"backdrop:scene-frame-probe phase={phase} | {WindowBackdropDiagnostics.DescribePixelProbe()}");
         }))
         {
-            _win10BackdropFrameReassertPending = false;
+            _win10BackdropFrameProbePending = false;
         }
     }
 
@@ -611,7 +608,7 @@ public sealed partial class MainWindow : Window
         {
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
             if (Win10SwcaBackdropService.IsApplicable())
-                ScheduleWin10BackdropFrameReassert("preferences-frame");
+                ScheduleWin10BackdropFrameProbe("preferences-frame");
         }
         AppThemeDiagnostics.Trace("preferences:backdrop-applied", RootGrid, $"source={source} | {DescribeThemeChrome()}");
 
@@ -1889,8 +1886,8 @@ public sealed partial class MainWindow : Window
     {
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         CompositionTarget.Rendered -= OnStartupShellRendered;
-        CompositionTarget.Rendered -= OnWin10BackdropFrameRendered;
-        _win10BackdropFrameReassertPending = false;
+        CompositionTarget.Rendered -= OnWin10BackdropProbeFrameRendered;
+        _win10BackdropFrameProbePending = false;
         if (_hostedDialogTcs is not null)
             CloseHostedDialog(HostedDialogResult.Dismissed);
 
@@ -1926,7 +1923,7 @@ public sealed partial class MainWindow : Window
         WindowBusyOverlay.Visibility = Visibility.Collapsed;
         WindowBusyOverlayService.RaiseOverlayBecameIdle();
         if (Win10SwcaBackdropService.IsApplicable())
-            ScheduleWin10BackdropFrameReassert("overlay-hidden-frame");
+            ScheduleWin10BackdropFrameProbe("overlay-hidden-frame");
         WindowBackdropDiagnostics.TraceAfterWin10OverlayHidden(
             this,
             RootGrid,
@@ -3096,7 +3093,7 @@ public sealed partial class MainWindow : Window
                 SyncWindowThemeFromDesktop();
                 WindowBackdropService.ReapplyMaterial(this, RootGrid);
                 if (Win10SwcaBackdropService.IsApplicable())
-                    ScheduleWin10BackdropFrameReassert("desktop-frame");
+                    ScheduleWin10BackdropFrameProbe("desktop-frame");
             }
 
             if (e.MaterialPolicyChanged && _contentReady)

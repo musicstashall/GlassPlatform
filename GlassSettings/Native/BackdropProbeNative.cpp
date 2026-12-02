@@ -16,6 +16,7 @@
 #pragma comment(linker, "/EXPORT:GlassSettings_InstallCrashDiagnosticsV1=_GlassSettings_InstallCrashDiagnosticsV1@4")
 #pragma comment(linker, "/EXPORT:GlassSettings_QueryWindowBackdropState=_GlassSettings_QueryWindowBackdropState@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
+#pragma comment(linker, "/EXPORT:GlassSettings_CommitWin10WindowBackdropV1=_GlassSettings_CommitWin10WindowBackdropV1@8")
 #endif
 
 static_assert(sizeof(Shared::SwcaBackdrop::WindowBackdropWriteResult) == 8 * sizeof(DWORD));
@@ -146,9 +147,8 @@ namespace
         SIZE_T SizeOfData;
     };
 
-    // GetWindowCompositionAttribute возвращает состояние, поэтому подпись — Get*,
-    // хотя signature layout тот же, что у Set*.
-    using FnGetWindowCompositionAttribute =
+    // Get/SetWindowCompositionAttribute используют один layout данных.
+    using FnWindowCompositionAttribute =
         BOOL(WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBUTEDATA_PROBE*);
 
     constexpr DWORD kAttrAccentPolicy = 19;
@@ -267,7 +267,7 @@ extern "C"
 
         HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
         auto gwca = user32
-            ? reinterpret_cast<FnGetWindowCompositionAttribute>(
+            ? reinterpret_cast<FnWindowCompositionAttribute>(
                   ::GetProcAddress(user32, "GetWindowCompositionAttribute"))
             : nullptr;
         if (!gwca)
@@ -333,13 +333,48 @@ extern "C"
             return;
         }
 
-        // Тот же chrome-preamble, что у эталонного LogViewer::ApplyWindowBackdrop:
-        // старый DWM blur/frame не должен конкурировать с выбранным SWCA ET.
+        HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+        const auto swca = user32
+            ? reinterpret_cast<FnWindowCompositionAttribute>(
+                  ::GetProcAddress(user32, "SetWindowCompositionAttribute"))
+            : nullptr;
+        if (!swca)
+        {
+            out->SetError = ERROR_PROC_NOT_FOUND;
+            return;
+        }
+
+        // GlassSettings — обычное WinUI top-level окно, не Glass root. Root helper добавляет
+        // приватный ACCENT_ENABLE_BLUR_RECT (0x200) и DwmpUpdateAccentBlurRect; на 18363 этот
+        // recipe давал только tint в Light, хотя set/clip/commit отвечали успехом. Здесь нужен
+        // минимальный публично известный SWCA recipe: ET3 flags=2; ET4 flags=0 (BWM) в Dark и
+        // flags=2 в Light (стандартный Acrylic recipe с GradientColor), без private blur rect.
+        ACCENT_POLICY_PROBE accent{};
+        accent.AccentState = static_cast<DWORD>(effectType);
+        accent.AccentFlags = effectType == 3 || (effectType == 4 && !darkMode) ? 2u : 0u;
+        accent.GradientColor = tintAbgr;
+        if (effectType == 4 && ((accent.GradientColor >> 24) & 0xFFu) == 0u)
+            accent.GradientColor |= 0x01000000u;
+
+        // Старый DWM blur/frame не должен конкурировать с выбранным SWCA ET.
         (void)Shared::WinApiUtils::EnableBlurBehindWindow(hwnd, false);
         (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, false);
         if (effectType == 3 || effectType == 4)
             Shared::SwcaBackdrop::SetImmersiveDarkMode(hwnd, darkMode);
-        Shared::SwcaBackdrop::SetWindowBackdrop(hwnd, FALSE, tintAbgr, effectType, false, false, out);
+
+        WINDOWCOMPOSITIONATTRIBUTEDATA_PROBE data{};
+        data.Attribute = kAttrAccentPolicy;
+        data.Data = &accent;
+        data.SizeOfData = sizeof(accent);
+        ::SetLastError(ERROR_SUCCESS);
+        const BOOL applied = swca(hwnd, &data);
+
+        out->SetAttempted = TRUE;
+        out->SetSucceeded = applied;
+        out->SetError = applied ? ERROR_SUCCESS : ::GetLastError();
+        out->AccentState = accent.AccentState;
+        out->AccentFlags = accent.AccentFlags;
+        out->TintAbgr = accent.GradientColor;
     }
 
     __declspec(dllexport) BOOL WINAPI GlassSettings_CommitWin10WindowBackdropV1(
