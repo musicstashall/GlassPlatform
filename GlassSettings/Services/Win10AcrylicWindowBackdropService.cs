@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using GlassSettings.Core.Registry;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
