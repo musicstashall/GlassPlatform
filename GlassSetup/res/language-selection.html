@@ -51,8 +51,9 @@ button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 600px) { body { padding: 14px 10px; } .preview-bar { align-items: flex-start; } .stage { height: 480px; } .brand { left: 24px; top: 24px; } }
 
 body { padding: 0; overflow: hidden; }
-.stage { width: 100vw; height: 100vh; }
-body:not(.initialized) .stage { visibility: hidden; }
+.stage { width: 100vw; height: calc(100vh - 56px); }
+.footer { height: 56px; }
+body:not(.initialized) .stage, body:not(.initialized) .footer { visibility: hidden; }
 </style></head><body>
     <main class="stage">
       <div class="brand"><span class="mark" aria-hidden="true"></span><div>GlassPlatform<small id="brand-caption">МАСТЕР УСТАНОВКИ</small></div></div>
@@ -72,6 +73,10 @@ body:not(.initialized) .stage { visibility: hidden; }
       </form>
 
     </main>
+    <footer class="footer" aria-label="Setup navigation">
+      <button type="button" class="next" id="language-next">Далее</button>
+      <button type="button" class="cancel" id="language-cancel">Отмена</button>
+    </footer>
 <script>
 'use strict';
 const strings={
@@ -81,7 +86,7 @@ const strings={
 const $=id=>document.getElementById(id), combo=$('language'), list=$('language-options');
 const options=[...document.querySelectorAll('.combo-option')];
 let language='ru', active=0, preview=false;
-function render(){const s=strings[language];document.documentElement.lang=language;for(const [id,key] of [['brand-caption','brand'],['eyebrow','eyebrow'],['heading','heading'],['hint','hint']])$(id).textContent=s[key];if(preview)$('hint').textContent+=language==='ru'?' В режиме просмотра выбор не сохраняется.':' In preview mode, the choice is not saved.';$('language-value').textContent=language==='ru'?'Русский':'English';options.forEach((option,i)=>{option.setAttribute('aria-selected',String(option.dataset.value===language));option.classList.toggle('active',i===active);});}
+function render(){const s=strings[language];document.documentElement.lang=language;for(const [id,key] of [['brand-caption','brand'],['eyebrow','eyebrow'],['heading','heading'],['hint','hint']])$(id).textContent=s[key];if(preview)$('hint').textContent+=language==='ru'?' В режиме просмотра выбор не сохраняется.':' In preview mode, the choice is not saved.';$('language-value').textContent=language==='ru'?'Русский':'English';$('language-next').textContent=s.next;$('language-cancel').textContent=s.cancel;document.querySelector('.footer').setAttribute('aria-label',language==='ru'?'Навигация установщика':'Setup navigation');options.forEach((option,i)=>{option.setAttribute('aria-selected',String(option.dataset.value===language));option.classList.toggle('active',i===active);});}
 function setOpen(open){list.hidden=!open;combo.setAttribute('aria-expanded',String(open));if(open){active=language==='ru'?0:1;combo.setAttribute('aria-activedescendant',options[active].id);}else combo.removeAttribute('aria-activedescendant');render();}
 function choose(index){active=index;language=options[index].dataset.value;setOpen(false);window.chrome.webview.postMessage('language:'+language);combo.focus();}
 combo.addEventListener('click',()=>setOpen(list.hidden));
@@ -89,5 +94,9 @@ combo.addEventListener('keydown',event=>{if(event.key==='Escape'&&!list.hidden){
 options.forEach((option,index)=>{option.addEventListener('click',()=>choose(index));option.addEventListener('mousemove',()=>{active=index;combo.setAttribute('aria-activedescendant',option.id);render();});});
 document.addEventListener('pointerdown',event=>{if(!$('language-combo').contains(event.target))setOpen(false);});
 $('language-page').addEventListener('submit',event=>event.preventDefault());
-window.chrome.webview.addEventListener('message',event=>{const m=event.data;if(!m)return;if(m.type==='language-init'&&(m.language==='ru'||m.language==='en')){language=m.language;preview=m.preview===true;active=language==='ru'?0:1;render();document.body.classList.add('initialized');combo.focus();}else if(m.type==='language-submit'){setOpen(false);window.chrome.webview.postMessage('language-confirm:'+language);}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();window.chrome.webview.postMessage('language-cancel');}});
+$('language-next').addEventListener('click',()=>{if($('language-next').disabled)return;setOpen(false);$('language-next').disabled=true;window.chrome.webview.postMessage('language-next');});
+$('language-cancel').addEventListener('click',()=>window.chrome.webview.postMessage('language-cancel'));
+
+window.chrome.webview.addEventListener('message',event=>{const m=event.data;if(!m)return;if(m.type==='language-init'&&(m.language==='ru'||m.language==='en')){language=m.language;preview=m.preview===true;active=language==='ru'?0:1;render();document.body.classList.add('initialized');combo.focus();}else if(m.type==='language-submit'){setOpen(false);window.chrome.webview.postMessage('language-confirm:'+language);}else if(m.type==='language-submit-failed'){$('language-next').disabled=false;$('language-next').focus();}});
 </script></body></html>

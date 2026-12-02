@@ -555,8 +555,24 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         if(!CreateProcessW(target.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,folder.c_str(),&start.StartupInfo,&process)){
             error=L"Cannot launch staged controller";return ControllerTransition::Failed;}
         ControllerHandle child;child.value=process.hProcess;CloseHandle(process.hThread);
+        // Only this newly launched, verified child is subject to termination and
+        // only before the final COMMIT releases it to product work. Do not leave
+        // a second live wizard behind the parent's error page on failed handoff.
+        struct StopUnconfirmedChild {
+            HANDLE process; bool released=false;
+            ~StopUnconfirmedChild() {
+                if (!released && WaitForSingleObject(process,0)==WAIT_TIMEOUT) {
+                    if (TerminateProcess(process,ERROR_PROCESS_ABORTED)) {
+                        (void)WaitForSingleObject(process,5000);
+                        GlassInstallLog::Line(L"Unconfirmed controller child stopped after handoff failure");
+                    } else GlassInstallLog::Line(L"Could not stop unconfirmed controller child after handoff failure");
+                }
+            }
+        } stopChild{child.value};
         HANDLE waits[]={ready.value,child.value};
+        GlassInstallLog::Line(L"Controller handoff: waiting for child window readiness");
         if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0){error=L"New controller did not acknowledge readiness";return ControllerTransition::Failed;}
+        GlassInstallLog::Line(L"Controller handoff: child window ready, committing Active");
         if((!previous.empty()&&!WriteControllerRecord(L"Previous",previous))||!WriteControllerRecord(L"Active",record)){
             error=L"Cannot commit active controller";return ControllerTransition::Failed;}
         if(!ResetEvent(ready.value)||!SetEvent(commit.value)){
@@ -566,6 +582,7 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         }
         // READY was reset before COMMIT; a second signal now means the child
         // completed startup, not merely window creation. It still gates product UI.
+        GlassInstallLog::Line(L"Controller handoff: waiting for startup ACK");
         const auto startupWait=WaitForMultipleObjects(2,waits,FALSE,30000);
         // A new child may notify cancellation before its startup worker has
         // joined; the process can still be alive. Legacy children signal only
@@ -581,6 +598,7 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
                 if(restored && DeleteFileW((Root()+L"\\Installer\\Pending").c_str())) {
                     // A user cancellation is not evidence that this candidate is bad.
                     GlassInstallLog::Line(L"Controller startup cancelled by user; transition rolled back");
+                    stopChild.released=true; // The child is already closing itself.
                     return ControllerTransition::Cancelled;
                 }
                 error=L"Controller cancellation rollback failed; journal retained for recovery";
@@ -595,6 +613,7 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         if(!DeleteFileW((Root()+L"\\Installer\\Pending").c_str())||!SetEvent(commit.value)) {
             error=L"Controller startup acceptance failed";return ControllerTransition::Failed;
         }
+        stopChild.released=true;
         GlassInstallLog::Line(L"Controller handoff startup confirmed; product inspection is permitted");
         return ControllerTransition::Transferred;
     }catch(...){error=L"Controller transition failed";return ControllerTransition::Failed;}
