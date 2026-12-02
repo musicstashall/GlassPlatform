@@ -112,17 +112,6 @@ public static partial class NativeHostInterop
         }
     }
 
-    internal static int SetWin10TransparencyHost(IntPtr hwnd, bool enable)
-    {
-        if (hwnd == IntPtr.Zero)
-            return unchecked((int)0x80070057); // E_INVALIDARG
-
-        try { return Native_SetWin10TransparencyHostV1(hwnd, enable); }
-        catch (DllNotFoundException) { return unchecked((int)0x8007007E); }
-        catch (EntryPointNotFoundException) { return unchecked((int)0x8007007F); }
-        catch (BadImageFormatException) { return unchecked((int)0x800700C1); }
-    }
-
     internal static bool CommitWin10WindowBackdrop(IntPtr hwnd, bool flush)
     {
         if (hwnd == IntPtr.Zero)
@@ -201,11 +190,6 @@ public static partial class NativeHostInterop
         int effectType,
         uint tintAbgr,
         out WindowBackdropWriteResult result);
-
-    [DllImport(Dll, EntryPoint = "GlassSettings_SetWin10TransparencyHostV1", ExactSpelling = true)]
-    private static extern int Native_SetWin10TransparencyHostV1(
-        IntPtr hwnd,
-        [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_CommitWin10WindowBackdropV1", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

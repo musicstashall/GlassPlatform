@@ -16,7 +16,6 @@
 #pragma comment(linker, "/EXPORT:GlassSettings_InstallCrashDiagnosticsV1=_GlassSettings_InstallCrashDiagnosticsV1@4")
 #pragma comment(linker, "/EXPORT:GlassSettings_QueryWindowBackdropState=_GlassSettings_QueryWindowBackdropState@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
-#pragma comment(linker, "/EXPORT:GlassSettings_SetWin10TransparencyHostV1=_GlassSettings_SetWin10TransparencyHostV1@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_CommitWin10WindowBackdropV1=_GlassSettings_CommitWin10WindowBackdropV1@8")
 #endif
 
@@ -350,35 +349,6 @@ extern "C"
             false,
             false,
             out);
-    }
-
-    __declspec(dllexport) HRESULT WINAPI GlassSettings_SetWin10TransparencyHostV1(
-        HWND hwnd, BOOL enable) noexcept
-    {
-        const auto build = Shared::SystemHelper::g_buildNumber;
-        if (build < 17763 || build >= 22000)
-            return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-        if (!hwnd || !::IsWindow(hwnd))
-            return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-
-        DWORD ownerPid = 0;
-        if (::GetWindowThreadProcessId(hwnd, &ownerPid) != ::GetCurrentThreadId()
-            || ownerPid != ::GetCurrentProcessId())
-        {
-            return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
-        }
-
-        if (!enable)
-            return Shared::WinApiUtils::EnableBlurBehindWindow(hwnd, false);
-
-        // WinUIEx/другие прозрачные WinUI 3 hosts включают legacy DWM blur с крошечным
-        // регионом вне client area. Видимого legacy blur это не добавляет, но переводит
-        // redirection surface в alpha-aware composition; сам материал по-прежнему задаёт SWCA.
-        // Это принципиально отличается от отброшенных WM_ERASEBKGND/PatBlt экспериментов.
-        HRGN region = ::CreateRectRgn(-2, -2, -1, -1);
-        if (!region)
-            return HRESULT_FROM_WIN32(::GetLastError());
-        return Shared::WinApiUtils::EnableBlurBehindWindow(hwnd, true, false, region);
     }
 
     __declspec(dllexport) BOOL WINAPI GlassSettings_CommitWin10WindowBackdropV1(

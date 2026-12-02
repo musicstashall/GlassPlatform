@@ -1053,6 +1053,35 @@ AC20 заменяет бесполезный host alpha=1 на стандарт�
 Такой порядок соответствует прозрачным WinUI 3 backdrop implementations WinUIEx/Starward:
 transparent composition brush + `DwmEnableBlurBehindWindow` с off-client blur region.
 
+#### 7.22. Результат AC20 и AC21: разделение composition theme и UI theme
+
+Восьмой лог опроверг AC20 как исправление Light:
+
+- все 9 ET3/ET4 writes успешны, имеют `clip=0x00000000` и
+  `dwmBlur=on(0x00000000)`; native fault, XAML unhandled и crash отсутствуют;
+- Light startup splash всё равно полностью белый (`l=255`);
+- после shell reveal материал кратко виден (`win l=73`, `screen l=75`), но после
+  Blur→Acrylic и закрытия overlay поверхность снова почти белая (`win l=254`, `screen l=239`);
+- значит off-client DWM handshake успешен, но не меняет семантику следующего Light XAML/DComp
+  present. Повторять его или добавлять очередной SWCA reassert бессмысленно.
+
+AC21 меняет не SWCA, а место применения визуальной темы:
+
+1. `RootGrid` остаётся единственным внешним XAML/composition root и на Win10 принудительно имеет
+   `RequestedTheme=Dark`. Именно этот проверенный Dark host path на 18363 сохраняет прозрачную
+   redirection surface.
+2. Новый вложенный `ThemeSceneRoot` получает реальную настройку GlassSettings — Light, Dark или
+   System — и передаёт её всему UI. Поэтому светлые controls/resources остаются светлыми, хотя
+   composition root больше не переходит в проблемный Light host mode.
+3. Theme-change subscriptions, refresh и transition diagnostics переведены на
+   `ThemeSceneRoot`; SWCA tint по-прежнему вычисляется из настройки темы, а не из Dark host root.
+4. В диагностику добавлены обе пары `compositionRequested/Actual` и `sceneRequested/Actual`.
+   На успешном Light прогоне ожидаются `compositionActual=Dark`, `sceneActual=Light` и видимый
+   material на splash, после overlay и после ET3↔ET4.
+5. Не давший результата AC20 DWM handshake удалён. Client clip и `flags=0x200/0x202` остаются,
+   поэтому исправление AC19 против боковых/нижних «ушей» не меняется. Win11 продолжает использовать
+   прежний единый `RootGrid` theme path.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1081,14 +1110,16 @@ transparent composition brush + `DwmEnableBlurBehindWindow` с off-client blur r
 
 ## 8. Статус работ
 
-> **Э1-AC20 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> **Э1-AC21 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
 > ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Dark/frame/titlebar baseline восстановлен;
-> для Light добавлен alpha-aware DWM transparency handshake с off-client blur region.
-> Win10 caption получает отложенные цвета без `PreferredTheme`. Разбор — §7.21.
+> внешний composition root закреплён в рабочем Dark host mode, а реальная Light/Dark UI theme
+> перенесена на вложенный scene root. Win10 caption получает отложенные цвета без
+> `PreferredTheme`. Разбор — §7.22.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC20 | Light DwmEnableBlurBehindWindow transparency handshake; host снова a00; HRESULT diagnostics | **сделано** (2026-11-30, нужен прогон 18363) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC21 | Раздельные Win10 composition/UI roots: Dark host + пользовательская Light/Dark scene; удалён неэффективный AC20 handshake | **сделано** (2026-11-30, нужен прогон 18363) | `MainWindow.xaml{,.cs}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC20 | Light DwmEnableBlurBehindWindow transparency handshake; host снова a00; HRESULT diagnostics | **проверено, недостаточно** (2026-11-30; успешный HRESULT, Light surface остаётся белой) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
 | Э1-AC19 | Откат AC18 recipe/root regression; Light host brush alpha=1; splash-only reassert; deferred Win10 colors без PreferredTheme | **проверено частично** (2026-11-30; регрессии исправлены, Light не исправлен) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC18 | Стандартные ET3/ET4 flags без root-private blur rect; Light root alpha=1; read-only post-frame probe; Win10-safe titlebar | **проверено, регрессия** (2026-11-30; Light не исправлен, Dark splash и frame сломаны) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC17 | Transparent-black RootGrid; post-Rendered ET3/ET4 reassert; финальный DWM flush после restore; retry caption после surface transaction | **проверено, недостаточно** (2026-11-30; Light не исправлен, titlebar retry небезопасен) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |

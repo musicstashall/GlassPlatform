@@ -55,7 +55,6 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
     private static string _lastCompositionCommit = "n/a";
-    private static string _lastTransparencyHost = "n/a";
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -131,7 +130,6 @@ internal static class Win10SwcaBackdropService
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
         _lastCompositionCommit = "n/a";
-        _lastTransparencyHost = "n/a";
     }
 
     public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
@@ -420,16 +418,6 @@ internal static class Win10SwcaBackdropService
         var materialApplied = (effectType == Win10BackdropProfile.EffectTypeBlur
             || effectType == Win10BackdropProfile.EffectTypeAcrylic) && result.IsApplied;
 
-        // На 18363 transparent SystemBackdrop brush сам по себе не удерживает alpha-aware
-        // redirection surface в Light: следующий XAML frame снова становится белым. Стандартный
-        // WinUI 3 transparency handshake — DwmEnableBlurBehindWindow с регионом вне client.
-        // Включаем его только для Light material, чтобы не менять уже проверенный Dark path.
-        var enableTransparencyHost = materialApplied && !dark;
-        var transparencyHr = NativeHostInterop.SetWin10TransparencyHost(
-            _hwnd,
-            enableTransparencyHost);
-        _lastTransparencyHost = $"{(enableTransparencyHost ? "on" : "off")}(0x{transparencyHr:X8})";
-
         var visible = IsWindowVisible(_hwnd);
         if (materialApplied && !visible)
             _visibleCompositionCommitPending = true;
@@ -609,7 +597,7 @@ internal static class Win10SwcaBackdropService
         var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
         StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
             + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} dwmBlur={_lastTransparencyHost} commit={_lastCompositionCommit} owner={_owner} "
+            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
             + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(_window));
     }
