@@ -106,17 +106,18 @@ public sealed partial class MainWindow : Window
         {
             CompositionTarget.Rendered += OnStartupSplashRendered;
             Win10SwcaBackdropService.Attach(this, RootGrid);
-            if (Win10SwcaBackdropService.PrimeSplashBeforeShow(
-                    phase: "backdrop:splash-prime-before-show"))
-            {
-                StartupPhaseTrace.MarkWindow("splash:backdrop-primed-before-show", this);
-            }
+            if (Win10SwcaBackdropService.ApplySplash(phase: "backdrop:splash-prime-hidden"))
+                StartupPhaseTrace.MarkWindow("splash:backdrop-primed", this);
 
-            // SWCA уже записан на скрытый HWND, а initial root после успешной записи прозрачен.
-            // Первый ShowWindow внутри Activate сам выполняет первую видимую DWM transaction.
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
+            if (Win10SwcaBackdropService.ApplySplash(
+                    forceNativeWrite: true,
+                    phase: "backdrop:splash-active"))
+            {
+                StartupPhaseTrace.MarkWindow("splash:backdrop", this);
+            }
         }
         catch (Exception ex)
         {
@@ -137,12 +138,14 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        // Startup SWCA применён до ShowWindow. После первого кадра HWND/DWM не меняем:
-        // dispatcher только снимает диагностику и запускает подготовку shell.
+        // Не меняем HWND/DWM внутри CompositionTarget.Rendered: callback ещё выполняется в
+        // render transaction. В dispatcher повторяем только startup splash write: на 18363
+        // именно первый XAML frame завершает создание accent-compatible window surface.
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_closeInProgress)
                 return;
+            _ = Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
             WindowBackdropDiagnostics.TraceWin10Snapshot(
                 this,
                 RootGrid,
@@ -304,10 +307,7 @@ public sealed partial class MainWindow : Window
 
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
-        // Win10 mode уже primed до первого ShowWindow: reveal не должен делать поздний SWCA write.
-        // Win11 по-прежнему выбирает сохранённый Mica/Acrylic внутри подключённого backdrop.
-        if (!Win10SwcaBackdropService.IsApplicable())
-            WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid, forceNativeWrite: true);
         Win10SwcaBackdropService.EnableWindowEvents();
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
@@ -382,8 +382,7 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// Содержимое первого кадра: тема корня → backdrop (один раз, до показа) → DWM caption →
     /// бренд/иконка. Цвета <c>AppWindow.TitleBar.*</c> — только после Activate (см. ApplyDeferredWindowChrome).
-    /// На Win10 RootGrid станет чёрным непосредственно перед hidden SWCA и прозрачным после
-    /// успешной записи; в видимом кадре сквозь него виден системный материал (F4 в плане старта).
+    /// RootGrid остаётся без фона: сквозь него и видно системный материал (F4 в плане старта).
     /// </summary>
     private void ApplyStartupChrome()
     {

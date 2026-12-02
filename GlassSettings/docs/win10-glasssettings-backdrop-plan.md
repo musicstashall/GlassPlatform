@@ -1165,38 +1165,6 @@ AC25 возвращает проверенный lifecycle AC21/AC23 и пере
    и Dark она остаётся `#00000000`. Это tint backdrop-host, а не слой поверх XAML/SWCA.
 4. Dialog alpha AC24 (`#D9FCFCFC` Light / `#C0383838` Dark) сохраняется.
 
-#### 7.26. Startup SWCA только до показа, с чёрным исходным фоном (AC26)
-
-Startup-порядок зафиксирован явно, без попыток догонять первый кадр после показа:
-
-1. После подключения composition host, но пока HWND скрыт, `RootGrid.Background` синхронно
-   устанавливается в непрозрачный чёрный `#FF000000`. Это обязательное состояние **до** native
-   SWCA write; Light/Dark UI theme и Light Blur host tint при этом не меняются.
-2. На том же UI thread выполняется единственный startup ET3/ET4 write. Только после его успешного
-   завершения `SetOwner` переводит root в transparent black `#00000000`; при отказе material
-   остаётся штатный solid fallback, а не прозрачная «дырка».
-3. Затем вызывается `Activate()`. Первый `ShowWindow` становится естественной первой видимой DWM
-   transaction для уже установленного WCA accent policy.
-4. Принудительные startup writes/commits после `Activate`, после первого `Rendered` и при reveal
-   shell удалены. Hidden-prime флаг pending commit очищается намеренно, чтобы dedup не перенёс
-   применение на уже отображённое окно. Runtime-смена режима/темы и reapply после готовности shell
-   сохраняются.
-5. Не добавляются HWND-subclass, `WM_ERASEBKGND`, GDI paint, cloak, XAML tint surface или новые
-   значения alpha. Восстановленный AC25 host brush `#33FFFFFF` для Light Blur остаётся как есть.
-
-Ожидаемый startup log:
-
-```text
-backdrop:startup-black | bg=solid:#FF000000 | ... vis=0
-win10-swca:write ... set=ok ... commit=n/a ... bg=solid:#00000000 | ... vis=0
-win10-swca:primed-before-show commit=initial-show ... bg=solid:#00000000 | ... vis=0
-activate:begin ... visible=False
-activate:end ... visible=True
-```
-
-Между `activate:end` и `splash:frame-rendered`, а также при `shell-reveal`, новых SWCA writes быть
-не должно.
-
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1225,15 +1193,14 @@ activate:end ... visible=True
 
 ## 8. Статус работ
 
-> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). До startup SWCA root непрозрачно-чёрный;
-> SWCA записывается только на скрытый HWND до `Activate`, а поздние startup writes удалены.
-> Параметры материала AC25 не меняются. Разбор — §7.26.
+> **Э1-AC25 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). AC24 GDI/XAML surfaces удалены как
+> регрессия; плотность Light Blur теперь задаётся через composition host brush без изменения
+> XAML content surface. Разбор — §7.25.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC26 | Чёрный root перед hidden-HWND SWCA; первый показ использует уже установленный policy; удалены post-show/frame/reveal startup writes | **сделано** (2026-12-02, нужен визуальный прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
-| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено, принято как baseline** (2026-12-01) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
+| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
 | Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **проверено, нужна большая плотность** (2026-12-01) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
