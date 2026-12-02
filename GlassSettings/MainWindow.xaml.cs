@@ -112,10 +112,12 @@ public sealed partial class MainWindow : Window
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
-            // На Win10 SWCA повторно пишется внутри show-транзакции HWND, до первого показа.
-            // Здесь остаётся только проверка/аварийный commit уже записанного policy без re-write.
-            if (Win10SwcaBackdropService.ApplySplash(phase: "backdrop:splash-active"))
+            if (Win10SwcaBackdropService.ApplySplash(
+                    forceNativeWrite: true,
+                    phase: "backdrop:splash-active"))
+            {
                 StartupPhaseTrace.MarkWindow("splash:backdrop", this);
+            }
         }
         catch (Exception ex)
         {
@@ -136,12 +138,14 @@ public sealed partial class MainWindow : Window
         // предзагрузку внутри кадра. Свернутое окно дождётся кадра при восстановлении.
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
-        // После первого кадра HWND/DWM больше не трогаем: startup SWCA завершён синхронно
-        // внутри show-транзакции до возврата Activate(). Здесь только диагностика и preload.
+        // Не меняем HWND/DWM внутри CompositionTarget.Rendered: callback ещё выполняется в
+        // render transaction. В dispatcher повторяем только startup splash write: на 18363
+        // именно первый XAML frame завершает создание accent-compatible window surface.
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_closeInProgress)
                 return;
+            _ = Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
             WindowBackdropDiagnostics.TraceWin10Snapshot(
                 this,
                 RootGrid,
@@ -303,7 +307,7 @@ public sealed partial class MainWindow : Window
 
         // Дерево уже собрано и прошло layout. Backdrop и два слоя XAML меняются
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
-        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
+        WindowBackdropService.ApplyModeFromRegistry(this, RootGrid, forceNativeWrite: true);
         Win10SwcaBackdropService.EnableWindowEvents();
         WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;

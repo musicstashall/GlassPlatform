@@ -10,7 +10,7 @@ using Windows.UI;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Composition host окна и системные контроллеры backdrop.
+/// Прозрачный host окна и системные контроллеры backdrop.
 /// На Windows 10 объект нужен только для прозрачности XAML-island: материалом единолично
 /// владеет <see cref="Win10SwcaBackdropService"/> через WCA_ACCENT_POLICY. На Windows 11
 /// материалом по-прежнему владеют штатные Mica/DesktopAcrylicController.
@@ -38,9 +38,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     internal bool IsTargetConnected => _target is not null;
 
-    // На Win10 отсутствие контроллера штатно, но composition host-кисть обязательна:
-    // без неё XAML-island сохраняет белую поверхность стартовой Application-theme. Обычно
-    // кисть прозрачна; только Light Blur получает управляемый полупрозрачный tint.
+    // На Win10 отсутствие контроллера штатно, но прозрачная composition-кисть обязательна:
+    // без неё XAML-island сохраняет белую поверхность стартовой Application-theme.
     internal bool NeedsSolidFallback => _win10
         ? IsTargetConnected && _win10TransparentBrush is null
         : IsTargetConnected && !HasLiveController;
@@ -88,33 +87,26 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         XamlRoot xamlRoot)
     {
         base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+        StartupPhaseTrace.Mark(
+            $"backdrop:configuration-changed mode={_mode} {DescribeController()} {DescribeWin10Host()}");
 
         if (_win10)
         {
             SynchronizeConfigurationTheme();
-            UpdateWin10HostBrush();
             Win10SwcaBackdropService.OnTargetChanged(this);
         }
         else
         {
             ApplyThemeColors();
         }
-
-        StartupPhaseTrace.Mark(
-            $"backdrop:configuration-changed mode={_mode} {DescribeController()} {DescribeWin10Host()}");
     }
 
     public void RefreshThemeColors()
     {
         if (_win10)
-        {
             SynchronizeConfigurationTheme();
-            UpdateWin10HostBrush();
-        }
         else
-        {
             ApplyThemeColors();
-        }
     }
 
     public bool TryApplyMode(AppWindowBackdropMode mode)
@@ -142,14 +134,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     /// <summary>
     /// На Win10 контроллер намеренно не создаётся: DesktopAcrylicController и ручной SWCA
     /// пишут в один WCA_ACCENT_POLICY и затирают друг друга. Метод только синхронизирует режим
-    /// host-объекта, его tint-кисть и подтверждает, что composition target подключена.
+    /// host-объекта и подтверждает, что прозрачная composition target подключена.
     /// </summary>
     internal bool TryApplyWin10Mode(AppWindowBackdropMode mode)
     {
         _mode = mode;
         ReleaseController();
         SynchronizeConfigurationTheme();
-        UpdateWin10HostBrush();
         return _target is not null && _win10TransparentBrush is not null;
     }
 
@@ -161,7 +152,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             var highContrast = _configuration?.IsHighContrast;
             var brush = _win10TransparentBrush is null
                 ? "none"
-                : DescribeColor(_win10TransparentBrush.Color);
+                : $"transparent-black-a{_win10TransparentBrush.Color.A:X2}";
             return $"host={(_target is null ? "disconnected" : "connected")} "
                 + $"brush={brush} "
                 + $"inputActive={Flag(input)} configHc={Flag(highContrast)} "
@@ -173,8 +164,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         }
 
         static string Flag(bool? value) => value is null ? "n/a" : value.Value ? "1" : "0";
-        static string DescribeColor(Color color) =>
-            $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
     }
 
     private string DescribeController()
@@ -192,48 +181,19 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         try
         {
             var compositor = GetWin10Compositor();
-            var color = ResolveWin10HostBrushColor();
-            _win10TransparentBrush = compositor.CreateColorBrush(color);
+            // Явная premultiplied transparent-black кисть остаётся одинаковой для обеих тем.
+            // AC19 доказал, что alpha=1 на SystemBackdrop host не исправляет Light surface.
+            _win10TransparentBrush = compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
             target.SystemBackdrop = _win10TransparentBrush;
-            StartupPhaseTrace.Mark(
-                $"backdrop:win10-host-brush=#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}");
+            StartupPhaseTrace.Mark("backdrop:win10-host-brush=transparent-black-a00");
         }
         catch (Exception ex)
         {
             _win10TransparentBrush = null;
             WindowBackdropDiagnostics.WriteLine(
-                $"win10 composition host failed: 0x{ex.HResult:X8} {ex.GetType().Name}: {ex.Message}");
+                $"win10 transparent host failed: 0x{ex.HResult:X8} {ex.GetType().Name}: {ex.Message}");
         }
     }
-
-    private void UpdateWin10HostBrush()
-    {
-        if (_win10TransparentBrush is null)
-            return;
-
-        try
-        {
-            var color = ResolveWin10HostBrushColor();
-            if (_win10TransparentBrush.Color != color)
-                _win10TransparentBrush.Color = color;
-        }
-        catch (Exception ex)
-        {
-            WindowBackdropDiagnostics.WriteLine(
-                $"win10 host brush update failed: 0x{ex.HResult:X8} {ex.GetType().Name}");
-        }
-    }
-
-    private Color ResolveWin10HostBrushColor()
-    {
-        var lightBlur = _mode == AppWindowBackdropMode.Blur
-            && !AppThemeVisualResolver.ResolveIsDarkMode();
-        return lightBlur
-            ? Color.FromArgb(Win10LightBlurHostTintAlpha, 255, 255, 255)
-            : Color.FromArgb(0, 0, 0, 0);
-    }
-
-    private const byte Win10LightBlurHostTintAlpha = 0x33;
 
     private void DetachWin10TransparentHost(ICompositionSupportsSystemBackdrop target)
     {
