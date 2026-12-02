@@ -2,6 +2,7 @@ using GlassSettings.Core.Customization;
 using GlassSettings.Core.Dwm;
 using GlassSettings.Core.Flyout;
 using GlassSettings.Core.Menu;
+using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using GlassSettings.Core.Text;
 using Microsoft.Win32;
@@ -1067,8 +1068,111 @@ public sealed class SettingsSnapshot
     private static List<RegEntry> FilterPlatformEntries(List<RegEntry> entries) =>
         entries.Where(e =>
                 !string.Equals(e.SubKey, RegistryPaths.GlassSettingsPlacementKey, StringComparison.OrdinalIgnoreCase)
-                && !RegistryPaths.IsNeverSnapshotValueName(e.ValueName))
+                && !RegistryPaths.IsNeverSnapshotValueName(e.ValueName)
+                && !IsWin10UnsupportedEntry(e))
             .ToList();
+
+    /// <summary>
+    /// Win10: углы (CornerType/EnableDropShadow) и зоны XAML скрыты в UI, но присутствуют в реестре.
+    /// Чтобы «Настройки Glass» на Win10 не несли вечную точку, исключаем их из snapshot-сравнения.
+    /// На Win11 они остаются отслеживаемыми (видны на спойлерах).
+    /// </summary>
+    private static bool IsWin10UnsupportedEntry(RegEntry entry)
+    {
+        if (WindowsOsHelper.IsWindows11OrGreater())
+            return false;
+
+        if (string.Equals(entry.ValueName, "CornerType", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.ValueName, "EnableDropShadow", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.ValueName, "SeparateZones", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// Детализация расхождений BWM-снимка vs реестра — для диагностики вечной точки на Win10.
+    /// Используется диагностикой рабочего стола; возвращает строки вида
+    /// «Partition Tray: snap.regKey: snap=... reg=...».
+    /// </summary>
+    internal IReadOnlyList<string> DescribeGlassDirtyEntries()
+    {
+        var lines = new List<string>();
+        foreach (GlassRegistryPartition partition in Enum.GetValues<GlassRegistryPartition>())
+        {
+            var current = CaptureGlassPartition(partition);
+            _glassPartitions.TryGetValue(partition, out var snap);
+            snap ??= [];
+            if (SameEntries(current, snap))
+                continue;
+
+            lines.Add($"Partition {partition} dirty: snapCount={snap.Count} currentCount={current.Count}");
+            var snapMap = snap.ToDictionary(e => $"{e.SubKey}|{e.ValueName}", e => e, StringComparer.OrdinalIgnoreCase);
+            var curMap = current.ToDictionary(e => $"{e.SubKey}|{e.ValueName}", e => e, StringComparer.OrdinalIgnoreCase);
+            var allKeys = snapMap.Keys.Union(curMap.Keys, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(k => k, StringComparer.OrdinalIgnoreCase);
+            foreach (var key in allKeys)
+            {
+                snapMap.TryGetValue(key, out var s);
+                curMap.TryGetValue(key, out var c);
+                if (s is null || c is null || !EntryEquals(s, c))
+                {
+                    lines.Add($"  {key}: snap={FormatEntryForDiagnostic(s)} reg={FormatEntryForDiagnostic(c)}");
+                }
+
+                if (lines.Count > 120)
+                {
+                    lines.Add("  ... truncated ...");
+                    break;
+                }
+            }
+        }
+
+        if (lines.Count == 0)
+            lines.Add("No partition-level dirty detected (check tracked-parameter dirty).");
+
+        // Check tracked params that are dirty even when partitions appear clean due to filtering nuances
+        var trackedDirty = new List<string>();
+        foreach (var area in Enum.GetValues<CustomizationAreaId>())
+        {
+            if (area is CustomizationAreaId.DwmColorization or CustomizationAreaId.DwmGlass or CustomizationAreaId.DwmTheme)
+                continue;
+            var scope = SettingsCommitScope.ForArea(area);
+            var parameters = CommitScopeCatalog.GetTrackedGlassParameters(scope);
+            foreach (var p in parameters)
+            {
+                if (IsParameterDirty(p))
+                    trackedDirty.Add($"{p.GlassSubKey ?? \"\"}|{p.ValueName} ({area}) dirty");
+            }
+        }
+
+        if (trackedDirty.Count > 0)
+        {
+            lines.Add("Tracked-parameter dirty:");
+            lines.AddRange(trackedDirty.Take(40));
+        }
+
+        return lines;
+    }
+
+    private static string FormatEntryForDiagnostic(RegEntry? entry)
+    {
+        if (entry is null)
+            return "absent";
+        if (entry.Type == (int)RegistryValueKind.DWord && entry.Data.Length >= 4)
+            return $"dword:0x{BitConverter.ToUInt32(entry.Data, 0):X8} type={entry.Type}";
+        if (entry.Type == (int)RegistryValueKind.String && entry.Data.Length >= 2)
+        {
+            var text = System.Text.Encoding.Unicode.GetString(entry.Data).TrimEnd('\0');
+            if (text.Length > 48)
+                text = text[..48] + "…";
+            return $"string:\"{text}\"";
+        }
+
+        var previewLen = Math.Min(entry.Data.Length, 8);
+        var hex = entry.Data.Length == 0 ? "(empty)" : $"0x{Convert.ToHexString(entry.Data.AsSpan(0, previewLen))}{(entry.Data.Length > previewLen ? "…" : string.Empty)} type={entry.Type} len={entry.Data.Length}";
+        return hex;
+    }
 
     private bool HasAnyWindowMetricsDirty() =>
         HasWindowMetricsKeysDirty(SystemFontsCatalog.RegistryValueNames);

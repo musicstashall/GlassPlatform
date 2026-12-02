@@ -28,6 +28,7 @@ public static class RegistryPaths
         "CachedSystemFillArgb",
         "CachedSystemStrokeArgb",
         "CornerTypeSchema",
+        "NcSystemCornerRadius",
     ];
 
     /// <summary>Подключи BWM, не входящие в GeneralRoot (values-only на корне).</summary>

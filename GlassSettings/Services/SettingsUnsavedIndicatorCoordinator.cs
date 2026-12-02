@@ -35,5 +35,13 @@ public static class SettingsUnsavedIndicatorCoordinator
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
+
+        // Диагностика вечной точки на Win10: когда Glass горит, а области — нет.
+        try
+        {
+            if (SettingsSession.Current.HasUnsavedInScope(SettingsCommitScope.GlassPlatform))
+                GlassNavDotDiagnostics.TryLogOrphanIfNeeded();
+        }
+        catch { }
     }
 }
