@@ -15,17 +15,13 @@ public static class AppSettingsDialogService
         _ = xamlRoot;
 
         if (_isShowing)
-        {
-            GlassSettingsDiagnosticLog.Write("Dialog", "app-settings-dialog: duplicate ignored");
             return;
-        }
 
         _isShowing = true;
         try
         {
             var panel = new AppSettingsPanel();
             _activePanel = panel;
-            GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: opening");
             _ = await HostedDialogService.ShowAsync(new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Dialog_AppSettingsTitle"),
@@ -36,7 +32,6 @@ public static class AppSettingsDialogService
         }
         finally
         {
-            GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: closed");
             _activePanel = null;
             _isShowing = false;
         }
@@ -47,7 +42,6 @@ public static class AppSettingsDialogService
         if (_activePanel is null)
             return;
 
-        GlassSettingsDiagnosticLog.Write("Theme", "app-settings-dialog: apply-active-theme");
         App.ShellWindow?.ApplyHostedDialogTheme();
     }
 
@@ -60,7 +54,4 @@ public static class AppSettingsDialogService
         _activePanel.RefreshLocalizedContent();
         App.ShellWindow?.ApplyHostedDialogTheme();
     }
-
-    internal static string DescribeActiveThemeState() =>
-        _activePanel?.DescribeThemeDiagnostics() ?? "settingsPanel=closed";
 }

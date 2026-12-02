@@ -301,19 +301,19 @@ GlassSettings реагирует на snapshot (`PlatformPresenceService.Changed
 
 Строки: `Notice_OpenGlassBorderTitle`, `Notice_OpenGlassBorderBody`; на панели задач к телу добавляется `Notice_OpenGlassBorderTraySuffix` (два абзаца). Сборка текста: `OpenGlassBorderPolicyCoordinator.FormatBorderLimitNoticeMessage`.
 
-Точки вызова: `MainWindow` startup (`ApplyStartupPolicy`), [`SystemPlatformRunActions`](../../GlassSettings/Core/Platform/SystemPlatformRunActions.cs) start/stop OG, подписки страниц Root/Popup/Taskbar на `Changed`. Подробнее: [TaskbarBorders.md](TaskbarBorders.md).
+Точки вызова: `MainWindow` startup (`ApplyStartupPolicy`), [`SystemPlatformRunActions`](../../GlassSettings/Core/Platform/SystemPlatformRunActions.cs) start/stop OG, подписки страниц Root/Popup/Taskbar на `Changed`. Подробнее: [TaskbarBorders.md](../../TaskbarCompat/docs/TaskbarBorders.md).
 
 ---
 
-## IFileOpenDialog (выбор exe)
+## Выбор exe-файла
 
-[`ExecutableFilePickerService.cs`](../../GlassSettings/Services/ExecutableFilePickerService.cs) → `NativeHostInterop.TryPickExecutableFile` → `GlassSettings_PickExecutableFile` в native. Win32-диалог (не WinUI `FileOpenPicker`) из‑за `requireAdministrator` в manifest.
+[`ExecutableFilePickerDialogService.cs`](../../GlassSettings/Services/ExecutableFilePickerDialogService.cs) открывает hosted WinUI-панель [`ExecutableFilePickerPanel`](../../GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml). Native `IFileOpenDialog` больше не используется.
 
 ---
 
 ## Проверка обновлений (OpenGlass / платформа)
 
-Координатор: [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs). Точка входа: `MainWindow.OnFirstActivated` после `SettingsSession.Capture()` → `RunStartupAsync()`.
+Координатор: [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs). Точка входа: `MainWindow.RunDeferredStartupTasks` после `SettingsSession.Capture()` → `RunStartupAsync()`.
 
 ### Реестр (`HKCU\Software\StanislavKa\GlassPlatform\GlassSettings`)
 
@@ -333,7 +333,7 @@ GlassSettings реагирует на snapshot (`PlatformPresenceService.Changed
 2. **Сеть** — если истёк интервал, [`OpenGlassReleaseUpdateService`](../../GlassSettings/Services/OpenGlassReleaseUpdateService.cs) запрашивает legacy-релиз; при новой версии пишет `LastCheckUtc` + pending version/url.
 3. **UI** — `PendingUpdatesChanged`; notice на Обзоре/Системе; карточки читают pending через `TryReadPendingRelease()`.
 
-Заготовка проверки платформы: [`GlassPlatformReleaseUpdateService`](../../GlassSettings/Services/GlassPlatformReleaseUpdateService.cs) (`TryCheckForUpdateAsync` → `null`).
+Обновления комплекта и отдельных продуктов Glass читает [`GlassReleaseUpdateService`](../../GlassSettings/Services/GlassReleaseUpdateService.cs) из опубликованного `version.json`; кнопка запускает закэшированный Setup.
 
 UI notice и карточки: [GlassSettings-notices.md](GlassSettings-notices.md).
 
@@ -341,9 +341,9 @@ UI notice и карточки: [GlassSettings-notices.md](GlassSettings-notices.
 
 | Источник | Действие |
 |----------|----------|
-| Смена темы/обоев рабочего стола | [`DesktopEnvironmentWatcher`](../../GlassSettings/Services/DesktopEnvironmentWatcher.cs) → `SyncWindowThemeFromDesktop()` (только `AppTheme` + title bar + nav chrome, **без** backdrop) |
-| Запись в реестр GlassSettings (`AppTheme`, `WindowBackdrop`, …) | [`GlassSettingsPreferencesWatcher`](../../GlassSettings/Services/GlassSettingsPreferencesWatcher.cs) — reapply только при смене theme/backdrop/overlay (игнор pending-update и прочих ключей) |
-| Title bar / pane chrome / backdrop | кэш последнего применённого состояния — без повторного `SystemBackdrop` и DWM title bar при том же режиме (снижает мерцание ~20 с от DWM/desktop events) |
+| Смена темы/accent/политики материала | [`DesktopEnvironmentWatcher`](../../GlassSettings/Services/DesktopEnvironmentWatcher.cs) → синхронизация темы/chrome и `WindowBackdropService.ReapplyMaterial`; смена обоев обновляет только wallpaper-кеши |
+| Запись в реестр GlassSettings (`AppTheme`, `WindowBackdrop`, …) | [`GlassSettingsPreferencesWatcher`](../../GlassSettings/Services/GlassSettingsPreferencesWatcher.cs) → один объединённый dispatcher-проход `AppPreferencesCoordinator`; прочие ключи игнорируются |
+| Title bar / pane chrome / backdrop | кэш последнего применённого состояния; `Window.SystemBackdrop` не переприсваивается при смене режима |
 | `PlatformSchedulerRow` / Home / System | подписка на `PlatformPresenceService.Changed`; **без** фонового poll в стабильном состоянии |
 
 ---
@@ -352,4 +352,4 @@ UI notice и карточки: [GlassSettings-notices.md](GlassSettings-notices.
 
 - MSBuild x64 Debug из корня solution → `Build\x64\Debug\GlassSettings.exe`, `GlassSettings.Native.dll`.
 - Debug-лог native: `GLASS_ENABLE_LOGGING` в [`GlassSettings.Native.vcxproj`](../../GlassSettings/Native/GlassSettings.Native.vcxproj).
-- Платформу Glass не запускать/останавливать из ассистента — [contributing/build.md](../contributing/build.md).
+- Платформу Glass не запускать/останавливать из ассистента — [contributing/build.md](../../contributing/build.md).

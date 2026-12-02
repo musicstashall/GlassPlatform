@@ -54,12 +54,9 @@ internal static class Win10SwcaBackdropService
     private static bool _inSizeMove;
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
-    private static string _lastCompositionCommit = "n/a";
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
-
-    internal static string Owner => _owner.ToString();
 
     public static bool IsApplicable() => !WindowsOsHelper.IsWindows11OrGreater();
 
@@ -99,8 +96,6 @@ internal static class Win10SwcaBackdropService
     public static void Detach()
     {
         CancelReapply();
-        if (_window is not null)
-            WindowBackdropDiagnostics.CancelWin10ModeTrace();
         if (_window is { } window && _eventsEnabled)
         {
             window.Activated -= OnWindowActivated;
@@ -129,27 +124,20 @@ internal static class Win10SwcaBackdropService
         _inSizeMove = false;
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
-        _lastCompositionCommit = "n/a";
     }
 
-    public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
+    public static void ApplySplash(bool forceNativeWrite = false)
     {
-        if (_window is not { } window)
-            return false;
+        if (_window is null)
+            return;
 
-        // Первый SWCA policy ставится ещё на скрытый HWND до Activate(), чтобы первый видимый
-        // DWM-кадр и естественный initial-size commit уже знали сохранённый ET. После Activate()
-        // запись повторяется на подключённой и видимой composition target.
+        // Первый policy ставится на скрытый HWND; после Activate() запись подтверждается
+        // на видимой composition target.
         if (forceNativeWrite)
-        {
             _lastAccentAttempt = null;
-            WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={_mode} phase=splash-visible");
-        }
         ApplyCurrent(
             forceCompositionCommit: forceNativeWrite,
             flushCompositionCommit: forceNativeWrite);
-        WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
-        return true;
     }
 
     public static void ApplyMode(AppWindowBackdropMode mode, bool forceNativeWrite = false)
@@ -182,7 +170,6 @@ internal static class Win10SwcaBackdropService
         if (changed)
         {
             CancelReapply();
-            WindowBackdropDiagnostics.CancelWin10ModeTrace();
             _mode = mode;
             _systemClearPending = mode == AppWindowBackdropMode.System
                 && (_nativeAccentNeedsClear || _owner != MaterialOwner.None);
@@ -191,10 +178,9 @@ internal static class Win10SwcaBackdropService
         }
         else if (forceNativeWrite)
         {
-            // Splash и shell используют разные XAML-сцены. Даже если mode/tint/size те же,
-            // после раскрытия shell accent надо подтвердить до его первого кадра.
+            // Splash и shell используют разные XAML-сцены, поэтому accent подтверждается
+            // перед первым кадром раскрытого shell.
             _lastAccentAttempt = null;
-            WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={mode} phase=shell-reveal");
         }
 
         // ApplyMode — единственный атомарный проход UI для выбора темы/backdrop. Если запись
@@ -204,33 +190,28 @@ internal static class Win10SwcaBackdropService
             refreshPolicy: true,
             forceCompositionCommit: true,
             flushCompositionCommit: true);
-        if (changed)
-            WindowBackdropDiagnostics.TraceWin10Mode(window, _root, mode);
     }
 
     public static void Refresh(bool materialPolicyChanged = false) =>
         ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
 
     /// <summary>
-    /// Единственный post-frame write, который оставляем: на 18363 hidden/visible prime до
-    /// первого XAML кадра не включает материал заставки даже в рабочем Dark path. AC17
-    /// подтверждал эффект после этой записи; общие theme/overlay reassert из AC18 не возвращаем.
+    /// Подтвердить материал после первого XAML-кадра: на Windows 10 18363 создание
+    /// accent-compatible surface завершается только после этого кадра.
     /// </summary>
-    public static bool ReassertStartupSplashAfterFrame()
+    public static void ReassertStartupSplashAfterFrame()
     {
         if (_window is not { } window || !window.AppWindow.IsVisible
             || _mode == AppWindowBackdropMode.System)
         {
-            return false;
+            return;
         }
 
         _lastAccentAttempt = null;
-        WindowBackdropDiagnostics.WriteLine($"win10: splash-frame-reassert mode={_mode}");
         ApplyCurrent(
             refreshPolicy: true,
             forceCompositionCommit: true,
             flushCompositionCommit: true);
-        return true;
     }
 
     internal static void OnTargetChanged(GlassWindowBackdrop backdrop)
@@ -291,10 +272,9 @@ internal static class Win10SwcaBackdropService
                     break;
             }
         }
-        catch (Exception ex)
+        catch
         {
             SetOwner(MaterialOwner.None, dark);
-            WindowBackdropDiagnostics.WriteLine($"win10: {_mode} apply failed: 0x{ex.HResult:X8} {ex.GetType().Name}");
         }
         finally
         {
@@ -326,16 +306,16 @@ internal static class Win10SwcaBackdropService
             SetOwner(MaterialOwner.None, dark);
             _lastAccentAttempt = null;
             if (_nativeAccentNeedsClear)
-                ClearAccent(dark, "target-lost");
+                ClearAccent(dark);
             return;
         }
 
-        if (_policyBlock is { } block)
+        if (_policyBlock is not null)
         {
             SetOwner(MaterialOwner.None, dark);
             _lastAccentAttempt = null;
             if (_nativeAccentNeedsClear)
-                ClearAccent(dark, block);
+                ClearAccent(dark);
             return;
         }
 
@@ -351,10 +331,6 @@ internal static class Win10SwcaBackdropService
                 var flush = flushCompositionCommit || visible;
                 var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush);
                 _visibleCompositionCommitPending = !committed;
-                _lastCompositionCommit = committed
-                    ? (flush ? "ok(flush,dedup)" : "ok(dedup)")
-                    : "fail(dedup)";
-                TraceWrite("commit-dedup", effectType, default);
             }
             return;
         }
@@ -368,10 +344,9 @@ internal static class Win10SwcaBackdropService
         _nativeAccentNeedsClear |= result.SetSucceeded != 0;
         _lastAccentAttempt = ReadAccentKey(window, effectType, tint);
         SetOwner(result.IsApplied ? owner : MaterialOwner.None, dark);
-        TraceWrite(mode == AppWindowBackdropMode.Acrylic ? "acrylic" : "blur", effectType, result);
 
         if (!result.IsApplied && _nativeAccentNeedsClear)
-            ClearAccent(dark, "material-rollback");
+            ClearAccent(dark);
     }
 
     private static void ApplySystem(Window window, bool dark)
@@ -381,7 +356,7 @@ internal static class Win10SwcaBackdropService
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
             _ = backdrop.TryApplyWin10Mode(AppWindowBackdropMode.System);
         if (_systemClearPending || _nativeAccentNeedsClear)
-            _systemClearPending = !ClearAccent(dark, "system");
+            _systemClearPending = !ClearAccent(dark);
     }
 
     private static GlassWindowBackdrop EnsureBackdrop(Window window, AppWindowBackdropMode mode)
@@ -394,7 +369,7 @@ internal static class Win10SwcaBackdropService
         return backdrop;
     }
 
-    private static bool ClearAccent(bool dark, string reason)
+    private static bool ClearAccent(bool dark)
     {
         var result = WriteAccent(dark, Win10BackdropProfile.EffectTypeNone, 0);
         if (result.IsApplied)
@@ -402,7 +377,6 @@ internal static class Win10SwcaBackdropService
             _nativeAccentNeedsClear = false;
             _lastAccentAttempt = null;
         }
-        TraceWrite(reason, Win10BackdropProfile.EffectTypeNone, result);
         return result.IsApplied;
     }
 
@@ -414,7 +388,6 @@ internal static class Win10SwcaBackdropService
         bool flushCompositionCommit = false)
     {
         var result = NativeHostInterop.WriteWin10WindowBackdrop(_hwnd, dark, effectType, tint);
-        _lastCompositionCommit = "n/a";
         var materialApplied = (effectType == Win10BackdropProfile.EffectTypeBlur
             || effectType == Win10BackdropProfile.EffectTypeAcrylic) && result.IsApplied;
 
@@ -429,9 +402,6 @@ internal static class Win10SwcaBackdropService
             var flush = flushCompositionCommit || visible;
             var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush);
             _visibleCompositionCommitPending = !committed;
-            _lastCompositionCommit = committed
-                ? (flush ? "ok(flush)" : "ok")
-                : "fail";
         }
         else if (effectType == Win10BackdropProfile.EffectTypeNone && result.IsApplied)
         {
@@ -448,10 +418,8 @@ internal static class Win10SwcaBackdropService
         {
             if (owner != MaterialOwner.None)
             {
-                // null оставляет WinUI право очистить корневую content-surface цветом темы.
-                // На 18363 это даёт ровно белый Light splash/кадр поверх исправного SWCA.
-                // AC18 доказал, что alpha=1 именно на XAML root Light не исправляет, поэтому
-                // возвращаем одинаковый premultiplied transparent-black без побочного tint.
+                // Явный premultiplied transparent-black не позволяет WinUI заменить
+                // прозрачную content surface непрозрачным цветом светлой темы.
                 if (root.Background is not SolidColorBrush brush
                     || brush.Color.A != 0 || brush.Color.R != 0
                     || brush.Color.G != 0 || brush.Color.B != 0)
@@ -473,10 +441,7 @@ internal static class Win10SwcaBackdropService
     {
         var block = ReadPolicyBlock();
         if (!string.Equals(block, _policyBlock, StringComparison.Ordinal))
-        {
             _lastAccentAttempt = null;
-            WindowBackdropDiagnostics.WriteLine($"win10: policy={block ?? "allowed"}");
-        }
         _policyBlock = block;
     }
 
@@ -624,17 +589,6 @@ internal static class Win10SwcaBackdropService
         // под ещё тёмный XAML и создавал второй нативный переход во время WM_THEMECHANGED.
 
         return Win32WindowSubclass.CallDef(hwnd, msg, wParam, lParam);
-    }
-
-    private static void TraceWrite(string reason, int effectType, NativeHostInterop.WindowBackdropWriteResult result)
-    {
-        var set = result.SetAttempted == 0 ? "unavailable" : result.SetSucceeded != 0 ? "ok" : "fail";
-        var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
-        StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
-            + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
-            + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
-            + WindowBackdropDiagnostics.DescribeProbe(_window));
     }
 
     [DllImport("wtsapi32.dll")]

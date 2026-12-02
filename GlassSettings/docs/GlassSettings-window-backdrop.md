@@ -1,0 +1,85 @@
+# GlassSettings — запуск окна и backdrop
+
+## Модель по версиям Windows
+
+| ОС | Режим | Реализация |
+|---|---|---|
+| Windows 11 | System | Mica Base |
+| Windows 11 | Mica / MicaAlt | Mica Base / BaseAlt |
+| Windows 11 | Acrylic | `DesktopAcrylicController` |
+| Windows 11 | Blur | Нормализуется в Acrylic |
+| Windows 10 | System | Без `SystemBackdrop` и без SWCA; непрозрачный фон темы |
+| Windows 10 | Acrylic | SWCA `ACCENT_ENABLE_ACRYLICBLURBEHIND` (ET4) |
+| Windows 10 | Blur | SWCA `ACCENT_ENABLE_BLURBEHIND` (ET3) |
+| Windows 10 | Mica / MicaAlt | Нормализуется в Acrylic |
+
+На Windows 10 каналом `WCA_ACCENT_POLICY` владеет только
+`Win10SwcaBackdropService`. Контроллеры WinUI там не создаются, потому что их одновременная
+работа с ручным SWCA приводит к взаимной перезаписи accent policy. `GlassWindowBackdrop`
+подключает composition target и задаёт host-кисть, но не владеет самим материалом.
+
+## Запуск
+
+1. `AppThemeService.ApplyApplicationThemeBeforeInitialize` устанавливает
+   `Application.RequestedTheme` до загрузки `App.xaml`.
+2. `MainWindow.ApplyStartupChrome` устанавливает тему корней, backdrop и DWM caption до
+   `Activate()`.
+3. В Windows 10 System `Window.SystemBackdrop` не назначается. `RootGrid` сразу получает
+   непрозрачный цвет текущей темы.
+4. В Windows 10 Acrylic/Blur composition host подключается до показа. Accent policy сначала
+   применяется к скрытому HWND, затем подтверждается после `Activate()` и первого XAML-кадра.
+5. Shell строится под заставкой. При раскрытии меняются XAML-слои и режим материала без
+   переприсваивания `Window.SystemBackdrop`.
+
+`RootGrid` и `ThemeSceneRoot` разделены только для Windows 10 material-режимов. Внешний root
+использует Dark composition semantics, чтобы светлая XAML redirection surface не стала
+непрозрачной; внутренний root хранит фактическую пользовательскую тему. В System оба корня
+используют тему интерфейса.
+
+## Фон и fallback
+
+- При активном ET3/ET4 корень получает premultiplied transparent-black.
+- При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
+  устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
+- Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
+- Hosted-диалог на Windows 10 использует solid chrome с альфой `#D9` в Light и `#C0` в Dark;
+  на Windows 11 используется in-app Acrylic.
+- Полнооконная busy overlay на Windows 10 использует полупрозрачный solid, чтобы не перекрывать
+  SWCA fallback-поверхностью `AcrylicBrush`.
+
+## Обновление во время работы
+
+`AppPreferencesCoordinator` объединяет локальную запись и последующий RegNotify в один проход
+UI dispatcher. Тема, chrome и backdrop обновляются атомарно, без пересоздания окна.
+
+`DesktopEnvironmentWatcher` отслеживает:
+
+- тему и accent;
+- `EnableTransparency`;
+- High Contrast и состояние питания через повторное чтение policy;
+- смену presenter, DPI, visibility и восстановление сессии.
+
+При возврате из Acrylic/Blur в System native accent снимается, host-кисть переводится в режим
+System, а корню возвращается непрозрачный фон.
+
+## Изменение размеров
+
+ET3/ET4 используют `ACCENT_ENABLE_BLUR_RECT` (`0x200`; для Blur итоговый набор включает `0x202`).
+DWM хранит client clip отдельно от размеров HWND, поэтому `Win10SwcaBackdropService`:
+
+1. отмечает начало `WM_ENTERSIZEMOVE`;
+2. после `DefSubclassProc(WM_WINDOWPOSCHANGED)` синхронизирует accent clip с текущей client area;
+3. на `WM_EXITSIZEMOVE` принудительно подтверждает финальную геометрию.
+
+Во время live-resize tint и `WCA_ACCENT_POLICY` повторно не записываются, а 1px composition commit
+не запускается. Это не оставляет непокрытых полос при увеличении окна.
+
+## Основные файлы
+
+- `Services/GlassWindowBackdrop.cs` — composition host Windows 10 и системные контроллеры Windows 11.
+- `Services/Win10SwcaBackdropService.cs` — режим, policy, lifecycle и resize Windows 10.
+- `Services/Win10BackdropProfile.cs` — ET3/ET4 и tint.
+- `Services/WindowBackdropService.cs` — подключение, fallback и in-app chrome.
+- `Services/NativeHostInterop.Backdrop.cs` — managed/native контракт.
+- `Native/WindowBackdropNative.cpp` — применение SWCA, composition commit и синхронизация clip.
+- `GlassShared/src/SwcaBackdrop.cpp` — общий рецепт accent policy и client clip.

@@ -116,9 +116,7 @@ internal static class GlassSettingsToolTipService
 
         try
         {
-            // ToolTip.Loaded/Opened приходят уже после открытия Popup. В этот момент WinUI
-            // запрещает менять ShouldConstrainToRootBounds (E_FAIL в LogViewer-8), а попытка
-            // обрывала метод до установки backdrop. Оставляем штатное ограничение tooltip.
+            // Popup уже открыт: ShouldConstrainToRootBounds на этом этапе менять нельзя.
             if (popup.SystemBackdrop is null)
                 popup.SystemBackdrop = new DesktopAcrylicBackdrop();
 

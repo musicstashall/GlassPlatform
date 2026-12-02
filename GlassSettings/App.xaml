@@ -19,30 +19,9 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!--
-                Полупрозрачные поверхности Light-темы под материал окна (акрил/блюр Win10).
-                WinUI считает их в расчёте на НЕПРОЗРАЧНОЕ окно, и в Light-теме они почти
-                плотные, а в Dark — почти прозрачные:
-
-                    кисть                              Light (WinUI)  →  Light (здесь)   Dark (WinUI)
-                    LayerFillColorDefault              #80FFFFFF .50  →  #26FFFFFF .15    #4C3A3A3A .30
-                    CardBackgroundFillColorDefault     #B3FFFFFF .70  →  #3DFFFFFF .24    #0DFFFFFF .05
-                    CardBackgroundFillColorSecondary   #80F6F6F6 .50  →  #2EF6F6F6 .18    #08FFFFFF
-                    LayerFillColorAlt                  #FFFFFF  1.00  →  #4DFFFFFF .30    #0DFFFFFF .05
-                    LayerOnAcrylicFillColorDefault     #40FFFFFF .25  →  #1AFFFFFF .10    #09FFFFFF
-
-                Отсюда и дефект «в светлой теме акрила нет»: в тёмной теме карточки α .05 —
-                материал за ними виден; в светлой те же карточки α .70 белым, и прозрачное
-                окно читается как сплошная светлая плита, хотя accent policy стоит
-                (журнал 18363: `primed=1 dark=0`, `bg=null`). Тинт тут бессилен — он ПОД этим
-                слоем (α .62/.45/.30 дали одну и ту же картинку).
-
-                Первый заход (.24/.34/.26) подтвердился в журнале (`surfaces=layer:0x3D
-                card:0x57 alt:0x66`), но акрила на экране всё равно не было: слой + карточка +
-                белый тинт α .30 складываются в плотную заливку. Поэтому α снижена ещё раз:
-                материал должно быть видно, а читаемость держат светлые тона, а не плотность.
-                Плотность тёмной темы не меняем: там её задаёт тинт (Win10BackdropProfile).
-                Записи главного словаря приоритетнее merged, так что порядок слияния не важен;
-                фактические значения видны в логе `surfaces:` (WindowBackdropDiagnostics).
+                Полупрозрачные поверхности светлой темы сохраняют видимость материала окна.
+                В тёмной теме используются штатные значения WinUI; её плотность дополнительно
+                задаёт tint профиля Win10.
             -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">

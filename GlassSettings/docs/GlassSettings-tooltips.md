@@ -1,6 +1,6 @@
 # GlassSettings — тултипы (WinUI 3)
 
-Acrylic-тултипы на полупрозрачном фоне окна (Mica). Строки UI — [GlassSettings-localization.md](GlassSettings-localization.md).
+Acrylic-тултипы поверх системного или SWCA-материала окна. Строки UI — [GlassSettings-localization.md](GlassSettings-localization.md).
 
 ---
 
@@ -45,9 +45,9 @@ GlassSettingsToolTipService.SetToolTip(button, GlassSettingsResources.Get("Main_
 ## Как работает acrylic
 
 1. **Стиль** — `BasedOn="{StaticResource DefaultToolTipStyle}"`, свой `ControlTemplate` без fade-анимации (фон и текст появляются сразу, без «прорисовки» текста).
-2. **`Loaded`** — найти родительский `Popup` (`GetParent` или `GetOpenPopupsForXamlRoot`), `ShouldConstrainToRootBounds = false`, `SystemBackdrop = DesktopAcrylicBackdrop`, фон tooltip → `Transparent`.
+2. **`Loaded`** — найти родительский `Popup` (`GetParent` или `GetOpenPopupsForXamlRoot`), назначить `SystemBackdrop = DesktopAcrylicBackdrop` и сделать фон tooltip прозрачным. `ShouldConstrainToRootBounds` не меняется: к этому моменту popup уже открыт.
 3. **`Opened`** — fallback, если popup ещё не был доступен на `Loaded`.
-4. **`Closed`** — восстановить `AcrylicInAppFillColorDefaultBrush` (защита от «залипшего» прозрачного фона при переиспользовании экземпляра).
+4. **`Closed`** — восстановить тематическую in-app Acrylic-кисть через `WindowBackdropService.GetAcrylicInAppChromeBrush` (защита от «залипшего» прозрачного фона при переиспользовании экземпляра).
 
 Не кэшировать флаг «backdrop уже применён» на `ToolTip` между показами — каждый раз новый `Popup`.
 
@@ -64,5 +64,5 @@ GlassSettingsToolTipService.SetToolTip(button, GlassSettingsResources.Get("Main_
 
 ## Связанные темы
 
-- Единый фон окна (Mica, прозрачный shell): override `NavigationView` в [`GlassSettingsNavigationChrome.xaml`](../../GlassSettings/Themes/GlassSettingsNavigationChrome.xaml).
+- Материал окна и прозрачный shell: [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md) и override `NavigationView` в [`GlassSettingsNavigationChrome.xaml`](../../GlassSettings/Themes/GlassSettingsNavigationChrome.xaml).
 - Fade при прокрутке контента (OpacityMask): [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml), [`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs).

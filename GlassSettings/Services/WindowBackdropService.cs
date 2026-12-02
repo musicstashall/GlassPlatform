@@ -8,7 +8,7 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Backdrop окна GlassSettings (один <see cref="GlassWindowBackdrop"/> на окно) и in-app acrylic
-/// для overlay UI. Порядок старта: [GlassSettings-startup-window-plan.md](../docs/GlassSettings-startup-window-plan.md).
+/// для overlay UI.
 /// </summary>
 public static class WindowBackdropService
 {
@@ -27,13 +27,8 @@ public static class WindowBackdropService
 
         if (win10 && startupMode == AppWindowBackdropMode.System)
         {
-            // System на Win10 — реальное отсутствие эффекта: не подключаем прозрачный
-            // SystemBackdrop host и оставляем штатную opaque XAML-island surface.
+            // System на Win10 — отсутствие эффекта и обычная непрозрачная XAML surface.
             ApplySolidRootBackground(rootGrid);
-            WindowBackdropDiagnostics.TraceWin10Snapshot(
-                window,
-                rootGrid,
-                "backdrop:startup-system-opaque");
             return;
         }
 
@@ -41,47 +36,27 @@ public static class WindowBackdropService
         {
             try
             {
-                // Здесь Win10 уже только ET3/ET4; System вышел ранним opaque-путём выше.
                 var backdrop = new GlassWindowBackdrop(
                     win10 ? startupMode : AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
-                WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:host-connected");
-                // Win10: контроллера быть не должно, но target обязан иметь явно прозрачную
-                // кисть. ET3/ET4 применит Win10SwcaBackdropService сразу после Activate().
                 if (win10
                     ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
                     : !backdrop.NeedsSolidFallback)
                 {
-                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
                     return;
                 }
-
-                WindowBackdropDiagnostics.Trace(window, "backdrop:startup-solid");
             }
-            catch (Exception ex)
+            catch
             {
-                WindowBackdropDiagnostics.WriteLine($"attach failed: {ex.GetType().Name}: {ex.Message}");
-                WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-exception");
+                // Ни composition host, ни системный контроллер не обязательны для solid fallback.
             }
         }
-        else
-        {
-            WindowBackdropDiagnostics.WriteLine(
-                $"no material support: {WindowBackdropDiagnostics.DescribeSupport()}");
-            WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup-unsupported");
-        }
 
-        // Composition target/контроллер не подключился: фон корня выставляется до первого
-        // кадра, чтобы прозрачный остров не оставил «дырку» в desktop.
         ApplySolidRootBackground(rootGrid);
     }
 
     public static void ReapplyMaterial(Window window, Grid rootGrid, bool materialPolicyChanged = false)
     {
-        WindowBackdropDiagnostics.WriteLine(
-            $"reapply: policyChanged={materialPolicyChanged} "
-            + $"mode={GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()} "
-            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
         if (Win10SwcaBackdropService.IsApplicable())
         {
             Win10SwcaBackdropService.Refresh(materialPolicyChanged);
@@ -92,11 +67,7 @@ public static class WindowBackdropService
             return;
 
         try { backdrop.ReapplyMaterial(); }
-        catch (Exception ex)
-        {
-            WindowBackdropDiagnostics.WriteLine($"reapply failed: {ex.GetType().Name}: {ex.Message}");
-            return;
-        }
+        catch { return; }
 
         SyncRootBackground(window, rootGrid);
     }
@@ -109,32 +80,19 @@ public static class WindowBackdropService
     public static void ApplyModeFromRegistry(Window window, Grid rootGrid, bool forceNativeWrite = false)
     {
         var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
-        WindowBackdropDiagnostics.WriteLine(
-            $"apply-mode: begin mode={mode} "
-            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
         if (Win10SwcaBackdropService.IsApplicable())
         {
             Win10SwcaBackdropService.ApplyMode(mode, forceNativeWrite);
-            WindowBackdropDiagnostics.WriteLine(
-                $"apply-mode: end mode={mode} owner={Win10SwcaBackdropService.Owner} "
-                + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
             return;
         }
 
         if (window.SystemBackdrop is GlassWindowBackdrop backdrop)
         {
             try { backdrop.TryApplyMode(mode); }
-            catch (Exception ex) { WindowBackdropDiagnostics.WriteLine($"mode apply failed: {ex.GetType().Name}"); }
+            catch { /* solid fallback остаётся активным */ }
         }
 
         SyncRootBackground(window, rootGrid);
-        if (window.SystemBackdrop is GlassWindowBackdrop applied)
-            WindowBackdropDiagnostics.Trace(
-                window,
-                applied.NeedsSolidFallback ? "backdrop:mode-solid" : "backdrop:mode-applied");
-        WindowBackdropDiagnostics.WriteLine(
-            $"apply-mode: end mode={mode} "
-            + WindowBackdropDiagnostics.DescribeRootBackground(rootGrid));
     }
 
     /// <summary>
@@ -168,10 +126,8 @@ public static class WindowBackdropService
     }
 
     /// <summary>
-    /// Сплошная подложка темы: единственный «нет материала» фон окна.
-    /// Цвет создаётся явно, а не берётся как Brush из неактивного Application theme dictionary:
-    /// после runtime-переключения темы такой Brush сохранял цвет стартовой темы (LogViewer-8:
-    /// configTheme=Dark, но bg=#FFF3F3F3).
+    /// Сплошная подложка темы: единственный фон окна без материала.
+    /// Цвет создаётся явно, чтобы runtime-переключение темы не сохраняло кисть стартового словаря.
     /// </summary>
     internal static void ApplySolidRootBackground(Grid rootGrid, bool? dark = null)
     {

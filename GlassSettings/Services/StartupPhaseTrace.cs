@@ -5,56 +5,49 @@ using WinRT.Interop;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Замеры фаз старта GlassSettings: Output и постоянный файл
-/// <c>GlassSettings-diagnostics.log</c> на рабочем столе.
+/// Debug-замеры фаз старта GlassSettings (Output / Debug.WriteLine) + состояние окна.
 /// Начало отсчёта — <see cref="Begin"/> в конструкторе <c>MainWindow</c>.
 /// </summary>
 internal static class StartupPhaseTrace
 {
     private static readonly Stopwatch Watch = new();
-    private static readonly object Gate = new();
     private static long _lastMs;
     private static bool _started;
 
     public static void Begin()
     {
-        lock (Gate)
-        {
-            Watch.Restart();
-            _lastMs = 0;
-            _started = true;
-        }
+#if DEBUG
+        Watch.Restart();
+        _lastMs = 0;
+        _started = true;
         Mark("begin");
+#endif
     }
 
     public static void Mark(string phase)
     {
-        long totalMs;
-        long deltaMs;
-        lock (Gate)
-        {
-            if (!_started)
-            {
-                GlassSettingsDiagnosticLog.Write("Startup", $"pre-begin {phase}");
-                return;
-            }
+#if DEBUG
+        if (!_started)
+            return;
 
-            totalMs = Watch.ElapsedMilliseconds;
-            deltaMs = totalMs - _lastMs;
-            _lastMs = totalMs;
-        }
-
-        GlassSettingsDiagnosticLog.Write(
-            "Startup",
-            $"+{totalMs}ms (+{deltaMs}ms) {phase}");
+        var totalMs = Watch.ElapsedMilliseconds;
+        var deltaMs = totalMs - _lastMs;
+        _lastMs = totalMs;
+        Debug.WriteLine(
+            $"[GlassSettings][Startup] +{totalMs}ms (+{deltaMs}ms) {phase}");
+#endif
     }
 
     /// <summary>
     /// Метка + снимок состояния окна: чем он отличается на «сером» и на «живом» кадре.
     /// visible/foreground/cloaked должны быть одинаковы в первом present и после него.
     /// </summary>
-    public static void MarkWindow(string phase, Window? window) =>
+    public static void MarkWindow(string phase, Window? window)
+    {
+#if DEBUG
         Mark(_started ? $"{phase} | {Describe(window)}" : phase);
+#endif
+    }
 
     private static string Describe(Window? window)
     {

@@ -120,23 +120,8 @@ public sealed partial class AppSettingsPanel : UserControl
         if (_loading || ThemeCombo.SelectedItem is not ComboBoxItem { Tag: AppThemeMode mode })
             return;
 
-        var previous = GlassSettingsRegistry.ReadAppTheme();
-        GlassSettingsDiagnosticLog.Write(
-            "Theme",
-            $"settings-ui: selection previous={previous} selected={mode} "
-            + $"dropDownOpen={ThemeCombo.IsDropDownOpen} "
-            + $"comboActual={ThemeCombo.ActualTheme} panelActual={ActualTheme}");
         GlassSettingsRegistry.WriteAppTheme(mode);
-        GlassSettingsDiagnosticLog.Write(
-            "Theme",
-            $"settings-ui: registry-written requested={mode} stored={GlassSettingsRegistry.ReadAppTheme()}");
-        AppPreferencesCoordinator.ApplyFromRegistry($"settings-theme:{previous}->{mode}");
-        DispatcherQueue.TryEnqueue(() =>
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"settings-ui: post-dispatch selected={mode} dropDownOpen={ThemeCombo.IsDropDownOpen} "
-                + $"comboRequested={ThemeCombo.RequestedTheme} comboActual={ThemeCombo.ActualTheme} "
-                + $"panelRequested={RequestedTheme} panelActual={ActualTheme}"));
+        AppPreferencesCoordinator.ApplyFromRegistry();
     }
 
     private void BackdropCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -144,10 +129,8 @@ public sealed partial class AppSettingsPanel : UserControl
         if (_loading || BackdropCombo.SelectedItem is not ComboBoxItem { Tag: AppWindowBackdropMode mode })
             return;
 
-        var previous = GlassSettingsRegistry.ReadWindowBackdrop();
-        GlassSettingsDiagnosticLog.Write("Backdrop", $"settings-ui: selection previous={previous} selected={mode}");
         GlassSettingsRegistry.WriteWindowBackdrop(mode);
-        AppPreferencesCoordinator.ApplyFromRegistry($"settings-backdrop:{previous}->{mode}");
+        AppPreferencesCoordinator.ApplyFromRegistry();
     }
 
     private void LanguageCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -177,7 +160,7 @@ public sealed partial class AppSettingsPanel : UserControl
             ? WindowBusyOverlayMode.AcrylicChrome
             : WindowBusyOverlayMode.Dim;
         GlassSettingsRegistry.WriteWindowBusyOverlayMode(mode);
-        AppPreferencesCoordinator.ApplyFromRegistry($"settings-busy-overlay:{mode}");
+        AppPreferencesCoordinator.ApplyFromRegistry();
     }
 
     private void SelectTheme(AppThemeMode mode)
@@ -233,11 +216,6 @@ public sealed partial class AppSettingsPanel : UserControl
     private static bool LanguageTagsEqual(string? left, string? right) =>
         AppUiLanguage.IsSystem(left) && AppUiLanguage.IsSystem(right)
         || string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-
-    internal string DescribeThemeDiagnostics() =>
-        $"settingsPanelActual={ActualTheme} settingsPanelRequested={RequestedTheme} "
-        + $"themeComboActual={ThemeCombo.ActualTheme} themeComboRequested={ThemeCombo.RequestedTheme} "
-        + $"themeDropDownOpen={ThemeCombo.IsDropDownOpen}";
 
     private void AddThemeItem(AppThemeMode mode, string label) =>
         ThemeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = mode });

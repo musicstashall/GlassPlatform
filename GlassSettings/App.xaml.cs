@@ -15,15 +15,13 @@ public partial class App : Application
         InitializeComponent();
         UnhandledException += (_, e) =>
         {
-            GlassSettingsDiagnosticLog.WriteException("Unhandled", "XAML unhandled exception", e.Exception);
-            if (e.Exception.InnerException is { } inner)
-                GlassSettingsDiagnosticLog.WriteException("Unhandled", "XAML inner exception", inner);
+            System.Diagnostics.Debug.WriteLine($"GlassSettings UnhandledException: {e.Exception}");
+            if (e.Exception.StackTrace is not null)
+                System.Diagnostics.Debug.WriteLine(e.Exception.StackTrace);
+            if (e.Exception.InnerException is not null)
+                System.Diagnostics.Debug.WriteLine($"  Inner: {e.Exception.InnerException}");
         };
-        TaskScheduler.UnobservedTaskException += (_, e) =>
-        {
-            GlassSettingsDiagnosticLog.WriteException("Unhandled", "unobserved task exception", e.Exception);
-            e.SetObserved();
-        };
+        TaskScheduler.UnobservedTaskException += (_, e) => e.SetObserved();
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -37,12 +35,9 @@ public partial class App : Application
         if (SettingsBackupOpenRequest.FromCommandLine() is { } backupPath)
             SettingsBackupOpenRequest.Set(backupPath);
 
-        GlassSettingsDiagnosticLog.BeginSession();
-
         // UI-поток: с него нельзя обходить дерево задач планировщика.
         NativeHostInterop.NoteUiThread();
 
-        AppThemeService.ApplyApplicationThemeAtStartup();
         UiLanguageService.ApplyAtStartup();
 
         var window = new MainWindow();

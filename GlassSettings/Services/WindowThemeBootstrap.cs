@@ -38,50 +38,25 @@ public static class WindowThemeBootstrap
     private static void ScheduleExpanderRefresh(FrameworkElement root)
     {
         if (root.DispatcherQueue is null)
-        {
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"refresh-visible: no-dispatcher element={root.GetType().Name}#{root.Name}");
             return;
-        }
 
-        GlassSettingsDiagnosticLog.Write(
-            "Theme",
-            $"refresh-visible: queued element={root.GetType().Name}#{root.Name} "
-            + $"requested={root.RequestedTheme} actual={root.ActualTheme} loaded={root.IsLoaded}");
-        if (!root.DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    GlassSettingsDiagnosticLog.Write(
-                        "Theme",
-                        $"refresh-visible: begin element={root.GetType().Name}#{root.Name} "
-                        + $"requested={root.RequestedTheme} actual={root.ActualTheme} loaded={root.IsLoaded}");
-                    if (root.IsLoaded)
-                    {
-                        ExpanderThemeRefresh.RefreshVisible(root);
-                        AccentTextThemeRefresh.RefreshVisible(root);
-                        SettingsAlertThemeRefresh.RefreshVisible(root);
-                        App.ShellWindow?.RefreshMirrorStripChrome();
-                    }
-                    GlassSettingsDiagnosticLog.Write(
-                        "Theme",
-                        $"refresh-visible: end element={root.GetType().Name}#{root.Name} "
-                        + $"requested={root.RequestedTheme} actual={root.ActualTheme} loaded={root.IsLoaded}");
-                }
-                catch (Exception ex)
-                {
-                    GlassSettingsDiagnosticLog.WriteException(
-                        "Theme",
-                        $"refresh-visible failed element={root.GetType().Name}#{root.Name}",
-                        ex);
-                }
-            }))
+        root.DispatcherQueue.TryEnqueue(() =>
         {
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"refresh-visible: enqueue-failed element={root.GetType().Name}#{root.Name}");
-        }
+            try
+            {
+                if (root.IsLoaded)
+                {
+                    ExpanderThemeRefresh.RefreshVisible(root);
+                    AccentTextThemeRefresh.RefreshVisible(root);
+                    SettingsAlertThemeRefresh.RefreshVisible(root);
+                    App.ShellWindow?.RefreshMirrorStripChrome();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"GlassSettings ExpanderThemeRefresh: {ex}");
+            }
+        });
     }
 
     private static ElementTheme ResolveAppsUseLightTheme()

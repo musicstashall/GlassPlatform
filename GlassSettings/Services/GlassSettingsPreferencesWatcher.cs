@@ -51,18 +51,10 @@ public sealed class GlassSettingsPreferencesWatcher : IDisposable
         if (theme == _theme && backdrop == _backdrop && overlay == _busyOverlay)
             return;
 
-        var previousTheme = _theme;
-        var previousBackdrop = _backdrop;
-        var previousOverlay = _busyOverlay;
         _theme = theme;
         _backdrop = backdrop;
         _busyOverlay = overlay;
-        GlassSettingsDiagnosticLog.Write(
-            "Preferences",
-            $"registry-watch: theme={previousTheme}->{theme} "
-            + $"backdrop={previousBackdrop}->{backdrop} overlay={previousOverlay}->{overlay}");
-        AppPreferencesCoordinator.ApplyFromRegistry(
-            $"registry-watch:theme={previousTheme}->{theme};backdrop={previousBackdrop}->{backdrop};overlay={previousOverlay}->{overlay}");
+        AppPreferencesCoordinator.ApplyFromRegistry();
     }
 
     private void SnapshotPreferences()

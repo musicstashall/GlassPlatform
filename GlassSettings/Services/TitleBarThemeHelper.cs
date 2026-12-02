@@ -47,24 +47,20 @@ internal static class TitleBarThemeHelper
         {
             var hwnd = WindowNative.GetWindowHandle(window);
             var darkMode = dark ? 1 : 0;
-            var legacyResult = DwmSetWindowAttribute(
+            _ = DwmSetWindowAttribute(
                 hwnd,
                 DwmwaUseImmersiveDarkModeBefore20H1,
                 ref darkMode,
                 sizeof(int));
-            var currentResult = DwmSetWindowAttribute(
+            _ = DwmSetWindowAttribute(
                 hwnd,
                 DwmwaUseImmersiveDarkMode,
                 ref darkMode,
                 sizeof(int));
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"titlebar-dwm: dark={dark} hwnd=0x{hwnd.ToInt64():X} "
-                + $"attr19=0x{legacyResult:X8} attr20=0x{currentResult:X8}");
         }
-        catch (Exception ex)
+        catch
         {
-            GlassSettingsDiagnosticLog.WriteException("Theme", $"titlebar-dwm failed dark={dark}", ex);
+            /* unsupported title bar attribute */
         }
     }
 
@@ -141,21 +137,10 @@ internal static class TitleBarThemeHelper
 
             _lastTitleBarDark = dark;
             _lastPreferredTheme = preferred;
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"titlebar-colors: dark={dark} "
-                + $"preferred={(setPreferredTheme ? preferred : $"skipped-win10({preferred})")} "
-                + $"extended={extendsContentIntoTitleBar} "
-                + $"background=#{bg.A:X2}{bg.R:X2}{bg.G:X2}{bg.B:X2}");
             return true;
         }
-        catch (Exception ex)
+        catch
         {
-            GlassSettingsDiagnosticLog.WriteException(
-                "Theme",
-                $"titlebar-colors failed dark={dark} preferred={preferred} "
-                + $"setPreferred={setPreferredTheme}",
-                ex);
             return false;
         }
     }
@@ -171,9 +156,6 @@ internal static class TitleBarThemeHelper
         _win10ColorTimer.Tick += OnWin10ColorTimerTick;
         _win10ColorTimer.Stop();
         _win10ColorTimer.Start();
-        GlassSettingsDiagnosticLog.Write(
-            "Theme",
-            "titlebar-colors: scheduled-win10-safe preferred=skipped delay=350ms");
     }
 
     private static void OnWin10ColorTimerTick(DispatcherQueueTimer sender, object args)

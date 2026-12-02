@@ -2,7 +2,7 @@
 
 Окно настроек Glass на WinUI 3 + .NET 9 (unpackaged x64).
 
-См. также: [GlassSettings-WinUI.md](GlassSettings-WinUI.md), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (**host-glass, live reload, hub ComboBox**), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (**слайдеры — deferred-commit 250 ms**), [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) (**адаптивная разметка — перенос слайдеров и карточек**), [GlassSettings-localization.md](GlassSettings-localization.md) (**строки UI — только из resw**), [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) (типы карточек, gate, hover), [GlassSettings-tooltips.md](GlassSettings-tooltips.md) (**acrylic ToolTip**), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (подсистема учёта изменений в реестре), [TextVisualTuningWizard.md](TextVisualTuningWizard.md) (**мастер ink — кэш ArN, метки, STA-preview**), [assistant/GlassSettings-WinUI-chat-prompt.md](../assistant/GlassSettings-WinUI-chat-prompt.md).
+См. также: [GlassSettings-WinUI.md](GlassSettings-WinUI.md), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (**host-glass, live reload, hub ComboBox**), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (**слайдеры — deferred-commit 250 ms**), [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) (**адаптивная разметка — перенос слайдеров и карточек**), [GlassSettings-localization.md](GlassSettings-localization.md) (**строки UI — только из resw**), [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) (типы карточек, gate, hover), [GlassSettings-tooltips.md](GlassSettings-tooltips.md) (**acrylic ToolTip**), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (подсистема учёта изменений в реестре), [TextVisualTuningWizard.md](TextVisualTuningWizard.md) (**мастер ink — кэш ArN, метки, STA-preview**).
 
 ---
 
@@ -14,7 +14,7 @@
 | Native | `GlassSettings/Native/` |
 | Артефакты | `Build\x64\Debug\GlassSettings.exe` |
 
-Сборка: MSBuild x64 Debug из корня solution — [contributing/build.md](../contributing/build.md).
+Сборка: MSBuild x64 Debug из корня solution — [contributing/build.md](../../contributing/build.md).
 
 ---
 
@@ -95,9 +95,9 @@
 - `Spacing` 6 между текстом и switch.
 - В hub — через `SettingsNavigateRow.TrailingContent`; в спойлерах и opacity-строках — в `Trailing` / `GateSwitch`.
 
-### Shell: Mica, прокрутка, тултипы
+### Shell: backdrop, прокрутка, тултипы
 
-- **Фон окна** — `MicaBackdrop` + прозрачный `NavigationView` shell ([`GlassSettingsNavigationChrome.xaml`](../../GlassSettings/Themes/GlassSettingsNavigationChrome.xaml)).
+- **Фон окна** — системные Mica/Acrylic-контроллеры на Windows 11; System/Acrylic/Blur через solid/SWCA на Windows 10. Shell остаётся прозрачным для material-режимов. Подробнее: [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md).
 - **Прокрутка** — [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml): composition opacity-mask ([`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs)); маска на viewport; зона fade ~28 px; верхний зазор контента — `SettingsPageShellContentMargin` (32 px, в scroll extent) — [`GlassSettingsScrollFade.xaml`](../../GlassSettings/Themes/GlassSettingsScrollFade.xaml).
 - **Тултипы** — только [`GlassSettingsToolTipService.SetToolTip`](../../GlassSettings/Services/GlassSettingsToolTipService.cs); подробно: **[GlassSettings-tooltips.md](GlassSettings-tooltips.md)**.
 
@@ -142,7 +142,7 @@
 
 ## Workflow
 
-Backup в `_backups/<дата>/` перед правками UI — [contributing/workflow.md](../contributing/workflow.md).
+Backup в `_backups/<дата>/` перед правками UI — [contributing/workflow.md](../../contributing/workflow.md).
 
 **Строки UI:** только `GlassSettings/Strings/*/Resources.resw` и `GlassSettingsResources` — см. **[GlassSettings-localization.md](GlassSettings-localization.md)**. Новый текст без ключей в обоих языках (ru-RU, en-US) не коммитить.
 
@@ -165,4 +165,3 @@ Backup в `_backups/<дата>/` перед правками UI — [contributin
 | [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) | **Учёт кастомизации**, snapshot/revert, gate → `DeleteSubKeyTree` |
 | [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md) | **Визуальные стили**, ThemeManager, плитки `.theme` |
 | [GlassSettings-tooltips.md](GlassSettings-tooltips.md) | **Acrylic ToolTip**, `GlassSettingsToolTipService` |
-| [GlassSettings-WinUI-chat-prompt.md](../assistant/GlassSettings-WinUI-chat-prompt.md) | Промпт согласования |

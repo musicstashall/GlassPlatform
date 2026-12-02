@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace GlassSettings.Services;
 
-/// <summary>Замеры фаз закрытия GlassSettings в Output и постоянный диагностический файл.</summary>
+/// <summary>Debug-замеры фаз закрытия GlassSettings (Output / Debug.WriteLine).</summary>
 internal static class ShutdownPhaseTrace
 {
     private static readonly Stopwatch Watch = new();
@@ -10,18 +10,21 @@ internal static class ShutdownPhaseTrace
 
     public static void Begin()
     {
+#if DEBUG
         Watch.Restart();
         _lastMs = 0;
         Mark("begin");
+#endif
     }
 
     public static void Mark(string phase)
     {
+#if DEBUG
         var totalMs = Watch.ElapsedMilliseconds;
         var deltaMs = totalMs - _lastMs;
         _lastMs = totalMs;
-        GlassSettingsDiagnosticLog.Write(
-            "Shutdown",
-            $"+{totalMs}ms (+{deltaMs}ms) {phase}");
+        Debug.WriteLine(
+            $"[GlassSettings][Shutdown] +{totalMs}ms (+{deltaMs}ms) {phase}");
+#endif
     }
 }

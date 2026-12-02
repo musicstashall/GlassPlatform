@@ -22,7 +22,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private DesktopAcrylicController? _acrylic;
     private ICompositionSupportsSystemBackdrop? _target;
     private SystemBackdropConfiguration? _configuration;
-    private Windows.UI.Composition.CompositionColorBrush? _win10TransparentBrush;
+    private Windows.UI.Composition.CompositionColorBrush? _win10HostBrush;
     private AppWindowBackdropMode _mode;
 
     // ICompositionSupportsSystemBackdrop принимает кисть системного compositor, а не
@@ -34,15 +34,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
 
-    public AppWindowBackdropMode Mode => _mode;
-
     internal bool IsTargetConnected => _target is not null;
 
     // На Win10 отсутствие контроллера штатно, но composition host-кисть обязательна:
     // без неё XAML-island сохраняет белую поверхность стартовой Application-theme. Обычно
     // кисть прозрачна; только Light Blur получает управляемый полупрозрачный tint.
     internal bool NeedsSolidFallback => _win10
-        ? IsTargetConnected && _win10TransparentBrush is null
+        ? IsTargetConnected && _win10HostBrush is null
         : IsTargetConnected && !HasLiveController;
 
     internal bool HasLiveController => !_win10 && (_mica is not null || _acrylic is not null);
@@ -57,7 +55,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         if (_win10)
         {
-            AttachWin10TransparentHost(connectedTarget);
+            AttachWin10HostBrush(connectedTarget);
             SynchronizeConfigurationTheme();
             Win10SwcaBackdropService.OnTargetChanged(this);
         }
@@ -65,19 +63,16 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         {
             RebuildController();
         }
-
-        StartupPhaseTrace.Mark($"backdrop:target-connected {DescribeController()}");
     }
 
     protected override void OnTargetDisconnected(ICompositionSupportsSystemBackdrop disconnectedTarget)
     {
         ReleaseController();
         if (_win10)
-            DetachWin10TransparentHost(disconnectedTarget);
+            DetachWin10HostBrush(disconnectedTarget);
         _target = null;
         _configuration = null;
         base.OnTargetDisconnected(disconnectedTarget);
-        StartupPhaseTrace.Mark($"backdrop:target-disconnected mode={_mode} {DescribeController()}");
 
         if (_win10)
             Win10SwcaBackdropService.OnTargetChanged(this);
@@ -99,9 +94,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         {
             ApplyThemeColors();
         }
-
-        StartupPhaseTrace.Mark(
-            $"backdrop:configuration-changed mode={_mode} {DescribeController()} {DescribeWin10Host()}");
     }
 
     public void RefreshThemeColors()
@@ -126,7 +118,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         _mode = mode;
         RebuildController();
-        StartupPhaseTrace.Mark($"backdrop:mode={mode} {DescribeController()}");
         return true;
     }
 
@@ -136,7 +127,6 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             return;
 
         RebuildController();
-        StartupPhaseTrace.Mark($"backdrop:reapply {DescribeController()}");
     }
 
     /// <summary>
@@ -150,77 +140,39 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         ReleaseController();
         SynchronizeConfigurationTheme();
         UpdateWin10HostBrush();
-        return _target is not null && _win10TransparentBrush is not null;
+        return _target is not null && _win10HostBrush is not null;
     }
 
-    internal string DescribeWin10Host()
+    private void AttachWin10HostBrush(ICompositionSupportsSystemBackdrop target)
     {
-        try
-        {
-            var input = _configuration?.IsInputActive;
-            var highContrast = _configuration?.IsHighContrast;
-            var brush = _win10TransparentBrush is null
-                ? "none"
-                : DescribeColor(_win10TransparentBrush.Color);
-            return $"host={(_target is null ? "disconnected" : "connected")} "
-                + $"brush={brush} "
-                + $"inputActive={Flag(input)} configHc={Flag(highContrast)} "
-                + $"configTheme={_configuration?.Theme.ToString() ?? "none"}";
-        }
-        catch (Exception ex)
-        {
-            return $"host=unavailable(0x{ex.HResult:X8})";
-        }
-
-        static string Flag(bool? value) => value is null ? "n/a" : value.Value ? "1" : "0";
-        static string DescribeColor(Color color) =>
-            $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
-    }
-
-    private string DescribeController()
-    {
-        if (_win10)
-            return "host(win10,native-accent)";
-        if (_mica is not null)
-            return $"mica kind={_mica.Kind}";
-        return _acrylic is not null ? "acrylic" : "none(solid)";
-    }
-
-    private void AttachWin10TransparentHost(ICompositionSupportsSystemBackdrop target)
-    {
-        DetachWin10TransparentHost(target);
+        DetachWin10HostBrush(target);
         try
         {
             var compositor = GetWin10Compositor();
             var color = ResolveWin10HostBrushColor();
-            _win10TransparentBrush = compositor.CreateColorBrush(color);
-            target.SystemBackdrop = _win10TransparentBrush;
-            StartupPhaseTrace.Mark(
-                $"backdrop:win10-host-brush=#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}");
+            _win10HostBrush = compositor.CreateColorBrush(color);
+            target.SystemBackdrop = _win10HostBrush;
         }
-        catch (Exception ex)
+        catch
         {
-            _win10TransparentBrush = null;
-            WindowBackdropDiagnostics.WriteLine(
-                $"win10 composition host failed: 0x{ex.HResult:X8} {ex.GetType().Name}: {ex.Message}");
+            _win10HostBrush = null;
         }
     }
 
     private void UpdateWin10HostBrush()
     {
-        if (_win10TransparentBrush is null)
+        if (_win10HostBrush is null)
             return;
 
         try
         {
             var color = ResolveWin10HostBrushColor();
-            if (_win10TransparentBrush.Color != color)
-                _win10TransparentBrush.Color = color;
+            if (_win10HostBrush.Color != color)
+                _win10HostBrush.Color = color;
         }
-        catch (Exception ex)
+        catch
         {
-            WindowBackdropDiagnostics.WriteLine(
-                $"win10 host brush update failed: 0x{ex.HResult:X8} {ex.GetType().Name}");
+            // Потерянный composition target будет восстановлен следующим подключением.
         }
     }
 
@@ -235,13 +187,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     private const byte Win10LightBlurHostTintAlpha = 0x33;
 
-    private void DetachWin10TransparentHost(ICompositionSupportsSystemBackdrop target)
+    private void DetachWin10HostBrush(ICompositionSupportsSystemBackdrop target)
     {
         try { target.SystemBackdrop = null; }
         catch { /* target может уже быть отключён compositor-ом */ }
-        try { _win10TransparentBrush?.Dispose(); }
+        try { _win10HostBrush?.Dispose(); }
         catch { /* best effort */ }
-        _win10TransparentBrush = null;
+        _win10HostBrush = null;
     }
 
     private static Windows.UI.Composition.Compositor GetWin10Compositor()
@@ -277,10 +229,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             if (_configuration.Theme != theme)
                 _configuration.Theme = theme;
         }
-        catch (Exception ex)
+        catch
         {
-            WindowBackdropDiagnostics.WriteLine(
-                $"win10 configuration theme failed: 0x{ex.HResult:X8} {ex.GetType().Name}");
+            // Конфигурация может быть уже отсоединена compositor-ом.
         }
     }
 
@@ -329,20 +280,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
                 else
                     ReleaseController();
             }
-            else
-            {
-                WindowBackdropDiagnostics.WriteLine(
-                    $"no material: mode={_mode} mica={SafeMicaSupported()} acrylic={SafeAcrylicSupported()} -> solid");
-            }
-
-            if (!HasLiveController)
-                WindowBackdropDiagnostics.WriteLine($"target rejected: mode={_mode} -> solid");
-            else if (wantMica && _mica is null)
-                WindowBackdropDiagnostics.WriteLine($"mode={_mode} -> acrylic (mica unavailable)");
         }
-        catch (Exception ex)
+        catch
         {
-            WindowBackdropDiagnostics.WriteLine($"controller failed: mode={_mode} {ex.GetType().Name}: {ex.Message}");
             ReleaseController();
             throw;
         }

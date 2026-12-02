@@ -33,11 +33,8 @@ public static class WindowBusyOverlayService
         var colors = ThemePreviewChromePalette.Create(isDark, accentColor: null);
         var background = ScaleAlpha(colors.AcrylicBackground, AcrylicChromeAlphaScale);
 
-        // Full-window AcrylicBrush размывает XAML-backdrop, а не desktop. Над прозрачным
-        // Win10 host его fallback на первом кадре темы превращался в непрозрачную белую плиту
-        // (screen luma 248–250), полностью скрывая SWCA. Полупрозрачный SolidColorBrush даёт
-        // ту же chrome-тонировку, но оставляет видимым фактический ET3/ET4 под окном.
-        // Win11 сохраняет прежний brush path без визуальных изменений.
+        // На Win10 полнооконный AcrylicBrush перекрывает SWCA своим fallback. Полупрозрачная
+        // solid-кисть сохраняет тот же chrome-тон и оставляет материал окна видимым.
         fill.Fill = Win10SwcaBackdropService.IsApplicable()
             ? new SolidColorBrush(background)
             : ThemePreviewChromeBackground.CreateBrush(background);

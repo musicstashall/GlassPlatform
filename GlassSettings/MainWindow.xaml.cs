@@ -81,13 +81,6 @@ public sealed partial class MainWindow : Window
     private bool _pendingUiLanguagePageReload;
     private bool _startupActivated;
     private bool _startupPostNavScheduled;
-    private bool _win10BackdropFrameProbePending;
-    private string _win10BackdropFrameProbePhase = "scene-frame";
-
-    internal bool IsBackdropSampleObscured => HostedDialogHost.Visibility == Visibility.Visible
-        || WindowBusyOverlay.Visibility == Visibility.Visible;
-
-    internal bool IsStartupSplashVisible => StartupSplash.Visibility == Visibility.Visible;
 
     internal void ActivateAtStartup()
     {
@@ -106,18 +99,12 @@ public sealed partial class MainWindow : Window
         {
             CompositionTarget.Rendered += OnStartupSplashRendered;
             Win10SwcaBackdropService.Attach(this, RootGrid);
-            if (Win10SwcaBackdropService.ApplySplash(phase: "backdrop:splash-prime-hidden"))
-                StartupPhaseTrace.MarkWindow("splash:backdrop-primed", this);
+            Win10SwcaBackdropService.ApplySplash();
 
             StartupPhaseTrace.MarkWindow("activate:begin", this);
             Activate();
             StartupPhaseTrace.MarkWindow("activate:end", this);
-            if (Win10SwcaBackdropService.ApplySplash(
-                    forceNativeWrite: true,
-                    phase: "backdrop:splash-active"))
-            {
-                StartupPhaseTrace.MarkWindow("splash:backdrop", this);
-            }
+            Win10SwcaBackdropService.ApplySplash(forceNativeWrite: true);
         }
         catch (Exception ex)
         {
@@ -145,11 +132,7 @@ public sealed partial class MainWindow : Window
         {
             if (_closeInProgress)
                 return;
-            _ = Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
-            WindowBackdropDiagnostics.TraceWin10Snapshot(
-                this,
-                RootGrid,
-                $"backdrop:splash-frame | {WindowBackdropDiagnostics.DescribePixelProbe()}");
+            Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = PrepareShellUnderSplashAsync());
         });
     }
@@ -309,7 +292,6 @@ public sealed partial class MainWindow : Window
         // в одном проходе UI, без пустого кадра или наложения заставки на контент.
         WindowBackdropService.ApplyModeFromRegistry(this, RootGrid, forceNativeWrite: true);
         Win10SwcaBackdropService.EnableWindowEvents();
-        WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:revealed");
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
         StartupSplash.Visibility = Visibility.Collapsed;
@@ -329,7 +311,6 @@ public sealed partial class MainWindow : Window
         {
             if (_closeInProgress)
                 return;
-            WindowBackdropDiagnostics.TraceRootAndTheme(RootGrid, "backdrop:shell-frame");
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, StartPostRevealShellHooks);
         });
     }
@@ -366,7 +347,7 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(home.SyncSummaryFooterFromSession);
     }
 
-    private void ApplyWindowThemeFromRegistry(string source)
+    private void ApplyWindowThemeFromRegistry()
     {
         if (Win10SwcaBackdropService.IsApplicable())
         {
@@ -381,7 +362,7 @@ public sealed partial class MainWindow : Window
                 RootGrid.RequestedTheme = compositionTheme;
         }
 
-        AppThemeService.ApplyFromRegistry(AppThemeRoot, source);
+        AppThemeService.ApplyFromRegistry(AppThemeRoot);
     }
 
     /// <summary>
@@ -399,7 +380,7 @@ public sealed partial class MainWindow : Window
         Title = SingleInstance.WindowTitle;
 
         // Тема — до backdrop: FallbackColor контроллера берёт тон из неё.
-        ApplyWindowThemeFromRegistry("startup-root");
+        ApplyWindowThemeFromRegistry();
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);
         TrySetWindowIcon();
@@ -489,62 +470,14 @@ public sealed partial class MainWindow : Window
         EnforceMinWindowSize();
         AppThemeRoot.ActualThemeChanged += (_, _) =>
         {
-            AppThemeDiagnostics.Trace(
-                "root-actual-theme-changed:begin",
-                AppThemeRoot,
-                DescribeThemeChrome());
             ApplyWindowBusyOverlayFill();
             NavigationPaneChromeService.Apply(NavView, _layoutMode);
             RefreshMirrorStripChrome();
             WindowBackdropService.ReapplyMaterial(this, RootGrid);
-            if (Win10SwcaBackdropService.IsApplicable())
-                ScheduleWin10BackdropFrameProbe("root-theme-frame");
-            else
+            if (!Win10SwcaBackdropService.IsApplicable())
                 WindowBackdropService.SyncRootBackground(this, RootGrid);
-            AppThemeDiagnostics.Trace(
-                "root-actual-theme-changed:end",
-                AppThemeRoot,
-                DescribeThemeChrome());
         };
         HookNavigationUserCardLayout();
-    }
-
-    private void ScheduleWin10BackdropFrameProbe(string phase)
-    {
-        // Пока полнооконный dialog/overlay видим, его собственный frame ещё изменится при
-        // закрытии. Снимаем один probe уже с чистого кадра вместо заведомо obscured sample.
-        if (_closeInProgress || IsBackdropSampleObscured)
-            return;
-
-        _win10BackdropFrameProbePhase = phase;
-        if (_win10BackdropFrameProbePending)
-            return;
-
-        _win10BackdropFrameProbePending = true;
-        CompositionTarget.Rendered += OnWin10BackdropProbeFrameRendered;
-    }
-
-    private void OnWin10BackdropProbeFrameRendered(object? sender, RenderedEventArgs args)
-    {
-        CompositionTarget.Rendered -= OnWin10BackdropProbeFrameRendered;
-        var phase = _win10BackdropFrameProbePhase;
-        if (!DispatcherQueue.TryEnqueue(() =>
-        {
-            _win10BackdropFrameProbePending = false;
-            if (_closeInProgress || RootGrid.XamlRoot?.IsHostVisible != true)
-                return;
-
-            // Только чтение после кадра: никаких SWCA/DWM/AppWindow setter-ов внутри или
-            // сразу после composition transaction. Это сохраняет pixel/root диагностику,
-            // не повторяя AC17 commit, который не исправил Light surface.
-            WindowBackdropDiagnostics.TraceWin10Snapshot(
-                this,
-                RootGrid,
-                $"backdrop:scene-frame-probe phase={phase} | {WindowBackdropDiagnostics.DescribePixelProbe()}");
-        }))
-        {
-            _win10BackdropFrameProbePending = false;
-        }
     }
 
     /// <summary>Запустить наблюдение и передать запрос открытия копии после кадра с готовым shell.</summary>
@@ -619,31 +552,19 @@ public sealed partial class MainWindow : Window
         UpdateBackButton();
 
     /// <summary>Применить тему и backdrop из реестра GlassSettings.</summary>
-    public void ApplyAppPreferencesFromRegistry(string source = "coordinator")
+    public void ApplyAppPreferencesFromRegistry()
     {
-        AppThemeDiagnostics.Trace("preferences:begin", AppThemeRoot, $"source={source} | {DescribeThemeChrome()}");
-
-        ApplyWindowThemeFromRegistry($"preferences:{source}");
-        AppThemeDiagnostics.Trace("preferences:root-theme-applied", AppThemeRoot, $"source={source}");
-
+        ApplyWindowThemeFromRegistry();
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         ApplyWindowBusyOverlayFill();
-        AppThemeDiagnostics.Trace("preferences:overlay-chrome-applied", AppThemeRoot, $"source={source} | {DescribeThemeChrome()}");
 
         // Режим материала меняется внутри подключённого backdrop — без переприсваивания SystemBackdrop.
         if (_contentReady)
-        {
             WindowBackdropService.ApplyModeFromRegistry(this, RootGrid);
-            if (Win10SwcaBackdropService.IsApplicable())
-                ScheduleWin10BackdropFrameProbe("preferences-frame");
-        }
-        AppThemeDiagnostics.Trace("preferences:backdrop-applied", AppThemeRoot, $"source={source} | {DescribeThemeChrome()}");
 
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         ApplyHostedDialogTheme();
         ApplyWindowTopNoticeChrome();
-        AppThemeDiagnostics.Trace("preferences:end", AppThemeRoot, $"source={source} | {DescribeThemeChrome()}");
-        AppThemeDiagnostics.ScheduleTransitionTrace(this, AppThemeRoot, source, DescribeThemeChrome);
     }
 
     private readonly List<SettingsUnsavedNoticeStrip> _mirrorStrips = new();
@@ -1019,13 +940,7 @@ public sealed partial class MainWindow : Window
     private bool TryBeginTopLevelHostedDialog()
     {
         if (_topLevelHostedDialogActive)
-        {
-            GlassSettingsDiagnosticLog.Write(
-                "Dialog",
-                $"top-level-hosted-dialog: ignored active=1 depth={_windowBusyDepth} "
-                + $"hostVisible={(HostedDialogHost.Visibility == Visibility.Visible ? 1 : 0)}");
             return false;
-        }
 
         _topLevelHostedDialogActive = true;
         return true;
@@ -1517,7 +1432,6 @@ public sealed partial class MainWindow : Window
         if (HostedDialogHost.Visibility != Visibility.Visible)
             return;
 
-        AppThemeDiagnostics.Trace("hosted-dialog-theme:begin", AppThemeRoot, DescribeThemeChrome());
         AppThemeService.ApplyThemeToElement(HostedDialogHost);
         AppThemeService.ApplyThemeToElement(DialogShadowRect);
         AppThemeService.ApplyThemeToElement(HostedDialogSurface);
@@ -1525,20 +1439,7 @@ public sealed partial class MainWindow : Window
             AppThemeService.ApplyThemeToElement(contentRoot);
 
         WindowBackdropService.ApplyHostedDialogChromeBackground(HostedDialogSurface);
-        AppThemeDiagnostics.Trace("hosted-dialog-theme:end", AppThemeRoot, DescribeThemeChrome());
     }
-
-    private string DescribeThemeChrome() =>
-        $"compositionRequested={RootGrid.RequestedTheme} compositionActual={RootGrid.ActualTheme} "
-        + $"sceneRequested={ThemeSceneRoot.RequestedTheme} sceneActual={ThemeSceneRoot.ActualTheme} "
-        + $"navActual={NavView.ActualTheme} "
-        + $"dialogVisible={(HostedDialogHost.Visibility == Visibility.Visible ? 1 : 0)} "
-        + $"dialogRequested={HostedDialogHost.RequestedTheme} dialogActual={HostedDialogHost.ActualTheme} "
-        + $"dialogBg={AppThemeDiagnostics.DescribeBrush(HostedDialogSurface.Background)} "
-        + $"busyVisible={(WindowBusyOverlay.Visibility == Visibility.Visible ? 1 : 0)} "
-        + $"busyFill={AppThemeDiagnostics.DescribeBrush(WindowBusyOverlayFill.Fill)} "
-        + $"{AppSettingsDialogService.DescribeActiveThemeState()} "
-        + WindowBackdropDiagnostics.DescribeRootBackground(RootGrid);
 
     internal void RefreshHostedDialogTitle(string title)
     {
@@ -1886,7 +1787,6 @@ public sealed partial class MainWindow : Window
 
         // Окно уже скрыто — жёсткий Exit без «улёта» в угол; Application.Exit оставляет процесс на 5–10 с.
         ShutdownPhaseTrace.Mark("before Environment.Exit");
-        GlassSettingsDiagnosticLog.EndSession();
         Environment.Exit(0);
     }
 
@@ -1915,8 +1815,6 @@ public sealed partial class MainWindow : Window
     {
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         CompositionTarget.Rendered -= OnStartupShellRendered;
-        CompositionTarget.Rendered -= OnWin10BackdropProbeFrameRendered;
-        _win10BackdropFrameProbePending = false;
         if (_hostedDialogTcs is not null)
             CloseHostedDialog(HostedDialogResult.Dismissed);
 
@@ -1951,12 +1849,6 @@ public sealed partial class MainWindow : Window
 
         WindowBusyOverlay.Visibility = Visibility.Collapsed;
         WindowBusyOverlayService.RaiseOverlayBecameIdle();
-        if (Win10SwcaBackdropService.IsApplicable())
-            ScheduleWin10BackdropFrameProbe("overlay-hidden-frame");
-        WindowBackdropDiagnostics.TraceAfterWin10OverlayHidden(
-            this,
-            RootGrid,
-            "backdrop:overlay-hidden");
     }
 
     /// <summary>После hosted-диалога / шторы — sync session notice с финальным dirty.</summary>
@@ -3051,7 +2943,6 @@ public sealed partial class MainWindow : Window
     {
         NavView.ActualThemeChanged += (_, _) =>
         {
-            AppThemeDiagnostics.Trace("nav-actual-theme-changed", AppThemeRoot, DescribeThemeChrome());
             TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
             UpdateBackButton();
         };
@@ -3096,10 +2987,6 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            GlassSettingsDiagnosticLog.Write(
-                "Desktop",
-                $"environment-changed wallpaper={e.WallpaperChanged} theme={e.ThemeChanged} "
-                + $"accent={e.AccentChanged} materialPolicy={e.MaterialPolicyChanged}");
             if (e.WallpaperChanged)
             {
                 DesktopWallpaperImageCache.NotifyWallpaperChanged(DispatcherQueue);
@@ -3121,19 +3008,14 @@ public sealed partial class MainWindow : Window
             {
                 SyncWindowThemeFromDesktop();
                 WindowBackdropService.ReapplyMaterial(this, RootGrid);
-                if (Win10SwcaBackdropService.IsApplicable())
-                    ScheduleWin10BackdropFrameProbe("desktop-frame");
             }
 
             if (e.MaterialPolicyChanged && _contentReady)
-            {
                 WindowBackdropService.ReapplyMaterial(this, RootGrid, materialPolicyChanged: true);
-                WindowBackdropDiagnostics.Trace(this, "backdrop:policy-changed");
-            }
         }
         catch (Exception ex)
         {
-            GlassSettingsDiagnosticLog.WriteException("Desktop", "OnDesktopEnvironmentChanged failed", ex);
+            Debug.WriteLine($"GlassSettings desktop environment update: {ex}");
         }
     }
 
@@ -3180,20 +3062,14 @@ public sealed partial class MainWindow : Window
     private void SyncWindowThemeFromDesktop()
     {
         if (!AppThemeService.ShouldFollowDesktopTheme())
-        {
-            AppThemeDiagnostics.Trace("desktop-theme-change:ignored-gs-theme-is-explicit", AppThemeRoot);
             return;
-        }
 
-        AppThemeDiagnostics.Trace("desktop-theme-change:begin", AppThemeRoot, DescribeThemeChrome());
-        ApplyWindowThemeFromRegistry("desktop-theme-change");
+        ApplyWindowThemeFromRegistry();
         TitleBarThemeHelper.Apply(this, extendsContentIntoTitleBar: true);
         NavigationPaneChromeService.Apply(NavView, _layoutMode);
         UpdateBackButton();
         RefreshMirrorStripChrome();
         ApplyHostedDialogTheme();
-        AppThemeDiagnostics.Trace("desktop-theme-change:end", AppThemeRoot, DescribeThemeChrome());
-        AppThemeDiagnostics.ScheduleTransitionTrace(this, AppThemeRoot, "desktop-theme-change", DescribeThemeChrome);
     }
 
     private void StartGlassSettingsPreferencesWatcher()
