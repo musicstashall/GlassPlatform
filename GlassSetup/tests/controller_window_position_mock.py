@@ -37,7 +37,7 @@ int main(){
 }
 '''.replace('// FN',fn)
 main=(root/'GlassSetup/src/main.cpp').read_text()
-create=main[main.index('        RECT parentBounds{};'):main.index('        ShowWindow(window, show);')]
+create=main[main.index('        RECT parentBounds{};'):main.index('        if (!controllerWindowDeferred_) ShowWindow(window, show);')]
 assert create.index('GetControllerParentWindowRect')<create.index('CreateWindowExW(')
 assert create.rindex('GetControllerParentWindowRect')<create.index('SetWindowPos(')
 assert 'finalX=parentBounds.left;finalY=parentBounds.top;' in create

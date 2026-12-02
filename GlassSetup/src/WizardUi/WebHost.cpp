@@ -227,6 +227,18 @@ void WebHost::Start(HWND parent, HWND host, HINSTANCE resources, bool russian,
     if (FAILED(hr)) self->Fail(hr);
 }
 
+HRESULT WebHost::NavigateSetupDocument(bool russian, Events events) noexcept {
+    if (!session_ || !session_->active || !session_->web || !session_->controller) return E_FAIL;
+    try {
+        // This is not a general navigation API: only the exact embedded wizard
+        // document is allowed, and source/message checks use the new URL.
+        auto document=WizardAssets::DocumentUrl(russian);
+        session_->document=std::move(document);
+        session_->events=events;
+        return session_->web->Navigate(session_->document.c_str());
+    } catch (...) { return E_OUTOFMEMORY; }
+}
+
 void WebHost::Close() noexcept {
     if (auto session = std::move(session_)) session->Close();
 }

@@ -52,10 +52,12 @@ struct Web {
 void* gInstance=nullptr;
 struct Installer {
  static constexpr int kLanguageComboId=4922,kLanguageNextId=4923,kLanguageCancelId=4924;
+ bool reuseLanguageWeb_=false;
  bool closing_=false,startupStarted_=false,languageActive_=false,languageWebPending_=false,languageWebReady_=false,languageConfirmPending_=false;
  LANGID languageChoice_=0;int calls=0,fallback=0,labels=0,fake=1; HWND window=&fake,languageHost_=nullptr,languageLabel_=nullptr,languageHint_=nullptr,
  languageCombo_=nullptr,languageNext_=nullptr,languageCancel_=nullptr;void* font_=nullptr;void* heading_=nullptr;void* small_=nullptr;Web web_;
  HWND Control(const wchar_t*,const wchar_t*,unsigned,int,unsigned=0){return &fake;}
+ void ShowDeferredControllerWindow(){}
  void BeginStartup(){++calls;startupStarted_=true;}
  void LanguageWebFailure(){++fallback;languageWebPending_=false;}
  void LanguageWebReady(){} void LanguageWebMessage(const std::wstring&){} void UpdateLanguageLabels(){++labels;} void LayoutLanguage(){}
@@ -93,6 +95,8 @@ int main(){
  saveOk=false;first.CompleteLanguageSelection();assert(first.calls==0&&first.languageActive_&&saves==1&&errors==1);
  saveOk=true;first.languageChoice_=MAKELANGID(LANG_RUSSIAN,SUBLANG_DEFAULT);first.CompleteLanguageSelection();
  assert(first.calls==1&&!first.languageActive_&&saves==2&&PRIMARYLANGID(gLanguage)==LANG_RUSSIAN&&gSavedSetupLanguage);
+ reset();Installer reuse;reuse.BeginInitialFlow();reuse.languageWebReady_=true;reuse.CompleteLanguageSelection();
+ assert(reuse.calls==1&&reuse.reuseLanguageWeb_&&reuse.web_.closes==0&&reuse.languageHost_!=nullptr);
  reset();runtime=false;Installer absent;absent.BeginInitialFlow();assert(absent.fallback==1&&absent.web_.starts==0);
  // A cancelled gate never invokes the commit: cancellation dispatch closes the window.
  assert(saves==0&&absent.calls==0);

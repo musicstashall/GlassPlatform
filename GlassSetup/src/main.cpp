@@ -78,7 +78,7 @@ namespace {
 constexpr int kWidth = 1000, kHtmlHeight = 540, kProgressHeight = 4;
 constexpr int kContentHeight = kHtmlHeight + kProgressHeight;
 constexpr int kFooterHeight = 56, kHeight = 600;
-constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9;
+constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9, kControllerWebTimer = 10;
 // kHeroTimer — только пульсация нативной страницы ошибки (fallback без WebView2).
 constexpr UINT kInstallTimerMs = 16, kHeroTimerMs = 50;
 // Предел ожидания WebView2 перед проверкой версий: зависший WebView2 не держит мастер.
@@ -1231,9 +1231,12 @@ public:
         if(GetControllerParentWindowRect(parentBounds))inheritPosition=true;
         if(inheritPosition){finalX=parentBounds.left;finalY=parentBounds.top;}
         SetWindowPos(window,nullptr,finalX,finalY,finalWidth,finalHeight,SWP_NOZORDER | SWP_NOACTIVATE);
-        ShowWindow(window, show);
-        // Paint the centered loading indicator before starting any expensive work.
-        UpdateWindow(window);
+        // A controller child stays behind its parent until its own WebView is
+        // ready (or a real fallback is needed); the parent keeps its last page.
+        controllerWindowDeferred_=IsControllerChild() && inheritPosition;
+        if (!controllerWindowDeferred_) ShowWindow(window, show);
+        // Paint an already visible first window before starting expensive work.
+        if (!controllerWindowDeferred_) UpdateWindow(window);
         if (!PostMessageW(window,kBeginStartup,0,0)) {
             DestroyWindow(window);
             return false;
@@ -1322,6 +1325,7 @@ private:
     WizardUi::ErrorDetails errorDetails_;
     bool accepted_ = false, closing_ = false, webReady_ = false, webBridgeReady_ = false;
     bool webStartupExpected_ = false;
+    bool reuseLanguageWeb_ = false, controllerWindowDeferred_ = false, nativeStartupFallback_ = false;
     bool webInitPosted_ = false;          // kInitWebView уже поставлен в очередь
     bool versionCheckAwaitingWeb_ = false; // проверка версий отложена до готовности WebView2
     bool webWaitDone_ = false;             // ожидание WebView2 уже было: повторно не ждать
@@ -1504,8 +1508,7 @@ private:
         // WM_CREATE precedes ShowWindow/first Paint; never use a stock bitmap font.
         CreateFonts();
         WizardTheme::ApplyDarkWindowChrome(window);
-        // Before WebView2 is ready the native surface displays startup status;
-        // the HTML loading panel takes over after navigation.
+        // Native status is reserved for a missing or failed WebView2.
     }
     void InitializeControls() {
         licenseBrush_ = CreateSolidBrush(kLicensePanel);
@@ -1532,9 +1535,10 @@ private:
         // Owner-drawn STATIC avoids the classic PROGRESS control's sunken border,
         // which would consume most/all of a 4 px high strip.
         progress_ = Control(L"STATIC",L"",SS_OWNERDRAW,IDC_PROGRESS);
-        // A hidden native parent prevents the asynchronously created WebView
-        // from ever appearing above Welcome during its first initialization.
-        webHost_ = Control(L"STATIC",L"",WS_CLIPCHILDREN | WS_CLIPSIBLINGS,IDC_WEBHOST,WS_EX_CONTROLPARENT);
+        // Reuse the language host when available; otherwise create a hidden
+        // native parent for the asynchronously initialized WebView.
+        webHost_ = reuseLanguageWeb_ ? languageHost_ : Control(L"STATIC",L"",WS_CLIPCHILDREN | WS_CLIPSIBLINGS,IDC_WEBHOST,WS_EX_CONTROLPARENT);
+        if (reuseLanguageWeb_) languageHost_=nullptr;
         errorDetails_.Create(window,gInstance,gLanguage);
         SetWindowTheme(eula_,L"",nullptr);
         SendMessageW(window,DM_SETDEFID,IDC_NEXT,0);
@@ -1744,12 +1748,14 @@ private:
         }
         gLanguage=languageChoice_;
         SetThreadUILanguage(gLanguage);
+        reuseLanguageWeb_=languageWebReady_ && languageHost_;
         languageActive_=false; languageWebPending_=languageWebReady_=false;
-        web_.Close();
+        if (!reuseLanguageWeb_) web_.Close();
         WizardTheme::DetachButtonScope(languageNext_); WizardTheme::DetachButtonScope(languageCancel_);
-        for (HWND control:{languageHost_,languageLabel_,languageHint_,languageCombo_,languageNext_,languageCancel_})
+        for (HWND control:{languageLabel_,languageHint_,languageCombo_,languageNext_,languageCancel_})
             if (control) DestroyWindow(control);
-        languageHost_=languageLabel_=languageHint_=languageCombo_=languageNext_=languageCancel_=nullptr;
+        if (!reuseLanguageWeb_ && languageHost_) { DestroyWindow(languageHost_); languageHost_=nullptr; }
+        languageLabel_=languageHint_=languageCombo_=languageNext_=languageCancel_=nullptr;
         InvalidateRect(window,nullptr,FALSE);
         BeginStartup();
     }
@@ -1779,6 +1785,7 @@ private:
                 BeginStartup(); return;
             }
         }
+        ShowDeferredControllerWindow(); // A missing saved choice still needs an interactive gate.
         languageActive_=true; languageChoice_=gLanguage;
         languageHost_=Control(L"STATIC",L"",WS_CLIPCHILDREN|WS_CLIPSIBLINGS,IDC_WEBHOST,WS_EX_CONTROLPARENT);
         // The label precedes the combo in tab order for native accessibility.
@@ -1851,15 +1858,19 @@ private:
         }
         InitializeControls();
         if (!workerStarted) {
+            ShowDeferredControllerWindow();
             startupPending_=false;
             errorRecoverable_=false;
             errorReason_=Text(IDS_STARTUP_FAILED);
             SetPage(Page::Error);
             return;
         }
-        // WebView2 starts alongside the worker; version checking waits for it.
-        // Native status is visible until the HTML loading panel is ready.
-        if (IsWebView2RuntimeInstalled()) PostWebViewInit();
+        // Keep the language WebView alive and navigate it to the wizard.
+        if (reuseLanguageWeb_ || IsWebView2RuntimeInstalled()) {
+            if (controllerWindowDeferred_ && !SetTimer(window,kControllerWebTimer,kWebWaitTimeoutMs,nullptr)) {
+                WebFailure(E_FAIL);
+            } else PostWebViewInit();
+        } else { nativeStartupFallback_=true; ShowDeferredControllerWindow(); InvalidateContent(); }
         // Fallback if the worker's PostMessage fails because the queue is full.
         SetTimer(window,kStartupPollTimer,100,nullptr);
         CompleteStartupIfReady();
@@ -1884,6 +1895,10 @@ private:
     }
     void CompleteStartupIfReady() {
         if (!startupPending_ || closing_) return;
+        // Do not ACK and dismiss the parent while the child WebView is still
+        // loading. The separate bounded timer routes a failure to native UI.
+        if (controllerWindowDeferred_ && webStartupExpected_ && SUCCEEDED(webError_) &&
+            (!webReady_ || !webBridgeReady_)) return;
         StartupResult result;
         {
             std::lock_guard<std::mutex> lock(startupMutex_);
@@ -2002,9 +2017,9 @@ private:
             for(HWND control:{back_,next_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,
                 componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentResources_,catalogRetry_,certInstall_,certSkip_,progress_})
                 if(control)ShowWindow(control,SW_HIDE);
-            // Keep the placeholder hidden during startup so the native status
-            // remains visible until the WebView has actually navigated.
-            const bool showPlaceholder=!StartupLoading();
+            // Preserve an already displayed language WebView. For a new host,
+            // keep the empty placeholder hidden until it has navigated.
+            const bool showPlaceholder=reuseLanguageWeb_ || !StartupLoading();
             if (webHost_) ShowWindow(webHost_,showPlaceholder?SW_SHOWNA:SW_HIDE);
             web_.SetVisible(showPlaceholder);
             return;
@@ -4313,7 +4328,19 @@ private:
         }
         DestroyWindow(window);
     }
+    void ShowDeferredControllerWindow() {
+        if (!controllerWindowDeferred_) return;
+        controllerWindowDeferred_=false;
+        KillTimer(window,kControllerWebTimer);
+        ShowWindow(window,SW_SHOW);
+    }
+    void ShowReadyControllerWindow() {
+        if (webReady_ && webBridgeReady_) ShowDeferredControllerWindow();
+    }
     void WebFailure(HRESULT hr) {
+        reuseLanguageWeb_=false;
+        nativeStartupFallback_=true;
+        ShowDeferredControllerWindow();
         webError_ = FAILED(hr) ? hr : E_FAIL;
         webReady_ = false;
         webBridgeReady_ = false; webState_.Reset();
@@ -4340,6 +4367,8 @@ private:
         if (message==L"ready") {
             webBridgeReady_=true;
             SyncWebViewState();
+            ShowReadyControllerWindow();
+            CompleteStartupIfReady();
 #ifdef _DEBUG
             MaybeStartDebugDemo();
 #endif
@@ -4466,30 +4495,40 @@ private:
     }
     void InitializeWebView() {
         if (NativeDemo()) return;
-        web_.Start(window,webHost_,gInstance,PRIMARYLANGID(gLanguage)==LANG_RUSSIAN,L"InstallerWebView2",true,{
+        const WizardUi::WebHost::Events events{
             this,
             [](void* context) { static_cast<Installer*>(context)->OnWebReady(); },
             [](void* context,HRESULT hr) { static_cast<Installer*>(context)->WebFailure(hr); },
             [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->HandleWebMessage(message); }
-        });
-        // Keep native status visible until the WebView has navigated.
+        };
+        if (reuseLanguageWeb_) {
+            const HRESULT hr=web_.NavigateSetupDocument(PRIMARYLANGID(gLanguage)==LANG_RUSSIAN,events);
+            if (FAILED(hr)) { web_.Close(); WebFailure(hr); return; }
+        } else web_.Start(window,webHost_,gInstance,PRIMARYLANGID(gLanguage)==LANG_RUSSIAN,L"InstallerWebView2",true,events);
+        // The reused language WebView remains visible during navigation.
         if (StartupLoading() && page_==Page::Welcome && controlsReady_) ShowContentControls();
     }
     void OnWebReady() {
         KillTimer(window,kFadeTimer);
         transitioning_=false;
         webReady_=true; webError_=S_OK;
+        reuseLanguageWeb_=false;
         UpdateErrorPulseTimer();
         if (StartupLoading() && page_==Page::Welcome) {
-            // Старт ещё идёт: кнопки остаются скрытыми, видна только страница загрузки.
+            // Make the WebView child visible before revealing its top-level
+            // window; otherwise the empty native surface can flash on handoff.
             ShowContentControls();
             SyncWebViewState();
+            ShowReadyControllerWindow();
+            CompleteStartupIfReady();
             ResumeVersionCheckAfterWeb();
             InvalidateContent();
             return;
         }
         SetPage(page_);
         SyncWebViewState();
+        ShowReadyControllerWindow();
+        CompleteStartupIfReady();
 #ifdef _DEBUG
         MaybeStartDebugDemo();
 #endif
@@ -4763,10 +4802,10 @@ private:
                 DrawLabel(dc,L"GlassPlatform",Box(46,32,300,35),font_,white);
             return;
         }
-        if (StartupLoading() && !webReady_) {
+        if (StartupLoading() && !webReady_ && nativeStartupFallback_) {
             DrawStartupStatus(dc,PRIMARYLANGID(gLanguage)==LANG_RUSSIAN
-                ? L"Подготовка установщика: проверяем систему и установленные компоненты…"
-                : L"Preparing setup: checking your system and installed components…");
+                ? L"Проверяем систему и установленные компоненты…"
+                : L"Checking your system and installed components…");
             return;
         }
         // Do not flash native Checking before the real WebView Checking page,
@@ -5019,7 +5058,7 @@ private:
         }
         downloads_.Stop();
         KillTimer(window,kProductDownloadTimer);
-        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer);
+        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kControllerWebTimer);
         for (HWND button : {languageNext_,languageCancel_})
             if (button && IsWindow(button)) WizardTheme::DetachButtonScope(button);
         KillTimer(window,kInstallTimer); KillTimer(window,kFadeTimer); KillTimer(window,kHeroTimer); KillTimer(window,kWebWaitTimer);
@@ -5355,6 +5394,11 @@ private:
             break;
         case WM_TIMER:
             if(w==kLanguageWebTimer) { LanguageWebFailure(); return 0; }
+            if(w==kControllerWebTimer) {
+                KillTimer(window,kControllerWebTimer);
+                if(controllerWindowDeferred_) { web_.Close(); WebFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT)); CompleteStartupIfReady(); }
+                return 0;
+            }
             if(w==kProductDownloadTimer) {
                 if(page_!=Page::Components){KillTimer(window,kProductDownloadTimer);return 0;}
                 ReconcileDownloads();UpdateDownloadProgress();NoteDownloadsPrepared();
@@ -5377,8 +5421,10 @@ private:
             } else if (w==kHeroTimer && !webReady_ && page_==Page::Error) {
                 InvalidateContent();
             } else if (w==kWebWaitTimer) {
-                InstallLog::Line(L"WebView2 did not become ready in time; version check continues");
-                ResumeVersionCheckAfterWeb();
+                InstallLog::Line(L"WebView2 did not become ready in time; version check continues with native fallback");
+                if (versionCheckAwaitingWeb_ && !webReady_) {
+                    web_.Close(); WebFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                } else ResumeVersionCheckAfterWeb();
             }
             return 0;
         case WM_SYSCOMMAND: if ((w & 0xfff0)==SC_CLOSE) { RequestClose(); return 0; } break;

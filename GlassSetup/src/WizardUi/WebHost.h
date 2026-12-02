@@ -25,6 +25,8 @@ public:
     void Start(HWND parent, HWND host, HINSTANCE resources, bool russian,
         const wchar_t* profile, bool suppressBrowserKeys, Events events,
         const wchar_t* documentUrl = nullptr);
+    // Reuse an initialized controller for the built-in Setup document only.
+    HRESULT NavigateSetupDocument(bool russian, Events events) noexcept;
     void Close() noexcept;
     void SetBounds(RECT bounds) noexcept;
     void SetVisible(bool visible) noexcept;
