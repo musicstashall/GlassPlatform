@@ -181,14 +181,11 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         try
         {
             var compositor = GetWin10Compositor();
-            // Transparent BLACK обязателен: transparent white не premultiplied и на Win10
-            // даёт белую haze-поверхность при runtime-смене темы корня. В Light alpha=1
-            // удерживает именно SystemBackdrop composition surface; AC18 ошибочно проверял
-            // alpha=1 на XAML RootGrid и не затрагивал эту оптимизируемую host surface.
-            var alpha = AppThemeVisualResolver.ResolveIsDarkMode() ? (byte)0 : (byte)1;
-            _win10TransparentBrush = compositor.CreateColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+            // Явная premultiplied transparent-black кисть остаётся одинаковой для обеих тем.
+            // AC19 доказал, что alpha=1 на SystemBackdrop host не исправляет Light surface.
+            _win10TransparentBrush = compositor.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
             target.SystemBackdrop = _win10TransparentBrush;
-            StartupPhaseTrace.Mark($"backdrop:win10-host-brush=transparent-black-a{alpha:X2}");
+            StartupPhaseTrace.Mark("backdrop:win10-host-brush=transparent-black-a00");
         }
         catch (Exception ex)
         {
@@ -234,22 +231,11 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         try
         {
-            var dark = AppThemeVisualResolver.ResolveIsDarkMode();
-            var theme = dark ? SystemBackdropTheme.Dark : SystemBackdropTheme.Light;
+            var theme = AppThemeVisualResolver.ResolveIsDarkMode()
+                ? SystemBackdropTheme.Dark
+                : SystemBackdropTheme.Light;
             if (_configuration.Theme != theme)
                 _configuration.Theme = theme;
-
-            if (_win10TransparentBrush is { } brush)
-            {
-                var alpha = dark ? (byte)0 : (byte)1;
-                var color = brush.Color;
-                if (color.A != alpha || color.R != 0 || color.G != 0 || color.B != 0)
-                {
-                    brush.Color = Color.FromArgb(alpha, 0, 0, 0);
-                    WindowBackdropDiagnostics.WriteLine(
-                        $"win10 host brush: transparent-black-a{alpha:X2} dark={dark}");
-                }
-            }
         }
         catch (Exception ex)
         {

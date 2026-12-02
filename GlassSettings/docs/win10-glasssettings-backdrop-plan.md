@@ -1026,6 +1026,33 @@ AC19 сначала возвращает известный исправный D
 `brush=transparent-black-a01`, `bg=#00000000`, ET4 `flags=0x200`/ET3 `flags=0x202`; caption —
 `preferred=skipped-win10(...)`, без `PreferredTheme` exception.
 
+#### 7.21. Результат AC19 и AC20: DWM transparency handshake для Light
+
+Седьмой лог подтвердил восстановление baseline и сузил Light-причину:
+
+- Dark Blur/Acrylic снова работают; Dark startup splash имеет varied material pixels (`l=60`);
+- все 14 native writes имеют client clip `0x00000000`, «уши» больше не воспроизведены;
+- отложенные Win10 titlebar colors проходят с `preferred=skipped-win10(...)`; нет
+  `SURFACE_BEING_RENDERED`, XAML unhandled или native fault;
+- Light host alpha=1 не помог: Acrylic/Blur после обычного Light XAML frame возвращаются к
+  `l=254`; Windows Dark включает material, возврат Windows Light снова его выключает;
+- при Light restart сразу после shell reveal material кратко присутствует (`screen l=75`), но
+  следующая Light composition-сцена/overlay снова представляет белую redirection surface.
+  Значит SWCA, clip и размер исправны; теряется alpha-aware режим WinUI HWND surface.
+
+AC20 заменяет бесполезный host alpha=1 на стандартный WinUI 3 transparency handshake:
+
+1. `SystemBackdrop` brush снова всегда точный transparent black (`a00`).
+2. После успешной Light ET3/ET4 записи native включает `DwmEnableBlurBehindWindow` с крошечным
+   регионом `(-2,-2)-(-1,-1)` вне client area. Видимого legacy blur этот регион не рисует, но
+   переводит redirection surface в alpha-aware DWM composition; материал продолжает задавать SWCA.
+3. Для Dark и ET0 handshake выключается, поэтому проверенный Dark path и solid fallback не меняются.
+4. Результат HRESULT диагностируется в каждой записи как `dwmBlur=on(0x00000000)` или
+   `off(0x00000000)`. Это не повтор отвергнутого WM_ERASEBKGND/PatBlt: GDI paint path не меняется.
+
+Такой порядок соответствует прозрачным WinUI 3 backdrop implementations WinUIEx/Starward:
+transparent composition brush + `DwmEnableBlurBehindWindow` с off-client blur region.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1054,14 +1081,15 @@ AC19 сначала возвращает известный исправный D
 
 ## 8. Статус работ
 
-> **Э1-AC19 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Из AC18 откачены регрессивные recipe/root
-> изменения; минимальная Light alpha перенесена на настоящий SystemBackdrop composition brush.
-> Win10 caption получает отложенные цвета без `PreferredTheme`. Разбор — §7.20.
+> **Э1-AC20 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Dark/frame/titlebar baseline восстановлен;
+> для Light добавлен alpha-aware DWM transparency handshake с off-client blur region.
+> Win10 caption получает отложенные цвета без `PreferredTheme`. Разбор — §7.21.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC19 | Откат AC18 recipe/root regression; Light host brush alpha=1; splash-only reassert; deferred Win10 colors без PreferredTheme | **сделано** (2026-11-30, нужен прогон 18363) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
+| Э1-AC20 | Light DwmEnableBlurBehindWindow transparency handshake; host снова a00; HRESULT diagnostics | **сделано** (2026-11-30, нужен прогон 18363) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC19 | Откат AC18 recipe/root regression; Light host brush alpha=1; splash-only reassert; deferred Win10 colors без PreferredTheme | **проверено частично** (2026-11-30; регрессии исправлены, Light не исправлен) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC18 | Стандартные ET3/ET4 flags без root-private blur rect; Light root alpha=1; read-only post-frame probe; Win10-safe titlebar | **проверено, регрессия** (2026-11-30; Light не исправлен, Dark splash и frame сломаны) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC17 | Transparent-black RootGrid; post-Rendered ET3/ET4 reassert; финальный DWM flush после restore; retry caption после surface transaction | **проверено, недостаточно** (2026-11-30; Light не исправлен, titlebar retry небезопасен) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC16 | Видимый DWM commit ET3/ET4; splash без полнооконной Background surface; запрет reentrant top-level dialogs | **сделано** (2026-11-30, нужен прогон 18363) | `GlassShared/{include/Helpers/SwcaBackdrop.h,src/SwcaBackdrop.cpp}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService,AppSettingsDialogService}.cs`, `MainWindow.xaml{,.cs}` |
@@ -1110,13 +1138,12 @@ AC19 сначала возвращает известный исправный D
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC19 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.20: в Light `brush=transparent-black-a01`,
-   `bg=#00000000`, ET3 `flags=0x202`, ET4 `flags=0x200`; в Dark brush оканчивается на `a00`.
-   Есть только `win10: splash-frame-reassert`; scene/theme/overlay путь остаётся read-only.
+1. **Регресс Э4** — нужен прогон Э1-AC20 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.21: brush всегда `transparent-black-a00`; Light ET3/ET4
+   имеют `dwmBlur=on(0x00000000)`, Dark и ET0 — `dwmBlur=off(0x00000000)`. Сохраняются
+   ET3 `flags=0x202`, ET4 `flags=0x200`, `clip=0x00000000` и splash-only reassert.
    Caption должен дать `preferred=skipped-win10(...)`, без `SURFACE_BEING_RENDERED` и XAML
-   unhandled; resize frame не должен показывать «уши». `reason=system et=0 state=0` остаётся
-   без material commit; `read=unavailable(87)` на 18363 допустим.
+   unhandled; resize frame не должен показывать «уши». `read=unavailable(87)` на 18363 допустим.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),
