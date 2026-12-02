@@ -13,8 +13,9 @@
 | Windows 10 | Blur | SWCA `ACCENT_ENABLE_BLURBEHIND` (ET3) |
 | Windows 10 | Mica / MicaAlt | Нормализуется в Acrylic |
 
-На Windows 10 каналом `WCA_ACCENT_POLICY` владеет только
-`Win10SwcaBackdropService`. Контроллеры WinUI там не создаются, потому что их одновременная
+На Windows 10 каналом `WCA_ACCENT_POLICY` каждого HWND владеет один native SWCA-сервис:
+`Win10SwcaBackdropService` для главного окна или `Win10AcrylicWindowBackdropService` для окна
+визуальной настройки текста. Контроллеры WinUI там не создаются, потому что их одновременная
 работа с ручным SWCA приводит к взаимной перезаписи accent policy. `GlassWindowBackdrop`
 подключает composition target и задаёт host-кисть, но не владеет самим материалом.
 
@@ -35,6 +36,15 @@
 использует Dark composition semantics, чтобы светлая XAML redirection surface не стала
 непрозрачной; внутренний root хранит фактическую пользовательскую тему. В System оба корня
 используют тему интерфейса.
+
+## Окно визуальной настройки текста
+
+`TextVisualTuningWindow` всегда использует Acrylic независимо от `WindowBackdrop` главного окна.
+На Windows 11 это `DesktopAcrylicBackdrop`; на Windows 10 — отдельный per-window
+`Win10AcrylicWindowBackdropService` с тем же ET4-профилем, policy/fallback, startup reassert,
+composition commit и синхронизацией client clip, что и у главного окна. Внешний `RootGrid`
+использует Dark composition semantics, а вложенный `ThemeSceneRoot` сохраняет выбранную тему UI.
+При закрытии окна subclass, session notification и native accent снимаются.
 
 ## Фон и fallback
 
@@ -65,7 +75,7 @@ System, а корню возвращается непрозрачный фон.
 ## Изменение размеров
 
 ET3/ET4 используют `ACCENT_ENABLE_BLUR_RECT` (`0x200`; для Blur итоговый набор включает `0x202`).
-DWM хранит client clip отдельно от размеров HWND, поэтому `Win10SwcaBackdropService`:
+DWM хранит client clip отдельно от размеров HWND, поэтому оба Win10 SWCA-сервиса:
 
 1. отмечает начало `WM_ENTERSIZEMOVE`;
 2. после `DefSubclassProc(WM_WINDOWPOSCHANGED)` синхронизирует accent clip с текущей client area;
@@ -77,7 +87,8 @@ DWM хранит client clip отдельно от размеров HWND, поэ
 ## Основные файлы
 
 - `Services/GlassWindowBackdrop.cs` — composition host Windows 10 и системные контроллеры Windows 11.
-- `Services/Win10SwcaBackdropService.cs` — режим, policy, lifecycle и resize Windows 10.
+- `Services/Win10SwcaBackdropService.cs` — режим главного окна, policy, lifecycle и resize Windows 10.
+- `Services/Win10AcrylicWindowBackdropService.cs` — фиксированный Acrylic вспомогательного окна.
 - `Services/Win10BackdropProfile.cs` — ET3/ET4 и tint.
 - `Services/WindowBackdropService.cs` — подключение, fallback и in-app chrome.
 - `Services/NativeHostInterop.Backdrop.cs` — managed/native контракт.

@@ -11,8 +11,8 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Composition host окна и системные контроллеры backdrop.
-/// На Windows 10 объект нужен только для прозрачности XAML-island: материалом единолично
-/// владеет <see cref="Win10SwcaBackdropService"/> через WCA_ACCENT_POLICY. На Windows 11
+/// На Windows 10 объект нужен только для прозрачности XAML-island: материалом каждого HWND
+/// единолично владеет соответствующий native SWCA-сервис через WCA_ACCENT_POLICY. На Windows 11
 /// материалом по-прежнему владеют штатные Mica/DesktopAcrylicController.
 /// </summary>
 public sealed class GlassWindowBackdrop : SystemBackdrop
@@ -33,6 +33,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private static IntPtr _windowsDispatcherQueueController;
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
+
+    internal event EventHandler? TargetConnectionChanged;
 
     internal bool IsTargetConnected => _target is not null;
 
@@ -57,7 +59,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         {
             AttachWin10HostBrush(connectedTarget);
             SynchronizeConfigurationTheme();
-            Win10SwcaBackdropService.OnTargetChanged(this);
+            NotifyWin10TargetConnectionChanged();
         }
         else
         {
@@ -75,7 +77,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         base.OnTargetDisconnected(disconnectedTarget);
 
         if (_win10)
-            Win10SwcaBackdropService.OnTargetChanged(this);
+            NotifyWin10TargetConnectionChanged();
     }
 
     protected override void OnDefaultSystemBackdropConfigurationChanged(
@@ -141,6 +143,13 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         SynchronizeConfigurationTheme();
         UpdateWin10HostBrush();
         return _target is not null && _win10HostBrush is not null;
+    }
+
+    private void NotifyWin10TargetConnectionChanged()
+    {
+        Win10SwcaBackdropService.OnTargetChanged(this);
+        try { TargetConnectionChanged?.Invoke(this, EventArgs.Empty); }
+        catch { /* lifecycle observer не должен ронять composition callback */ }
     }
 
     private void AttachWin10HostBrush(ICompositionSupportsSystemBackdrop target)

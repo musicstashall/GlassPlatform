@@ -48,6 +48,7 @@ public sealed partial class TextVisualTuningWindow : Window
     private readonly WizardPreviewCacheStore _previewCache = new();
     private readonly WizardPreviewMapRenderer _mapRenderer;
     private ModalChildWindowScope? _modalScope;
+    private Win10AcrylicWindowBackdropService? _win10AcrylicBackdrop;
     private WizardPageView? _currentPageView;
     private bool _chromeReady;
     private bool _pageTransitionRunning;
@@ -168,6 +169,8 @@ public sealed partial class TextVisualTuningWindow : Window
     {
         _engine.SelectionChanged -= OnEngineSelectionChanged;
         DetachThemeSubclass();
+        _win10AcrylicBackdrop?.Dispose();
+        _win10AcrylicBackdrop = null;
         _modalScope?.Dispose();
         _modalScope = null;
     }
@@ -269,6 +272,12 @@ public sealed partial class TextVisualTuningWindow : Window
 
     private void RefreshThemeChrome()
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            AppThemeService.ApplyFromRegistry(ThemeSceneRoot);
+            _win10AcrylicBackdrop?.Refresh(forceNativeWrite: true);
+        }
+
         if (_currentPageView is not null)
             ApplyPromptThemeBrush(_currentPageView.PromptText);
 
@@ -329,13 +338,27 @@ public sealed partial class TextVisualTuningWindow : Window
 
     private void ApplyAcrylicBackdrop()
     {
+        if (Win10SwcaBackdropService.IsApplicable())
+        {
+            // Внешний root нужен только composition surface; controls сохраняют AppTheme
+            // во внутренней сцене. Режим главного окна здесь намеренно не читается.
+            AppThemeService.ApplyFromRegistry(ThemeSceneRoot);
+            _win10AcrylicBackdrop = Win10AcrylicWindowBackdropService.TryAttach(
+                this,
+                RootGrid,
+                ThemeSceneRoot);
+            if (_win10AcrylicBackdrop is null)
+                WindowBackdropService.ApplySolidRootBackground(RootGrid);
+            return;
+        }
+
         try
         {
             SystemBackdrop = new DesktopAcrylicBackdrop();
         }
         catch
         {
-            // оставляем фон по умолчанию
+            WindowBackdropService.ApplySolidRootBackground(RootGrid);
         }
     }
 
