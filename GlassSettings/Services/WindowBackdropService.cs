@@ -134,7 +134,7 @@ public static class WindowBackdropService
 
     /// <summary>
     /// Синхронизация подложки после смены темы (RootGrid.ActualThemeChanged): пока материал
-    /// активен — фона нет (сквозь него видно системный материал), иначе — solid текущей темы;
+    /// активен — transparent root (сквозь него видно системный материал), иначе — solid текущей темы;
     /// заодно пересчитывается FallbackColor контроллера.
     /// </summary>
     public static void SyncRootBackground(Window window, Grid rootGrid)

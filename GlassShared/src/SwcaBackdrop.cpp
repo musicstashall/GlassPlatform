@@ -476,30 +476,38 @@ namespace Shared::SwcaBackdrop
 
             const BOOL okGrow = SetWindowPos(hwnd, nullptr, 0, 0, w + 1, h, kKickFlags);
             BOOL okRestore = FALSE;
+            HRESULT growFlushHr = S_OK;
+            HRESULT restoreFlushHr = S_OK;
             if (okGrow)
             {
-                // flush=false — для смены тинта: пересборку accent делает сам udwm на
-                // обновлении размера, а DwmFlush здесь только ждал бы кадр (до 16 мс)
-                // на потоке-владельце каждого окна.
+                // Grow должен стать отдельным DWM size update, иначе DWM может склеить w+1→w
+                // и не пересобрать CAccent. После restore нужен второй flush: прежний код
+                // возвращал ok(flush), пока финальный размер/новая XAML surface ещё не были
+                // представлены compositor-у.
                 if (flush)
-                    (void)DwmFlush();
+                    growFlushHr = DwmFlush();
                 okRestore = SetWindowPos(hwnd, nullptr, 0, 0, w, h, kKickFlags);
+                if (flush && okRestore)
+                    restoreFlushHr = DwmFlush();
             }
 
             if (!hadSizeMoveProp)
                 RemovePropW(hwnd, kWin10InSizeMoveProp);
 
-            const bool committed = okGrow != FALSE && okRestore != FALSE;
+            const bool committed = okGrow != FALSE && okRestore != FALSE
+                && SUCCEEDED(growFlushHr) && SUCCEEDED(restoreFlushHr);
             if (log)
             {
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d",
+                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d growHr=0x%08X restoreHr=0x%08X",
                     hwnd,
                     w,
                     h,
                     committed ? 1 : 0,
-                    flush ? 1 : 0);
+                    flush ? 1 : 0,
+                    static_cast<unsigned>(growFlushHr),
+                    static_cast<unsigned>(restoreFlushHr));
             }
             return committed;
         }

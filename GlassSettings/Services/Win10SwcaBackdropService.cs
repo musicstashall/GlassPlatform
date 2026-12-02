@@ -5,6 +5,8 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 using Windows.UI.ViewManagement;
 using WinRT.Interop;
 
@@ -209,6 +211,28 @@ internal static class Win10SwcaBackdropService
     public static void Refresh(bool materialPolicyChanged = false) =>
         ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
 
+    /// <summary>
+    /// Перезаписать текущий ET после того, как WinUI уже отрисовал новую XAML-сцену/тему.
+    /// До Rendered WinUI 3 может пересоздать light content-surface уже после успешного SWCA,
+    /// поэтому startup и ActualThemeChanged вызывают этот узкий post-frame reassert.
+    /// </summary>
+    public static bool ReassertVisibleAfterFrame(string phase)
+    {
+        if (_window is not { } window || !window.AppWindow.IsVisible
+            || _mode == AppWindowBackdropMode.System)
+        {
+            return false;
+        }
+
+        _lastAccentAttempt = null;
+        WindowBackdropDiagnostics.WriteLine($"win10: post-frame-reassert mode={_mode} phase={phase}");
+        ApplyCurrent(
+            refreshPolicy: true,
+            forceCompositionCommit: true,
+            flushCompositionCommit: true);
+        return true;
+    }
+
     internal static void OnTargetChanged(GlassWindowBackdrop backdrop)
     {
         if (_window is not { } window)
@@ -321,14 +345,14 @@ internal static class Win10SwcaBackdropService
         {
             // Hidden prime уже записал policy, но не мог commit-нуть невидимый HWND. При
             // visible confirmation SWCA write дедуплицируем, а DWM size commit всё равно нужен.
-            if (forceCompositionCommit && _visibleCompositionCommitPending)
+            var visible = IsWindowVisible(_hwnd);
+            if (_visibleCompositionCommitPending && (forceCompositionCommit || visible))
             {
-                var committed = NativeHostInterop.CommitWin10WindowBackdrop(
-                    _hwnd,
-                    flushCompositionCommit);
+                var flush = flushCompositionCommit || visible;
+                var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush);
                 _visibleCompositionCommitPending = !committed;
                 _lastCompositionCommit = committed
-                    ? (flushCompositionCommit ? "ok(flush,dedup)" : "ok(dedup)")
+                    ? (flush ? "ok(flush,dedup)" : "ok(dedup)")
                     : "fail(dedup)";
                 TraceWrite("commit-dedup", effectType, default);
             }
@@ -393,17 +417,19 @@ internal static class Win10SwcaBackdropService
         _lastCompositionCommit = "n/a";
         var materialApplied = (effectType == Win10BackdropProfile.EffectTypeBlur
             || effectType == Win10BackdropProfile.EffectTypeAcrylic) && result.IsApplied;
-        if (materialApplied && !IsWindowVisible(_hwnd))
+        var visible = IsWindowVisible(_hwnd);
+        if (materialApplied && !visible)
             _visibleCompositionCommitPending = true;
 
-        if (forceCompositionCommit && materialApplied)
+        // Любая реальная ET3/ET4 запись на уже видимом HWND требует commit. Это не общий
+        // flush для reapply: AccentKey-dedup выше не допускает сюда неизменившиеся записи.
+        if ((forceCompositionCommit || visible) && materialApplied)
         {
-            var committed = NativeHostInterop.CommitWin10WindowBackdrop(
-                _hwnd,
-                flushCompositionCommit);
+            var flush = flushCompositionCommit || visible;
+            var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush);
             _visibleCompositionCommitPending = !committed;
             _lastCompositionCommit = committed
-                ? (flushCompositionCommit ? "ok(flush)" : "ok")
+                ? (flush ? "ok(flush)" : "ok")
                 : "fail";
         }
         else if (effectType == Win10BackdropProfile.EffectTypeNone && result.IsApplied)
@@ -421,8 +447,16 @@ internal static class Win10SwcaBackdropService
         {
             if (owner != MaterialOwner.None)
             {
-                if (root.Background is not null)
-                    root.Background = null;
+                // null оставляет WinUI право очистить корневую content-surface цветом темы.
+                // На 18363 это даёт ровно белый Light splash/кадр поверх исправного SWCA.
+                // Явная premultiplied transparent-black кисть покрывает весь XAML root альфой 0
+                // и пропускает native accent независимо от RequestedTheme.
+                if (root.Background is not SolidColorBrush brush
+                    || brush.Color.A != 0 || brush.Color.R != 0
+                    || brush.Color.G != 0 || brush.Color.B != 0)
+                {
+                    root.Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+                }
                 _solidDark = null;
             }
             else if (_solidDark != dark || root.Background is null)

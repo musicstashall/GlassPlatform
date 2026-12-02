@@ -926,6 +926,43 @@ Native faults нет, все четыре процесса имеют штатн
 3. Одновременно допускается только один top-level hosted dialog; повторное открытие App Settings
    получает `duplicate ignored`, не меняет TCS и не увеличивает overlay depth.
 
+### 7.18. Прогон AC16: commit до XAML frame недостаточен, Light root повторно закрывает accent
+
+Четвёртый лог подтвердил, что native API работает (`commit=ok(flush)` на старте и каждом
+UI-переходе), а dialog guard устранил зависание: открытия/закрытия сбалансированы, после каждого
+close есть `backdrop:overlay-hidden:*` с `overlay=0`. Но Light остаётся нестабильным:
+
+- оба Light startup (PID 11064/1744) после успешного visible commit дают однотонный splash
+  `c=0 lv=1 l=255`; shell и ET3/ET4 затем показываются без ожидаемого материала;
+- commit shell выполнялся **до** `WindowBlurSourceHost.Opacity=1` и скрытия splash. Аналогично,
+  theme commit выполнялся до следующего XAML frame. WinUI после этого представлял новую Light
+  content-surface и тем самым делал успешную SWCA запись визуально неактуальной;
+- поздняя запись из `Refresh` при системной смене темы имела `commit=n/a`. Именно внешний DWM
+  theme transaction после неё случайно пересобирал material, поэтому пункт 7 визуально работал,
+  а идентичный Light restart — нет;
+- `RootGrid.Background=null` не гарантирует прозрачный корневой visual: WinUI имеет право очистить
+  пустую content-surface цветом Application/Root theme. Для Light это наблюдаемый белый кадр;
+- дефект caption на снимке имеет точную managed-причину: `AppWindowTitleBar.PreferredTheme`
+  вернул `0x88980801 DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED`. Кэш записывался **до** setter,
+  поэтому последующие события считали цвета уже применёнными и не повторяли операцию.
+
+Схема AC17:
+
+1. Активный Win10 material задаёт `RootGrid.Background` явной premultiplied transparent-black
+   кистью (`#00000000`) вместо `null`; solid остаётся только для System/policy fallback.
+2. После фактического `Rendered` splash, shell, новой Root/desktop theme и закрытия overlay
+   выполняется coalesced dispatcher reassert: ET3/ET4 write → targeted size commit. DWM/SetWindowPos
+   не вызываются внутри render callback. Любая другая реальная visible ET3/ET4 write также
+   commit-ится; AccentKey-dedup не допускает flush на неизменившихся reapply.
+3. Native commit теперь ждёт DWM и после возврата исходного размера, а не только между grow и
+   restore: `ok(flush)` означает, что compositor представил финальный размер.
+4. Caption cache публикуется только после успешной записи всех AppWindowTitleBar colors. После
+   `DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED` post-frame callback повторяет применение.
+
+В PID 11064 также есть одиночный `XAML unhandled exception: 0x80004005` без stack перед ручным
+перезапуском. Данных для привязки к конкретному действию недостаточно; следующий прогон должен
+показать, исчез ли он вместе с ошибкой TitleBar surface transaction.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -954,13 +991,14 @@ Native faults нет, все четыре процесса имеют штатн
 
 ## 8. Статус работ
 
-> **Э1-AC16 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). После видимой ET3/ET4 записи выполняется
-> GlassSettings-only DWM commit; splash не создаёт полнооконную Background surface, а повторный
-> top-level dialog не может оставить hit-test штору. Разбор — §7.17.
+> **Э1-AC17 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Light root явно transparent-black;
+> после нового XAML frame ET3/ET4 получает targeted DWM commit, caption retry идёт вне render
+> transaction. Dialog single-flight подтверждён прогоном. Разбор — §7.18.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
+| Э1-AC17 | Transparent-black RootGrid; post-Rendered ET3/ET4 reassert; финальный DWM flush после restore; retry caption после surface transaction | **сделано** (2026-11-30, нужен прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |
 | Э1-AC16 | Видимый DWM commit ET3/ET4; splash без полнооконной Background surface; запрет reentrant top-level dialogs | **сделано** (2026-11-30, нужен прогон 18363) | `GlassShared/{include/Helpers/SwcaBackdrop.h,src/SwcaBackdrop.cpp}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService,AppSettingsDialogService}.cs`, `MainWindow.xaml{,.cs}` |
 | Э1-AC15 | Удалён full-window Acrylic fallback busy-шторы; application-theme до App.xaml; hidden-HWND splash prime; pixel probe splash/после overlay | **сделано** (2026-12-01, по прогону недостаточно) | `App.xaml.cs`, `Services/{AppThemeService,WindowBusyOverlayService,Win10SwcaBackdropService,WindowBackdropDiagnostics}.cs`, `MainWindow.xaml.cs` |
 | Э0 | Зонд состояния бэкдропа: accent policy, поддержка контроллеров, политика ОС, метки `backdrop:*` | **сделано** | `Native/BackdropProbeNative.cpp`, `Native/GlassSettings.Native.vcxproj{,.filters}`, `Services/NativeHostInterop.Backdrop.cs`, `Services/WindowBackdropDiagnostics.cs`, `Services/StartupPhaseTrace.cs`, `Services/WindowBackdropService.cs`, `MainWindow.xaml.cs` |
@@ -1007,13 +1045,13 @@ Native faults нет, все четыре процесса имеют штатн
 
 ## 10. Открытые вопросы
 
-1. **Регресс Э4** — нужен прогон Э1-AC16 на Windows 10 (18363, затем 19045/17763) и Win11.
-   Матрица — §9, ожидаемые строки — §7.13/§7.17: `brush=transparent-black`,
-   `reason=acrylic et=4 ... commit=ok(flush) owner=NativeAcrylic`,
-   `reason=blur et=3 ... commit=ok(flush)`, `reason=system et=0 state=0 owner=None`.
-   Первый `backdrop:splash-frame` больше не должен быть однотонным `c=0 lv=1`; повторный клик
-   настроек должен дать `app-settings-dialog: duplicate ignored`, а не второй `opening`;
-   `read=unavailable(87)` на 18363 допустим и не является отказом записи.
+1. **Регресс Э4** — нужен прогон Э1-AC17 на Windows 10 (18363, затем 19045/17763) и Win11.
+   Матрица — §9, ожидаемые строки — §7.13/§7.18: `brush=transparent-black`, `bg=#00000000`,
+   `win10: post-frame-reassert ... phase=splash-frame|shell-frame|root-theme-frame|preferences-frame|overlay-hidden-frame`, затем
+   `reason=acrylic|blur ... commit=ok(flush)`. Первый `backdrop:splash-frame` больше не должен
+   быть однотонным `c=0 lv=1`; после системной смены темы должен появиться успешный
+   `titlebar-colors`, а не только `...SURFACE_BEING_RENDERED`. `reason=system et=0 state=0`
+   остаётся без material commit; `read=unavailable(87)` на 18363 допустим.
 2. **Принудительный акрил при выключенной прозрачности** — сознательно не делаем: это обход политики ОС.
    Если понадобится, это отдельное решение, а не правка фолбэка.
 3. **Плотность акрила на Win10** (§7.9): **тёмная α 0.75** (`0xBF2B2B2B` — «ещё плотнее»),

@@ -71,9 +71,6 @@ internal static class TitleBarThemeHelper
         if (_lastTitleBarDark == dark && _lastPreferredTheme == preferred)
             return;
 
-        _lastTitleBarDark = dark;
-        _lastPreferredTheme = preferred;
-
         try
         {
             var titleBar = window.AppWindow.TitleBar;
@@ -115,6 +112,11 @@ internal static class TitleBarThemeHelper
                 titleBar.ButtonInactiveBackgroundColor = inactiveBg;
             }
 
+            // Кэш публикуем только после всех AppWindow.TitleBar writes. На Win10 смена
+            // системной темы иногда даёт DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED на
+            // PreferredTheme; прежний ранний кэш навсегда запрещал последующий retry.
+            _lastTitleBarDark = dark;
+            _lastPreferredTheme = preferred;
             GlassSettingsDiagnosticLog.Write(
                 "Theme",
                 $"titlebar-colors: dark={dark} preferred={preferred} extended={extendsContentIntoTitleBar} "
