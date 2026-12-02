@@ -1165,6 +1165,44 @@ AC25 возвращает проверенный lifecycle AC21/AC23 и пере
    и Dark она остаётся `#00000000`. Это tint backdrop-host, а не слой поверх XAML/SWCA.
 4. Dialog alpha AC24 (`#D9FCFCFC` Light / `#C0383838` Dark) сохраняется.
 
+#### 7.26. System без эффекта: обычная opaque XAML surface без чёрного startup frame (AC26)
+
+Пятнадцатый лог отделил чёрный первый кадр от SWCA полностью:
+
+- выбран `backdrop=System`, owner всё время `None`, native SWCA writes отсутствуют;
+- UI и application theme — Light, а root background уже до показа корректный `#FFF3F3F3`;
+- несмотря на это первый splash `PrintWindow` полностью чёрный (`l=0`), потому что внешний
+  composition root на Win10 безусловно принуждался к Dark и к окну был подключён прозрачный
+  `SystemBackdrop` host даже для режима «без эффекта»;
+- следовательно чёрный кадр System — штатный Dark HWND/XAML erase до первого present прозрачного
+  island, а не запоздалое применение ET3/ET4.
+
+AC26 разделяет material и no-effect lifecycle:
+
+1. При Win10 System внешний `RootGrid` получает реальную вычисленную Light/Dark тему, как и UI.
+   Принудительный Dark composition root остаётся только для Acrylic/Blur, где он необходим для
+   alpha redirection surface на 18363.
+2. При startup System `Window.SystemBackdrop` вообще не назначается. Root заранее получает solid
+   background темы, а WinUI сохраняет обычную opaque XAML-island surface. Поэтому до первого XAML
+   present Light окно очищается светлым цветом, не чёрным.
+3. Переход System→Acrylic/Blur в работающем приложении остаётся поддержан: native service создаёт
+   и подключает `GlassWindowBackdrop` по требованию через существующий `EnsureBackdrop`.
+   Обратный переход возвращает solid root; перезапуск в System снова идёт без host.
+4. Профили ET3/ET4, client clip, Light Blur host tint, hosted-dialog alpha, reapply lifecycle и
+   Win11 path не меняются. HWND-subclass/GDI paint/cloak не добавляются.
+
+Ожидаемый Light/System startup:
+
+```text
+backdrop:startup-system-opaque ... bg=solid:#FFF3F3F3 ... vis=0
+ctor:exit ... backdrop=none
+activate:begin ... backdrop=none
+backdrop:splash-frame ... pix=(None,...) ... l≈243
+```
+
+До первого runtime-перехода в Acrylic/Blur строк `backdrop:win10-host-brush` и
+`win10-swca:write` быть не должно.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1193,14 +1231,15 @@ AC25 возвращает проверенный lifecycle AC21/AC23 и пере
 
 ## 8. Статус работ
 
-> **Э1-AC25 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). AC24 GDI/XAML surfaces удалены как
-> регрессия; плотность Light Blur теперь задаётся через composition host brush без изменения
-> XAML content surface. Разбор — §7.25.
+> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис
+> только для ET4 («Акрил») и ET3 («Размытие»). «Системный» — реальное отсутствие эффекта:
+> startup без `SystemBackdrop`, с opaque surface и реальной Light/Dark composition theme.
+> Material-параметры AC25 не меняются. Разбор — §7.26.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
+| Э1-AC26 | Win10 System startup без SystemBackdrop host; opaque root в реальной UI-теме вместо принудительного Dark composition root | **сделано** (2026-11-30, нужен визуальный прогон 18363) | `MainWindow.xaml{,.cs}`, `Services/WindowBackdropService.cs` |
+| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено, принято для Acrylic/Blur** (2026-12-01) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
 | Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **проверено, нужна большая плотность** (2026-12-01) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |

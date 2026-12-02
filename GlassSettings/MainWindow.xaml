@@ -7,9 +7,10 @@
     xmlns:nav="using:GlassSettings.Navigation">
     <Grid x:Name="RootGrid">
         <!--
-            RootGrid — отдельный composition root. На Win10 он всегда Dark, чтобы WinUI не
-            представлял opaque-white Light redirection surface поверх SWCA. ThemeSceneRoot
-            хранит реальную пользовательскую Light/Dark тему и наследует её всему UI.
+            RootGrid — отдельный composition root. На Win10 он Dark только при ET3/ET4, чтобы
+            WinUI не представлял opaque-white Light redirection surface поверх SWCA. В System
+            (без эффекта) RootGrid использует реальную UI-тему и обычную opaque surface.
+            ThemeSceneRoot всегда хранит пользовательскую Light/Dark тему для controls.
         -->
         <Grid x:Name="ThemeSceneRoot">
         <Grid

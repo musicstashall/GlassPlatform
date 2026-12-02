@@ -337,8 +337,9 @@ public sealed partial class MainWindow : Window
     /// <summary>XamlRoot окна — для ContentDialog и полноэкранной шторы.</summary>
     public XamlRoot? WindowXamlRoot => RootGrid.XamlRoot;
 
-    // На Win10 внешний RootGrid намеренно держит Dark composition semantics, а этот внутренний
-    // root получает пользовательскую Light/Dark тему. На Win11 сохраняем прежний единый root path.
+    // На Win10 с ET3/ET4 внешний RootGrid держит Dark composition semantics, а внутренний root
+    // получает пользовательскую тему. В System (без эффекта) оба root используют тему UI.
+    // На Win11 сохраняем прежний единый root path.
     private FrameworkElement AppThemeRoot =>
         Win10SwcaBackdropService.IsApplicable() ? ThemeSceneRoot : RootGrid;
 
@@ -369,11 +370,15 @@ public sealed partial class MainWindow : Window
     {
         if (Win10SwcaBackdropService.IsApplicable())
         {
-            // На 18363 только Dark ActualTheme внешнего XAML root стабильно сохраняет alpha
-            // redirection surface. Визуальная тема живёт на ThemeSceneRoot и остаётся Light/Dark
-            // согласно настройке; WindowBackdrop tint также продолжает читать эту настройку.
-            if (RootGrid.RequestedTheme != ElementTheme.Dark)
-                RootGrid.RequestedTheme = ElementTheme.Dark;
+            var mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
+            // Dark composition root нужен только активному ET3/ET4: на 18363 он сохраняет
+            // alpha redirection surface. System = отсутствие эффекта и должен стартовать как
+            // обычное opaque XAML-окно в реальной Light/Dark теме, без чёрного erase-кадра.
+            var compositionTheme = mode == AppWindowBackdropMode.System
+                ? (AppThemeVisualResolver.ResolveIsDarkMode() ? ElementTheme.Dark : ElementTheme.Light)
+                : ElementTheme.Dark;
+            if (RootGrid.RequestedTheme != compositionTheme)
+                RootGrid.RequestedTheme = compositionTheme;
         }
 
         AppThemeService.ApplyFromRegistry(AppThemeRoot, source);
@@ -382,7 +387,8 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// Содержимое первого кадра: тема корня → backdrop (один раз, до показа) → DWM caption →
     /// бренд/иконка. Цвета <c>AppWindow.TitleBar.*</c> — только после Activate (см. ApplyDeferredWindowChrome).
-    /// RootGrid остаётся без фона: сквозь него и видно системный материал (F4 в плане старта).
+    /// В ET3/ET4 RootGrid остаётся прозрачным для материала; в Win10 System заранее получает
+    /// solid-фон реальной темы и остаётся обычной opaque XAML surface.
     /// </summary>
     private void ApplyStartupChrome()
     {

@@ -13,9 +13,9 @@ namespace GlassSettings.Services;
 public static class WindowBackdropService
 {
     /// <summary>
-    /// Подключить composition host до <c>Activate()</c>. На Win10 сохранённый ET3/ET4
-    /// применяется к заставке сразу после Activate; на Win11 создаётся штатный контроллер.
-    /// При показе shell <c>SystemBackdrop</c> не переприсваивается.
+    /// Подключить composition host до <c>Activate()</c> только для material-режимов.
+    /// Win10 System остаётся обычным opaque XAML-окном без SystemBackdrop; ET3/ET4 получают host.
+    /// На Win11 создаётся штатный контроллер. При показе shell backdrop не переприсваивается.
     /// </summary>
     public static void AttachStartupBackdrop(Window window, Grid rootGrid)
     {
@@ -25,17 +25,26 @@ public static class WindowBackdropService
         var win10 = Win10SwcaBackdropService.IsApplicable();
         var startupMode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
 
+        if (win10 && startupMode == AppWindowBackdropMode.System)
+        {
+            // System на Win10 — реальное отсутствие эффекта: не подключаем прозрачный
+            // SystemBackdrop host и оставляем штатную opaque XAML-island surface.
+            ApplySolidRootBackground(rootGrid);
+            WindowBackdropDiagnostics.TraceWin10Snapshot(
+                window,
+                rootGrid,
+                "backdrop:startup-system-opaque");
+            return;
+        }
+
         if (win10 || GlassWindowBackdrop.IsAnyMaterialSupported())
         {
             try
             {
-                // Win10 host подключается и в System: непрозрачный root всё равно даёт solid,
-                // зато последующий System→Blur/Acrylic не создаёт composition target на ходу.
+                // Здесь Win10 уже только ET3/ET4; System вышел ранним opaque-путём выше.
                 var backdrop = new GlassWindowBackdrop(
                     win10 ? startupMode : AppWindowBackdropMode.Acrylic);
                 window.SystemBackdrop = backdrop;
-                if (win10 && startupMode == AppWindowBackdropMode.System)
-                    ApplySolidRootBackground(rootGrid);
                 WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:host-connected");
                 // Win10: контроллера быть не должно, но target обязан иметь явно прозрачную
                 // кисть. ET3/ET4 применит Win10SwcaBackdropService сразу после Activate().
@@ -43,11 +52,7 @@ public static class WindowBackdropService
                     ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
                     : !backdrop.NeedsSolidFallback)
                 {
-                    WindowBackdropDiagnostics.TraceShort(
-                        window,
-                        win10 && startupMode == AppWindowBackdropMode.System
-                            ? "backdrop:startup-system"
-                            : "backdrop:startup");
+                    WindowBackdropDiagnostics.TraceShort(window, "backdrop:startup");
                     return;
                 }
 
