@@ -55,7 +55,6 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
     private static string _lastCompositionCommit = "n/a";
-    private static string _startupErasePaint = "pending";
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -79,10 +78,6 @@ internal static class Win10SwcaBackdropService
         // Заставка сразу получает именно сохранённый режим, а не временный Acrylic.
         _mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
         _policyBlock = ReadPolicyBlock();
-        // До первого XAML present WinUI синхронно посылает WM_ERASEBKGND. Внешний root на
-        // Win10 намеренно Dark ради alpha composition, поэтому ставим подкласс заранее и
-        // закрашиваем только этот startup gap цветом фактической UI-темы.
-        EnsureWindowSubclass();
     }
 
     public static void EnableWindowEvents()
@@ -91,24 +86,14 @@ internal static class Win10SwcaBackdropService
             return;
 
         _eventsEnabled = true;
-        if (EnsureWindowSubclass())
+        if (Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
         {
+            _subclassFn = fn;
             const uint notifyForThisSession = 0;
             _sessionNotifications = WTSRegisterSessionNotification(_hwnd, notifyForThisSession);
         }
         window.Activated += OnWindowActivated;
         window.AppWindow.Changed += OnAppWindowChanged;
-    }
-
-    private static bool EnsureWindowSubclass()
-    {
-        if (_subclassFn != IntPtr.Zero)
-            return true;
-        if (!Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
-            return false;
-
-        _subclassFn = fn;
-        return true;
     }
 
     public static void Detach()
@@ -145,7 +130,6 @@ internal static class Win10SwcaBackdropService
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
         _lastCompositionCommit = "n/a";
-        _startupErasePaint = "pending";
     }
 
     public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
@@ -582,51 +566,12 @@ internal static class Win10SwcaBackdropService
         }
     }
 
-    private static bool TryPaintStartupErase(IntPtr hwnd, IntPtr hdc)
-    {
-        if (hdc == IntPtr.Zero || !GetClientRect(hwnd, out var rect))
-        {
-            _startupErasePaint = "fail(rect)";
-            return false;
-        }
-
-        bool dark;
-        try { dark = AppThemeVisualResolver.ResolveIsDarkMode(); }
-        catch { dark = true; }
-
-        // COLORREF = 0x00BBGGRR; оба наших цвета нейтральные, поэтому каналы совпадают.
-        var brush = CreateSolidBrush(dark ? 0x00202020u : 0x00F3F3F3u);
-        if (brush == IntPtr.Zero)
-        {
-            _startupErasePaint = "fail(brush)";
-            return false;
-        }
-
-        try
-        {
-            var painted = FillRect(hdc, ref rect, brush) != 0;
-            _startupErasePaint = painted ? (dark ? "dark" : "light") : "fail(fill)";
-            return painted;
-        }
-        finally
-        {
-            _ = DeleteObject(brush);
-        }
-    }
-
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
-        const uint WM_ERASEBKGND = 0x0014;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
-
-        // RootGrid остаётся Dark для рабочей Win10 alpha composition, но UI может быть Light.
-        // До первого DComp present WinUI иначе очищает HWND чёрным. Это startup-only paint,
-        // а не попытка рисовать/переутверждать backdrop после каждого XAML кадра.
-        if (msg == WM_ERASEBKGND && !_eventsEnabled && TryPaintStartupErase(hwnd, wParam))
-            return new IntPtr(1);
 
         if (msg == WM_ENTERSIZEMOVE)
             _inSizeMove = true;
@@ -652,33 +597,10 @@ internal static class Win10SwcaBackdropService
         var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
         StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
             + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} commit={_lastCompositionCommit} startupErase={_startupErasePaint} owner={_owner} "
+            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
             + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(_window));
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
-
-    [DllImport("user32.dll")]
-    private static extern int FillRect(IntPtr hdc, ref NativeRect rect, IntPtr brush);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateSolidBrush(uint colorRef);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObject(IntPtr handle);
 
     [DllImport("wtsapi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

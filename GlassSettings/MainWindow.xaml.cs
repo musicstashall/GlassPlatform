@@ -377,7 +377,6 @@ public sealed partial class MainWindow : Window
         }
 
         AppThemeService.ApplyFromRegistry(AppThemeRoot, source);
-        WindowBackdropService.ApplyWin10SceneTint(ThemeSceneRoot);
     }
 
     /// <summary>
@@ -1526,7 +1525,6 @@ public sealed partial class MainWindow : Window
     private string DescribeThemeChrome() =>
         $"compositionRequested={RootGrid.RequestedTheme} compositionActual={RootGrid.ActualTheme} "
         + $"sceneRequested={ThemeSceneRoot.RequestedTheme} sceneActual={ThemeSceneRoot.ActualTheme} "
-        + $"sceneBg={AppThemeDiagnostics.DescribeBrush(ThemeSceneRoot.Background)} "
         + $"navActual={NavView.ActualTheme} "
         + $"dialogVisible={(HostedDialogHost.Visibility == Visibility.Visible ? 1 : 0)} "
         + $"dialogRequested={HostedDialogHost.RequestedTheme} dialogActual={HostedDialogHost.ActualTheme} "
