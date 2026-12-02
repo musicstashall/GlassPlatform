@@ -132,24 +132,53 @@ internal static class Win10SwcaBackdropService
         _lastCompositionCommit = "n/a";
     }
 
-    public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
+    /// <summary>
+    /// Готовит первый показ Win10 HWND. До SWCA корень принудительно непрозрачно-чёрный;
+    /// успешный ET3/ET4 write переключает его на transparent black в <see cref="SetOwner"/>.
+    /// Вызов выполняется только на скрытом окне и до <c>Window.Activate()</c>.
+    /// </summary>
+    public static bool PrimeSplashBeforeShow(string phase = "backdrop:splash-prime-before-show")
     {
-        if (_window is not { } window)
+        if (_window is not { } window || window.AppWindow.IsVisible)
             return false;
 
-        // Первый SWCA policy ставится ещё на скрытый HWND до Activate(), чтобы первый видимый
-        // DWM-кадр и естественный initial-size commit уже знали сохранённый ET. После Activate()
-        // запись повторяется на подключённой и видимой composition target.
-        if (forceNativeWrite)
+        SetStartupBlackBackground();
+        StartupPhaseTrace.Mark(
+            $"backdrop:startup-black | {WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
+            + WindowBackdropDiagnostics.DescribeProbe(window));
+
+        _lastAccentAttempt = null;
+        ApplyCurrent(refreshPolicy: true);
+
+        if (_owner != MaterialOwner.None)
         {
-            _lastAccentAttempt = null;
-            WindowBackdropDiagnostics.WriteLine($"win10: force-native-write mode={_mode} phase=splash-visible");
+            // ShowWindow/Activate станет первой видимой DWM transaction уже записанного policy.
+            // Не переносим hidden prime в post-Activate dedup commit: это снова дало бы позднее
+            // включение эффекта, которое пользователь видит как стартовый чёрный кадр.
+            _visibleCompositionCommitPending = false;
+            _lastCompositionCommit = "initial-show";
         }
-        ApplyCurrent(
-            forceCompositionCommit: forceNativeWrite,
-            flushCompositionCommit: forceNativeWrite);
+
+        StartupPhaseTrace.Mark(
+            $"win10-swca:primed-before-show commit={_lastCompositionCommit} owner={_owner} "
+            + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
+            + WindowBackdropDiagnostics.DescribeProbe(window));
         WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
         return true;
+    }
+
+    private static void SetStartupBlackBackground()
+    {
+        if (_root is not { } root)
+            return;
+
+        if (root.Background is not SolidColorBrush brush
+            || brush.Color.A != 255 || brush.Color.R != 0
+            || brush.Color.G != 0 || brush.Color.B != 0)
+        {
+            root.Background = new SolidColorBrush(Color.FromArgb(255, 0, 0, 0));
+        }
+        _solidDark = true;
     }
 
     public static void ApplyMode(AppWindowBackdropMode mode, bool forceNativeWrite = false)
@@ -208,39 +237,25 @@ internal static class Win10SwcaBackdropService
             WindowBackdropDiagnostics.TraceWin10Mode(window, _root, mode);
     }
 
-    public static void Refresh(bool materialPolicyChanged = false) =>
-        ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
-
-    /// <summary>
-    /// Единственный post-frame write, который оставляем: на 18363 hidden/visible prime до
-    /// первого XAML кадра не включает материал заставки даже в рабочем Dark path. AC17
-    /// подтверждал эффект после этой записи; общие theme/overlay reassert из AC18 не возвращаем.
-    /// </summary>
-    public static bool ReassertStartupSplashAfterFrame()
+    public static void Refresh(bool materialPolicyChanged = false)
     {
-        if (_window is not { } window || !window.AppWindow.IsVisible
-            || _mode == AppWindowBackdropMode.System)
-        {
-            return false;
-        }
-
-        _lastAccentAttempt = null;
-        WindowBackdropDiagnostics.WriteLine($"win10: splash-frame-reassert mode={_mode}");
-        ApplyCurrent(
-            refreshPolicy: true,
-            forceCompositionCommit: true,
-            flushCompositionCommit: true);
-        return true;
+        // Startup до reveal не переписывает уже primed policy на видимом HWND.
+        // После reveal EnableWindowEvents разрешает обычные runtime refresh/reapply.
+        if (!_eventsEnabled)
+            return;
+        ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
     }
 
     internal static void OnTargetChanged(GlassWindowBackdrop backdrop)
     {
-        if (_window is not { } window)
+        // До reveal startup policy уже записан на скрытый HWND. Configuration callback от
+        // первого Activate не должен превращаться в запоздалый visible SWCA write.
+        if (!_eventsEnabled || _window is not { } window)
             return;
 
         window.DispatcherQueue.TryEnqueue(() =>
         {
-            if (_window == window && ReferenceEquals(window.SystemBackdrop, backdrop))
+            if (_eventsEnabled && _window == window && ReferenceEquals(window.SystemBackdrop, backdrop))
                 ApplyCurrent(refreshPolicy: true);
         });
     }
