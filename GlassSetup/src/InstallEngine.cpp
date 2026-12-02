@@ -40,6 +40,35 @@ namespace {
 
 namespace GP = GlassShared::GlassPlatformTask;
 
+// Written only after the selected platform MSI transactions have committed.
+// One machine-wide 64-bit registry view is shared by x86/x64 Settings.
+bool SavePlatformWindowsBuild(bool x64, bool x86) noexcept {
+    if (!x64 && !x86) return true;
+    const DWORD build = GlassInstallUtil::WindowsBuildNumber();
+    if (!build) return false;
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\StanislavKa\\GlassPlatform\\Installer", 0,
+        nullptr, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return false;
+    bool ok = true;
+    if (x64) ok = RegSetValueExW(key, L"PlatformWindowsBuildX64", 0, REG_DWORD,
+        reinterpret_cast<const BYTE*>(&build), sizeof(build)) == ERROR_SUCCESS && ok;
+    if (x86) ok = RegSetValueExW(key, L"PlatformWindowsBuildX86", 0, REG_DWORD,
+        reinterpret_cast<const BYTE*>(&build), sizeof(build)) == ERROR_SUCCESS && ok;
+    RegCloseKey(key);
+    return ok;
+}
+
+void ClearPlatformWindowsBuild(bool x64, bool x86) noexcept {
+    if (!x64 && !x86) return;
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\StanislavKa\\GlassPlatform\\Installer", 0,
+        KEY_SET_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return;
+    if (x64) (void)RegDeleteValueW(key, L"PlatformWindowsBuildX64");
+    if (x86) (void)RegDeleteValueW(key, L"PlatformWindowsBuildX86");
+    RegCloseKey(key);
+}
+
 bool ProductWasSnapshotted(const GlassInstallRollback::SessionState& state, const wchar_t* code) noexcept {
     if (!code) return false;
     for (const auto& product : state.oldProducts)
@@ -775,6 +804,15 @@ DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
     if(self->mixedOpenGlass_&&!self->succeeded_&&!self->rollbackSession_.workspaceDir.empty()) {
         self->preserveSnapshot_=true;
         InstallLog::LineFormat(L"Incomplete mixed plan: recovery snapshot retained at %s",self->rollbackSession_.workspaceDir.c_str());
+    }
+    if (self->succeeded_)
+        ClearPlatformWindowsBuild(self->selection_.Removes(0), self->selection_.Removes(1));
+    if (self->succeeded_ && (self->selection_.platform64 || self->selection_.platform32)) {
+        if (!SavePlatformWindowsBuild(self->selection_.platform64, self->selection_.platform32)) {
+            const bool ru = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN;
+            self->AddFinishWarning(ru ? L"Не удалось сохранить версию Windows" : L"Windows version could not be recorded",
+                ru ? L"Уведомление об обновлении Windows может быть недоступно." : L"The Windows upgrade notice may be unavailable.");
+        }
     }
     if(self->succeeded_&&(self->selection_.removeMask||self->selection_.secureUxThemeRemove)) {
         if(!GlassMaintenanceCache::CollectAfterRemoval())

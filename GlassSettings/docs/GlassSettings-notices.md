@@ -233,7 +233,7 @@
 
 **Мульти-notice:** pinned legacy-полосы в зеркале сортируются по порядку в `HomeNoticeHost` (yellow → update). Green на Обзоре — отдельный informational epoch (не в pinned-стеке).
 
-**Update-notice (OpenGlass):** координатор [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs). Severity — **Warning** (жёлтый caution). Notice скрывается крестиком до **новой** pending-версии: в реестре `OpenGlassUpdateNoticeDismissedVersion` (сравнивается с `PendingVersion`). Карточка «Подсистемы» и спойлер OpenGlass на **Система** (третья подстрока): точка + ссылка «новая версия …», пока есть `PendingUrl` — **всегда**, независимо от dismiss notice. Показ notice на shell-страницах — после `NavFrame.Navigated` (defer `Loaded`), иначе зеркало сбрасывается `OnPageNavigated`. Кнопка «Скачать» / ссылка → `Launcher.OpenUriAsync(pendingUrl)`.
+**Update-notice (OpenGlass):** координатор [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs). Severity — **Warning** (жёлтый caution). Notice скрывается крестиком до **новой** pending-версии: в реестре `OpenGlassUpdateNoticeDismissedVersion` (сравнивается с `PendingVersion`). Карточка «Подсистемы» и спойлер OpenGlass на **Система** (третья подстрока): точка + ссылка «новая версия …», пока есть `PendingUrl` — **всегда**, независимо от dismiss notice. Показ notice на shell-страницах — после `NavFrame.Navigated` (defer `Loaded`), иначе зеркало сбрасывается `OnPageNavigated`. Действие OpenGlass запускает проверенный кэшированный Setup в режиме обслуживания; Settings не устанавливает OpenGlass самостоятельно.
 
 **Оформление зеркала:** `ApplyMirrorNoticeChromeBackground`, `SurfaceStrokeColorDefaultBrush`, `ThemeShadow` (Z=12).
 
@@ -425,9 +425,9 @@ API: `CompleteAttachProcessSelectionAsync`, `NoticeViewportMirrorService.Present
 
 ## Hub Popup — отключение раздела (gate)
 
-Штора → hosted-диалог (`ConfirmThenAsync`, `manageOverlay: false`) → под шторой: `CustomizationCatalog.RemoveFlyoutSection` (удаление **всего** поддерева `Menu` / …) → `Pop` → `RefreshSessionNoticeProgrammatic`.
+Для отключения Menu Advanced страница проверяет необходимость подтверждения. При необходимости `MenuAdvancedRemoveDialogService.ConfirmThenAsync` показывает hosted-диалог и исполняет процедуру удаления; без подтверждения используется ветка удаления для текущего вида меню.
 
-Эталон: [`PopupHubPage.OnGateToggledAsync`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs), [`FlyoutSectionRemoveDialogService`](../../GlassSettings/Services/FlyoutSectionRemoveDialogService.cs).
+Исходники: [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs), [`MenuAdvancedRemoveDialogService`](../../GlassSettings/Services/MenuAdvancedRemoveDialogService.cs).
 
 ---
 
@@ -481,7 +481,7 @@ $env:NoticeSessionTrace = "1"  # session bar / dismiss / TryOpen
 | Зеркало viewport | `NoticeViewportMirrorService.cs`, `MainWindow.xaml.cs` |
 | Обзор + footer | `HomePage.xaml.cs` |
 | Процессы: штора + notice | `ProcessesPage.xaml.cs`, `RunningProcessPickerDialogService.cs` |
-| Popup hub: gate + диалог | `PopupHubPage.xaml.cs`, `FlyoutSectionRemoveDialogService.cs` |
+| Popup hub: gate + диалог | `PopupHubPage.xaml.cs`, `MenuAdvancedRemoveDialogService.cs` |
 | ComboBox + notice | `SettingsInteractionDeferral.cs` |
 | Baseline / revert | `SettingsSnapshot.cs`, `SettingsSession.cs` |
 
@@ -539,3 +539,7 @@ SecureUxTheme проверяется только при наличии заре
 запросы. Неуспешный запрос сохраняет прежний pending и не обновляет время успешной
 проверки. Приоритет одной полосы на «Обзоре»/«Системе»: OpenGlass → Glass →
 SecureUxTheme; это только очередь показа, а не объединение состояний.
+
+## Переход Windows 10 → 11
+
+`WindowsUpgradeNoticeService` показывает на «Обзоре» и «Системе» уведомление «Windows обновлен, требуется обновить или восстановить установленную платформу.», если установленный MSI платформы имеет сохранённый Setup маркер сборки Windows 10, а текущая система — Windows 11. Отсутствующий маркер не считается доказательством перехода. Кнопка запускает проверенный кэшированный Setup; ошибка кэша или запуска сообщается пользователю. Закрытие действует до следующего запуска Settings. Если shell-процессы остались в пользовательском BlockList, отдельное уведомление предлагает проверить список вручную; автоматически он не меняется. Запись маркера происходит после общего успешного завершения Setup, поэтому при частичном успехе маркер может остаться прежним. Реальный переход ОС, восстановление и UAC ещё требуют Windows VM проверки.

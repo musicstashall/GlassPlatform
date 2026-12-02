@@ -183,9 +183,9 @@ API: `GlassSettingsRegistry.ReadEnableSystemFont` / `WriteEnableSystemFont`.
 
 ---
 
-## Roadmap (осталось)
+## Ограничение
 
-1. Импорт произвольного `.theme` / `.deskthemepack`.
+Импорт произвольного `.theme` / `.deskthemepack` не реализован.
 
 ---
 

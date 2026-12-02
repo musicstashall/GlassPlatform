@@ -1780,7 +1780,8 @@ public sealed partial class HomePage : Page
 
             // Update OpenGlass можно показать до green; yellow/green — только после MarkReady.
             var showUpdateWhilePending =
-                (OpenGlassUiPolicy.IsFeatureExposedInUi()
+                WindowsUpgradeNoticeService.ShouldShow
+                || (OpenGlassUiPolicy.IsFeatureExposedInUi()
                     && ProductUpdateCoordinator.ShouldShowOpenGlassNotice
                     && ProductUpdateCoordinator.GetPendingOpenGlass() is not null)
                 || (ProductUpdateCoordinator.ShouldShowGlassNotice
@@ -1828,6 +1829,14 @@ public sealed partial class HomePage : Page
             _guardUpdateNoticeActive = false;
         }
 
+        if (!showUpdate && WindowsUpgradeNoticeService.ShouldShow)
+        {
+            showUpdate = true;
+            updateMessage = GlassSettingsResources.Get("WindowsUpgrade_Notice");
+            updateActionText = GlassSettingsResources.Get("WindowsUpgrade_Action");
+            if (!animateUpdate)
+                animateUpdate = !UpdateNoticeStrip.IsVisuallyOpen;
+        }
         if (!showUpdate
             && OpenGlassUiPolicy.IsFeatureExposedInUi()
             && ProductUpdateCoordinator.ShouldShowOpenGlassNotice

@@ -5,6 +5,7 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 1 RT_MANIFEST "app.manifest"
 IDI_APP ICON "app.ico"
 IDR_HTML RCDATA "slideshow.html"
+IDR_LANGUAGE_PAGE RCDATA "language-selection.html"
 IDR_WELCOME RCDATA "welcome_banner.png"
 IDR_GPL RCDATA "GPL-3.0.txt"
 IDR_FONT_HANDWRITTEN RCDATA "assets\\handwritten.ttf"

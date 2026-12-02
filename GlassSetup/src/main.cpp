@@ -27,6 +27,7 @@
 #include <GlassShellMenuConstants.h>
 #include "WizardTheme.h"
 #include "WizardUi/WebHost.h"
+#include "WizardAssets.h"
 #include "WizardUi/Window.h"
 #include "WizardProgress.h"
 #include "GlassProductPlan.h"
@@ -77,7 +78,7 @@ namespace {
 constexpr int kWidth = 1000, kHtmlHeight = 540, kProgressHeight = 4;
 constexpr int kContentHeight = kHtmlHeight + kProgressHeight;
 constexpr int kFooterHeight = 56, kHeight = 600;
-constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8;
+constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9;
 // kHeroTimer — только пульсация нативной страницы ошибки (fallback без WebView2).
 constexpr UINT kInstallTimerMs = 16, kHeroTimerMs = 50;
 // Предел ожидания WebView2 перед проверкой версий: зависший WebView2 не держит мастер.
@@ -87,6 +88,7 @@ constexpr double kProgressSmoothTauMs = 120.0;
 constexpr ULONGLONG kRollbackFinishMs = 900;
 constexpr UINT kVendorMetadataReady = WM_APP + 10;
 constexpr UINT kCatalogRetryReady = WM_APP + 11;
+constexpr UINT kLanguageConfirm = WM_APP + 12;
 constexpr UINT kInitWebView = WM_APP + 1;
 constexpr UINT kVersionCheckComplete = WM_APP + 2;
 constexpr UINT kSetupDownloadStarted = WM_APP + 8;
@@ -114,6 +116,29 @@ HBRUSH gWindowClassBrush = nullptr;
 bool gWindowClassRegistered = false;
 HWND gRootWindow = nullptr;
 LANGID gLanguage = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+bool gSavedSetupLanguage = false;
+constexpr wchar_t kSetupLanguageKey[] = L"Software\\StanislavKa\\GlassPlatform\\Installer";
+constexpr wchar_t kSetupLanguageValue[] = L"SetupLanguage";
+
+bool ReadSetupLanguage(LANGID& language) noexcept {
+    wchar_t value[8]{}; DWORD bytes=sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER,kSetupLanguageKey,kSetupLanguageValue,
+            RRF_RT_REG_SZ,nullptr,value,&bytes)!=ERROR_SUCCESS) return false;
+    if (wcscmp(value,L"ru")==0) language=MAKELANGID(LANG_RUSSIAN,SUBLANG_DEFAULT);
+    else if (wcscmp(value,L"en")==0) language=MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
+    else return false;
+    return true;
+}
+bool SaveSetupLanguage(LANGID language) noexcept {
+    HKEY key=nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,kSetupLanguageKey,0,nullptr,REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS) return false;
+    const wchar_t* value=PRIMARYLANGID(language)==LANG_RUSSIAN?L"ru":L"en";
+    const LONG result=RegSetValueExW(key,kSetupLanguageValue,0,REG_SZ,
+        reinterpret_cast<const BYTE*>(value),static_cast<DWORD>((wcslen(value)+1)*sizeof(wchar_t)));
+    RegCloseKey(key);
+    return result==ERROR_SUCCESS;
+}
 
 std::wstring Text(UINT id) { return WizardUi::LoadText(gInstance,gLanguage,id); }
 struct Bytes { const BYTE* data = nullptr; DWORD size = 0; };
@@ -1332,6 +1357,11 @@ private:
     StartupResult startupResult_;
     bool startupReady_ = false, startupPending_ = true, startupStarted_ = false;
     bool controlsReady_ = false;
+    // The language gate is in this window, before discovery and localized controls.
+    bool languageActive_ = false, languageWebPending_ = false, languageWebReady_ = false, languageConfirmPending_ = false;
+    LANGID languageChoice_ = MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
+    HWND languageHost_ = nullptr, languageLabel_ = nullptr, languageHint_ = nullptr, languageCombo_ = nullptr, languageNext_ = nullptr, languageCancel_ = nullptr;
+    static constexpr int kLanguageComboId = 4922, kLanguageNextId = 4923, kLanguageCancelId = 4924;
     std::thread runtimeThread_;
     std::atomic_bool runtimeCancel_{false};
     std::mutex runtimeMutex_;
@@ -1464,7 +1494,7 @@ private:
         font_ = create(14,FW_NORMAL); small_ = create(12,FW_NORMAL);
         footerFont_ = create(8.5,FW_NORMAL);
         heading_ = create(28,FW_NORMAL); title_ = create(39,FW_LIGHT);
-        for (HWND c : {back_,next_,cancel_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentResources_,catalogRetry_,certInstall_,certSkip_,errorDetails_.Get()})
+        for (HWND c : {back_,next_,cancel_,languageCombo_,languageNext_,languageCancel_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentResources_,catalogRetry_,certInstall_,certSkip_,errorDetails_.Get()})
             if (c) SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
     }
     void InitializeLoading() {
@@ -1625,6 +1655,158 @@ private:
             startupResult_=std::move(result);
             startupReady_=true;
             (void)PostMessageW(target,kStartupComplete,0,0);
+        }
+    }
+    [[nodiscard]] bool LanguagePreview() const {
+#ifdef _DEBUG
+        return HasCommandLineSwitch(L"--demo-native") || HasCommandLineSwitch(L"--demo-tour");
+#else
+        return false;
+#endif
+    }
+    [[nodiscard]] bool LanguageNativePreview() const {
+#ifdef _DEBUG
+        return HasCommandLineSwitch(L"--demo-native");
+#else
+        return false;
+#endif
+    }
+    void LayoutLanguage() {
+        Move(languageLabel_,200,196,600,40);
+        Move(languageCombo_,310,255,380,150);
+        Move(languageHint_,220,311,560,65);
+        Move(languageNext_,750,kContentHeight+12,104,32);
+        Move(languageCancel_,864,kContentHeight+12,104,32);
+        WizardUi::LayoutWebSurface(window,languageHost_,web_,Box(0,0,kWidth,kHtmlHeight),false);
+    }
+    void UpdateLanguageLabels() {
+        const bool ru=PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN;
+        SetWindowTextW(languageLabel_,ru?L"Выберите язык":L"Choose a language");
+        std::wstring hint=ru?L"Выбор сохранится для всех последующих запусков установщика, а также при обслуживании установки, до получения новой версии установщика."
+            :L"Your choice will be saved for all future setup launches and installation maintenance until a new version of the installer is available.";
+        if (LanguagePreview()) hint+=ru?L"\nВ режиме просмотра выбор не сохраняется."
+            :L"\nIn preview mode, the choice is not saved.";
+        SetWindowTextW(languageHint_,hint.c_str());
+        SetWindowTextW(window,WizardUi::LoadText(gInstance,languageChoice_,IDS_TITLE).c_str());
+        SetWindowTextW(languageNext_,WizardUi::LoadText(gInstance,languageChoice_,IDS_NEXT).c_str());
+        SetWindowTextW(languageCancel_,WizardUi::LoadText(gInstance,languageChoice_,IDS_CANCEL).c_str());
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void LanguageWebFailure() {
+        if (!languageActive_ || closing_) return;
+        KillTimer(window,kLanguageWebTimer);
+        languageWebPending_=languageWebReady_=languageConfirmPending_=false;
+        web_.Close();
+        if (languageHost_) ShowWindow(languageHost_,SW_HIDE);
+        SendMessageW(languageCombo_,CB_SETCURSEL,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?0:1,0);
+        ShowWindow(languageLabel_,SW_SHOW); ShowWindow(languageHint_,SW_SHOW); ShowWindow(languageCombo_,SW_SHOW);
+        EnableWindow(languageNext_,TRUE);
+        SetFocus(languageCombo_);
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void LanguageWebReady() {
+        if (!languageActive_ || !languageWebPending_ || closing_) return;
+        const std::wstring json=std::wstring(L"{\"type\":\"language-init\",\"language\":\"")+
+            (PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?L"ru":L"en")+
+            (LanguagePreview()?L"\",\"preview\":true}":L"\",\"preview\":false}");
+        if (FAILED(web_.PostJson(json.c_str()))) { LanguageWebFailure(); return; }
+        KillTimer(window,kLanguageWebTimer);
+        languageWebPending_=false; languageWebReady_=true;
+        ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
+        EnableWindow(languageNext_,TRUE);
+        web_.Focus();
+    }
+    void LanguageWebMessage(const std::wstring& message) {
+        if (!languageActive_ || closing_) return;
+        const bool selection=message==L"language:ru" || message==L"language:en";
+        const bool confirmation=message==L"language-confirm:ru" || message==L"language-confirm:en";
+        if (!selection && !(confirmation && languageConfirmPending_)) return;
+        languageChoice_=message.compare(message.size()-2,2,L"ru")==0 ? MAKELANGID(LANG_RUSSIAN,SUBLANG_DEFAULT)
+            : MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
+        UpdateLanguageLabels();
+        if (confirmation && !PostMessageW(window,kLanguageConfirm,0,0)) LanguageWebFailure();
+    }
+    void CompleteLanguageSelection() {
+        if (!languageActive_ || closing_) return;
+        KillTimer(window,kLanguageWebTimer);
+        languageConfirmPending_=false;
+        if (!LanguagePreview()) {
+            if (!SaveSetupLanguage(languageChoice_)) {
+                MessageBoxW(window,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN
+                    ? L"Не удалось сохранить язык установщика. Проверьте доступ к реестру и повторите попытку."
+                    : L"The setup language could not be saved. Check registry access and try again.",
+                    L"GlassSetup",MB_OK|MB_ICONERROR);
+                EnableWindow(languageNext_,TRUE);
+                return;
+            }
+            gSavedSetupLanguage=true;
+        }
+        gLanguage=languageChoice_;
+        SetThreadUILanguage(gLanguage);
+        languageActive_=false; languageWebPending_=languageWebReady_=false;
+        web_.Close();
+        WizardTheme::DetachButtonScope(languageNext_); WizardTheme::DetachButtonScope(languageCancel_);
+        for (HWND control:{languageHost_,languageLabel_,languageHint_,languageCombo_,languageNext_,languageCancel_})
+            if (control) DestroyWindow(control);
+        languageHost_=languageLabel_=languageHint_=languageCombo_=languageNext_=languageCancel_=nullptr;
+        InvalidateRect(window,nullptr,FALSE);
+        BeginStartup();
+    }
+    void SubmitLanguage() {
+        if (languageWebPending_ || languageConfirmPending_) return;
+        if (!languageWebReady_) { CompleteLanguageSelection(); return; }
+        // The WebView confirms its current value before native Next proceeds;
+        // this avoids racing a just-clicked option against browser IPC.
+        languageConfirmPending_=true;
+        EnableWindow(languageNext_,FALSE);
+        if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
+        if (FAILED(web_.PostJson(L"{\"type\":\"language-submit\"}"))) LanguageWebFailure();
+    }
+    void BeginInitialFlow() {
+        if (closing_ || startupStarted_ || languageActive_) return;
+        // Tours always preview this page, independent of saved choice/consent.
+        if (!LanguagePreview()) {
+            const auto identity=SetupLicenseIdentity();
+            if (gSavedSetupLanguage && Shared::GlassInstallerLaunch::IsEulaAccepted(identity.c_str())) {
+                BeginStartup(); return;
+            }
+        }
+        languageActive_=true; languageChoice_=gLanguage;
+        languageHost_=Control(L"STATIC",L"",WS_CLIPCHILDREN|WS_CLIPSIBLINGS,IDC_WEBHOST,WS_EX_CONTROLPARENT);
+        // The label precedes the combo in tab order for native accessibility.
+        languageLabel_=Control(L"STATIC",L"",SS_CENTER|WS_GROUP,0);
+        languageCombo_=Control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP,kLanguageComboId);
+        languageHint_=Control(L"STATIC",L"",SS_CENTER,0);
+        languageNext_=Control(L"BUTTON",L"",BS_PUSHBUTTON|WS_TABSTOP,kLanguageNextId);
+        languageCancel_=Control(L"BUTTON",L"",BS_PUSHBUTTON|WS_TABSTOP,kLanguageCancelId);
+        if (!languageHost_ || !languageLabel_ || !languageHint_ || !languageCombo_ || !languageNext_ || !languageCancel_) {
+            DestroyWindow(window); return;
+        }
+        SendMessageW(languageCombo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"Русский"));
+        SendMessageW(languageCombo_,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"English"));
+        SendMessageW(languageCombo_,CB_SETCURSEL,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?0:1,0);
+        for (HWND control:{languageCombo_,languageNext_,languageCancel_})
+            SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(font_),TRUE);
+        SendMessageW(languageLabel_,WM_SETFONT,reinterpret_cast<WPARAM>(heading_),TRUE);
+        SendMessageW(languageHint_,WM_SETFONT,reinterpret_cast<WPARAM>(small_),TRUE);
+        WizardTheme::AttachButtonScope(languageNext_); WizardTheme::AttachButtonScope(languageCancel_);
+        SendMessageW(window,DM_SETDEFID,kLanguageNextId,0);
+        UpdateLanguageLabels(); LayoutLanguage();
+        ShowWindow(languageNext_,SW_SHOW); ShowWindow(languageCancel_,SW_SHOW);
+        // Native tour must never create or probe a WebView, even for this page.
+        if (LanguageNativePreview() || !IsWebView2RuntimeInstalled()) { LanguageWebFailure(); return; }
+        languageWebPending_=true;
+        EnableWindow(languageNext_,FALSE);
+        if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
+        web_.Start(window,languageHost_,gInstance,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN,
+            L"InstallerWebView2",true,{
+                this,
+                [](void* context) { static_cast<Installer*>(context)->LanguageWebReady(); },
+                [](void* context,HRESULT) { static_cast<Installer*>(context)->LanguageWebFailure(); },
+                [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->LanguageWebMessage(message); }
+            },WizardAssets::kLanguageDocumentUrl);
+        if (languageWebPending_) {
+            LayoutLanguage(); ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
         }
     }
     void BeginStartup() {
@@ -4556,6 +4738,11 @@ private:
         RECT content=Box(0,0,kWidth,kContentHeight);
         FillRect(dc,&content,darkBrush_);
         const COLORREF white=RGB(245,244,252), muted=RGB(163,168,191), accent=RGB(193,180,255);
+        if (languageActive_) {
+            if (!languageWebPending_ && !languageWebReady_)
+                DrawLabel(dc,L"GlassPlatform",Box(46,32,300,35),font_,white);
+            return;
+        }
         // Do not flash native Checking before the real WebView Checking page,
         // for either bootstrapper or maintenance startup. Retain the native fallback on WebView error.
         if (WaitingForWebUi()) {
@@ -4746,6 +4933,7 @@ private:
         }
     }
     void RenderFooterText(HDC dc) {
+        if (languageActive_) return;
         // This footer is native even when the page content is WebView2: one
         // caption for both renderers, outside the HTML/progress-strip bounds.
         if(!footerSetupVersion_.empty())
@@ -4805,7 +4993,9 @@ private:
         }
         downloads_.Stop();
         KillTimer(window,kProductDownloadTimer);
-        KillTimer(window,kStartupPollTimer);
+        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer);
+        for (HWND button : {languageNext_,languageCancel_})
+            if (button && IsWindow(button)) WizardTheme::DetachButtonScope(button);
         KillTimer(window,kInstallTimer); KillTimer(window,kFadeTimer); KillTimer(window,kHeroTimer); KillTimer(window,kWebWaitTimer);
 #ifdef _DEBUG
         KillTimer(window,kDebugDemoTimer);
@@ -4840,7 +5030,10 @@ private:
         else if(msg==WM_EXITSIZEMOVE) SetDebugDemoHold(2,false);
         switch (msg) {
         case WM_CREATE: InitializeLoading(); return 0;
-        case kBeginStartup: BeginStartup(); return 0;
+        case kBeginStartup: BeginInitialFlow(); return 0;
+        case kLanguageConfirm:
+            if (languageActive_ && languageConfirmPending_) CompleteLanguageSelection();
+            return 0;
         case kStartupComplete: CompleteStartupIfReady(); return 0;
         case kCatalogRetryReady:
             if(catalogRetryThread_.joinable())catalogRetryThread_.join();
@@ -4884,7 +5077,7 @@ private:
         }
         case kRuntimeComplete: CompleteRuntimeInstallation(); return 0;
         case WM_PAINT: Paint(); return 0;
-        case WM_SIZE: Layout(); return 0;
+        case WM_SIZE: if (languageActive_) LayoutLanguage(); else Layout(); return 0;
         case WM_MOVE: web_.NotifyParentMoved(); return 0;
         case WM_ACTIVATE:
         case WM_ACTIVATEAPP:
@@ -4907,6 +5100,12 @@ private:
             SetWindowPos(window,nullptr,suggested->left,suggested->top,size.right-size.left,
                          size.bottom-size.top,SWP_NOACTIVATE | SWP_NOZORDER);
             if (controlsReady_) { CreateFonts(); Layout(); WizardTheme::ResetButtonCache(); }
+            else if (languageActive_) {
+                CreateFonts();
+                SendMessageW(languageLabel_,WM_SETFONT,reinterpret_cast<WPARAM>(heading_),TRUE);
+                SendMessageW(languageHint_,WM_SETFONT,reinterpret_cast<WPARAM>(small_),TRUE);
+                LayoutLanguage(); WizardTheme::ResetButtonCache();
+            }
             InvalidateRect(window,nullptr,FALSE);
             RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE | RDW_ALLCHILDREN); return 0;
         }
@@ -4955,6 +5154,16 @@ private:
             return reinterpret_cast<LRESULT>(license?licenseBrush_:darkBrush_);
         }
         case WM_COMMAND:
+            if (languageActive_) {
+                if (LOWORD(w)==kLanguageCancelId || LOWORD(w)==IDCANCEL) RequestClose();
+                else if (LOWORD(w)==kLanguageNextId && HIWORD(w)==BN_CLICKED) SubmitLanguage();
+                else if (LOWORD(w)==kLanguageComboId && HIWORD(w)==CBN_SELCHANGE && !languageWebReady_) {
+                    languageChoice_=SendMessageW(languageCombo_,CB_GETCURSEL,0,0)==0
+                        ? MAKELANGID(LANG_RUSSIAN,SUBLANG_DEFAULT) : MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
+                    UpdateLanguageLabels();
+                }
+                return 0;
+            }
             if (startupPending_) {
                 if (LOWORD(w)==IDCANCEL || LOWORD(w)==IDC_CANCEL) RequestClose();
                 return 0;
@@ -5119,6 +5328,7 @@ private:
             }
             break;
         case WM_TIMER:
+            if(w==kLanguageWebTimer) { LanguageWebFailure(); return 0; }
             if(w==kProductDownloadTimer) {
                 if(page_!=Page::Components){KillTimer(window,kProductDownloadTimer);return 0;}
                 ReconcileDownloads();UpdateDownloadProgress();NoteDownloadsPrepared();
@@ -5173,6 +5383,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     gInstance = instance;
     gLanguage = PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN ?
         MAKELANGID(LANG_RUSSIAN,SUBLANG_DEFAULT) : MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
+    gSavedSetupLanguage = ReadSetupLanguage(gLanguage);
     SetThreadUILanguage(gLanguage);
     HRESULT com = CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     if (FAILED(com)) {

@@ -177,14 +177,14 @@ struct WebHost::Session final : std::enable_shared_from_this<Session> {
 WebHost::~WebHost() noexcept { Close(); }
 
 void WebHost::Start(HWND parent, HWND host, HINSTANCE resources, bool russian,
-    const wchar_t* profile, bool suppressBrowserKeys, Events events) {
+    const wchar_t* profile, bool suppressBrowserKeys, Events events, const wchar_t* documentUrl) {
     Close();
     auto self = std::make_shared<Session>();
     session_ = self;
     self->host = host;
     self->resources = resources;
     self->events = events;
-    self->document = WizardAssets::DocumentUrl(russian);
+    self->document = documentUrl ? documentUrl : WizardAssets::DocumentUrl(russian);
     self->suppressBrowserKeys = suppressBrowserKeys;
     if (!GetClientRect(host, &self->bounds)) { self->Fail(E_HANDLE); return; }
 
@@ -241,6 +241,11 @@ void WebHost::SetVisible(bool visible) noexcept {
     if (!session_) return;
     session_->visible = visible;
     if (session_->controller) session_->controller->put_IsVisible(visible ? TRUE : FALSE);
+}
+
+void WebHost::Focus() noexcept {
+    if (session_ && session_->active && session_->controller)
+        session_->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 
 void WebHost::NotifyParentMoved() noexcept {

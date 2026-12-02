@@ -9,7 +9,7 @@ offline startup (с bounded failed network attempts) и ARP modify entry без 
 gate clear без Retry, source publication completed. Happy-path MSI принят; полный
 Authenticode/ACL fault matrix, reboot/crash recovery не выполнены. Разбор общей остановки
 и падений Explorer по решению пользователя вынесен в отдельную тему; это не
-подтверждение исправления и не задача текущего прохода установщика. Подробнее — начало implementation-progress.md.
+подтверждение исправления и не задача текущего прохода установщика.
 Совместимость со старым Settings entrypoint не добавляется. Не использовать рабочую
 машину для fault-injection или намеренного повреждения cache.
 

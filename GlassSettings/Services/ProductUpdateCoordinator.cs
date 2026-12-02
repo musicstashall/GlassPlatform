@@ -213,7 +213,12 @@ public static class ProductUpdateCoordinator
 
     public static void DismissVisibleUpdateNotice()
     {
-        if (ShouldShowOpenGlassNotice)
+        if (WindowsUpgradeNoticeService.ShouldShow)
+        {
+            WindowsUpgradeNoticeService.Dismiss();
+            NotifyChanged();
+        }
+        else if (ShouldShowOpenGlassNotice)
             DismissOpenGlassNotice();
         else if (ShouldShowGlassNotice)
             DismissGlassNotice();
@@ -230,6 +235,8 @@ public static class ProductUpdateCoordinator
 
     public static Task OpenVisibleUpdateDownloadAsync()
     {
+        if (WindowsUpgradeNoticeService.ShouldShow)
+            return WindowsUpgradeNoticeService.OpenSetupAsync();
         if (ShouldShowOpenGlassNotice)
             return OpenPendingOpenGlassDownloadAsync();
         if (ShouldShowGlassNotice)
