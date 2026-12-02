@@ -380,7 +380,7 @@ Win10 проявляется на изменении размера окна, а
 | # | Заслонка | Место |
 |---|---|---|
 | 1 | Идемпотентность по ключу `тема|zoomed|режим|тинт` — повтор при том же ключе не делается никогда | `Win10SwcaBackdropService.ApplyNow` |
-| 2 | События окна (`Activated`, `AppWindow.Changed`, подкласс) включаются только после показа shell | `EnableWindowEvents` (из `RevealStartupShell`) |
+| 2 | Reapply-события (`Activated`, `AppWindow.Changed`, resize/session в подклассе) включаются только после показа shell. С AC24 сам подкласс ставится до `Activate`, но до shell обрабатывает только startup `WM_ERASEBKGND` и не планирует reapply | `Attach` + `EnableWindowEvents` (из `RevealStartupShell`) |
 | 3 | 400 мс после нашего же толчка изменения окна игнорируются (`_suppressUntil`) | `ApplyNow` → `OnAppWindowChanged`, `OnSubclassMessage`, `OnReapplyTick` |
 | 4 | Флаг `_applying` (реентерабельность) + не больше 4 применений в секунду | `ApplyNow` |
 | 5 | Лог только при смене состояния (`_lastLoggedKey`) и одна метка на фазу (`MarkedPhases`) | `Win10SwcaBackdropService`, `WindowBackdropDiagnostics` |
@@ -1115,6 +1115,32 @@ AC22 — только визуальная доводка поверх прин�
   (alpha 0.70), сохраняя фон полупрозрачным;
 - не меняет busy overlay, border/shadow диалога и Win11 acrylic path.
 
+#### 7.24. Результат AC23 и AC24: startup erase и реальный Light Blur tint
+
+Десятый лог содержит последовательные прогоны AC22 (`tint=0x52FFFFFF`, dialog `#AFFCFCFC`)
+и AC23 (`tint=0x66FFFFFF`, dialog `#CCFCFCFC`). Он подтвердил:
+
+- все 12 native writes успешны с `clip=0x00000000`, исключений и fault markers нет;
+- несмотря на изменение ET3 alpha с 0.32 до 0.40, shell probe до/после остался практически тем же
+  (`win l=73`, два уровня). На Win10 18363 alpha `GradientColor` у ET3 не даёт управляемой
+  визуальной плотности;
+- внешний composition root остаётся Dark, поэтому до первого sampled XAML present WinUI успевает
+  показать чёрную `WM_ERASEBKGND`-заливку. Первый диагностический splash-frame уже светлый
+  (`l=189`) и этот короткий pre-present card в pixel probe не попадает;
+- AC23 dialog применился как `dialogBg=solid:#CCFCFCFC`, но по визуальной оценке требует ещё
+  небольшой плотности.
+
+AC24 устраняет каждую причину отдельно:
+
+1. HWND-subclass устанавливается до `Activate()`. Только в startup gap он обрабатывает
+   `WM_ERASEBKGND` цветом реальной UI-темы (`#F3F3F3` Light / `#202020` Dark); после reveal
+   этот paint path выключен. Dark composition root и рабочий AC21 path не меняются.
+2. Light Blur получает реальный XAML scene tint `#33FFFFFF` поверх ET3. Он включается только для
+   Win10 + Light + Blur и снимается для Acrylic, System и Dark, поэтому изменение теперь не зависит
+   от игнорируемой ET3 alpha.
+3. Hosted-dialog уплотнён ещё немного: Light `#D9FCFCFC` (0.85), Dark `#C0383838` (0.75).
+4. Диагностика пишет `startupErase=light/dark` в native write и `sceneBg=#33FFFFFF` в theme trace.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1143,14 +1169,15 @@ AC22 — только визуальная доводка поверх прин�
 
 ## 8. Статус работ
 
-> **Э1-AC23 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> **Э1-AC24 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
 > ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). AC21 с раздельными composition/UI themes
-> принят на Win10 18363; AC23 дополнительно уплотняет Light Blur и полупрозрачный hosted-dialog
-> по визуальному запросу после AC22. Разбор — §7.23.
+> принят на Win10 18363; AC24 убирает чёрный pre-present startup card и задаёт плотность Light Blur
+> через реальный scene tint, поскольку ET3 alpha визуально игнорируется. Разбор — §7.24.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
+| Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
+| Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
 | Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **проверено, нужна большая плотность** (2026-12-01) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC21 | Раздельные Win10 composition/UI roots: Dark host + пользовательская Light/Dark scene; удалён неэффективный AC20 handshake | **проверено, принято** (2026-12-01; Light/Dark/System и visual-style switches работают) | `MainWindow.xaml{,.cs}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService}.cs` |
 | Э1-AC20 | Light DwmEnableBlurBehindWindow transparency handshake; host снова a00; HRESULT diagnostics | **проверено, недостаточно** (2026-11-30; успешный HRESULT, Light surface остаётся белой) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |

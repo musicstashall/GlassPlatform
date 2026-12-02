@@ -97,6 +97,32 @@ public static class WindowBackdropService
     }
 
     /// <summary>
+    /// Дополнительный визуальный tint для Light Blur на Win10. На 18363 ET3 принимает новый
+    /// GradientColor, но его alpha визуально не меняет плотность blur; полупрозрачный XAML-слой
+    /// даёт управляемую разницу, не меняя Dark/Acrylic и прозрачный composition root.
+    /// </summary>
+    internal static void ApplyWin10SceneTint(Grid sceneRoot)
+    {
+        var useTint = Win10SwcaBackdropService.IsApplicable()
+            && !AppThemeVisualResolver.ResolveIsDarkMode()
+            && GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs()
+                == AppWindowBackdropMode.Blur;
+
+        if (!useTint)
+        {
+            if (sceneRoot.Background is not null)
+                sceneRoot.Background = null;
+            return;
+        }
+
+        var tint = Color.FromArgb(Win10LightBlurSceneTintAlpha, 255, 255, 255);
+        if (sceneRoot.Background is not SolidColorBrush brush || brush.Color != tint)
+            sceneRoot.Background = new SolidColorBrush(tint);
+    }
+
+    private const byte Win10LightBlurSceneTintAlpha = 0x33;
+
+    /// <summary>
     /// Смена режима backdrop (панель настроек приложения или внешний WM_SETTINGCHANGE):
     /// материал меняется внутри уже подключённого backdrop — без переприсваивания
     /// <c>Window.SystemBackdrop</c> и без мигания.
@@ -207,8 +233,8 @@ public static class WindowBackdropService
         border.Background = new SolidColorBrush(Color.FromArgb(alpha, chrome.R, chrome.G, chrome.B));
     }
 
-    private const byte Win10HostedDialogLightAlpha = 0xCC;
-    private const byte Win10HostedDialogDarkAlpha = 0xB3;
+    private const byte Win10HostedDialogLightAlpha = 0xD9;
+    private const byte Win10HostedDialogDarkAlpha = 0xC0;
 
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)
