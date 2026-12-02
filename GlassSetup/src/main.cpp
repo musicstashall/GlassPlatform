@@ -1356,6 +1356,7 @@ private:
     std::atomic_bool startupStop_{false};
     StartupResult startupResult_;
     bool startupReady_ = false, startupPending_ = true, startupStarted_ = false;
+    bool controllerStartupCancelled_ = false;
     bool controlsReady_ = false;
     // The language gate is in this window, before discovery and localized controls.
     bool languageActive_ = false, languageWebPending_ = false, languageWebReady_ = false, languageConfirmPending_ = false;
@@ -1503,8 +1504,8 @@ private:
         // WM_CREATE precedes ShowWindow/first Paint; never use a stock bitmap font.
         CreateFonts();
         WizardTheme::ApplyDarkWindowChrome(window);
-        // Нативного «бублика» нет: до готовности WebView2 окно остаётся тёмным,
-        // ожидание показывает сам WebView2 (режим loading в slideshow.html).
+        // Before WebView2 is ready the native surface displays startup status;
+        // the HTML loading panel takes over after navigation.
     }
     void InitializeControls() {
         licenseBrush_ = CreateSolidBrush(kLicensePanel);
@@ -1766,6 +1767,13 @@ private:
         if (closing_ || startupStarted_ || languageActive_) return;
         // Tours always preview this page, independent of saved choice/consent.
         if (!LanguagePreview()) {
+            // A validated controller child continues the same launch. The parent
+            // already passed the language gate and persisted the choice; this is
+            // not EULA acceptance and does not bypass the license page.
+            if (IsControllerChild() && gSavedSetupLanguage) {
+                InstallLog::Line(L"Continuing validated controller handoff with saved setup language");
+                BeginStartup(); return;
+            }
             const auto identity=SetupLicenseIdentity();
             if (gSavedSetupLanguage && Shared::GlassInstallerLaunch::IsEulaAccepted(identity.c_str())) {
                 BeginStartup(); return;
@@ -1849,8 +1857,8 @@ private:
             SetPage(Page::Error);
             return;
         }
-        // WebView2 стартует сразу, параллельно с рабочим потоком: «бублик»
-        // ожидания рисует страница loading, проверка версий ждёт готовности WebView2.
+        // WebView2 starts alongside the worker; version checking waits for it.
+        // Native status is visible until the HTML loading panel is ready.
         if (IsWebView2RuntimeInstalled()) PostWebViewInit();
         // Fallback if the worker's PostMessage fails because the queue is full.
         SetTimer(window,kStartupPollTimer,100,nullptr);
@@ -1994,8 +2002,11 @@ private:
             for(HWND control:{back_,next_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,
                 componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentResources_,catalogRetry_,certInstall_,certSkip_,progress_})
                 if(control)ShowWindow(control,SW_HIDE);
-            if (webHost_) ShowWindow(webHost_, SW_SHOWNA);
-            web_.SetVisible(true);
+            // Keep the placeholder hidden during startup so the native status
+            // remains visible until the WebView has actually navigated.
+            const bool showPlaceholder=!StartupLoading();
+            if (webHost_) ShowWindow(webHost_,showPlaceholder?SW_SHOWNA:SW_HIDE);
+            web_.SetVisible(showPlaceholder);
             return;
         }
         const bool webVisible = SlidesVisible();
@@ -2781,7 +2792,12 @@ private:
         if (controlsReady_ && (page_==Page::Components || page_==Page::Certificate)) UpdateNextText();
         if (!webReady_ || !webBridgeReady_) return;
         // init несёт текст EULA, известный только после старта; до него страница сама держит 'loading'.
-        if (webState_.NeedsInit() && startupPending_) return;
+        if (webState_.NeedsInit() && startupPending_) {
+            // The full init contains EULA and inventory; send only locale early.
+            (void)web_.PostJson((std::wstring(L"{\"type\":\"setup-loading\",\"locale\":\"")+
+                (PRIMARYLANGID(gLanguage)==LANG_RUSSIAN?L"ru":L"en")+L"\"}").c_str());
+            return;
+        }
         if (webState_.NeedsInit()) {
             const UINT doneBodyId=SimulationBuild()?IDS_DONE_BODY_DEMO:IDS_DONE_BODY;
             const UINT doneNoteId=SimulationBuild()?IDS_DONE_NOTE_DEMO:IDS_DONE_NOTE;
@@ -3822,7 +3838,7 @@ private:
         std::wstring error;
         ConcealFooterForHandoff();
         const auto result=EnsureCurrentController(prepared,maintenanceMode_,maintenanceFocusProduct_,error);
-        if(result==ControllerTransition::Transferred) {
+        if(result==ControllerTransition::Transferred || result==ControllerTransition::Cancelled) {
             suppressFooterButtons_=false;
             DestroyWindow(window);return true;
         }
@@ -4291,6 +4307,10 @@ private:
             }
             return;
         }
+        if (IsControllerChild() && startupPending_) {
+            controllerStartupCancelled_=true;
+            SignalControllerStartupCancellation();
+        }
         DestroyWindow(window);
     }
     void WebFailure(HRESULT hr) {
@@ -4452,7 +4472,7 @@ private:
             [](void* context,HRESULT hr) { static_cast<Installer*>(context)->WebFailure(hr); },
             [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->HandleWebMessage(message); }
         });
-        // Хост показывается сразу: «бублик» страницы 'loading' виден, пока идёт старт.
+        // Keep native status visible until the WebView has navigated.
         if (StartupLoading() && page_==Page::Welcome && controlsReady_) ShowContentControls();
     }
     void OnWebReady() {
@@ -4741,6 +4761,12 @@ private:
         if (languageActive_) {
             if (!languageWebPending_ && !languageWebReady_)
                 DrawLabel(dc,L"GlassPlatform",Box(46,32,300,35),font_,white);
+            return;
+        }
+        if (StartupLoading() && !webReady_) {
+            DrawStartupStatus(dc,PRIMARYLANGID(gLanguage)==LANG_RUSSIAN
+                ? L"Подготовка установщика: проверяем систему и установленные компоненты…"
+                : L"Preparing setup: checking your system and installed components…");
             return;
         }
         // Do not flash native Checking before the real WebView Checking page,
@@ -5357,7 +5383,7 @@ private:
             return 0;
         case WM_SYSCOMMAND: if ((w & 0xfff0)==SC_CLOSE) { RequestClose(); return 0; } break;
         case WM_CLOSE: RequestClose(); return 0;
-        case WM_DESTROY: Cleanup(); PostQuitMessage(0); return 0;
+        case WM_DESTROY: Cleanup(); PostQuitMessage(controllerStartupCancelled_ ? ERROR_CANCELLED : 0); return 0;
         }
         return DefWindowProcW(window,msg,w,l);
     }

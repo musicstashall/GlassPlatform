@@ -20,15 +20,15 @@ h=r'''
 #include <iostream>
 using HANDLE=int*;using DWORD=unsigned;using BYTE=unsigned char;using SIZE_T=size_t;using ULONGLONG=unsigned long long;
 using LPPROC_THREAD_ATTRIBUTE_LIST=void*;
-constexpr int FALSE=0,TRUE=1,EXTENDED_STARTUPINFO_PRESENT=1,PROC_THREAD_ATTRIBUTE_HANDLE_LIST=2,SYNCHRONIZE=4,PROCESS_QUERY_LIMITED_INFORMATION=8,WAIT_OBJECT_0=0;
+constexpr int FALSE=0,TRUE=1,EXTENDED_STARTUPINFO_PRESENT=1,PROC_THREAD_ATTRIBUTE_HANDLE_LIST=2,SYNCHRONIZE=4,PROCESS_QUERY_LIMITED_INFORMATION=8,WAIT_OBJECT_0=0,ERROR_CANCELLED=1223;
 constexpr DWORD INVALID_FILE_ATTRIBUTES=~0u;
 HANDLE INVALID_HANDLE_VALUE=reinterpret_cast<HANDLE>(-1);
 struct SECURITY_ATTRIBUTES {size_t size;void* sd;int inherit;};
 struct STARTUPINFOEXW {struct {size_t cb;} StartupInfo;LPPROC_THREAD_ATTRIBUTE_LIST lpAttributeList;};
 struct PROCESS_INFORMATION {HANDLE hProcess=nullptr,hThread=nullptr;};
-enum class ControllerTransition { Continue,Transferred,Failed };
+enum class ControllerTransition { Continue,Transferred,Cancelled,Failed };
 bool child=false,lockOk=true,stageOk=true,launchOk=true,readyOk=true,eventOk=true,writeOk=true,attrOk=true,ack=false,launched=false,activeExists=false;
-bool finalOk=true;int waitsCount=0;int handles=0,launches=0;std::vector<std::wstring> recordsWritten;std::wstring chosen,command;
+bool finalOk=true,cancelled=false,cancelSignal=false,rollbackFail=false,deleteFail=false,crashed=false;int waitsCount=0;int handles=0,launches=0;std::vector<std::wstring> recordsWritten;std::wstring chosen,command;
 std::wstring self=L"external\\GlassSetup.exe";
 std::map<std::wstring,ULONGLONG> versions;
 std::map<std::wstring,bool> trust;std::wstring unsupported;
@@ -55,7 +55,7 @@ std::wstring ControllerFile(const wchar_t* name){return ControllerFileForRecord(
 bool StageController(const std::wstring& p,std::string& record){chosen=p;record=selectedRecord;versions[GlassMaintenanceCache::ControllerFileForRecord(record,L"GlassSetup.exe")]=versions[p];return stageOk;}
 bool WriteControllerRecord(const wchar_t* name,const std::string& r){
  if(std::wstring(name)==L"Active")assert(!launched||ack);
- recordsWritten.emplace_back(name);if(!writeOk)return false;records[name]=r;return true;
+ recordsWritten.emplace_back(name);if(!writeOk||(rollbackFail&&std::wstring(name)==L"Active"&&launched&&r!=selectedRecord))return false;records[name]=r;return true;
 }
 HANDLE GetCurrentProcess(){return reinterpret_cast<HANDLE>(99);}
 HANDLE CreateEventW(SECURITY_ATTRIBUTES* sa,int,int,void*){assert(sa->inherit);return handle();}
@@ -69,16 +69,18 @@ bool CreateProcessW(const wchar_t* path,wchar_t* cmd,void*,void*,int inherit,int
  assert(command.find(L"--controller-child")!=std::wstring::npos&&command.find(L"--source-layout")!=std::wstring::npos);
  if(!launchOk)return false;launched=true;pi->hProcess=handle();pi->hThread=handle();return true;
 }
-DWORD WaitForMultipleObjects(int,HANDLE*,int,int){if(!readyOk||(++waitsCount==2&&!finalOk))return 258;ack=true;return WAIT_OBJECT_0;}
+DWORD WaitForMultipleObjects(int,HANDLE*,int,int){if(!readyOk)return 258;if(++waitsCount==2&&(cancelled||crashed))return WAIT_OBJECT_0+1;if(waitsCount==2&&!finalOk)return 258;ack=true;return WAIT_OBJECT_0;}
+DWORD WaitForSingleObject(HANDLE,int){return cancelSignal?WAIT_OBJECT_0:258;}
+bool GetExitCodeProcess(HANDLE,DWORD* code){*code=cancelled?ERROR_CANCELLED:4;return true;}
 bool SetEvent(HANDLE){assert(ack&&records[L"Active"]==selectedRecord);return eventOk;}
-bool DeleteFileW(const wchar_t*){return true;}
+bool DeleteFileW(const wchar_t*){return !deleteFail;}
 struct ControllerCatalogSnapshot {std::wstring path=L"store\\Installer\\Catalog-test";bool Write(){return true;}};
 bool RecoverControllerTransition(){return true;}
 bool ResetEvent(HANDLE){return true;}
 // QUOTE
 // TRANSITION
 void reset(){assert(handles==0);child=false;lockOk=stageOk=launchOk=readyOk=eventOk=writeOk=attrOk=true;ack=launched=activeExists=false;
- unsupported.clear();finalOk=true;waitsCount=0;self=L"external\\GlassSetup.exe";versions.clear();trust.clear();versions[self]=10;trust[self]=true;
+ unsupported.clear();finalOk=true;cancelled=cancelSignal=rollbackFail=deleteFail=crashed=false;waitsCount=0;self=L"external\\GlassSetup.exe";versions.clear();trust.clear();versions[self]=10;trust[self]=true;
  chosen.clear();records.clear();recordsWritten.clear();launches=0;selectedRecord=std::string(128,'a');GlassSetupSourceLayout::directory.clear();}
 int main(){std::wstring error;
  reset();assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Transferred);assert(chosen==self&&ack&&records[L"Active"]==selectedRecord&&handles==0);
@@ -97,6 +99,14 @@ int main(){std::wstring error;
   assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed);assert(!error.empty()&&records[L"Active"].empty()&&handles==0);}
  reset();eventOk=false;records[L"Active"]=std::string(128,'b');auto previousPath=GlassMaintenanceCache::ControllerFile(L"GlassSetup.exe");versions[previousPath]=9;trust[previousPath]=true;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed);assert(records[L"Active"]==std::string(128,'b'));
  reset();finalOk=false;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed);assert(records[L"Confirmed"].empty()&&records[L"Rejected"]==selectedRecord);
+ reset();records[L"Active"]=std::string(128,'b');auto old=GlassMaintenanceCache::ControllerFile(L"GlassSetup.exe");versions[old]=9;trust[old]=true;cancelled=true;
+ assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Cancelled);assert(records[L"Active"]==std::string(128,'b')&&records[L"Confirmed"].empty()&&records[L"Rejected"].empty()&&handles==0);
+ reset();records[L"Active"]=std::string(128,'b');old=GlassMaintenanceCache::ControllerFile(L"GlassSetup.exe");versions[old]=9;trust[old]=true;cancelSignal=true;
+ assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Cancelled);assert(records[L"Active"]==std::string(128,'b')&&records[L"Confirmed"].empty()&&records[L"Rejected"].empty());
+ reset();crashed=true;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed);assert(records[L"Rejected"]==selectedRecord);
+ reset();records[L"Active"]=std::string(128,'b');old=GlassMaintenanceCache::ControllerFile(L"GlassSetup.exe");versions[old]=9;trust[old]=true;cancelSignal=rollbackFail=true;
+ assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed&&!error.empty());assert(records[L"Confirmed"].empty());
+ reset();cancelSignal=deleteFail=true;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Failed&&!error.empty());
  reset();child=true;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Continue&&launches==0&&recordsWritten.empty());
  reset();self=L"store\\a\\GlassSetup.exe";versions[self]=10;trust[self]=true;assert(EnsureCurrentController(L"",false,L"",error)==ControllerTransition::Continue&&launches==0);
  assert(ControllerQuote(L"C:\\")==L"\"C:\\\\\""&&ControllerQuote(L"bad\"arg").empty());
