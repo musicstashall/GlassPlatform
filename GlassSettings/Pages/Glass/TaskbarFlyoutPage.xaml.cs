@@ -488,11 +488,19 @@ public sealed partial class TaskbarFlyoutPage : Page
         if (schema >= 3u)
             return;
 
+        var cornerMigrated = false;
         // Только layout до Increased: 4 был MaxRound.
         if (schema < 2u && GlassRegistry.ReadDword(XamlRegSub, "CornerType") is 4u)
+        {
             GlassRegistry.WriteDword(XamlRegSub, "CornerType", 5u);
+            cornerMigrated = true;
+        }
 
         GlassRegistry.WriteDword(XamlRegSub, "CornerTypeSchema", 3u);
+
+        // Тихая миграция CornerType не должна оставлять вечный yellow notice (см. TaskbarAdjacentWindowsPage).
+        if (cornerMigrated)
+            SettingsSession.Current.AbsorbGlassBaseline(XamlRegSub, "CornerType");
     }
 
     private static uint ReadCornerTypeLocalOrDefault(string cornerSub, bool paintXaml)
