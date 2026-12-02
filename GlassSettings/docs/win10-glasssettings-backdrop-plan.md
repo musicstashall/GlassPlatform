@@ -380,7 +380,7 @@ Win10 проявляется на изменении размера окна, а
 | # | Заслонка | Место |
 |---|---|---|
 | 1 | Идемпотентность по ключу `тема|zoomed|режим|тинт` — повтор при том же ключе не делается никогда | `Win10SwcaBackdropService.ApplyNow` |
-| 2 | События окна (`Activated`, `AppWindow.Changed`, подкласс) включаются только после показа shell | `EnableWindowEvents` (из `RevealStartupShell`) |
+| 2 | Reapply-события (`Activated`, `AppWindow.Changed`, resize/session) включаются только после shell. С AC26 подкласс ставится после успешного hidden prime, но до shell может лишь подавить startup `WM_ERASEBKGND` и не планирует reapply | `ApplySplash` + `EnableWindowEvents` (из `RevealStartupShell`) |
 | 3 | 400 мс после нашего же толчка изменения окна игнорируются (`_suppressUntil`) | `ApplyNow` → `OnAppWindowChanged`, `OnSubclassMessage`, `OnReapplyTick` |
 | 4 | Флаг `_applying` (реентерабельность) + не больше 4 применений в секунду | `ApplyNow` |
 | 5 | Лог только при смене состояния (`_lastLoggedKey`) и одна метка на фазу (`MarkedPhases`) | `Win10SwcaBackdropService`, `WindowBackdropDiagnostics` |
@@ -1165,6 +1165,31 @@ AC25 возвращает проверенный lifecycle AC21/AC23 и пере
    и Dark она остаётся `#00000000`. Это tint backdrop-host, а не слой поверх XAML/SWCA.
 4. Dialog alpha AC24 (`#D9FCFCFC` Light / `#C0383838` Dark) сохраняется.
 
+#### 7.26. Результат AC25 и AC26: подавление первого erase без GDI paint
+
+Двенадцатый лог подтвердил стабильный материал AC25 и границу tint-настройки:
+
+- Acrylic и Blur запускаются и сохраняют material; 10 SWCA writes успешны, все clips равны
+  `0x00000000`, исключений и fault markers нет;
+- Light Blur host brush `#33FFFFFF` не меняет итоговый shell (`win l=73`, два уровня), но делает
+  splash почти сплошным (`l=249`). Дальнейшую настройку alpha Blur прекращаем по решению
+  пользователя;
+- единственный оставшийся дефект находится до диагностического `splash-frame`: внешний root
+  намеренно Dark ради AC21 alpha composition, поэтому штатный WinUI `WM_ERASEBKGND` успевает
+  показать один чёрный кадр. Уже первый sampled XAML frame Acrylic содержит material (`l=85`).
+
+AC26 меняет только этот pre-present промежуток:
+
+1. Неэффективный Light Blur host tint удалён; composition host снова всегда точный
+   transparent black `#00000000`. Native ET3 tint остаётся без дальнейшей визуальной настройки.
+2. HWND-subclass ставится после успешного hidden prime и до `Activate`, но при startup обрабатывает
+   только `WM_ERASEBKGND`; для System/policy fallback ранний subclass не ставится.
+3. Обработчик возвращает `1`, **не рисуя ничего в HDC**. Поэтому WinUI не создаёт чёрную GDI
+   заливку, а уже primed SWCA остаётся единственным фоном. Это устраняет конкретную причину
+   регрессии AC24 — пережившую первый кадр painted surface.
+4. Resize/session/activation reapply по-прежнему включаются только после shell reveal.
+   Диагностика ожидает `startupErase=suppressed` во второй startup write.
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1193,14 +1218,15 @@ AC25 возвращает проверенный lifecycle AC21/AC23 и пере
 
 ## 8. Статус работ
 
-> **Э1-AC25 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). AC24 GDI/XAML surfaces удалены как
-> регрессия; плотность Light Blur теперь задаётся через composition host brush без изменения
-> XAML content surface. Разбор — §7.25.
+> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Материал и переключения приняты; настройка
+> alpha Blur прекращена. AC26 точечно подавляет только первый чёрный WinUI erase без GDI paint,
+> XAML surface или дополнительного backdrop write. Разбор — §7.26.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
+| Э1-AC26 | Startup `WM_ERASEBKGND` suppress без paint при уже primed material; host снова a00 | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено частично** (2026-12-01; материал стабилен, host tint не меняет Blur) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
 | Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **проверено, нужна большая плотность** (2026-12-01) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
