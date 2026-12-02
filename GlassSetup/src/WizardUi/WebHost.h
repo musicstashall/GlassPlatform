@@ -23,10 +23,12 @@ public:
     WebHost& operator=(const WebHost&) = delete;
 
     void Start(HWND parent, HWND host, HINSTANCE resources, bool russian,
-        const wchar_t* profile, bool suppressBrowserKeys, Events events);
+        const wchar_t* profile, bool suppressBrowserKeys, Events events,
+        const wchar_t* documentUrl = nullptr);
     void Close() noexcept;
     void SetBounds(RECT bounds) noexcept;
     void SetVisible(bool visible) noexcept;
+    void Focus() noexcept;
     void NotifyParentMoved() noexcept;
     HRESULT PostJson(const wchar_t* json) const noexcept;
 

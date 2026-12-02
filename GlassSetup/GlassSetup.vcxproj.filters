@@ -60,6 +60,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="res\slideshow.html"><Filter>res</Filter></None>
+    <None Include="res\language-selection.html"><Filter>res</Filter></None>
     <None Include="res\welcome_banner.png"><Filter>res</Filter></None>
     <None Include="res\assets\handwritten.ttf"><Filter>res\assets</Filter></None>
     <None Include="res\assets\slide_start.jpg"><Filter>res\assets</Filter></None>

@@ -131,6 +131,7 @@ public sealed partial class SystemPage : Page
         RefreshOpenGlassRowSubtitle();
         RefreshGlassRowSubtitle();
         RefreshUpdateNotice();
+        RefreshWindowsShellListReview();
         _ogNav?.RefreshHeaderLayout();
         _glassNav?.RefreshHeaderLayout();
     }
@@ -305,6 +306,17 @@ public sealed partial class SystemPage : Page
         target.Inlines.Add(link);
     }
 
+    private void RefreshWindowsShellListReview()
+    {
+        var show = WindowsUpgradeNoticeService.HasBlockedShellHosts();
+        WindowsShellListReview.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        var text = WindowsShellListReview.MessageTextBlock;
+        text.Inlines.Clear();
+        AddInlineText(text, GlassSettingsResources.Get("WindowsUpgrade_ListsReview"));
+        AddHyperlink(text, GlassSettingsResources.Get("WindowsUpgrade_ListsReviewAction"), NavigateToProcessesBlockList);
+    }
+
     private void NavigateToProcessesBlockList() =>
         App.ShellWindow?.NavigateToAttachPage();
 
@@ -361,6 +373,15 @@ public sealed partial class SystemPage : Page
             return;
         }
         _guardNoticeActive = false;
+        if (WindowsUpgradeNoticeService.ShouldShow)
+        {
+            await PageShell.PageNoticeStack.ShowActionNoticeAsync(
+                SettingsNoticeSeverity.Warning,
+                GlassSettingsResources.Get("WindowsUpgrade_Notice"),
+                GlassSettingsResources.Get("WindowsUpgrade_Action"),
+                animate: !PageShell.PageNoticeStack.ActionNotice.IsVisuallyOpen);
+            return;
+        }
         if (ProductUpdateCoordinator.ShouldShowOpenGlassNotice
             && ProductUpdateCoordinator.GetPendingOpenGlass() is { } pendingOg)
         {

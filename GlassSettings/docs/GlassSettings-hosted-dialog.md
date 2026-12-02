@@ -137,7 +137,7 @@ Body = HostedDialogLayout.WrapBodyWithContentPadding(panel),
 |----------|--------|
 | Сохранить перед запуском платформы | `SaveBeforePlatformDialogService` |
 | Root NONE (OpenGlass) | `OpenGlassRootNoneDialogService` |
-| Удаление раздела Popup | `FlyoutSectionRemoveDialogService` |
+| Удаление раздела Popup | `MenuAdvancedRemoveDialogService` |
 | Выход без сохранения | `UnsavedChangesExitDialogService` |
 | Экспорт атласа темы | `ThemeAtlasExportDialogService` |
 
@@ -145,33 +145,9 @@ Body = HostedDialogLayout.WrapBodyWithContentPadding(panel),
 
 [`AppSettingsDialogService.cs`](../../GlassSettings/Services/AppSettingsDialogService.cs) — `HostedDialogService.ShowAsync`.
 
-### Popup hub — отключение раздела (Menu / DropDown / ToolTip)
+### Popup hub — отключение Menu Advanced
 
-Внешняя штора → диалог → процедура → внешний `Pop` → notice.
-
-```csharp
-WindowBusyOverlayService.Push(showProgress: true);
-try
-{
-    confirmed = await FlyoutSectionRemoveDialogService.ConfirmThenAsync(
-        title,
-        () => ClearFlyoutSectionAsync(kind),
-        manageOverlay: false);
-}
-finally
-{
-    WindowBusyOverlayService.Pop();
-}
-if (confirmed)
-{
-    PageSessionNoticeState.RequestAnimateNextOpen();
-    PageShell?.RefreshSessionNoticeProgrammatic();
-}
-```
-
-Процедура: `CustomizationCatalog.RemoveFlyoutSection(regSub)` — удаление **всего** поддерева BWM (`DeleteSubKeyTree`), не только значений.
-
-Эталон: [`PopupHubPage.xaml.cs`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs).
+`PopupHubPage.MenuItemExpander_OnGateToggled` проверяет, нужно ли подтверждение. При необходимости `MenuAdvancedRemoveDialogService.ConfirmThenAsync` показывает диалог и выполняет переданную процедуру удаления. См. [`PopupHubPage.xaml.cs`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs) и [`MenuAdvancedRemoveDialogService.cs`](../../GlassSettings/Services/MenuAdvancedRemoveDialogService.cs).
 
 ### Процессы — picker запущенных процессов
 
@@ -221,6 +197,6 @@ await CompleteAttachProcessSelectionAsync(exe, overlayAlreadyUp: true);
 | Сценарий | Файл |
 |----------|------|
 | Настройки приложения | `AppSettingsDialogService` |
-| Удаление раздела Popup | `FlyoutSectionRemoveDialogService`, `PopupHubPage` |
+| Удаление раздела Popup | `MenuAdvancedRemoveDialogService`, `PopupHubPage` |
 | Выбор процесса | `RunningProcessPickerDialogService`, `RunningProcessPickerPanel`, `ProcessesPage` |
 | Выбор exe-файла (hosted) | `ExecutableFilePickerDialogService`, `ExecutableFilePickerPanel` |

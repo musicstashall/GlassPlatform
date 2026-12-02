@@ -172,6 +172,7 @@ std::wstring QueryMsiProperty(MSIHANDLE database, const wchar_t* name) noexcept
 struct FileCheck
 {
     std::wstring componentId;
+    std::wstring fileId; // File table key, used to associate optional hashes
     std::wstring fileName; // длинное имя из колонки FileName (short|long)
     std::wstring condition; // Component.Condition из установленного MSI
     unsigned long long size = 0;
@@ -192,62 +193,78 @@ struct FileCheck
 bool EnumProductFiles(MSIHANDLE database, std::vector<FileCheck>& out) noexcept
 {
     out.clear();
-    const wchar_t* kSqlWithHash =
-        L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName`, "
-        L"`MsiFileHash`.`Hash1`, `MsiFileHash`.`Hash2`, `MsiFileHash`.`Hash3`, `MsiFileHash`.`Hash4`, `Component`.`Condition` "
-        L"FROM `File`, `Component`, `MsiFileHash` "
-        L"WHERE `Component`.`Component` = `File`.`Component_` AND `MsiFileHash`.`File_` = `File`.`File`";
-    const wchar_t* kSqlPlain =
-        L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName`, `Component`.`Condition` FROM `File`, `Component` "
+    // Versioned PE files normally have no MsiFileHash row. Enumerate ALL files
+    // first; an inner join to MsiFileHash silently drops these critical DLLs.
+    const wchar_t* sql = L"SELECT `Component`.`ComponentId`, `File`.`FileSize`, `File`.`FileName`, "
+        L"`Component`.`Condition`, `File`.`File` FROM `File`, `Component` "
         L"WHERE `Component`.`Component` = `File`.`Component_`";
-    for (int attempt = 0; attempt < 2; ++attempt)
+    MSIHANDLE view = 0;
+    if (MsiDatabaseOpenViewW(database, sql, &view) != ERROR_SUCCESS) return false;
+    if (MsiViewExecute(view, 0) != ERROR_SUCCESS) { MsiCloseHandle(view); return false; }
+    bool ok = true;
+    for (;;)
     {
-        const wchar_t* sql = attempt == 0 ? kSqlWithHash : kSqlPlain;
-        MSIHANDLE view = 0;
-        if (MsiDatabaseOpenViewW(database, sql, &view) != ERROR_SUCCESS)
-            continue;
-        const bool withHash = attempt == 0;
-        bool any = false;
-        if (MsiViewExecute(view, 0) == ERROR_SUCCESS)
-        {
-            MSIHANDLE record = 0;
-            while (MsiViewFetch(view, &record) == ERROR_SUCCESS)
-            {
-                FileCheck entry;
-                wchar_t buf[96]{};
-                DWORD cch = _countof(buf);
-                if (MsiRecordGetStringW(record, 1, buf, &cch) == ERROR_SUCCESS)
-                    entry.componentId = buf;
-                entry.size = static_cast<unsigned long long>(
-                    static_cast<LONG>(MsiRecordGetInteger(record, 2)));
-                wchar_t name[256]{};
-                DWORD nameCch = _countof(name);
-                if (MsiRecordGetStringW(record, 3, name, &nameCch) == ERROR_SUCCESS)
-                    entry.fileName = LongFileName(name);
-                if (withHash)
-                {
-                    entry.hasHash = true;
-                    for (int i = 0; i < 4; ++i)
-                        entry.hash[i] = static_cast<DWORD>(MsiRecordGetInteger(record, 4 + i));
-                }
-                wchar_t condition[256]{};
-                DWORD conditionCch = _countof(condition);
-                if (MsiRecordGetStringW(record, withHash ? 8 : 4, condition, &conditionCch) == ERROR_SUCCESS)
-                    entry.condition = condition;
-                if (!entry.componentId.empty())
-                {
-                    out.push_back(std::move(entry));
-                    any = true;
-                }
-                MsiCloseHandle(record);
-            }
+        MSIHANDLE record = 0;
+        const UINT status = MsiViewFetch(view, &record);
+        if (status == ERROR_NO_MORE_ITEMS) break;
+        if (status != ERROR_SUCCESS) { ok = false; break; }
+        FileCheck entry;
+        wchar_t buf[256]{};
+        DWORD cch = _countof(buf);
+        if (MsiRecordGetStringW(record, 1, buf, &cch) != ERROR_SUCCESS || !buf[0]) ok = false;
+        else entry.componentId = buf;
+        entry.size = static_cast<unsigned long long>(static_cast<LONG>(MsiRecordGetInteger(record, 2)));
+        cch = _countof(buf);
+        if (MsiRecordGetStringW(record, 3, buf, &cch) != ERROR_SUCCESS || !buf[0]) ok = false;
+        else {
+            entry.fileName = LongFileName(buf);
+            if (entry.fileName.empty() || entry.fileName.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos ||
+                entry.fileName == L"." || entry.fileName == L"..") ok = false;
         }
-        MsiViewClose(view);
-        MsiCloseHandle(view);
-        if (any || !withHash)
-            return any;
+        cch = _countof(buf);
+        if (MsiRecordGetStringW(record, 4, buf, &cch) == ERROR_SUCCESS) entry.condition = buf;
+        cch = _countof(buf);
+        if (MsiRecordGetStringW(record, 5, buf, &cch) != ERROR_SUCCESS || !buf[0]) ok = false;
+        else entry.fileId = buf;
+        MsiCloseHandle(record);
+        if (!ok) break;
+        out.push_back(std::move(entry));
     }
-    return false;
+    MsiViewClose(view);
+    MsiCloseHandle(view);
+    if (!ok || out.empty()) return false;
+
+    const MSICONDITION hashTable = MsiDatabaseIsTablePersistentW(database, L"MsiFileHash");
+    if (hashTable == MSICONDITION_FALSE || hashTable == MSICONDITION_NONE) return true;
+    if (hashTable != MSICONDITION_TRUE) return false;
+    const wchar_t* hashSql = L"SELECT `File_`, `Hash1`, `Hash2`, `Hash3`, `Hash4` FROM `MsiFileHash`";
+    view = 0;
+    if (MsiDatabaseOpenViewW(database, hashSql, &view) != ERROR_SUCCESS) return false;
+    if (MsiViewExecute(view, 0) != ERROR_SUCCESS) { MsiCloseHandle(view); return false; }
+    for (;;)
+    {
+        MSIHANDLE record = 0;
+        const UINT status = MsiViewFetch(view, &record);
+        if (status == ERROR_NO_MORE_ITEMS) break;
+        if (status != ERROR_SUCCESS) { ok = false; break; }
+        wchar_t id[256]{};
+        DWORD cch = _countof(id);
+        if (MsiRecordGetStringW(record, 1, id, &cch) != ERROR_SUCCESS || !id[0]) ok = false;
+        if (ok) for (auto& entry : out)
+        {
+            if (entry.fileId != id) continue;
+            if (entry.hasHash) { ok = false; break; }
+            entry.hasHash = true;
+            for (int i = 0; i < 4; ++i)
+                entry.hash[i] = static_cast<DWORD>(MsiRecordGetInteger(record, 2 + i));
+            break;
+        }
+        MsiCloseHandle(record);
+        if (!ok) break;
+    }
+    MsiViewClose(view);
+    MsiCloseHandle(view);
+    return ok;
 }
 
 [[nodiscard]] bool HasPeExtension(const std::wstring& path) noexcept
@@ -404,14 +421,23 @@ bool CheckProductFiles(
             // задачей без OpenGlassHost.exe.
             if (openGlassProduct && _wcsicmp(file.fileName.c_str(), L"OpenGlassHost.exe") == 0)
                 continue;
-            if (state == INSTALLSTATE_ABSENT || state == INSTALLSTATE_UNKNOWN)
-                AddReason(rep, Reason::FileMissing);
+            // Broken/source-only/empty key paths are not a healthy local file
+            // either; do not silently classify those states as intact.
+            AddReason(rep, Reason::FileMissing);
             continue;
         }
-        if (openGlassProduct && IsOpenGlassUserResource(path))
+        // MsiGetComponentPath returns the component *key path*, not necessarily
+        // this file. Old packages may put multiple files in one component.
+        // All files of a component share its directory; use this File row's name.
+        std::wstring filePath(path);
+        const auto separator = filePath.find_last_of(L"\\/");
+        if (separator == std::wstring::npos) return false;
+        filePath.resize(separator + 1);
+        filePath += file.fileName;
+        if (openGlassProduct && IsOpenGlassUserResource(filePath))
             continue; // материалы/атласы/отражения пользователь вправе удалять
         WIN32_FILE_ATTRIBUTE_DATA attrs{};
-        if (!GetFileAttributesExW(path, GetFileExInfoStandard, &attrs))
+        if (!GetFileAttributesExW(filePath.c_str(), GetFileExInfoStandard, &attrs))
         {
             AddReason(rep, Reason::FileMissing);
             continue;
@@ -420,12 +446,12 @@ bool CheckProductFiles(
             (static_cast<unsigned long long>(attrs.nFileSizeHigh) << 32) | attrs.nFileSizeLow;
         if (file.size != 0 && actualSize != file.size)
             AddReason(rep, Reason::FileSizeMismatch);
-        if (file.hasHash && !FileHashMatches(path, file.hash))
+        if (file.hasHash && !FileHashMatches(filePath, file.hash))
             AddReason(rep, Reason::FileHashMismatch);
-        if (HasPeExtension(path))
+        if (HasPeExtension(filePath))
         {
             std::wstring signer;
-            const DWORD trust = GetFileSignerSha1(path, signer);
+            const DWORD trust = GetFileSignerSha1(filePath, signer);
             // Подпись принимается, если файл подписан издателем установщика (ours)
             // или цепочка доверена Windows (trusted) — перераспространяемые
             // библиотеки Microsoft и т. п. Подмена ловится контрольной суммой.
