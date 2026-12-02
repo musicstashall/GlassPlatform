@@ -55,7 +55,6 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
     private static string _lastCompositionCommit = "n/a";
-    private static string _startupErase = "pending";
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -87,24 +86,14 @@ internal static class Win10SwcaBackdropService
             return;
 
         _eventsEnabled = true;
-        if (EnsureWindowSubclass())
+        if (Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
         {
+            _subclassFn = fn;
             const uint notifyForThisSession = 0;
             _sessionNotifications = WTSRegisterSessionNotification(_hwnd, notifyForThisSession);
         }
         window.Activated += OnWindowActivated;
         window.AppWindow.Changed += OnAppWindowChanged;
-    }
-
-    private static bool EnsureWindowSubclass()
-    {
-        if (_subclassFn != IntPtr.Zero)
-            return true;
-        if (!Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
-            return false;
-
-        _subclassFn = fn;
-        return true;
     }
 
     public static void Detach()
@@ -141,7 +130,6 @@ internal static class Win10SwcaBackdropService
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
         _lastCompositionCommit = "n/a";
-        _startupErase = "pending";
     }
 
     public static bool ApplySplash(bool forceNativeWrite = false, string phase = "backdrop:splash-active")
@@ -160,10 +148,6 @@ internal static class Win10SwcaBackdropService
         ApplyCurrent(
             forceCompositionCommit: forceNativeWrite,
             flushCompositionCommit: forceNativeWrite);
-        // После успешного hidden prime, но строго до Activate(), ставим startup subclass.
-        // Он подавляет только WinUI erase; reapply-события включатся позже, при reveal shell.
-        if (!_eventsEnabled && _owner != MaterialOwner.None)
-            EnsureWindowSubclass();
         WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
         return true;
     }
@@ -584,20 +568,10 @@ internal static class Win10SwcaBackdropService
 
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
-        const uint WM_ERASEBKGND = 0x0014;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
-
-        // До первого DComp present не даём WinUI залить HWND чёрным цветом внешнего Dark root.
-        // В отличие от AC24 ничего не рисуем в HDC: SWCA уже primed на скрытом HWND, поэтому
-        // backdrop остаётся единственным фоном и GDI surface не может пережить первый кадр.
-        if (msg == WM_ERASEBKGND && !_eventsEnabled && _owner != MaterialOwner.None)
-        {
-            _startupErase = "suppressed";
-            return new IntPtr(1);
-        }
 
         if (msg == WM_ENTERSIZEMOVE)
             _inSizeMove = true;
@@ -623,7 +597,7 @@ internal static class Win10SwcaBackdropService
         var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
         StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
             + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} commit={_lastCompositionCommit} startupErase={_startupErase} owner={_owner} "
+            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
             + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(_window));
     }
