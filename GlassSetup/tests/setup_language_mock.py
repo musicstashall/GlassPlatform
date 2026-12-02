@@ -10,7 +10,7 @@ gate=s[s.index('    void BeginInitialFlow()'):s.index('    void BeginStartup()')
 assert 'gSavedSetupLanguage && Shared::GlassInstallerLaunch::IsEulaAccepted(identity.c_str())' in gate
 assert gate.index('SetupLicenseIdentity()') < gate.index('languageActive_=true')
 assert 'if (!LanguagePreview())' in gate
-assert 'LanguageNativePreview() || !IsWebView2RuntimeInstalled()' in gate
+assert 'LanguageNativePreview()' in gate and '!IsWebView2RuntimeInstalled()' in gate
 assert 'WizardAssets::kLanguageDocumentUrl' in gate and 'LanguageWebFailure()' in gate
 assert 'case kBeginStartup: BeginInitialFlow();' in s
 commit=s[s.index('    void CompleteLanguageSelection()'):s.index('    void SubmitLanguage()')]

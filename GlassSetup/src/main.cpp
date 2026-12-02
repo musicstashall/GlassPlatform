@@ -78,7 +78,7 @@ namespace {
 constexpr int kWidth = 1000, kHtmlHeight = 540, kProgressHeight = 4;
 constexpr int kContentHeight = kHtmlHeight + kProgressHeight;
 constexpr int kFooterHeight = 56, kHeight = 600;
-constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9, kControllerWebTimer = 10;
+constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9, kControllerWebTimer = 10, kControllerPollTimer = 11;
 // kHeroTimer — только пульсация нативной страницы ошибки (fallback без WebView2).
 constexpr UINT kInstallTimerMs = 16, kHeroTimerMs = 50;
 // Предел ожидания WebView2 перед проверкой версий: зависший WebView2 не держит мастер.
@@ -89,6 +89,7 @@ constexpr ULONGLONG kRollbackFinishMs = 900;
 constexpr UINT kVendorMetadataReady = WM_APP + 10;
 constexpr UINT kCatalogRetryReady = WM_APP + 11;
 constexpr UINT kLanguageConfirm = WM_APP + 12;
+constexpr UINT kControllerTransitionComplete = WM_APP + 13;
 constexpr UINT kInitWebView = WM_APP + 1;
 constexpr UINT kVersionCheckComplete = WM_APP + 2;
 constexpr UINT kSetupDownloadStarted = WM_APP + 8;
@@ -1249,6 +1250,7 @@ public:
             startupStop_.store(true,std::memory_order_release);
         }
         inspectStop_.store(true,std::memory_order_release);
+        if (controllerTransitionThread_.joinable()) controllerTransitionThread_.join();
         // Never wait for a slow MSI/registry query in WM_DESTROY: the window is
         // already gone when this is called from the main loop's shutdown path.
         if (startupThread_.joinable()) startupThread_.join();
@@ -1415,7 +1417,12 @@ private:
     std::wstring checkingStatus_;
     bool versionCheckStarted_ = false, versionCheckHandled_ = false, controllerCheckHandled_ = false;
     bool errorRecoverable_ = false; // Page::Error offers Retry and Continue
-    bool suppressFooterButtons_ = false; // Cache handoff blocks the UI thread; no footer captions until it returns
+    bool suppressFooterButtons_ = false;
+    bool controllerTransitionPending_=false, controllerTransitionReady_=false, controllerTransitionStopping_=false;
+    std::thread controllerTransitionThread_;
+    std::mutex controllerTransitionMutex_;
+    ControllerTransition controllerTransitionResult_=ControllerTransition::Failed;
+    std::wstring controllerTransitionError_;
     bool selfUpdateSkipped_ = false; // Continue already chose the current Setup this launch
     std::thread catalogRetryThread_;
     std::atomic_bool catalogRetrying_{false};
@@ -1682,7 +1689,7 @@ private:
         Move(languageHint_,220,311,560,65);
         Move(languageNext_,750,kContentHeight+12,104,32);
         Move(languageCancel_,864,kContentHeight+12,104,32);
-        WizardUi::LayoutWebSurface(window,languageHost_,web_,Box(0,0,kWidth,kHtmlHeight),false);
+        WizardUi::LayoutWebSurface(window,languageHost_,web_,Box(0,0,kWidth,kHeight),false);
     }
     void UpdateLanguageLabels() {
         const bool ru=PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN;
@@ -1699,10 +1706,13 @@ private:
     }
     void LanguageWebFailure() {
         if (!languageActive_ || closing_) return;
+        InstallLog::Line(L"Setup language WebView unavailable or timed out; using native fallback");
         KillTimer(window,kLanguageWebTimer);
         languageWebPending_=languageWebReady_=languageConfirmPending_=false;
         web_.Close();
+        (void)WizardTheme::InstallDetours(); // Native fallback buttons need the same skin as the wizard.
         if (languageHost_) ShowWindow(languageHost_,SW_HIDE);
+        ShowWindow(languageNext_,SW_SHOW); ShowWindow(languageCancel_,SW_SHOW);
         SendMessageW(languageCombo_,CB_SETCURSEL,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?0:1,0);
         ShowWindow(languageLabel_,SW_SHOW); ShowWindow(languageHint_,SW_SHOW); ShowWindow(languageCombo_,SW_SHOW);
         EnableWindow(languageNext_,TRUE);
@@ -1717,12 +1727,16 @@ private:
         if (FAILED(web_.PostJson(json.c_str()))) { LanguageWebFailure(); return; }
         KillTimer(window,kLanguageWebTimer);
         languageWebPending_=false; languageWebReady_=true;
+        InstallLog::Line(L"Setup language WebView ready");
+        ShowWindow(languageNext_,SW_HIDE); ShowWindow(languageCancel_,SW_HIDE);
         ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
         EnableWindow(languageNext_,TRUE);
         web_.Focus();
     }
     void LanguageWebMessage(const std::wstring& message) {
         if (!languageActive_ || closing_) return;
+        if (message==L"language-cancel") { RequestClose(); return; }
+        if (message==L"language-next") { SubmitLanguage(); return; }
         const bool selection=message==L"language:ru" || message==L"language:en";
         const bool confirmation=message==L"language-confirm:ru" || message==L"language-confirm:en";
         if (!selection && !(confirmation && languageConfirmPending_)) return;
@@ -1742,6 +1756,7 @@ private:
                     : L"The setup language could not be saved. Check registry access and try again.",
                     L"GlassSetup",MB_OK|MB_ICONERROR);
                 EnableWindow(languageNext_,TRUE);
+                if (languageWebReady_ && FAILED(web_.PostJson(L"{\"type\":\"language-submit-failed\"}"))) LanguageWebFailure();
                 return;
             }
             gSavedSetupLanguage=true;
@@ -1807,9 +1822,10 @@ private:
         WizardTheme::AttachButtonScope(languageNext_); WizardTheme::AttachButtonScope(languageCancel_);
         SendMessageW(window,DM_SETDEFID,kLanguageNextId,0);
         UpdateLanguageLabels(); LayoutLanguage();
-        ShowWindow(languageNext_,SW_SHOW); ShowWindow(languageCancel_,SW_SHOW);
+        // Native footer controls stay hidden unless the WebView gate fails.
         // Native tour must never create or probe a WebView, even for this page.
-        if (LanguageNativePreview() || !IsWebView2RuntimeInstalled()) { LanguageWebFailure(); return; }
+        if (LanguageNativePreview()) { InstallLog::Line(L"Setup language: native preview requested"); LanguageWebFailure(); return; }
+        if (!IsWebView2RuntimeInstalled()) { InstallLog::Line(L"Setup language: WebView2 runtime not detected"); LanguageWebFailure(); return; }
         languageWebPending_=true;
         EnableWindow(languageNext_,FALSE);
         if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
@@ -1817,7 +1833,7 @@ private:
             L"InstallerWebView2",true,{
                 this,
                 [](void* context) { static_cast<Installer*>(context)->LanguageWebReady(); },
-                [](void* context,HRESULT) { static_cast<Installer*>(context)->LanguageWebFailure(); },
+                [](void* context,HRESULT hr) { InstallLog::LineFormat(L"Setup language WebView failure: 0x%08X",static_cast<unsigned>(hr)); static_cast<Installer*>(context)->LanguageWebFailure(); },
                 [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->LanguageWebMessage(message); }
             },WizardAssets::kLanguageDocumentUrl);
         if (languageWebPending_) {
@@ -1915,15 +1931,22 @@ private:
         const bool runtimeInstalled=result.runtimeInstalled||webInitPosted_;
         if (runtimeInstalled) PostWebViewInit();
         if (!result.ok) {
+            // No default product choices or certificate queries on an error path.
+            selection_.platform64=selection_.platform32=selection_.glassSettings=selection_.openGlass=false;
             (void)FinalizeControllerStartup(false);
             errorRecoverable_=false;
             errorReason_=Text(IDS_STARTUP_FAILED);
             SetPage(Page::Error);
             return;
         }
+        if (IsControllerChild()) InstallLog::Line(L"Controller child: starting startup confirmation");
         if(!FinalizeControllerStartup(true)) {
+            InstallLog::Line(L"Controller startup confirmation failed; stopping child before product inspection");
+            if (IsControllerChild()) { DestroyWindow(window); return; }
+            selection_.platform64=selection_.platform32=selection_.glassSettings=selection_.openGlass=false;
             errorRecoverable_=false;errorReason_=Text(IDS_STARTUP_FAILED);SetPage(Page::Error);return;
         }
+        if (IsControllerChild()) InstallLog::Line(L"Controller child: startup confirmation completed");
         platformVersion_=std::move(result.platformVersion);
         eulaText_=std::move(result.eulaText);
         SetWindowTextW(eula_,eulaText_.c_str());
@@ -3310,8 +3333,7 @@ private:
         SetWindowTextW(cancel_,Text(IDS_CANCEL).c_str());
         const bool confirm=page_==Page::ConfirmCancel;
         const bool recovery=recoveryNow;
-        // A cached-controller restart waits on this thread. Painting must finish
-        // before that wait, and no footer caption may appear while it runs.
+        // Suppress duplicate actions while the controller worker runs.
         const bool handoff=suppressFooterButtons_;
         const bool backVisible=!handoff && (recovery || ((page_==Page::License || page_==Page::Components || page_==Page::Certificate || page_==Page::FullCleanup || page_==Page::ModulesBusy || confirm)
             && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_)))));
@@ -3334,8 +3356,7 @@ private:
         suppressFooterButtons_=true;
         ApplyFooterButtons();
         if(!window)return;
-        // ShowWindow only hides the controls. The previous captions stay on the
-        // glass until this thread paints, and the handoff wait does not pump.
+        // Hide captions before the controller worker starts.
         InvalidateRect(window,nullptr,FALSE);
         UpdateWindow(window);
     }
@@ -3850,21 +3871,64 @@ private:
         ContinueVersionCheck();
     }
     bool TransitionController(const std::wstring& prepared) {
-        std::wstring error;
+        // The parent UI must continue pumping while the child creates/shows its
+        // WebView window. Never block this STA on another process's startup.
         ConcealFooterForHandoff();
-        const auto result=EnsureCurrentController(prepared,maintenanceMode_,maintenanceFocusProduct_,error);
-        if(result==ControllerTransition::Transferred || result==ControllerTransition::Cancelled) {
-            suppressFooterButtons_=false;
-            DestroyWindow(window);return true;
-        }
-        suppressFooterButtons_=false;
-        if(result==ControllerTransition::Failed) {
-            InstallLog::LineFormat(L"Controller publication/transition failed; no product changes: %s",error.c_str());
-            ShowInstallError(Text(IDS_ERR_CONTROLLER_PREPARE_PREFIX)+error);
+        controllerTransitionPending_=true;
+        WizardTheme::SetSystemCloseEnabled(window,false);
+        if (!SetTimer(window,kControllerPollTimer,100,nullptr)) {
+            controllerTransitionPending_=false; suppressFooterButtons_=false;
+            WizardTheme::SetSystemCloseEnabled(window,true);
+            ShowInstallError(Text(IDS_ERR_CONTROLLER_PREPARE_PREFIX)+L"Cannot monitor controller startup");
             return true;
         }
+        try {
+            const HWND target=window;
+            const bool modify=maintenanceMode_;
+            const auto product=maintenanceFocusProduct_;
+            controllerTransitionThread_=std::thread([this,target,prepared,modify,product]() {
+                std::wstring error;
+                const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+                ControllerTransition result=ControllerTransition::Failed;
+                if (SUCCEEDED(com)) {
+                    result=EnsureCurrentController(prepared,modify,product,error);
+                    CoUninitialize();
+                } else error=L"Cannot initialize controller worker";
+                std::lock_guard<std::mutex> lock(controllerTransitionMutex_);
+                controllerTransitionResult_=result; controllerTransitionError_=std::move(error);
+                controllerTransitionReady_=true;
+                if (!controllerTransitionStopping_) (void)PostMessageW(target,kControllerTransitionComplete,0,0);
+            });
+        } catch (...) {
+            KillTimer(window,kControllerPollTimer);
+            controllerTransitionPending_=false; suppressFooterButtons_=false;
+            WizardTheme::SetSystemCloseEnabled(window,true);
+            ShowInstallError(Text(IDS_ERR_CONTROLLER_PREPARE_PREFIX)+L"Cannot start controller worker");
+        }
+        return true; // Completion resumes inspection on the UI thread.
+    }
+    void CompleteControllerTransition() {
+        if (!controllerTransitionPending_ || closing_) return;
+        ControllerTransition result; std::wstring error;
+        {
+            std::lock_guard<std::mutex> lock(controllerTransitionMutex_);
+            if (!controllerTransitionReady_) return;
+            result=controllerTransitionResult_; error=std::move(controllerTransitionError_);
+            controllerTransitionReady_=false;
+        }
+        if (controllerTransitionThread_.joinable()) controllerTransitionThread_.join();
+        KillTimer(window,kControllerPollTimer);
+        controllerTransitionPending_=false; suppressFooterButtons_=false;
+        WizardTheme::SetSystemCloseEnabled(window,true);
+        if(result==ControllerTransition::Transferred || result==ControllerTransition::Cancelled) {
+            DestroyWindow(window); return;
+        }
+        if(result==ControllerTransition::Failed) {
+            InstallLog::LineFormat(L"Controller publication/transition failed; no product changes: %s",error.c_str());
+            ShowInstallError(Text(IDS_ERR_CONTROLLER_PREPARE_PREFIX)+error); return;
+        }
         ApplyFooterButtons();
-        return false;
+        if (BeginProductInspection()) CompleteVersionCheck();
     }
     void ClearVersionCheckWorkspace() {
         std::wstring workspace;
@@ -3943,6 +4007,7 @@ private:
         CompleteVersionCheck();
     }
     void CompleteVersionCheck() {
+        if (controllerTransitionPending_) return;
         if (page_ != Page::Checking) {
             if(suppressFooterButtons_){suppressFooterButtons_=false;ApplyFooterButtons();}
             return;
@@ -4296,6 +4361,7 @@ private:
         if (now-lastWebPush_>=100) { lastWebPush_=now; SyncWebViewState(); }
     }
     void RequestClose() {
+        if (controllerTransitionPending_) return; // Child owns cancellation after handoff begins.
 #ifdef _DEBUG
         if (debugDemoActive_ || (debugDemoPending_ && page_==Page::Welcome)) {
             debugDemoHold_=0; KillTimer(window,kDebugDemoTimer); debugDemoActive_=false; debugDemoPending_=false;
@@ -4331,13 +4397,15 @@ private:
     void ShowDeferredControllerWindow() {
         if (!controllerWindowDeferred_) return;
         controllerWindowDeferred_=false;
+        InstallLog::Line(L"Controller child: showing deferred window");
         KillTimer(window,kControllerWebTimer);
-        ShowWindow(window,SW_SHOW);
+        ShowWindow(window,SW_SHOWNOACTIVATE);
     }
     void ShowReadyControllerWindow() {
         if (webReady_ && webBridgeReady_) ShowDeferredControllerWindow();
     }
     void WebFailure(HRESULT hr) {
+        InstallLog::LineFormat(L"Setup WebView2 failure: 0x%08X",static_cast<unsigned>(hr));
         reuseLanguageWeb_=false;
         nativeStartupFallback_=true;
         ShowDeferredControllerWindow();
@@ -4366,6 +4434,7 @@ private:
 #endif
         if (message==L"ready") {
             webBridgeReady_=true;
+            InstallLog::Line(L"Setup WebView2 bridge ready");
             SyncWebViewState();
             ShowReadyControllerWindow();
             CompleteStartupIfReady();
@@ -4512,6 +4581,7 @@ private:
         KillTimer(window,kFadeTimer);
         transitioning_=false;
         webReady_=true; webError_=S_OK;
+        InstallLog::Line(L"Setup WebView2 navigation ready");
         reuseLanguageWeb_=false;
         UpdateErrorPulseTimer();
         if (StartupLoading() && page_==Page::Welcome) {
@@ -5053,12 +5123,16 @@ private:
     void Cleanup() {
         closing_ = true;
         {
+            std::lock_guard<std::mutex> lock(controllerTransitionMutex_);
+            controllerTransitionStopping_=true;
+        }
+        {
             std::lock_guard<std::mutex> lock(startupMutex_);
             startupStop_.store(true,std::memory_order_release);
         }
         downloads_.Stop();
         KillTimer(window,kProductDownloadTimer);
-        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kControllerWebTimer);
+        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kControllerWebTimer); KillTimer(window,kControllerPollTimer);
         for (HWND button : {languageNext_,languageCancel_})
             if (button && IsWindow(button)) WizardTheme::DetachButtonScope(button);
         KillTimer(window,kInstallTimer); KillTimer(window,kFadeTimer); KillTimer(window,kHeroTimer); KillTimer(window,kWebWaitTimer);
@@ -5136,6 +5210,7 @@ private:
             if(!closing_&&page_==Page::Checking&&setupDownloadActive_)UpdateDownloadProgress();
             return 0;
         case kVersionCheckComplete: if (!closing_) CompleteVersionCheck(); return 0;
+        case kControllerTransitionComplete: if (!closing_) CompleteControllerTransition(); return 0;
         case kRuntimeStatus: {
             std::lock_guard<std::mutex> lock(runtimeMutex_); runtimeStatus_=Text(static_cast<UINT>(w));
             InvalidateContent(); InvalidateFooter(); return 0;
@@ -5393,7 +5468,8 @@ private:
             }
             break;
         case WM_TIMER:
-            if(w==kLanguageWebTimer) { LanguageWebFailure(); return 0; }
+            if(w==kLanguageWebTimer) { InstallLog::Line(L"Setup language WebView initialization or confirmation timed out"); LanguageWebFailure(); return 0; }
+            if(w==kControllerPollTimer) { CompleteControllerTransition(); return 0; }
             if(w==kControllerWebTimer) {
                 KillTimer(window,kControllerWebTimer);
                 if(controllerWindowDeferred_) { web_.Close(); WebFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT)); CompleteStartupIfReady(); }

@@ -21,7 +21,8 @@ source=r'''
 #include <memory>
 #include <string>
 #include <utility>
-using HRESULT=long;constexpr HRESULT E_FAIL=-1,E_OUTOFMEMORY=-2;constexpr int SW_SHOW=5,kControllerWebTimer=10;
+using HRESULT=long;constexpr HRESULT E_FAIL=-1,E_OUTOFMEMORY=-2;constexpr int SW_SHOWNOACTIVATE=4,kControllerWebTimer=10;
+namespace InstallLog {void Line(const wchar_t*){}}
 namespace WizardAssets {std::wstring DocumentUrl(bool ru){return ru?L"fixed?lang=ru":L"fixed?lang=en";}}
 struct FakeWeb {std::wstring url;HRESULT result=0;HRESULT Navigate(const wchar_t* s){url=s;return result;}};
 struct WebHost {

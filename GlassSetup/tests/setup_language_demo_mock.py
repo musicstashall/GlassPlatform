@@ -23,6 +23,7 @@ prefix=r'''
 #include <string>
 using LANGID=unsigned short;using HWND=int*;using LPARAM=long long;using WPARAM=unsigned long long;
 using UINT=unsigned;using HRESULT=long;
+constexpr bool FAILED(HRESULT h){return h<0;}
 constexpr int LANG_RUSSIAN=25,LANG_ENGLISH=9,SUBLANG_DEFAULT=1,SUBLANG_ENGLISH_US=1;
 constexpr LANGID MAKELANGID(int a,int b){return a|(b<<10);} constexpr int PRIMARYLANGID(LANGID a){return a&1023;}
 constexpr unsigned WS_CLIPCHILDREN=1,WS_CLIPSIBLINGS=2,WS_EX_CONTROLPARENT=4,SS_CENTER=8,WS_GROUP=16,
@@ -32,7 +33,7 @@ constexpr int IDC_WEBHOST=100,CB_ADDSTRING=1,CB_SETCURSEL=2,WM_SETFONT=3,DM_SETD
 LANGID gLanguage=MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US); bool gSavedSetupLanguage=false;
 bool native=false,tour=false,accepted=false,runtime=true,saveOk=true,child=false;int probes=0,saves=0,acceptChecks=0,identityChecks=0,errors=0;
 bool IsControllerChild(){return child;}
-namespace InstallLog {void Line(const wchar_t*){}}
+namespace InstallLog {void Line(const wchar_t*){} void LineFormat(const wchar_t*,...){}}
 bool HasCommandLineSwitch(const wchar_t* name){return std::wstring(name)==L"--demo-native"?native:tour;}
 std::wstring SetupLicenseIdentity(){++identityChecks;return L"identity";}
 namespace Shared {namespace GlassInstallerLaunch {bool IsEulaAccepted(const wchar_t*){++acceptChecks;return accepted;}}}
@@ -47,7 +48,7 @@ namespace WizardAssets {constexpr wchar_t kLanguageDocumentUrl[]=L"language";}
 struct Web {
  struct Events {void* context;void(*ready)(void*);void(*failure)(void*,HRESULT);void(*message)(void*,const std::wstring&);};
  int starts=0,closes=0;void Start(HWND,HWND,void*,bool,const wchar_t*,bool,Events,const wchar_t*){++starts;}
- void Close(){++closes;}void SetVisible(bool){}
+ void Close(){++closes;}void SetVisible(bool){} HRESULT PostJson(const wchar_t*){return 0;}
 };
 void* gInstance=nullptr;
 struct Installer {
