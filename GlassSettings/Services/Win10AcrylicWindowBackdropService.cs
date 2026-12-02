@@ -110,8 +110,10 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
 
         // Acrylic needs an alpha-capable composition root on Win10. Controls keep their actual
         // application theme in the nested scene root owned by the window.
-        AppThemeService.ApplyFromRegistry(_themeRoot);
+        // Сначала composition root, затем UI scene: обратный порядок на Win10 оставлял
+        // ThemeResource-кисти дочерней сцены в Dark после принудительной темы родителя.
         _root.RequestedTheme = ElementTheme.Dark;
+        AppThemeService.ApplyFromRegistry(_themeRoot);
         SetSolidFallback();
 
         _window.Activated += OnWindowActivated;
