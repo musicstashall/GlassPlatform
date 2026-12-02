@@ -456,6 +456,8 @@ public sealed class SettingsSnapshot
 
     private bool IsParameterDirty(RegistryParameterRef parameter)
     {
+        if (IsWin10UnsupportedParameter(parameter))
+            return false;
         var current = ReadCurrentEntry(parameter);
         var snap = FindSnapshotEntry(parameter);
         if (current is null && snap is null)
@@ -463,6 +465,16 @@ public sealed class SettingsSnapshot
         if (current is null || snap is null)
             return true;
         return !EntryEquals(current, snap);
+    }
+
+    private static bool IsWin10UnsupportedParameter(RegistryParameterRef parameter)
+    {
+        if (WindowsOsHelper.IsWindows11OrGreater())
+            return false;
+        var name = parameter.ValueName;
+        return string.Equals(name, "CornerType", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "EnableDropShadow", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, "SeparateZones", StringComparison.OrdinalIgnoreCase);
     }
 
     private RegEntry? FindSnapshotEntry(RegistryParameterRef parameter)
@@ -504,6 +516,11 @@ public sealed class SettingsSnapshot
         var normalized = relativeSubKey.Replace('/', '\\');
         if (normalized.StartsWith("Root\\", StringComparison.OrdinalIgnoreCase))
             return GlassRegistryPartition.Root;
+
+        // GeneralRoot animation: HKCU\...\GlassPlatform\Animation\* (shared popup animation, regSub="")
+        if (normalized.Equals("Animation", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("Animation\\", StringComparison.OrdinalIgnoreCase))
+            return GlassRegistryPartition.GeneralRoot;
 
         var first = normalized.Split('\\')[0];
         if (MenuItemRegistry.IsMenuItemSubKey(normalized))
@@ -716,7 +733,11 @@ public sealed class SettingsSnapshot
     {
         var result = new List<RegEntry>();
         if (partition == GlassRegistryPartition.GeneralRoot)
+        {
             ReadGlassRootValuesOnly(result);
+            // Shared popup animation at HKCU\...\GlassPlatform\Animation (regSub="") — not captured by values-only root read
+            EnumGlassRecursive(GlassRegistryPartitionPaths.GetFullPath(partition) + "\\Animation", result);
+        }
         else
             EnumGlassRecursive(GlassRegistryPartitionPaths.GetFullPath(partition), result);
 
