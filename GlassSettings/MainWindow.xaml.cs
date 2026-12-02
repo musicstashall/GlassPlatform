@@ -1518,7 +1518,7 @@ public sealed partial class MainWindow : Window
         if (HostedDialogContent.Content is FrameworkElement contentRoot)
             AppThemeService.ApplyThemeToElement(contentRoot);
 
-        WindowBackdropService.ApplyAcrylicInAppChromeBackground(HostedDialogSurface);
+        WindowBackdropService.ApplyHostedDialogChromeBackground(HostedDialogSurface);
         AppThemeDiagnostics.Trace("hosted-dialog-theme:end", AppThemeRoot, DescribeThemeChrome());
     }
 

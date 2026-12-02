@@ -339,7 +339,7 @@ internal static class Win10SwcaBackdropService
             return;
         }
 
-        var tint = Win10BackdropProfile.ResolveTint(dark);
+        var tint = Win10BackdropProfile.ResolveTint(dark, effectType);
         var key = ReadAccentKey(window, effectType, tint);
         if (!refreshClip && _lastAccentAttempt == key && _owner == owner)
         {

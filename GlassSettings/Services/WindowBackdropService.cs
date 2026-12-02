@@ -188,6 +188,19 @@ public static class WindowBackdropService
     public static void ApplyAcrylicInAppChromeBackground(Border border) =>
         border.Background = GetAcrylicInAppFillBrush(AppThemeVisualResolver.ResolveIsDarkMode());
 
+    /// <summary>
+    /// Фон hosted-диалога. На Win10 18363 <see cref="AcrylicBrush"/> переходит в полностью
+    /// непрозрачный FallbackColor, поэтому используем полупрозрачный solid того же chrome-тона.
+    /// На Win11 сохраняется штатный in-app acrylic.
+    /// </summary>
+    public static void ApplyHostedDialogChromeBackground(Border border)
+    {
+        var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
+        border.Background = Win10SwcaBackdropService.IsApplicable()
+            ? new SolidColorBrush(ThemePreviewChromePalette.Create(isDark, accentColor: null).AcrylicBackground)
+            : GetAcrylicInAppFillBrush(isDark);
+    }
+
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)
     {
