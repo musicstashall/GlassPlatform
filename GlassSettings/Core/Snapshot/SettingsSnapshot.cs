@@ -1142,7 +1142,7 @@ public sealed class SettingsSnapshot
             foreach (var p in parameters)
             {
                 if (IsParameterDirty(p))
-                    trackedDirty.Add($"{p.GlassSubKey ?? \"\"}|{p.ValueName} ({area}) dirty");
+                    trackedDirty.Add($"{p.GlassSubKey ?? string.Empty}|{p.ValueName} ({area}) dirty");
             }
         }
 
