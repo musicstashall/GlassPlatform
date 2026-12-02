@@ -196,10 +196,19 @@ public static class WindowBackdropService
     public static void ApplyHostedDialogChromeBackground(Border border)
     {
         var isDark = AppThemeVisualResolver.ResolveIsDarkMode();
-        border.Background = Win10SwcaBackdropService.IsApplicable()
-            ? new SolidColorBrush(ThemePreviewChromePalette.Create(isDark, accentColor: null).AcrylicBackground)
-            : GetAcrylicInAppFillBrush(isDark);
+        if (!Win10SwcaBackdropService.IsApplicable())
+        {
+            border.Background = GetAcrylicInAppFillBrush(isDark);
+            return;
+        }
+
+        var chrome = ThemePreviewChromePalette.Create(isDark, accentColor: null).AcrylicBackground;
+        var alpha = isDark ? Win10HostedDialogDarkAlpha : Win10HostedDialogLightAlpha;
+        border.Background = new SolidColorBrush(Color.FromArgb(alpha, chrome.R, chrome.G, chrome.B));
     }
+
+    private const byte Win10HostedDialogLightAlpha = 0xCC;
+    private const byte Win10HostedDialogDarkAlpha = 0xB3;
 
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)

@@ -1082,7 +1082,7 @@ AC21 меняет не SWCA, а место применения визуальн
    поэтому исправление AC19 против боковых/нижних «ушей» не меняется. Win11 продолжает использовать
    прежний единый `RootGrid` theme path.
 
-#### 7.23. Результат AC21 и AC22: плотность Light Blur и прозрачный hosted-dialog
+#### 7.23. Результат AC21 и AC22–AC23: плотность Light Blur и hosted-dialog
 
 Девятый лог и визуальная приёмка подтвердили AC21:
 
@@ -1106,6 +1106,14 @@ AC22 — только визуальная доводка поверх прин�
    Dark `#8C383838`. Штора под диалогом и border/shadow сохраняются.
 3. На Win11 hosted-dialog по-прежнему использует штатный in-app acrylic; остальные потребители
    `ApplyAcrylicInAppChromeBackground` (например, tree pane) не меняются.
+
+После первого визуального запроса AC22 обе поверхности потребовали дополнительной плотности. AC23:
+
+- увеличивает только Light Blur с `0x52FFFFFF` (alpha 0.32) до `0x66FFFFFF` (alpha 0.40);
+  Light Acrylic и оба Dark tint не меняются;
+- повышает Win10 hosted-dialog до Light `#CCFCFCFC` (alpha 0.80) и Dark `#B3383838`
+  (alpha 0.70), сохраняя фон полупрозрачным;
+- не меняет busy overlay, border/shadow диалога и Win11 acrylic path.
 
 ---
 
@@ -1135,14 +1143,15 @@ AC22 — только визуальная доводка поверх прин�
 
 ## 8. Статус работ
 
-> **Э1-AC22 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> **Э1-AC23 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
 > ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). AC21 с раздельными composition/UI themes
-> принят на Win10 18363; AC22 отдельно уплотняет Light Blur и заменяет непрозрачный fallback
-> hosted-dialog полупрозрачным Win10 chrome. Разбор — §7.23.
+> принят на Win10 18363; AC23 дополнительно уплотняет Light Blur и полупрозрачный hosted-dialog
+> по визуальному запросу после AC22. Разбор — §7.23.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
+| Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
+| Э1-AC22 | Light Blur alpha 0.32; полупрозрачный hosted-dialog background на Win10 без Acrylic fallback | **проверено, нужна большая плотность** (2026-12-01) | `Services/{Win10BackdropProfile,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC21 | Раздельные Win10 composition/UI roots: Dark host + пользовательская Light/Dark scene; удалён неэффективный AC20 handshake | **проверено, принято** (2026-12-01; Light/Dark/System и visual-style switches работают) | `MainWindow.xaml{,.cs}`, `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,Win10SwcaBackdropService}.cs` |
 | Э1-AC20 | Light DwmEnableBlurBehindWindow transparency handshake; host снова a00; HRESULT diagnostics | **проверено, недостаточно** (2026-11-30; успешный HRESULT, Light surface остаётся белой) | `Native/BackdropProbeNative.cpp`, `Services/{NativeHostInterop.Backdrop,GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
 | Э1-AC19 | Откат AC18 recipe/root regression; Light host brush alpha=1; splash-only reassert; deferred Win10 colors без PreferredTheme | **проверено частично** (2026-11-30; регрессии исправлены, Light не исправлен) | `Native/BackdropProbeNative.cpp`, `MainWindow.xaml.cs`, `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,TitleBarThemeHelper}.cs`, `GlassShared/src/SwcaBackdrop.cpp` |

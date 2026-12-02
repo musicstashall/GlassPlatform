@@ -9,10 +9,10 @@ internal static class Win10BackdropProfile
 
     private const uint DarkTint = 0xBF2B2B2Bu;
     private const uint LightAcrylicTint = 0x38FFFFFFu;
-    private const uint LightBlurTint = 0x52FFFFFFu;
+    private const uint LightBlurTint = 0x66FFFFFFu;
 
     // Acrylic Light остаётся хорошо просвечивающим (alpha 0.22). У Blur нет acrylic noise/tint
-    // layer, поэтому в Light ему нужен чуть более плотный белый tint (alpha 0.32).
+    // layer, поэтому в Light ему нужен более плотный белый tint (alpha 0.40).
     public static uint ResolveTint(bool dark, int effectType)
     {
         if (dark)
