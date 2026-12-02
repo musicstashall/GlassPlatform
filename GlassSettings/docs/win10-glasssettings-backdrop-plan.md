@@ -380,7 +380,7 @@ Win10 проявляется на изменении размера окна, а
 | # | Заслонка | Место |
 |---|---|---|
 | 1 | Идемпотентность по ключу `тема|zoomed|режим|тинт` — повтор при том же ключе не делается никогда | `Win10SwcaBackdropService.ApplyNow` |
-| 2 | Reapply-события (`Activated`, `AppWindow.Changed`, resize/session) включаются только после shell. С AC26 подкласс ставится после успешного hidden prime, но до shell может лишь подавить startup `WM_ERASEBKGND` и не планирует reapply | `ApplySplash` + `EnableWindowEvents` (из `RevealStartupShell`) |
+| 2 | Reapply-события (`Activated`, `AppWindow.Changed`, resize/session) включаются только после shell. С AC27 подкласс ставится после hidden prime, но до shell участвует лишь в одноразовой `SWP_SHOWWINDOW`-транзакции и не планирует reapply | `ApplySplash` + `EnableWindowEvents` (из `RevealStartupShell`) |
 | 3 | 400 мс после нашего же толчка изменения окна игнорируются (`_suppressUntil`) | `ApplyNow` → `OnAppWindowChanged`, `OnSubclassMessage`, `OnReapplyTick` |
 | 4 | Флаг `_applying` (реентерабельность) + не больше 4 применений в секунду | `ApplyNow` |
 | 5 | Лог только при смене состояния (`_lastLoggedKey`) и одна метка на фазу (`MarkedPhases`) | `Win10SwcaBackdropService`, `WindowBackdropDiagnostics` |
@@ -1188,7 +1188,41 @@ AC26 меняет только этот pre-present промежуток:
    заливку, а уже primed SWCA остаётся единственным фоном. Это устраняет конкретную причину
    регрессии AC24 — пережившую первый кадр painted surface.
 4. Resize/session/activation reapply по-прежнему включаются только после shell reveal.
-   Диагностика ожидает `startupErase=suppressed` во второй startup write.
+   Диагностика ожидала `startupErase=suppressed` во второй startup write.
+
+#### 7.27. Результат AC26 и AC27: SWCA внутри show-транзакции, не после показа
+
+Тринадцатый лог и визуальная проверка признали AC26 регрессией:
+
+- startup suppress действительно сработал (`startupErase=suppressed`), но заставка и затем shell
+  запускались без видимого эффекта; переключение Acrylic↔Blur позднее возвращало материал;
+- hidden ET3 был успешно записан в `+968 ms`, до `Activate`, но скрытый HWND не может выполнить
+  DWM size commit;
+- первое полноценное visible применение завершилось только через 175 ms после `activate:end`
+  (`commit=ok(flush)`), а ещё одна запись выполнялась после первого XAML frame. То есть прежняя
+  схема сама допускала запоздалое включение эффекта;
+- suppress `WM_ERASEBKGND` не решает эту гонку и вмешивается в штатный WinUI startup surface,
+  поэтому он полностью удалён. GDI paint по-прежнему отсутствует.
+
+AC27 возвращает последний принятый визуальный baseline AC25 и переносит startup-применение в
+синхронную транзакцию показа HWND:
+
+1. Light Blur host brush восстановлен ровно как в AC25 (`#33FFFFFF`); это не новая настройка alpha,
+   а откат сопутствующего изменения AC26. Дальнейшую визуальную доводку Blur не продолжаем.
+2. Hidden prime остаётся: он выбирает сохранённый ET3/ET4, делает XAML root прозрачным и проверяет
+   успешность native policy до попытки показа.
+3. После prime ставится одноразовый subclass. На
+   `WM_WINDOWPOSCHANGING` с `SWP_SHOWWINDOW` он повторяет SWCA write, пока `ShowWindow` ещё не
+   завершил показ окна.
+4. На соответствующем `WM_WINDOWPOSCHANGED`, когда `WS_VISIBLE` уже установлен, сначала
+   завершается штатная обработка сообщения WinUI, затем выполняется targeted size+`DwmFlush`
+   commit. Callback возвращается до `ShowWindow`/`Activate`, поэтому первый показ уже должен
+   содержать эффект.
+5. Записи после `Activate`, первого `Rendered` и shell reveal удалены. После `Activate` остаётся
+   только dedup/аварийный commit, если конкретная система не прислала ожидаемую show-транзакцию.
+6. Диагностика ожидает pre-show write с `startupShow=pre-show-write`, затем отдельную строку
+   `win10-swca:startup-show commit=ok(flush,startup-show)` **между** `activate:begin` и
+   `activate:end`. Первый post-activate write отсутствует.
 
 ---
 
@@ -1218,14 +1252,15 @@ AC26 меняет только этот pre-present промежуток:
 
 ## 8. Статус работ
 
-> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> **Э1-AC27 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
 > ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Материал и переключения приняты; настройка
-> alpha Blur прекращена. AC26 точечно подавляет только первый чёрный WinUI erase без GDI paint,
-> XAML surface или дополнительного backdrop write. Разбор — §7.26.
+> alpha Blur прекращена. Startup ET3/ET4 теперь повторяется и commit-ится внутри синхронной
+> `SWP_SHOWWINDOW`-транзакции, до возврата первого `Activate`. Разбор — §7.27.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC26 | Startup `WM_ERASEBKGND` suppress без paint при уже primed material; host снова a00 | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC27 | Восстановлен AC25 host; pre-show SWCA write + visible commit внутри `WM_WINDOWPOSCHANGING/CHANGED`; удалены startup erase и поздние startup writes | **сделано** (2026-12-01, нужен визуальный прогон 18363) | `MainWindow.xaml.cs`, `Services/{GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
+| Э1-AC26 | Startup `WM_ERASEBKGND` suppress без paint при уже primed material; host снова a00 | **проверено, регрессия** (2026-12-01; заставка и shell стартуют без эффекта) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService}.cs` |
 | Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено частично** (2026-12-01; материал стабилен, host tint не меняет Blur) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |
