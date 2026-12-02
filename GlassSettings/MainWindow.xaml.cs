@@ -139,11 +139,13 @@ public sealed partial class MainWindow : Window
         CompositionTarget.Rendered -= OnStartupSplashRendered;
         StartupPhaseTrace.MarkWindow("splash:frame-rendered", this);
         // Не меняем HWND/DWM внутри CompositionTarget.Rendered: callback ещё выполняется в
-        // render transaction. Возвращаемся в dispatcher только для post-frame диагностики.
+        // render transaction. В dispatcher повторяем только startup splash write: на 18363
+        // именно первый XAML frame завершает создание accent-compatible window surface.
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_closeInProgress)
                 return;
+            _ = Win10SwcaBackdropService.ReassertStartupSplashAfterFrame();
             WindowBackdropDiagnostics.TraceWin10Snapshot(
                 this,
                 RootGrid,

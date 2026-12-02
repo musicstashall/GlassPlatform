@@ -1,6 +1,7 @@
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using Microsoft.UI;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.UI;
@@ -9,10 +10,10 @@ using WinRT.Interop;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Caption окна: DWM immersive dark + цвета AppWindow.TitleBar на Win11.
+/// Caption окна: DWM immersive dark + цвета AppWindow.TitleBar.
 /// Части разделены намеренно: <see cref="ApplyDwmDarkMode"/> — чистый DwmSetWindowAttribute по hwnd,
-/// применяется уже в конструкторе окна (до показа), а <see cref="ApplyTitleBarColors"/> после
-/// Activate() трогает <c>AppWindow.TitleBar.*</c> только на Win11. На Win10 эти setter-ы небезопасны.
+/// применяется уже в конструкторе окна. После Activate() Win11 получает полный TitleBar path;
+/// Win10 — только отложенные цвета без аварийного <c>PreferredTheme</c> во время DComp transaction.
 /// </summary>
 internal static class TitleBarThemeHelper
 {
@@ -22,6 +23,9 @@ internal static class TitleBarThemeHelper
     private static bool? _lastDwmDark;
     private static bool? _lastTitleBarDark;
     private static TitleBarTheme? _lastPreferredTheme;
+    private static DispatcherQueueTimer? _win10ColorTimer;
+    private static Window? _pendingWin10Window;
+    private static bool _pendingWin10ExtendsContent;
 
     /// <summary>Полный chrome caption (DWM + TitleBar цвета). Вызывать после Activate().</summary>
     public static void Apply(Window window, bool extendsContentIntoTitleBar = true)
@@ -64,7 +68,7 @@ internal static class TitleBarThemeHelper
         }
     }
 
-    /// <summary>Цвета caption/кнопок через AppWindow.TitleBar — Win11 и только после Activate().</summary>
+    /// <summary>Цвета caption/кнопок через AppWindow.TitleBar — только после Activate().</summary>
     public static void ApplyTitleBarColors(Window window, bool extendsContentIntoTitleBar = true)
     {
         var dark = AppThemeVisualResolver.ResolveIsDarkMode();
@@ -74,31 +78,30 @@ internal static class TitleBarThemeHelper
 
         if (!WindowsOsHelper.IsWindows11OrGreater())
         {
-            // Win10 18363 может вернуть DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED из
-            // PreferredTheme/color setters во время смены темы, а затем уронить XAML.
-            // На Win10 caption задают DWM immersive-dark и тематический XAML TitleBar;
-            // AppWindow.TitleBar color/theme setters целиком оставляем Win11 path.
-            _lastTitleBarDark = dark;
-            _lastPreferredTheme = preferred;
-            GlassSettingsDiagnosticLog.Write(
-                "Theme",
-                $"titlebar-colors: skipped-win10-safe dark={dark} preferred={preferred}");
+            ScheduleWin10Colors(window, extendsContentIntoTitleBar);
             return;
         }
 
-        _ = TryApplyTitleBarColors(window, extendsContentIntoTitleBar, dark, preferred);
+        _ = TryApplyTitleBarColors(
+            window,
+            extendsContentIntoTitleBar,
+            dark,
+            preferred,
+            setPreferredTheme: true);
     }
 
     private static bool TryApplyTitleBarColors(
         Window window,
         bool extendsContentIntoTitleBar,
         bool dark,
-        TitleBarTheme preferred)
+        TitleBarTheme preferred,
+        bool setPreferredTheme)
     {
         try
         {
             var titleBar = window.AppWindow.TitleBar;
-            titleBar.PreferredTheme = preferred;
+            if (setPreferredTheme)
+                titleBar.PreferredTheme = preferred;
 
             var bg = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243);
             var fg = dark ? Colors.White : Color.FromArgb(255, 0, 0, 0);
@@ -140,7 +143,8 @@ internal static class TitleBarThemeHelper
             _lastPreferredTheme = preferred;
             GlassSettingsDiagnosticLog.Write(
                 "Theme",
-                $"titlebar-colors: dark={dark} preferred={preferred} "
+                $"titlebar-colors: dark={dark} "
+                + $"preferred={(setPreferredTheme ? preferred : $"skipped-win10({preferred})")} "
                 + $"extended={extendsContentIntoTitleBar} "
                 + $"background=#{bg.A:X2}{bg.R:X2}{bg.G:X2}{bg.B:X2}");
             return true;
@@ -149,10 +153,44 @@ internal static class TitleBarThemeHelper
         {
             GlassSettingsDiagnosticLog.WriteException(
                 "Theme",
-                $"titlebar-colors failed dark={dark} preferred={preferred}",
+                $"titlebar-colors failed dark={dark} preferred={preferred} "
+                + $"setPreferred={setPreferredTheme}",
                 ex);
             return false;
         }
+    }
+
+    private static void ScheduleWin10Colors(Window window, bool extendsContentIntoTitleBar)
+    {
+        _pendingWin10Window = window;
+        _pendingWin10ExtendsContent = extendsContentIntoTitleBar;
+        _win10ColorTimer ??= window.DispatcherQueue.CreateTimer();
+        _win10ColorTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _win10ColorTimer.IsRepeating = false;
+        _win10ColorTimer.Tick -= OnWin10ColorTimerTick;
+        _win10ColorTimer.Tick += OnWin10ColorTimerTick;
+        _win10ColorTimer.Stop();
+        _win10ColorTimer.Start();
+        GlassSettingsDiagnosticLog.Write(
+            "Theme",
+            "titlebar-colors: scheduled-win10-safe preferred=skipped delay=350ms");
+    }
+
+    private static void OnWin10ColorTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        var window = _pendingWin10Window;
+        _pendingWin10Window = null;
+        if (window is null)
+            return;
+
+        var dark = AppThemeVisualResolver.ResolveIsDarkMode();
+        var preferred = ResolvePreferredTheme();
+        _ = TryApplyTitleBarColors(
+            window,
+            _pendingWin10ExtendsContent,
+            dark,
+            preferred,
+            setPreferredTheme: false);
     }
 
     private static TitleBarTheme ResolvePreferredTheme() =>
