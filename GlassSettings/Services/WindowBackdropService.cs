@@ -14,7 +14,7 @@ public static class WindowBackdropService
 {
     /// <summary>
     /// Подключить composition host до <c>Activate()</c>. На Win10 сохранённый ET3/ET4
-    /// применяется к скрытому HWND до Activate; на Win11 создаётся штатный контроллер.
+    /// применяется внутри первого WM_SHOWWINDOW до отображения; на Win11 создаётся контроллер.
     /// При показе shell <c>SystemBackdrop</c> не переприсваивается.
     /// </summary>
     public static void AttachStartupBackdrop(Window window, Grid rootGrid)
@@ -38,7 +38,7 @@ public static class WindowBackdropService
                     ApplySolidRootBackground(rootGrid);
                 WindowBackdropDiagnostics.TraceWin10Snapshot(window, rootGrid, "backdrop:host-connected");
                 // Win10: контроллера быть не должно, но target обязан иметь composition-кисть.
-                // ET3/ET4 применит Win10SwcaBackdropService к скрытому HWND до Activate().
+                // ET3/ET4 применит Win10SwcaBackdropService внутри первого WM_SHOWWINDOW.
                 if (win10
                     ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
                     : !backdrop.NeedsSolidFallback)

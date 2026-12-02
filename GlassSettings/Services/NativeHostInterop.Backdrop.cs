@@ -91,10 +91,17 @@ public static partial class NativeHostInterop
     }
 
     internal static WindowBackdropWriteResult WriteWin10WindowBackdrop(
-        IntPtr hwnd, bool darkMode, int effectType, uint tintAbgr)
+        IntPtr hwnd, bool darkMode, int effectType, uint tintAbgr, bool beforeShow = false)
     {
         try
         {
+            if (beforeShow)
+            {
+                Native_WriteWin10WindowBackdropBeforeShowV1(
+                    hwnd, darkMode, effectType, tintAbgr, out var beforeShowResult);
+                return beforeShowResult;
+            }
+
             Native_WriteWin10WindowBackdropV1(hwnd, darkMode, effectType, tintAbgr, out var result);
             return result;
         }
@@ -185,6 +192,14 @@ public static partial class NativeHostInterop
 
     [DllImport(Dll, EntryPoint = "GlassSettings_WriteWin10WindowBackdropV1", ExactSpelling = true)]
     private static extern void Native_WriteWin10WindowBackdropV1(
+        IntPtr hwnd,
+        [MarshalAs(UnmanagedType.Bool)] bool darkMode,
+        int effectType,
+        uint tintAbgr,
+        out WindowBackdropWriteResult result);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_WriteWin10WindowBackdropBeforeShowV1", ExactSpelling = true)]
+    private static extern void Native_WriteWin10WindowBackdropBeforeShowV1(
         IntPtr hwnd,
         [MarshalAs(UnmanagedType.Bool)] bool darkMode,
         int effectType,

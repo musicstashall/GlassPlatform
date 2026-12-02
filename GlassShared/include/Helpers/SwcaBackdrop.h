@@ -19,8 +19,11 @@ namespace Shared::SwcaBackdrop
 
     /// Реестр BWM: тип эффекта (engine 0…8); для part=Root — Root\Active|Inactive\EffectType.
     /// skipNcRendering: если true, пропускает TriggerWindowNCRendering (для отложенного вызова после cloaking).
+    /// suppressWin10SizeCommit: startup-show путь GlassSettings уже находится внутри ShowWindow transaction
+    /// и не должен запускать отдельный 1px/DwmFlush commit до первого present.
     void SetWindowBackdrop(HWND hwnd, BOOL dropShadow, DWORD tintAbgr, int effectTypeReg, bool skipNcRendering = false,
-        bool flyoutBackdrop = false, WindowBackdropWriteResult* result = nullptr) noexcept;
+        bool flyoutBackdrop = false, WindowBackdropWriteResult* result = nullptr,
+        bool suppressWin10SizeCommit = false) noexcept;
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept;
 

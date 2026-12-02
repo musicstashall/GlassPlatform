@@ -1197,6 +1197,46 @@ activate:end ... visible=True
 Между `activate:end` и `splash:frame-rendered`, а также при `shell-reveal`, новых SWCA writes быть
 не должно.
 
+#### 7.27. Результат AC26 и AC27: SWCA в `WM_SHOWWINDOW`, до фактического present
+
+Четырнадцатый лог опроверг hidden-only схему AC26:
+
+- порядок был выполнен буквально: чёрный root на `+828 ms`, успешный ET3 write на скрытом HWND
+  на `+836 ms`, затем `Activate` на `+837..864 ms`; после показа поздних writes не было;
+- несмотря на `set=ok`, первый splash был чёрным (`PrintWindow l=0`), а пользователь визуально
+  подтвердил отсутствие эффекта и на финальном Light shell;
+- значит на 18363 один WCA write на полностью скрытом HWND сохраняет policy, но не связывает его
+  с первой redirection/composition transaction. Очистка pending commit только закрепила это
+  неинициализированное состояние.
+
+AC27 сохраняет требуемый порядок «чёрный фон → SWCA → отображение», но переносит сам write в
+синхронный show callback:
+
+1. До `Activate` root становится `#FF000000`, а ранний HWND-subclass только вооружается. Никакой
+   accent policy на полностью скрытом HWND больше не пишется.
+2. Первый `WM_SHOWWINDOW(TRUE)` вызывается внутри `Window.Activate` синхронно (для редких builds
+   запасной триггер — `WM_WINDOWPOSCHANGING + SWP_SHOWWINDOW`). До `DefSubclassProc` сервис пишет
+   сохранённый ET3/ET4, после успеха переводит root в
+   `#00000000`, затем отдаёт управление штатному ShowWindow. Таким образом native write уже
+   находится в visibility transaction, но окно ещё не представлено пользователю.
+3. Даже если `IsWindowVisible` внутри callback уже возвращает TRUE, отдельный 1px/DwmFlush commit
+   подавляется: первый кадр должен завершить продолжающийся штатный ShowWindow, без второй
+   транзакции и запоздалого включения.
+4. Подкласс не обрабатывает `WM_ERASEBKGND` и ничего не рисует. После reveal тот же subclass
+   начинает обслуживать только прежние resize/session reapply events.
+5. Post-Activate, post-frame и shell-reveal writes по-прежнему отсутствуют; AC25 host brush,
+   native profiles, client clip и dialog alpha не меняются.
+
+Ожидаемый порядок:
+
+```text
+backdrop:startup-black showHook=armed ... bg=solid:#FF000000 ... vis=0
+activate:begin ... visible=False
+win10-swca:write ... set=ok ... startupShow=applying
+win10-swca:applied-in-show commit=show-window ... bg=solid:#00000000
+activate:end ... visible=True
+```
+
 ---
 
 ### 7.7. Сборочный шум на второй машине: это отсутствие Windows SDK, а не ошибки правок
@@ -1225,14 +1265,15 @@ activate:end ... visible=True
 
 ## 8. Статус работ
 
-> **Э1-AC26 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
-> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). До startup SWCA root непрозрачно-чёрный;
-> SWCA записывается только на скрытый HWND до `Activate`, а поздние startup writes удалены.
-> Параметры материала AC25 не меняются. Разбор — §7.26.
+> **Э1-AC27 (актуально):** на Win10 каналом `WCA_ACCENT_POLICY` единолично владеет native-сервис:
+> ET4 («Акрил»), ET3 («Размытие»), ET0 («Системный»). Root становится чёрным до `Activate`;
+> SWCA записывается синхронно внутри первого `WM_SHOWWINDOW` до фактического present, после чего
+> root становится прозрачным. Параметры материала AC25 не меняются. Разбор — §7.27.
 
 | Этап | Работа | Статус | Файлы |
 |---|---|---|---|
-| Э1-AC26 | Чёрный root перед hidden-HWND SWCA; первый показ использует уже установленный policy; удалены post-show/frame/reveal startup writes | **сделано** (2026-12-02, нужен визуальный прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
+| Э1-AC27 | Чёрный pre-show root; startup SWCA внутри `WM_SHOWWINDOW(TRUE)` до `DefSubclassProc`; native before-show entry подавляет отдельный 1px/DwmFlush commit | **сделано** (2026-11-30, нужен визуальный прогон 18363) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService,NativeHostInterop.Backdrop}.cs`, `Native/BackdropProbeNative.cpp`, `GlassShared/{include/Helpers/SwcaBackdrop.h,src/SwcaBackdrop.cpp}` |
+| Э1-AC26 | Чёрный root + SWCA на полностью скрытом HWND; поздние startup writes удалены | **проверено, регрессия** (2026-11-30; Light стартует чёрным без эффекта) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC25 | Удалены startup erase/scene background; Light Blur tint `#33FFFFFF` перенесён в SystemBackdrop host brush | **проверено, принято как baseline** (2026-12-01) | `Services/{GlassWindowBackdrop,Win10SwcaBackdropService,WindowBackdropService}.cs`, `MainWindow.xaml.cs` |
 | Э1-AC24 | Startup-only theme erase; Light Blur scene tint `#33FFFFFF`; dialog alpha 0.85 Light / 0.75 Dark | **проверено, регрессия** (2026-12-01; startup без эффекта, scene surface перекрывает SWCA) | `MainWindow.xaml.cs`, `Services/{Win10SwcaBackdropService,WindowBackdropService}.cs` |
 | Э1-AC23 | Light Blur alpha 0.40; Win10 hosted-dialog alpha 0.80 Light / 0.70 Dark | **проверено, ET3 alpha визуально не меняет Blur** (2026-12-01) | `Services/{Win10BackdropProfile,WindowBackdropService}.cs` |

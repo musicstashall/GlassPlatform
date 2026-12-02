@@ -55,11 +55,20 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
     private static string _lastCompositionCommit = "n/a";
+    private static bool _startupShowArmed;
+    private static bool _startupShowApplying;
+    private static bool _startupShowApplied;
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
 
     internal static string Owner => _owner.ToString();
+
+    private static string StartupShowState => _startupShowApplying
+        ? "applying"
+        : _startupShowApplied
+            ? "applied"
+            : _startupShowArmed ? "armed" : "idle";
 
     public static bool IsApplicable() => !WindowsOsHelper.IsWindows11OrGreater();
 
@@ -86,14 +95,24 @@ internal static class Win10SwcaBackdropService
             return;
 
         _eventsEnabled = true;
-        if (Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
+        if (EnsureWindowSubclass())
         {
-            _subclassFn = fn;
             const uint notifyForThisSession = 0;
             _sessionNotifications = WTSRegisterSessionNotification(_hwnd, notifyForThisSession);
         }
         window.Activated += OnWindowActivated;
         window.AppWindow.Changed += OnAppWindowChanged;
+    }
+
+    private static bool EnsureWindowSubclass()
+    {
+        if (_subclassFn != IntPtr.Zero)
+            return true;
+        if (!Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
+            return false;
+
+        _subclassFn = fn;
+        return true;
     }
 
     public static void Detach()
@@ -130,41 +149,62 @@ internal static class Win10SwcaBackdropService
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
         _lastCompositionCommit = "n/a";
+        _startupShowArmed = false;
+        _startupShowApplying = false;
+        _startupShowApplied = false;
     }
 
     /// <summary>
-    /// Готовит первый показ Win10 HWND. До SWCA корень принудительно непрозрачно-чёрный;
-    /// успешный ET3/ET4 write переключает его на transparent black в <see cref="SetOwner"/>.
-    /// Вызов выполняется только на скрытом окне и до <c>Window.Activate()</c>.
+    /// Во время скрытого startup только ставит непрозрачно-чёрный root и ранний subclass.
+    /// Сам SWCA write выполняется синхронно из <c>WM_SHOWWINDOW(TRUE)</c>: ShowWindow уже начал
+    /// транзакцию показа, но ещё не вернул управление и окно не представлено пользователю.
     /// </summary>
-    public static bool PrimeSplashBeforeShow(string phase = "backdrop:splash-prime-before-show")
+    public static bool ArmSplashBeforeShow(string phase = "backdrop:splash-armed-before-show")
     {
-        if (_window is not { } window || window.AppWindow.IsVisible)
+        if (_window is not { } window || window.AppWindow.IsVisible || !EnsureWindowSubclass())
             return false;
 
         SetStartupBlackBackground();
+        _startupShowArmed = true;
+        _startupShowApplied = false;
         StartupPhaseTrace.Mark(
-            $"backdrop:startup-black | {WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
-            + WindowBackdropDiagnostics.DescribeProbe(window));
-
-        _lastAccentAttempt = null;
-        ApplyCurrent(refreshPolicy: true);
-
-        if (_owner != MaterialOwner.None)
-        {
-            // ShowWindow/Activate станет первой видимой DWM transaction уже записанного policy.
-            // Не переносим hidden prime в post-Activate dedup commit: это снова дало бы позднее
-            // включение эффекта, которое пользователь видит как стартовый чёрный кадр.
-            _visibleCompositionCommitPending = false;
-            _lastCompositionCommit = "initial-show";
-        }
-
-        StartupPhaseTrace.Mark(
-            $"win10-swca:primed-before-show commit={_lastCompositionCommit} owner={_owner} "
+            $"backdrop:startup-black showHook=armed | "
             + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(window));
         WindowBackdropDiagnostics.TraceWin10Snapshot(window, _root, phase);
         return true;
+    }
+
+    private static void ApplyStartupMaterialDuringShow(string trigger)
+    {
+        if (!_startupShowArmed || _startupShowApplying || _window is not { } window)
+            return;
+
+        _startupShowArmed = false;
+        _startupShowApplying = true;
+        try
+        {
+            _lastAccentAttempt = null;
+            ApplyCurrent(refreshPolicy: true);
+
+            // WM_SHOWWINDOW продолжит штатную visibility/composition transaction после callback.
+            // Не оставляем pending commit, иначе первый dedup после показа снова включит эффект поздно.
+            _visibleCompositionCommitPending = false;
+            _lastCompositionCommit = "show-window";
+            _startupShowApplied = true;
+            StartupPhaseTrace.Mark(
+                $"win10-swca:applied-in-show trigger={trigger} commit={_lastCompositionCommit} owner={_owner} "
+                + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
+                + WindowBackdropDiagnostics.DescribeProbe(window));
+            WindowBackdropDiagnostics.TraceWin10Snapshot(
+                window,
+                _root,
+                "backdrop:splash-applied-in-show");
+        }
+        finally
+        {
+            _startupShowApplying = false;
+        }
     }
 
     private static void SetStartupBlackBackground()
@@ -428,12 +468,20 @@ internal static class Win10SwcaBackdropService
         bool forceCompositionCommit = false,
         bool flushCompositionCommit = false)
     {
-        var result = NativeHostInterop.WriteWin10WindowBackdrop(_hwnd, dark, effectType, tint);
+        var result = NativeHostInterop.WriteWin10WindowBackdrop(
+            _hwnd,
+            dark,
+            effectType,
+            tint,
+            beforeShow: _startupShowApplying);
         _lastCompositionCommit = "n/a";
         var materialApplied = (effectType == Win10BackdropProfile.EffectTypeBlur
             || effectType == Win10BackdropProfile.EffectTypeAcrylic) && result.IsApplied;
 
-        var visible = IsWindowVisible(_hwnd);
+        // В WM_SHOWWINDOW visibility bit на разных Win10 builds может уже читаться как TRUE,
+        // но ShowWindow ещё не представил окно. Не запускаем здесь 1px/DwmFlush: policy должен
+        // попасть в продолжающуюся штатную show transaction, а не создавать отдельный кадр.
+        var visible = !_startupShowApplying && IsWindowVisible(_hwnd);
         if (materialApplied && !visible)
             _visibleCompositionCommitPending = true;
 
@@ -581,12 +629,46 @@ internal static class Win10SwcaBackdropService
         }
     }
 
+    private static bool HasWindowPosFlag(IntPtr lParam, uint flag)
+    {
+        if (lParam == IntPtr.Zero)
+            return false;
+        try { return (Marshal.PtrToStructure<WindowPos>(lParam).Flags & flag) != 0; }
+        catch { return false; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPos
+    {
+        public IntPtr Hwnd;
+        public IntPtr HwndInsertAfter;
+        public int X;
+        public int Y;
+        public int Width;
+        public int Height;
+        public uint Flags;
+    }
+
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
+        const uint WM_SHOWWINDOW = 0x0018;
+        const uint WM_WINDOWPOSCHANGING = 0x0046;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
+        const uint SWP_SHOWWINDOW = 0x0040;
+
+        // TRUE приходит синхронно из первого ShowWindow внутри Activate. Policy ставим до
+        // DefSubclassProc: root ещё чёрный, а фактическое представление окна ещё не выполнено.
+        // SWP_SHOWWINDOW — запасной эквивалент для builds, не приславших WM_SHOWWINDOW.
+        if (_startupShowArmed)
+        {
+            if (msg == WM_SHOWWINDOW && wParam != IntPtr.Zero)
+                ApplyStartupMaterialDuringShow("wm-showwindow");
+            else if (msg == WM_WINDOWPOSCHANGING && HasWindowPosFlag(lParam, SWP_SHOWWINDOW))
+                ApplyStartupMaterialDuringShow("swp-showwindow");
+        }
 
         if (msg == WM_ENTERSIZEMOVE)
             _inSizeMove = true;
@@ -612,7 +694,7 @@ internal static class Win10SwcaBackdropService
         var clip = result.ClipRequired == 0 ? "n/a" : $"0x{result.ClipResult:X8}";
         StartupPhaseTrace.Mark($"win10-swca:write hwnd=0x{_hwnd.ToInt64():X} reason={reason} et={effectType} "
             + $"set={set} setErr={result.SetError} state={result.AccentState} flags=0x{result.AccentFlags:X} tint=0x{result.TintAbgr:X8} "
-            + $"clip={clip} commit={_lastCompositionCommit} owner={_owner} "
+            + $"clip={clip} commit={_lastCompositionCommit} startupShow={StartupShowState} owner={_owner} "
             + $"{WindowBackdropDiagnostics.DescribeRootBackground(_root)} | "
             + WindowBackdropDiagnostics.DescribeProbe(_window));
     }

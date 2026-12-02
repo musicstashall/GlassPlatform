@@ -16,6 +16,7 @@
 #pragma comment(linker, "/EXPORT:GlassSettings_InstallCrashDiagnosticsV1=_GlassSettings_InstallCrashDiagnosticsV1@4")
 #pragma comment(linker, "/EXPORT:GlassSettings_QueryWindowBackdropState=_GlassSettings_QueryWindowBackdropState@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
+#pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropBeforeShowV1=_GlassSettings_WriteWin10WindowBackdropBeforeShowV1@20")
 #pragma comment(linker, "/EXPORT:GlassSettings_CommitWin10WindowBackdropV1=_GlassSettings_CommitWin10WindowBackdropV1@8")
 #endif
 
@@ -299,9 +300,10 @@ extern "C"
         return TRUE;
     }
 
-    __declspec(dllexport) void WINAPI GlassSettings_WriteWin10WindowBackdropV1(
+    static void WriteWin10WindowBackdropCore(
         HWND hwnd, BOOL darkMode, int effectType, DWORD tintAbgr,
-        Shared::SwcaBackdrop::WindowBackdropWriteResult* out) noexcept
+        Shared::SwcaBackdrop::WindowBackdropWriteResult* out,
+        bool suppressWin10SizeCommit) noexcept
     {
         if (!out)
             return;
@@ -348,7 +350,22 @@ extern "C"
             effectType,
             false,
             false,
-            out);
+            out,
+            suppressWin10SizeCommit);
+    }
+
+    __declspec(dllexport) void WINAPI GlassSettings_WriteWin10WindowBackdropV1(
+        HWND hwnd, BOOL darkMode, int effectType, DWORD tintAbgr,
+        Shared::SwcaBackdrop::WindowBackdropWriteResult* out) noexcept
+    {
+        WriteWin10WindowBackdropCore(hwnd, darkMode, effectType, tintAbgr, out, false);
+    }
+
+    __declspec(dllexport) void WINAPI GlassSettings_WriteWin10WindowBackdropBeforeShowV1(
+        HWND hwnd, BOOL darkMode, int effectType, DWORD tintAbgr,
+        Shared::SwcaBackdrop::WindowBackdropWriteResult* out) noexcept
+    {
+        WriteWin10WindowBackdropCore(hwnd, darkMode, effectType, tintAbgr, out, true);
     }
 
     __declspec(dllexport) BOOL WINAPI GlassSettings_CommitWin10WindowBackdropV1(
