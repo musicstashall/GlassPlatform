@@ -168,8 +168,8 @@ public static class WindowBackdropService
         border.Background = new SolidColorBrush(Color.FromArgb(alpha, chrome.R, chrome.G, chrome.B));
     }
 
-    private const byte Win10HostedDialogLightAlpha = 0xD9;
-    private const byte Win10HostedDialogDarkAlpha = 0xC0;
+    private const byte Win10HostedDialogLightAlpha = 0xF5;
+    private const byte Win10HostedDialogDarkAlpha = 0xF0;
 
     /// <summary>Чуть плотнее in-app acrylic для зеркала notice поверх контента.</summary>
     public static void ApplyMirrorNoticeChromeBackground(Border border)

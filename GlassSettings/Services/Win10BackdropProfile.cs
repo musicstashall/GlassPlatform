@@ -25,12 +25,12 @@ internal static class Win10BackdropProfile
     private const float LightBlurInactiveNoiseOpacity = 0.03f;
 
     private const uint DarkActiveTint = 0xBF2B2B2Bu;
-    private const uint LightAcrylicActiveTint = 0x38FFFFFFu;
-    private const uint LightBlurActiveTint = 0x66FFFFFFu;
+    private const uint LightAcrylicActiveTint = 0x8CFFFFFFu;
+    private const uint LightBlurActiveTint = 0xA6FFFFFFu;
 
-    // Неактивный fallback для Acrylic совпадает с Win11 DesktopAcrylicController/MicaController
-    // FallbackColor и ApplySolidRootBackground (#FF202020 / #FFF3F3F3; нейтральный серый, ARGB == ABGR).
-    private const uint DarkAcrylicInactiveTint = 0xFF202020u;
+    // Неактивный fallback: в светлом Acrylic — непрозрачный #FFF3F3F3 (как Win11 FallbackColor);
+    // в тёмном Acrylic — приглушённый полупрозрачный #202020 (alpha 0xD9 ≈ 85%, сохраняет глубину акрила).
+    private const uint DarkAcrylicInactiveTint = 0xD9202020u;
     private const uint LightAcrylicInactiveTint = 0xFFF3F3F3u;
 
     // Для неактивного Blur (ET3) сохраняем лёгкую полупрозрачность (~88% итоговой плотности:
@@ -38,9 +38,9 @@ internal static class Win10BackdropProfile
     private const uint DarkBlurInactiveTint = 0xE0202020u;
     private const uint LightBlurInactiveTint = 0xD9F3F3F3u;
 
-    // Acrylic Light остаётся хорошо просвечивающим (alpha 0.22). У Blur нет acrylic noise/tint
-    // layer, поэтому в Light ему нужен более плотный белый tint (alpha 0.40).
-    // При деактивации Acrylic переходит в непрозрачный fallback темы, а Blur — в приглушённый полупрозрачный.
+    // В светлом режиме Acrylic использует alpha 0x8C (~55%) для хорошей читаемости поверх ярких обоев.
+    // У Blur нет встроенного acrylic-слоя, поэтому в Light используется более плотный белый tint (0xA6, ~65%).
+    // При деактивации тинт переходит в более плотный приглушённый вариант текущей темы.
     public static uint ResolveTint(bool dark, int effectType, bool isActive = true)
     {
         if (!isActive)

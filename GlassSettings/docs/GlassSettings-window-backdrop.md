@@ -49,16 +49,16 @@ composition commit и синхронизацией client clip, что и у г�
 ## Фон и fallback
 
 - При активном ET3/ET4 корень получает premultiplied transparent-black.
-- При деактивации окна на Windows 10 в режиме Acrylic (ET4) SWCA-тинт плавно переходит в
-  непрозрачный fallback текущей темы (`#FFF3F3F3` в Light, `#FF202020` в Dark — те же цвета,
-  что у `FallbackColor` контроллеров Windows 11). В режиме Blur (ET3) неактивное окно получает
-  приглушённый полупрозрачный тинт (`0xE0202020` в Dark и `0xD9F3F3F3` + `0x33` host-кисть в
-  Light, ~88% итоговой плотности), сохраняя лёгкое размытие.
+- При деактивации окна на Windows 10 в светлом режиме Acrylic (ET4) SWCA-тинт плавно переходит
+  в непрозрачный `#FFF3F3F3` (как `FallbackColor` на Windows 11), а в тёмном Acrylic — в
+  приглушённый полупрозрачный `0xD9202020` (~85% плотности). В режиме Blur (ET3) неактивное окно
+  получает приглушённый полупрозрачный тинт (`0xE0202020` в Dark и `0xD9F3F3F3` + `0x33`
+  host-кисть в Light, ~88% итоговой плотности), сохраняя лёгкое размытие.
 - При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
   устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
 - Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
-- Hosted-диалог на Windows 10 использует solid chrome с альфой `#D9` в Light и `#C0` в Dark;
-  на Windows 11 используется in-app Acrylic.
+- Hosted-диалог на Windows 10 использует почти непрозрачный solid chrome с альфой `#F5` в Light
+  и `#F0` в Dark; на Windows 11 используется in-app Acrylic.
 - Полнооконная busy overlay на Windows 10 использует полупрозрачный solid, чтобы не перекрывать
   SWCA fallback-поверхностью `AcrylicBrush`.
 
