@@ -48,7 +48,7 @@ GlassSettings пишет часть этих значений в `HKCU\Software\
 
 | Параметр | Описание |
 |----------|----------|
-| `EffectType` | Вид фона. `0` отключить, `1` прозрачный (SWCA), `2` сплошная, `3` размытие, `4` классический акрил, `5` современный акрил, `6` акрил (DWM), `7` Mica, `8` Mica Alt. Отсутствие ключа — это не «отключить». На Windows 11 пункт `3` «Размытие (SWCA)» виден в UI, но заблокирован; уже записанное значение применяется движком как раньше |
+| `EffectType` | Вид фона. `0` отключить, `1` прозрачный (SWCA), `2` сплошная, `3` размытие, `4` классический акрил, `5` современный акрил, `6` акрил (DWM), `7` Mica, `8` Mica Alt. На Windows 10 поддерживаются только `0`–`4` (`5`–`8` только Windows 11). Отсутствие ключа — это не «отключить». На Windows 11 пункт `3` «Размытие (SWCA)» виден в UI, но заблокирован; уже записанное значение применяется движком как раньше |
 | `DarkMode_GradientColor` | Цвет фона в тёмной теме. Не применяется при `EffectType` 6–8 |
 | `LightMode_GradientColor` | То же для светлой темы |
 | `DarkMode_BorderColor` | Цвет обводки в тёмной теме. На Windows 11 при скруглённых углах альфа может игнорироваться |
@@ -116,9 +116,9 @@ Live-reload после правки цвета применяется к каж�
 | Параметр | Описание |
 |----------|----------|
 | `NoBackdrop` | `1` — не применять backdrop (переключатель «Сплошное стекло» выключен). Нет ключа — backdrop разрешён |
-| `StateTintAnimation` | `1` — анимация перехода active↔inactive; нет ключа или `0` — без анимации (по умолчанию). Работает при `EffectType` 4 и 5 на Windows 11 и при `EffectType` 2, 3 и 4 на Windows 10 (для Win10 `ET 4` каждый кадр пересобирает акрил через одиночный шаг высоты внутрь `h - 1 ↔ h` при сохранённом `0x200` и подавленных `WM_WINDOWPOSCHANGED`/`WM_SIZE` — см. `GlassShared/docs/win10-swca-backdrop.md` § 4 / § 4.1). ET задаётся отдельно для `Root\Active` и `Root\Inactive`, поэтому переход может анимироваться между разными эффектами: кадры идут в акценте целевого состояния |
-| `StateTintAnimationDuration` | Длительность анимации в миллисекундах. Пресеты в GlassSettings — 100, 200, 300, 400; по умолчанию 200 |
-| `SeparateActiveInactive` | `0` — один набор для активного и неактивного окна, `1` — раздельно (`Root\Active` и `Root\Inactive`). Нет ключа — раздельный режим, если в `Root\Inactive` уже есть параметры |
+| `StateTintAnimation` | `1` — анимация перехода active↔inactive; нет ключа или `0` — без анимации (по умолчанию). Уважает системную настройку Windows (`SPI_GETCLIENTAREAANIMATION`). Работает при `EffectType` 4 и 5 на Windows 11 и при `EffectType` 2, 3 и 4 на Windows 10 (для Win10 `ET 4` каждый кадр пересобирает акрил через одиночный шаг высоты внутрь `h - 1 ↔ h` при сохранённом `0x200` и подавленных `WM_WINDOWPOSCHANGED`/`WM_SIZE` — см. `GlassShared/docs/win10-swca-backdrop.md` § 4 / § 4.1). Также управляет плавными переходами собственных окон `GlassSettings` на Windows 10 (`MainWindow` ET3/ET4 и `TextVisualTuningWindow` ET4). ET задаётся отдельно для `Root\Active` и `Root\Inactive`, поэтому переход может анимироваться между разными эффектами: кадры идут в акценте целевого состояния |
+| `StateTintAnimationDuration` | Длительность анимации в миллисекундах (для окон рабочего стола и окон `GlassSettings` на Windows 10). Пресеты в GlassSettings — 100, 200, 300, 400; движок принимает 50–1000; по умолчанию 200 |
+| `SeparateActiveInactive` | `0` — один набор для активного и неактивного окна, `1` — раздельно (`Root\Active` и `Root\Inactive`). Нет ключа — раздельный режим, если в `Root\Active` или `Root\Inactive` уже есть параметры оформления |
 | `CornerType` | Углы окна на Windows 11. Шкала как в таблице оформления |
 | `GlassDrawThemeConstantAlpha` | В `Root\Active` и `Root\Inactive`: непрозрачность DrawTheme, 0–255. Нет ключа — 255 |
 
@@ -163,19 +163,18 @@ Live-reload после правки цвета применяется к каж�
 | Параметр | Описание |
 |----------|----------|
 | `EnableSystemFont` | `1` — системный шрифт интерфейса |
+| `ValidateSettingsOnStartup` | `1` — проверять согласованность настроек при запуске |
 | `AppTheme` | Тема окна: `0` как в системе, `1` светлая, `2` тёмная. `0` не хранится |
-| `WindowBackdrop` | Фон окна: `0` системный, `1` акрил, `2` Mica, `3` Mica Alt. `0` не хранится |
+| `WindowBackdrop` | Фон окна: `0` системный, `1` акрил, `2` Mica, `3` Mica Alt, `4` размытие (SWCA ET3 + системный шум WinUI 3, только Windows 10; на Windows 11 нормализуется в `1`, а на Windows 10 значения `2`/`3` нормализуются в `1`). `0` не хранится |
 | `WindowBusyOverlayMode` | Штора ожидания: `0` акрил, `1` затемнение. `0` не хранится |
 | `AppUiLanguage` | Строка BCP-47 (`ru-RU`, `en-US`). Нет значения — язык системы |
 | `UpdateCheckInterval` | Проверка обновлений: `0` каждый день, `1` неделю, `2` месяц, `3` никогда |
 | `ExecutableFilePickerLastPath` | Последняя папка выбора exe |
+| `BackupFilePickerLastPath` | Последняя папка выбора `.glassbackup` |
 | `LastAppliedThemeFilePath` | Последний применённый файл `.theme` |
 | `LastAppliedThemeAccentColor` | Акцент этой темы, база для «По умолчанию» на странице цветов |
 | `LastAppliedThemeDwmFingerprint` | Отпечаток DWM после применения темы; от него считается кнопка «Сохранить» |
-| `OpenGlassUpdateLastCheckUtc` | Время последней проверки обновления OpenGlass |
-| `OpenGlassUpdatePendingVersion` | Версия, которую можно поставить |
-| `OpenGlassUpdatePendingUrl` | Адрес этой версии |
-| `OpenGlassUpdateNoticeDismissedVersion` | Версия, для которой баннер уже закрыт |
+| `OpenGlassUpdate*` / `GlassUpdate*` / `SecureUxThemeUpdate*` | Служебные ключи кэша проверок обновлений (`LastCheckUtc`, `LastCheckOk`, `PendingVersion`, `PendingUrl`, `PendingOffers`, `PendingChannel`, `PendingRepair`, `PendingWindowsBuild`, `NoticeDismissedVersion`, `DismissedOffers`, `UpdateCheckOfflineNoticeDismissed`) |
 
 ## Сторож падений DWM (`OpenGlassGuard`)
 
