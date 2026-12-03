@@ -92,10 +92,13 @@ namespace Shared::SwcaBackdrop
     /// При active=false снимает флаг и синхронизирует итоговый rect.
     void SetWin10SizeMoveActive(HWND hwnd, bool active) noexcept;
 
-    /// Win10 (<22000): true во время синхронного 1px-толчка KickWin10AcrylicWindowSize (w+1 → w),
+    /// Win10 (<22000): true во время синхронного 1px-толчка KickWin10AcrylicWindowSize (h-1 ↔ h),
     /// чтобы RootSubclassProc подавлял WM_WINDOWPOSCHANGED/WM_SIZE и не вызывал перевёрстку
     /// и мерцание содержимого окна (DirectUI/UIRibbon/ListView), пока DWM пересобирает акрил.
     [[nodiscard]] bool IsWin10AcrylicKickActive(HWND hwnd) noexcept;
+
+    /// Диагностический счётчик подавленных WM_WINDOWPOSCHANGED/WM_SIZE во время 1px-толчка.
+    void NotifyWin10AcrylicKickSuppressed() noexcept;
 
     /// Win10 (<22000): очищает локальный кэш и window property обрезки SWCA при WM_NCDESTROY / detach.
     void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept;
