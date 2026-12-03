@@ -471,7 +471,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             var label = GlassSettingsResources.Get(labelKeys[i]);
             if (_rootTabHeaders[i] is null)
             {
-                var header = SettingsPivotTabHeader.Create(label, padForFill: true);
+                var header = SettingsPivotTabHeader.Create(label);
                 _rootTabHeaders[i] = header;
                 ((PivotItem)RootPivot.Items[i]).Header = header.Root;
             }
@@ -502,14 +502,6 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         ApplyParallelWarning(
             DrawThemeRow,
             RootParallelScopeUi.EvaluateParameter(_isPerWindowStateScope, _regSub, RootParallelScopeUi.IsDrawThemeAlphaPresent));
-
-        var activeTab = RootParallelScopeUi.EvaluatePivotTab(RootParallelScopeUi.ActiveRegSub);
-        var inactiveTab = RootParallelScopeUi.EvaluatePivotTab(RootParallelScopeUi.InactiveRegSub);
-        _rootTabHeaders[0]?.SetParallelFillWarning(activeTab.Highlight, activeTab.ToolTip);
-        _rootTabHeaders[1]?.SetParallelFillWarning(inactiveTab.Highlight, inactiveTab.ToolTip);
-
-        var (sharedWarn, sharedTip, separateWarn, separateTip) = RootParallelScopeUi.EvaluateScopeBar();
-        ScopeBar.SetParallelSegmentWarning(sharedWarn, sharedTip, separateWarn, separateTip);
     }
 
     private static void ApplyParallelWarning(SettingsFlatGateRow row, ParallelScopeWarning warning) =>

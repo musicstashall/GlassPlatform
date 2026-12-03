@@ -39,13 +39,6 @@ public static class PopupParallelScopeUi
     public static bool IsAnimationPresent(string regSub) =>
         FlyoutAnimRegistry.IsAnyPresent(regSub);
 
-    public static bool HasAnyScopedParameter(string regSub, bool includeAnimation = true) =>
-        IsEffectPresent(regSub)
-        || IsGradientPresent(regSub)
-        || IsBorderPresent(regSub)
-        || IsCornersPresent(regSub)
-        || (includeAnimation && IsAnimationPresent(regSub));
-
     public static ParallelScopeWarning EvaluateParameter(
         bool isSeparateScope,
         string currentRegSub,
@@ -102,57 +95,5 @@ public static class PopupParallelScopeUi
             MarkerText: markerGeneral,
             ToolTip: GlassSettingsResources.Get("Popup_ParallelDuplicateInGeneralTooltip"),
             HighlightBackground: false);
-    }
-
-    /// <summary>Мягкая заливка вкладки PopupPivot (Menu/DropDown/ToolTip) при пересечении с «Общие».</summary>
-    public static ParallelTabFillState EvaluatePivotTab(string partRegSub, bool includeAnimation)
-    {
-        var checks = new List<Func<string, bool>>(5)
-        {
-            IsEffectPresent,
-            IsGradientPresent,
-            IsBorderPresent,
-            IsCornersPresent
-        };
-        if (includeAnimation)
-            checks.Add(IsAnimationPresent);
-
-        var hasFallback = false;
-        var hasDuplicate = false;
-        foreach (var check in checks)
-        {
-            if (!check(GeneralRegSub))
-                continue;
-
-            if (check(partRegSub))
-                hasDuplicate = true;
-            else
-                hasFallback = true;
-        }
-
-        if (!hasFallback && !hasDuplicate)
-            return ParallelTabFillState.None;
-
-        return new ParallelTabFillState(
-            Highlight: true,
-            ToolTip: GlassSettingsResources.Get(
-                hasFallback
-                    ? "Popup_ParallelTabFallbackTooltip"
-                    : "Popup_ParallelTabDuplicateTooltip"));
-    }
-
-    public static (bool SharedWarning, string? SharedToolTip, bool SeparateWarning, string? SeparateToolTip)
-        EvaluateScopeBar()
-    {
-        var sharedHasAny = HasAnyScopedParameter(GeneralRegSub, includeAnimation: true);
-        var separateHasAny = HasAnyScopedParameter("Menu", includeAnimation: true)
-                             || HasAnyScopedParameter("DropDown", includeAnimation: true)
-                             || HasAnyScopedParameter("ToolTip", includeAnimation: false);
-
-        return (
-            sharedHasAny,
-            sharedHasAny ? GlassSettingsResources.Get("Popup_ParallelScopeSharedTooltip") : null,
-            separateHasAny,
-            separateHasAny ? GlassSettingsResources.Get("Popup_ParallelScopeSeparateTooltip") : null);
     }
 }

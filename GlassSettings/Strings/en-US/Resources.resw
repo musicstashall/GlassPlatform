@@ -564,10 +564,6 @@
   <data name="Popup_ParallelOverriddenBySeparateTooltip" xml:space="preserve"><value>Local values in the listed separate sections have higher priority and override this shared value.</value></data>
   <data name="Popup_ParallelConfiguredInSeparateTooltip" xml:space="preserve"><value>This parameter is configured in separate sections.</value></data>
   <data name="Popup_ParallelDuplicateInGeneralTooltip" xml:space="preserve"><value>Also set in shared settings. For this section, the local value takes priority.</value></data>
-  <data name="Popup_ParallelTabFallbackTooltip" xml:space="preserve"><value>Some parameters are not set locally and fall back to shared settings.</value></data>
-  <data name="Popup_ParallelTabDuplicateTooltip" xml:space="preserve"><value>Some parameters are also set in shared settings.</value></data>
-  <data name="Popup_ParallelScopeSharedTooltip" xml:space="preserve"><value>Parameters are set in shared settings.</value></data>
-  <data name="Popup_ParallelScopeSeparateTooltip" xml:space="preserve"><value>Parameters are set in separate sections and take priority over shared settings.</value></data>
   <data name="Root_ScopeStateIndependent" xml:space="preserve"><value>Ignore window state</value></data>
   <data name="Root_ScopePerWindowState" xml:space="preserve"><value>Per window state</value></data>
   <data name="Root_ScopeStateIndependentDesc" xml:space="preserve"><value>One parameter set for active and inactive windows</value></data>
@@ -582,10 +578,6 @@
   <data name="Root_ParallelStateIndependentSetMarker" xml:space="preserve"><value>State-independent parameter is set</value></data>
   <data name="Root_ParallelFallbackFromRootTooltip" xml:space="preserve"><value>Local key is missing. The value from Ignore window state is used at runtime.</value></data>
   <data name="Root_ParallelDuplicateInRootTooltip" xml:space="preserve"><value>Also set in Ignore window state. For this window state, the local value takes priority.</value></data>
-  <data name="Root_ParallelTabFallbackTooltip" xml:space="preserve"><value>Some parameters are not set locally and fall back to Ignore window state.</value></data>
-  <data name="Root_ParallelTabDuplicateTooltip" xml:space="preserve"><value>Some parameters are also set in Ignore window state.</value></data>
-  <data name="Root_ParallelScopeSharedTooltip" xml:space="preserve"><value>Parameters are set in Ignore window state.</value></data>
-  <data name="Root_ParallelScopeSeparateTooltip" xml:space="preserve"><value>Parameters are set in Per window state and take priority over state-independent values.</value></data>
   <data name="Glass_PopupDropDown" xml:space="preserve"><value>DropDown</value></data>
   <data name="Glass_PopupDropDownDesc" xml:space="preserve"><value>Drop-down lists</value></data>
   <data name="Glass_PopupMenu" xml:space="preserve"><value>Menu</value></data>

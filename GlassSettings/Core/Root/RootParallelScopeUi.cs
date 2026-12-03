@@ -14,13 +14,6 @@ public readonly record struct ParallelScopeWarning(
     public static ParallelScopeWarning None { get; } = new(false, null, null, false, null);
 }
 
-public readonly record struct ParallelTabFillState(
-    bool Highlight,
-    string? ToolTip)
-{
-    public static ParallelTabFillState None { get; } = new(false, null);
-}
-
 /// <summary>
 /// Двусторонняя индикация параллельных разделов Root\ («Без учёта состояния»)
 /// и Root\Active / Root\Inactive («По состоянию окна»), по образцу DwmParallelBranchUi.
@@ -47,12 +40,6 @@ public static class RootParallelScopeUi
 
     public static bool IsDrawThemeAlphaPresent(string regSub) =>
         GlassRegistry.ReadDword(regSub, DrawThemeAlphaValueName).HasValue;
-
-    public static bool HasAnyScopedParameter(string regSub) =>
-        IsEffectPresent(regSub)
-        || IsGradientPresent(regSub)
-        || IsBorderPresent(regSub)
-        || IsDrawThemeAlphaPresent(regSub);
 
     public static ParallelScopeWarning EvaluateParameter(
         bool isPerWindowStateScope,
@@ -122,62 +109,6 @@ public static class RootParallelScopeUi
             MarkerText: rootMarker,
             ToolTip: GlassSettingsResources.Get("Root_ParallelDuplicateInRootTooltip"),
             HighlightBackground: false);
-    }
-
-    /// <summary>Мягкая заливка вкладки RootPivot («Активное» / «Неактивное») при пересечении с Root\.</summary>
-    public static ParallelTabFillState EvaluatePivotTab(string stateRegSub)
-    {
-        var perStateDisabled = IsPerStateDisabledExplicitly();
-        Func<string, bool>[] checks =
-        [
-            IsEffectPresent,
-            IsGradientPresent,
-            IsBorderPresent,
-            IsDrawThemeAlphaPresent
-        ];
-
-        var hasFallback = false;
-        var hasDuplicate = false;
-        foreach (var check in checks)
-        {
-            if (!check(RootRegSub))
-                continue;
-
-            if (check(stateRegSub))
-                hasDuplicate = true;
-            else
-                hasFallback = true;
-        }
-
-        if (!hasFallback && !hasDuplicate)
-            return ParallelTabFillState.None;
-
-        if (perStateDisabled)
-        {
-            return new ParallelTabFillState(
-                Highlight: true,
-                ToolTip: GlassSettingsResources.Get("Root_ParallelStateIgnoredTooltip"));
-        }
-
-        return new ParallelTabFillState(
-            Highlight: true,
-            ToolTip: GlassSettingsResources.Get(
-                hasFallback
-                    ? "Root_ParallelTabFallbackTooltip"
-                    : "Root_ParallelTabDuplicateTooltip"));
-    }
-
-    public static (bool SharedWarning, string? SharedToolTip, bool SeparateWarning, string? SeparateToolTip)
-        EvaluateScopeBar()
-    {
-        var sharedHasAny = HasAnyScopedParameter(RootRegSub);
-        var separateHasAny = HasAnyScopedParameter(ActiveRegSub) || HasAnyScopedParameter(InactiveRegSub);
-
-        return (
-            sharedHasAny,
-            sharedHasAny ? GlassSettingsResources.Get("Root_ParallelScopeSharedTooltip") : null,
-            separateHasAny,
-            separateHasAny ? GlassSettingsResources.Get("Root_ParallelScopeSeparateTooltip") : null);
     }
 
     private static string ResolveStateTargetMarker(bool hasActive, bool hasInactive)

@@ -1,5 +1,4 @@
 using GlassSettings.Core.Snapshot;
-using GlassSettings.Services;
 using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,10 +14,6 @@ namespace GlassSettings.Controls;
 public sealed partial class PopupScopeSegmentBar : UserControl
 {
     private bool _suppress;
-    private bool _sharedParallelWarning;
-    private bool _separateParallelWarning;
-    private string? _sharedParallelToolTip;
-    private string? _separateParallelToolTip;
 
     public static readonly DependencyProperty IsSeparateScopeProperty =
         DependencyProperty.Register(
@@ -56,7 +51,6 @@ public sealed partial class PopupScopeSegmentBar : UserControl
         ApplyLocalizedStrings();
         UpdateVisualState();
         ApplyPathUnsavedDot();
-        ActualThemeChanged += (_, _) => UpdateVisualState();
     }
 
     public bool IsSeparateScope
@@ -91,20 +85,6 @@ public sealed partial class PopupScopeSegmentBar : UserControl
     }
 
     public void SetPathUnsaved(bool unsaved) => PathUnsaved = unsaved;
-
-    /// <summary>Мягкая caution-заливка невыбранного сегмента (без обводки) и подсказка при параллельных ключах.</summary>
-    public void SetParallelSegmentWarning(
-        bool sharedWarning,
-        string? sharedToolTip,
-        bool separateWarning,
-        string? separateToolTip)
-    {
-        _sharedParallelWarning = sharedWarning;
-        _sharedParallelToolTip = sharedWarning ? sharedToolTip : null;
-        _separateParallelWarning = separateWarning;
-        _separateParallelToolTip = separateWarning ? separateToolTip : null;
-        UpdateVisualState();
-    }
 
     private static void OnLabelResourceKeysChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -166,8 +146,8 @@ public sealed partial class PopupScopeSegmentBar : UserControl
         {
             SharedButton.IsChecked = !IsSeparateScope;
             SeparateButton.IsChecked = IsSeparateScope;
-            ApplySegmentStyle(SharedButton, SharedLabel, !IsSeparateScope, _sharedParallelWarning, _sharedParallelToolTip);
-            ApplySegmentStyle(SeparateButton, SeparateLabel, IsSeparateScope, _separateParallelWarning, _separateParallelToolTip);
+            ApplySegmentStyle(SharedButton, SharedLabel, !IsSeparateScope);
+            ApplySegmentStyle(SeparateButton, SeparateLabel, IsSeparateScope);
         }
         finally
         {
@@ -175,30 +155,14 @@ public sealed partial class PopupScopeSegmentBar : UserControl
         }
     }
 
-    private static void ApplySegmentStyle(
-        ToggleButton button,
-        TextBlock label,
-        bool selected,
-        bool parallelWarning,
-        string? parallelToolTip)
+    private static void ApplySegmentStyle(ToggleButton button, TextBlock label, bool selected)
     {
-        ToolTipService.SetToolTip(button, parallelWarning ? parallelToolTip : null);
-
         if (selected)
         {
             button.Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
             var onAccent = (Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"];
             button.Foreground = onAccent;
             label.Foreground = onAccent;
-            return;
-        }
-
-        if (parallelWarning)
-        {
-            button.Background = SettingsIndicatorChrome.ResolveBackgroundBrush(SettingsNoticeSeverity.Warning);
-            var primary = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorPrimaryBrush");
-            button.Foreground = primary;
-            label.Foreground = primary;
             return;
         }
 

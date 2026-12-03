@@ -896,7 +896,7 @@ public sealed partial class PopupHubPage : Page
             var label = GlassSettingsResources.Get(labelKeys[i]);
             if (_popupTabHeaders[i] is null)
             {
-                var header = SettingsPivotTabHeader.Create(label, padForFill: true);
+                var header = SettingsPivotTabHeader.Create(label);
                 _popupTabHeaders[i] = header;
                 ((PivotItem)PopupPivot.Items[i]).Header = header.Root;
             }
@@ -936,16 +936,6 @@ public sealed partial class PopupHubPage : Page
             AnimationExpander,
             PopupParallelScopeUi.EvaluateParameter(
                 _isSeparateScope, _regSub, PopupParallelScopeUi.IsAnimationPresent, includeTooltip: false));
-
-        var menuTab = PopupParallelScopeUi.EvaluatePivotTab("Menu", includeAnimation: true);
-        var dropDownTab = PopupParallelScopeUi.EvaluatePivotTab("DropDown", includeAnimation: true);
-        var tooltipTab = PopupParallelScopeUi.EvaluatePivotTab("ToolTip", includeAnimation: false);
-        _popupTabHeaders[0]?.SetParallelFillWarning(menuTab.Highlight, menuTab.ToolTip);
-        _popupTabHeaders[1]?.SetParallelFillWarning(dropDownTab.Highlight, dropDownTab.ToolTip);
-        _popupTabHeaders[2]?.SetParallelFillWarning(tooltipTab.Highlight, tooltipTab.ToolTip);
-
-        var (sharedWarn, sharedTip, separateWarn, separateTip) = PopupParallelScopeUi.EvaluateScopeBar();
-        ScopeBar.SetParallelSegmentWarning(sharedWarn, sharedTip, separateWarn, separateTip);
     }
 
     private static void ApplyParallelWarning(SettingsFlatGateRow row, ParallelScopeWarning warning) =>
