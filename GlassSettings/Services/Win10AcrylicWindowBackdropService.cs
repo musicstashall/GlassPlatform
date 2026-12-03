@@ -25,6 +25,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
         bool Maximized);
 
     private static readonly UIntPtr SubclassId = new(0x4753_5741); // GSWA
+    private static readonly IntPtr SwcaTintTimerId = new(0x4751);
 
     private readonly Window _window;
     private readonly Grid _root;
@@ -43,6 +44,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
     private bool _visibleCompositionCommitPending;
     private bool _forceWritePending;
     private bool _firstFramePending = true;
+    private bool _isWindowActive = true;
     private AccentKey? _lastAccentAttempt;
 
     private Win10AcrylicWindowBackdropService(
@@ -100,7 +102,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
 
         if (forceNativeWrite)
             _lastAccentAttempt = null;
-        ApplyCurrent(forceNativeWrite);
+        ApplyCurrent(forceNativeWrite, allowTintAnimation: !forceNativeWrite);
     }
 
     private void Attach()
@@ -135,7 +137,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
         ApplyCurrent();
     }
 
-    private void ApplyCurrent(bool forceNativeWrite = false)
+    private void ApplyCurrent(bool forceNativeWrite = false, bool allowTintAnimation = false)
     {
         if (_disposed || _applying || _hwnd == IntPtr.Zero)
             return;
@@ -155,7 +157,8 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
 
             var tint = Win10BackdropProfile.ResolveTint(
                 dark,
-                Win10BackdropProfile.EffectTypeAcrylic);
+                Win10BackdropProfile.EffectTypeAcrylic,
+                _isWindowActive);
             var key = ReadAccentKey(tint);
             var visible = IsWindowVisible(_hwnd);
 
@@ -166,6 +169,25 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
                     var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush: true);
                     _visibleCompositionCommitPending = !committed;
                 }
+                SetTransparentRoot();
+                return;
+            }
+
+            var canAnimateTint = allowTintAnimation
+                && !forceNativeWrite
+                && !_inSizeMove
+                && !_visibleCompositionCommitPending
+                && _accentApplied
+                && visible;
+            if (canAnimateTint
+                && NativeHostInterop.TryAnimateWin10WindowTint(
+                    _hwnd,
+                    dark,
+                    Win10BackdropProfile.EffectTypeAcrylic,
+                    tint,
+                    Win10BackdropProfile.StateTransitionDurationMs))
+            {
+                _lastAccentAttempt = ReadAccentKey(tint);
                 SetTransparentRoot();
                 return;
             }
@@ -278,18 +300,33 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
 
         var force = _forceWritePending;
         _forceWritePending = false;
-        ApplyCurrent(force);
+        ApplyCurrent(force, allowTintAnimation: !force);
     }
 
     private void OnWindowActivated(object? sender, WindowActivatedEventArgs args)
     {
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
-            return;
+        var nowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        var changed = _isWindowActive != nowActive;
+        _isWindowActive = nowActive;
 
         // Первый visible write соответствует post-Activate подтверждению главного окна.
         if (_firstFramePending)
-            ApplyCurrent(forceNativeWrite: true);
-        else
+        {
+            if (nowActive)
+                ApplyCurrent(forceNativeWrite: true);
+            return;
+        }
+
+        if (changed && !_inSizeMove)
+        {
+            if (_applying)
+                ScheduleReapply();
+            else
+                ApplyCurrent(allowTintAnimation: true);
+            return;
+        }
+
+        if (nowActive)
             ScheduleReapply();
     }
 
@@ -326,7 +363,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
         if (args.ThemeChanged)
             AppThemeService.ApplyFromRegistry(_themeRoot);
         if (args.ThemeChanged || args.MaterialPolicyChanged)
-            ScheduleReapply(forceNativeWrite: true);
+            ScheduleReapply(forceNativeWrite: args.MaterialPolicyChanged);
     }
 
     private IntPtr OnSubclassMessage(
@@ -337,11 +374,25 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
         UIntPtr id,
         UIntPtr data)
     {
+        const uint WM_SIZE = 0x0005;
         const uint WM_WINDOWPOSCHANGED = 0x0047;
+        const uint WM_NCDESTROY = 0x0082;
+        const uint WM_TIMER = 0x0113;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
+
+        // Подавляем синтетический 1px шаг высоты (h ↔ h-1) при SWCA Acrylic kick/анимации
+        // и обрабатываем таймер интерполяции тинта (0x4751) до DefSubclassProc.
+        if ((msg == WM_WINDOWPOSCHANGED
+                || msg == WM_SIZE
+                || msg == WM_NCDESTROY
+                || (msg == WM_TIMER && wParam == SwcaTintTimerId))
+            && NativeHostInterop.TryHandleWin10BackdropMessage(hwnd, msg, wParam))
+        {
+            return IntPtr.Zero;
+        }
 
         if (msg == WM_ENTERSIZEMOVE)
         {
@@ -405,11 +456,6 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
             _environmentWatcher = null;
         }
 
-        if (_sessionNotifications)
-            WTSUnRegisterSessionNotification(_hwnd);
-        if (_subclassFn != IntPtr.Zero)
-            Win32WindowSubclass.Remove(_hwnd, _subclassFn, SubclassId);
-
         if (_accentApplied)
         {
             _ = NativeHostInterop.WriteWin10WindowBackdrop(
@@ -418,6 +464,12 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
                 Win10BackdropProfile.EffectTypeNone,
                 0);
         }
+        NativeHostInterop.CancelWin10WindowTintAnimation(_hwnd, clearCache: true);
+
+        if (_sessionNotifications)
+            WTSUnRegisterSessionNotification(_hwnd);
+        if (_subclassFn != IntPtr.Zero)
+            Win32WindowSubclass.Remove(_hwnd, _subclassFn, SubclassId);
 
         _sessionNotifications = false;
         _subclassFn = IntPtr.Zero;

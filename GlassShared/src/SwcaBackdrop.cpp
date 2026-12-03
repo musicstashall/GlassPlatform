@@ -1066,104 +1066,175 @@ namespace Shared::SwcaBackdrop
         return duration;
     }
 
+    namespace
+    {
+        [[nodiscard]] bool PrepareSwcaTintAnimationInternal(
+            HWND hwnd,
+            DWORD fromAbgr,
+            DWORD toAbgr,
+            int effectTypeReg,
+            UINT durationMs,
+            bool requireRegistryToggle,
+            bool skipMaximizedWin10Acrylic) noexcept
+        {
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+
+            DWORD state = 0;
+            DWORD flags = 0;
+            if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, state, flags))
+                return false;
+
+            // Win10 ET3: обычный SetWindowBackdrop снимает gradient-бит, когда alpha==0.
+            // Если анимируем ИЗ/В ненулевой альфы, бит нужен на кадрах.
+            // Как в SetWindowBackdrop: 0x2 (gradient recipe) стоит у градиента и блюра,
+            // у блюра при alpha == 0 он снимается (иначе CAccent рисует полностью прозрачно).
+            if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
+                || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT))
+            {
+                flags |= kAccentGradientOrModernRecipe;
+            }
+            else if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
+            {
+                if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
+                    flags |= kAccentGradientOrModernRecipe;
+                else
+                    flags &= ~kAccentGradientOrModernRecipe;
+            }
+
+            if (requireRegistryToggle && !IsSwcaTintAnimationEnabled())
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: disabled by Root\\StateTintAnimation hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+            if (!ClientAreaAnimationsEnabled())
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: SPI_GETCLIENTAREAANIMATION=0 hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+            const bool isWin10AcrylicAnim =
+                Shared::SystemHelper::g_buildNumber < 22000
+                && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+            if (skipMaximizedWin10Acrylic && isWin10AcrylicAnim && IsZoomed(hwnd))
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: maximized Win10 acrylic hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+
+            const auto normalizeWin10AcrylicAlpha = [&](DWORD abgr) noexcept -> DWORD {
+                if (isWin10AcrylicAnim && ((abgr >> 24) & 0xFFu) == 0u)
+                    return (abgr & 0x00FFFFFFu) | 0x01000000u;
+                return abgr;
+            };
+
+            if (normalizeWin10AcrylicAlpha(fromAbgr) == normalizeWin10AcrylicAlpha(toAbgr))
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: same tint 0x%08X hwnd=0x%p",
+                    fromAbgr,
+                    hwnd);
+                return false;
+            }
+            // Скрытое/свёрнутое окно кадров не покажет: обычное применение сразу ставит
+            // целевой тинт. Раньше такие окна всё равно получали таймер и десятки кадров —
+            // в логе это ~половина всех анимаций (final на первом же тике, visible=0),
+            // и именно их обработка задерживала первый кадр видимых окон на 100–400 мс.
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: hidden hwnd=0x%p visible=%d iconic=%d",
+                    hwnd,
+                    IsWindowVisible(hwnd) ? 1 : 0,
+                    IsIconic(hwnd) ? 1 : 0);
+                return false;
+            }
+
+            DWORD duration = durationMs;
+            if (duration < 50u) duration = 50u;
+            if (duration > 1000u) duration = 1000u;
+            const UINT tickMs = isWin10AcrylicAnim ? kWin10AcrylicTintTickMs : kSwcaTintTickMs;
+
+            SetPropDword(hwnd, kSwcaTintFromProp, fromAbgr);
+            SetPropDword(hwnd, kSwcaTintToProp, toAbgr);
+            SetPropDword(hwnd, kSwcaTintStateProp, state);
+            SetPropDword(hwnd, kSwcaTintFlagsProp, flags);
+            SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
+            SetPropDword(hwnd, kSwcaTintDurationProp, duration);
+            SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
+            SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X "
+                L"eff=%d state=%u flags=0x%X dur=%u tickMs=%u",
+                hwnd,
+                fromAbgr,
+                toAbgr,
+                effectTypeReg,
+                state,
+                flags,
+                duration,
+                tickMs);
+            return true;
+        }
+    } // namespace
+
     bool PrepareSwcaTintAnimation(
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept
     {
-        if (!hwnd || !IsWindow(hwnd))
-            return false;
-
-        DWORD state = 0;
-        DWORD flags = 0;
-        if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, state, flags))
-            return false;
-
-        // Win10 ET3: обычный SetWindowBackdrop снимает gradient-бит, когда alpha==0.
-        // Если анимируем ИЗ/В ненулевой альфы, бит нужен на кадрах.
-        // Как в SetWindowBackdrop: 0x2 (gradient recipe) стоит у градиента и блюра,
-        // у блюра при alpha == 0 он снимается (иначе CAccent рисует полностью прозрачно).
-        if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
-            || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT))
-        {
-            flags |= kAccentGradientOrModernRecipe;
-        }
-        else if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
-        {
-            if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
-                flags |= kAccentGradientOrModernRecipe;
-            else
-                flags &= ~kAccentGradientOrModernRecipe;
-        }
-
-        if (!IsSwcaTintAnimationEnabled())
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: disabled by Root\\StateTintAnimation hwnd=0x%p",
-                hwnd);
-            return false;
-        }
-        if (!ClientAreaAnimationsEnabled())
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: SPI_GETCLIENTAREAANIMATION=0 hwnd=0x%p",
-                hwnd);
-            return false;
-        }
-        const bool isWin10AcrylicAnim =
-            Shared::SystemHelper::g_buildNumber < 22000
-            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
-        const auto normalizeWin10AcrylicAlpha = [&](DWORD abgr) noexcept -> DWORD {
-            if (isWin10AcrylicAnim && ((abgr >> 24) & 0xFFu) == 0u)
-                return (abgr & 0x00FFFFFFu) | 0x01000000u;
-            return abgr;
-        };
-
-        if (normalizeWin10AcrylicAlpha(fromAbgr) == normalizeWin10AcrylicAlpha(toAbgr))
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: same tint 0x%08X hwnd=0x%p",
-                fromAbgr,
-                hwnd);
-            return false;
-        }
-        // Скрытое/свёрнутое окно кадров не покажет: обычное применение сразу ставит
-        // целевой тинт. Раньше такие окна всё равно получали таймер и десятки кадров —
-        // в логе это ~половина всех анимаций (final на первом же тике, visible=0),
-        // и именно их обработка задерживала первый кадр видимых окон на 100–400 мс.
-        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: hidden hwnd=0x%p visible=%d iconic=%d",
-                hwnd,
-                IsWindowVisible(hwnd) ? 1 : 0,
-                IsIconic(hwnd) ? 1 : 0);
-            return false;
-        }
-
-        const DWORD duration = ReadSwcaTintAnimationDurationMs();
-        const UINT tickMs = isWin10AcrylicAnim ? kWin10AcrylicTintTickMs : kSwcaTintTickMs;
-
-        SetPropDword(hwnd, kSwcaTintFromProp, fromAbgr);
-        SetPropDword(hwnd, kSwcaTintToProp, toAbgr);
-        SetPropDword(hwnd, kSwcaTintStateProp, state);
-        SetPropDword(hwnd, kSwcaTintFlagsProp, flags);
-        SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
-        SetPropDword(hwnd, kSwcaTintDurationProp, duration);
-        SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
-        SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
-
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X "
-            L"eff=%d state=%u flags=0x%X dur=%u tickMs=%u",
+        return PrepareSwcaTintAnimationInternal(
             hwnd,
             fromAbgr,
             toAbgr,
             effectTypeReg,
-            state,
-            flags,
-            duration,
-            tickMs);
+            ReadSwcaTintAnimationDurationMs(),
+            /*requireRegistryToggle=*/true,
+            /*skipMaximizedWin10Acrylic=*/false);
+    }
+
+    bool StartHostSwcaTintAnimation(
+        HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs) noexcept
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+
+        DWORD expectedState = 0;
+        DWORD expectedFlags = 0;
+        if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, expectedState, expectedFlags))
+            return false;
+
+        // Если материал сменился (например, ET3 ↔ ET4), нужен полноценный синхронный
+        // SetWindowBackdrop + commit, а не интерполяция тинта.
+        if (GetPropW(hwnd, kSwcaLastStateProp) != nullptr
+            && GetPropDword(hwnd, kSwcaLastStateProp) != expectedState)
+        {
+            return false;
+        }
+
+        DWORD fromAbgr = 0;
+        if (!TryGetSwcaAccentTint(hwnd, fromAbgr))
+            return false;
+
+        if (!PrepareSwcaTintAnimationInternal(
+                hwnd,
+                fromAbgr,
+                toAbgr,
+                effectTypeReg,
+                durationMs,
+                /*requireRegistryToggle=*/false,
+                /*skipMaximizedWin10Acrylic=*/true))
+        {
+            return false;
+        }
+
+        StartSwcaTintAnimation(hwnd);
         return true;
     }
 

@@ -10,6 +10,9 @@
 #pragma comment(linker, "/EXPORT:GlassSettings_WriteWin10WindowBackdropV1=_GlassSettings_WriteWin10WindowBackdropV1@20")
 #pragma comment(linker, "/EXPORT:GlassSettings_CommitWin10WindowBackdropV1=_GlassSettings_CommitWin10WindowBackdropV1@8")
 #pragma comment(linker, "/EXPORT:GlassSettings_SyncWin10WindowBackdropGeometryV1=_GlassSettings_SyncWin10WindowBackdropGeometryV1@8")
+#pragma comment(linker, "/EXPORT:GlassSettings_AnimateWin10WindowTintV1=_GlassSettings_AnimateWin10WindowTintV1@20")
+#pragma comment(linker, "/EXPORT:GlassSettings_CancelWin10WindowTintAnimationV1=_GlassSettings_CancelWin10WindowTintAnimationV1@8")
+#pragma comment(linker, "/EXPORT:GlassSettings_HandleWin10BackdropMessageV1=_GlassSettings_HandleWin10BackdropMessageV1@12")
 #endif
 
 static_assert(sizeof(Shared::SwcaBackdrop::WindowBackdropWriteResult) == 8 * sizeof(DWORD));
@@ -131,6 +134,10 @@ extern "C"
             return;
         }
 
+        // Любая синхронная запись SWCA отменяет активную интерполяцию тинта
+        // и при необходимости восстанавливает исходную высоту окна (h - 1 -> h).
+        Shared::SwcaBackdrop::CancelSwcaTintAnimation(hwnd);
+
         (void)Shared::WinApiUtils::EnableBlurBehindWindow(hwnd, false);
         (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hwnd, false);
         if (effectType == 3 || effectType == 4)
@@ -196,5 +203,86 @@ extern "C"
 
         ::SetLastError(ERROR_SUCCESS);
         return TRUE;
+    }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_AnimateWin10WindowTintV1(
+        HWND hwnd,
+        BOOL darkMode,
+        int effectType,
+        DWORD tintAbgr,
+        UINT durationMs) noexcept
+    {
+        const auto build = Shared::SystemHelper::g_buildNumber;
+        if (build < 17763 || build >= 22000)
+        {
+            ::SetLastError(ERROR_NOT_SUPPORTED);
+            return FALSE;
+        }
+        if (effectType != 3 && effectType != 4)
+        {
+            ::SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if (!ValidateWindowOwner(hwnd))
+            return FALSE;
+
+        Shared::SwcaBackdrop::SetImmersiveDarkMode(hwnd, darkMode);
+        const bool started = Shared::SwcaBackdrop::StartHostSwcaTintAnimation(
+            hwnd,
+            tintAbgr,
+            effectType,
+            durationMs);
+        ::SetLastError(ERROR_SUCCESS);
+        return started ? TRUE : FALSE;
+    }
+
+    __declspec(dllexport) void WINAPI GlassSettings_CancelWin10WindowTintAnimationV1(
+        HWND hwnd,
+        BOOL clearCache) noexcept
+    {
+        const auto build = Shared::SystemHelper::g_buildNumber;
+        if (build < 17763 || build >= 22000)
+            return;
+        if (!ValidateWindowOwner(hwnd))
+            return;
+
+        Shared::SwcaBackdrop::CancelSwcaTintAnimation(hwnd);
+        if (clearCache != FALSE)
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hwnd);
+    }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_HandleWin10BackdropMessageV1(
+        HWND hwnd,
+        UINT msg,
+        WPARAM wParam) noexcept
+    {
+        const auto build = Shared::SystemHelper::g_buildNumber;
+        if (build < 17763 || build >= 22000)
+            return FALSE;
+        if (!ValidateWindowOwner(hwnd))
+            return FALSE;
+
+        if ((msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE)
+            && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hwnd))
+        {
+            Shared::SwcaBackdrop::NotifyWin10AcrylicKickSuppressed();
+            return TRUE;
+        }
+
+        if (msg == WM_TIMER && wParam == Shared::SwcaBackdrop::kSwcaTintTimerId)
+        {
+            if (!Shared::SwcaBackdrop::TickSwcaTintAnimation(hwnd))
+                (void)::KillTimer(hwnd, Shared::SwcaBackdrop::kSwcaTintTimerId);
+            return TRUE;
+        }
+
+        if (msg == WM_NCDESTROY)
+        {
+            Shared::SwcaBackdrop::CancelSwcaTintAnimation(hwnd);
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hwnd);
+            return FALSE;
+        }
+
+        return FALSE;
     }
 }

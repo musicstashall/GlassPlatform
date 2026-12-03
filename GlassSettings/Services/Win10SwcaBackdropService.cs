@@ -31,6 +31,7 @@ internal static class Win10SwcaBackdropService
         bool Maximized);
 
     private static readonly UIntPtr SubclassId = new(0x4753_5731);
+    private static readonly IntPtr SwcaTintTimerId = new(0x4751);
     private static readonly Win32WindowSubclass.Proc SubclassProc = OnSubclassMessage;
     private static Window? _window;
     private static Grid? _root;
@@ -54,6 +55,7 @@ internal static class Win10SwcaBackdropService
     private static bool _inSizeMove;
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
+    private static bool _isWindowActive = true;
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -72,6 +74,7 @@ internal static class Win10SwcaBackdropService
         _window = window;
         _root = root;
         _hwnd = hwnd;
+        _isWindowActive = true;
         // Заставка сразу получает именно сохранённый режим, а не временный Acrylic.
         _mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
         _policyBlock = ReadPolicyBlock();
@@ -83,6 +86,7 @@ internal static class Win10SwcaBackdropService
             return;
 
         _eventsEnabled = true;
+        _isWindowActive = !IsWindowVisible(_hwnd) || GetForegroundWindow() == _hwnd;
         if (Win32WindowSubclass.Install(_hwnd, SubclassProc, SubclassId, out var fn))
         {
             _subclassFn = fn;
@@ -96,6 +100,8 @@ internal static class Win10SwcaBackdropService
     public static void Detach()
     {
         CancelReapply();
+        if (_hwnd != IntPtr.Zero)
+            NativeHostInterop.CancelWin10WindowTintAnimation(_hwnd, clearCache: true);
         if (_window is { } window && _eventsEnabled)
         {
             window.Activated -= OnWindowActivated;
@@ -124,6 +130,7 @@ internal static class Win10SwcaBackdropService
         _inSizeMove = false;
         _suppressUntil = 0;
         _visibleCompositionCommitPending = false;
+        _isWindowActive = true;
     }
 
     public static void ApplySplash(bool forceNativeWrite = false)
@@ -189,11 +196,14 @@ internal static class Win10SwcaBackdropService
         ApplyCurrent(
             refreshPolicy: true,
             forceCompositionCommit: true,
-            flushCompositionCommit: true);
+            flushCompositionCommit: true,
+            allowTintAnimation: !changed && !forceNativeWrite);
     }
 
     public static void Refresh(bool materialPolicyChanged = false) =>
-        ApplyCurrent(refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System);
+        ApplyCurrent(
+            refreshPolicy: materialPolicyChanged || _mode != AppWindowBackdropMode.System,
+            allowTintAnimation: !materialPolicyChanged);
 
     /// <summary>
     /// Подтвердить материал после первого XAML-кадра: на Windows 10 18363 создание
@@ -230,7 +240,8 @@ internal static class Win10SwcaBackdropService
         bool refreshPolicy = false,
         bool refreshClip = false,
         bool forceCompositionCommit = false,
-        bool flushCompositionCommit = false)
+        bool flushCompositionCommit = false,
+        bool allowTintAnimation = false)
     {
         if (_applying || _window is not { } window)
             return;
@@ -254,7 +265,8 @@ internal static class Win10SwcaBackdropService
                         MaterialOwner.NativeAcrylic,
                         refreshClip,
                         forceCompositionCommit,
-                        flushCompositionCommit);
+                        flushCompositionCommit,
+                        allowTintAnimation);
                     break;
                 case AppWindowBackdropMode.Blur:
                     ApplyNativeMaterial(
@@ -265,7 +277,8 @@ internal static class Win10SwcaBackdropService
                         MaterialOwner.NativeBlur,
                         refreshClip,
                         forceCompositionCommit,
-                        flushCompositionCommit);
+                        flushCompositionCommit,
+                        allowTintAnimation);
                     break;
                 default:
                     ApplySystem(window, dark);
@@ -298,7 +311,8 @@ internal static class Win10SwcaBackdropService
         MaterialOwner owner,
         bool refreshClip,
         bool forceCompositionCommit,
-        bool flushCompositionCommit)
+        bool flushCompositionCommit,
+        bool allowTintAnimation)
     {
         var backdrop = EnsureBackdrop(window, mode);
         if (!backdrop.TryApplyWin10Mode(mode) || !backdrop.IsTargetConnected)
@@ -319,7 +333,7 @@ internal static class Win10SwcaBackdropService
             return;
         }
 
-        var tint = Win10BackdropProfile.ResolveTint(dark, effectType);
+        var tint = Win10BackdropProfile.ResolveTint(dark, effectType, _isWindowActive);
         var key = ReadAccentKey(window, effectType, tint);
         if (!refreshClip && _lastAccentAttempt == key && _owner == owner)
         {
@@ -332,6 +346,28 @@ internal static class Win10SwcaBackdropService
                 var committed = NativeHostInterop.CommitWin10WindowBackdrop(_hwnd, flush);
                 _visibleCompositionCommitPending = !committed;
             }
+            return;
+        }
+
+        var needsVisibleCommit = _visibleCompositionCommitPending
+            && !(effectType == Win10BackdropProfile.EffectTypeBlur && IsZoomed(_hwnd));
+        var canAnimateTint = allowTintAnimation
+            && !refreshClip
+            && !_inSizeMove
+            && !needsVisibleCommit
+            && _owner == owner
+            && IsWindowVisible(_hwnd);
+        if (canAnimateTint
+            && NativeHostInterop.TryAnimateWin10WindowTint(
+                _hwnd,
+                dark,
+                effectType,
+                tint,
+                Win10BackdropProfile.StateTransitionDurationMs))
+        {
+            _nativeAccentNeedsClear = true;
+            _lastAccentAttempt = ReadAccentKey(window, effectType, tint);
+            SetOwner(owner, dark);
             return;
         }
 
@@ -511,12 +547,25 @@ internal static class Win10SwcaBackdropService
 
         var refreshClip = _refreshClipPending;
         _refreshClipPending = false;
-        ApplyCurrent(refreshPolicy: true, refreshClip: refreshClip);
+        ApplyCurrent(refreshPolicy: true, refreshClip: refreshClip, allowTintAnimation: !refreshClip);
     }
 
     private static void OnWindowActivated(object? sender, WindowActivatedEventArgs args)
     {
-        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        var nowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        var changed = _isWindowActive != nowActive;
+        _isWindowActive = nowActive;
+
+        if (changed && !_inSizeMove && _mode != AppWindowBackdropMode.System)
+        {
+            if (_applying)
+                ScheduleReapply();
+            else
+                ApplyCurrent(refreshPolicy: false, allowTintAnimation: true);
+            return;
+        }
+
+        if (nowActive)
             ScheduleReapply();
     }
 
@@ -533,11 +582,25 @@ internal static class Win10SwcaBackdropService
 
     private static IntPtr OnSubclassMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
+        const uint WM_SIZE = 0x0005;
         const uint WM_WINDOWPOSCHANGED = 0x0047;
+        const uint WM_NCDESTROY = 0x0082;
+        const uint WM_TIMER = 0x0113;
         const uint WM_ENTERSIZEMOVE = 0x0231;
         const uint WM_EXITSIZEMOVE = 0x0232;
         const uint WM_WTSSESSION_CHANGE = 0x02B1;
         const uint WM_DPICHANGED = 0x02E0;
+
+        // Подавляем синтетический 1px шаг высоты (h ↔ h-1) при SWCA Acrylic kick/анимации
+        // и обрабатываем таймер интерполяции тинта (0x4751) до DefSubclassProc.
+        if ((msg == WM_WINDOWPOSCHANGED
+                || msg == WM_SIZE
+                || msg == WM_NCDESTROY
+                || (msg == WM_TIMER && wParam == SwcaTintTimerId))
+            && NativeHostInterop.TryHandleWin10BackdropMessage(hwnd, msg, wParam))
+        {
+            return IntPtr.Zero;
+        }
 
         if (msg == WM_ENTERSIZEMOVE)
         {
@@ -601,6 +664,9 @@ internal static class Win10SwcaBackdropService
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

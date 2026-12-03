@@ -49,6 +49,9 @@ composition commit и синхронизацией client clip, что и у г�
 ## Фон и fallback
 
 - При активном ET3/ET4 корень получает premultiplied transparent-black.
+- При деактивации окна на Windows 10 (ET3/ET4) SWCA-тинт плавно переходит в непрозрачный
+  fallback текущей темы (`#FFF3F3F3` в Light, `#FF202020` в Dark — те же цвета, что у
+  `FallbackColor` контроллеров Windows 11).
 - При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
   устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
 - Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
@@ -56,6 +59,29 @@ composition commit и синхронизацией client clip, что и у г�
   на Windows 11 используется in-app Acrylic.
 - Полнооконная busy overlay на Windows 10 использует полупрозрачный solid, чтобы не перекрывать
   SWCA fallback-поверхностью `AcrylicBrush`.
+
+## Анимация переходов состояний на Windows 10
+
+Оба окна на Windows 10 (`MainWindow` через `Win10SwcaBackdropService` в режимах ET3/ET4 и
+`TextVisualTuningWindow` через `Win10AcrylicWindowBackdropService` в ET4) используют общий
+механизм интерполяции тинта из `GlassShared/src/SwcaBackdrop.cpp` (`StartHostSwcaTintAnimation`):
+
+- **Сценарии:** смена фокуса `active ↔ inactive` и смена темы `Light ↔ Dark` без смены самого
+  материала (`ET3 ↔ ET4` и `System` по-прежнему выполняются синхронным `Write + Commit`).
+- **Длительность и управление:** 200 мс (ease-out cubic), управляется системной настройкой
+  анимаций Windows (`SPI_GETCLIENTAREAANIMATION`), без зависимости от `Root\StateTintAnimation`.
+  При отключённых анимациях переход выполняется мгновенно.
+- **ET4 (Acrylic):** тики 25 мс чередуют высоту `h ↔ h - 1` с сохранением `ACCENT_ENABLE_BLUR_RECT`
+  (`0x200`); `GlassSettings_HandleWin10BackdropMessageV1` подавляет `WM_WINDOWPOSCHANGED` и
+  `WM_SIZE` на время синтетического шага до `DefSubclassProc` (без перевёрстки XAML) и
+  обрабатывает таймер `0x4751`. Для развёрнутого окна (`IsZoomed`) при ET4 переход выполняется
+  синхронно без таймера.
+- **ET3 (Blur):** тики 15 мс обновляют тинт и client clip без 1px-шага высоты (работает и на
+  развёрнутом окне).
+- **Реверс и прерывания:** каждый кадр обновляет кэш текущего тинта, поэтому быстрое переключение
+  фокуса на полпути разворачивает переход от текущего цвета без скачка. При `WM_ENTERSIZEMOVE`,
+  синхронной записи SWCA, переключении в `System`, `Detach`/`Dispose` или `WM_NCDESTROY`
+  анимация отменяется, а высота окна при необходимости восстанавливается до `h`.
 
 ## Обновление во время работы
 
