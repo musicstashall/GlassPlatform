@@ -26,9 +26,10 @@
 ```bash
 git clone https://github.com/musicstashall/GlassPlatform.wiki.git
 cp docs/wiki/*.md GlassPlatform.wiki/
+cp -r docs/wiki/assets GlassPlatform.wiki/
 rm GlassPlatform.wiki/README.md   # инструкция для репозитория, страницей вики быть не должна
 cd GlassPlatform.wiki
-git add . && git commit -m "wiki: разделы 01–13 и диаграммы Mermaid" && git push
+git add . && git commit -m "wiki: разделы 01–15 и диаграммы Mermaid" && git push
 ```
 
 3. Проверить на GitHub, что все восемь диаграмм отрисовались (`03`, `04`, `05`, `06`,
