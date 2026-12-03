@@ -1,48 +1,51 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Диагностика MSI-guard GlassPlatform (только чтение, ничего не изменяет).
+    GlassPlatform MSI-guard diagnostics (read-only; changes nothing).
 
 .DESCRIPTION
-    Собирает данные для разбора отказа вида:
+    Collects data to analyze refusals like:
       "Snapshot refused unverified MSI paths: product={...} detail=component {...} (state=-7) status=2"
-    и для проверки гипотезы «новый установщик не узнаёт старые пакеты»:
+    and to check the hypothesis "the new installer no longer understands old packages":
 
-    1. Состояние MSI, свойства (VersionString/LocalPackage/InstallLocation/PackageCode)
-       и ARP-записи всех управляемых продуктов (текущих, legacy, upgrade-кодов, Resources, SUT).
-    2. Для установленного кэшированного MSI каждого продукта:
-       - проверка «запретных» таблиц guard'а (CustomAction/RemoveFile/... — GlassInstallMsi.cpp);
-       - проверка схемы Component.Condition / File.FileSize (нужны инспектору с 02.12, c6c4609);
-       - экспорт таблиц Component/File/FeatureComponents/Feature/CreateFolder/Directory/
-         MsiFileHash/Property/RemoveFile/CustomAction в текстовые файлы;
-       - состояния MsiGetComponentPathW для всех компонентов (тот же SQL, что у guard'а)
-         и симуляция вердикта CheckProductFileRoots;
-       - для «аномальных» компонентов (состояние не LOCAL/ABSENT, в частности -7 NOTUSED):
-         ключи реестра HKCR\Installer\Components и Features, ключевой путь, файлы компонента,
-         состояние его фичи, нахождение пути под InstallLocation.
-    3. Состояние кэша обслуживания C:\ProgramData\Packages\GlassPlatform
-       (Installer\Active + хэш GlassSetup.exe, Current\GlassSetup.exe, Work-*) —
-       для разбора молчаливого отказа кнопки «Открыть обслуживание» в GlassSettings.
-    4. Реестр GlassSettings (Software\StanislavKa\GlassPlatform\GlassSettings):
-       GlassUpdatePending* и смежные значения.
-    5. Копии последних журналов GlassSetup из C:\Windows\Temp.
+    1. MSI state, properties (VersionString/LocalPackage/InstallLocation/PackageCode)
+       and ARP entries of all managed products (current, legacy, upgrade codes, Resources, SUT).
+    2. For each installed cached MSI:
+       - guard "unsupported" table check (CustomAction/RemoveFile/... see GlassInstallMsi.cpp);
+       - schema probes Component.Condition / File.FileSize (required by the inspector since 2026-12-02, c6c4609);
+       - export of Component/File/FeatureComponents/Feature/CreateFolder/Directory/
+         MsiFileHash/Property/RemoveFile/CustomAction tables to text files;
+       - MsiGetComponentPathW states for all components (same SQL as the guard) plus a
+         simulated CheckProductFileRoots verdict;
+       - for anomalous components (state other than LOCAL/ABSENT, in particular -7 NOTUSED):
+         HKCR\Installer\Components and Features registry keys, key path, component files,
+         owning feature state, containment under InstallLocation.
+    3. Maintenance cache state C:\ProgramData\Packages\GlassPlatform
+       (Installer\Active + GlassSetup.exe hash, Current\GlassSetup.exe, Work-*) -
+       for the silent "Open maintenance" button in GlassSettings.
+    4. GlassSettings registry (Software\StanislavKa\GlassPlatform\GlassSettings):
+       GlassUpdatePending* and related values.
+    5. Copies of recent GlassSetup logs from C:\Windows\Temp.
 
-    Результат: папка $OutRoot (журнал diagnostic.log, таблицы, копии MSI) и ZIP-архив рядом.
+    Result: $OutRoot folder (diagnostic.log, table exports, MSI copies) and a ZIP archive next to it.
+
+    This file is intentionally pure ASCII so that Windows PowerShell 5.1 (which reads
+    BOM-less scripts as ANSI) can parse it regardless of the system code page.
 
 .PARAMETER OutRoot
-    Папка для журнала и артефактов. По умолчанию %TEMP%\GlassMsiDiag-<timestamp>.
+    Output folder for the log and artifacts. Default: %TEMP%\GlassMsiDiag-<timestamp>.
 
 .PARAMETER SkipPackageCopies
-    Не копировать кэшированные MSI в выходную папку (архив получается меньше;
-    экспортов таблиц при этом достаточно для разбора схемы и состояний).
+    Do not copy cached MSIs into the output folder (smaller archive; the table exports
+    are still sufficient for schema/state analysis).
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Diagnose-MsiGuard.ps1
-    Запускать от администратора: чтение HKCR\Installer\Components/Features без прав
-    может дать неполную картину.
+    Run elevated: reading HKCR\Installer\Components/Features without elevation
+    may return an incomplete picture.
 
 .NOTES
-    Все операции только читают реестр/MSI и копируют файлы. Установка/удаление не выполняется.
+    Everything only reads the registry/MSI and copies files. No install/uninstall is performed.
 #>
 [CmdletBinding()]
 param(
@@ -73,7 +76,7 @@ function Write-Section {
 }
 
 # ---------------------------------------------------------------------------
-# Кортеж interop к msi.dll
+# msi.dll interop
 # ---------------------------------------------------------------------------
 $nativeSource = @'
 using System;
@@ -142,7 +145,7 @@ public static class GlassMsiDiagNative
         }
     }
 
-    // Первая строка, первая колонка: значение | "<null>" | "<no rows>" | "ERR:<code>"
+    // First row, first column: value | "<null>" | "<no rows>" | "ERR:<code>"
     public static string QueryFirst(IntPtr db, string sql)
     {
         IntPtr view = IntPtr.Zero;
@@ -169,7 +172,7 @@ public static class GlassMsiDiagNative
         finally { MsiViewClose(view); MsiCloseHandle(view); }
     }
 
-    // Все строки, одна колонка -> значения через '\n'. "ERR:<code>" при ошибке.
+    // All rows, one column -> values joined with '\n'. "ERR:<code>" on failure.
     public static string QueryColumn(IntPtr db, string sql, int column)
     {
         IntPtr view = IntPtr.Zero;
@@ -201,7 +204,7 @@ public static class GlassMsiDiagNative
     }
 
     // Squashed AppId (Windows Installer SDK): reverse(G1)+reverse(G2)+reverse(G3)
-    // + swapPairs(G4)+swapPairs(G5). Ввод: "{XXXXXXXX-YYYY-ZZZZ-AAAA-BBBBBBBBBBBB}".
+    // + swapPairs(G4)+swapPairs(G5). Input: "{XXXXXXXX-YYYY-ZZZZ-AAAA-BBBBBBBBBBBB}".
     public static string SquashGuid(string guid)
     {
         if (guid == null || guid.Length != 38 || guid[0] != '{' || guid[37] != '}')
@@ -220,12 +223,12 @@ public static class GlassMsiDiagNative
 try {
     Add-Type -TypeDefinition $nativeSource -Language CSharp
 } catch {
-    Write-Log ('FATAL: не удалось скомпилировать interop: ' + $_.Exception.Message)
+    Write-Log ('FATAL: interop compilation failed: ' + $_.Exception.Message)
     exit 1
 }
 
 # ---------------------------------------------------------------------------
-# Реестр: хелперы
+# Registry helpers
 # ---------------------------------------------------------------------------
 function Open-RegKey {
     param([string]$Hive, [int]$View, [string]$Path)
@@ -293,7 +296,7 @@ function Quote-Sql {
 }
 
 # ---------------------------------------------------------------------------
-# Окружение
+# Environment
 # ---------------------------------------------------------------------------
 Write-Section 'Environment'
 Write-Log ('Script: ' + $MyInvocation.MyCommand.Path)
@@ -308,13 +311,13 @@ $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 Write-Log ('User: ' + $identity.Name + ' elevated=' + $elevated)
 if (-not $elevated) {
-    Write-Log 'WARNING: без elevation чтение HKCR\Installer\Components/Features может быть неполным.'
+    Write-Log 'WARNING: not elevated - HKCR\Installer\Components/Features reads may be incomplete.'
 }
 Write-Log ('OutRoot: ' + $OutRoot)
 Write-Log ('SkipPackageCopies: ' + $SkipPackageCopies.IsPresent)
 
 # ---------------------------------------------------------------------------
-# Список продуктов (GlassInstallMsi.h + семейная таблица GlassInstallRollback.cpp)
+# Product list (GlassInstallMsi.h + the family table in GlassInstallRollback.cpp)
 # ---------------------------------------------------------------------------
 $Products = @(
     @{ Code = '{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5071}'; Label = 'Platform-x64' },
@@ -348,17 +351,17 @@ $summaryAnomalies = @()
 $summarySchema = @()
 
 # ---------------------------------------------------------------------------
-# Основной обход продуктов
+# Main product loop
 # ---------------------------------------------------------------------------
 foreach ($product in $Products) {
     $code = $product.Code
     $label = $product.Label
-    Write-Section ("Product $label $code")
+    Write-Section ('Product ' + $label + ' ' + $code)
     try {
         $state = [GlassMsiDiagNative]::MsiQueryProductStateW($code)
         Write-Log ('MSI state: ' + $state + ' (' + [GlassMsiDiagNative]::StateName($state) + ')')
 
-        # ARP (обе view'и обоих hive'ов)
+        # ARP (both views, both hives)
         $arpPath = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\' + $code
         foreach ($hive in @('HKLM', 'HKCU')) {
             foreach ($view in @(64, 32)) {
@@ -376,12 +379,12 @@ foreach ($product in $Products) {
         }
 
         if ($state -ne 5) {
-            if ($state -eq 1) { Write-Log 'Продукт advertised (не установлен локально) — глубокий разбор пропущен.' }
+            if ($state -eq 1) { Write-Log 'Product is advertised (not installed locally) - deep inspection skipped.' }
             continue
         }
         $summaryInstalled += ($label + ' ' + $code)
 
-        # Свойства продукта
+        # Product properties
         $versionString = Get-ProductInfoString $code 'VersionString'
         $productName = Get-ProductInfoString $code 'ProductName'
         $installLocation = Get-ProductInfoString $code 'InstallLocation'
@@ -393,7 +396,7 @@ foreach ($product in $Products) {
         Write-Log ('PackageCode: ' + $packageCode)
         Write-Log ('LocalPackage: ' + $localPackage)
 
-        # Копия кэшированного MSI
+        # Cached MSI copy
         $msiForDb = $null
         if ($localPackage -notlike 'ERR:*' -and $localPackage -and (Test-Path -LiteralPath $localPackage)) {
             if (-not $SkipPackageCopies) {
@@ -402,22 +405,22 @@ foreach ($product in $Products) {
                 $msiDest = Join-Path $msiDir ($label + '-' + $code.Trim('{', '}') + '.msi')
                 try {
                     Copy-Item -LiteralPath $localPackage -Destination $msiDest -Force
-                    Write-Log ('Кэшированный MSI скопирован: ' + $msiDest)
+                    Write-Log ('Cached MSI copied: ' + $msiDest)
                     $msiForDb = $localPackage
-                } catch { Write-Log ('Копия MSI не удалась: ' + $_.Exception.Message) }
+                } catch { Write-Log ('MSI copy failed: ' + $_.Exception.Message) }
             } else {
                 $msiForDb = $localPackage
             }
         } else {
-            Write-Log 'LocalPackage недоступен или файл отсутствует — разбор MSI пропущен.'
+            Write-Log 'LocalPackage unavailable or file missing - MSI inspection skipped.'
             continue
         }
         if (-not $msiForDb) {
-            Write-Log 'Нет пути к кэшированному MSI (копия не удалась) — продукт пропущен.'
+            Write-Log 'No cached MSI path (copy failed) - product skipped.'
             continue
         }
 
-        # Открытие базы
+        # Open the database
         $db = [IntPtr]::Zero
         $openRc = [GlassMsiDiagNative]::MsiOpenDatabaseW($msiForDb, 0, [ref]$db) # MSIDBOPEN_READONLY = 0
         if ($openRc -ne 0 -or $db -eq [IntPtr]::Zero) {
@@ -426,12 +429,12 @@ foreach ($product in $Products) {
         }
 
         try {
-            # Таблицы, которые guard считает непрозрачными (должны отсутствовать: raw=2 NONE)
-            Write-Log 'Guard-таблицы (persistentRaw: 0=FALSE, 1=TRUE/persistent, 2=NONE/absent):'
+            # Tables the guard treats as opaque (they must be absent: raw=2 NONE)
+            Write-Log 'Guard tables (persistentRaw: 0=FALSE, 1=TRUE/persistent, 2=NONE/absent):'
             foreach ($t in $GuardTables) {
                 $raw = [GlassMsiDiagNative]::MsiDatabaseIsTablePersistentW($db, $t)
                 $note = ''
-                if ($raw -ne 2) { $note = '  <-- guard отклонил бы: Unsupported MSI table' }
+                if ($raw -ne 2) { $note = '  <-- guard would refuse: Unsupported MSI table' }
                 Write-Log ('  ' + $t + ' = ' + $raw + $note)
             }
             foreach ($t in @('CreateFolder', 'MsiFileHash', 'Component', 'File', 'Feature', 'FeatureComponents', 'Directory')) {
@@ -439,14 +442,14 @@ foreach ($product in $Products) {
                 Write-Log ('  ' + $t + ' = ' + $raw)
             }
 
-            # Схема: колонки, требующиеся инспектором (c6c4609 от 02.12) и стандартные
+            # Schema: columns required by the inspector (c6c4609, 2026-12-02) and standard ones
             $probes = @(
                 @('Component', 'Condition'), @('Component', 'ComponentId'), @('Component', 'Directory_'),
                 @('Component', 'FileName'), @('Component', 'ComponentFlags'),
                 @('File', 'File'), @('File', 'Component_'), @('File', 'FileName'),
                 @('File', 'FileSize'), @('File', 'Version'), @('File', 'Language'), @('File', 'Attributes')
             )
-            Write-Log 'Схема (первое значение колонки; ERR:* = колонки нет, <no rows> = таблица пуста):'
+            Write-Log 'Schema probes (first value; ERR:* = column missing, <no rows> = empty table):'
             foreach ($p in $probes) {
                 $sql = 'SELECT `' + $p[1] + '` FROM `' + $p[0] + '`'
                 $r = [GlassMsiDiagNative]::QueryFirst($db, $sql)
@@ -454,7 +457,7 @@ foreach ($product in $Products) {
                 $summarySchema += ($label + ' ' + $p[0] + '.' + $p[1] + ' = ' + $r)
             }
 
-            # Экспорт таблиц
+            # Table exports
             $tableDir = Join-Path $OutRoot ('tables\' + $code.Trim('{', '}'))
             New-Item -ItemType Directory -Path $tableDir -Force | Out-Null
             foreach ($t in $ExportTables) {
@@ -463,16 +466,16 @@ foreach ($product in $Products) {
                 $file = Join-Path $tableDir ($t + '.txt')
                 $erc = [GlassMsiDiagNative]::MsiDatabaseExportW($db, $t, $file, 0)
                 if ($erc -ne 0) { $erc = [GlassMsiDiagNative]::MsiDatabaseExportW($db, $t, $file, 1252) }
-                if ($erc -eq 0) { Write-Log ('Экспорт таблицы ' + $t + ': ok') }
-                else { Write-Log ('Экспорт таблицы ' + $t + ': FAILED rc=' + $erc) }
+                if ($erc -eq 0) { Write-Log ('Table export ' + $t + ': ok') }
+                else { Write-Log ('Table export ' + $t + ': FAILED rc=' + $erc) }
             }
 
-            # Компоненты: тот же SQL, что у CheckProductFileRoots
+            # Components: the same SQL as CheckProductFileRoots
             $fileComponentSql = 'SELECT `Component`.`ComponentId` FROM `File`, `Component` WHERE `File`.`Component_` = `Component`.`Component`'
             $joined = [GlassMsiDiagNative]::QueryColumn($db, $fileComponentSql, 1)
             $fileRowsRaw = [GlassMsiDiagNative]::QueryColumn($db, 'SELECT `Component_` FROM `File`', 1)
             if ($joined -like 'ERR:*' -or $fileRowsRaw -like 'ERR:*') {
-                Write-Log ('Ошибка выборки компонентов: joined=' + $joined + ' fileRows=' + $fileRowsRaw)
+                Write-Log ('Component query error: joined=' + $joined + ' fileRows=' + $fileRowsRaw)
                 continue
             }
             $joinedList = @($joined -split "`n" | Where-Object { $_ -and $_ -ne '<null>' })
@@ -482,10 +485,10 @@ foreach ($product in $Products) {
             foreach ($id in $joinedList) { if ($seenIds.Add($id)) { $distinct.Add($id) } }
             Write-Log ('File rows = ' + $fileRowsList.Count + ', join rows = ' + $joinedList.Count + ', distinct components = ' + $distinct.Count)
             if ($fileRowsList.Count -ne $joinedList.Count) {
-                Write-Log 'ВНИМАНИЕ: расхождение File/join — guard выдал бы "Unmatched File components".'
+                Write-Log 'WARNING: File/join mismatch - the guard would report "Unmatched File components".'
             }
 
-            # Состояния компонентов
+            # Component states
             $stateLines = New-Object System.Collections.Generic.List[string]
             $anomalies = New-Object System.Collections.Generic.List[object]
             $stateCount = @{}
@@ -505,24 +508,24 @@ foreach ($product in $Products) {
                 Write-Log ('  state ' + $k + ' (' + [GlassMsiDiagNative]::StateName([int]$k) + '): ' + $stateCount[$k])
             }
 
-            # Симуляция вердикта guard'а по состояниям
+            # Simulated guard verdict based on states
             if ($anomalies.Count -eq 0) {
-                Write-Log 'Вердикт по состояниям компонентов: guard ПРОШЁЛ БЫ (все LOCAL/ABSENT).'
+                Write-Log 'Verdict (component states): guard would PASS (all LOCAL/ABSENT).'
             } else {
                 foreach ($a in $anomalies) {
-                    Write-Log ('VERDICT: guard ОТКЛОНИЛ БЫ — component ' + $a.Id + ' (state=' + $a.State + ')')
+                    Write-Log ('VERDICT: guard would REFUSE - component ' + $a.Id + ' (state=' + $a.State + ')')
                     $summaryAnomalies += ($label + ' ' + $code + ' component ' + $a.Id + ' state=' + $a.State)
                 }
             }
 
-            # Анорномалии — детальный разбор
+            # Anomalies: detailed dump
             $squashed = [GlassMsiDiagNative]::SquashGuid($code)
             foreach ($a in $anomalies) {
-                Write-Log ('--- Аномальный компонент ' + $a.Id + ' state=' + $a.State + ' (' + [GlassMsiDiagNative]::StateName($a.State) + ')')
+                Write-Log ('--- Anomalous component ' + $a.Id + ' state=' + $a.State + ' (' + [GlassMsiDiagNative]::StateName($a.State) + ')')
                 if ($a.Id -eq $KnownRefusalComponent) {
-                    Write-Log '    <<< Это тот самый компонент из отказа GlassSetup-2.log (state=-7).'
+                    Write-Log '    <<< This is the component from the GlassSetup-2.log refusal (state=-7).'
                 }
-                # Реестр: Components (ключевой путь)
+                # Registry: Components (key path)
                 Write-Log ('    Squashed product: ' + $squashed)
                 foreach ($hive in @('HKLM', 'HKCU')) {
                     foreach ($view in @(64, 32)) {
@@ -531,7 +534,7 @@ foreach ($product in $Products) {
                             foreach ($name in $key.GetValueNames()) {
                                 $text = Write-RegValueText $key $name
                                 $mark = ''
-                                if ($squashed -and ($name -eq $squashed)) { $mark = '   <<< наш продукт' }
+                                if ($squashed -and ($name -eq $squashed)) { $mark = '   <<< our product' }
                                 Write-Log ('    Components ' + $hive + '/View' + $view + ': [' + $name + '] = ' + $text + $mark)
                             }
                             $key.Close()
@@ -540,7 +543,7 @@ foreach ($product in $Products) {
                         }
                     }
                 }
-                # MSI: ключ компонента, имя ключевого пути, файлы, фичи
+                # MSI: component key, key path file name, files, features
                 $compKey = [GlassMsiDiagNative]::QueryFirst($db, 'SELECT `Component` FROM `Component` WHERE `ComponentId` = ' + (Quote-Sql $a.Id))
                 $keyPathName = [GlassMsiDiagNative]::QueryFirst($db, 'SELECT `FileName` FROM `Component` WHERE `ComponentId` = ' + (Quote-Sql $a.Id))
                 $componentFlags = [GlassMsiDiagNative]::QueryFirst($db, 'SELECT `ComponentFlags` FROM `Component` WHERE `ComponentId` = ' + (Quote-Sql $a.Id))
@@ -564,16 +567,16 @@ foreach ($product in $Products) {
                         }
                     }
                 }
-                # Путь: под ли InstallLocation, существует ли
+                # Path: containment under InstallLocation and existence
                 if ($a.Path) {
-                    $under = '<нет>'
+                    $under = '<n/a>'
                     if ($installLocation -and $installLocation -notlike 'ERR:*') {
                         $under = $a.Path.StartsWith($installLocation, [StringComparison]::OrdinalIgnoreCase).ToString()
                     }
                     $exists = Test-Path -LiteralPath $a.Path
                     Write-Log ('    KeyPath = ' + $a.Path + ' | under InstallLocation = ' + $under + ' | exists = ' + $exists)
                 } else {
-                    Write-Log '    KeyPath = <empty> (значит state=-7/-1: ключевой путь пуст — компонент disabled).'
+                    Write-Log '    KeyPath = <empty> (state=-7/-1: empty key path - component disabled).'
                 }
             }
         } finally {
@@ -585,7 +588,7 @@ foreach ($product in $Products) {
 }
 
 # ---------------------------------------------------------------------------
-# Кэш обслуживания (GlassSettings "Открыть обслуживание")
+# Maintenance cache (GlassSettings "Open maintenance")
 # ---------------------------------------------------------------------------
 Write-Section 'Maintenance cache C:\ProgramData\Packages\GlassPlatform'
 $pkgRoot = 'C:\ProgramData\Packages\GlassPlatform'
@@ -605,7 +608,7 @@ if (Test-Path -LiteralPath $pkgRoot) {
             Write-Log ('  Current\GlassSetup.exe: present, FileVersion=' + $v + ', sha256=' + $h)
         } catch { Write-Log ('  Current\GlassSetup.exe: <error ' + $_.Exception.Message + '>') }
     } else {
-        Write-Log '  Current\GlassSetup.exe: MISSING (legacy-путь GlassSettings без Installer\Active)'
+        Write-Log '  Current\GlassSetup.exe: MISSING (legacy path used by older GlassSettings without Installer\Active)'
     }
 
     $active = Join-Path $pkgRoot 'Installer\Active'
@@ -625,13 +628,13 @@ if (Test-Path -LiteralPath $pkgRoot) {
                     Write-Log ('  Installer\<' + $record.Substring(0, 64) + '>\GlassSetup.exe: MISSING')
                 }
             } else {
-                Write-Log '  Installer\Active: формат не подходит (ожидается 128 hex-символов) — GlassSettings вернёт пустой путь.'
+                Write-Log '  Installer\Active: bad format (expected 128 hex chars) - GlassSettings would return an empty path.'
             }
         } catch { Write-Log ('  Installer\Active: <error ' + $_.Exception.Message + '>') }
     } elseif (Test-Path -LiteralPath $active) {
-        Write-Log '  Installer\Active: существует, но не файл (каталог?) — GlassSettings вернёт пустой путь.'
+        Write-Log '  Installer\Active: exists but is not a file (directory?) - GlassSettings would return an empty path.'
     } else {
-        Write-Log '  Installer\Active: MISSING — остаётся только legacy Current\GlassSetup.exe.'
+        Write-Log '  Installer\Active: MISSING - only legacy Current\GlassSetup.exe remains.'
     }
 
     try {
@@ -642,11 +645,11 @@ if (Test-Path -LiteralPath $pkgRoot) {
         }
     } catch { Write-Log ('  Work-* listing error: ' + $_.Exception.Message) }
 } else {
-    Write-Log ('  ' + $pkgRoot + ' отсутствует')
+    Write-Log ('  ' + $pkgRoot + ' is missing')
 }
 
 # ---------------------------------------------------------------------------
-# Реестр GlassSettings (pending-обновления)
+# GlassSettings registry (pending updates)
 # ---------------------------------------------------------------------------
 Write-Section 'GlassSettings registry (Software\StanislavKa\GlassPlatform\GlassSettings)'
 foreach ($hive in @('HKCU', 'HKLM')) {
@@ -667,7 +670,7 @@ foreach ($hive in @('HKCU', 'HKLM')) {
 }
 
 # ---------------------------------------------------------------------------
-# Журналы Setup
+# Setup logs
 # ---------------------------------------------------------------------------
 Write-Section 'Recent GlassSetup logs'
 $logsDir = Join-Path $OutRoot 'setuplogs'
@@ -691,31 +694,31 @@ try {
         } catch { Write-Log ('  log copy failed: ' + $_.Exception.Message) }
     }
 } catch { Write-Log ('  log scan error: ' + $_.Exception.Message) }
-Write-Log ('  скопировано журналов: ' + $copied)
+Write-Log ('  logs copied: ' + $copied)
 
 # ---------------------------------------------------------------------------
-# Сводка и архив
+# Summary and archive
 # ---------------------------------------------------------------------------
 Write-Section 'Summary'
-Write-Log 'Установленные продукты:'
-if ($summaryInstalled.Count -eq 0) { Write-Log '  <нет>' }
+Write-Log 'Installed products:'
+if ($summaryInstalled.Count -eq 0) { Write-Log '  <none>' }
 foreach ($s in $summaryInstalled) { Write-Log ('  ' + $s) }
-Write-Log 'Аномальные состояния компонентов (guard отклонил бы):'
-if ($summaryAnomalies.Count -eq 0) { Write-Log '  <нет>' }
+Write-Log 'Anomalous component states (guard would refuse):'
+if ($summaryAnomalies.Count -eq 0) { Write-Log '  <none>' }
 foreach ($s in $summaryAnomalies) { Write-Log ('  ' + $s) }
-Write-Log 'Ключевые пробы схемы (строки Component.Condition / File.FileSize):'
-foreach ($s in $summarySchema | Where-Object { $_ -match 'Condition|FileSize' }) { Write-Log ('  ' + $s) }
+Write-Log 'Key schema probes (Component.Condition / File.FileSize):'
+foreach ($s in ($summarySchema | Where-Object { $_ -match 'Condition|FileSize' })) { Write-Log ('  ' + $s) }
 
 $zipPath = ($OutRoot.TrimEnd('\')) + '.zip'
 try {
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     Compress-Archive -Path (Join-Path $OutRoot '*') -DestinationPath $zipPath -CompressionLevel Optimal
     $sizeMb = [Math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
-    Write-Log ('Архив: ' + $zipPath + ' (' + $sizeMb + ' MB)')
+    Write-Log ('Archive: ' + $zipPath + ' (' + $sizeMb + ' MB)')
     if ($sizeMb -gt 150) {
-        Write-Log 'Архив большой: при необходимости перезапустите со -SkipPackageCopies (таблиц и реестра хватит для разбора).'
+        Write-Log 'Archive is large: re-run with -SkipPackageCopies if needed (table exports and registry data are sufficient for analysis).'
     }
 } catch {
-    Write-Log ('Архив не создан: ' + $_.Exception.Message + ' — отправьте папку ' + $OutRoot)
+    Write-Log ('Archive creation failed: ' + $_.Exception.Message + ' - send the folder ' + $OutRoot + ' instead.')
 }
-Write-Log 'DONE. Пришлите, пожалуйста, архив (или папку) для разбора.'
+Write-Log 'DONE. Please send the archive (or folder) for analysis.'
