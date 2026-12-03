@@ -400,10 +400,12 @@ API на [`SettingsUnsavedNoticeStrip`](../../GlassSettings/Controls/SettingsUns
 | Состояние | Маркер `HKCU\Software\StanislavKa\GlassPlatform\OpenGlassGuard` (`Quarantine=1`); пишет только сторож |
 | Источник правды в UI | `Services/OpenGlassDwmGuardService.cs` → `ShouldShowNotice()` (побочный эффект: строгая более новая версия OG снимает карантин автоматически) |
 | Показ | Home (`UpdateNoticeStrip`, ветка `_guardUpdateNoticeActive`) и Система (`ActionNotice` стека, `_guardNoticeActive`); **приоритетнее** апдейт-уведомлений |
-| Действие | «Включить автозапуск и запустить» (`OpenGlass_GuardNotice_Action`) → `ReinstateAndLaunchAsync()`: ClearQuarantine → `SetOrchestrationAutostartEnabled(true)` → `StartOpenGlassAsync()` (сторож вооружается повторно) |
+| Действие | «Включить автозапуск и запустить» (`OpenGlass_GuardNotice_Action`) → `ReinstateAndLaunchAsync()`: ClearQuarantine → `SetOrchestrationMode(PlatformStartMode.Auto)` → `StartOpenGlassAsync()` (сторож вооружается повторно) |
 | Крестик | Скрывает на сессию (`DismissNotice`); карантин остаётся активен до версии/кнопки |
 | Обновление | При переходе сторожа в карантин событие `OpenGlassDwmGuardService.Changed` (опрос 500 мс) → страницы перечитывают `ShouldShowNotice()` |
-| Согласующая кнопка | Включение автозапуска OpenGlass в меню `PlatformSchedulerRow` — явное согласие: ClearQuarantine (`NotifyUserEnabledAutostart`) |
+| Согласующий пункт меню | «Авто» в меню сплит-кнопки `PlatformSchedulerRow` (строка OpenGlass) — явное согласие: ClearQuarantine (`NotifyUserEnabledAutostart`) |
+
+Карантин не выключает службу и legacy-задачу: сторож переводит их в режим «Вручную» (автозапуск снят, ручной запуск остаётся; явная «Отключена» пользователя не перетирается) — см. раздел «Режимы запуска (Авто / Вручную / Отключена)» в [GlassSettings-host-glass.md](GlassSettings-host-glass.md).
 
 Счётчик падений в тексте (`«… (N× dwm.exe)»`) — из `GetQuarantineInfo`. Если `_backupNoticeActive` (Система) — backup-уведомление в приоритете, сторож ждёт его вручную закрытия.
 

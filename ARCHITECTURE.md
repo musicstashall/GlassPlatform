@@ -62,7 +62,7 @@ GlassShared (static lib)   — общий код: GlassPlatformTask, GlassModule
 - `GlassPlatform.Win32 Autorun Task (x86)`
 
 GlassSettings x64 показывает dual UI (две пары «Задача x86/x64», две строки Home). Сборка GlassSettings x86 — одна строка без меток разрядности.
-Меню рабочего стола (GlassShellExt x64 на OS x64): два пункта «Включить/Остановить платформу x86|x64»; старт/стоп — только через задачу планировщика (`GlassPlatformTask::StartPlatform` / StopEvent). ShellExt x86 — один пункт без меток разрядности.
+Меню рабочего стола (GlassShellExt x64 на OS x64): два пункта «Включить/Остановить платформу x86|x64»; старт/стоп — только через задачу планировщика (`GlassPlatformTask::StartPlatform` / StopEvent). Пункт заблокирован, если задачи нет или она в режиме «Отключена» и не запущена; старт не включает отключённую задачу (явно включает только установщик). ShellExt x86 — один пункт без меток разрядности.
 LogViewer стартует только свою битность. Reload IPC и log pipe пока **общие** (known limitation).
 
 Установка в раздельные каталоги x86/x64 и реестр `InstallPath`: [GlassShared/docs/platform-installer.md](GlassShared/docs/platform-installer.md).

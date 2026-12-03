@@ -18,6 +18,7 @@
 │  - GlassAutorunTaskExists (COM Task Scheduler)          │
 │  - QueryInjectLifecycleUi (composite state)             │
 │  - QueryGlassAutorunUiState (composite state)           │
+│  - QueryGlassAutorunMode / QueryOrchestrationMode       │
 └─────────────────────────────────────────────────────────┘
   Хост пишет mapping для инжектированных процессов.
   Кнопки GlassSettings этот mapping не читают.
@@ -74,9 +75,14 @@
 | `InjectLifecycleUiX86` | int | InjectLifecycleUi для x86 |
 | `GlassAutorunStateX64` | int | AutorunUiState для x64 |
 | `GlassAutorunStateX86` | int | AutorunUiState для x86 |
+| `GlassAutorunModeX64` | int | `PlatformStartMode` для x64 (Авто / Вручную / Отключена) |
+| `GlassAutorunModeX86` | int | `PlatformStartMode` для x86 |
 | **OG x64 only** | | |
 | `OgLegacyTaskExists` | uint | 1 = оркестрация OG установлена (служба или задача) |
 | `OgCurrentTaskExists` | uint | 1 = `OpenGlassOrchestration` не `NoTask` |
+| `OpenGlassMode` | int | `PlatformStartMode` для OG (service-first: служба, иначе legacy-задача) |
+
+Поля режима запуска (`GlassAutorunModeX64/X86`, `OpenGlassMode`) заполняет только `BuildFallbackSnapshot()` — снимок, который GlassSettings строит сам; в общей памяти хоста их нет. `SnapshotEquals()` сравнивает и их, поэтому смена режима будит подписчиков. Режим — отдельная ось от «работает»: `QueryTaskState(kind, arch)` отдаёт `PlatformTaskState` (`TaskExists`, `Lifecycle`, `Autorun`, `Mode`), а `QueryTaskStateDirect` — прямой опрос планировщика/SCM (его используют install-gate и операции установки/удаления; режим там читается через кэш 1500 мс).
 
 ## Event-driven модель
 
@@ -108,7 +114,7 @@ PlatformPresenceService.Instance.PresenceChanged += OnPresenceChanged;
 
 1. **STA thread** — COM-запросы (Task Scheduler, SCM) остаются на этом потоке
 2. **500 мс** или немедленное пробуждение (`PresenceChanged`, `NotifyLifecycleChanged`)
-3. **Прямой опрос** — `BuildFallbackSnapshot()` (mutex, планировщик, SCM). Обход всего дерева задач не выполняется на UI-потоке
+3. **Прямой опрос** — `BuildFallbackSnapshot()` (mutex, планировщик, SCM, режим запуска). Обход всего дерева задач не выполняется на UI-потоке
 4. **Change detection** — `SnapshotEquals()`; уведомление только при реальном изменении
 5. **NotifySubscribers** — колбэки и `PresenceChanged` на UI через `DispatcherQueue.TryEnqueue`
 
@@ -140,10 +146,10 @@ Dispose()
 
 | Потребитель | Что читает | Способ |
 |-------------|-----------|--------|
-| `PlatformSchedulerRow.TaskExists` | `GlassTaskExistsX64/X86`, `OgLegacyTaskExists` | snapshot |
-| `PlatformSchedulerRow.Refresh()` | `InjectLifecycleUiX64/X86`, `GlassAutorunStateX64/X86`, `OpenGlassOrchestration` | snapshot |
-| `HomeStatusSummary.QueryGlassPlatformUi(arch)` | `InjectLifecycleUiX64/X86`, `GlassAutorunStateX64/X86` | snapshot |
-| `HomeStatusSummary.GetOpenGlassState()` | `OpenGlassOrchestration` | snapshot |
+| `PlatformSchedulerRow.TaskExists` / `Refresh()` | `QueryTaskState(kind, arch)` → `PlatformTaskState` (`GlassTaskExistsX64/X86`, `OgLegacyTaskExists`, `OgCurrentTaskExists`, `OpenGlassOrchestration`, `InjectLifecycleUiX64/X86`, `GlassAutorunStateX64/X86`, `GlassAutorunModeX64/X86`, `OpenGlassMode`) | snapshot |
+| `PlatformSchedulerRow` — install-gate и операции установки/удаления | `QueryTaskStateDirect` (планировщик/SCM напрямую) | direct; в операциях — вне UI-потока |
+| `HomeStatusSummary.QueryGlassPlatformUi(arch)` | `InjectLifecycleUiX64/X86`, `GlassAutorunStateX64/X86`, `GlassAutorunModeX64/X86` | snapshot |
+| `HomeStatusSummary.OpenGlassLine()` / `GetOpenGlassStatus()` | `OpenGlassOrchestration`, `OpenGlassMode` | snapshot |
 | `OpenGlassBorderPolicyCoordinator` | `OpenGlassPipelineActive` | snapshot |
 | `RootBackdropModePolicy` | `RootBackdropMode` | snapshot |
 
@@ -166,6 +172,7 @@ GlassSettings для кнопок читает только _snapshot.
 - ❌ Не читать `OpenGlassHostService.QueryOpenGlassHostUiState()` на UI thread — использовать snapshot
 - ❌ Не обходить дерево задач планировщика на UI-потоке и не обнулять последнее состояние OG при `InvalidateOGCache` — иначе кнопка OpenGlass на старте Glass становится серой
 - ❌ Не ждать schtasks, mutex и baseline старта Glass на UI-потоке
+- ❌ Не строить статус по прямому опросу режима на UI-потоке — брать `Mode` из `QueryTaskState` (снимок); прямой путь `QueryTaskStateDirect` остаётся только у install-gate и операций установки/удаления, режим там читается через кэш 1500 мс
 - ❌ Не подписываться дважды без отписки — `AddSubscriber()` с reference counting
 - ✅ Использовать `Subscribe(cb)` для новых потребителей
 - ✅ Использовать `PresenceChanged` для обратной совместимости
