@@ -185,7 +185,7 @@ internal sealed class Win10AcrylicWindowBackdropService : IDisposable
                     dark,
                     Win10BackdropProfile.EffectTypeAcrylic,
                     tint,
-                    Win10BackdropProfile.StateTransitionDurationMs))
+                    Win10BackdropProfile.StateTransitionDurationFromRegistry))
             {
                 _lastAccentAttempt = ReadAccentKey(tint);
                 SetTransparentRoot();

@@ -70,12 +70,13 @@ namespace Shared::SwcaBackdrop
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept;
 
     /// Запускает анимацию перехода тинта от текущего применённого тинта к toAbgr для
-    /// собственного host-окна (например, GlassSettings) на потоке-владельце окна без
-    /// проверки реестра Root\StateTintAnimation (управляется SPI_GETCLIENTAREAANIMATION).
+    /// собственного host-окна (например, GlassSettings) на потоке-владельце окна с учётом
+    /// общих параметров анимации окон рабочего стола (`Root\StateTintAnimation`,
+    /// `Root\StateTintAnimationDuration` при durationMs == 0 и `SPI_GETCLIENTAREAANIMATION`).
     /// На Win10 ET4 для развёрнутого окна (IsZoomed) возвращает false (1px шаг высоты невозможен),
     /// позволяя вызывающей стороне применить целевой тинт синхронно.
     [[nodiscard]] bool StartHostSwcaTintAnimation(
-        HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs = 200u) noexcept;
+        HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs = 0u) noexcept;
 
     /// Запускает SetTimer на потоке-владельце окна (вызывать из обработчика WM_GLASS_SWCA_TINT_ANIM).
     void StartSwcaTintAnimation(HWND hwnd) noexcept;

@@ -1222,13 +1222,16 @@ namespace Shared::SwcaBackdrop
         if (!TryGetSwcaAccentTint(hwnd, fromAbgr))
             return false;
 
+        const UINT resolvedDurationMs = durationMs == 0u
+            ? ReadSwcaTintAnimationDurationMs()
+            : durationMs;
         if (!PrepareSwcaTintAnimationInternal(
                 hwnd,
                 fromAbgr,
                 toAbgr,
                 effectTypeReg,
-                durationMs,
-                /*requireRegistryToggle=*/false,
+                resolvedDurationMs,
+                /*requireRegistryToggle=*/true,
                 /*skipMaximizedWin10Acrylic=*/true))
         {
             return false;

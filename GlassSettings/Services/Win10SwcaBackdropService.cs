@@ -56,6 +56,7 @@ internal static class Win10SwcaBackdropService
     private static bool _applying;
     private static bool _visibleCompositionCommitPending;
     private static bool _isWindowActive = true;
+    private static Win10BlurNoiseOverlay? _blurNoiseOverlay;
 
     private static bool HasPendingClear => _systemClearPending ||
         (_nativeAccentNeedsClear && _owner == MaterialOwner.None);
@@ -75,6 +76,7 @@ internal static class Win10SwcaBackdropService
         _root = root;
         _hwnd = hwnd;
         _isWindowActive = true;
+        _blurNoiseOverlay = new Win10BlurNoiseOverlay(root);
         // Заставка сразу получает именно сохранённый режим, а не временный Acrylic.
         _mode = GlassSettingsRegistry.ReadWindowBackdrop().NormalizeForCurrentOs();
         _policyBlock = ReadPolicyBlock();
@@ -100,6 +102,8 @@ internal static class Win10SwcaBackdropService
     public static void Detach()
     {
         CancelReapply();
+        _blurNoiseOverlay?.Dispose();
+        _blurNoiseOverlay = null;
         if (_hwnd != IntPtr.Zero)
             NativeHostInterop.CancelWin10WindowTintAnimation(_hwnd, clearCache: true);
         if (_window is { } window && _eventsEnabled)
@@ -363,11 +367,11 @@ internal static class Win10SwcaBackdropService
                 dark,
                 effectType,
                 tint,
-                Win10BackdropProfile.StateTransitionDurationMs))
+                Win10BackdropProfile.StateTransitionDurationFromRegistry))
         {
             _nativeAccentNeedsClear = true;
             _lastAccentAttempt = ReadAccentKey(window, effectType, tint);
-            SetOwner(owner, dark);
+            SetOwner(owner, dark, animateNoise: true);
             return;
         }
 
@@ -448,7 +452,7 @@ internal static class Win10SwcaBackdropService
         return result;
     }
 
-    private static void SetOwner(MaterialOwner owner, bool dark)
+    private static void SetOwner(MaterialOwner owner, bool dark, bool animateNoise = false)
     {
         if (_root is { } root)
         {
@@ -471,6 +475,11 @@ internal static class Win10SwcaBackdropService
             }
         }
         _owner = owner;
+        _blurNoiseOverlay?.Update(
+            blurActive: owner == MaterialOwner.NativeBlur,
+            windowActive: _isWindowActive,
+            animate: animateNoise,
+            durationMs: animateNoise ? Win10BackdropProfile.ReadStateTransitionDurationMs() : 0u);
     }
 
     private static void UpdatePolicy()

@@ -68,16 +68,23 @@ composition commit и синхронизацией client clip, что и у г�
 
 - **Сценарии:** смена фокуса `active ↔ inactive` и смена темы `Light ↔ Dark` без смены самого
   материала (`ET3 ↔ ET4` и `System` по-прежнему выполняются синхронным `Write + Commit`).
-- **Длительность и управление:** 200 мс (ease-out cubic), управляется системной настройкой
-  анимаций Windows (`SPI_GETCLIENTAREAANIMATION`), без зависимости от `Root\StateTintAnimation`.
-  При отключённых анимациях переход выполняется мгновенно.
+- **Длительность и управление:** связаны с общими параметрами анимации окон рабочего стола
+  (`Root\StateTintAnimation` — включение, `Root\StateTintAnimationDuration` — длительность
+  100/200/300/400 мс, по умолчанию 200 мс, ease-out cubic) и системной настройкой анимаций
+  Windows (`SPI_GETCLIENTAREAANIMATION`). При отключении любой из этих настроек переход
+  выполняется мгновенно.
 - **ET4 (Acrylic):** тики 25 мс чередуют высоту `h ↔ h - 1` с сохранением `ACCENT_ENABLE_BLUR_RECT`
   (`0x200`); `GlassSettings_HandleWin10BackdropMessageV1` подавляет `WM_WINDOWPOSCHANGED` и
   `WM_SIZE` на время синтетического шага до `DefSubclassProc` (без перевёрстки XAML) и
   обрабатывает таймер `0x4751`. Для развёрнутого окна (`IsZoomed`) при ET4 переход выполняется
   синхронно без таймера.
-- **ET3 (Blur):** тики 15 мс обновляют тинт и client clip без 1px-шага высоты (работает и на
-  развёрнутом окне).
+- **ET3 (Blur) и слой шума:** тики 15 мс обновляют тинт и client clip без 1px-шага высоты
+  (работает и на развёрнутом окне). Для усиления эффекта «Размытие» `Win10BlurNoiseOverlay`
+  накладывает поверх подложки системную текстуру WinUI 3
+  (`Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png`) бесшовной плиткой 1:1 по физическим
+  пикселям с непрозрачностью 2% (как в Win11 `DesktopAcrylicController`) и плавно гасит шум
+  до 0 при деактивации окна синхронно с переходом тинта. Для Acrylic (ET4) слой шума не
+  создаётся — используется собственный системный шум DWM.
 - **Реверс и прерывания:** каждый кадр обновляет кэш текущего тинта, поэтому быстрое переключение
   фокуса на полпути разворачивает переход от текущего цвета без скачка. При `WM_ENTERSIZEMOVE`,
   синхронной записи SWCA, переключении в `System`, `Detach`/`Dispose` или `WM_NCDESTROY`
@@ -114,6 +121,7 @@ DWM хранит client clip отдельно от размеров HWND, поэ
 
 - `Services/GlassWindowBackdrop.cs` — composition host Windows 10 и системные контроллеры Windows 11.
 - `Services/Win10SwcaBackdropService.cs` — режим главного окна, policy, lifecycle и resize Windows 10.
+- `Services/Win10BlurNoiseOverlay.cs` — слой системного шума WinUI 3 (`NoiseAsset_256x256_PNG.png`) для режима Blur (ET3) на Windows 10.
 - `Services/Win10AcrylicWindowBackdropService.cs` — фиксированный Acrylic вспомогательного окна.
 - `Services/Win10BackdropProfile.cs` — ET3/ET4 и tint.
 - `Services/WindowBackdropService.cs` — подключение, fallback и in-app chrome.

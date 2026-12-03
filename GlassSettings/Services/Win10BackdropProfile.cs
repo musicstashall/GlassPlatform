@@ -1,3 +1,5 @@
+using GlassSettings.Core.Registry;
+
 namespace GlassSettings.Services;
 
 /// <summary>Собственный профиль backdrop окна GlassSettings на Windows 10.</summary>
@@ -7,7 +9,15 @@ internal static class Win10BackdropProfile
     public const int EffectTypeBlur = 3;
     public const int EffectTypeAcrylic = 4;
 
-    public const uint StateTransitionDurationMs = 200;
+    /// <summary>0 означает чтение длительности из Root\StateTintAnimationDuration в GlassShared.</summary>
+    public const uint StateTransitionDurationFromRegistry = 0;
+    public const uint DefaultStateTransitionDurationMs = 200;
+
+    /// <summary>
+    /// Непрозрачность системного шума (NoiseAsset_256x256_PNG.png) для режима Blur (ET3),
+    /// аналогично слою шума в WinUI 3 AcrylicBrush / Windows 11 DesktopAcrylicController (2%).
+    /// </summary>
+    public const float BlurNoiseOpacity = 0.02f;
 
     private const uint DarkActiveTint = 0xBF2B2B2Bu;
     private const uint LightAcrylicActiveTint = 0x38FFFFFFu;
@@ -30,5 +40,12 @@ internal static class Win10BackdropProfile
             return DarkActiveTint;
 
         return effectType == EffectTypeBlur ? LightBlurActiveTint : LightAcrylicActiveTint;
+    }
+
+    public static uint ReadStateTransitionDurationMs()
+    {
+        var stored = GlassRegistry.ReadDword("Root", "StateTintAnimationDuration")
+            ?? DefaultStateTransitionDurationMs;
+        return Math.Clamp(stored, 50u, 1000u);
     }
 }
