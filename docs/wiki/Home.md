@@ -28,7 +28,7 @@
 | 08 | [Двухуровневый IPC, объекты ядра и бинарные секции](08-ipc) | Таблица разметки 176 B |
 | 09 | [Иерархия реестра, эффекты окон рабочего стола (`Root`), `EffectType 0–8`](09-registry) | Mermaid · каскад + пайплайн Win10/Win11 |
 | 10 | [Детерминированная выгрузка `ExecuteShutdown` (S0 + 1–6)](10-unload) | Mermaid · `sequenceDiagram` |
-| 11 | [GlassShellExt, LogViewer и GlassSettings](11-tools) | — |
+| 11 | [GlassShellExt, LogViewer и GlassSettings · режимы служб и задач](11-tools) | — |
 | 12 | [Сборка, 5 MSI-пакетов установщика и подпись](12-build-signing) | — |
 | 13 | [Текстуры стекла OpenGlass и ReflectionTextureService](13-openglass-textures) | Mermaid · `flowchart` |
 | 14 | [UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators) | — |
