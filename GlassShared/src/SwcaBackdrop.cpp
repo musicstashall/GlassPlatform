@@ -175,10 +175,6 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kSwcaTintStartProp[]      = L"GlassPlatform.SwcaTintStart";
         constexpr wchar_t kSwcaTintDurationProp[]         = L"GlassPlatform.SwcaTintDuration";
         constexpr wchar_t kSwcaTintTickCountProp[]        = L"GlassPlatform.SwcaTintTickCount";
-        // Win10 (<22000): однократный маркер обработки заголовка (вариант 2 —
-        // цикл SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW для окон, открытых до старта платформы).
-        constexpr wchar_t kWin10NcPolicyRefreshedProp[]       = L"GlassPlatform.Win10TitlebarRefreshed3";
-        constexpr wchar_t kWin10NcPolicyRefreshedLegacyProp[] = L"GlassPlatform.Win10NcPolicyRefreshed2";
 
         // Последний применённый тинт SWCA-акрила. GetWindowCompositionAttribute
         // не отдаёт accent policy для части окон (напр. class="#32770"),
@@ -628,75 +624,6 @@ namespace Shared::SwcaBackdrop
                     static_cast<unsigned>(restoreFlushHr));
             }
             return committed;
-        }
-
-        // Win10 (<22000), эксперимент вариант 2: у окон, открытых до старта платформы,
-        // udwm.dll!CTopLevelWindow успел создать и закэшировать непрозрачный NC-заголовок
-        // до появления SWCA. Вариант 1 (DWMWA_NCRENDERING_POLICY) не дал стекла.
-        // Вариант 2 повторяет жизненный цикл нового окна: кратковременный цикл
-        // SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW (без смены позиции/размера/Z-order),
-        // чтобы CWindowList::ShowHide пересоздал CTopLevelWindow уже с активным CAccent.
-        [[nodiscard]] bool IsWin10ExistingTitlebarRefreshEligible(HWND hwnd) noexcept
-        {
-            if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
-                return false;
-            if (!IsWin10ClipEligibleRootHwnd(hwnd))
-                return false;
-            DWORD ownerPid = 0;
-            const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
-            if (ownerTid == 0 || ownerTid != GetCurrentThreadId()
-                || ownerPid != GetCurrentProcessId())
-            {
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh2 skip: wrong-thread "
-                    L"hwnd=0x%p ownerTid=%lu curTid=%lu",
-                    hwnd,
-                    static_cast<unsigned long>(ownerTid),
-                    static_cast<unsigned long>(GetCurrentThreadId()));
-                return false;
-            }
-            return true;
-        }
-
-        [[nodiscard]] bool RefreshWin10ExistingTitlebarNcPolicy(
-            HWND hwnd,
-            FnSWCA swcaFn,
-            WINDOWCOMPOSITIONATTRIBUTEDATA* swcaData) noexcept
-        {
-            const auto style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-            const auto exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
-            const bool wasForeground = (GetForegroundWindow() == hwnd);
-
-            constexpr UINT kBaseFlags =
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-                | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING;
-
-            const ULONGLONG t0 = GetTickCount64();
-            const BOOL hideOk = SetWindowPos(
-                hwnd, nullptr, 0, 0, 0, 0, kBaseFlags | SWP_HIDEWINDOW);
-            BOOL reSwcaOk = FALSE;
-            if (swcaFn && swcaData)
-                reSwcaOk = swcaFn(hwnd, swcaData);
-            const BOOL showOk = SetWindowPos(
-                hwnd, nullptr, 0, 0, 0, 0, kBaseFlags | SWP_SHOWWINDOW);
-            if (wasForeground && GetForegroundWindow() != hwnd)
-                (void)SetForegroundWindow(hwnd);
-            const ULONGLONG dtMs = GetTickCount64() - t0;
-
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh2 hwnd=0x%p "
-                L"style=0x%08X exStyle=0x%08X hideOk=%d reSwcaOk=%d showOk=%d wasFg=%d dtMs=%llu",
-                hwnd,
-                style,
-                exStyle,
-                hideOk ? 1 : 0,
-                reSwcaOk ? 1 : 0,
-                showOk ? 1 : 0,
-                wasForeground ? 1 : 0,
-                static_cast<unsigned long long>(dtMs));
-            return hideOk != FALSE && showOk != FALSE;
         }
 
         void TriggerWindowNCRendering(HWND hwnd) noexcept
@@ -1908,46 +1835,6 @@ namespace Shared::SwcaBackdrop
                     SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
                 }
 
-                // При отключении эффекта (включая остановку платформы / OnRootDetach)
-                // сбрасываем маркер NC-политики, чтобы следующий запуск платформы снова
-                // смог обработать оставшееся открытым окно.
-                if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED))
-                {
-                    RemovePropW(hwnd, kWin10NcPolicyRefreshedProp);
-                    RemovePropW(hwnd, kWin10NcPolicyRefreshedLegacyProp);
-                }
-
-                // Win10 (<22000), эксперимент вариант 2: патчинг непрозрачного заголовка
-                // окон, открытых ДО старта платформы. Новые окна в момент ATTACH скрыты
-                // (!IsWindowVisible) — сразу помечаем их как обработанные; уже видимые
-                // рамочные окна однократно проводим через SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW.
-                bool refreshedNcPolicy = false;
-                if (!win10ShellTray && swcaOk
-                    && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
-                    && (!result || effectTypeReg != 0)
-                    && GetPropW(hwnd, kWin10NcPolicyRefreshedProp) == nullptr)
-                {
-                    if (!IsWindowVisible(hwnd))
-                    {
-                        SetPropW(hwnd, kWin10NcPolicyRefreshedProp, reinterpret_cast<HANDLE>(1));
-                        if (IsWin10ClipEligibleRootHwnd(hwnd))
-                        {
-                            DebugLog(
-                                DBG_IMPORTANT,
-                                L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh2 skip: hidden "
-                                L"hwnd=0x%p style=0x%08X",
-                                hwnd,
-                                static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)));
-                        }
-                    }
-                    else if (!IsIconic(hwnd))
-                    {
-                        SetPropW(hwnd, kWin10NcPolicyRefreshedProp, reinterpret_cast<HANDLE>(1));
-                        if (IsWin10ExistingTitlebarRefreshEligible(hwnd))
-                            refreshedNcPolicy = RefreshWin10ExistingTitlebarNcPolicy(hwnd, swcaFn, &data);
-                    }
-                }
-
                 if (kickWin10AcrylicSize && swcaOk && (!result || effectTypeReg != 0))
                 {
                     KickWin10AcrylicWindowSize(hwnd, kickWin10AcrylicFlush);
@@ -1957,12 +1844,6 @@ namespace Shared::SwcaBackdrop
                         if (result)
                             result->ClipResult = hr;
                     }
-                }
-                else if (refreshedNcPolicy && useWin10BlurRect && (!result || clipMarked))
-                {
-                    const HRESULT hr = UpdateWin10AccentBlurRect(hwnd, false, true, true);
-                    if (result)
-                        result->ClipResult = hr;
                 }
             }
         }
@@ -2346,8 +2227,8 @@ namespace Shared::SwcaBackdrop
         RemovePropW(hwnd, kWin10InSizeMoveProp);
         RemovePropW(hwnd, kWin10InAcrylicKickProp);
         RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
-        RemovePropW(hwnd, kWin10NcPolicyRefreshedProp);
-        RemovePropW(hwnd, kWin10NcPolicyRefreshedLegacyProp);
+        RemovePropW(hwnd, L"GlassPlatform.Win10TitlebarRefreshed3");
+        RemovePropW(hwnd, L"GlassPlatform.Win10NcPolicyRefreshed2");
         RemovePropW(hwnd, L"GlassPlatform.Win10NcPolicyRefreshed");
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);

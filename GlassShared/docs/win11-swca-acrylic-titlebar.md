@@ -71,7 +71,7 @@
 
 ## Анимация тинта active↔inactive (S3)
 
-Работает для `ET 4/5` на Windows 11 и для `ET 3` («размытие») и `ET 4` (акрил) на Windows 10. Включается и
+Работает для `ET 4/5` на Windows 11 и для `ET 2` (сплошной), `ET 3` («размытие») и `ET 4` (акрил) на Windows 10. Включается и
 настраивается в `Root` (не per-state — переход один и тот же для активного и неактивного окна):
 
 | Параметр | Значение |
@@ -102,14 +102,17 @@
 - Win11 `ET 4` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0`;
 - Win11 `ET 5` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x2` (или `0`, если
   состояния различаются по альфе — см. раздел выше);
+- Win10 `ET 2` — `ACCENT_ENABLE_GRADIENT`, `AccentFlags = 0x2 | 0x200` (+ рамка);
 - Win10 `ET 3` — `ACCENT_ENABLE_BLURBEHIND`, `AccentFlags = 0x2` плюс `0x200` (blur-rect) и
   флаги рамки `dropShadow` из последнего применения; при `alpha == 0` gradient-бит снимается,
-  как в обычном `SetWindowBackdrop`;
+  как в обычном `SetWindowBackdrop`; каждый кадр `ET 2/3` вызывает `SyncWin10AccentBlurRect(force=true)`;
 - Win10 `ET 4` — `ACCENT_ENABLE_ACRYLICBLURBEHIND`, `AccentFlags = 0x200` (+ рамка) без `0x2`,
   `alpha == 0` поднимается до `0x01` — паритет с Win10-веткой `SetWindowBackdrop`.
-  На Win10 `ET 4` кадры не запускаются: акрил не перекрашивает тинт между кадрами, а любой
-  кадровый приём (толчки, блюр-кадры) даёт мерцание — см. `win10-swca-backdrop.md` § 4.1.
-  `ET 3` на Win10 и Win11 `ET 4/5` перекрашиваются сами.
+  Шаг таймера — 25 мс; каждый промежуточный кадр делает одиночный шаг высоты внутрь
+  (`h - 1 ↔ h` с `SWP_NOREDRAW | SWP_NOSENDCHANGING | SWP_DEFERERASE` и подавлением
+  `WM_WINDOWPOSCHANGED`/`WM_SIZE` в `RootSubclassProc`), чтобы `udwm.dll!CAccentAcrylicBlurBehind`
+  пересобирал тинт без «ушей», без сдвига системных кнопок и без перевёрстки содержимого;
+  финальный кадр гарантированно возвращает исходную высоту `h` — см. `win10-swca-backdrop.md` § 4 / § 4.1.
 
 Скрытые и свёрнутые окна не анимируются: `PrepareSwcaTintAnimation` пишет `skip: hidden`
 и обычное применение сразу ставит целевой тинт. Это убирает половину «пустых» анимаций
