@@ -15,9 +15,15 @@ Windows 11. Регистрируется классическим `regsvr32` (`D
 `\.\pipe\GlassPlatform.Log`, позволяя фильтровать лог по PID и подсистеме.
 Логи платформы — `%LOCALAPPDATA%\GlassPlatform\Logs`, дампы — `Crashes`.
 
-**`GlassSettings` (WinUI 3).** Клиент на .NET 8 / WinUI 3: редактирование всех
-параметров, мгновенный `WM_GLASS_SYNC_CONFIG`, флаг `NoBackdrop=1`, импорт
-`.glassbackup v2` (49 OpenGlass-ключей) и миграция профилей OpenGlass.
+**`GlassSettings` (WinUI 3).** Клиент на .NET 9 / WinUI 3: редактирование всех
+параметров (включая индикацию параллельных разделов `Root` / `Popup`), мгновенный
+`WM_GLASS_SYNC_CONFIG`, флаг `NoBackdrop=1`, импорт `.glassbackup v2` (49 OpenGlass-ключей)
+и миграция профилей OpenGlass. На Windows 10 собственные окна приложения (`MainWindow` в
+режимах `Acrylic` ET4 / `Blur` ET3 + слой системного шума WinUI 3 `NoiseAsset_256x256_PNG.png`
+и `TextVisualTuningWindow` в фиксированном `Acrylic` ET4) управляются через нативные экспорты
+`GlassSettings.Native.dll` (`WindowBackdropNative.cpp`) и используют общий механизм плавных
+переходов состояний из `GlassShared` (`Root\StateTintAnimation` и
+`Root\StateTintAnimationDuration`).
 
 | Модуль | Артефакт | Роль |
 |---|---|---|

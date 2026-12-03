@@ -9,7 +9,7 @@
 
 | Канал | Диапазон | Назначение |
 |---|---|---|
-| WndCompat | `WM_APP + 0x201..0x224` | `WM_GLASS_ATTACH_ROOT`, неблокирующие `WM_GLASS_DETACH_*`, `REAPPLY_ROOT/TASKBAR_BACKDROP`, `DWMCOLORIZATION_DISPATCH` |
+| WndCompat | `WM_APP + 0x201..0x227` | `WM_GLASS_ATTACH_ROOT`, неблокирующие `WM_GLASS_DETACH_*`, `REAPPLY_ROOT/TASKBAR_BACKDROP`, `DWMCOLORIZATION_DISPATCH`, `FLYOUT_CLIENT_REFRESH` (`0x225`), `SWCA_TINT_ANIM` (`0x226` → таймер `0x4751`), `SWCA_TITLEBAR_REASSERT` (`0x227`) |
 | Explorer / Taskbar / UI | `WM_APP + 0x801..0xC05` | STA-маршалинг XAML-жизненного цикла: Explorer `0x801..0x80B`, Taskbar `0x901..0x906`, `GlassCompat Ensure` `0xB01..0xB06`, UICompat `0xC01..0xC05` |
 | `WM_GLASS_ANIM_DETACH` | `WM_APP + 0xD00` | безопасная отвязка сабкласса анимации меню на родном UI-потоке |
 

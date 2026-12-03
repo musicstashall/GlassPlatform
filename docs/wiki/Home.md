@@ -26,11 +26,12 @@
 | 06 | [Explorer WinUI 3 IXDE (Zone 3/4) и 6 поверхностей TaskbarCompat](06-win11-xaml) | Mermaid · стек слоёв |
 | 07 | [UICompat: AppContainer, PLM и `TrayXamlPolicy`](07-appcontainer) | Mermaid · зоны доверия |
 | 08 | [Двухуровневый IPC, объекты ядра и бинарные секции](08-ipc) | Таблица разметки 176 B |
-| 09 | [Иерархия реестра, резолвер политик, `EffectType 0–8`](09-registry) | Mermaid · каскад |
+| 09 | [Иерархия реестра, эффекты окон рабочего стола (`Root`), `EffectType 0–8`](09-registry) | Mermaid · каскад + пайплайн Win10/Win11 |
 | 10 | [Детерминированная выгрузка `ExecuteShutdown` (S0 + 1–6)](10-unload) | Mermaid · `sequenceDiagram` |
 | 11 | [GlassShellExt, LogViewer и GlassSettings](11-tools) | — |
 | 12 | [Сборка, 5 MSI-пакетов установщика и подпись](12-build-signing) | — |
 | 13 | [Текстуры стекла OpenGlass и ReflectionTextureService](13-openglass-textures) | Mermaid · `flowchart` |
+| 14 | [UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators) | — |
 
 ## Где что лежит: сайт и GitHub
 
