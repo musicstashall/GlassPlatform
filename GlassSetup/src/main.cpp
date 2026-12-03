@@ -78,11 +78,16 @@ namespace {
 constexpr int kWidth = 1000, kHtmlHeight = 540, kProgressHeight = 4;
 constexpr int kContentHeight = kHtmlHeight + kProgressHeight;
 constexpr int kFooterHeight = 56, kHeight = 600;
-constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9, kControllerWebTimer = 10;
+constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPollTimer = 5, kComponentNoticeTimer = 6, kProductDownloadTimer = 7, kWebWaitTimer = 8, kLanguageWebTimer = 9, kControllerWebTimer = 10, kLanguageWebRetryTimer = 12;
 // kHeroTimer — только пульсация нативной страницы ошибки (fallback без WebView2).
 constexpr UINT kInstallTimerMs = 16, kHeroTimerMs = 50;
 // Предел ожидания WebView2 перед проверкой версий: зависший WebView2 не держит мастер.
 constexpr UINT kWebWaitTimeoutMs = 10000;
+// Стабилизация language-страницы: жёсткий отказ WebView2 (callback, не таймаут)
+// повторяется в пределах бюджета; таймаут остаётся защитой от зависшего WebView2.
+constexpr int kLanguageWebMaxRetries = 2;
+constexpr UINT kLanguageWebRetryDelayMs = 1500;
+constexpr ULONGLONG kLanguageWebRetryBudgetMs = 20000;
 constexpr UINT_PTR kCheckingCloseTimer = 11;
 constexpr ULONGLONG kMarqueePeriodMs = 1400;
 constexpr double kProgressSmoothTauMs = 120.0;
@@ -443,6 +448,41 @@ void RemoveWebView2TempFiles(const std::wstring& directory,
                              const std::wstring& installer) noexcept {
     if (!installer.empty()) DeleteFileW(installer.c_str());
     if (!directory.empty()) RemoveDirectoryW(directory.c_str());
+}
+
+// Best-effort recursive delete with bounded stack depth, for resetting the
+// wizard's own throwaway WebView2 profile before a retry. Reparse points are
+// never followed (removed by name, like GlassEmptyDirectories); every failure
+// is ignored — the caller then simply reuses the existing directory.
+void RemoveProfileDirectoryTree(const std::wstring& path, unsigned depth = 0) noexcept {
+    if (path.empty() || depth >= 64) return;
+    const DWORD attr=GetFileAttributesW(path.c_str());
+    if (attr==INVALID_FILE_ATTRIBUTES) return;
+    if ((attr&FILE_ATTRIBUTE_DIRECTORY)==0) {
+        SetFileAttributesW(path.c_str(),FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(path.c_str());
+        return;
+    }
+    std::wstring prefix=path;
+    if (prefix.back()!=L'\\') prefix+=L'\\';
+    WIN32_FIND_DATAW fd{};
+    const HANDLE find=FindFirstFileW((prefix+L"*").c_str(),&fd);
+    if (find!=INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.cFileName[0]==L'.'&&(!fd.cFileName[1]||(fd.cFileName[1]==L'.'&&!fd.cFileName[2]))) continue;
+            const std::wstring child=prefix+fd.cFileName;
+            if ((fd.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0) {
+                if ((fd.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)!=0) RemoveDirectoryW(child.c_str());
+                else RemoveProfileDirectoryTree(child,depth+1);
+            } else {
+                SetFileAttributesW(child.c_str(),FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(child.c_str());
+            }
+        } while (FindNextFileW(find,&fd));
+        FindClose(find);
+    }
+    SetFileAttributesW(path.c_str(),FILE_ATTRIBUTE_NORMAL);
+    RemoveDirectoryW(path.c_str());
 }
 
 bool DownloadWebView2Bootstrapper(const std::wstring& outputPath, std::wstring& error, const std::atomic_bool& cancelled) {
@@ -1385,6 +1425,10 @@ private:
     bool controlsReady_ = false;
     // The language gate is in this window, before discovery and localized controls.
     bool languageActive_ = false, languageWebPending_ = false, languageWebReady_ = false, languageConfirmPending_ = false;
+    // WebView2 retry ladder of the language page: 0 = first attempt (warm profile),
+    // 1 = retry after a best-effort profile reset, 2 = retry on a separate fresh profile.
+    int languageWebAttempt_ = 0;
+    ULONGLONG languageGateStartedMs_ = 0;
     LANGID languageChoice_ = MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US);
     HWND languageHost_ = nullptr, languageLabel_ = nullptr, languageHint_ = nullptr, languageCombo_ = nullptr, languageNext_ = nullptr, languageCancel_ = nullptr;
     static constexpr int kLanguageComboId = 4922, kLanguageNextId = 4923, kLanguageCancelId = 4924;
@@ -1730,7 +1774,7 @@ private:
     }
     void LanguageWebFailure() {
         if (!languageActive_ || closing_) return;
-        KillTimer(window,kLanguageWebTimer);
+        KillTimer(window,kLanguageWebTimer); KillTimer(window,kLanguageWebRetryTimer);
         languageWebPending_=languageWebReady_=languageConfirmPending_=false;
         web_.Close();
         if (languageHost_) ShowWindow(languageHost_,SW_HIDE);
@@ -1852,26 +1896,73 @@ private:
         ShowWindow(languageNext_,SW_SHOW); ShowWindow(languageCancel_,SW_SHOW);
         // Native tour must never create or probe a WebView, even for this page.
         if (LanguageNativePreview()) { LanguageWebFailure(); return; }
-        languageWebPending_=true;
-        EnableWindow(languageNext_,FALSE);
-        if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
         std::wstring runtimeVersion;
         const bool runtimePresent=IsWebView2RuntimeInstalled(&runtimeVersion);
         InstallLog::LineFormat(L"Language WebView2 start: runtime installed=%d version=%s",
             runtimePresent?1:0,runtimePresent?runtimeVersion.c_str():L"");
+        languageGateStartedMs_=GetTickCount64();
+        languageWebAttempt_=0;
+        BeginLanguageWebAttempt();
+    }
+    // Один запуск language-WebView с 10-секундным сторожевым таймером на попытку.
+    // Жёсткий отказ повторяется по лестнице: на медленных VM типовые причины
+    // именно браузерной стадии — разовый contention/AV-блокировка или засорённый
+    // профиль EBWebView:
+    //   попытка 1: тёплый профиль InstallerWebView2 (прежнее поведение);
+    //   попытка 2: тот же профиль после best-effort сброса (stale-блокировка, краш VM);
+    //   попытка 3: отдельный свежий профиль InstallerWebView2.fresh (основной
+    //              каталог может быть занят живым зомби-браузером и не удалиться).
+    // Таймаут повтором не обрабатывается: kLanguageWebTimer остаётся защитой
+    // от зависшего WebView2, нативная страница показывается сразу.
+    void BeginLanguageWebAttempt() {
+        const bool retry=languageWebAttempt_>0;
+        const wchar_t* profile=languageWebAttempt_>=2?L"InstallerWebView2.fresh":L"InstallerWebView2";
+        if (retry) ResetLanguageWebViewProfile(profile);
+        languageWebPending_=true;
+        EnableWindow(languageNext_,FALSE);
+        InstallLog::LineFormat(L"Language WebView2 attempt %d: profile=%s%s",
+            languageWebAttempt_+1,profile,retry?L", reset":L"");
+        if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
         web_.Start(window,languageHost_,gInstance,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN,
-            L"InstallerWebView2",true,{
+            profile,true,{
                 this,
                 [](void* context) { static_cast<Installer*>(context)->LanguageWebReady(); },
-                [](void* context,HRESULT hr) {
-                    InstallLog::LineFormat(L"Language WebView2 failure: hr=0x%08lX",static_cast<unsigned long>(hr));
-                    static_cast<Installer*>(context)->LanguageWebFailure();
-                },
+                [](void* context,HRESULT hr) { static_cast<Installer*>(context)->OnLanguageWebFailure(hr); },
                 [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->LanguageWebMessage(message); }
             },WizardAssets::kLanguageDocumentUrl);
         if (languageWebPending_) {
             LayoutLanguage(); ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
         }
+    }
+    void OnLanguageWebFailure(HRESULT hr) {
+        if (!languageActive_ || closing_) return;
+        InstallLog::LineFormat(L"Language WebView2 failure: hr=0x%08lX attempt=%d",
+            static_cast<unsigned long>(hr),languageWebAttempt_+1);
+        const ULONGLONG elapsed=GetTickCount64()-languageGateStartedMs_;
+        if (languageWebAttempt_>=kLanguageWebMaxRetries || elapsed>=kLanguageWebRetryBudgetMs) {
+            InstallLog::LineFormat(L"Language WebView2 giving up after attempt %d (elapsed=%llu ms); native language page",
+                languageWebAttempt_+1,static_cast<unsigned long long>(elapsed));
+            LanguageWebFailure();
+            return;
+        }
+        // Сторож провалившейся попытки больше не нужен: повтор получит свои 10 с.
+        KillTimer(window,kLanguageWebTimer);
+        ++languageWebAttempt_;
+        if (!SetTimer(window,kLanguageWebRetryTimer,kLanguageWebRetryDelayMs,nullptr)) { LanguageWebFailure(); return; }
+        InstallLog::LineFormat(L"Language WebView2 retry %d scheduled in %u ms",
+            languageWebAttempt_,kLanguageWebRetryDelayMs);
+    }
+    // Сброс собственного одноразового профиля WebView2 мастера перед повтором.
+    // Касается только %LOCALAPPDATA%\GlassPlatform\ с двумя известными именами
+    // профиля установщика; при неудаче (каталог занят) прежний каталог сохраняется
+    // и поведение деградирует к одиночной попытке с нативным фолбэком.
+    void ResetLanguageWebViewProfile(const wchar_t* profile) {
+        PWSTR local=nullptr;
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local)) || !local) return;
+        const std::wstring target=std::wstring(local)+L"\\GlassPlatform\\"+profile;
+        CoTaskMemFree(local);
+        InstallLog::LineFormat(L"Language WebView2 profile reset: %s",target.c_str());
+        RemoveProfileDirectoryTree(target);
     }
     void BeginStartup() {
         if (!startupPending_ || startupStarted_ || closing_) return;
@@ -5182,7 +5273,7 @@ private:
         downloads_.Stop();
         KillTimer(window,kCheckingCloseTimer);
         KillTimer(window,kProductDownloadTimer);
-        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kControllerWebTimer);
+        KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kLanguageWebRetryTimer); KillTimer(window,kControllerWebTimer);
         for (HWND button : {languageNext_,languageCancel_})
             if (button && IsWindow(button)) WizardTheme::DetachButtonScope(button);
         KillTimer(window,kInstallTimer); KillTimer(window,kFadeTimer); KillTimer(window,kHeroTimer); KillTimer(window,kWebWaitTimer);
@@ -5525,6 +5616,11 @@ private:
             if(w==kLanguageWebTimer) {
                 InstallLog::Line(L"Language WebView2 did not become ready in time; native language page");
                 LanguageWebFailure(); return 0;
+            }
+            if(w==kLanguageWebRetryTimer) {
+                KillTimer(window,kLanguageWebRetryTimer);
+                BeginLanguageWebAttempt();
+                return 0;
             }
             if(w==kControllerWebTimer) {
                 KillTimer(window,kControllerWebTimer);
