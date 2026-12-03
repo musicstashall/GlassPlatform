@@ -157,8 +157,16 @@
 ## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
 
 - **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.
-- **Окна, открытые до старта платформы**, получают стеклянный клиент (включая немедленный Acrylic в `eff=4` без ручного ресайза), но на стоковом Win10 сохраняли непрозрачный заголовок.
-  - Проверены и удалены 4 эксперимента пересборки заголовка: вариант 1 (`DWMWA_NCRENDERING_POLICY`: `DWMNCRP_DISABLED` → `DwmFlush` → `DWMNCRP_USEWINDOWSTYLE`, `LogViewer-36`), вариант 2 (`SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW` без `DwmFlush`, `LogViewer-37`), вариант 3 (снятие/возврат `WS_CAPTION` + `SWP_FRAMECHANGED` + `DwmFlush`, `LogViewer-39`) и вариант 4 (`SWP_HIDEWINDOW → DwmFlush → SWCA → SWP_FRAMECHANGED|SWP_SHOWWINDOW → SWCA`, `LogViewer-40`/`41`). При этом эксперименты 3 и 4 прогонялись на фоне регрессии `d4feb18`/`b563aeb` (отсутствие первичного `DwmExtendFrameIntoClientArea({0,0,0,0})` + `DwmEnableBlurBehindWindow(FALSE)` + `RDW_FRAME` на `ATTACH`).
+- **Окна, открытые до старта платформы** (и новые процессы, куда инжект успел прийти уже после первого `ShowWindow`, как `Dialog` `0x006F0324` в `LogViewer-41` и `0x007705E4` в `LogViewer-43`), получают стеклянный клиент (включая немедленный Acrylic в `eff=4` без ручного ресайза), но на стоковом Win10 (`18363`, без хука `dwm.exe`) сохраняют непрозрачный заголовок, поскольку `CTopLevelWindow` в `udwm.dll` создаётся при первом показе окна и не пересоздаётся после этого:
+  - Проверены и удалены все клиентские эксперименты пересборки заголовка (все дали отрицательный результат):
+    - вариант 1: `DWMWA_NCRENDERING_POLICY` (`DWMNCRP_DISABLED` → `DwmFlush` → `DWMNCRP_USEWINDOWSTYLE`, `LogViewer-36`);
+    - вариант 2: `SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW` без `DwmFlush` (`LogViewer-37`);
+    - вариант 3: снятие/возврат `WS_CAPTION` + `SWP_FRAMECHANGED` + `DwmFlush` (`LogViewer-39`);
+    - вариант 4: `SWP_HIDEWINDOW → DwmFlush → SWCA → SWP_FRAMECHANGED|SWP_SHOWWINDOW → SWCA` (`LogViewer-40`/`41`);
+    - вариант 5: реальная смена системной темы (`WM_THEMECHANGED`);
+    - вариант 6: цикл `WS_EX_LAYERED` + `SetLayeredWindowAttributes(255)` + `DwmFlush` + возврат + `SWP_FRAMECHANGED` + `DwmFlush` + повторный SWCA (`LogViewer-43`);
+    - также проверены ручные `Minimize → Restore` на панели задач и переключение `ET 4 → ET 0 → ET 4` в GlassSettings.
   - После возврата первичного `DwmExtendFrameIntoClientArea({0,0,0,0})` + `DwmEnableBlurBehindWindow(FALSE)` (для `!explorerShellRoot` при `!wasAlreadyApplied`) и `RDW_FRAME` в `Root_Attach` маркер `GlassPlatform.Win10DwmBlurApplied` оставлен для гарантированного сброса DWM blur-behind при переключении уже обработанного окна из DWM-режима в SWCA.
+  - В `ClearWin10AccentBlurRectCache` при detach также очищается `GlassPlatform.Win10AcrylicEver`, чтобы после перезапуска платформы первый `KickWin10AcrylicSize` снова шёл с `flush=1`.
 - **Переключение видимого окна в `eff=1` (`Transparent`, `ACCENT_ENABLE_TRANSPARENTGRADIENT`)** переводит NC-заголовок в белый вид на стороне `udwm.dll`.
 - **`DwmExtendFrameIntoClientArea({-1, -1, -1, -1})`** на Win10 без OpenGlass намеренно не применяется: стоковый DWM-фрейм непрозрачен и заливает клиентскую область сплошным цветом заголовка поверх SWCA.
