@@ -1746,9 +1746,13 @@ private:
         const std::wstring json=std::wstring(L"{\"type\":\"language-init\",\"language\":\"")+
             (PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?L"ru":L"en")+
             (LanguagePreview()?L"\",\"preview\":true}":L"\",\"preview\":false}");
-        if (FAILED(web_.PostJson(json.c_str()))) { LanguageWebFailure(); return; }
+        if (FAILED(web_.PostJson(json.c_str()))) {
+            InstallLog::Line(L"Language WebView2 bridge post failed");
+            LanguageWebFailure(); return;
+        }
         KillTimer(window,kLanguageWebTimer);
         languageWebPending_=false; languageWebReady_=true;
+        InstallLog::Line(L"Language WebView2 ready");
         ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
         EnableWindow(languageNext_,TRUE);
         if (controllerStartupAccepted_) ShowDeferredControllerWindow();
@@ -1851,11 +1855,18 @@ private:
         languageWebPending_=true;
         EnableWindow(languageNext_,FALSE);
         if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
+        std::wstring runtimeVersion;
+        const bool runtimePresent=IsWebView2RuntimeInstalled(&runtimeVersion);
+        InstallLog::LineFormat(L"Language WebView2 start: runtime installed=%d version=%s",
+            runtimePresent?1:0,runtimePresent?runtimeVersion.c_str():L"");
         web_.Start(window,languageHost_,gInstance,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN,
             L"InstallerWebView2",true,{
                 this,
                 [](void* context) { static_cast<Installer*>(context)->LanguageWebReady(); },
-                [](void* context,HRESULT) { static_cast<Installer*>(context)->LanguageWebFailure(); },
+                [](void* context,HRESULT hr) {
+                    InstallLog::LineFormat(L"Language WebView2 failure: hr=0x%08lX",static_cast<unsigned long>(hr));
+                    static_cast<Installer*>(context)->LanguageWebFailure();
+                },
                 [](void* context,const std::wstring& message) { static_cast<Installer*>(context)->LanguageWebMessage(message); }
             },WizardAssets::kLanguageDocumentUrl);
         if (languageWebPending_) {
@@ -5511,7 +5522,10 @@ private:
             break;
         case WM_TIMER:
             if (w==kCheckingCloseTimer) { CompleteCheckingClose(); return 0; }
-            if(w==kLanguageWebTimer) { LanguageWebFailure(); return 0; }
+            if(w==kLanguageWebTimer) {
+                InstallLog::Line(L"Language WebView2 did not become ready in time; native language page");
+                LanguageWebFailure(); return 0;
+            }
             if(w==kControllerWebTimer) {
                 KillTimer(window,kControllerWebTimer);
                 if(!webReady_ && webStartupExpected_ && SUCCEEDED(webError_)) {
