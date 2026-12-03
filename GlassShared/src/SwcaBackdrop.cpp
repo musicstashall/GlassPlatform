@@ -149,9 +149,11 @@ namespace Shared::SwcaBackdrop
         // без лишних битов 0x400|0x800 (которые в маске 0xE00 ломали заливку eff=1/2).
         constexpr DWORD kAccentEnableBlurRect = (1u << 9);
         constexpr DWORD kWcaAccentPolicy = 19u;
-        constexpr wchar_t kWin10BlurRectActiveProp[] = L"GlassPlatform.Win10AccentBlurRect";
-        constexpr wchar_t kWin10FrameInsetsProp[]    = L"GlassPlatform.Win10FrameInsets";
-        constexpr wchar_t kWin10InSizeMoveProp[]     = L"GlassPlatform.Win10InSizeMove";
+        constexpr wchar_t kWin10BlurRectActiveProp[]       = L"GlassPlatform.Win10AccentBlurRect";
+        constexpr wchar_t kWin10FrameInsetsProp[]          = L"GlassPlatform.Win10FrameInsets";
+        constexpr wchar_t kWin10InSizeMoveProp[]           = L"GlassPlatform.Win10InSizeMove";
+        constexpr wchar_t kWin10InAcrylicKickProp[]        = L"GlassPlatform.Win10InAcrylicKick";
+        constexpr wchar_t kWin10AcrylicHeightShrunkProp[]  = L"GlassPlatform.Win10AcrylicHeightShrunk";
 
         // Win11 (>=22000) SWCA acrylic: caption/NC заголовка.
         constexpr DWORD    kDwmwaCaptionColor    = 35u;
@@ -163,15 +165,15 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t  kWin11AcrylicTitlebarModeProp[] =
             L"GlassPlatform.Win11AcrylicTitlebarMode";
 
-        // SWCA-тинт: интерполяция active↔inactive (Win11 ET 4/5, Win10 ET 3).
+        // SWCA-тинт: интерполяция active↔inactive (Win11 ET 4/5, Win10 ET 2/3/4).
         constexpr wchar_t kSwcaTintActiveProp[]     = L"GlassPlatform.SwcaTintActive";
         constexpr wchar_t kSwcaTintFromProp[]       = L"GlassPlatform.SwcaTintFrom";
         constexpr wchar_t kSwcaTintToProp[]         = L"GlassPlatform.SwcaTintTo";
         constexpr wchar_t kSwcaTintStateProp[]      = L"GlassPlatform.SwcaTintState";
         constexpr wchar_t kSwcaTintFlagsProp[]      = L"GlassPlatform.SwcaTintFlags";
         constexpr wchar_t kSwcaTintStartProp[]      = L"GlassPlatform.SwcaTintStart";
-        constexpr wchar_t kSwcaTintDurationProp[]   = L"GlassPlatform.SwcaTintDuration";
-        constexpr wchar_t kSwcaTintTickCountProp[]  = L"GlassPlatform.SwcaTintTickCount";
+        constexpr wchar_t kSwcaTintDurationProp[]         = L"GlassPlatform.SwcaTintDuration";
+        constexpr wchar_t kSwcaTintTickCountProp[]        = L"GlassPlatform.SwcaTintTickCount";
 
         // Последний применённый тинт SWCA-акрила. GetWindowCompositionAttribute
         // не отдаёт accent policy для части окон (напр. class="#32770"),
@@ -193,6 +195,10 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kSwcaTintAnimationValueName[] = L"StateTintAnimation";
         constexpr wchar_t kSwcaTintDurationValueName[]  = L"StateTintAnimationDuration";
         constexpr UINT    kSwcaTintDefaultDurationMs     = 200u;
+        constexpr UINT    kSwcaTintTickMs                = 15u;
+        // Win10 Acrylic: чередуем h ↔ h-1 (1 вызов SetWindowPos на кадр вместо 2);
+        // шаг таймера 25 мс (~8 кадров за 200 мс на GPU, без лишнего простоя на VM).
+        constexpr UINT    kWin10AcrylicTintTickMs        = 25u;
 
         [[nodiscard]] bool ReadCachedWin10FrameInsets(HWND hwnd, LONG& left, LONG& right, LONG& bottom) noexcept
         {
@@ -426,12 +432,88 @@ namespace Shared::SwcaBackdrop
         std::mutex g_win10BlurRectCacheMutex;
         std::unordered_map<HWND, RECT> g_win10BlurRectCache;
 
+        constexpr UINT kWin10AcrylicKickSwpFlags =
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+            | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW | SWP_DEFERERASE;
+
+        [[nodiscard]] bool ApplyWin10AcrylicSingleHeightStep(HWND hwnd, int deltaH) noexcept
+        {
+            if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd)
+                || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
+            {
+                return false;
+            }
+
+            DWORD ownerPid = 0;
+            const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
+            if (ownerTid == 0 || ownerTid != GetCurrentThreadId()
+                || ownerPid != GetCurrentProcessId())
+            {
+                return false;
+            }
+
+            RECT rc{};
+            if (!GetWindowRect(hwnd, &rc))
+                return false;
+
+            const int w = rc.right - rc.left;
+            const int h = rc.bottom - rc.top;
+            const int nextH = h + deltaH;
+            if (w <= 2 || nextH <= 2)
+                return false;
+
+            const bool hadSizeMoveProp = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
+            if (!hadSizeMoveProp)
+                SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
+            const bool hadKickProp = (GetPropW(hwnd, kWin10InAcrylicKickProp) != nullptr);
+            if (!hadKickProp)
+                SetPropW(hwnd, kWin10InAcrylicKickProp, reinterpret_cast<HANDLE>(1));
+
+            const BOOL ok = SetWindowPos(hwnd, nullptr, 0, 0, w, nextH, kWin10AcrylicKickSwpFlags);
+
+            if (!hadKickProp)
+                RemovePropW(hwnd, kWin10InAcrylicKickProp);
+            if (!hadSizeMoveProp)
+                RemovePropW(hwnd, kWin10InSizeMoveProp);
+
+            return ok != FALSE;
+        }
+
+        /// Восстанавливает исходную высоту окна (+1px), если анимация Win10 Acrylic
+        /// оставила его на шаге h-1.
+        [[nodiscard]] bool RestoreWin10AcrylicAnimHeight(HWND hwnd) noexcept
+        {
+            if (!hwnd || GetPropW(hwnd, kWin10AcrylicHeightShrunkProp) == nullptr)
+                return false;
+            RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
+            return ApplyWin10AcrylicSingleHeightStep(hwnd, +1);
+        }
+
+        /// Один шаг анимации тинта Win10 Acrylic: чередует h-1 ↔ h по нижней кромке
+        /// (1 вызов SetWindowPos вместо 2). Системные кнопки окна (справа-сверху) не
+        /// сдвигаются, а уменьшение внутрь rcBlur не даёт белой 1px-полоски на кромке.
+        [[nodiscard]] bool StepWin10AcrylicAnimHeight(HWND hwnd) noexcept
+        {
+            if (GetPropW(hwnd, kWin10AcrylicHeightShrunkProp) == nullptr)
+            {
+                const bool ok = ApplyWin10AcrylicSingleHeightStep(hwnd, -1);
+                if (ok)
+                    SetPropW(hwnd, kWin10AcrylicHeightShrunkProp, reinterpret_cast<HANDLE>(1));
+                return ok;
+            }
+
+            RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
+            return ApplyWin10AcrylicSingleHeightStep(hwnd, +1);
+        }
+
         // На Win10 18363 при переходе в ACCENT_ENABLE_ACRYLICBLURBEHIND (4) без ACCENT_DISABLED (0)
         // udwm.dll!CAccent не инициализирует blur-шейдер CAccentAcrylicBlurBehind (показывая плоский
         // полупрозрачный тинт как eff=1) до первого изменения размера окна (CWindowData::OnWindowSizeUpdated).
-        // Программный 1px-толчок ширины (w+1 → DwmFlush → w) с SWP_NOSENDCHANGING|SWP_NOREDRAW
-        // работает даже на неизменяемых окнах (без WS_THICKFRAME), не трогает верхнюю кромку
-        // и не сбрасывает NC-заголовок в белый дефолт.
+        // Программный 1px-толчок высоты внутрь (h-1 → h) с SWP_NOSENDCHANGING|SWP_NOREDRAW|SWP_DEFERERASE
+        // и подавлением WM_WINDOWPOSCHANGED/WM_SIZE в RootSubclassProc:
+        // - не сдвигает системные кнопки (они привязаны к right/top);
+        // - не выходит наружу за rcBlur (нет белой 1px-полоски на правой кромке);
+        // - работает даже на неизменяемых окнах (без WS_THICKFRAME).
         bool KickWin10AcrylicWindowSize(HWND hwnd, bool flush = true, bool log = true) noexcept
         {
             if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
@@ -463,50 +545,65 @@ namespace Shared::SwcaBackdrop
 
             const int w = rc.right - rc.left;
             const int h = rc.bottom - rc.top;
-            if (w <= 2 || h <= 2)
+            if (w <= 2 || h <= 3)
                 return false;
+
+            // Если окно уже было на шаге h-1 из анимации, достаточно одного возврата к h.
+            const bool alreadyShrunk = (GetPropW(hwnd, kWin10AcrylicHeightShrunkProp) != nullptr);
+            if (alreadyShrunk)
+                RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
 
             const bool hadSizeMoveProp = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
             if (!hadSizeMoveProp)
                 SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
+            const bool hadKickProp = (GetPropW(hwnd, kWin10InAcrylicKickProp) != nullptr);
+            if (!hadKickProp)
+                SetPropW(hwnd, kWin10InAcrylicKickProp, reinterpret_cast<HANDLE>(1));
 
-            constexpr UINT kKickFlags =
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
-                | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW;
-
-            const BOOL okGrow = SetWindowPos(hwnd, nullptr, 0, 0, w + 1, h, kKickFlags);
+            const ULONGLONG t0 = GetTickCount64();
+            BOOL okStep1 = TRUE;
             BOOL okRestore = FALSE;
-            HRESULT growFlushHr = S_OK;
+            HRESULT step1FlushHr = S_OK;
             HRESULT restoreFlushHr = S_OK;
-            if (okGrow)
+            if (alreadyShrunk)
             {
-                // Grow должен стать отдельным DWM size update, иначе DWM может склеить w+1→w
-                // и не пересобрать CAccent. После restore нужен второй flush: прежний код
-                // возвращал ok(flush), пока финальный размер/новая XAML surface ещё не были
-                // представлены compositor-у.
-                if (flush)
-                    growFlushHr = DwmFlush();
-                okRestore = SetWindowPos(hwnd, nullptr, 0, 0, w, h, kKickFlags);
+                okRestore = SetWindowPos(hwnd, nullptr, 0, 0, w, h + 1, kWin10AcrylicKickSwpFlags);
                 if (flush && okRestore)
                     restoreFlushHr = DwmFlush();
             }
+            else
+            {
+                okStep1 = SetWindowPos(hwnd, nullptr, 0, 0, w, h - 1, kWin10AcrylicKickSwpFlags);
+                if (okStep1)
+                {
+                    if (flush)
+                        step1FlushHr = DwmFlush();
+                    okRestore = SetWindowPos(hwnd, nullptr, 0, 0, w, h, kWin10AcrylicKickSwpFlags);
+                    if (flush && okRestore)
+                        restoreFlushHr = DwmFlush();
+                }
+            }
+            const ULONGLONG dtMs = GetTickCount64() - t0;
 
+            if (!hadKickProp)
+                RemovePropW(hwnd, kWin10InAcrylicKickProp);
             if (!hadSizeMoveProp)
                 RemovePropW(hwnd, kWin10InSizeMoveProp);
 
-            const bool committed = okGrow != FALSE && okRestore != FALSE
-                && SUCCEEDED(growFlushHr) && SUCCEEDED(restoreFlushHr);
+            const bool committed = okStep1 != FALSE && okRestore != FALSE
+                && SUCCEEDED(step1FlushHr) && SUCCEEDED(restoreFlushHr);
             if (log)
             {
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d growHr=0x%08X restoreHr=0x%08X",
+                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d dtMs=%llu step1Hr=0x%08X restoreHr=0x%08X",
                     hwnd,
                     w,
                     h,
                     committed ? 1 : 0,
                     flush ? 1 : 0,
-                    static_cast<unsigned>(growFlushHr),
+                    static_cast<unsigned long long>(dtMs),
+                    static_cast<unsigned>(step1FlushHr),
                     static_cast<unsigned>(restoreFlushHr));
             }
             return committed;
@@ -747,16 +844,26 @@ namespace Shared::SwcaBackdrop
             return true;
         }
 
-        /// Финальный кадр анимации тинта: ставит точный целевой тинт без толчков и без
-        /// подмены состояния — кадры идут в том же accent, что и финал (Win10 ET4 сюда
-        /// не доходит, см. PrepareSwcaTintAnimation).
+        /// Финальный кадр анимации тинта: ставит точный целевой тинт и полные флаги (с 0x200).
+        /// Для Win10 ET 4 гарантирует переприменение цвета через KickWin10AcrylicWindowSize
+        /// (h-1 → h или одиночный возврат +1, если анимация остановилась на h-1) без DwmFlush
+        /// и с подавлением WM_WINDOWPOSCHANGED/WM_SIZE (без сдвига кнопок и без «ушей»).
         [[nodiscard]] bool ApplySwcaTintAnimationFinalFrame(HWND hwnd) noexcept
         {
-            return ApplyRawSwcaAccent(
-                hwnd,
-                GetPropDword(hwnd, kSwcaTintStateProp),
-                GetPropDword(hwnd, kSwcaTintFlagsProp),
-                GetPropDword(hwnd, kSwcaTintToProp));
+            const DWORD state = GetPropDword(hwnd, kSwcaTintStateProp);
+            const DWORD flags = GetPropDword(hwnd, kSwcaTintFlagsProp);
+            const DWORD to    = GetPropDword(hwnd, kSwcaTintToProp);
+            const bool ok = ApplyRawSwcaAccent(hwnd, state, flags, to);
+            if (ok && Shared::SystemHelper::g_buildNumber < 22000)
+            {
+                const bool isWin10Acrylic =
+                    state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+                if (isWin10Acrylic)
+                    (void)KickWin10AcrylicWindowSize(hwnd, /*flush=*/false, /*log=*/true);
+                if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/isWin10Acrylic);
+            }
+            return ok;
         }
 
         /// Акцентная политика, которой соответствует текущий backdrop окна:
@@ -942,110 +1049,178 @@ namespace Shared::SwcaBackdrop
         return duration;
     }
 
+    namespace
+    {
+        [[nodiscard]] bool PrepareSwcaTintAnimationInternal(
+            HWND hwnd,
+            DWORD fromAbgr,
+            DWORD toAbgr,
+            int effectTypeReg,
+            UINT durationMs,
+            bool requireRegistryToggle,
+            bool skipMaximizedWin10Acrylic) noexcept
+        {
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+
+            DWORD state = 0;
+            DWORD flags = 0;
+            if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, state, flags))
+                return false;
+
+            // Win10 ET3: обычный SetWindowBackdrop снимает gradient-бит, когда alpha==0.
+            // Если анимируем ИЗ/В ненулевой альфы, бит нужен на кадрах.
+            // Как в SetWindowBackdrop: 0x2 (gradient recipe) стоит у градиента и блюра,
+            // у блюра при alpha == 0 он снимается (иначе CAccent рисует полностью прозрачно).
+            if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
+                || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT))
+            {
+                flags |= kAccentGradientOrModernRecipe;
+            }
+            else if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
+            {
+                if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
+                    flags |= kAccentGradientOrModernRecipe;
+                else
+                    flags &= ~kAccentGradientOrModernRecipe;
+            }
+
+            if (requireRegistryToggle && !IsSwcaTintAnimationEnabled())
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: disabled by Root\\StateTintAnimation hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+            if (!ClientAreaAnimationsEnabled())
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: SPI_GETCLIENTAREAANIMATION=0 hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+            const bool isWin10AcrylicAnim =
+                Shared::SystemHelper::g_buildNumber < 22000
+                && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+            if (skipMaximizedWin10Acrylic && isWin10AcrylicAnim && IsZoomed(hwnd))
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: maximized Win10 acrylic hwnd=0x%p",
+                    hwnd);
+                return false;
+            }
+
+            const auto normalizeWin10AcrylicAlpha = [&](DWORD abgr) noexcept -> DWORD {
+                if (isWin10AcrylicAnim && ((abgr >> 24) & 0xFFu) == 0u)
+                    return (abgr & 0x00FFFFFFu) | 0x01000000u;
+                return abgr;
+            };
+
+            if (normalizeWin10AcrylicAlpha(fromAbgr) == normalizeWin10AcrylicAlpha(toAbgr))
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: same tint 0x%08X hwnd=0x%p",
+                    fromAbgr,
+                    hwnd);
+                return false;
+            }
+            // Скрытое/свёрнутое окно кадров не покажет: обычное применение сразу ставит
+            // целевой тинт. Раньше такие окна всё равно получали таймер и десятки кадров —
+            // в логе это ~половина всех анимаций (final на первом же тике, visible=0),
+            // и именно их обработка задерживала первый кадр видимых окон на 100–400 мс.
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: hidden hwnd=0x%p visible=%d iconic=%d",
+                    hwnd,
+                    IsWindowVisible(hwnd) ? 1 : 0,
+                    IsIconic(hwnd) ? 1 : 0);
+                return false;
+            }
+
+            DWORD duration = durationMs;
+            if (duration < 50u) duration = 50u;
+            if (duration > 1000u) duration = 1000u;
+            const UINT tickMs = isWin10AcrylicAnim ? kWin10AcrylicTintTickMs : kSwcaTintTickMs;
+
+            SetPropDword(hwnd, kSwcaTintFromProp, fromAbgr);
+            SetPropDword(hwnd, kSwcaTintToProp, toAbgr);
+            SetPropDword(hwnd, kSwcaTintStateProp, state);
+            SetPropDword(hwnd, kSwcaTintFlagsProp, flags);
+            SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
+            SetPropDword(hwnd, kSwcaTintDurationProp, duration);
+            SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
+            SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X "
+                L"eff=%d state=%u flags=0x%X dur=%u tickMs=%u",
+                hwnd,
+                fromAbgr,
+                toAbgr,
+                effectTypeReg,
+                state,
+                flags,
+                duration,
+                tickMs);
+            return true;
+        }
+    } // namespace
+
     bool PrepareSwcaTintAnimation(
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept
     {
-        if (!hwnd || !IsWindow(hwnd))
-            return false;
-
-        DWORD state = 0;
-        DWORD flags = 0;
-        if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, state, flags))
-            return false;
-
-        // Win10 ET3: обычный SetWindowBackdrop снимает gradient-бит, когда alpha==0.
-        // Если анимируем ИЗ/В ненулевой альфы, бит нужен на кадрах.
-        // Как в SetWindowBackdrop: 0x2 (gradient recipe) стоит у градиента и блюра,
-        // у блюра при alpha == 0 он снимается (иначе CAccent рисует полностью прозрачно).
-        if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_GRADIENT)
-            || state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_TRANSPARENTGRADIENT))
-        {
-            flags |= kAccentGradientOrModernRecipe;
-        }
-        else if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND))
-        {
-            if (((fromAbgr | toAbgr) & 0xFF000000u) != 0u)
-                flags |= kAccentGradientOrModernRecipe;
-            else
-                flags &= ~kAccentGradientOrModernRecipe;
-        }
-
-        if (!IsSwcaTintAnimationEnabled())
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: disabled by Root\\StateTintAnimation hwnd=0x%p",
-                hwnd);
-            return false;
-        }
-        if (!ClientAreaAnimationsEnabled())
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: SPI_GETCLIENTAREAANIMATION=0 hwnd=0x%p",
-                hwnd);
-            return false;
-        }
-        if (fromAbgr == toAbgr)
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: same tint 0x%08X hwnd=0x%p",
-                fromAbgr,
-                hwnd);
-            return false;
-        }
-        // Скрытое/свёрнутое окно кадров не покажет: обычное применение сразу ставит
-        // целевой тинт. Раньше такие окна всё равно получали таймер и десятки кадров —
-        // в логе это ~половина всех анимаций (final на первом же тике, visible=0),
-        // и именно их обработка задерживала первый кадр видимых окон на 100–400 мс.
-        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: hidden hwnd=0x%p visible=%d iconic=%d",
-                hwnd,
-                IsWindowVisible(hwnd) ? 1 : 0,
-                IsIconic(hwnd) ? 1 : 0);
-            return false;
-        }
-
-        // Win10 ET4 не анимируем: акрил не перекрашивает тинт между кадрами — accent
-        // пересобирается только на изменении размера окна. Кадровые 1px-толчки дают
-        // мерцание и дёрганье (LogViewer-5), кадры легаси-блюром — видимую подмену
-        // материала и ресайз в финале (LogViewer-6). Поэтому тинт меняется мгновенно,
-        // одним толчком в SetWindowBackdrop.
-        if (Shared::SystemHelper::g_buildNumber < 22000
-            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: win10 acrylic hwnd=0x%p "
-                L"from=0x%08X to=0x%08X",
-                hwnd,
-                fromAbgr,
-                toAbgr);
-            return false;
-        }
-
-        const DWORD duration = ReadSwcaTintAnimationDurationMs();
-
-        SetPropDword(hwnd, kSwcaTintFromProp, fromAbgr);
-        SetPropDword(hwnd, kSwcaTintToProp, toAbgr);
-        SetPropDword(hwnd, kSwcaTintStateProp, state);
-        SetPropDword(hwnd, kSwcaTintFlagsProp, flags);
-        SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
-        SetPropDword(hwnd, kSwcaTintDurationProp, duration);
-        SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
-        SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
-
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d state=%u flags=0x%X dur=%u",
+        return PrepareSwcaTintAnimationInternal(
             hwnd,
             fromAbgr,
             toAbgr,
             effectTypeReg,
-            state,
-            flags,
-            duration);
+            ReadSwcaTintAnimationDurationMs(),
+            /*requireRegistryToggle=*/true,
+            /*skipMaximizedWin10Acrylic=*/false);
+    }
+
+    bool StartHostSwcaTintAnimation(
+        HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs) noexcept
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+
+        DWORD expectedState = 0;
+        DWORD expectedFlags = 0;
+        if (!ResolveSwcaTintAccentPolicy(hwnd, effectTypeReg, expectedState, expectedFlags))
+            return false;
+
+        // Если материал сменился (например, ET3 ↔ ET4), нужен полноценный синхронный
+        // SetWindowBackdrop + commit, а не интерполяция тинта.
+        if (GetPropW(hwnd, kSwcaLastStateProp) != nullptr
+            && GetPropDword(hwnd, kSwcaLastStateProp) != expectedState)
+        {
+            return false;
+        }
+
+        DWORD fromAbgr = 0;
+        if (!TryGetSwcaAccentTint(hwnd, fromAbgr))
+            return false;
+
+        const UINT resolvedDurationMs = durationMs == 0u
+            ? ReadSwcaTintAnimationDurationMs()
+            : durationMs;
+        if (!PrepareSwcaTintAnimationInternal(
+                hwnd,
+                fromAbgr,
+                toAbgr,
+                effectTypeReg,
+                resolvedDurationMs,
+                /*requireRegistryToggle=*/true,
+                /*skipMaximizedWin10Acrylic=*/true))
+        {
+            return false;
+        }
+
+        StartSwcaTintAnimation(hwnd);
         return true;
     }
 
@@ -1068,11 +1243,19 @@ namespace Shared::SwcaBackdrop
         // Иначе первый WM_TIMER видит elapsed >= duration и сразу ставит target.
         SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
 
-        const UINT_PTR timerId = SetTimer(hwnd, kSwcaTintTimerId, 15, nullptr);
+        const DWORD state = GetPropDword(hwnd, kSwcaTintStateProp);
+        const UINT tickMs =
+            (Shared::SystemHelper::g_buildNumber < 22000
+                && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            ? kWin10AcrylicTintTickMs
+            : kSwcaTintTickMs;
+
+        const UINT_PTR timerId = SetTimer(hwnd, kSwcaTintTimerId, tickMs, nullptr);
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim timer id=%llu err=%lu hwnd=0x%p",
+            L"[GlassShared][SwcaBackdrop] SWCA tint anim timer id=%llu tickMs=%u err=%lu hwnd=0x%p",
             static_cast<unsigned long long>(timerId),
+            tickMs,
             static_cast<unsigned long>(GetLastError()),
             hwnd);
         if (timerId == 0)
@@ -1130,16 +1313,32 @@ namespace Shared::SwcaBackdrop
         const double eased = 1.0 - inv * inv * inv;
 
         const DWORD frameAbgr = LerpAbgr(from, to, eased);
+        const bool isWin10Acrylic =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
-        if (frameOk
-            && Shared::SystemHelper::g_buildNumber < 22000
-            && state != static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
-            && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+        if (frameOk && Shared::SystemHelper::g_buildNumber < 22000)
         {
-            // Кадр блюра/градиента с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
-            // через DwmpUpdateAccentBlurRect, иначе композиция остаётся на прежнем тинте.
-            // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
-            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+            if (isWin10Acrylic)
+            {
+                // Сохраняем ACCENT_ENABLE_BLUR_RECT (0x200) и чередуем высоту h ↔ h-1
+                // (1 вызов SetWindowPos на кадр) с подавлением WM_WINDOWPOSCHANGED/WM_SIZE.
+                (void)StepWin10AcrylicAnimHeight(hwnd);
+                if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+                {
+                    // Используем кэшированные отступы рамки без IPC DwmGetWindowAttribute.
+                    const bool hadSizeMove = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
+                    if (!hadSizeMove)
+                        SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+                    if (!hadSizeMove)
+                        RemovePropW(hwnd, kWin10InSizeMoveProp);
+                }
+            }
+            else if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+            {
+                SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+            }
         }
         if (tickCount <= 2u)
         {
@@ -1160,14 +1359,23 @@ namespace Shared::SwcaBackdrop
     {
         if (!hwnd || !IsWindow(hwnd))
             return;
-        if (GetPropW(hwnd, kSwcaTintActiveProp) == nullptr)
+        const bool wasActive = (GetPropW(hwnd, kSwcaTintActiveProp) != nullptr);
+        const bool restoredHeight = RestoreWin10AcrylicAnimHeight(hwnd);
+        if (!wasActive)
+        {
+            if (restoredHeight && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+                SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
             return;
+        }
         (void)KillTimer(hwnd, kSwcaTintTimerId);
         ClearSwcaTintAnimationProps(hwnd);
+        if (restoredHeight && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim cancel hwnd=0x%p",
-            hwnd);
+            L"[GlassShared][SwcaBackdrop] SWCA tint anim cancel hwnd=0x%p restoredH=%d",
+            hwnd,
+            restoredHeight ? 1 : 0);
     }
 
     bool IsSwcaTintAnimationActive(HWND hwnd) noexcept
@@ -2010,6 +2218,11 @@ namespace Shared::SwcaBackdrop
 
         if (active)
         {
+            if (IsSwcaTintAnimationActive(hwnd))
+            {
+                (void)ApplySwcaTintAnimationFinalFrame(hwnd);
+                CancelSwcaTintAnimation(hwnd);
+            }
             SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
         }
         else
@@ -2019,14 +2232,27 @@ namespace Shared::SwcaBackdrop
         }
     }
 
+    bool IsWin10AcrylicKickActive(HWND hwnd) noexcept
+    {
+        return Shared::SystemHelper::g_buildNumber < 22000
+            && hwnd
+            && GetPropW(hwnd, kWin10InAcrylicKickProp) != nullptr;
+    }
+
     void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept
     {
         if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd)
             return;
 
+        if (IsWindow(hwnd))
+            (void)RestoreWin10AcrylicAnimHeight(hwnd);
+
         RemovePropW(hwnd, kWin10BlurRectActiveProp);
         RemovePropW(hwnd, kWin10FrameInsetsProp);
         RemovePropW(hwnd, kWin10InSizeMoveProp);
+        RemovePropW(hwnd, kWin10InAcrylicKickProp);
+        RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
+        RemovePropW(hwnd, kWin10AcrylicEverProp);
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }

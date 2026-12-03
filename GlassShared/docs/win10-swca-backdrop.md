@@ -44,10 +44,11 @@
 
 Решение:
 - для `Shell_*TrayWnd` оставлен проверенный сброс `ACCENT_DISABLED (0) + DwmFlush()` (у панели задач нет NC-заголовка);
-- для обычных root-окон на Win10 в SWCA-режиме при переключении эффектов не вызываются `RDW_FRAME`, повторный `DwmEnableBlurBehindWindow(FALSE)` и промежуточный `ACCENT_DISABLED (0)` — `AccentState=4` выставляется напрямую;
-- сразу после установки `AccentState=4` на уже видимом окне выполняется программный `1px`-толчок ширины `KickWin10AcrylicWindowSize`:
-  `SetWindowPos(w + 1, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW)` → `DwmFlush()` → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
-  Вызов выполняется строго на потоке-владельце окна, не затрагивает верхнюю кромку, не вызывает перерисовку рамки и благодаря `SWP_NOSENDCHANGING` работает **даже на неизменяемых окнах** без `WS_THICKFRAME`.
+- на **первом `ATTACH`** (`!wasAlreadyApplied`) для обычных Win32-окон (`!explorerShellRoot`) перед первичным SWCA выполняются `DwmExtendFrameIntoClientArea({0, 0, 0, 0})` и `DwmEnableBlurBehindWindow(FALSE)` (как в `GlassSettings/Native/WindowBackdropNative.cpp`), а в `Root_Attach` вызывается `RedrawWindow(..., RDW_FRAME)` — без этого `dwm.exe` оставляет NC-заголовок обычного окна непрозрачным (регрессия `d4feb18`/`b563aeb`, подтверждённая на новом `Dialog` в `LogViewer-41`); для Проводника (`explorerShellRoot` с UIRibbon) `{0, 0, 0, 0}` не вызывается, чтобы сохранить верхний margin и системные кнопки;
+- для обычных root-окон на Win10 в SWCA-режиме при **повторном переприменении и переключении эффектов** (`wasAlreadyApplied`) не вызываются `RDW_FRAME`, повторный `DwmExtendFrameIntoClientArea`/`DwmEnableBlurBehindWindow(FALSE)` и промежуточный `ACCENT_DISABLED (0)` — `AccentState=4` выставляется напрямую;
+- сразу после установки `AccentState=4` на уже видимом окне выполняется программный `1px`-толчок высоты внутрь `KickWin10AcrylicWindowSize`:
+  `SetWindowPos(w, h - 1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW | SWP_DEFERERASE)` → (при первой инициализации `DwmFlush()`) → возврат `(w, h)` и повторный `SyncWin10AccentBlurRect`.
+  Вызов выполняется строго на потоке-владельце окна с подавлением `WM_WINDOWPOSCHANGED`/`WM_SIZE` в `RootSubclassProc`; использование высоты внутрь (`h - 1 → h`) вместо ширины наружу (`w + 1 → w`) не сдвигает системные кнопки (привязанные к `right/top`) и не даёт белой `1px`-полоски на правой кромке, а `SWP_NOSENDCHANGING` позволяет работать **даже на неизменяемых окнах** без `WS_THICKFRAME`.
 
 ### 4. Анимация тинта `eff=2`, `eff=3` и `eff=4` active↔inactive
 
@@ -66,9 +67,20 @@
   дополнительно двигает blur-rect (`SyncWin10AccentBlurRect(force=true)`): accent с
   `ACCENT_ENABLE_BLUR_RECT` udwm пересобирает только через `DwmpUpdateAccentBlurRect`, иначе
   кадр не доезжает до экрана. Это вызов без ресайза окна, дёрганья не даёт;
-- `ET 4` — **без анимации** (`SWCA tint anim skip: win10 acrylic`): акрил нельзя перекрашивать
-  кадрами, см. § 4.1. Тинт меняется мгновенно, одним 1px-толчком. `ET 5–8` на Win10 не
-  поддерживаются.
+- `ET 4` — **вариант A (без снятия `0x200` и без «ушей»)** с **подавлением перевёрстки приложения** и
+  **чередованием высоты внутрь `h - 1 ↔ h`** (принято по результатам `LogViewer-37`):
+  `ACCENT_ENABLE_BLUR_RECT (0x200)` остаётся включённым на протяжении всей анимации (шаг таймера
+  **`25 мс`**). На время каждого шага выставляется маркер `GlassPlatform.Win10InAcrylicKick`, и
+  `RootSubclassProc` подавляет `WM_WINDOWPOSCHANGED`/`WM_SIZE`. Каждый промежуточный тик делает
+  **один** `SetWindowPos` по нижней кромке внутрь (`StepWin10AcrylicAnimHeight`: `h - 1 ↔ h`,
+  флаг `SWP_DEFERERASE`, маркер `GlassPlatform.Win10AcrylicHeightShrunk`) + быстрый
+  `SyncWin10AccentBlurRect` по кэшированным отступам рамки (`GlassPlatform.Win10InSizeMove`).
+  В финале `ApplySwcaTintAnimationFinalFrame` без `DwmFlush()` гарантированно возвращает исходную
+  высоту `h` (одним `+1`, если анимация остановилась на `h - 1`, либо парой `h - 1 → h`) и
+  фиксирует целевой тинт; при досрочной отмене (`CancelSwcaTintAnimation` / `WM_ENTERSIZEMOVE` /
+  `ClearWin10AccentBlurRectCache`) высота также немедленно возвращается. Системные кнопки окна
+  (привязаны к `right/top`) не сдвигаются, белая `1px`-полоска на правой кромке отсутствует,
+  «ушей» нет. `ET 5–8` на Win10 не поддерживаются.
 
 Включение и длительность — `Root\StateTintAnimation` (`1` — включено; нет ключа или `0` —
 выключено, по умолчанию) и `Root\StateTintAnimationDuration` (100/200/300/400 мс, по умолчанию
@@ -86,23 +98,28 @@
 
 Поэтому для Win10-акрила:
 
-- при **реальной смене тинта** (сравнение с `GlassPlatform.SwcaTintLast`, т.е. не reassert тем же
-  цветом) выполняется 1px-толчок `KickWin10AcrylicWindowSize(..., flush=false)` — пересборка accent
-  на обновлении размера. `DwmFlush` здесь не нужен: он только ждал бы кадр на потоке-владельце
-  каждого окна; `flush=true` остаётся для первого перехода в акрил (инициализация шейдера);
-- кадры анимации на `ET 4` **не запускаются вовсе** (`SWCA tint anim skip: win10 acrylic`). Проверены
-  три способа, все дают видимый дефект:
-  - кадры без толчков — композиция не обновляется, переход не виден;
-  - кадровые 1px-толчки — мерцание и дёрганье (`LogViewer-5`: ~8 ресайзов на переход,
-    поток-владелец занят ими, от кадров остаётся один);
-  - кадры легаси-блюром с возвратом акрила в финале — меньше, но всё равно дёргает
-    (`LogViewer-6`: подмена материала в конце перехода плюс ресайз финального кадра).
-- поэтому на `ET 4` тинт применяется сразу, одним 1px-толчком, как при выключенной анимации:
-  цвет меняется корректно и без рывков. `ET 3` на Win10 и `ET 4/5` на Win11 анимируются как прежде.
-
-`ACCENT_POLICY.dwAnimationId` пробовали инкрементировать как более дешёвый сигнал пересборки —
-эффекта нет (`LogViewer-4`), поле остаётся `0`, как в остальных состояниях Win10. Кадровые
-`DwmpUpdateAccentBlurRect` тоже не перерисовывают композицию (S8).
+- при **реальной смене тинта без анимации** (когда `StateTintAnimation=0` или окно скрыто;
+  сравнение с `GlassPlatform.SwcaTintLast`) выполняется 1px-толчок
+  `KickWin10AcrylicWindowSize(..., flush=false)` — пересборка accent на обновлении размера.
+  `DwmFlush` здесь не нужен: он только ждал бы кадр на потоке-владельце каждого окна;
+  `flush=true` остаётся для первого перехода в акрил (инициализация шейдера);
+- при **включённой анимации тинта (`StateTintAnimation=1`)** используется **вариант A** с
+  сохранённым `0x200` (без «ушей»): на промежуточных кадрах (`25 мс`) выполняется одиночный шаг
+  по нижней кромке внутрь `StepWin10AcrylicAnimHeight` (`h - 1 ↔ h`, 1 `SetWindowPos` вместо 2),
+  а в финале — возврат к исходной высоте `h` без `DwmFlush()` при подавленных
+  `WM_WINDOWPOSCHANGED`/`WM_SIZE` в `RootSubclassProc` (`GlassPlatform.Win10InAcrylicKick`),
+  чтобы DWM пересобирал кисть акрила без сдвига системных кнопок, без белой 1px-полоски справа и
+  без перевёрстки содержимого окна.
+  Ранее проверялись и были отвергнуты:
+  - `w + 1 → w` по 2 `SetWindowPos` на тик и `flush=true` в финале (`LogViewer-36`): плавный переход заработал, но `w + 1` сдвигал системные кнопки на 1 px и открывал белую 1 px полоску на правой кромке, а 2 вызова на тик (~300–375 мс на слабой VM) давали всего 2 кадра за 200 мс;
+  - `SWP_FRAMECHANGED | SWP_NOREDRAW` с неизменными `(w, h)` (`LogViewer-35`): `swpOk=1`, но `CAccentAcrylicBlurBehind` не перекрашивался;
+  - неподавленный `KickWin10AcrylicWindowSize` на Explorer (`LogViewer-35`): занимал ~350–440 мс из-за перевёрстки DirectUI/ListView в `WM_SIZE` и вызывал заметное дёрганье/мерцание;
+  - вариант B — временное снятие `0x200` на 200 мс (`LogViewer-34`): давал неприемлемые «уши» и при `flags=0` всё равно не перекрашивал `CAccentAcrylicBlurBehind`;
+  - 1px-пульс `rcBlur.right` в `DwmpUpdateAccentBlurRect` с сохранённым `0x200` (`LogViewer-33`): вызовы возвращали `S_OK`, но `CAccentAcrylicBlurBehind` не перекрашивал кисть тинта;
+  - кадры без толчков и с одинаковым `rcBlur` (`S8`) — композиция не обновляется;
+  - неподавленные кадровые 1px-толчки `SetWindowPos` на `15 мс` — мерцание и дёрганье (`LogViewer-5`);
+  - кадры легаси-блюром с возвратом акрила в финале — подмена материала и финальный ресайз (`LogViewer-6`);
+  - инкремент `ACCENT_POLICY.dwAnimationId` — без эффекта (`LogViewer-4`).
 
 ### 4.1.1 Смена ET у открытых окон требует пересборки
 
@@ -140,6 +157,16 @@
 ## Известные нативные границы Windows 10 (`< 22000`, без OpenGlass)
 
 - **Прямоугольник под текстом заголовка** на классических Win32-окнах рисуется на стороне `dwm.exe` (`udwm.dll!CText`) и без хука самого DWM (OpenGlass / DWMBlurGlass) не снимается.
-- **Окна, открытые до старта платформы**, получают стеклянный клиент (включая немедленный Acrylic в `eff=4` без ручного ресайза), но сохраняют стоковый непрозрачный заголовок.
+- **Окна, открытые до старта платформы** (и новые процессы, куда инжект успел прийти уже после первого `ShowWindow`, как `Dialog` `0x006F0324` в `LogViewer-41` и `0x007705E4` в `LogViewer-43`), получают стеклянный клиент (включая немедленный Acrylic в `eff=4` без ручного ресайза), но на стоковом Win10 (`18363`, без хука `dwm.exe`) сохраняют непрозрачный заголовок, поскольку `CTopLevelWindow` в `udwm.dll` создаётся при первом показе окна и не пересоздаётся после этого:
+  - Проверены и удалены все клиентские эксперименты пересборки заголовка (все дали отрицательный результат):
+    - вариант 1: `DWMWA_NCRENDERING_POLICY` (`DWMNCRP_DISABLED` → `DwmFlush` → `DWMNCRP_USEWINDOWSTYLE`, `LogViewer-36`);
+    - вариант 2: `SWP_HIDEWINDOW → SWCA → SWP_SHOWWINDOW` без `DwmFlush` (`LogViewer-37`);
+    - вариант 3: снятие/возврат `WS_CAPTION` + `SWP_FRAMECHANGED` + `DwmFlush` (`LogViewer-39`);
+    - вариант 4: `SWP_HIDEWINDOW → DwmFlush → SWCA → SWP_FRAMECHANGED|SWP_SHOWWINDOW → SWCA` (`LogViewer-40`/`41`);
+    - вариант 5: реальная смена системной темы (`WM_THEMECHANGED`);
+    - вариант 6: цикл `WS_EX_LAYERED` + `SetLayeredWindowAttributes(255)` + `DwmFlush` + возврат + `SWP_FRAMECHANGED` + `DwmFlush` + повторный SWCA (`LogViewer-43`);
+    - также проверены ручные `Minimize → Restore` на панели задач и переключение `ET 4 → ET 0 → ET 4` в GlassSettings.
+  - После возврата первичного `DwmExtendFrameIntoClientArea({0,0,0,0})` + `DwmEnableBlurBehindWindow(FALSE)` (для `!explorerShellRoot` при `!wasAlreadyApplied`) и `RDW_FRAME` в `Root_Attach` маркер `GlassPlatform.Win10DwmBlurApplied` оставлен для гарантированного сброса DWM blur-behind при переключении уже обработанного окна из DWM-режима в SWCA.
+  - В `ClearWin10AccentBlurRectCache` при detach также очищается `GlassPlatform.Win10AcrylicEver`, чтобы после перезапуска платформы первый `KickWin10AcrylicSize` снова шёл с `flush=1`.
 - **Переключение видимого окна в `eff=1` (`Transparent`, `ACCENT_ENABLE_TRANSPARENTGRADIENT`)** переводит NC-заголовок в белый вид на стороне `udwm.dll`.
 - **`DwmExtendFrameIntoClientArea({-1, -1, -1, -1})`** на Win10 без OpenGlass намеренно не применяется: стоковый DWM-фрейм непрозрачен и заливает клиентскую область сплошным цветом заголовка поверх SWCA.

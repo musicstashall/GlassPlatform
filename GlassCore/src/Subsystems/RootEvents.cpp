@@ -49,6 +49,10 @@
 namespace
 {
     constexpr wchar_t kDwmKeyPath[] = L"Software\\Microsoft\\Windows\\DWM";
+    // Win10 (<22000): маркер того, что платформа включала DwmEnableBlurBehindWindow(TRUE)
+    // (DWM-режим), чтобы при переходе DWM → SWCA гарантированно снять blur-behind даже при
+    // wasAlreadyApplied == true.
+    constexpr wchar_t kWin10DwmBlurAppliedProp[] = L"GlassPlatform.Win10DwmBlurApplied";
 
     // =========================================================================
     // Win10 (<22000) Taskbar 1px border overlay (Shell_TrayWnd / Shell_SecondaryTrayWnd).
@@ -897,9 +901,14 @@ namespace GlassCore::Root
             // 1) Не вызываем DwmExtendFrameIntoClientArea({-1,-1,-1,-1}): без OpenGlass/DWMBlurGlass
             //    на Win10 18363 DWM-фрейм непрозрачный, и его расширение заливает всю клиентскую
             //    область сплошным цветом заголовка поверх SWCA.
-            // 2) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) не обнуляем margins в {0,0,0,0} —
-            //    сохраняем нативный верхний margin, чтобы на деактивации не пропадали кнопки окна.
-            // 3) На повторных REAPPLY/NCACTIVATE не сбрасываем DWM-фрейм и DwmEnableBlurBehindWindow(FALSE).
+            // 2) Для обычных Win32-окон (!explorerShellRoot) на первом ATTACH (!wasAlreadyApplied)
+            //    DwmExtendFrameIntoClientArea({0,0,0,0}) и DwmEnableBlurBehindWindow(FALSE) перед SWCA
+            //    необходимы, чтобы dwm.exe перестроил NC-заголовок под стекло (как в bc1fd66 и
+            //    GlassSettings/Native/WindowBackdropNative.cpp). Для Проводника (UIRibbon) {0,0,0,0}
+            //    не вызываем, чтобы не сбить его верхний margin и системные кнопки.
+            // 3) На повторных REAPPLY/NCACTIVATE (wasAlreadyApplied) не сбрасываем DWM-фрейм и
+            //    DwmEnableBlurBehindWindow(FALSE), кроме явного выхода из DWM-режима (hadWin10DwmBlur)
+            //    или сброса эффекта (effectType == 0).
             const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
             const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
 
@@ -916,13 +925,18 @@ namespace GlassCore::Root
             }
             else
             {
-                if (!explorerShellRoot && (!wasAlreadyApplied || backdrop.effectType == 0u))
+                const bool hadWin10DwmBlur = (GetPropW(hRoot, kWin10DwmBlurAppliedProp) != nullptr);
+                if (hadWin10DwmBlur)
+                    RemovePropW(hRoot, kWin10DwmBlurAppliedProp);
+
+                if (!explorerShellRoot && (!wasAlreadyApplied || hadWin10DwmBlur || backdrop.effectType == 0u))
                     (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
                 const bool skipWin10BlurReset =
-                    wasAlreadyApplied
-                    || (backdrop.effectType >= 4u
-                        && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot));
+                    !hadWin10DwmBlur
+                    && (wasAlreadyApplied
+                        || (backdrop.effectType >= 4u
+                            && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot)));
                 if (!skipWin10BlurReset)
                     (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
             }
@@ -996,6 +1010,13 @@ namespace GlassCore::Root
                     swcaTintAnimation = true;
                     // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.
                     backdrop.gradientColor = swapRedBlue(currentTintAbgr);
+                }
+                else
+                {
+                    // Если ранее была подготовлена/запущена анимация, а окно быстро вернулось
+                    // в исходное состояние (current == target) до прихода WM_GLASS_SWCA_TINT_ANIM,
+                    // отменяем её, чтобы запоздалый таймер не увёл тинт в старую цель.
+                    Shared::SwcaBackdrop::CancelSwcaTintAnimation(hRoot);
                 }
             }
 
@@ -1136,6 +1157,10 @@ namespace GlassCore::Root
             (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
 
             const HRESULT hr = Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, true);
+            if (Shared::SystemHelper::g_buildNumber < 22000 && SUCCEEDED(hr))
+            {
+                SetPropW(hRoot, kWin10DwmBlurAppliedProp, reinterpret_cast<HANDLE>(1));
+            }
             DebugLog(DBG_IMPORTANT,
                 L"[GlassCore][Root] DwmBlurBehind hwnd=0x%p hr=0x%08X", hRoot, hr);
         }
@@ -1793,6 +1818,9 @@ namespace GlassCore::Root
         // при уже выставленном SWCA Transparent.
         // Win10 (<22000) Explorer / Tray: SWCA не расширяет DWM margins, а сброс
         // ExtendFrameIntoClientArea({0,0,0,0}) уничтожает расширенный заголовок UIRibbon (кнопки окна).
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+            RemovePropW(hRoot, kWin10DwmBlurAppliedProp);
+
         const bool skipFrameReset =
             (isTray && Shared::SystemHelper::g_buildNumber >= 22000)
             || (Shared::SystemHelper::g_buildNumber < 22000
@@ -1829,6 +1857,10 @@ namespace GlassCore::Root
             DebugLog(L"[GlassCore][Root] OnRootDetach (Tray): hwnd=0x%p", hRoot);
         }
 
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+        {
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hRoot);
+        }
         Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
         RemoveRootSwcaApplyCacheEntry(hRoot);
 

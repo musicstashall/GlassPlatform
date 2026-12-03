@@ -4,6 +4,7 @@ using GlassSettings.Core.Flyout;
 using GlassSettings.Core.Menu;
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
+using GlassSettings.Core.Root;
 using GlassSettings.Core.Snapshot;
 using GlassSettings.Core.Tooltip;
 using GlassSettings.Navigation;
@@ -58,6 +59,7 @@ public sealed partial class PopupHubPage : Page
     private readonly TextBlock _startRatioLabel = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _immediateLabel = new() { VerticalAlignment = VerticalAlignment.Center };
 
+    private readonly SettingsPivotTabHeader[] _popupTabHeaders = new SettingsPivotTabHeader[3];
     private readonly SettingsPivotTabHeader[] _menuItemTabHeaders = new SettingsPivotTabHeader[4];
     private readonly ComboBox _menuItemEnabledCombo = new() { MinWidth = 140 };
     private readonly NumberBox _menuItemCornerBox;
@@ -290,13 +292,17 @@ public sealed partial class PopupHubPage : Page
         }
 
         UpdatePickerDefaultStates();
+        RefreshGeneralFallbackWarnings();
     }
 
     private void Session_OnDirtyChanged(object? sender, EventArgs e)
     {
+        RefreshPopupPivotUnsavedIndicators();
         RefreshMenuItemPivotUnsavedIndicators();
         MenuAdvancedExpander.RefreshUnsavedIndicator();
         TooltipAdvancedExpander.RefreshUnsavedIndicator();
+        if (!_loading)
+            RefreshGeneralFallbackWarnings();
     }
 
     private void ConfigureEffectRow()
@@ -701,12 +707,7 @@ public sealed partial class PopupHubPage : Page
     {
         ScopeBar.ApplyLocalizedStrings();
 
-        if (PopupPivot.Items.Count >= 3)
-        {
-            ((PivotItem)PopupPivot.Items[0]).Header = GlassSettingsResources.Get("Glass_PopupMenu");
-            ((PivotItem)PopupPivot.Items[1]).Header = GlassSettingsResources.Get("Glass_PopupDropDown");
-            ((PivotItem)PopupPivot.Items[2]).Header = GlassSettingsResources.Get("Glass_PopupTooltip");
-        }
+        BuildPopupPivotHeaders();
 
         EffectRow.Title = GlassSettingsResources.Get("Flyout_EffectType");
         ApplyEffectRowDescription();
@@ -884,66 +885,74 @@ public sealed partial class PopupHubPage : Page
         RefreshGeneralFallbackWarnings();
     }
 
+    private void BuildPopupPivotHeaders()
+    {
+        if (PopupPivot.Items.Count < 3)
+            return;
+
+        string[] labelKeys = ["Glass_PopupMenu", "Glass_PopupDropDown", "Glass_PopupTooltip"];
+        for (var i = 0; i < 3; i++)
+        {
+            var label = GlassSettingsResources.Get(labelKeys[i]);
+            if (_popupTabHeaders[i] is null)
+            {
+                var header = SettingsPivotTabHeader.Create(label);
+                _popupTabHeaders[i] = header;
+                ((PivotItem)PopupPivot.Items[i]).Header = header.Root;
+            }
+            else
+            {
+                _popupTabHeaders[i].SetLabel(label);
+            }
+        }
+    }
+
+    private void RefreshPopupPivotUnsavedIndicators()
+    {
+        _popupTabHeaders[0]?.RefreshUnsaved(SettingsCommitScope.ForGlassSubKey("Menu"));
+        _popupTabHeaders[1]?.RefreshUnsaved(SettingsCommitScope.ForGlassSubKey("DropDown"));
+        _popupTabHeaders[2]?.RefreshUnsaved(SettingsCommitScope.ForGlassSubKey("ToolTip"));
+    }
+
     private void RefreshGeneralFallbackWarnings()
     {
-        if (!_isSeparateScope)
-        {
-            ClearGeneralFallbackWarnings();
-            return;
-        }
-
-        var marker = GlassSettingsResources.Get("Popup_GeneralFallbackMarker");
-        var tooltip = GlassSettingsResources.Get("Popup_GeneralFallbackTooltip");
-
-        ApplyGeneralFallbackWarning(
+        ApplyParallelWarning(
             EffectRow,
-            FlyoutSeparateScopeUi.EffectUsesGeneral(_regSub),
-            marker,
-            tooltip);
-        ApplyGeneralFallbackWarning(
+            PopupParallelScopeUi.EvaluateParameter(
+                _isSeparateScope, _regSub, PopupParallelScopeUi.IsEffectPresent));
+        ApplyParallelWarning(
             GradientExpander,
-            FlyoutSeparateScopeUi.GradientUsesGeneral(_regSub),
-            marker,
-            tooltip);
-        ApplyGeneralFallbackWarning(
+            PopupParallelScopeUi.EvaluateParameter(
+                _isSeparateScope, _regSub, PopupParallelScopeUi.IsGradientPresent));
+        ApplyParallelWarning(
             BorderExpander,
-            FlyoutSeparateScopeUi.BorderUsesGeneral(_regSub),
-            marker,
-            tooltip);
-        ApplyGeneralFallbackWarning(
+            PopupParallelScopeUi.EvaluateParameter(
+                _isSeparateScope, _regSub, PopupParallelScopeUi.IsBorderPresent));
+        ApplyParallelWarning(
             CornerRow,
-            FlyoutSeparateScopeUi.CornersUseGeneral(_regSub),
-            marker,
-            tooltip);
-        ApplyGeneralFallbackWarning(
+            PopupParallelScopeUi.EvaluateParameter(
+                _isSeparateScope, _regSub, PopupParallelScopeUi.IsCornersPresent));
+        ApplyParallelWarning(
             AnimationExpander,
-            FlyoutSeparateScopeUi.AnimationUsesGeneral(_regSub),
-            marker,
-            tooltip);
+            PopupParallelScopeUi.EvaluateParameter(
+                _isSeparateScope, _regSub, PopupParallelScopeUi.IsAnimationPresent, includeTooltip: false));
     }
 
-    private static void ApplyGeneralFallbackWarning(
-        SettingsFlatGateRow row,
-        bool visible,
-        string marker,
-        string tooltip) =>
-        row.SetParallelBranchWarning(visible, tooltip, marker, highlightBackground: visible);
+    private static void ApplyParallelWarning(SettingsFlatGateRow row, ParallelScopeWarning warning) =>
+        row.SetParallelBranchWarning(
+            warning.Visible,
+            warning.ToolTip,
+            warning.MarkerText,
+            warning.HighlightBackground,
+            warning.ConflictSuffix);
 
-    private static void ApplyGeneralFallbackWarning(
-        SettingsSystemGateExpander expander,
-        bool visible,
-        string marker,
-        string tooltip) =>
-        expander.SetParallelBranchWarning(visible, tooltip, marker, highlightBackground: visible);
-
-    private void ClearGeneralFallbackWarnings()
-    {
-        EffectRow.SetParallelBranchWarning(false, null);
-        GradientExpander.SetParallelBranchWarning(false, null);
-        BorderExpander.SetParallelBranchWarning(false, null);
-        CornerRow.SetParallelBranchWarning(false, null);
-        AnimationExpander.SetParallelBranchWarning(false, null);
-    }
+    private static void ApplyParallelWarning(SettingsSystemGateExpander expander, ParallelScopeWarning warning) =>
+        expander.SetParallelBranchWarning(
+            warning.Visible,
+            warning.ToolTip,
+            warning.MarkerText,
+            warning.HighlightBackground,
+            warning.ConflictSuffix);
 
     private void ApplyAdvancedSectionsVisibility()
     {
@@ -1077,6 +1086,7 @@ public sealed partial class PopupHubPage : Page
         RefreshDwmBackdropNoticeUi();
         UpdatePickerDefaultStates();
         UpdateAnimationDefaultState();
+        RefreshPopupPivotUnsavedIndicators();
         RefreshGeneralFallbackWarnings();
     }
 
@@ -1552,6 +1562,7 @@ public sealed partial class PopupHubPage : Page
         GradientPicker.SetColor(def);
         SettingsSession.Current.MarkDirty();
         UpdatePickerDefaultStates();
+        RefreshGeneralFallbackWarnings();
     }
 
     private void OnBorderDefaultColor()
@@ -1563,6 +1574,7 @@ public sealed partial class PopupHubPage : Page
         BorderPicker.SetColor(def);
         SettingsSession.Current.MarkDirty();
         UpdatePickerDefaultStates();
+        RefreshGeneralFallbackWarnings();
     }
 
     private void OnAnimationDefault()
@@ -1729,13 +1741,23 @@ public sealed partial class PopupHubPage : Page
         SettingsSession.Current.WriteGlassDword(_regSub, name, v, liveFlyout: false);
         if (string.Equals(name, FlyoutEffectRegistry.ValueName, StringComparison.Ordinal))
             RefreshDwmBackdropNoticeUi();
+        RefreshPopupPivotUnsavedIndicators();
+        RefreshGeneralFallbackWarnings();
     }
 
-    private void WriteAnim(string name, uint v) =>
+    private void WriteAnim(string name, uint v)
+    {
         SettingsSession.Current.WriteGlassDword(FlyoutAnimRegistry.AnimSubKey(_regSub), name, v, liveFlyout: false);
+        RefreshPopupPivotUnsavedIndicators();
+        RefreshGeneralFallbackWarnings();
+    }
 
-    private void WriteColor(string name, uint argb) =>
+    private void WriteColor(string name, uint argb)
+    {
         SettingsSession.Current.WriteGlassDword(_regSub, name, argb, liveFlyout: false);
+        RefreshPopupPivotUnsavedIndicators();
+        RefreshGeneralFallbackWarnings();
+    }
 
     private async void MenuItemExpander_OnGateToggled(object sender, RoutedEventArgs e)
     {

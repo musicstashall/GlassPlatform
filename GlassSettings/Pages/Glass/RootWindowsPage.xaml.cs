@@ -43,6 +43,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
     // «Дополнительно»: удаление фона иконок Ribbon / ListView / TreeView (Root\Control\{Kind}).
     private readonly NumberBox _controlIconThresholdBox;
     private readonly TextBlock _controlIconThresholdLabel = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly SettingsPivotTabHeader[] _rootTabHeaders = new SettingsPivotTabHeader[2];
     private readonly SettingsPivotTabHeader[] _controlIconTabHeaders = new SettingsPivotTabHeader[6];
     private RootControlIconKind _controlIconKind = RootControlIconKind.Ribbon;
     private bool _controlIconGateArmed;
@@ -135,8 +136,13 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             _themeAlphaSlider,
             () => !_loading && DrawThemeRow.IsGateOn,
             _ => { },
-            value => RootWindowsLiveReload.ScheduleDrawThemeAlphaLive(
-                (uint)value, _regSub, "GlassDrawThemeConstantAlpha"),
+            value =>
+            {
+                RootWindowsLiveReload.ScheduleDrawThemeAlphaLive(
+                    (uint)value, _regSub, "GlassDrawThemeConstantAlpha");
+                RefreshParallelScopeWarnings();
+                RefreshRootPivotUnsavedIndicators();
+            },
             SettingsSliderCommit.CommitMode.Deferred,
             () => SettingsSession.Current.MarkDirty(),
             ThemeAlphaDebounceMs);
@@ -201,11 +207,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             GlassSettingsResources.Get(StateTintAnimationDescriptionKey());
         PopulateStateTintAnimationDurations();
 
-        if (RootPivot.Items.Count >= 2)
-        {
-            ((PivotItem)RootPivot.Items[0]).Header = GlassSettingsResources.Get("Dwm_PivotActive");
-            ((PivotItem)RootPivot.Items[1]).Header = GlassSettingsResources.Get("Dwm_PivotInactive");
-        }
+        BuildRootPivotHeaders();
 
         EffectRow.Title = GlassSettingsResources.Get("Flyout_EffectType");
         ApplyEffectRowDescription();
@@ -350,6 +352,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SwcaDwmBackdropNoticeCoordinator.Changed += OnPageTopNoticesChanged;
         OpenGlassRootBackdropNoticeCoordinator.Changed += OnPageTopNoticesChanged;
         OpenGlassUiPolicy.Changed += OnOpenGlassUiPolicyChanged;
+        SettingsSession.Current.DirtyChanged += Session_OnDirtyChanged;
         InitializeScopeFromRegistry();
         ApplyExpanderUnsavedScopes();
         FullGlassRow.SyncFromRegistry();
@@ -365,6 +368,16 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SwcaDwmBackdropNoticeCoordinator.Changed -= OnPageTopNoticesChanged;
         OpenGlassRootBackdropNoticeCoordinator.Changed -= OnPageTopNoticesChanged;
         OpenGlassUiPolicy.Changed -= OnOpenGlassUiPolicyChanged;
+        SettingsSession.Current.DirtyChanged -= Session_OnDirtyChanged;
+    }
+
+    private void Session_OnDirtyChanged(object? sender, EventArgs e)
+    {
+        RefreshRootPivotUnsavedIndicators();
+        RefreshControlIconPivotUnsavedIndicators();
+        RootAdvancedExpander.RefreshUnsavedIndicator();
+        if (!_loading)
+            RefreshParallelScopeWarnings();
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -443,7 +456,69 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         _loading = false;
         ApplyPageTopNoticesUi();
         UpdatePickerDefaultStates();
+        RefreshRootPivotUnsavedIndicators();
+        RefreshParallelScopeWarnings();
     }
+
+    private void BuildRootPivotHeaders()
+    {
+        if (RootPivot.Items.Count < 2)
+            return;
+
+        string[] labelKeys = ["Dwm_PivotActive", "Dwm_PivotInactive"];
+        for (var i = 0; i < 2; i++)
+        {
+            var label = GlassSettingsResources.Get(labelKeys[i]);
+            if (_rootTabHeaders[i] is null)
+            {
+                var header = SettingsPivotTabHeader.Create(label);
+                _rootTabHeaders[i] = header;
+                ((PivotItem)RootPivot.Items[i]).Header = header.Root;
+            }
+            else
+            {
+                _rootTabHeaders[i].SetLabel(label);
+            }
+        }
+    }
+
+    private void RefreshRootPivotUnsavedIndicators()
+    {
+        _rootTabHeaders[0]?.RefreshUnsaved(SettingsCommitScope.ForGlassSubKey(RootParallelScopeUi.ActiveRegSub));
+        _rootTabHeaders[1]?.RefreshUnsaved(SettingsCommitScope.ForGlassSubKey(RootParallelScopeUi.InactiveRegSub));
+    }
+
+    private void RefreshParallelScopeWarnings()
+    {
+        ApplyParallelWarning(
+            EffectRow,
+            RootParallelScopeUi.EvaluateParameter(_isPerWindowStateScope, _regSub, RootParallelScopeUi.IsEffectPresent));
+        ApplyParallelWarning(
+            GradientExpander,
+            RootParallelScopeUi.EvaluateParameter(_isPerWindowStateScope, _regSub, RootParallelScopeUi.IsGradientPresent));
+        ApplyParallelWarning(
+            BorderExpander,
+            RootParallelScopeUi.EvaluateParameter(_isPerWindowStateScope, _regSub, RootParallelScopeUi.IsBorderPresent));
+        ApplyParallelWarning(
+            DrawThemeRow,
+            RootParallelScopeUi.EvaluateParameter(_isPerWindowStateScope, _regSub, RootParallelScopeUi.IsDrawThemeAlphaPresent));
+    }
+
+    private static void ApplyParallelWarning(SettingsFlatGateRow row, ParallelScopeWarning warning) =>
+        row.SetParallelBranchWarning(
+            warning.Visible,
+            warning.ToolTip,
+            warning.MarkerText,
+            warning.HighlightBackground,
+            warning.ConflictSuffix);
+
+    private static void ApplyParallelWarning(SettingsSystemGateExpander expander, ParallelScopeWarning warning) =>
+        expander.SetParallelBranchWarning(
+            warning.Visible,
+            warning.ToolTip,
+            warning.MarkerText,
+            warning.HighlightBackground,
+            warning.ConflictSuffix);
 
     private uint ReadEffectTypeComboIndexForUi()
     {
@@ -518,6 +593,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SettingsSession.Current.MarkDirty();
         RootWindowsLiveReload.NotifyGradientColorChanged(_regSub);
         UpdatePickerDefaultStates();
+        RefreshParallelScopeWarnings();
     }
 
     private void OnBorderDefaultColor()
@@ -530,6 +606,7 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SettingsSession.Current.MarkDirty();
         RootWindowsLiveReload.NotifyBorderColorChanged(_regSub);
         UpdatePickerDefaultStates();
+        RefreshParallelScopeWarnings();
     }
 
     private void ApplyPageTopNoticesUi()
@@ -671,6 +748,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
             RootWindowsLiveReload.NotifyEffectTypeChanged(_regSub);
         else if (name == "NoBorderColor")
             RootWindowsLiveReload.NotifyBorderColorChanged(_regSub);
+        RefreshParallelScopeWarnings();
+        RefreshRootPivotUnsavedIndicators();
     }
 
     private void OnRootGradientColorCommitted(uint argb)
@@ -682,6 +761,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SettingsSession.Current.WriteGlassDword(_regSub, ThemeRegistry.GradientColorName(), argb);
         RootWindowsLiveReload.NotifyGradientColorChanged(_regSub);
         UpdatePickerDefaultStates();
+        RefreshParallelScopeWarnings();
+        RefreshRootPivotUnsavedIndicators();
     }
 
     private void OnRootBorderColorCommitted(uint argb)
@@ -693,6 +774,8 @@ public sealed partial class RootWindowsPage : Page, ISettingsCommitScopeProvider
         SettingsSession.Current.WriteGlassDword(_regSub, ThemeRegistry.BorderColorName(), argb);
         RootWindowsLiveReload.NotifyBorderColorChanged(_regSub);
         UpdatePickerDefaultStates();
+        RefreshParallelScopeWarnings();
+        RefreshRootPivotUnsavedIndicators();
     }
 
     // ─── «Дополнительно»: фон иконок Ribbon / ListView / TreeView ───────────

@@ -69,6 +69,15 @@ namespace Shared::SwcaBackdrop
     [[nodiscard]] bool PrepareSwcaTintAnimation(
         HWND hwnd, DWORD fromAbgr, DWORD toAbgr, int effectTypeReg) noexcept;
 
+    /// Запускает анимацию перехода тинта от текущего применённого тинта к toAbgr для
+    /// собственного host-окна (например, GlassSettings) на потоке-владельце окна с учётом
+    /// общих параметров анимации окон рабочего стола (`Root\StateTintAnimation`,
+    /// `Root\StateTintAnimationDuration` при durationMs == 0 и `SPI_GETCLIENTAREAANIMATION`).
+    /// На Win10 ET4 для развёрнутого окна (IsZoomed) возвращает false (1px шаг высоты невозможен),
+    /// позволяя вызывающей стороне применить целевой тинт синхронно.
+    [[nodiscard]] bool StartHostSwcaTintAnimation(
+        HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs = 0u) noexcept;
+
     /// Запускает SetTimer на потоке-владельце окна (вызывать из обработчика WM_GLASS_SWCA_TINT_ANIM).
     void StartSwcaTintAnimation(HWND hwnd) noexcept;
 
@@ -92,6 +101,11 @@ namespace Shared::SwcaBackdrop
     /// При active=false снимает флаг и синхронизирует итоговый rect.
     void SetWin10SizeMoveActive(HWND hwnd, bool active) noexcept;
 
-    /// Win10 (<22000): очищает локальный кэш и window property обрезки SWCA при WM_NCDESTROY.
+    /// Win10 (<22000): true во время синхронного 1px-толчка KickWin10AcrylicWindowSize (h-1 ↔ h),
+    /// чтобы RootSubclassProc подавлял WM_WINDOWPOSCHANGED/WM_SIZE и не вызывал перевёрстку
+    /// и мерцание содержимого окна (DirectUI/UIRibbon/ListView), пока DWM пересобирает акрил.
+    [[nodiscard]] bool IsWin10AcrylicKickActive(HWND hwnd) noexcept;
+
+    /// Win10 (<22000): очищает локальный кэш и window property обрезки SWCA при WM_NCDESTROY / detach.
     void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept;
 }

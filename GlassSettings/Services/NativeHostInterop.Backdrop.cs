@@ -82,6 +82,8 @@ public static partial class NativeHostInterop
     }
 
     private static bool _win10GeometrySyncAvailable = true;
+    private static bool _win10TintAnimationAvailable = true;
+    private static bool _win10BackdropMessageAvailable = true;
 
     internal static bool SyncWin10WindowBackdropGeometry(
         IntPtr hwnd,
@@ -104,6 +106,76 @@ public static partial class NativeHostInterop
         catch (BadImageFormatException)
         {
             _win10GeometrySyncAvailable = false;
+            return false;
+        }
+    }
+
+    internal static bool TryAnimateWin10WindowTint(
+        IntPtr hwnd,
+        bool darkMode,
+        int effectType,
+        uint tintAbgr,
+        uint durationMs)
+    {
+        if (hwnd == IntPtr.Zero || !_win10TintAnimationAvailable)
+            return false;
+
+        try
+        {
+            return Native_AnimateWin10WindowTintV1(
+                hwnd,
+                darkMode,
+                effectType,
+                tintAbgr,
+                durationMs);
+        }
+        catch (DllNotFoundException)
+        {
+            _win10TintAnimationAvailable = false;
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            _win10TintAnimationAvailable = false;
+            return false;
+        }
+        catch (BadImageFormatException)
+        {
+            _win10TintAnimationAvailable = false;
+            return false;
+        }
+    }
+
+    internal static void CancelWin10WindowTintAnimation(IntPtr hwnd, bool clearCache = false)
+    {
+        if (hwnd == IntPtr.Zero || !_win10TintAnimationAvailable)
+            return;
+
+        try { Native_CancelWin10WindowTintAnimationV1(hwnd, clearCache); }
+        catch (DllNotFoundException) { _win10TintAnimationAvailable = false; }
+        catch (EntryPointNotFoundException) { _win10TintAnimationAvailable = false; }
+        catch (BadImageFormatException) { _win10TintAnimationAvailable = false; }
+    }
+
+    internal static bool TryHandleWin10BackdropMessage(IntPtr hwnd, uint msg, IntPtr wParam)
+    {
+        if (hwnd == IntPtr.Zero || !_win10BackdropMessageAvailable)
+            return false;
+
+        try { return Native_HandleWin10BackdropMessageV1(hwnd, msg, wParam); }
+        catch (DllNotFoundException)
+        {
+            _win10BackdropMessageAvailable = false;
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            _win10BackdropMessageAvailable = false;
+            return false;
+        }
+        catch (BadImageFormatException)
+        {
+            _win10BackdropMessageAvailable = false;
             return false;
         }
     }
@@ -131,4 +203,25 @@ public static partial class NativeHostInterop
     private static extern bool Native_SyncWin10WindowBackdropGeometryV1(
         IntPtr hwnd,
         Win10BackdropGeometryPhase phase);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_AnimateWin10WindowTintV1", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_AnimateWin10WindowTintV1(
+        IntPtr hwnd,
+        [MarshalAs(UnmanagedType.Bool)] bool darkMode,
+        int effectType,
+        uint tintAbgr,
+        uint durationMs);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_CancelWin10WindowTintAnimationV1", ExactSpelling = true)]
+    private static extern void Native_CancelWin10WindowTintAnimationV1(
+        IntPtr hwnd,
+        [MarshalAs(UnmanagedType.Bool)] bool clearCache);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_HandleWin10BackdropMessageV1", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_HandleWin10BackdropMessageV1(
+        IntPtr hwnd,
+        uint msg,
+        IntPtr wParam);
 }

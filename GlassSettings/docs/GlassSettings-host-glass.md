@@ -154,7 +154,7 @@ Border / gradient live по-прежнему используют только `
 | EffectType | Бэкdrop | Анимация focus | CAPTION_COLOR при mode=2 |
 |------------|---------|----------------|--------------------------|
 | **1–3** | SWCA (`SetWindowCompositionAttribute`) | **нет** | block orig → полный `ApplyRootSwcaBackdrop` (лог `SWCA block CAPTION_COLOR reason=swca_et`) |
-| **4–5** | SWCA acrylic | **да**, собственная интерполяция `GradientColor` 100/200/300/400 мс (см. `win11-swca-acrylic-titlebar.md`); включается `Root\StateTintAnimation=1` (по умолчанию выключено), уважает `SPI_GETCLIENTAREAANIMATION`. На Win10 то же для `ET 3` и `ET 4` | block orig → полный `ApplyRootSwcaBackdrop` |
+| **4–5** | SWCA acrylic | **да**, собственная интерполяция `GradientColor` 100/200/300/400 мс (см. `win11-swca-acrylic-titlebar.md`, `win10-swca-backdrop.md`); включается `Root\StateTintAnimation=1` (по умолчанию выключено), уважает `SPI_GETCLIENTAREAANIMATION`. На Win10 то же для `ET 2`, `ET 3` и `ET 4` | block orig → полный `ApplyRootSwcaBackdrop` |
 | **6–8** | DWM (blur + SBT / системный переход) | **да** (DWM) | orig + `ApplyRootSwcaCaptionColorTransition` (без изменений) |
 
 **Root border active/inactive:** `WM_NCACTIVATE` → `FinalizeRootActivationVisualUpdate` → **`ApplyRootBorderOnNcActivateChange`**. Не-explorer **ET 1–5 SWCA** — полный `ApplyRootSwcaBackdrop` (`reason=NCACTIVATE`); иначе только `ApplyBorderEffect` (лог **`[Root] NC border`**).

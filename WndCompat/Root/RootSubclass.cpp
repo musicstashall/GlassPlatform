@@ -1122,6 +1122,15 @@ namespace
 
         case WM_WINDOWPOSCHANGED:
         {
+            // Win10 (<22000): во время 1px-толчка высоты (h-1 ↔ h) не передаём
+            // WM_WINDOWPOSCHANGED/WM_SIZE приложению, чтобы DirectUI/UIRibbon/ListView
+            // не перевёрстывали и не перерисовывали окно, пока win32k уже уведомил DWM
+            // о смене размера и пересобрал CAccentAcrylicBlurBehind.
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hWnd))
+            {
+                return 0;
+            }
             const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
             if (Shared::SystemHelper::g_buildNumber < 22000
                 && GetAncestor(hWnd, GA_ROOT) == hWnd
@@ -1132,6 +1141,16 @@ namespace
                 Shared::SwcaBackdrop::SyncWin10AccentBlurRect(hWnd);
             }
             return lr;
+        }
+
+        case WM_SIZE:
+        {
+            if (Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hWnd))
+            {
+                return 0;
+            }
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
         }
 
             // ── Чёрный фон (основа прозрачности через DWM blur) ──────────────────
