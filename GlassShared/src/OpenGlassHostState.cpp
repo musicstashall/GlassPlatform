@@ -104,11 +104,130 @@ namespace Shared::OpenGlassHostState
             TASK_STATE st = TASK_STATE_UNKNOWN;
             (void)task->get_State(&st);
 
-            if (!enabled)
-                return HostUiState::Disabled;
+            // Running важнее режима задачи: отключённую, но работающую задачу можно остановить.
             if (st == TASK_STATE_RUNNING)
                 return HostUiState::Running;
+            if (!enabled)
+                return HostUiState::Disabled;
             return HostUiState::Ready;
+        }
+
+        [[nodiscard]] StartMode QueryServiceMode() noexcept
+        {
+            SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+            if (!scm)
+                return StartMode::None;
+
+            SC_HANDLE svc = OpenServiceW(scm, kOpenGlassHostServiceName, SERVICE_QUERY_CONFIG);
+            CloseServiceHandle(scm);
+            if (!svc)
+                return StartMode::None;
+
+            DWORD startType = SERVICE_DEMAND_START;
+            DWORD configBytes = 0;
+            (void)QueryServiceConfigW(svc, nullptr, 0, &configBytes);
+            if (configBytes != 0)
+            {
+                auto* cfg = static_cast<QUERY_SERVICE_CONFIGW*>(
+                    HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, configBytes));
+                if (cfg && QueryServiceConfigW(svc, cfg, configBytes, &configBytes))
+                    startType = cfg->dwStartType;
+                if (cfg)
+                    HeapFree(GetProcessHeap(), 0, cfg);
+            }
+
+            CloseServiceHandle(svc);
+
+            switch (startType)
+            {
+            case SERVICE_DISABLED:
+                return StartMode::Disabled;
+            case SERVICE_AUTO_START:
+            case SERVICE_BOOT_START:
+            case SERVICE_SYSTEM_START:
+                return StartMode::Auto;
+            default:
+                return StartMode::Manual;
+            }
+        }
+
+        [[nodiscard]] GlassShared::TaskStartMode ToTaskStartMode(StartMode mode) noexcept
+        {
+            switch (mode)
+            {
+            case StartMode::Auto:
+                return GlassShared::TaskStartMode::Auto;
+            case StartMode::Manual:
+                return GlassShared::TaskStartMode::Manual;
+            case StartMode::Disabled:
+                return GlassShared::TaskStartMode::Disabled;
+            default:
+                return GlassShared::TaskStartMode::Unknown;
+            }
+        }
+
+        [[nodiscard]] StartMode FromTaskStartMode(GlassShared::TaskStartMode mode) noexcept
+        {
+            switch (mode)
+            {
+            case GlassShared::TaskStartMode::Auto:
+                return StartMode::Auto;
+            case GlassShared::TaskStartMode::Manual:
+                return StartMode::Manual;
+            case GlassShared::TaskStartMode::Disabled:
+                return StartMode::Disabled;
+            default:
+                return StartMode::None;
+            }
+        }
+
+        /// Режим первой найденной legacy-задачи (текущее имя, затем старое).
+        [[nodiscard]] StartMode QueryLegacyTaskModeImpl() noexcept
+        {
+            ComInitGuard com;
+            if (FAILED(com.hr))
+                return StartMode::None;
+
+            GlassShared::TaskSchedulerCom ts;
+            if (!ts.Connect())
+                return StartMode::None;
+
+            wil::com_ptr<IRegisteredTask> task;
+            if (!OpenOgHostTask(ts, task))
+                return StartMode::None;
+
+            return FromTaskStartMode(GlassShared::QueryTaskStartMode(task.get()));
+        }
+
+        /// Применить режим ко всем существующим legacy-задачам (текущее и старое имя).
+        [[nodiscard]] bool SetLegacyTaskModeImpl(StartMode mode) noexcept
+        {
+            const GlassShared::TaskStartMode want = ToTaskStartMode(mode);
+            if (want == GlassShared::TaskStartMode::Unknown)
+                return false;
+
+            ComInitGuard com;
+            if (FAILED(com.hr))
+                return false;
+
+            GlassShared::TaskSchedulerCom ts;
+            if (!ts.Connect())
+                return false;
+
+            bool any = false;
+            bool allOk = true;
+            for (const wchar_t* name : { kOgHostTaskNameCurrent, kOgHostTaskNameLegacy })
+            {
+                wil::com_ptr<IRegisteredTask> task;
+                if (!OpenOgHostTaskByExactName(ts, name, task) || !task)
+                    continue;
+
+                any = true;
+                if (!GlassShared::SetTaskStartMode(ts.Service(), task.get(), want))
+                    allOk = false;
+            }
+
+            return any && allOk;
         }
 
         [[nodiscard]] bool QueryServiceInstalledScm() noexcept
@@ -217,6 +336,14 @@ namespace Shared::OpenGlassHostState
     };
 
     std::atomic<OrchestrationCache> g_orchestrationCache{};
+
+    struct ModeCache
+    {
+        StartMode mode = StartMode::None;
+        ULONGLONG timeMs = 0;
+    };
+
+    std::atomic<ModeCache> g_modeCache{};
     std::atomic<ULONGLONG> g_legacyTaskCacheTimeMs{ 0 };
     std::atomic<bool> g_legacyTaskCacheValue{ false };
 
@@ -227,6 +354,9 @@ namespace Shared::OpenGlassHostState
         auto cached = g_orchestrationCache.load(std::memory_order_acquire);
         cached.timeMs = 0;
         g_orchestrationCache.store(cached, std::memory_order_release);
+        auto cachedMode = g_modeCache.load(std::memory_order_acquire);
+        cachedMode.timeMs = 0;
+        g_modeCache.store(cachedMode, std::memory_order_release);
         g_legacyTaskCacheTimeMs.store(0, std::memory_order_release);
         ::GlassShared::GlassPlatformTask::InvalidateGlassAutorunTaskCache();
     }
@@ -282,66 +412,88 @@ namespace Shared::OpenGlassHostState
         return QueryServiceUiState() == HostUiState::Running;
     }
 
-    bool IsServiceAutostartEnabled() noexcept
+    StartMode QueryLegacyTaskMode() noexcept
     {
-        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-        if (!scm)
-            return false;
-
-        SC_HANDLE svc = OpenServiceW(
-            scm,
-            kOpenGlassHostServiceName,
-            SERVICE_QUERY_CONFIG);
-        CloseServiceHandle(scm);
-        if (!svc)
-            return false;
-
-        DWORD startType = SERVICE_DEMAND_START;
-        DWORD configBytes = 0;
-        (void)QueryServiceConfigW(svc, nullptr, 0, &configBytes);
-        if (configBytes != 0)
-        {
-            auto* cfg = static_cast<QUERY_SERVICE_CONFIGW*>(
-                HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, configBytes));
-            if (cfg && QueryServiceConfigW(svc, cfg, configBytes, &configBytes))
-                startType = cfg->dwStartType;
-            if (cfg)
-                HeapFree(GetProcessHeap(), 0, cfg);
-        }
-
-        CloseServiceHandle(svc);
-        return startType == SERVICE_AUTO_START;
+        return QueryLegacyTaskModeImpl();
     }
 
-    bool SetServiceAutostartEnabled(const bool enable) noexcept
+    bool SetLegacyTaskMode(StartMode mode) noexcept
     {
-        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-        if (!scm)
+        const bool ok = SetLegacyTaskModeImpl(mode);
+        InvalidateCache();
+        return ok;
+    }
+
+    StartMode QueryOrchestrationMode() noexcept
+    {
+        const auto now = GetTickCount64();
+        auto cached = g_modeCache.load(std::memory_order_acquire);
+        if (cached.timeMs != 0 && now - cached.timeMs < kCacheTtlMs)
+            return cached.mode;
+
+        // Службу спрашиваем на любом потоке: дешёвый SCM-вызов (как в QueryOrchestrationUiState).
+        const StartMode svc = QueryServiceMode();
+        if (svc != StartMode::None)
+        {
+            g_modeCache.store({ svc, now }, std::memory_order_release);
+            return svc;
+        }
+
+        // Холодный обход дерева планировщика (COM) с UI держит прокрутку — только фон.
+        if (GlassShared::IsSchedulerUiThread())
+            return cached.mode;
+
+        const StartMode result = QueryLegacyTaskModeImpl();
+        g_modeCache.store({ result, now }, std::memory_order_release);
+        return result;
+    }
+
+    bool SetOrchestrationMode(StartMode mode) noexcept
+    {
+        if (mode == StartMode::None)
             return false;
 
-        SC_HANDLE svc = OpenServiceW(
-            scm,
-            kOpenGlassHostServiceName,
-            SERVICE_CHANGE_CONFIG);
-        CloseServiceHandle(scm);
-        if (!svc)
-            return false;
+        bool ok = false;
+        if (ServiceInstalled())
+        {
+            SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+            if (scm)
+            {
+                SC_HANDLE svc = OpenServiceW(
+                    scm,
+                    kOpenGlassHostServiceName,
+                    SERVICE_CHANGE_CONFIG);
+                CloseServiceHandle(scm);
+                if (svc)
+                {
+                    const DWORD startType = mode == StartMode::Auto
+                        ? SERVICE_AUTO_START
+                        : mode == StartMode::Manual
+                            ? SERVICE_DEMAND_START
+                            : SERVICE_DISABLED;
+                    ok = ChangeServiceConfigW(
+                        svc,
+                        SERVICE_NO_CHANGE,
+                        startType,
+                        SERVICE_NO_CHANGE,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr,
+                        nullptr) != FALSE;
+                    CloseServiceHandle(svc);
+                }
+            }
+        }
+        else
+        {
+            ok = SetLegacyTaskModeImpl(mode);
+        }
 
-        const DWORD startType = enable ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
-        const BOOL ok = ChangeServiceConfigW(
-            svc,
-            SERVICE_NO_CHANGE,
-            startType,
-            SERVICE_NO_CHANGE,
-            nullptr,
-            nullptr,
-            nullptr,
-            nullptr,
-            nullptr,
-            nullptr,
-            nullptr);
-        CloseServiceHandle(svc);
-        return ok != FALSE;
+        InvalidateCache();
+        return ok;
     }
 
     bool IsHostProcessRunning() noexcept

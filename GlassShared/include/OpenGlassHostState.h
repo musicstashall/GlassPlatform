@@ -23,6 +23,16 @@ namespace Shared::OpenGlassHostState
         Service = 2,
     };
 
+    /// Режим запуска оркестрации (единая модель: Авто / Вручную / Отключена).
+    /// Служба: AUTO_START / DEMAND_START / DISABLED. Задача: флаг задачи + флаги триггеров.
+    enum class StartMode : std::int32_t
+    {
+        None = 0,      // службы/задачи нет
+        Auto = 1,      // запуск при входе в систему
+        Manual = 2,    // только ручной запуск
+        Disabled = 3,  // запуск невозможен
+    };
+
     [[nodiscard]] HostUiState QueryHostUiState() noexcept;
 
     [[nodiscard]] bool IsPipelineAffectingBorders() noexcept;
@@ -41,11 +51,18 @@ namespace Shared::OpenGlassHostState
     /// SCM: служба RUNNING.
     [[nodiscard]] bool IsServiceRunning() noexcept;
 
-    /// Автозапуск службы (SERVICE_AUTO_START).
-    [[nodiscard]] bool IsServiceAutostartEnabled() noexcept;
+    /// Режим запуска оркестрации: служба (service-first), иначе legacy-задача.
+    /// Кэш TTL тот же, что у QueryOrchestrationUiState; на UI-потоке холодный кэш не обновляется.
+    [[nodiscard]] StartMode QueryOrchestrationMode() noexcept;
 
-    /// Ручной (false) или автоматический (true) запуск службы.
-    [[nodiscard]] bool SetServiceAutostartEnabled(bool enable) noexcept;
+    /// Установить режим запуска (служба — SCM, legacy-задачи — планировщик).
+    [[nodiscard]] bool SetOrchestrationMode(StartMode mode) noexcept;
+
+    /// Режим legacy-задач OpenGlass (обеих имён). None — задач нет или определение недоступно.
+    [[nodiscard]] StartMode QueryLegacyTaskMode() noexcept;
+
+    /// Установить режим всем существующим legacy-задачам OpenGlass.
+    [[nodiscard]] bool SetLegacyTaskMode(StartMode mode) noexcept;
 
     /// Процесс OpenGlassHost.exe в системе.
     [[nodiscard]] bool IsHostProcessRunning() noexcept;

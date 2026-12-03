@@ -63,7 +63,6 @@ extern "C"
     __declspec(dllexport) BOOL WINAPI GlassSettings_TryStartOpenGlassHostNoWait() noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_TryLaunchOpenGlassStartup() noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_TryLaunchOpenGlassShutdown() noexcept;
-    __declspec(dllexport) BOOL WINAPI GlassSettings_SetLegacyHostTaskSchedulerEnabled(BOOL enable) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_RemoveLegacyHostTaskCompletely() noexcept;
     __declspec(dllexport) int WINAPI GlassSettings_QueryGlassAutorunUiState() noexcept;
     __declspec(dllexport) int WINAPI GlassSettings_QueryGlassAutorunUiStateForArch(int arch) noexcept;
@@ -74,10 +73,17 @@ extern "C"
     __declspec(dllexport) BOOL WINAPI GlassSettings_WaitForPlatformStopped(DWORD timeoutMs) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_WaitForPlatformStoppedForArch(int arch, DWORD timeoutMs) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_StopOrphanAutorunTaskInstanceForArch(int arch) noexcept;
-    __declspec(dllexport) void WINAPI GlassSettings_StartPlatform() noexcept;
-    __declspec(dllexport) void WINAPI GlassSettings_StartPlatformForArch(int arch) noexcept;
+    /// false — задача «Отключена» или запуск отклонён планировщиком.
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StartPlatform() noexcept;
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StartPlatformForArch(int arch) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_SetGlassAutorunTaskSchedulerEnabled(BOOL enable) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_SetGlassAutorunTaskSchedulerEnabledForArch(int arch, BOOL enable) noexcept;
+    /// Режим запуска задачи платформы: 0=None, 1=Auto, 2=Manual, 3=Disabled.
+    __declspec(dllexport) int WINAPI GlassSettings_QueryGlassAutorunModeForArch(int arch) noexcept;
+    __declspec(dllexport) BOOL WINAPI GlassSettings_SetGlassAutorunModeForArch(int arch, int mode) noexcept;
+    /// Режим запуска оркестрации OpenGlass (служба или legacy-задача): 0=None, 1=Auto, 2=Manual, 3=Disabled.
+    __declspec(dllexport) int WINAPI GlassSettings_QueryOpenGlassOrchestrationMode() noexcept;
+    __declspec(dllexport) BOOL WINAPI GlassSettings_SetOpenGlassOrchestrationMode(int mode) noexcept;
     /// Флаги питания/простоя задачи автозапуска уже безопасны для хоста?
     __declspec(dllexport) BOOL WINAPI GlassSettings_IsAutorunTaskPowerIndependentForArch(int arch) noexcept;
     /// Перерегистрация задачи без зависимости от питания (нужны права администратора).
@@ -153,8 +159,6 @@ extern "C"
     __declspec(dllexport) BOOL WINAPI GlassSettings_TryGetOpenGlassServiceBinPath(
         wchar_t* buffer, DWORD cchBuffer) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_IsOpenGlassServiceRunning() noexcept;
-    __declspec(dllexport) BOOL WINAPI GlassSettings_IsOpenGlassServiceAutostartEnabled() noexcept;
-    __declspec(dllexport) BOOL WINAPI GlassSettings_SetOpenGlassServiceAutostartEnabled(BOOL enable) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_InstallOpenGlassService(const wchar_t* exePath) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_StartOpenGlassService() noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_StopOpenGlassService() noexcept;

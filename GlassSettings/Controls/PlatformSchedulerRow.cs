@@ -15,7 +15,6 @@ public sealed class PlatformSchedulerRow
     private readonly GlassSettingsLabeledToggleSwitch _installGate;
 
     private bool _suppress;
-    private bool _schedDisabled;
     private bool _busy;
     private bool? _pendingGateTarget;
     private bool _presenceHooked;
@@ -29,8 +28,8 @@ public sealed class PlatformSchedulerRow
         _installGate = new GlassSettingsLabeledToggleSwitch();
 
         _stackable.StatusSplitClicked += (_, _) => OnStatusSplitClick();
-        _stackable.MenuToggleClicked += (_, _) => OnMenuToggleClick();
-        _stackable.MenuDeleteClicked += (_, _) => OnMenuDeleteClick();
+        _stackable.MenuPrimaryClicked += (_, _) => OnMenuPrimaryClick();
+        _stackable.MenuSecondaryClicked += (_, _) => OnMenuSecondaryClick();
         _installGate.Toggled += InstallGate_OnToggled;
 
         _stackable.Loaded += OnStackableLoaded;
@@ -95,7 +94,8 @@ public sealed class PlatformSchedulerRow
                 Lifecycle: life,
                 Autorun: life == NativeHostInterop.InjectLifecycleUi.Starting
                     ? GlassAutorunUiState.Ready
-                    : GlassAutorunUiState.NoTask);
+                    : GlassAutorunUiState.NoTask,
+                Mode: PlatformStartMode.Auto);
         }
 
         return QueryDirectState();
@@ -173,19 +173,21 @@ public sealed class PlatformSchedulerRow
                 _installGate.IsOn = false;
                 _installGate.IsEnabled = false;
                 _stackable.SetStatusTone(
-                    GlassSettingsResources.Get("Status_Disabled"),
+                    GlassSettingsResources.Get("Status_NoTask"),
                     PlatformSchedulerStackableActions.StatusToneKind.Disabled);
                 _stackable.SetPrimaryActionBlocked(true);
                 return;
             }
 
+            // Службы/задачи нет: «Нет задачи», основная часть и меню заблокированы,
+            // включение — только тумблер установки.
             if (!gateTaskExists)
             {
                 ApplyExternalBusyChrome(false, splitEnabled: false);
                 _installGate.IsOn = false;
                 _installGate.IsEnabled = true;
                 _stackable.SetStatusTone(
-                    GlassSettingsResources.Get("Status_Disabled"),
+                    GlassSettingsResources.Get("Status_NoTask"),
                     PlatformSchedulerStackableActions.StatusToneKind.Disabled);
                 _stackable.SetPrimaryActionBlocked(true);
                 return;
@@ -198,7 +200,6 @@ public sealed class PlatformSchedulerRow
                 var combinedBusy = state.IsLifecycleBusy || externalBusy;
                 ApplyExternalBusyChrome(combinedBusy, splitEnabled: gateTaskExists && !combinedBusy);
                 _installGate.IsOn = gateTaskExists;
-                _schedDisabled = state.Autorun == GlassAutorunUiState.Disabled;
                 if (state.IsUnloading || (externalBusy && state.Lifecycle is NativeHostInterop.InjectLifecycleUi.Stopping or NativeHostInterop.InjectLifecycleUi.Residual))
                 {
                     _stackable.SetStatusTone(
@@ -206,11 +207,9 @@ public sealed class PlatformSchedulerRow
                         PlatformSchedulerStackableActions.StatusToneKind.Unloading);
                     _stackable.SetPrimaryActionBlocked(true);
                 }
-                else if (state.Autorun == GlassAutorunUiState.Running
-                    || (_schedDisabled && state.Lifecycle == NativeHostInterop.InjectLifecycleUi.Running))
+                else if (state.Autorun == GlassAutorunUiState.Running)
                 {
-                    // Отключённая задача при живой платформе (внешнее отключение, неуспешный стоп) —
-                    // «Работает»: нажатие останавливает, после остановки — «Отключена» + блокировка.
+                    // Работает при любом режиме (в т.ч. «Отключена»): нажатие останавливает.
                     _stackable.SetStatusTone(
                         GlassSettingsResources.Get("Status_Running"),
                         PlatformSchedulerStackableActions.StatusToneKind.Running);
@@ -218,44 +217,28 @@ public sealed class PlatformSchedulerRow
                 }
                 else
                 {
-                    _stackable.SetStatusTone(
-                        StatusCaption(gateTaskExists, state.Autorun),
-                        state.Autorun switch
-                        {
-                            GlassAutorunUiState.Running => PlatformSchedulerStackableActions.StatusToneKind.Running,
-                            GlassAutorunUiState.Ready => PlatformSchedulerStackableActions.StatusToneKind.Ready,
-                            _ => PlatformSchedulerStackableActions.StatusToneKind.Disabled
-                        });
-                    // «Отключена» (задача выключена в планировщике / нет задачи в снимке): нажатие заблокировано.
-                    _stackable.SetPrimaryActionBlocked(state.Autorun is not GlassAutorunUiState.Ready);
+                    ApplyModeChrome(state.Mode);
                 }
             }
             else
             {
                 ApplyExternalBusyChrome(false, splitEnabled: gateTaskExists);
                 _installGate.IsOn = gateTaskExists;
-                _schedDisabled = !OpenGlassHostService.IsOrchestrationAutostartEnabled();
-                var st = gateTaskExists
-                    ? (OpenGlassHostUiState)(int)state.Autorun
-                    : OpenGlassHostUiState.NoTask;
-                // Служба остановлена + автозапуск снят (DEMAND_START) — «Отключена», а не «Готова».
-                st = OpenGlassHostService.ResolveEffectiveUiState(st);
-                _stackable.SetStatusTone(
-                    OgStatusCaption(gateTaskExists, st),
-                    st switch
-                    {
-                        OpenGlassHostUiState.Running => PlatformSchedulerStackableActions.StatusToneKind.Running,
-                        OpenGlassHostUiState.Ready => PlatformSchedulerStackableActions.StatusToneKind.Ready,
-                        _ => PlatformSchedulerStackableActions.StatusToneKind.Disabled
-                    });
-                // «Отключена»: нажатие основной части заблокировано, меню («Включить»/«Удалить») доступно.
-                _stackable.SetPrimaryActionBlocked(
-                    st is not OpenGlassHostUiState.Running and not OpenGlassHostUiState.Ready);
+                if ((OpenGlassHostUiState)(int)state.Autorun == OpenGlassHostUiState.Running)
+                {
+                    // Работает при любом режиме (в т.ч. «Отключена»): нажатие останавливает.
+                    _stackable.SetStatusTone(
+                        GlassSettingsResources.Get("Status_Running"),
+                        PlatformSchedulerStackableActions.StatusToneKind.Running);
+                    _stackable.SetPrimaryActionBlocked(false);
+                }
+                else
+                {
+                    ApplyModeChrome(state.Mode);
+                }
             }
 
-            _stackable.SetMenuToggleText(_schedDisabled
-                ? GlassSettingsResources.Get("Status_Enable")
-                : GlassSettingsResources.Get("Status_Disable"));
+            ApplyMenuTexts(state.Mode);
         }
         finally
         {
@@ -312,30 +295,34 @@ public sealed class PlatformSchedulerRow
         await frameReady.Task.ConfigureAwait(true);
     }
 
-    private static string StatusCaption(bool exists, GlassAutorunUiState st)
+    /// <summary>Статус и блокировка основной части по режиму запуска (не работает).</summary>
+    private void ApplyModeChrome(PlatformStartMode mode)
     {
-        if (!exists)
-            return GlassSettingsResources.Get("Status_Disabled");
-
-        return st switch
-        {
-            GlassAutorunUiState.Running => GlassSettingsResources.Get("Status_Running"),
-            GlassAutorunUiState.Ready => GlassSettingsResources.Get("Status_Ready"),
-            _ => GlassSettingsResources.Get("Status_Disabled")
-        };
+        var startable = mode is PlatformStartMode.Auto or PlatformStartMode.Manual;
+        _stackable.SetStatusTone(
+            mode switch
+            {
+                PlatformStartMode.Auto => GlassSettingsResources.Get("Status_Ready"),
+                PlatformStartMode.Manual => GlassSettingsResources.Get("Status_Manual"),
+                _ => GlassSettingsResources.Get("Status_Disabled")
+            },
+            startable
+                ? PlatformSchedulerStackableActions.StatusToneKind.Ready
+                : PlatformSchedulerStackableActions.StatusToneKind.Disabled);
+        // Запуск возможен только в «Авто» и «Вручную»; в «Отключена» основная часть заблокирована.
+        _stackable.SetPrimaryActionBlocked(!startable);
     }
 
-    private static string OgStatusCaption(bool exists, OpenGlassHostUiState st)
+    /// <summary>Меню кнопки: два режима, в которые можно перейти из текущего.</summary>
+    private void ApplyMenuTexts(PlatformStartMode mode)
     {
-        if (!exists)
-            return GlassSettingsResources.Get("Status_Disabled");
-
-        return st switch
+        var (primary, secondary) = mode switch
         {
-            OpenGlassHostUiState.Running => GlassSettingsResources.Get("Status_Running"),
-            OpenGlassHostUiState.Ready => GlassSettingsResources.Get("Status_Ready"),
-            _ => GlassSettingsResources.Get("Status_Disabled")
+            PlatformStartMode.Auto => (GlassSettingsResources.Get("Status_ModeManual"), GlassSettingsResources.Get("Status_ModeDisable")),
+            PlatformStartMode.Manual => (GlassSettingsResources.Get("Status_ModeAuto"), GlassSettingsResources.Get("Status_ModeDisable")),
+            _ => (GlassSettingsResources.Get("Status_ModeAuto"), GlassSettingsResources.Get("Status_ModeManual"))
         };
+        _stackable.SetMenuTexts(primary, secondary);
     }
 
     private void OnStatusSplitClick()
@@ -357,16 +344,17 @@ public sealed class PlatformSchedulerRow
                 return;
 
             var st = GlassPlatformService.QueryGlassAutorunUiState(EffectiveGlassArch);
-            // Отключённая задача: запуск заблокирован; уже работающую платформу можно остановить.
-            if (st == GlassAutorunUiState.Running
-                || (st == GlassAutorunUiState.Disabled
-                    && life == NativeHostInterop.InjectLifecycleUi.Running))
+            // Остановка доступна при любом режиме (в т.ч. «Отключена»).
+            if (st == GlassAutorunUiState.Running)
             {
                 _ = StopGlassPlatformAsync();
                 return;
             }
 
-            if (st == GlassAutorunUiState.Ready)
+            // Запуск — только «Готова» в режимах Авто / Вручную.
+            if (st == GlassAutorunUiState.Ready
+                && GlassPlatformService.QueryGlassAutorunMode(EffectiveGlassArch)
+                    is PlatformStartMode.Auto or PlatformStartMode.Manual)
             {
                 _ = StartGlassPlatformAsync();
                 return;
@@ -381,8 +369,10 @@ public sealed class PlatformSchedulerRow
                 return;
             }
 
-            // «Отключена» (автозапуск снят): нажатие заблокировано — сначала «Включить» в меню.
-            if (OpenGlassHostService.ResolveEffectiveUiState(st) == OpenGlassHostUiState.Ready)
+            // Запуск — только «Готова» в режимах Авто / Вручную.
+            if (st == OpenGlassHostUiState.Ready
+                && OpenGlassHostService.QueryOrchestrationMode()
+                    is PlatformStartMode.Auto or PlatformStartMode.Manual)
             {
                 _ = RunOpenGlassStartAsync();
                 return;
@@ -588,14 +578,16 @@ public sealed class PlatformSchedulerRow
         return OpenGlassInstallService.Uninstall();
     }
 
-    private void OnMenuToggleClick() => _ = ApplyAutostartToggleAsync();
+    private void OnMenuPrimaryClick() => _ = ApplyModeFromMenuAsync(primary: true);
+
+    private void OnMenuSecondaryClick() => _ = ApplyModeFromMenuAsync(primary: false);
 
     /// <summary>
-    /// «Включить/Отключить» в меню кнопки. Отключение сначала останавливает службу/задачу,
-    /// затем снимает автозапуск: после остановки кнопка показывает «Отключена» и блокируется.
-    /// Включение только возвращает автозапуск (запуск — основной частью кнопки).
+    /// Меню кнопки: переход в один из двух режимов запуска.
+    /// «Отключить» сначала останавливает службу/задачу, затем выключает её.
+    /// «Авто» для OpenGlass — явное согласие пользователя: снимает карантин «сторожа».
     /// </summary>
-    private async Task ApplyAutostartToggleAsync()
+    private async Task ApplyModeFromMenuAsync(bool primary)
     {
         if (_busy || !TaskExists)
             return;
@@ -603,19 +595,24 @@ public sealed class PlatformSchedulerRow
         await BeginBusyVisualAsync().ConfigureAwait(true);
         try
         {
-            // Свежее состояние автозапуска: меню могло устареть после внешнего изменения.
-            var autostartEnabled = await Task.Run(QueryAutostartEnabled).ConfigureAwait(true);
-            if (autostartEnabled)
-            {
+            // Свежий режим: меню могло устареть после внешнего изменения.
+            var current = await Task.Run(QueryMode).ConfigureAwait(true);
+            // primary — первый пункт меню; secondary — второй.
+            var target = primary
+                ? current == PlatformStartMode.Auto ? PlatformStartMode.Manual : PlatformStartMode.Auto
+                : current is PlatformStartMode.Auto or PlatformStartMode.Manual
+                    ? PlatformStartMode.Disabled
+                    : PlatformStartMode.Manual;
+
+            if (target == current)
+                return;
+
+            if (target == PlatformStartMode.Disabled)
                 await StopForDisableAsync().ConfigureAwait(true);
-                await Task.Run(() => SetAutostartEnabled(false)).ConfigureAwait(true);
-            }
-            else
-            {
-                await Task.Run(() => SetAutostartEnabled(true)).ConfigureAwait(true);
-                if (Kind == PlatformSchedulerKind.OpenGlass)
-                    OpenGlassDwmGuardService.NotifyUserEnabledAutostart(); // явное согласие → снять карантин
-            }
+
+            var applied = await Task.Run(() => SetMode(target)).ConfigureAwait(true);
+            if (applied && Kind == PlatformSchedulerKind.OpenGlass && target == PlatformStartMode.Auto)
+                OpenGlassDwmGuardService.NotifyUserEnabledAutostart(); // явное согласие → снять карантин
 
             // Финальный Refresh должен читать актуальный снимок, а не последний снимок watcher'а.
             NativeHostInterop.InvalidateOGCache();
@@ -626,7 +623,7 @@ public sealed class PlatformSchedulerRow
         catch (Exception ex)
         {
             // Меню не должно оставлять кнопку в busy: финальный Refresh покажет фактическое состояние.
-            System.Diagnostics.Debug.WriteLine($"PlatformSchedulerRow autostart toggle failed: {ex}");
+            System.Diagnostics.Debug.WriteLine($"PlatformSchedulerRow mode change failed: {ex}");
         }
         finally
         {
@@ -634,20 +631,17 @@ public sealed class PlatformSchedulerRow
         }
     }
 
-    private bool QueryAutostartEnabled() =>
+    private PlatformStartMode QueryMode() =>
         Kind == PlatformSchedulerKind.Glass
-            ? GlassPlatformService.QueryGlassAutorunUiState(EffectiveGlassArch) != GlassAutorunUiState.Disabled
-            : OpenGlassHostService.IsOrchestrationAutostartEnabled();
+            ? GlassPlatformService.QueryGlassAutorunMode(EffectiveGlassArch)
+            : OpenGlassHostService.QueryOrchestrationMode();
 
-    private void SetAutostartEnabled(bool enable)
-    {
-        if (Kind == PlatformSchedulerKind.Glass)
-            GlassPlatformService.SetGlassAutorunTaskSchedulerEnabled(EffectiveGlassArch, enable);
-        else
-            OpenGlassHostService.SetOrchestrationAutostartEnabled(enable);
-    }
+    private bool SetMode(PlatformStartMode mode) =>
+        Kind == PlatformSchedulerKind.Glass
+            ? GlassPlatformService.SetGlassAutorunMode(EffectiveGlassArch, mode)
+            : OpenGlassHostService.SetOrchestrationMode(mode);
 
-    /// <summary>Отключение: работающая служба/задача останавливается до снятия автозапуска.</summary>
+    /// <summary>«Отключить»: работающая служба/задача останавливается до выключения.</summary>
     private async Task StopForDisableAsync()
     {
         if (Kind == PlatformSchedulerKind.Glass)
@@ -668,37 +662,6 @@ public sealed class PlatformSchedulerRow
             return;
 
         await SystemPlatformRunActions.StopOpenGlassAsync().ConfigureAwait(true);
-    }
-
-    private void OnMenuDeleteClick()
-    {
-        if (Kind == PlatformSchedulerKind.Glass)
-        {
-            _ = RemoveGlassTaskAsync();
-            return;
-        }
-
-        if (_busy) return;
-        BeginInstallGateOperation(false);
-        StateChanged?.Invoke(this, EventArgs.Empty);
-        _ = ApplyInstallToggleAsync(false);
-    }
-
-    private async Task RemoveGlassTaskAsync()
-    {
-        if (_busy)
-            return;
-
-        await BeginBusyVisualAsync().ConfigureAwait(true);
-        try
-        {
-            await Task.Run(() => GlassPlatformService.TryRemoveGlassAutorunTaskWithStop(EffectiveGlassArch))
-                .ConfigureAwait(true);
-        }
-        finally
-        {
-            FinishBusyRefresh();
-        }
     }
 
     private async Task ApplyOpenGlassStopPolicyAfterDeleteAsync()

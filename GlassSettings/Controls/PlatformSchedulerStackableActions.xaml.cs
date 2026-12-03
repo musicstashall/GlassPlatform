@@ -1,6 +1,5 @@
 using GlassSettings.Core.Platform;
 using GlassSettings.Services;
-using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -30,27 +29,27 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
     private Brush? _statusBaseBrush;
 
     public event EventHandler<SplitButtonClickEventArgs>? StatusSplitClicked;
-    public event EventHandler<RoutedEventArgs>? MenuToggleClicked;
-    public event EventHandler<RoutedEventArgs>? MenuDeleteClicked;
+    public event EventHandler<RoutedEventArgs>? MenuPrimaryClicked;
+    public event EventHandler<RoutedEventArgs>? MenuSecondaryClicked;
 
     public PlatformSchedulerStackableActions()
     {
         InitializeComponent();
         // Правый отступ равен секции шеврона: кольцо стоит по центру основной части.
         BusyRing.Margin = new Thickness(0, 0, SplitFlyoutPartWidth, 0);
-        ApplyLocalizedStrings();
         StatusSplit.SizeChanged += (_, _) => UpdateStatusFillSize();
         ActualThemeChanged += (_, _) => RefreshStatusChrome();
     }
 
-    public void ApplyLocalizedStrings() =>
-        MenuDelete.Text = GlassSettingsResources.Get("Status_DeleteTask");
-
     public void SetOrchestrationKindLabel(string text) =>
         OrchestrationKindText.Text = text;
 
-    public void SetMenuToggleText(string text) =>
-        MenuToggle.Text = text;
+    /// <summary>Два пункта меню: режимы, в которые можно перейти из текущего.</summary>
+    public void SetMenuTexts(string primary, string secondary)
+    {
+        MenuPrimary.Text = primary;
+        MenuSecondary.Text = secondary;
+    }
 
     public void SetSplitEnabled(bool enabled) =>
         StatusSplit.IsEnabled = enabled;
@@ -63,7 +62,7 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
     }
 
     /// <summary>
-    /// Блокирует нажатие основной части split-кнопки (статус «Отключена»): запуск не выполняется,
+    /// Блокирует нажатие основной части split-кнопки (режим «Отключена»): запуск не выполняется,
     /// меню во вторичной части остаётся доступным.
     /// </summary>
     public void SetPrimaryActionBlocked(bool blocked)
@@ -167,11 +166,11 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         StatusSplitClicked?.Invoke(this, args);
     }
 
-    private void MenuToggle_OnClick(object sender, RoutedEventArgs e) =>
-        MenuToggleClicked?.Invoke(this, e);
+    private void MenuPrimary_OnClick(object sender, RoutedEventArgs e) =>
+        MenuPrimaryClicked?.Invoke(this, e);
 
-    private void MenuDelete_OnClick(object sender, RoutedEventArgs e) =>
-        MenuDeleteClicked?.Invoke(this, e);
+    private void MenuSecondary_OnClick(object sender, RoutedEventArgs e) =>
+        MenuSecondaryClicked?.Invoke(this, e);
 
     public enum StatusToneKind
     {

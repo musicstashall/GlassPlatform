@@ -142,7 +142,7 @@ constexpr bool FullRemovalSelected(const Selection& choice,unsigned installedMas
 // даже если он не работал при открытии мастера (autostartAllowed && valid).
 // Страховка от циклических падений DWM — «сторож» OpenGlassDwmGuard
 // (GlassShared): два краша dwm.exe в течение 30 с после старта → немедленная
-// остановка OG и отключение автозапуска (служба → DEMAND_START, задача → /DISABLE).
+// остановка OG и снятие автозапуска (служба и legacy-задача → «Вручную»; при сбое COM у задачи — /DISABLE).
 // Запрет по маркеру карантина применяется на месте вызова через
 // OpenGlassDwmGuard::ShouldSuppressOpenGlassStart, а не здесь.
 // Windows 11 23H2. Более старые системы OpenGlass после установки не запускают.

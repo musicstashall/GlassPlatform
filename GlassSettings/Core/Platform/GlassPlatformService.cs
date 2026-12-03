@@ -63,9 +63,20 @@ public static partial class GlassPlatformService
     public static GlassAutorunUiState QueryGlassAutorunUiState(GlassPlatformArch arch) =>
         (GlassAutorunUiState)(int)NativeHostInterop.QueryGlassAutorunUiState(arch);
 
-    public static void StartPlatform() => StartPlatform(GlassPlatformNames.NativeArch);
+    /// <summary>false — задача «Отключена» или запуск отклонён планировщиком.</summary>
+    public static bool StartPlatform() => StartPlatform(GlassPlatformNames.NativeArch);
 
-    public static void StartPlatform(GlassPlatformArch arch) => NativeHostInterop.StartPlatform(arch);
+    public static bool StartPlatform(GlassPlatformArch arch) => NativeHostInterop.StartPlatform(arch);
+
+    /// <summary>Режим запуска задачи автозапуска (Авто / Вручную / Отключена).</summary>
+    public static PlatformStartMode QueryGlassAutorunMode() =>
+        QueryGlassAutorunMode(GlassPlatformNames.NativeArch);
+
+    public static PlatformStartMode QueryGlassAutorunMode(GlassPlatformArch arch) =>
+        NativeHostInterop.QueryGlassAutorunMode(arch);
+
+    public static bool SetGlassAutorunMode(GlassPlatformArch arch, PlatformStartMode mode) =>
+        NativeHostInterop.SetGlassAutorunMode(arch, mode);
 
     public static void StopPlatform() => StopPlatform(GlassPlatformNames.NativeArch);
 

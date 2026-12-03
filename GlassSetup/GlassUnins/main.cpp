@@ -1067,7 +1067,7 @@ private:
             if (!wasEnabled || !GlassInstallRemoval::ValidatePlatformTask(arch,root,true,false,IsRu(),error)) {
                 LogLine(L"Refusing to restart changed platform task: "+error);return false;
             }
-            GP::StartPlatform(arch);
+            (void)GP::StartPlatform(arch);
             const ULONGLONG start=GetTickCount64();
             do {
                 if (!GlassInstallHost::QueryGlassPlatformRunning(arch,running)) return false;

@@ -229,6 +229,21 @@ Start/Stop в UI: если backend = **service** → SCM; если **task** → 
 
 Native: `GlassSettings_InstallOpenGlassService`, `GlassSettings_QueryOpenGlassServiceState` ([`PlatformPresenceNative.cpp`](../../GlassSettings/Native/PlatformPresenceNative.cpp)).
 
+### Режимы запуска (Авто / Вручную / Отключена)
+
+Режим — отдельная ось от «работает» (решение 2026-12-03), одинаковая для службы и legacy-задач:
+
+| Режим | Служба `OpenGlassHost` | Legacy-задачи `OpenGlass Host` / `OpenGlass Legacy Host` |
+|--------|-----------------------|----------------------------------------------------------|
+| Авто | `SERVICE_AUTO_START` | задача включена, триггеры включены |
+| Вручную | `SERVICE_DEMAND_START` | задача включена, все триггеры выключены (`ITrigger::Enabled = false`) |
+| Отключена | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` — не работают ни триггеры, ни `Run` |
+
+- Нативно: `OpenGlassHostState::StartMode`, `QueryOrchestrationMode()` / `SetOrchestrationMode()` (service-first, кэш TTL 1500 мс), `QueryLegacyTaskMode()` / `SetLegacyTaskMode()` (обеих имён); общие `GlassShared::QueryTaskStartMode()` / `SetTaskStartMode()` ([`TaskSchedulerCom.cpp`](../../GlassShared/src/TaskSchedulerCom.cpp)).
+- Экспорты GlassSettings.Native: `GlassSettings_QueryOpenGlassOrchestrationMode`, `GlassSettings_SetOpenGlassOrchestrationMode`, `GlassSettings_QueryGlassAutorunModeForArch`, `GlassSettings_SetGlassAutorunModeForArch`.
+- «Отключена» запуск не выполняет: `TryStartup`, `GlassSettings_StartOpenGlassService`, `GlassSettings_TryStartOpenGlassHostNoWait` и `StartPlatform` возвращают `false`; режим меняется только явно (меню «Авто» / «Вручную» или установщик).
+- Сторож DWM в карантине переводит службу и legacy-задачу в «Вручную» (явную «Отключена» не перетирает; при сбое COM у legacy-задачи — прежний `schtasks /Change /DISABLE`).
+
 ---
 
 ## Hub «Настройки Glass» — «Сплошное стекло»

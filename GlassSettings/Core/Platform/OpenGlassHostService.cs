@@ -31,46 +31,18 @@ public static class OpenGlassHostService
             : OpenGlassOrchestrationBackend.Task;
     }
 
-    public static bool IsServiceBackendInstalled() =>
-        NativeHostInterop.TryGetOpenGlassServiceBinPath(out _);
+    /// <summary>
+    /// Режим запуска оркестрации: служба (service-first) или legacy-задача.
+    /// Авто — запуск при входе; Вручную — только кнопкой; Отключена — запуск невозможен.
+    /// </summary>
+    public static PlatformStartMode QueryOrchestrationMode() =>
+        NativeHostInterop.QueryOpenGlassOrchestrationMode();
 
-    public static bool IsServiceAutostartEnabled() =>
-        NativeHostInterop.IsOpenGlassServiceAutostartEnabled();
-
-    public static bool SetServiceAutostartEnabled(bool enable) =>
-        NativeHostInterop.SetOpenGlassServiceAutostartEnabled(enable);
-
-    public static bool SetOrchestrationAutostartEnabled(bool enable) =>
-        ResolveOrchestrationBackend() == OpenGlassOrchestrationBackend.Service
-            ? SetServiceAutostartEnabled(enable)
-            : SetLegacyHostTaskSchedulerEnabled(enable);
-
-    public static bool IsOrchestrationAutostartEnabled()
-    {
-        if (ResolveOrchestrationBackend() == OpenGlassOrchestrationBackend.Service)
-            return IsServiceAutostartEnabled();
-
-        return QueryOpenGlassHostUiState() != OpenGlassHostUiState.Disabled;
-    }
+    public static bool SetOrchestrationMode(PlatformStartMode mode) =>
+        NativeHostInterop.SetOpenGlassOrchestrationMode(mode);
 
     public static OpenGlassHostUiState QueryOpenGlassHostUiState() =>
         (OpenGlassHostUiState)(int)NativeHostInterop.QueryOpenGlassHostUiState();
-
-    /// <summary>
-    /// Состояние для UI с учётом политики автозапуска службы. Остановленная служба со снятым
-    /// автозапуском (SERVICE_DEMAND_START) — это «Отключена», а не «Готова»: запуск кнопкой
-    /// заблокирован, сначала «Включить» в меню. Работающая служба/задача остаётся «Работает»;
-    /// у legacy-задачи состояние «Отключена» уже приходит из планировщика.
-    /// </summary>
-    public static OpenGlassHostUiState ResolveEffectiveUiState(OpenGlassHostUiState state) =>
-        state == OpenGlassHostUiState.Ready
-            && IsServiceBackendInstalled()
-            && !IsServiceAutostartEnabled()
-            ? OpenGlassHostUiState.Disabled
-            : state;
-
-    public static bool SetLegacyHostTaskSchedulerEnabled(bool enable) =>
-        NativeHostInterop.SetLegacyHostTaskSchedulerEnabled(enable);
 
     public static bool RemoveLegacyHostTaskCompletely() =>
         NativeHostInterop.RemoveLegacyHostTaskCompletely();

@@ -41,10 +41,13 @@ assert engine.index('if (ogReady && !RestorePriorHosts(true))') < settle
 assert settle < engine.index('// Removal must not recreate the native menu')
 assert 'GetTickCount64() - guardWaitStart < 33000' in engine
 
-# --- карантин в стороже: маркер -> TryShutdown -> DEMAND_START + /DISABLE
+# --- карантин в стороже: маркер -> TryShutdown -> «Вручную» (служба DEMAND_START, legacy-задача без триггеров)
 assert 'Shared::OpenGlassHostLaunch::TryShutdown();' in guard
 assert 'DisableOgServiceAutostartKeepingDisabled()' in guard  # DEMAND_START; DISABLED пользователя не перетираем
 assert 'SERVICE_DISABLED' in guard
+assert 'Shared::OpenGlassHostState::QueryLegacyTaskMode()' in guard
+assert 'Shared::OpenGlassHostState::SetLegacyTaskMode(StartMode::Manual)' in guard  # задача остаётся включённой
+# Режим прочитать не удалось (COM недоступен) — прежний жёсткий /DISABLE как страховка.
 assert 'RunSchtasksOnTask(L"OpenGlass Host", L"/Change /DISABLE")' in guard
 assert 'RunSchtasksOnTask(L"OpenGlass Legacy Host", L"/Change /DISABLE")' in guard
 assert 'kStateQuarantined' in guard and 'kValueQuarantine, 1' in guard

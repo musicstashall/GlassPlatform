@@ -32,9 +32,6 @@ public static partial class NativeHostInterop
 
     public static bool TryLaunchOpenGlassShutdown() => Native_TryLaunchOpenGlassShutdown();
 
-    public static bool SetLegacyHostTaskSchedulerEnabled(bool enable) =>
-        Native_SetLegacyHostTaskSchedulerEnabled(enable);
-
     public static bool RemoveLegacyHostTaskCompletely() => Native_RemoveLegacyHostTaskCompletely();
 
     public static NativeGlassAutorunUiState QueryGlassAutorunUiState() =>
@@ -94,10 +91,25 @@ public static partial class NativeHostInterop
     public static bool StopOrphanAutorunTaskInstance(GlassPlatformArch arch) =>
         Native_StopOrphanAutorunTaskInstanceForArch((int)arch);
 
-    public static void StartPlatform() => StartPlatform(GlassPlatformNames.NativeArch);
+    /// <summary>false — задача «Отключена» или запуск отклонён планировщиком.</summary>
+    public static bool StartPlatform() => StartPlatform(GlassPlatformNames.NativeArch);
 
-    public static void StartPlatform(GlassPlatformArch arch) =>
+    public static bool StartPlatform(GlassPlatformArch arch) =>
         Native_StartPlatformForArch((int)arch);
+
+    /// <summary>Режим запуска задачи платформы (Авто / Вручную / Отключена).</summary>
+    public static PlatformStartMode QueryGlassAutorunMode(GlassPlatformArch arch) =>
+        (PlatformStartMode)Native_QueryGlassAutorunModeForArch((int)arch);
+
+    public static bool SetGlassAutorunMode(GlassPlatformArch arch, PlatformStartMode mode) =>
+        Native_SetGlassAutorunModeForArch((int)arch, (int)mode);
+
+    /// <summary>Режим запуска оркестрации OpenGlass (служба или legacy-задача).</summary>
+    public static PlatformStartMode QueryOpenGlassOrchestrationMode() =>
+        (PlatformStartMode)Native_QueryOpenGlassOrchestrationMode();
+
+    public static bool SetOpenGlassOrchestrationMode(PlatformStartMode mode) =>
+        Native_SetOpenGlassOrchestrationMode((int)mode);
 
     public static bool SetGlassAutorunTaskSchedulerEnabled(bool enable) =>
         SetGlassAutorunTaskSchedulerEnabled(GlassPlatformNames.NativeArch, enable);
@@ -135,11 +147,6 @@ public static partial class NativeHostInterop
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Native_TryLaunchOpenGlassShutdown();
 
-    [DllImport(Dll, EntryPoint = "GlassSettings_SetLegacyHostTaskSchedulerEnabled")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_SetLegacyHostTaskSchedulerEnabled(
-        [MarshalAs(UnmanagedType.Bool)] bool enable);
-
     [DllImport(Dll, EntryPoint = "GlassSettings_RemoveLegacyHostTaskCompletely")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Native_RemoveLegacyHostTaskCompletely();
@@ -168,7 +175,22 @@ public static partial class NativeHostInterop
     private static extern bool Native_StopOrphanAutorunTaskInstanceForArch(int arch);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_StartPlatformForArch")]
-    private static extern void Native_StartPlatformForArch(int arch);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_StartPlatformForArch(int arch);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_QueryGlassAutorunModeForArch")]
+    private static extern int Native_QueryGlassAutorunModeForArch(int arch);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_SetGlassAutorunModeForArch")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_SetGlassAutorunModeForArch(int arch, int mode);
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_QueryOpenGlassOrchestrationMode")]
+    private static extern int Native_QueryOpenGlassOrchestrationMode();
+
+    [DllImport(Dll, EntryPoint = "GlassSettings_SetOpenGlassOrchestrationMode")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Native_SetOpenGlassOrchestrationMode(int mode);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_SetGlassAutorunTaskSchedulerEnabledForArch")]
     [return: MarshalAs(UnmanagedType.Bool)]

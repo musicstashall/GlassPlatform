@@ -59,6 +59,15 @@ namespace GlassShared::GlassPlatformTask
         Running
     };
 
+    /// Режим запуска задачи автозапуска (единая модель со службой: Авто / Вручную / Отключена).
+    enum class AutorunMode : int
+    {
+        None = 0,      // задачи нет
+        Auto = 1,      // задача включена, триггеры включены
+        Manual = 2,    // задача включена, триггеры выключены — только ручной запуск
+        Disabled = 3,  // задача выключена — запуск невозможен
+    };
+
     [[nodiscard]] bool IsGlassPlatformRunning() noexcept;
     [[nodiscard]] bool IsGlassPlatformRunning(PlatformArch arch) noexcept;
 
@@ -69,8 +78,14 @@ namespace GlassShared::GlassPlatformTask
     [[nodiscard]] AutorunUiState QueryGlassAutorunUiState() noexcept;
     [[nodiscard]] AutorunUiState QueryGlassAutorunUiState(PlatformArch arch) noexcept;
 
-    void StartPlatform() noexcept;
-    void StartPlatform(PlatformArch arch) noexcept;
+    [[nodiscard]] AutorunMode QueryGlassAutorunMode() noexcept;
+    [[nodiscard]] AutorunMode QueryGlassAutorunMode(PlatformArch arch) noexcept;
+    [[nodiscard]] bool SetGlassAutorunMode(PlatformArch arch, AutorunMode mode) noexcept;
+
+    /// Запуск задачи автозапуска. Отключённую задачу («Отключена») не включает: возврат false.
+    /// enableIfDisabled — явное «включить и запустить» (установщик: выбранная платформа запускается всегда).
+    [[nodiscard]] bool StartPlatform() noexcept;
+    [[nodiscard]] bool StartPlatform(PlatformArch arch, bool enableIfDisabled = false) noexcept;
 
     [[nodiscard]] bool SignalPlatformStop() noexcept;
     [[nodiscard]] bool SignalPlatformStop(PlatformArch arch) noexcept;

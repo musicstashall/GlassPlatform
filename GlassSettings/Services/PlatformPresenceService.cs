@@ -175,14 +175,17 @@ public sealed class PlatformPresenceService : IDisposable
                     Lifecycle: (NativeHostInterop.InjectLifecycleUi)(arch == GlassPlatformArch.X64
                         ? snap.InjectLifecycleUiX64 : snap.InjectLifecycleUiX86),
                     Autorun: (GlassAutorunUiState)(arch == GlassPlatformArch.X64
-                        ? snap.GlassAutorunStateX64 : snap.GlassAutorunStateX86)),
+                        ? snap.GlassAutorunStateX64 : snap.GlassAutorunStateX86),
+                    Mode: (PlatformStartMode)(arch == GlassPlatformArch.X64
+                        ? snap.GlassAutorunModeX64 : snap.GlassAutorunModeX86)),
                 PlatformSchedulerKind.OpenGlass => new PlatformTaskState(
                     TaskExists: snap.OgLegacyTaskExists != 0 || snap.OgCurrentTaskExists != 0
                         || snap.OpenGlassOrchestration != (int)NativeHostInterop.NativeOpenGlassHostUiState.NoTask,
                     Lifecycle: snap.OpenGlassOrchestration == (int)NativeHostInterop.NativeOpenGlassHostUiState.Running
                         ? NativeHostInterop.InjectLifecycleUi.Running
                         : NativeHostInterop.InjectLifecycleUi.Idle,
-                    Autorun: (GlassAutorunUiState)snap.OpenGlassOrchestration),
+                    Autorun: (GlassAutorunUiState)snap.OpenGlassOrchestration,
+                    Mode: (PlatformStartMode)snap.OpenGlassMode),
                 _ => PlatformTaskState.Default
             };
             return result;
@@ -199,11 +202,13 @@ public sealed class PlatformPresenceService : IDisposable
             PlatformSchedulerKind.Glass => new PlatformTaskState(
                 TaskExists: NativeHostInterop.GlassAutorunTaskExistsNative(arch),
                 Lifecycle: NativeHostInterop.QueryInjectLifecycleUi(arch),
-                Autorun: GlassPlatformService.QueryGlassAutorunUiState(arch)),
+                Autorun: GlassPlatformService.QueryGlassAutorunUiState(arch),
+                Mode: GlassPlatformService.QueryGlassAutorunMode(arch)),
             PlatformSchedulerKind.OpenGlass => new PlatformTaskState(
                 TaskExists: NativeHostInterop.OpenGlassOrchestrationInstalled(),
                 Lifecycle: NativeHostInterop.QueryInjectLifecycleUi(GlassPlatformNames.NativeArch),
-                Autorun: MapOgOrchestrationToAutorun(NativeHostInterop.QueryOpenGlassHostUiState())),
+                Autorun: MapOgOrchestrationToAutorun(NativeHostInterop.QueryOpenGlassHostUiState()),
+                Mode: OpenGlassHostService.QueryOrchestrationMode()),
             _ => PlatformTaskState.Default
         };
     }
@@ -356,7 +361,10 @@ public sealed class PlatformPresenceService : IDisposable
             && a.GlassAutorunStateX64 == b.GlassAutorunStateX64
             && a.GlassAutorunStateX86 == b.GlassAutorunStateX86
             && a.OgLegacyTaskExists == b.OgLegacyTaskExists
-            && a.OgCurrentTaskExists == b.OgCurrentTaskExists;
+            && a.OgCurrentTaskExists == b.OgCurrentTaskExists
+            && a.GlassAutorunModeX64 == b.GlassAutorunModeX64
+            && a.GlassAutorunModeX86 == b.GlassAutorunModeX86
+            && a.OpenGlassMode == b.OpenGlassMode;
     }
 
     private void NotifySubscribers(NativeHostInterop.PresenceSnapshot snap)
@@ -454,6 +462,11 @@ public sealed class PlatformPresenceService : IDisposable
         var ogLegacy = NativeHostInterop.LegacyHostTaskExists() ? 1u : 0u;
         var ogCurrent = ogOrch != 0 ? 1u : 0u;
 
+        // Режим запуска (Авто / Вручную / Отключена) — отдельная ось от состояния «работает».
+        var modeX64 = (int)NativeHostInterop.QueryGlassAutorunMode(GlassPlatformArch.X64);
+        var modeX86 = (int)NativeHostInterop.QueryGlassAutorunMode(GlassPlatformArch.X86);
+        var ogMode = (int)NativeHostInterop.QueryOpenGlassOrchestrationMode();
+
         var revision = (uint)Interlocked.Increment(ref s_watcherRevision);
         if (revision == 0)
             revision = (uint)Interlocked.Increment(ref s_watcherRevision);
@@ -477,6 +490,9 @@ public sealed class PlatformPresenceService : IDisposable
             GlassAutorunStateX86 = autoX86,
             OgLegacyTaskExists = ogLegacy,
             OgCurrentTaskExists = ogCurrent,
+            GlassAutorunModeX64 = modeX64,
+            GlassAutorunModeX86 = modeX86,
+            OpenGlassMode = ogMode,
         };
     }
 }

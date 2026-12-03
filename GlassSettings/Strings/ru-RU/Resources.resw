@@ -776,13 +776,13 @@
   <data name="Status_BwmNoTask" xml:space="preserve"><value>BWM: Нет задачи</value></data>
   <data name="Status_BwmReady" xml:space="preserve"><value>BWM: Готова</value></data>
   <data name="Status_BwmRunning" xml:space="preserve"><value>BWM: Работает</value></data>
-  <data name="Status_DeleteTask" xml:space="preserve"><value>Удалить</value></data>
-  <data name="Status_Disable" xml:space="preserve"><value>Отключить</value></data>
   <data name="Status_DisableScheduler" xml:space="preserve"><value>Отключить в планировщике</value></data>
   <data name="Status_Disabled" xml:space="preserve"><value>Отключена</value></data>
-  <data name="Status_Enable" xml:space="preserve"><value>Включить</value></data>
-  <data name="Status_EnableScheduler" xml:space="preserve"><value>Включить в планировщике</value></data>
+  <data name="Status_Manual" xml:space="preserve"><value>Вручную</value></data>
   <data name="Status_NoTask" xml:space="preserve"><value>Нет задачи</value></data>
+  <data name="Status_ModeAuto" xml:space="preserve"><value>Авто</value></data>
+  <data name="Status_ModeManual" xml:space="preserve"><value>Вручную</value></data>
+  <data name="Status_ModeDisable" xml:space="preserve"><value>Отключить</value></data>
   <data name="Status_PlatformNotInstalled" xml:space="preserve"><value>Не установлена</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Готова</value></data>
   <data name="Status_Running" xml:space="preserve"><value>Работает</value></data>

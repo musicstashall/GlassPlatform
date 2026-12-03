@@ -771,13 +771,13 @@
   <data name="Status_BwmNoTask" xml:space="preserve"><value>BWM: No scheduled task</value></data>
   <data name="Status_BwmReady" xml:space="preserve"><value>BWM: Ready</value></data>
   <data name="Status_BwmRunning" xml:space="preserve"><value>BWM: Running</value></data>
-  <data name="Status_DeleteTask" xml:space="preserve"><value>Delete</value></data>
-  <data name="Status_Disable" xml:space="preserve"><value>Disable</value></data>
   <data name="Status_DisableScheduler" xml:space="preserve"><value>Disable in Task Scheduler</value></data>
   <data name="Status_Disabled" xml:space="preserve"><value>Disabled</value></data>
-  <data name="Status_Enable" xml:space="preserve"><value>Enable</value></data>
-  <data name="Status_EnableScheduler" xml:space="preserve"><value>Enable in Task Scheduler</value></data>
+  <data name="Status_Manual" xml:space="preserve"><value>Manual</value></data>
   <data name="Status_NoTask" xml:space="preserve"><value>No scheduled task</value></data>
+  <data name="Status_ModeAuto" xml:space="preserve"><value>Auto</value></data>
+  <data name="Status_ModeManual" xml:space="preserve"><value>Manual</value></data>
+  <data name="Status_ModeDisable" xml:space="preserve"><value>Disable</value></data>
   <data name="Status_PlatformNotInstalled" xml:space="preserve"><value>Not installed</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Ready</value></data>
   <data name="Status_Running" xml:space="preserve"><value>Running</value></data>

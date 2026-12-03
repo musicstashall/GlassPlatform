@@ -347,7 +347,10 @@ public sealed partial class HomePage : Page
                 _glassPlatformSwitch,
                 ref _glassPlatformSuppress,
                 _glassPlatformBusy || snapshot.LifecycleBusy || startInFlight,
-                snapshot.Autorun != GlassAutorunUiState.NoTask || startInFlight,
+                (snapshot.Autorun != GlassAutorunUiState.NoTask
+                    && (snapshot.Autorun == GlassAutorunUiState.Running
+                        || snapshot.Mode is PlatformStartMode.Auto or PlatformStartMode.Manual))
+                    || startInFlight,
                 startInFlight || snapshot.Autorun == GlassAutorunUiState.Running);
         }
     }
@@ -1277,18 +1280,26 @@ public sealed partial class HomePage : Page
         var presence = PlatformPresenceService.Instance.CurrentSnapshot;
         bool ogTaskExists;
         bool ogRunning;
+        PlatformStartMode ogMode;
         if (presence.Revision > 0)
         {
             ogTaskExists = presence.OgLegacyTaskExists != 0 || presence.OgCurrentTaskExists != 0
                 || presence.OpenGlassOrchestration != (int)NativeHostInterop.NativeOpenGlassHostUiState.NoTask;
             ogRunning = presence.OpenGlassOrchestration
                 == (int)NativeHostInterop.NativeOpenGlassHostUiState.Running;
+            ogMode = (PlatformStartMode)presence.OpenGlassMode;
         }
         else
         {
             ogTaskExists = OpenGlassHostService.OrchestrationInstalled();
             ogRunning = OpenGlassHostService.QueryOpenGlassHostUiState() == OpenGlassHostUiState.Running;
+            ogMode = OpenGlassHostService.QueryOrchestrationMode();
         }
+
+        // Запуск — только в «Авто» и «Вручную» (в «Отключена» тумблер заблокирован),
+        // остановка работающей оркестрации доступна при любом режиме.
+        var ogCanToggle = ogTaskExists
+            && (ogRunning || ogMode is PlatformStartMode.Auto or PlatformStartMode.Manual);
 
         HomeStatusSummary.GlassPlatformUiSnapshot? singleUi = null;
         HomeStatusSummary.GlassPlatformUiSnapshot? dualX86 = null;
@@ -1326,6 +1337,7 @@ public sealed partial class HomePage : Page
             ogLine,
             ogColor,
             ogTaskExists,
+            ogCanToggle,
             ogToggleOn,
             singleUi,
             dualX86,
@@ -1357,7 +1369,7 @@ public sealed partial class HomePage : Page
             _openGlassSwitch,
             ref _openGlassSuppress,
             _openGlassBusy,
-            ogTaskExists,
+            ogCanToggle,
             ogToggleOn);
 
         if (_glassPlatformDualRow is null && _glassPlatformRow is not null && singleUi is { } ui)
@@ -1371,7 +1383,10 @@ public sealed partial class HomePage : Page
                 _glassPlatformSwitch,
                 ref _glassPlatformSuppress,
                 _glassPlatformBusy || ui.LifecycleBusy || startInFlight,
-                ui.Autorun != GlassAutorunUiState.NoTask || startInFlight,
+                (ui.Autorun != GlassAutorunUiState.NoTask
+                    && (ui.Autorun == GlassAutorunUiState.Running
+                        || ui.Mode is PlatformStartMode.Auto or PlatformStartMode.Manual))
+                    || startInFlight,
                 startInFlight || ui.Autorun == GlassAutorunUiState.Running);
         }
 
@@ -1410,6 +1425,7 @@ public sealed partial class HomePage : Page
         string ogLine,
         Color ogColor,
         bool ogTaskExists,
+        bool ogCanToggle,
         bool ogToggleOn,
         HomeStatusSummary.GlassPlatformUiSnapshot? singleUi,
         HomeStatusSummary.GlassPlatformUiSnapshot? dualX86,
@@ -1421,7 +1437,7 @@ public sealed partial class HomePage : Page
     {
         var sb = new System.Text.StringBuilder(192);
         sb.Append(ogLine).Append('|').Append(PackColor(ogColor)).Append('|')
-            .Append(ogTaskExists ? '1' : '0').Append(ogToggleOn ? '1' : '0')
+            .Append(ogTaskExists ? '1' : '0').Append(ogCanToggle ? '1' : '0').Append(ogToggleOn ? '1' : '0')
             .Append(_openGlassBusy ? '1' : '0').Append('|');
 
         if (dualX86 is { } x86 && dualX64 is { } x64)
@@ -1447,6 +1463,7 @@ public sealed partial class HomePage : Page
     {
         sb.Append((int)ui.Life).Append('|')
             .Append((int)ui.Autorun).Append('|')
+            .Append((int)ui.Mode).Append('|')
             .Append(ui.IsUnloading ? '1' : '0')
             .Append(ui.LifecycleBusy ? '1' : '0').Append('|')
             .Append(ui.Line).Append('|')
@@ -1496,8 +1513,9 @@ public sealed partial class HomePage : Page
 
         var want = _openGlassSwitch.IsOn;
         var st = OpenGlassHostService.QueryOpenGlassHostUiState();
+        var mode = OpenGlassHostService.QueryOrchestrationMode();
 
-        if (!OpenGlassHostService.OrchestrationInstalled())
+        if (!OpenGlassHostService.OrchestrationInstalled() || mode == PlatformStartMode.None)
         {
             _openGlassSuppress = true;
             _openGlassSwitch.IsOn = st == OpenGlassHostUiState.Running;
@@ -1509,7 +1527,9 @@ public sealed partial class HomePage : Page
         {
             if (st == OpenGlassHostUiState.Running)
                 return;
-            if (st is not OpenGlassHostUiState.Ready and not OpenGlassHostUiState.Disabled)
+            // Запуск — только «Готова» в режимах Авто / Вручную («Отключена» заблокирована).
+            if (st != OpenGlassHostUiState.Ready
+                || mode is not (PlatformStartMode.Auto or PlatformStartMode.Manual))
             {
                 _openGlassSuppress = true;
                 _openGlassSwitch.IsOn = false;
@@ -1594,7 +1614,10 @@ public sealed partial class HomePage : Page
         {
             if (st == GlassAutorunUiState.Running)
                 return;
-            if (st != GlassAutorunUiState.Ready)
+            // Запуск — только «Готова» в режимах Авто / Вручную («Отключена» заблокирована).
+            if (st != GlassAutorunUiState.Ready
+                || GlassPlatformService.QueryGlassAutorunMode()
+                    is not (PlatformStartMode.Auto or PlatformStartMode.Manual))
             {
                 _glassPlatformSuppress = true;
                 _glassPlatformSwitch.IsOn = false;

@@ -110,30 +110,6 @@ namespace Shared::OpenGlassHostLaunch
             return false;
         }
 
-        [[nodiscard]] bool RunSchtasksChangeEnable(const wchar_t* taskPathForTn, bool enable) noexcept
-        {
-            return GlassShared::RunSchtasksOnTask(
-                taskPathForTn, enable ? L"/Change /ENABLE" : L"/Change /DISABLE");
-        }
-
-        [[nodiscard]] bool RunSchtasksEnableFallbackBoth(bool enable) noexcept
-        {
-            if (RunSchtasksChangeEnable(kOgHostTaskNameCurrent, enable))
-                return true;
-            return RunSchtasksChangeEnable(kOgHostTaskNameLegacy, enable);
-        }
-
-        [[nodiscard]] bool ResolveLegacyHostPath(std::wstring& pathOut) noexcept
-        {
-            ComInitGuard com;
-            if (FAILED(com.hr))
-                return false;
-            GlassShared::TaskSchedulerCom ts;
-            if (!ts.Connect())
-                return false;
-            wil::com_ptr<IRegisteredTask> task;
-            return OpenOgHostTask(ts, task, &pathOut) && !pathOut.empty();
-        }
     } // namespace
 
     bool TryStartup() noexcept
@@ -154,6 +130,8 @@ namespace Shared::OpenGlassHostLaunch
             CloseServiceHandle(scm);
             if (!svc)
                 return false;
+            // Служба «Отключена» (SERVICE_DISABLED): StartServiceW отклоняет запуск
+            // (ERROR_SERVICE_DISABLED) — временный перевод в DEMAND_START больше не выполняется.
             const BOOL started = StartServiceW(svc, 0, nullptr);
             CloseServiceHandle(svc);
             if (started || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
@@ -173,20 +151,10 @@ namespace Shared::OpenGlassHostLaunch
 
         bool enabled = true;
         (void)GlassShared::TaskSchedulerCom::GetTaskSchedulerEnabled(task.get(), &enabled);
+        // «Отключена»: планировщик не запускает задачу (SCHED_E_DISABLED). Молча включать её
+        // больше нельзя — режим меняется только явно (меню «Авто» / «Вручную» в GlassSettings).
         if (!enabled)
-        {
-            task.reset();
-            std::wstring path;
-            if (ResolveLegacyHostPath(path))
-                (void)RunSchtasksChangeEnable(path.c_str(), true);
-            else
-                (void)RunSchtasksEnableFallbackBoth(true);
-
-            if (!ts.Connect())
-                return false;
-            if (!OpenOgHostTask(ts, task, nullptr))
-                return false;
-        }
+            return false;
 
         if (!GlassShared::TaskSchedulerCom::RunTask(task.get()))
             return false;

@@ -33,7 +33,8 @@ constexpr DWORD SC_MANAGER_CONNECT=1,SERVICE_START=2,SERVICE_STOP=4,SERVICE_QUER
  SERVICE_DISABLED=4,SERVICE_DEMAND_START=3,SERVICE_AUTO_START=2,SERVICE_NO_CHANGE=0xffffffff,
  SERVICE_WIN32_OWN_PROCESS=16,SC_STATUS_PROCESS_INFO=0,SERVICE_CONTROL_STOP=1,
  ERROR_SUCCESS=0,ERROR_ACCESS_DENIED=5,ERROR_SERVICE_DOES_NOT_EXIST=1060,
- ERROR_SERVICE_MARKED_FOR_DELETE=1072,ERROR_SERVICE_NOT_ACTIVE=1062,ERROR_SERVICE_ALREADY_RUNNING=1056;
+ ERROR_SERVICE_MARKED_FOR_DELETE=1072,ERROR_SERVICE_NOT_ACTIVE=1062,ERROR_SERVICE_ALREADY_RUNNING=1056,
+ ERROR_SERVICE_DISABLED=1058;
 struct QUERY_SERVICE_CONFIGW { DWORD dwStartType; };
 struct SERVICE_STATUS_PROCESS { DWORD dwServiceType=0,dwCurrentState=0; };
 struct SERVICE_STATUS {};
@@ -69,7 +70,9 @@ BOOL ChangeServiceConfigW(SC_HANDLE,DWORD,DWORD type,DWORD,const wchar_t*,const 
 }
 BOOL StartServiceW(SC_HANDLE,DWORD,void*){
  if(s.state==SERVICE_RUNNING){s.error=ERROR_SERVICE_ALREADY_RUNNING;return FALSE;}
- if(s.startFail){s.error=ERROR_ACCESS_DENIED;return FALSE;}assert(s.type!=SERVICE_DISABLED);s.state=SERVICE_RUNNING;return TRUE;
+ // SCM: отключённую службу (SERVICE_DISABLED) запустить нельзя.
+ if(s.type==SERVICE_DISABLED){s.error=ERROR_SERVICE_DISABLED;return FALSE;}
+ if(s.startFail){s.error=ERROR_ACCESS_DENIED;return FALSE;}s.state=SERVICE_RUNNING;return TRUE;
 }
 BOOL ControlService(SC_HANDLE,DWORD,SERVICE_STATUS*){
  ++s.stopCalls;if(s.stopFail){s.error=ERROR_ACCESS_DENIED;return FALSE;}s.state=SERVICE_STOP_PENDING;return TRUE;
@@ -106,15 +109,12 @@ int main(){
   s.state=SERVICE_START_PENDING;assert(QueryServiceUiState()==HostUiState::Ready);
   s.state=SERVICE_STOP_PENDING;s.neverStop=true;assert(QueryServiceUiState()==HostUiState::Ready);
  }
- reset();assert(GlassSettings_StartOpenGlassService());assert(s.type==SERVICE_DISABLED && s.state==SERVICE_RUNNING && s.changes==2);
- assert(QueryServiceUiState()==HostUiState::Running);
+ // «Отключена»: запуск отклонён, режим не меняется (никакого временного DEMAND_START).
+ reset();assert(!GlassSettings_StartOpenGlassService());assert(s.type==SERVICE_DISABLED && s.state==SERVICE_STOPPED && s.changes==0);
+ assert(QueryServiceUiState()==HostUiState::Disabled);
  reset();s.state=SERVICE_RUNNING;assert(GlassSettings_StartOpenGlassService()); // last-error survives cleanup
- reset();s.startFail=true;assert(!GlassSettings_StartOpenGlassService());assert(s.type==SERVICE_DISABLED && s.changes==2);
- reset();s.enableFail=true;assert(!GlassSettings_StartOpenGlassService());assert(s.state==SERVICE_STOPPED && s.type==SERVICE_DISABLED);
- reset();s.restoreFail=true;assert(!GlassSettings_StartOpenGlassService());
- for(DWORD type : {SERVICE_DEMAND_START,SERVICE_AUTO_START}){reset();s.type=type;assert(GlassSettings_StartOpenGlassService());assert(s.type==type && s.changes==0);}
- reset();s.configFail=true;assert(!GlassSettings_StartOpenGlassService());assert(s.changes==0);
- reset();s.heapFail=true;assert(!GlassSettings_StartOpenGlassService());
+ reset();s.startFail=true;s.type=SERVICE_AUTO_START;assert(!GlassSettings_StartOpenGlassService());assert(s.type==SERVICE_AUTO_START && s.changes==0);
+ for(DWORD type : {SERVICE_DEMAND_START,SERVICE_AUTO_START}){reset();s.type=type;assert(GlassSettings_StartOpenGlassService());assert(s.type==type && s.changes==0 && s.state==SERVICE_RUNNING);}
  reset();s.state=SERVICE_RUNNING;assert(GlassSettings_StopOpenGlassService());assert(s.exists && s.state==SERVICE_STOPPED && s.deleteCalls==0 && s.type==SERVICE_DISABLED);
  reset();assert(GlassSettings_StopOpenGlassService());assert(s.stopCalls==0 && s.exists);
  reset();s.state=SERVICE_RUNNING;s.stopFail=true;assert(!GlassSettings_StopOpenGlassService());assert(s.exists && s.deleteCalls==0);

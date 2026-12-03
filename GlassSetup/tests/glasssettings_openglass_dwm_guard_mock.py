@@ -46,6 +46,8 @@ marker = f'Software{BS}{BS}StanislavKa{BS}{BS}GlassPlatform{BS}{BS}OpenGlassGuar
 assert marker in shared_header
 assert 'kStateQuarantined' in shared_src and 'TryShutdown' in shared_src
 assert 'DisableOgServiceAutostartKeepingDisabled' in shared_src  # DEMAND_START; DISABLED сохраняется
+assert 'Shared::OpenGlassHostState::SetLegacyTaskMode(StartMode::Manual)' in shared_src  # legacy-задача → «Вручную»
+assert 'Shared::OpenGlassHostState::QueryLegacyTaskMode()' in shared_src
 
 # --- project wiring
 assert 'OpenGlassDwmGuardNative.cpp' in vcx and 'OpenGlassDwmGuardNative.cpp' in filters
@@ -55,7 +57,7 @@ assert 'NativeHostInterop.OpenGlassDwmGuardArm' in service
 assert 'OpenGlassDwmGuardIsWatching' in service  # this process is the watcher?
 assert 'CreateTimer' in service and 'NotifyLifecycleChanged' in service
 assert 'ReinstateAndLaunchAsync' in service
-assert 'SetOrchestrationAutostartEnabled(true)' in service
+assert 'SetOrchestrationMode(PlatformStartMode.Auto)' in service  # «Включить автозапуск и запустить» → режим «Авто»
 assert 'OpenGlassDwmGuardClearQuarantine' in service
 assert 'ShouldShowNotice' in service
 

@@ -40,6 +40,15 @@ namespace GlassShared::GlassPlatformTask
         std::atomic<ULONGLONG> g_autorunTaskCacheTimeMs{ 0 };
         std::atomic<bool> g_autorunTaskCacheValue{ false };
 
+        // Режим запуска задачи (Авто / Вручную / Отключена): тот же TTL, сброс — InvalidateGlassAutorunTaskCache.
+        struct AutorunModeCache
+        {
+            AutorunMode mode = AutorunMode::None;
+            ULONGLONG timeMs = 0;
+        };
+        std::atomic<AutorunModeCache> g_autorunModeCacheX64{};
+        std::atomic<AutorunModeCache> g_autorunModeCacheX86{};
+
         // Держим named busy alive: CloseHandle после SetEvent уничтожает объект → ShellExt меню не видит busy.
         HANDLE g_busyHoldX64 = nullptr;
         HANDLE g_busyHoldX86 = nullptr;
@@ -225,6 +234,34 @@ namespace GlassShared::GlassPlatformTask
             outSettings = std::move(settings);
             return true;
         }
+
+        [[nodiscard]] AutorunMode QueryGlassAutorunModeImpl(PlatformArch arch) noexcept
+        {
+            ComInitGuard com;
+            if (FAILED(com.hr))
+                return AutorunMode::None;
+
+            TaskSchedulerCom ts;
+            wil::com_ptr<IRegisteredTask> task;
+            if (!ts.Connect()
+                || !ts.GetRegisteredTask(L"\\", GlassAutorunTaskName(arch), task)
+                || !task)
+            {
+                return AutorunMode::None;
+            }
+
+            switch (GlassShared::QueryTaskStartMode(task.get()))
+            {
+            case TaskStartMode::Auto:
+                return AutorunMode::Auto;
+            case TaskStartMode::Manual:
+                return AutorunMode::Manual;
+            case TaskStartMode::Disabled:
+                return AutorunMode::Disabled;
+            default:
+                return AutorunMode::None;
+            }
+        }
     }
 
     const wchar_t* InstanceMutexName(PlatformArch arch) noexcept
@@ -316,6 +353,12 @@ namespace GlassShared::GlassPlatformTask
     void InvalidateGlassAutorunTaskCache() noexcept
     {
         g_autorunTaskCacheTimeMs.store(0, std::memory_order_release);
+        auto x64 = g_autorunModeCacheX64.load(std::memory_order_acquire);
+        x64.timeMs = 0;
+        g_autorunModeCacheX64.store(x64, std::memory_order_release);
+        auto x86 = g_autorunModeCacheX86.load(std::memory_order_acquire);
+        x86.timeMs = 0;
+        g_autorunModeCacheX86.store(x86, std::memory_order_release);
     }
 
     AutorunUiState QueryGlassAutorunUiState() noexcept
@@ -352,63 +395,105 @@ namespace GlassShared::GlassPlatformTask
             }
         }
 
-        if (enabled != VARIANT_TRUE)
-            return AutorunUiState::Disabled;
         // Живая платформа = mutex хоста. TASK_STATE_RUNNING без mutex —
         // зомби rundll32 (ForceUnload / MessageBox) — не Running в UI.
+        // Running важнее режима задачи: отключённую, но работающую платформу можно остановить.
         if (IsGlassPlatformRunning(arch))
             return AutorunUiState::Running;
+        if (enabled != VARIANT_TRUE)
+            return AutorunUiState::Disabled;
         return AutorunUiState::Ready;
     }
 
-    void StartPlatform() noexcept
+    AutorunMode QueryGlassAutorunMode() noexcept
     {
-        StartPlatform(NativePlatformArch());
+        return QueryGlassAutorunMode(NativePlatformArch());
     }
 
-    void StartPlatform(PlatformArch arch) noexcept
+    AutorunMode QueryGlassAutorunMode(PlatformArch arch) noexcept
+    {
+        auto& cache = arch == PlatformArch::X64 ? g_autorunModeCacheX64 : g_autorunModeCacheX86;
+        const auto now = GetTickCount64();
+        auto cached = cache.load(std::memory_order_acquire);
+        if (cached.timeMs != 0 && now - cached.timeMs < kAutorunTaskCacheTtlMs)
+            return cached.mode;
+
+        const AutorunMode result = QueryGlassAutorunModeImpl(arch);
+        cache.store({ result, now }, std::memory_order_release);
+        return result;
+    }
+
+    bool SetGlassAutorunMode(PlatformArch arch, AutorunMode mode) noexcept
+    {
+        if (mode == AutorunMode::None)
+            return false;
+
+        const TaskStartMode want = mode == AutorunMode::Auto
+            ? TaskStartMode::Auto
+            : mode == AutorunMode::Manual
+                ? TaskStartMode::Manual
+                : TaskStartMode::Disabled;
+
+        ComInitGuard com;
+        if (FAILED(com.hr))
+            return false;
+
+        TaskSchedulerCom ts;
+        wil::com_ptr<IRegisteredTask> task;
+        if (!ts.Connect()
+            || !ts.GetRegisteredTask(L"\\", GlassAutorunTaskName(arch), task)
+            || !task)
+        {
+            return false;
+        }
+
+        if (!GlassShared::SetTaskStartMode(ts.Service(), task.get(), want))
+            return false;
+
+        InvalidateGlassAutorunTaskCache();
+        return true;
+    }
+
+    bool StartPlatform() noexcept
+    {
+        return StartPlatform(NativePlatformArch(), false);
+    }
+
+    bool StartPlatform(PlatformArch arch, bool enableIfDisabled) noexcept
     {
         ComInitGuard com;
         if (FAILED(com.hr))
-        {
-            (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
-            return;
-        }
+            return RunSchtasksVerbOnGlassTask(arch, L"/Run");
 
         TaskSchedulerCom ts;
         if (!ts.Connect())
-        {
-            (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
-            return;
-        }
+            return RunSchtasksVerbOnGlassTask(arch, L"/Run");
 
         wil::com_ptr<IRegisteredTask> task;
         if (!ts.GetRegisteredTask(L"\\", GlassAutorunTaskName(arch), task))
-        {
-            (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
-            return;
-        }
+            return RunSchtasksVerbOnGlassTask(arch, L"/Run");
 
         bool enabled = true;
         (void)TaskSchedulerCom::GetTaskSchedulerEnabled(task.get(), &enabled);
         if (!enabled)
         {
+            // «Отключена»: планировщик не запускает задачу (SCHED_E_DISABLED). Молча включать
+            // её больше нельзя — только явный вызов установщика (enableIfDisabled).
+            if (!enableIfDisabled)
+                return false;
+
             task.reset();
-            (void)SetGlassAutorunTaskSchedulerEnabled(arch, true);
+            if (!SetGlassAutorunTaskSchedulerEnabled(arch, true))
+                return false;
             if (!ts.Connect())
-            {
-                (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
-                return;
-            }
+                return false;
             if (!ts.GetRegisteredTask(L"\\", GlassAutorunTaskName(arch), task))
-            {
-                (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
-                return;
-            }
+                return false;
         }
 
-        if (!TaskSchedulerCom::RunTask(task.get()))
-            (void)RunSchtasksVerbOnGlassTask(arch, L"/Run");
+        if (TaskSchedulerCom::RunTask(task.get()))
+            return true;
+        return RunSchtasksVerbOnGlassTask(arch, L"/Run");
     }
 
     bool SignalPlatformStop() noexcept

@@ -44,14 +44,14 @@
                 </Border>
                 <SplitButton.Flyout>
                     <MenuFlyout Placement="Bottom">
-                        <MenuFlyoutItem x:Name="MenuToggle" Click="MenuToggle_OnClick" />
-                        <MenuFlyoutItem x:Name="MenuDelete" Click="MenuDelete_OnClick" />
+                        <MenuFlyoutItem x:Name="MenuPrimary" Click="MenuPrimary_OnClick" />
+                        <MenuFlyoutItem x:Name="MenuSecondary" Click="MenuSecondary_OnClick" />
                     </MenuFlyout>
                 </SplitButton.Flyout>
             </SplitButton>
             <!--
               Перехват нажатий по основной части в состоянии «Отключена»: запуск заблокирован,
-              а меню (вторичная часть split-кнопки) остаётся доступным — «Включить» / «Удалить».
+              а меню (вторичная часть split-кнопки) остаётся доступным — «Авто» / «Вручную».
             -->
             <Border
                 x:Name="PrimaryBlocker"

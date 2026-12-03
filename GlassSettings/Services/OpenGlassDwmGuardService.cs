@@ -66,12 +66,13 @@ public static class OpenGlassDwmGuardService
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    /// <summary>«Включить автозапуск и запустить»: снять карантин, включить автозапуск,
+    /// <summary>«Включить автозапуск и запустить»: снять карантин, перевести в «Авто»,
     /// запустить OpenGlass (запуск ручной — гард снова вооружается внутри StartOpenGlassAsync).</summary>
     public static async Task<bool> ReinstateAndLaunchAsync()
     {
         NativeHostInterop.OpenGlassDwmGuardClearQuarantine();
-        await Task.Run(() => OpenGlassHostService.SetOrchestrationAutostartEnabled(true)).ConfigureAwait(true);
+        await Task.Run(() => OpenGlassHostService.SetOrchestrationMode(PlatformStartMode.Auto))
+            .ConfigureAwait(true);
         lock (Sync) { _noticeDismissed = false; }
         var started = await SystemPlatformRunActions.StartOpenGlassAsync().ConfigureAwait(true);
         Changed?.Invoke(null, EventArgs.Empty);
