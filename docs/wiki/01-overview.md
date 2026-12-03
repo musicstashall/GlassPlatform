@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TB
   subgraph A["ZONE A · Control Plane + Hosting (admin / user session)"]
-    SET["GlassSettings<br/>.NET 8 · WinUI 3 UI"]
+    SET["GlassSettings<br/>.NET 9 · WinUI 3 UI"]
     HOST["GlassHost<br/>Rundll32 x64 + x86 · HostAlive"]
     EXT["GlassShellExt<br/>COM · MSIX Sparse"]
     TOOLS["LogViewer + GlassSetup<br/>Named Pipe · WiX 5 MSI"]
@@ -63,7 +63,7 @@ flowchart TB
 | `UICompat` | `UICompat.dll` | Изоляция `AppContainer`, `tid`-фильтрация IXDE, PLM thaw, `TrayXamlPolicy.v4` (108 B) |
 | `GlassShared` | Static Lib (`.lib` / `.h`) | `GlassMessages`, `InjectProcessMap.h`, `TrayXamlPolicyMap.h`, `Shared::GlassStop`, 32bpp GDI |
 | `GlassShellExt` | COM + `GlassShellSparse` | Контекстное меню проводника; MSIX Sparse Package / `regsvr32` |
-| `GlassSettings` | .NET 8 / WinUI 3 | Настройки в `HKCU`, импорт `.glassbackup v2`, `NoBackdrop=1` |
+| `GlassSettings` | .NET 9 / WinUI 3 | Настройки в `HKCU`, импорт `.glassbackup v2`, `NoBackdrop=1`, Win10 SWCA backdrop |
 | `LogViewer` | C# / Named Pipe UI | Журналы процессов в реальном времени по именованному каналу |
 | `GlassSetup` | WiX MSI + Bootstrapper | 5 MSI-пакетов в едином установщике, проверка подписи |
 | Native Tests | C++ Console | `IATRegistry`, маски альфа-канала, разметка разделяемой памяти |

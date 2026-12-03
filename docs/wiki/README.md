@@ -74,7 +74,7 @@ git add . && git commit -m "wiki: разделы 01–13 и диаграммы M
 | LAYER STACK 3D (Explorer + Taskbar) | ⚠️ вместо изометрии — `flowchart BT` + таблицы | [06](06-win11-xaml) |
 | UICompat / AppContainer COREWINDOW | ✅ граница песочницы = `subgraph` | [07](07-appcontainer) |
 | `InjectProcessMap` MEMORY MAP | ✅ таблица смещений 176 B | [08](08-ipc) |
-| RESOLVER & SPECTRUM (`EffectType 0..8`) | ✅ каскад + таблица ET | [09](09-registry) |
+| RESOLVER & SPECTRUM (`EffectType 0..8`) + Root Win10/Win11 SWCA/DWM & анимация | ✅ каскад + пайплайн Root + таблица ET | [09](09-registry) |
 | `ExecuteShutdown` SEQUENCE (S0 + 1–6) | ✅ `sequenceDiagram` + таблица фаз | [10](10-unload) |
 | OPENGLASS STACK 3D | ⚠️ `flowchart LR` конвейера полотна | [13](13-openglass-textures) |
 | SIMULATOR: `IATRegistry`, Taskbar corners, Texture Lab | ❌ только сайт | — |

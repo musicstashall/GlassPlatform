@@ -13,7 +13,7 @@ flowchart TD
   GATE -->|"Exempt / Subtree disabled"| SKIP["Skip Attach<br/>MarkSubtreeGlassDisabled(hRoot)"]
   GATE -->|"Allow"| NORM["WindowClassifier::Classify<br/>NormalizeWindowClass → Steps 0..7"]
   GATE -->|"CoreWindow / ControlCenter"| SPECIAL
-  NORM --> ROOT["Root · Top-Level<br/>GA_ROOT · CabinetWClass / ExploreWClass"]
+  NORM --> ROOT["Root · Top-Level<br/>GA_ROOT · CabinetWClass / ExploreWClass<br/>SWCA: blur-rect · anim 0x4751 · kick suppress"]
   NORM --> CONTROL["Control (21)<br/>WS_CHILD · WndCompat/Controls/"]
   NORM --> POPUP["Popup (4 семейства)<br/>Menu #32768 · Tooltip/KbxLabel<br/>ComboLBox · DropDown"]
   NORM --> SPECIAL["Special<br/>CoreWindow / WinUI / MSHTML"]
@@ -48,6 +48,13 @@ flowchart TD
 
 - **18 `*Subclass`** — `SetWindowSubclass` на родном UI-потоке.
 - **5 `*Host`** без сабклассинга: `ScrollBar` · `TrackBar` · `UpDown` · IE · Tray.
+
+`RootSubclassProc` и `ExplorerRootSubclassProc` дополнительно обслуживают цикл SWCA-эффектов
+окон рабочего стола (см. [раздел 09](09-registry)): запуск и тики таймера интерполяции тинта
+(`WM_GLASS_SWCA_TINT_ANIM` `0x226` → `WM_TIMER` `0x4751`), отложенный reassert прозрачного
+заголовка Win11 (`WM_GLASS_SWCA_TITLEBAR_REASSERT` `0x227`), синхронизацию обрезки
+`DwmpUpdateAccentBlurRect` на `WM_ENTERSIZEMOVE` / `WM_WINDOWPOSCHANGED` / `WM_EXITSIZEMOVE`
+и подавление `WM_WINDOWPOSCHANGED` / `WM_SIZE` во время Win10 1px-шага Acrylic (`h - 1 ↔ h`).
 
 Выгрузка (2026-09): `PostMessage(WM_GLASS_DETACH_*)` → `RemoveWindowSubclass` на родном
 потоке → `Wait(INFINITE)` → `g_hookInstalled = false` → `ScanStaleCallbacksBeforeFree` (H91).
