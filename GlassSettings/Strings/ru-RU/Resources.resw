@@ -823,7 +823,7 @@
   <data name="System_OpenGlassUpdateMessage" xml:space="preserve"><value>Рекомендуется обновить библиотеку OpenGlass до последнего legacy-релиза.</value></data>
   <data name="System_OpenGlassUpdateAction" xml:space="preserve"><value>Открыть обслуживание</value></data>
   <data name="OpenGlass_GuardNotice_Title" xml:space="preserve"><value>OpenGlass остановлен автоматически</value></data>
-  <data name="OpenGlass_GuardNotice_Body" xml:space="preserve"><value>dwm.exe упал неоднократно в течение 30 секунд после запуска OpenGlass. OpenGlass остановлен, автозапуск отключён, чтобы защитить сеанс. Можно включить снова — OpenGlass будет запущен сразу — либо сначала обновить библиотеку OpenGlass.</value></data>
+  <data name="OpenGlass_GuardNotice_Body" xml:space="preserve"><value>OpenGlass аварийно остановлен и его автозапуск отключен.</value></data>
   <data name="OpenGlass_GuardNotice_Action" xml:space="preserve"><value>Включить автозапуск и запустить</value></data>
   <data name="OpenGlass_GuardNotice_Reinstated" xml:space="preserve"><value>Автозапуск OpenGlass снова включён, счётчик падений сброшен.</value></data>
   <data name="Notice_OpenGlassBorderBody" xml:space="preserve"><value>Так как бордюры создаются Диспетчером окон (DWM), активный OpenGlass имеет инициативу над DWM и поглощает цвет бордюров. В связи с этим вы не сможете изменить цвет бордюров, пока система OpenGlass приведена в действие. Выполните остановку OpenGlass, если для вас важно иметь цветные бордюры.</value></data>
