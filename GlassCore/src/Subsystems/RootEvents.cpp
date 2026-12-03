@@ -997,6 +997,13 @@ namespace GlassCore::Root
                     // ApplyBackdropEffect сам конвертирует ARGB→ABGR, поэтому возвращаем ARGB.
                     backdrop.gradientColor = swapRedBlue(currentTintAbgr);
                 }
+                else
+                {
+                    // Если ранее была подготовлена/запущена анимация, а окно быстро вернулось
+                    // в исходное состояние (current == target) до прихода WM_GLASS_SWCA_TINT_ANIM,
+                    // отменяем её, чтобы запоздалый таймер не увёл тинт в старую цель.
+                    Shared::SwcaBackdrop::CancelSwcaTintAnimation(hRoot);
+                }
             }
 
             if (!isWin10)

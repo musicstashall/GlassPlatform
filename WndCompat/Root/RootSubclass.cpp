@@ -2129,8 +2129,13 @@ namespace WndCompat
                     }
                 }
 
-                RedrawWindow(hRoot, nullptr, nullptr,
-                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+                const bool skipWin10SwcaNcFrameRedraw =
+                    Shared::SystemHelper::g_buildNumber < 22000
+                    && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+                const UINT attachRdwFlags = skipWin10SwcaNcFrameRedraw
+                    ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
+                    : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, attachRdwFlags);
             }
         }
 
