@@ -200,7 +200,7 @@ struct ControllerHandle {
     ~ControllerHandle(){if(value&&value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
 };
 struct ControllerChildState {
-    ControllerHandle parent,ready,commit;
+    ControllerHandle parent,ready,commit,abort;
     bool validated=false,modify=false,startupAckRequired=false,cancelAckSupported=false,commitReceived=false;
     std::string record;
 } controllerChild;
@@ -214,7 +214,8 @@ struct ControllerLock {
         handle.value=CreateMutexW(&sa,FALSE,L"Global\\GlassPlatform.Controller.V1");LocalFree(sd);
         if(handle.value){const auto wait=WaitForSingleObject(handle.value,0);acquired=wait==WAIT_OBJECT_0||wait==WAIT_ABANDONED;}
     }
-    ~ControllerLock(){if(acquired)ReleaseMutex(handle.value);}
+    void Release() noexcept {if(acquired){ReleaseMutex(handle.value);acquired=false;}}
+    ~ControllerLock(){Release();}
 };
 std::wstring ControllerToken(){
     GUID id{};wchar_t text[40]{};
@@ -373,14 +374,13 @@ bool ParseControllerHandle(const std::wstring& text,HANDLE& result){
 
 bool IsControllerChild() noexcept {return controllerChild.validated;}
 
-bool GetControllerParentWindowRect(RECT& bounds) noexcept {
-    if(!IsControllerChild())return false;
-    struct Search {DWORD pid;RECT bounds{};bool found=false;} search{GetProcessId(controllerChild.parent.value)};
+static bool FindControllerWindow(DWORD pid,RECT& bounds,bool visibleOnly) noexcept {
+    struct Search {DWORD pid;bool visibleOnly;RECT bounds{};bool found=false;} search{pid,visibleOnly};
     if(!search.pid)return false;
     EnumWindows([](HWND window,LPARAM data)->BOOL {
         auto& result=*reinterpret_cast<Search*>(data);
         DWORD pid=0;GetWindowThreadProcessId(window,&pid);
-        if(pid!=result.pid||IsIconic(window))return TRUE;
+        if(pid!=result.pid||IsIconic(window)||(result.visibleOnly&&!IsWindowVisible(window)))return TRUE;
         wchar_t name[64]{};
         if(!GetClassNameW(window,name,64)||wcscmp(name,L"GlassSetupWindow")!=0)return TRUE;
         RECT rect{};
@@ -391,6 +391,14 @@ bool GetControllerParentWindowRect(RECT& bounds) noexcept {
     return search.found;
 }
 
+bool GetControllerParentWindowRect(RECT& bounds) noexcept {
+    return IsControllerChild()&&FindControllerWindow(GetProcessId(controllerChild.parent.value),bounds,false);
+}
+
+static DWORD WaitForControllerParent() noexcept {
+    HANDLE waits[]={controllerChild.commit.value,controllerChild.parent.value,controllerChild.abort.value};
+    return WaitForMultipleObjects(controllerChild.abort.value?3:2,waits,FALSE,30000);
+}
 
 bool BeginControllerChild(std::wstring& error) noexcept {
     try {
@@ -398,7 +406,7 @@ bool BeginControllerChild(std::wstring& error) noexcept {
         if(!argv)return false;
         std::vector<std::wstring> args;for(int i=1;i<argc;++i)args.emplace_back(argv[i]);LocalFree(argv);
         bool requested=false;
-        std::wstring parent,ready,commit,record,layout,catalog;
+        std::wstring parent,ready,commit,abort,record,layout,catalog;
         for(size_t i=0;i<args.size();++i){
             if(args[i]==L"--controller-child")requested=true;
             else if(args[i]==L"--controller-startup-ack")controllerChild.startupAckRequired=true;
@@ -406,6 +414,7 @@ bool BeginControllerChild(std::wstring& error) noexcept {
             else if(i+1<args.size()&&args[i]==L"--controller-parent")parent=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-ready")ready=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-commit")commit=args[++i];
+            else if(i+1<args.size()&&args[i]==L"--controller-abort")abort=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-record")record=args[++i];
             else if(i+1<args.size()&&args[i]==L"--source-layout")layout=args[++i];
             else if(i+1<args.size()&&args[i]==L"--controller-catalog")catalog=args[++i];
@@ -424,7 +433,10 @@ bool BeginControllerChild(std::wstring& error) noexcept {
         controllerChild.record.assign(record.begin(),record.end());
         const auto self=GlassMaintenanceCache::ControllerFileForRecord(controllerChild.record,L"GlassSetup.exe");
         if(self.empty()||!PathsEqualCanonical(self,ModulePath()))return false;
-        // Only the three explicit inherited handles belong to this protocol.
+        if(!abort.empty()&&(!ParseControllerHandle(abort,controllerChild.abort.value)||
+           controllerChild.abort.value==controllerChild.parent.value||controllerChild.abort.value==controllerChild.ready.value||
+           controllerChild.abort.value==controllerChild.commit.value))return false;
+        if(controllerChild.abort.value&&!SetHandleInformation(controllerChild.abort.value,HANDLE_FLAG_INHERIT,0))return false;
         SetHandleInformation(controllerChild.parent.value,HANDLE_FLAG_INHERIT,0);
         SetHandleInformation(controllerChild.ready.value,HANDLE_FLAG_INHERIT,0);
         SetHandleInformation(controllerChild.commit.value,HANDLE_FLAG_INHERIT,0);
@@ -437,8 +449,8 @@ bool BeginControllerChild(std::wstring& error) noexcept {
 bool CompleteControllerChild(bool windowReady) noexcept {
     if(!controllerChild.validated)return true;
     if(!windowReady||!SetEvent(controllerChild.ready.value))return false;
-    HANDLE waits[]={controllerChild.commit.value,controllerChild.parent.value};
-    if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0)return false;
+    const auto wait=WaitForControllerParent();
+    if(wait!=WAIT_OBJECT_0){GlassInstallLog::LineFormat(L"Controller initial commit wait: 0x%08lX",wait);return false;}
     // Recheck the atomic active pointer after the parent has committed it.
     const bool committed=GlassMaintenanceCache::ReadControllerRecord()==controllerChild.record&&
         (!controllerChild.startupAckRequired||ResetEvent(controllerChild.commit.value));
@@ -457,10 +469,13 @@ void SignalControllerStartupCancellation() noexcept {
 bool ConfirmControllerStartup(bool ready) noexcept {
     if(!IsControllerChild()||!controllerChild.startupAckRequired)return ready; // Validated v1 parent compatibility.
     if(!ready||!SetEvent(controllerChild.ready.value))return false;
-    HANDLE waits[]={controllerChild.commit.value,controllerChild.parent.value};
-    return WaitForMultipleObjects(2,waits,FALSE,30000)==WAIT_OBJECT_0&&
+    GlassInstallLog::Line(L"Controller child startup ready; waiting for acceptance");
+    const auto wait=WaitForControllerParent();
+    const bool accepted=wait==WAIT_OBJECT_0&&
         GlassMaintenanceCache::ReadControllerRecord(L"Confirmed")==controllerChild.record&&
         GlassMaintenanceCache::ReadControllerRecord()==controllerChild.record;
+    GlassInstallLog::LineFormat(L"Controller child acceptance: wait=0x%08lX accepted=%d",wait,accepted?1:0);
+    return accepted;
 }
 
 ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool modify,const std::wstring& product,std::wstring& error) noexcept {
@@ -530,23 +545,24 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         ControllerCatalogSnapshot catalogSnapshot;
         if(!catalogSnapshot.Write()){error=L"Cannot snapshot the controller catalog";return ControllerTransition::Failed;}
         SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
-        ControllerHandle ready,commit,parent;
+        ControllerHandle ready,commit,parent,abort;
         ready.value=CreateEventW(&sa,TRUE,FALSE,nullptr);commit.value=CreateEventW(&sa,TRUE,FALSE,nullptr);
-        if(!ready.value||!commit.value||!DuplicateHandle(GetCurrentProcess(),GetCurrentProcess(),GetCurrentProcess(),&parent.value,
+        abort.value=CreateEventW(&sa,TRUE,FALSE,nullptr);
+        if(!ready.value||!commit.value||!abort.value||!DuplicateHandle(GetCurrentProcess(),GetCurrentProcess(),GetCurrentProcess(),&parent.value,
             SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,TRUE,0)){error=L"Cannot prepare controller handshake";return ControllerTransition::Failed;}
         STARTUPINFOEXW start{};start.StartupInfo.cb=sizeof(start);
         SIZE_T size=0;InitializeProcThreadAttributeList(nullptr,1,0,&size);
         std::vector<BYTE> attributes(size);start.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
         if(!InitializeProcThreadAttributeList(start.lpAttributeList,1,0,&size)){error=L"Cannot initialize handle allowlist";return ControllerTransition::Failed;}
         struct DeleteAttributes {LPPROC_THREAD_ATTRIBUTE_LIST list;~DeleteAttributes(){DeleteProcThreadAttributeList(list);}} deleteAttributes{start.lpAttributeList};
-        HANDLE inherited[]={parent.value,ready.value,commit.value};
+        HANDLE inherited[]={parent.value,ready.value,commit.value,abort.value};
         if(!UpdateProcThreadAttribute(start.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,inherited,sizeof(inherited),nullptr,nullptr)){
             error=L"Cannot restrict inherited handles";return ControllerTransition::Failed;}
         auto number=[](HANDLE h){return std::to_wstring(reinterpret_cast<uintptr_t>(h));};
         auto layout=GlassSetupSourceLayout::directory;
         if(layout.empty())layout=self.substr(0,self.find_last_of(L"\\/"));
         std::wstring command=ControllerQuote(target)+L" --controller-child --controller-startup-ack --controller-cancel-ack --no-self-update --controller-parent "+number(parent.value)+
-            L" --controller-ready "+number(ready.value)+L" --controller-commit "+number(commit.value)+
+            L" --controller-ready "+number(ready.value)+L" --controller-commit "+number(commit.value)+L" --controller-abort "+number(abort.value)+
             L" --controller-record "+std::wstring(record.begin(),record.end())+L" --source-layout "+ControllerQuote(layout)+
             L" --controller-catalog "+ControllerQuote(catalogSnapshot.path);
         if(modify){command+=L" --modify";if(!product.empty())command+=L" --product "+ControllerQuote(product);}
@@ -555,8 +571,12 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         if(!CreateProcessW(target.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT,nullptr,folder.c_str(),&start.StartupInfo,&process)){
             error=L"Cannot launch staged controller";return ControllerTransition::Failed;}
         ControllerHandle child;child.value=process.hProcess;CloseHandle(process.hThread);
+        struct NotifyAbort {HANDLE event;bool accepted=false;~NotifyAbort(){if(!accepted)(void)SetEvent(event);}} notify{abort.value};
+        GlassInstallLog::LineFormat(L"Controller launch: parent=%lu child=%lu target=%s",GetCurrentProcessId(),process.dwProcessId,target.c_str());
         HANDLE waits[]={ready.value,child.value};
-        if(WaitForMultipleObjects(2,waits,FALSE,30000)!=WAIT_OBJECT_0){error=L"New controller did not acknowledge readiness";return ControllerTransition::Failed;}
+        const auto windowWait=WaitForMultipleObjects(2,waits,FALSE,30000);
+        GlassInstallLog::LineFormat(L"Controller initial readiness: wait=0x%08lX",windowWait);
+        if(windowWait!=WAIT_OBJECT_0){error=L"New controller did not acknowledge readiness";return ControllerTransition::Failed;}
         if((!previous.empty()&&!WriteControllerRecord(L"Previous",previous))||!WriteControllerRecord(L"Active",record)){
             error=L"Cannot commit active controller";return ControllerTransition::Failed;}
         if(!ResetEvent(ready.value)||!SetEvent(commit.value)){
@@ -571,7 +591,10 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
         // joined; the process can still be alive. Legacy children signal only
         // READY, or exit with the explicit cancellation code.
         const bool cancellationSignal=startupWait==WAIT_OBJECT_0 && WaitForSingleObject(commit.value,0)==WAIT_OBJECT_0;
-        if(cancellationSignal||startupWait!=WAIT_OBJECT_0||!WriteControllerRecord(L"Confirmed",record)) {
+        const auto confirmedBefore=ReadControllerRecord(L"Confirmed");
+        const bool confirmed=!cancellationSignal&&startupWait==WAIT_OBJECT_0&&WriteControllerRecord(L"Confirmed",record);
+        GlassInstallLog::LineFormat(L"Controller startup readiness: wait=0x%08lX confirmed=%d cancelled=%d",startupWait,confirmed?1:0,cancellationSignal?1:0);
+        if(!confirmed) {
             DWORD exitCode=0;
             const bool cancelled=cancellationSignal || (startupWait==WAIT_OBJECT_0+1 &&
                 GetExitCodeProcess(child.value,&exitCode) && exitCode==ERROR_CANCELLED);
@@ -586,16 +609,31 @@ ControllerTransition EnsureCurrentController(const std::wstring& downloaded,bool
                 error=L"Controller cancellation rollback failed; journal retained for recovery";
                 return ControllerTransition::Failed;
             }
-            (void)WriteControllerRecord(L"Rejected",record);
+            if(confirmedBefore!=record)(void)WriteControllerRecord(L"Rejected",record);
             if(!previous.empty())(void)WriteControllerRecord(L"Active",previous);
             else DeleteFileW((Root()+L"\\Installer\\Active").c_str());
             error=L"Controller startup confirmation failed; journal retained for recovery";
             return ControllerTransition::Failed;
         }
-        if(!DeleteFileW((Root()+L"\\Installer\\Pending").c_str())||!SetEvent(commit.value)) {
+        if(!SetEvent(commit.value)) {
+            if(confirmedBefore.empty()) DeleteFileW((Root()+L"\\Installer\\Confirmed").c_str());
+            else (void)WriteControllerRecord(L"Confirmed",confirmedBefore);
+            if(previous.empty()) DeleteFileW((Root()+L"\\Installer\\Active").c_str());
+            else (void)WriteControllerRecord(L"Active",previous);
             error=L"Controller startup acceptance failed";return ControllerTransition::Failed;
         }
-        GlassInstallLog::Line(L"Controller handoff startup confirmed; product inspection is permitted");
+        notify.accepted=true;
+        if(!DeleteFileW((Root()+L"\\Installer\\Pending").c_str()))
+            GlassInstallLog::Line(L"Controller accepted; pending journal cleanup deferred");
+        lock.Release();
+        GlassInstallLog::Line(L"Controller handoff startup confirmed; waiting for replacement window");
+        RECT bounds{};
+        const auto showDeadline=GetTickCount64()+15000;
+        bool visible=false;
+        do {
+            visible=FindControllerWindow(process.dwProcessId,bounds,true);
+        } while(!visible&&GetTickCount64()<showDeadline&&WaitForSingleObject(child.value,50)==WAIT_TIMEOUT);
+        GlassInstallLog::LineFormat(L"Controller replacement window: visible=%d",visible?1:0);
         return ControllerTransition::Transferred;
     }catch(...){error=L"Controller transition failed";return ControllerTransition::Failed;}
 }

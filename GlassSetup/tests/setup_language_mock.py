@@ -7,10 +7,13 @@ base=Path(__file__).resolve().parents[1]
 s=(base/'src/main.cpp').read_text(encoding='utf-8')
 code=s[s.index('constexpr wchar_t kSetupLanguageKey[]'):s.index('\nstd::wstring Text(UINT id)')]
 gate=s[s.index('    void BeginInitialFlow()'):s.index('    void BeginStartup()')]
-assert 'gSavedSetupLanguage && Shared::GlassInstallerLaunch::IsEulaAccepted(identity.c_str())' in gate
+assert 'languageConfirmed && Shared::GlassInstallerLaunch::IsEulaAccepted(setupIdentity_.c_str())' in gate
 assert gate.index('SetupLicenseIdentity()') < gate.index('languageActive_=true')
-assert 'if (!LanguagePreview())' in gate
-assert 'LanguageNativePreview() || !IsWebView2RuntimeInstalled()' in gate
+assert 'controllerLanguagePending_=!languageConfirmed' in gate
+assert 'LanguageNativePreview()' in gate and 'IsWebView2RuntimeInstalled()' not in gate
+identity=s[s.index('std::wstring SetupLicenseIdentity()'):s.index('bool SetupLanguageConfirmed(')]
+assert 'SelfFileVersion()' in identity and 'SelfProductVersion()' not in identity
+assert 'CALG_SHA_256' in identity and identity.count('Resource(')==3
 assert 'WizardAssets::kLanguageDocumentUrl' in gate and 'LanguageWebFailure()' in gate
 assert 'case kBeginStartup: BeginInitialFlow();' in s
 commit=s[s.index('    void CompleteLanguageSelection()'):s.index('    void SubmitLanguage()')]
@@ -18,6 +21,8 @@ assert commit.index('SaveSetupLanguage(languageChoice_)') < commit.index('gLangu
 assert 'LanguageWebFailure(); return;' in commit or 'return;' in commit[:commit.index('gLanguage=languageChoice_')]
 assert 'languageConfirmPending_' in s and 'case kLanguageConfirm:' in s
 assert 'SetThreadUILanguage(gLanguage)' in commit
+assert 'MarkSetupLanguageConfirmed(setupIdentity_)' in commit
+assert 'MarkEulaAccepted' not in commit
 assert 'IDR_LANGUAGE_PAGE RCDATA "language-selection.html"' in (base/'res/GlassSetup.rc').read_text(encoding='utf-8')
 assert 'IDR_LANGUAGE_PAGE' not in (base/'GlassUnins/GlassUnins.rc').read_text(encoding='utf-8')
 cpp=r'''

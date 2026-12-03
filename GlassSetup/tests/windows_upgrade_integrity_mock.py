@@ -9,13 +9,16 @@ start=s.index('[[nodiscard]] bool ExpectedAbsentWin11Component(')
 end=s.index('\n} // namespace',start)
 source=s[start:end]
 cpp=r'''
+#include <atomic>
 #include <cassert>
 #include <cwchar>
 #include <string>
 #include <vector>
 #include <iostream>
+#ifndef _WIN32
 #define _wcsicmp wcscasecmp
 #define _countof(x) (sizeof(x)/sizeof((x)[0]))
+#endif
 using DWORD=unsigned;using UINT=unsigned;using MSIHANDLE=unsigned;using BYTE=unsigned char;
 constexpr UINT ERROR_SUCCESS=0, MSIDBOPEN_READONLY=0, INSTALLSTATE_ABSENT=2, INSTALLSTATE_LOCAL=3, INSTALLSTATE_UNKNOWN=static_cast<UINT>(-1);
 constexpr int MAX_PATH=260,GetFileExInfoStandard=0;
@@ -25,6 +28,7 @@ enum class Reason { FileMissing, FileSizeMismatch, FileHashMismatch, SignatureMi
 struct ProductReport {bool damaged=false;std::wstring installedPayloadVersion;};
 std::vector<FileCheck> input; UINT componentState=INSTALLSTATE_ABSENT; std::wstring checkedPath;
 namespace GlassInstallUtil {DWORD build=19045;DWORD WindowsBuildNumber(){return build;}}
+namespace GlassInstallLog {template<class... T> void LineFormat(const wchar_t*,T...) {}}
 UINT MsiOpenDatabaseW(const wchar_t*,UINT,MSIHANDLE* h){*h=1;return 0;}
 void MsiCloseHandle(MSIHANDLE){}
 std::wstring QueryFileVersion(MSIHANDLE,const wchar_t*){return {};}
@@ -39,9 +43,10 @@ void AddReason(ProductReport& r,Reason){r.damaged=true;}
 ''' + source + r'''
 int main(){
  input={{L"component",L"ExplorerCompat.dll",L"GLASS_WINDOWS_BUILD >= 22000"}};
- ProductReport r; assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false)&&!r.damaged);
- GlassInstallUtil::build=22000;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false)&&r.damaged);
- componentState=INSTALLSTATE_LOCAL;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false)&&!r.damaged);
+  std::atomic_bool cancel{false};
+  ProductReport r; assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged);
+ GlassInstallUtil::build=22000;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&r.damaged);
+ componentState=INSTALLSTATE_LOCAL;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged);
  assert(checkedPath==L"C:\\Glass\\ExplorerCompat.dll"); // component keypath may be another file
  std::cout<<"PASS: same conditional MSI is healthy on Win10 and missing/damaged on Win11; component keypath handled\n";
 }

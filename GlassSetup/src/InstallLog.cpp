@@ -113,17 +113,21 @@ std::wstring Directory() noexcept {
     return gLogDir;
 }
 
-std::wstring NextMsiVerboseLogPath(const wchar_t* msiLabel) noexcept {
+std::wstring NextMsiVerboseLogPath(const wchar_t* msiTag) noexcept {
     if (gLogDir.empty()) Initialize();
     if (gLogDir.empty()) return {};
     if (gSessionStamp.empty()) gSessionStamp = FileStamp();
     const unsigned id = ++gMsiLogSerial;
-    wchar_t name[MAX_PATH]{};
-    swprintf_s(name, L"GlassSetup-msi-%s_%u_%s.log", gSessionStamp.c_str(), id,
-        msiLabel ? msiLabel : L"msi");
-    for (wchar_t* p = name; *p; ++p) {
-        if (*p == L' ' || *p == L'(' || *p == L')') *p = L'_';
+    wchar_t tag[81]{};
+    bool hasAsciiName=false;
+    if (msiTag) for (size_t i=0; i<80 && msiTag[i]; ++i) {
+        const wchar_t c=msiTag[i];
+        const bool alphanumeric=(c>=L'A'&&c<=L'Z')||(c>=L'a'&&c<=L'z')||(c>=L'0'&&c<=L'9');
+        hasAsciiName=hasAsciiName||alphanumeric;
+        tag[i]=alphanumeric||c==L'-'?c:L'_';
     }
+    wchar_t name[MAX_PATH]{};
+    swprintf_s(name,L"GlassSetup-msi-%s_%u_%s.log",gSessionStamp.c_str(),id,hasAsciiName?tag:L"msi");
     return gLogDir + L"\\" + name;
 }
 

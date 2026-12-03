@@ -83,6 +83,7 @@ constexpr UINT_PTR kInstallTimer = 1, kFadeTimer = 2, kHeroTimer = 3, kStartupPo
 constexpr UINT kInstallTimerMs = 16, kHeroTimerMs = 50;
 // Предел ожидания WebView2 перед проверкой версий: зависший WebView2 не держит мастер.
 constexpr UINT kWebWaitTimeoutMs = 10000;
+constexpr UINT_PTR kCheckingCloseTimer = 11;
 constexpr ULONGLONG kMarqueePeriodMs = 1400;
 constexpr double kProgressSmoothTauMs = 120.0;
 constexpr ULONGLONG kRollbackFinishMs = 900;
@@ -250,8 +251,8 @@ std::wstring SelfFileVersion() {
 // if a publisher accidentally keeps ProductVersion unchanged. No handoff token
 // or legacy machine-wide boolean is allowed to accept these terms.
 std::wstring SetupLicenseIdentity() {
-    const auto version=SelfProductVersion();
-    if (version.empty() || version.size()>128) return {};
+    const auto version=SelfFileVersion();
+    if (version.empty()) return {};
     HCRYPTPROV provider=0;
     HCRYPTHASH hash=0;
     if (!CryptAcquireContextW(&provider,nullptr,nullptr,PROV_RSA_AES,CRYPT_VERIFYCONTEXT)) return {};
@@ -273,6 +274,26 @@ std::wstring SetupLicenseIdentity() {
     constexpr wchar_t hex[]=L"0123456789abcdef";
     for (BYTE value:digest) { identity+=hex[value>>4]; identity+=hex[value&15]; }
     return identity;
+}
+
+bool SetupLanguageConfirmed(const std::wstring& identity) {
+    if (!gSavedSetupLanguage || identity.empty()) return false;
+    wchar_t saved[128]{};
+    DWORD bytes=sizeof(saved);
+    return RegGetValueW(HKEY_CURRENT_USER,kSetupLanguageKey,L"SetupLanguageIdentity",RRF_RT_REG_SZ,
+        nullptr,saved,&bytes)==ERROR_SUCCESS && identity==saved;
+}
+
+bool MarkSetupLanguageConfirmed(const std::wstring& identity) {
+    if (identity.empty()) return false;
+    HKEY key=nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,kSetupLanguageKey,0,nullptr,REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS) return false;
+    const DWORD bytes=static_cast<DWORD>((identity.size()+1)*sizeof(wchar_t));
+    const LONG result=RegSetValueExW(key,L"SetupLanguageIdentity",0,REG_SZ,
+        reinterpret_cast<const BYTE*>(identity.c_str()),bytes);
+    RegCloseKey(key);
+    return result==ERROR_SUCCESS;
 }
 
 struct ParsedVersion {
@@ -318,12 +339,7 @@ int CompareVersions(const ParsedVersion& left, const ParsedVersion& right) noexc
 }
 
 bool VersionOlder(const std::wstring& installed, const std::wstring& latest) {
-    for(const auto* text:{&installed,&latest})for(wchar_t c:*text)
-        if(static_cast<unsigned>(c)>127)return false;
-    GlassPackageRules::Version a{},b{};
-    return GlassPackageRules::ParseVersion(std::string(installed.begin(),installed.end()),a) &&
-        GlassPackageRules::ParseVersion(std::string(latest.begin(),latest.end()),b) &&
-        GlassPackageRules::Compare(a,b)<0;
+    return GlassPackageRules::CompareVersionText(installed,latest).value_or(0)<0;
 }
 
 std::string JsonStringField(const std::string& json, const char* name) {
@@ -1233,7 +1249,7 @@ public:
         SetWindowPos(window,nullptr,finalX,finalY,finalWidth,finalHeight,SWP_NOZORDER | SWP_NOACTIVATE);
         // A controller child stays behind its parent until its own WebView is
         // ready (or a real fallback is needed); the parent keeps its last page.
-        controllerWindowDeferred_=IsControllerChild() && inheritPosition;
+        controllerWindowDeferred_=IsControllerChild();
         if (!controllerWindowDeferred_) ShowWindow(window, show);
         // Paint an already visible first window before starting expensive work.
         if (!controllerWindowDeferred_) UpdateWindow(window);
@@ -1256,6 +1272,9 @@ public:
         if(vendorMetadataThread_.joinable())vendorMetadataThread_.join();
         if(catalogRetryThread_.joinable())catalogRetryThread_.join();
         downloads_.Join();
+        web_.Close();
+        banner_.reset();
+        bannerStream_.Reset();
     }
     // Бит 1 — кнопка мыши, бит 2 — перетаскивание окна. Таймер тура стоит, пока захват не отпущен.
     void SetDebugDemoHold(unsigned bit, bool active) noexcept {
@@ -1323,8 +1342,8 @@ private:
     bool bannerLoaded_ = false;
     WizardUi::WebHost web_;
     WizardUi::ErrorDetails errorDetails_;
-    bool accepted_ = false, closing_ = false, webReady_ = false, webBridgeReady_ = false;
-    bool webStartupExpected_ = false;
+    bool accepted_ = false, closing_ = false, webReady_ = false, webBridgeReady_ = false, webDocumentReady_ = false;
+    bool webStartupExpected_ = false, bootstrapRuntimeIfWebFails_ = false;
     bool reuseLanguageWeb_ = false, controllerWindowDeferred_ = false, nativeStartupFallback_ = false;
     bool webInitPosted_ = false;          // kInitWebView уже поставлен в очередь
     bool versionCheckAwaitingWeb_ = false; // проверка версий отложена до готовности WebView2
@@ -1360,7 +1379,9 @@ private:
     std::atomic_bool startupStop_{false};
     StartupResult startupResult_;
     bool startupReady_ = false, startupPending_ = true, startupStarted_ = false;
-    bool controllerStartupCancelled_ = false;
+    bool controllerStartupCancelled_ = false, controllerStartupAccepted_ = false, themeDetoursInstalled_ = false;
+    bool controllerLanguagePending_ = false;
+    std::wstring setupIdentity_;
     bool controlsReady_ = false;
     // The language gate is in this window, before discovery and localized controls.
     bool languageActive_ = false, languageWebPending_ = false, languageWebReady_ = false, languageConfirmPending_ = false;
@@ -1413,9 +1434,14 @@ private:
     bool cleanupPlatformEligible_=false,cleanupOgEligible_=false;
     std::atomic<std::uint64_t> setupDownloadBytes_{0},setupDownloadTotal_{0};
     std::wstring checkingStatus_;
+    bool checkingClosePending_ = false;
     bool versionCheckStarted_ = false, versionCheckHandled_ = false, controllerCheckHandled_ = false;
+    bool controllerTransitionPending_ = false;
+    std::atomic_bool controllerTransitionReady_{false};
+    ControllerTransition controllerTransitionResult_ = ControllerTransition::Failed;
+    std::wstring controllerTransitionError_;
     bool errorRecoverable_ = false; // Page::Error offers Retry and Continue
-    bool suppressFooterButtons_ = false; // Cache handoff blocks the UI thread; no footer captions until it returns
+    bool suppressFooterButtons_ = false;
     bool selfUpdateSkipped_ = false; // Continue already chose the current Setup this launch
     std::thread catalogRetryThread_;
     std::atomic_bool catalogRetrying_{false};
@@ -1651,6 +1677,11 @@ private:
         } catch (...) {
             result.ok=false;
         }
+        if (!startupStop_.load(std::memory_order_acquire) && SUCCEEDED(com)) {
+            InstallLog::LineFormat(L"Local setup startup complete: pid=%lu success=%d",GetCurrentProcessId(),result.ok?1:0);
+            if (result.ok) result.ok=FinalizeControllerStartup(true);
+            else if (!IsControllerChild()) (void)FinalizeControllerStartup(false);
+        }
         if (SUCCEEDED(com)) CoUninitialize();
         {
             // Synchronize posting with window destruction: never post to an HWND
@@ -1706,8 +1737,9 @@ private:
         SendMessageW(languageCombo_,CB_SETCURSEL,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN?0:1,0);
         ShowWindow(languageLabel_,SW_SHOW); ShowWindow(languageHint_,SW_SHOW); ShowWindow(languageCombo_,SW_SHOW);
         EnableWindow(languageNext_,TRUE);
-        SetFocus(languageCombo_);
         InvalidateRect(window,nullptr,FALSE);
+        if (controllerStartupAccepted_) ShowDeferredControllerWindow();
+        SetFocus(languageCombo_);
     }
     void LanguageWebReady() {
         if (!languageActive_ || !languageWebPending_ || closing_) return;
@@ -1719,6 +1751,7 @@ private:
         languageWebPending_=false; languageWebReady_=true;
         ShowWindow(languageHost_,SW_SHOWNA); web_.SetVisible(true);
         EnableWindow(languageNext_,TRUE);
+        if (controllerStartupAccepted_) ShowDeferredControllerWindow();
         web_.Focus();
     }
     void LanguageWebMessage(const std::wstring& message) {
@@ -1736,7 +1769,7 @@ private:
         KillTimer(window,kLanguageWebTimer);
         languageConfirmPending_=false;
         if (!LanguagePreview()) {
-            if (!SaveSetupLanguage(languageChoice_)) {
+            if (!SaveSetupLanguage(languageChoice_) || !MarkSetupLanguageConfirmed(setupIdentity_)) {
                 MessageBoxW(window,PRIMARYLANGID(languageChoice_)==LANG_RUSSIAN
                     ? L"Не удалось сохранить язык установщика. Проверьте доступ к реестру и повторите попытку."
                     : L"The setup language could not be saved. Check registry access and try again.",
@@ -1757,7 +1790,14 @@ private:
         if (!reuseLanguageWeb_ && languageHost_) { DestroyWindow(languageHost_); languageHost_=nullptr; }
         languageLabel_=languageHint_=languageCombo_=languageNext_=languageCancel_=nullptr;
         InvalidateRect(window,nullptr,FALSE);
-        BeginStartup();
+        if (startupStarted_) {
+            startupResult_.eulaText=Utf8(Resource(IDR_EULA,gLanguage));
+            startupResult_.eulaText+=L"\r\n\r\n────────────────────────────────\r\n"+
+                Text(IDS_GPL_APPENDIX)+L"\r\n\r\n"+Utf8(Resource(IDR_GPL));
+            InitializeControls();
+            PostWebViewInit();
+            CompleteStartupIfReady();
+        } else BeginStartup();
     }
     void SubmitLanguage() {
         if (languageWebPending_ || languageConfirmPending_) return;
@@ -1771,21 +1811,19 @@ private:
     }
     void BeginInitialFlow() {
         if (closing_ || startupStarted_ || languageActive_) return;
-        // Tours always preview this page, independent of saved choice/consent.
-        if (!LanguagePreview()) {
-            // A validated controller child continues the same launch. The parent
-            // already passed the language gate and persisted the choice; this is
-            // not EULA acceptance and does not bypass the license page.
-            if (IsControllerChild() && gSavedSetupLanguage) {
-                InstallLog::Line(L"Continuing validated controller handoff with saved setup language");
-                BeginStartup(); return;
-            }
-            const auto identity=SetupLicenseIdentity();
-            if (gSavedSetupLanguage && Shared::GlassInstallerLaunch::IsEulaAccepted(identity.c_str())) {
-                BeginStartup(); return;
-            }
+        themeDetoursInstalled_=WizardTheme::InstallDetours();
+        setupIdentity_=SetupLicenseIdentity();
+        const bool languageConfirmed=SetupLanguageConfirmed(setupIdentity_);
+        if (IsControllerChild()) {
+            controllerLanguagePending_=!languageConfirmed;
+            BeginStartup(); return;
         }
-        ShowDeferredControllerWindow(); // A missing saved choice still needs an interactive gate.
+        if (!LanguagePreview() && languageConfirmed && Shared::GlassInstallerLaunch::IsEulaAccepted(setupIdentity_.c_str())) {
+            BeginStartup(); return;
+        }
+        BeginLanguageSelection();
+    }
+    void BeginLanguageSelection() {
         languageActive_=true; languageChoice_=gLanguage;
         languageHost_=Control(L"STATIC",L"",WS_CLIPCHILDREN|WS_CLIPSIBLINGS,IDC_WEBHOST,WS_EX_CONTROLPARENT);
         // The label precedes the combo in tab order for native accessibility.
@@ -1809,7 +1847,7 @@ private:
         UpdateLanguageLabels(); LayoutLanguage();
         ShowWindow(languageNext_,SW_SHOW); ShowWindow(languageCancel_,SW_SHOW);
         // Native tour must never create or probe a WebView, even for this page.
-        if (LanguageNativePreview() || !IsWebView2RuntimeInstalled()) { LanguageWebFailure(); return; }
+        if (LanguageNativePreview()) { LanguageWebFailure(); return; }
         languageWebPending_=true;
         EnableWindow(languageNext_,FALSE);
         if (!SetTimer(window,kLanguageWebTimer,kWebWaitTimeoutMs,nullptr)) { LanguageWebFailure(); return; }
@@ -1830,7 +1868,6 @@ private:
 #ifdef _DEBUG
         // Native preview never starts discovery/update/MSI/runtime workers or WebView.
         if (HasCommandLineSwitch(L"--demo-native")) {
-            (void)WizardTheme::InstallDetours();
             InitializeControls();
             startupPending_=false;
             inspectReady_.store(true,std::memory_order_release); // Synthetic empty inventory for preview only.
@@ -1840,8 +1877,7 @@ private:
             return;
         }
 #endif
-        // Attach Detours on the UI thread before any worker can enter uxtheme.
-        const bool themed=WizardTheme::InstallDetours();
+        const bool themed=themeDetoursInstalled_;
         bool slowStartup=false;
 #ifdef _DEBUG
         slowStartup=HasCommandLineSwitch(L"--debug-slow-startup");
@@ -1856,21 +1892,17 @@ private:
         } catch (...) {
             workerStarted=false;
         }
-        InitializeControls();
+        if (!controllerLanguagePending_) {
+            InitializeControls();
+            PostWebViewInit();
+        }
         if (!workerStarted) {
-            ShowDeferredControllerWindow();
             startupPending_=false;
-            errorRecoverable_=false;
-            errorReason_=Text(IDS_STARTUP_FAILED);
-            SetPage(Page::Error);
+            if (IsControllerChild()) { DestroyWindow(window); return; }
+            if (!webStartupExpected_) webError_=E_FAIL;
+            ShowInstallError(Text(IDS_STARTUP_FAILED));
             return;
         }
-        // Keep the language WebView alive and navigate it to the wizard.
-        if (reuseLanguageWeb_ || IsWebView2RuntimeInstalled()) {
-            if (controllerWindowDeferred_ && !SetTimer(window,kControllerWebTimer,kWebWaitTimeoutMs,nullptr)) {
-                WebFailure(E_FAIL);
-            } else PostWebViewInit();
-        } else { nativeStartupFallback_=true; ShowDeferredControllerWindow(); InvalidateContent(); }
         // Fallback if the worker's PostMessage fails because the queue is full.
         SetTimer(window,kStartupPollTimer,100,nullptr);
         CompleteStartupIfReady();
@@ -1880,6 +1912,8 @@ private:
         if (webInitPosted_ || NativeDemo() || closing_) return;
         webInitPosted_=true;
         webStartupExpected_=true;
+        nativeStartupFallback_=false;
+        if (!SetTimer(window,kControllerWebTimer,kWebWaitTimeoutMs,nullptr)) { WebFailure(E_FAIL); return; }
         if (!PostMessageW(window,kInitWebView,0,0)) WebFailure(HRESULT_FROM_WIN32(GetLastError()));
     }
     // Стартовая загрузка: WebView2 показывает «бублик», кнопки мастера скрыты.
@@ -1894,11 +1928,7 @@ private:
         if (!closing_) ContinueVersionCheck();
     }
     void CompleteStartupIfReady() {
-        if (!startupPending_ || closing_) return;
-        // Do not ACK and dismiss the parent while the child WebView is still
-        // loading. The separate bounded timer routes a failure to native UI.
-        if (controllerWindowDeferred_ && webStartupExpected_ && SUCCEEDED(webError_) &&
-            (!webReady_ || !webBridgeReady_)) return;
+        if (!startupPending_ || languageActive_ || closing_) return;
         StartupResult result;
         {
             std::lock_guard<std::mutex> lock(startupMutex_);
@@ -1908,24 +1938,26 @@ private:
         }
         if (startupThread_.joinable()) startupThread_.join();
         KillTimer(window,kStartupPollTimer);
-        startupPending_=false;
-        // Queue on the UI STA BEFORE any terminal startup branch can return.
-        // A stale ARP command/startup failure must not strand the native page.
-        // Обычно WebView2 уже запущен из BeginStartup; повторного запроса не будет.
-        const bool runtimeInstalled=result.runtimeInstalled||webInitPosted_;
-        if (runtimeInstalled) PostWebViewInit();
-        if (!result.ok) {
-            (void)FinalizeControllerStartup(false);
-            errorRecoverable_=false;
-            errorReason_=Text(IDS_STARTUP_FAILED);
-            SetPage(Page::Error);
+        if (controllerLanguagePending_ && result.ok) {
+            controllerLanguagePending_=false;
+            controllerStartupAccepted_=true;
+            startupResult_=std::move(result);
+            startupReady_=true;
+            BeginLanguageSelection();
             return;
         }
-        if(!FinalizeControllerStartup(true)) {
-            errorRecoverable_=false;errorReason_=Text(IDS_STARTUP_FAILED);SetPage(Page::Error);return;
+        startupPending_=false;
+        bootstrapRuntimeIfWebFails_=!result.runtimeInstalled;
+        if (!result.ok) {
+            if (IsControllerChild()) { DestroyWindow(window); return; }
+            if (!webStartupExpected_) webError_=E_FAIL;
+            ShowInstallError(Text(IDS_STARTUP_FAILED));
+            return;
         }
+        controllerStartupAccepted_=true;
         platformVersion_=std::move(result.platformVersion);
         eulaText_=std::move(result.eulaText);
+        webState_.Reset();
         SetWindowTextW(eula_,eulaText_.c_str());
         installedSelection_=result.installed;
         installedSelection_.independentSettings=true;
@@ -1951,6 +1983,7 @@ private:
         if(launchCmd_.modify&&!launchCmd_.productCode.empty()&&MaintenanceProductAbsent(launchCmd_.productCode)) {
             InstallLog::Line(L"Obsolete ARP Modify command refused: product is no longer registered");
             ShowInstallError(Text(IDS_ERR_PRODUCT_ALREADY_REMOVED));
+            ShowReadyControllerWindow();
             return;
         }
         if (launchCmd_.modify) {
@@ -1963,17 +1996,17 @@ private:
             ContinueVersionCheck();
             if (!maintenanceFocusProduct_.empty())
                 InstallLog::LineFormat(L"Maintenance focus product: %s",maintenanceFocusProduct_.c_str());
-        } else if(runtimeInstalled) {
+        } else if (bootstrapRuntimeIfWebFails_ && FAILED(webError_)) {
+            StartRuntimeInstallation();
+        } else {
 #ifdef _DEBUG
             if(debugDemoPending_){SetPage(Page::Welcome);MaybeStartDebugDemo();}
             else
 #endif
-                ContinueVersionCheck(); // Update the controller before exposing product choices.
-        } else {
-            // Среда ещё не стоит: бублик ожидания остаётся, загрузка идёт в фоне.
-            SetPage(Page::Welcome);
-            StartRuntimeInstallation();
+                ContinueVersionCheck();
         }
+        SyncWebViewState();
+        ShowReadyControllerWindow();
     }
     void Layout() {
         const bool modules=page_==Page::ModulesBusy;
@@ -2365,7 +2398,6 @@ private:
                 remoteVersion=std::to_wstring(v[0])+L"."+std::to_wstring(v[1])+L"."+std::to_wstring(v[2])+L"."+std::to_wstring(v[3]);
                 packageSize=asset->size;
                 if(targetVersion.empty()||VersionOlder(targetVersion,remoteVersion))targetVersion=remoteVersion;
-                if(rep&&rep->installed&&!rep->damaged&&!rep->installedPackageVersion.empty()&&VersionOlder(rep->installedPackageVersion,targetVersion))condition=GlassProducts::ProductCondition::UpdateAvailable;
             }}
             const bool openGlass=wcscmp(id,L"openglass")==0;
             const bool settings=wcscmp(id,L"settings64")==0||wcscmp(id,L"settings32")==0;
@@ -2381,11 +2413,14 @@ private:
             // newer remote MSI whose payload has not been inspected yet.
             const bool selectedLocal=!openGlass&&rep&&rep->sourceVerified&&targetVersion==rep->targetVersion;
             const std::wstring targetPayloadVersion=selectedLocal?rep->targetPayloadVersion:openGlass?targetVersion:settings?remotePayloadVersion:L"";
-            const bool hasUpdate=rep&&rep->installed&&(openGlass?
-                GlassOpenGlassRelease::PayloadUpdateAvailable(rep->installedPayloadVersion,targetPayloadVersion):
-                (!rep->installedPackageVersion.empty()&&!targetVersion.empty()&&VersionOlder(rep->installedPackageVersion,targetVersion)));
-            if(openGlass&&rep&&rep->installed&&!rep->damaged)
+            const auto msiOrder=!openGlass&&rep&&rep->installed?
+                GlassPackageRules::CompareVersionText(rep->installedPackageVersion,targetVersion):std::nullopt;
+            const bool hasUpdate=openGlass?rep&&rep->installed&&
+                GlassOpenGlassRelease::PayloadUpdateAvailable(rep->installedPayloadVersion,targetPayloadVersion):msiOrder.value_or(0)<0;
+            const bool sameVersionNativeFix=settings&&selectedLocal&&rep->nativeSourceDiffers&&msiOrder==0;
+            if (rep&&rep->installed&&!rep->damaged)
                 condition=hasUpdate?GlassProducts::ProductCondition::UpdateAvailable:GlassProducts::ProductCondition::Healthy;
+            const auto actionCondition=!openGlass&&hasUpdate?GlassProducts::ProductCondition::UpdateAvailable:condition;
             const bool resources=wcscmp(id,L"openglassResources")==0;
             const bool resourcesReady=GlassProducts::ResourcesApplyReady(selection_,os64,resourcesPrerequisiteReady_);
             GlassProducts::Selection pairedSelection{};pairedSelection.openGlass=true;
@@ -2407,7 +2442,6 @@ private:
             else if(legacyWindows&&(checked||!rep||!rep->installed)&&!removing)
                 offerWarning=GlassOpenGlassRelease::OlderThan23H2RiskText(russianUi);
             std::wstring warning=GlassProductUiPolicy::WarningText(preview.rows[GlassProductUiPolicy::Index(id)].warnings,russianUi,os64);
-            const auto action=GlassProducts::ActionForCondition(checked,condition);
             const UINT badgeId=ComponentBadgeId(condition);
             // Причины не смешиваются: у обновления своя причина, у повреждений — свои.
             std::wstring reasons=L"[";
@@ -2416,11 +2450,12 @@ private:
                 reasons+=JsStringLiteral(Text(IDS_COMP_OG_LATEST_VERSION_UNKNOWN));
                 firstReason=false;
             }
-            if (condition==GlassProducts::ProductCondition::UpdateAvailable) {
+            if ((!openGlass&&hasUpdate)||condition==GlassProducts::ProductCondition::UpdateAvailable) {
                 if(!firstReason)reasons+=L",";
                 reasons+=JsStringLiteral(Text(IDS_INSPECT_VERSION));
                 firstReason=false;
-            } else if (condition==GlassProducts::ProductCondition::NotInstalled&&!openGlass&&!resources) {
+            }
+            if (condition==GlassProducts::ProductCondition::NotInstalled&&!openGlass&&!resources) {
                 if(!firstReason)reasons+=L",";
                 // Initial selection is a recommendation, not a mandatory install lock.
                 // Returning a pending card to Available must remain an explicit choice.
@@ -2431,7 +2466,7 @@ private:
                 reasons+=JsStringLiteral(Text(IDS_COMP_OG_RESIDUAL));
                 if(!rep->residualSafe)reasons+=L","+JsStringLiteral(Text(IDS_COMP_OG_RESIDUAL_UNVERIFIED));
                 firstReason=false;
-            } else if (rep) for (auto reason : rep->reasons) {
+            } else if (rep&&(!openGlass||condition!=GlassProducts::ProductCondition::UpdateAvailable)) for (auto reason : rep->reasons) {
                 const UINT reasonId=InspectReasonId(reason);
                 if (!reasonId) continue;
                 if (!firstReason) reasons+=L",";
@@ -2441,9 +2476,10 @@ private:
                     reasonText+=L": "+rep->registryValueNames;
                 reasons+=JsStringLiteral(reasonText);
             }
-            if(rep&&rep->nativeSourceDiffers) {
+            if(sameVersionNativeFix) {
                 if(!firstReason)reasons+=L",";
                 reasons+=JsStringLiteral(Text(IDS_COMP_GS_SAME_VERSION_FIX));
+                firstReason=false;
             }
             if(resources&&!resourcesReady) {
                 if(!firstReason)reasons+=L",";
@@ -2475,9 +2511,9 @@ private:
                 L",\"legacyWindows\":"+(legacyWindows?L"true":L"false")+
                 L",\"offerWarning\":"+JsStringLiteral(offerWarning)+
                 L",\"recommendationEligible\":"+(((openGlass||resources)&&!hasUpdate&&!(resources&&rep&&rep->installed&&rep->damaged))?L"false":L"true")+
-                L",\"recommended\":"+((rep&&rep->nativeSourceDiffers&&!openGlass&&!resources)?L"true":L"false")+
-                L",\"nativeSourceCompared\":"+((rep&&rep->nativeSourceCompared)?L"true":L"false")+
-                L",\"nativeSourceDiffers\":"+((rep&&rep->nativeSourceDiffers)?L"true":L"false")+
+                 L",\"recommended\":"+(sameVersionNativeFix?L"true":L"false")+
+                 L",\"nativeSourceCompared\":"+((rep&&rep->nativeSourceCompared)?L"true":L"false")+
+                 L",\"nativeSourceDiffers\":"+(sameVersionNativeFix?L"true":L"false")+
                 L",\"updateAvailable\":"+(hasUpdate?L"true":L"false")+
                 L",\"dependencyMissing\":"+(resources&&!resourcesReady?L"true":L"false")+
                 L",\"pairedApplySupported\":"+(pairedApply?L"true":L"false")+
@@ -2501,10 +2537,10 @@ private:
                 L",\"downloadRequired\":"+(DownloadRequiredLocked(catalogIndex==5?6u:static_cast<std::size_t>(catalogIndex))?L"true":L"false")+
                 L",\"localPackageVersion\":"+JsStringLiteral(rep&&rep->sourceVerified?rep->targetVersion:L"")+
                 L",\"packageSize\":"+std::to_wstring(packageSize)+
-                L",\"operation\":"+JsStringLiteral(removing?L"remove":condition==GlassProducts::ProductCondition::NotInstalled?L"install":condition==GlassProducts::ProductCondition::UpdateAvailable?L"update":L"repair")+
+                 L",\"operation\":"+JsStringLiteral(removing?L"remove":actionCondition==GlassProducts::ProductCondition::NotInstalled?L"install":actionCondition==GlassProducts::ProductCondition::UpdateAvailable?L"update":L"repair")+
                 L",\"badgeTone\":"+JsStringLiteral(ComponentBadgeTone(condition))+
                 L",\"lockTitle\":"+JsStringLiteral((locked && condition!=GlassProducts::ProductCondition::Healthy)?Text(IDS_COMP_MANDATORY):L"")+
-                L",\"state\":"+JsStringLiteral(Text(removing?IDS_COMP_STATE_REMOVE:ComponentStateId(checked,condition)))+
+                 L",\"state\":"+JsStringLiteral(Text(removing?IDS_COMP_STATE_REMOVE:ComponentStateId(checked,actionCondition)))+
                 L",\"reasons\":"+reasons+
                 L",\"checked\":"+(checked?L"true":L"false")+L",\"locked\":"+((locked && condition!=GlassProducts::ProductCondition::Healthy)?L"true":L"false")+
                 L",\"disabled\":"+(disabled?L"true":L"false")+
@@ -3292,6 +3328,10 @@ private:
             return;
         }
         InstallLog::Line(L"WebView2 Runtime installed");
+        bootstrapRuntimeIfWebFails_=false;
+        webInitPosted_=false;
+        webWaitDone_=false;
+        webError_=S_OK;
         PostWebViewInit();
         InvalidateContent();
 #ifdef _DEBUG
@@ -3310,8 +3350,6 @@ private:
         SetWindowTextW(cancel_,Text(IDS_CANCEL).c_str());
         const bool confirm=page_==Page::ConfirmCancel;
         const bool recovery=recoveryNow;
-        // A cached-controller restart waits on this thread. Painting must finish
-        // before that wait, and no footer caption may appear while it runs.
         const bool handoff=suppressFooterButtons_;
         const bool backVisible=!handoff && (recovery || ((page_==Page::License || page_==Page::Components || page_==Page::Certificate || page_==Page::FullCleanup || page_==Page::ModulesBusy || confirm)
             && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_)))));
@@ -3319,14 +3357,15 @@ private:
         // Правый угол занят другой кнопкой на готовых и подтверждающих страницах.
         // На откате и запуске отменять уже нечего: откат и есть отмена, запуск идёт после фиксации.
         // Recovery uses only Retry and Continue; Cancel stays hidden.
-        const bool cancelVisible=!handoff && !terminal && !recovery && !confirm && page_!=Page::Cancelling && page_!=Page::Launching;
+        const bool cancelVisible=!terminal && !recovery && !confirm && page_!=Page::Cancelling && page_!=Page::Launching;
         const bool demoLocked=demoControlsLocked && !terminal;
         ShowWindow(back_,backVisible?SW_SHOWNA:SW_HIDE);
         ShowWindow(next_,nextVisible?SW_SHOWNA:SW_HIDE);
         ShowWindow(cancel_,cancelVisible?SW_SHOWNA:SW_HIDE);
         EnableWindow(next_,!failurePending_ && !demoLocked && (page_!=Page::License || accepted_) && ComponentsReady());
         EnableWindow(back_,!demoLocked && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_))));
-        EnableWindow(cancel_,cancelVisible && !demoLocked && !runtimeCancel_.load());
+        EnableWindow(cancel_,cancelVisible && !controllerTransitionPending_ && !checkingClosePending_ &&
+            !demoLocked && !runtimeCancel_.load());
         const int defaultId=confirm?IDC_BACK:IDC_NEXT;
         SendMessageW(window,DM_SETDEFID,defaultId,0);
     }
@@ -3334,8 +3373,6 @@ private:
         suppressFooterButtons_=true;
         ApplyFooterButtons();
         if(!window)return;
-        // ShowWindow only hides the controls. The previous captions stay on the
-        // glass until this thread paints, and the handoff wait does not pump.
         InvalidateRect(window,nullptr,FALSE);
         UpdateWindow(window);
     }
@@ -3609,7 +3646,7 @@ private:
         return true;
     }
     void ContinueAfterLicenseCheck() {
-        accepted_=Shared::GlassInstallerLaunch::IsEulaAccepted(SetupLicenseIdentity().c_str());
+        accepted_=Shared::GlassInstallerLaunch::IsEulaAccepted(setupIdentity_.c_str());
         SendMessageW(accept_,BM_SETCHECK,accepted_?BST_CHECKED:BST_UNCHECKED,0);
         SetPage(accepted_?Page::Components:Page::License);
     }
@@ -3713,18 +3750,18 @@ private:
         InstallLog::Line(L"Checking: analyzing installed MSI products before maintenance");
         const bool os64=GlassInstallUtil::IsOs64Bit();
         try {
-        inspectThread_=std::thread([this,os64]() {
+        inspectThread_=std::thread([this,os64,target=window]() {
             GlassProductInspect::Inputs inspectIn;
             inspectIn.signerSha1=GlassProductInspect::QuerySelfSignerSha1();
             inspectIn.os64=os64;
             inspectIn.cancelled=&inspectStop_;
             auto report=GlassProductInspect::Run(inspectIn);
-            {
+            if (!inspectStop_.load(std::memory_order_acquire)) {
                 std::lock_guard<std::mutex> lock(inspectMutex_);
                 inspect_=std::move(report);
+                inspectReady_.store(true,std::memory_order_release);
             }
-            inspectReady_.store(true,std::memory_order_release);
-            if (window) PostMessageW(window,kInspectReady,0,0);
+            (void)PostMessageW(target,kInspectReady,0,0);
         });
         } catch(...) {
             errorRecoverable_=false;
@@ -3849,10 +3886,38 @@ private:
         InstallLog::Line(L"Conflict recheck passed; resuming setup version check");
         ContinueVersionCheck();
     }
-    bool TransitionController(const std::wstring& prepared) {
-        std::wstring error;
+    void StartControllerTransition(const std::wstring& prepared) {
+        controllerTransitionPending_=true;
         ConcealFooterForHandoff();
-        const auto result=EnsureCurrentController(prepared,maintenanceMode_,maintenanceFocusProduct_,error);
+        controllerTransitionReady_.store(false,std::memory_order_relaxed);
+        SetTimer(window,kStartupPollTimer,100,nullptr);
+        if (versionCheckThread_.joinable()) versionCheckThread_.join();
+        try {
+            versionCheckThread_=std::thread([this,target=window,prepared,modify=maintenanceMode_,product=maintenanceFocusProduct_]() {
+                const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+                if (SUCCEEDED(com)) {
+                    controllerTransitionResult_=EnsureCurrentController(prepared,modify,product,controllerTransitionError_);
+                    CoUninitialize();
+                } else {
+                    controllerTransitionResult_=ControllerTransition::Failed;
+                }
+                controllerTransitionReady_.store(true,std::memory_order_release);
+                (void)PostMessageW(target,kVersionCheckComplete,0,0);
+            });
+        } catch (...) {
+            controllerTransitionResult_=ControllerTransition::Failed;
+            controllerTransitionReady_.store(true,std::memory_order_release);
+            (void)PostMessageW(window,kVersionCheckComplete,0,0);
+        }
+    }
+    bool CompleteControllerTransition() {
+        if (!controllerTransitionReady_.load(std::memory_order_acquire)) return true;
+        if (versionCheckThread_.joinable()) versionCheckThread_.join();
+        KillTimer(window,kStartupPollTimer);
+        controllerTransitionPending_=false;
+        controllerCheckHandled_=true;
+        const auto result=controllerTransitionResult_;
+        const auto& error=controllerTransitionError_;
         if(result==ControllerTransition::Transferred || result==ControllerTransition::Cancelled) {
             suppressFooterButtons_=false;
             DestroyWindow(window);return true;
@@ -3969,12 +4034,13 @@ private:
             ShowInstallError(reason);
             return;
         }
-        // Bootstrapper checks the controller first. Only the final controller
-        // inspects product payloads; do not repeat that expensive scan across handoff.
-        if(!controllerCheckHandled_) {
-            controllerCheckHandled_=true;
-            if(TransitionController(result.preparedSetup))return;
-            if(!BeginProductInspection())return;
+        // Only the final controller inspects product payloads.
+        if (!controllerCheckHandled_) {
+            if (!IsControllerChild()) {
+                if (!controllerTransitionPending_) { StartControllerTransition(result.preparedSetup); return; }
+                if (CompleteControllerTransition()) return;
+            } else controllerCheckHandled_=true;
+            if (!BeginProductInspection()) return;
         }
         if(!inspectionApplied_)return;
         releaseCatalog_=result.catalog;
@@ -4295,7 +4361,23 @@ private:
         InvalidateRect(progress_,nullptr,FALSE); InvalidateFooter();
         if (now-lastWebPush_>=100) { lastWebPush_=now; SyncWebViewState(); }
     }
+    bool InterruptCheckingWorker(std::thread& worker) {
+        if (!worker.joinable()) return false;
+        const HANDLE handle=worker.native_handle();
+        if (WaitForSingleObject(handle,0)==WAIT_OBJECT_0) return false;
+        (void)CancelSynchronousIo(handle);
+        return true;
+    }
+    void CompleteCheckingClose() {
+        const bool inspectionPending=InterruptCheckingWorker(inspectThread_);
+        const bool versionPending=InterruptCheckingWorker(versionCheckThread_);
+        if (!inspectionPending && !versionPending) {
+            InstallLog::Line(L"Component check cancellation complete; closing setup");
+            DestroyWindow(window);
+        }
+    }
     void RequestClose() {
+        if (controllerTransitionPending_ || checkingClosePending_) return;
 #ifdef _DEBUG
         if (debugDemoActive_ || (debugDemoPending_ && page_==Page::Welcome)) {
             debugDemoHold_=0; KillTimer(window,kDebugDemoTimer); debugDemoActive_=false; debugDemoPending_=false;
@@ -4322,7 +4404,20 @@ private:
             }
             return;
         }
-        if (IsControllerChild() && startupPending_) {
+        if (page_==Page::Checking && (inspectThread_.joinable() || versionCheckThread_.joinable())) {
+            checkingClosePending_=true;
+            inspectStop_.store(true,std::memory_order_release);
+            versionCheckCancel_.store(true,std::memory_order_release);
+            InstallLog::Line(L"Component check cancellation requested; waiting for worker exit");
+            checkingStatus_=PRIMARYLANGID(gLanguage)==LANG_RUSSIAN?L"Отменяем проверку…":L"Cancelling checks…";
+            EnableWindow(cancel_,FALSE);
+            SyncWebViewState();
+            InvalidateContent();
+            SetTimer(window,kCheckingCloseTimer,100,nullptr);
+            CompleteCheckingClose();
+            return;
+        }
+        if (IsControllerChild() && startupPending_ && !controllerStartupAccepted_) {
             controllerStartupCancelled_=true;
             SignalControllerStartupCancellation();
         }
@@ -4332,18 +4427,21 @@ private:
         if (!controllerWindowDeferred_) return;
         controllerWindowDeferred_=false;
         KillTimer(window,kControllerWebTimer);
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW|RDW_ALLCHILDREN);
         ShowWindow(window,SW_SHOW);
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW|RDW_ALLCHILDREN);
     }
     void ShowReadyControllerWindow() {
-        if (webReady_ && webBridgeReady_) ShowDeferredControllerWindow();
+        if (controllerStartupAccepted_ && (webReady_ || nativeStartupFallback_)) ShowDeferredControllerWindow();
     }
     void WebFailure(HRESULT hr) {
+        KillTimer(window,kControllerWebTimer);
         reuseLanguageWeb_=false;
         nativeStartupFallback_=true;
-        ShowDeferredControllerWindow();
         webError_ = FAILED(hr) ? hr : E_FAIL;
-        webReady_ = false;
-        webBridgeReady_ = false; webState_.Reset();
+        InstallLog::LineFormat(L"Setup WebView2 fallback: hr=0x%08lX navigation=%d bridge=%d",webError_,webDocumentReady_?1:0,webBridgeReady_?1:0);
+        webReady_ = webDocumentReady_ = webBridgeReady_ = false;
+        webState_.Reset();
 #ifdef _DEBUG
         if (debugDemoPending_) {
             debugDemoPending_=false;
@@ -4353,8 +4451,13 @@ private:
 #endif
         web_.SetVisible(false);
         ShowWindow(webHost_,SW_HIDE);
-        SetPage(page_); // Restore controls only after a confirmed WebView failure.
-        ResumeVersionCheckAfterWeb(); // Без WebView2 проверка версий идёт на нативных страницах.
+        SetPage(page_);
+        if (versionCheckAwaitingWeb_ && bootstrapRuntimeIfWebFails_ && !maintenanceMode_) {
+            versionCheckAwaitingWeb_=false;
+            KillTimer(window,kWebWaitTimer);
+            if (!closing_) StartRuntimeInstallation();
+        } else ResumeVersionCheckAfterWeb();
+        ShowReadyControllerWindow();
         InvalidateContent();
     }
     HRESULT HandleWebMessage(const std::wstring& message) {
@@ -4366,12 +4469,7 @@ private:
 #endif
         if (message==L"ready") {
             webBridgeReady_=true;
-            SyncWebViewState();
-            ShowReadyControllerWindow();
-            CompleteStartupIfReady();
-#ifdef _DEBUG
-            MaybeStartDebugDemo();
-#endif
+            CompleteWebViewStartup();
             return S_OK;
         }
         if(page_==Page::FullCleanup&&message.rfind(L"cleanup:",0)==0) {
@@ -4509,6 +4607,13 @@ private:
         if (StartupLoading() && page_==Page::Welcome && controlsReady_) ShowContentControls();
     }
     void OnWebReady() {
+        webDocumentReady_=true;
+        CompleteWebViewStartup();
+    }
+    void CompleteWebViewStartup() {
+        if (closing_ || webReady_ || !webDocumentReady_ || !webBridgeReady_) return;
+        KillTimer(window,kControllerWebTimer);
+        InstallLog::Line(L"Setup WebView2 navigation and bridge ready");
         KillTimer(window,kFadeTimer);
         transitioning_=false;
         webReady_=true; webError_=S_OK;
@@ -4519,9 +4624,9 @@ private:
             // window; otherwise the empty native surface can flash on handoff.
             ShowContentControls();
             SyncWebViewState();
-            ShowReadyControllerWindow();
             CompleteStartupIfReady();
             ResumeVersionCheckAfterWeb();
+            if (!closing_) ShowReadyControllerWindow();
             InvalidateContent();
             return;
         }
@@ -4541,8 +4646,7 @@ private:
         DrawTextW(dc,s.c_str(),static_cast<int>(s.size()),&rect,format);
         SelectObject(dc,old);
     }
-    void DrawComponentActionBadge(HDC dc, bool selected, bool installed, int x, int y) {
-        const auto condition=installed?GlassProducts::ProductCondition::Healthy:GlassProducts::ProductCondition::NotInstalled;
+    void DrawComponentActionBadge(HDC dc, GlassProducts::ProductCondition condition, int x, int y) {
         const UINT badgeId=ComponentBadgeId(condition);
         if (!badgeId) return;
         COLORREF fill=RGB(30,52,58), border=RGB(90,150,160), ink=RGB(200,235,240);
@@ -4802,12 +4906,6 @@ private:
                 DrawLabel(dc,L"GlassPlatform",Box(46,32,300,35),font_,white);
             return;
         }
-        if (StartupLoading() && !webReady_ && nativeStartupFallback_) {
-            DrawStartupStatus(dc,PRIMARYLANGID(gLanguage)==LANG_RUSSIAN
-                ? L"Проверяем систему и установленные компоненты…"
-                : L"Checking your system and installed components…");
-            return;
-        }
         // Do not flash native Checking before the real WebView Checking page,
         // for either bootstrapper or maintenance startup. Retain the native fallback on WebView error.
         if (WaitingForWebUi()) {
@@ -4815,6 +4913,7 @@ private:
             if (!webStartupExpected_ && runtimeThread_.joinable()) DrawStartupStatus(dc,RuntimeStatusText());
             return;
         }
+        if (SlidesVisible()) return;
         if (page_==Page::Certificate && !webReady_) {
             DrawBanner(dc,true);
             DrawLabel(dc,Text(IDS_BRAND),Box(48,34,300,35),heading_,white);
@@ -4838,16 +4937,23 @@ private:
                 nativeComponentNotice_.empty()?Text(IDS_COMP_INTRO):nativeComponentNotice_;
             DrawLabel(dc,componentIntro,Box(48,142,700,58),small_,!catalogDetail.empty()||nativeComponentNoticeDanger_?RGB(245,207,130):muted,DT_LEFT|DT_TOP|DT_WORDBREAK|DT_END_ELLIPSIS|DT_NOPREFIX);
             const bool os64=GlassInstallUtil::IsOs64Bit();
-            const auto state=[&](bool selected, bool installed, bool mandatory, int x, int y) {
-                DrawLabel(dc,Text(ComponentStateId(selected,installed?GlassProducts::ProductCondition::Healthy:GlassProducts::ProductCondition::NotInstalled)),Box(x,y,mandatory?220:250,38),small_,accent);
-                if (mandatory) DrawMandatoryLock(dc,x+230,y+1);
-                DrawComponentActionBadge(dc,selected,installed,x+260,y+2);
-            };
-            if (os64) state(selection_.platform64,installedSelection_.platform64,false,60,238);
-            state(selection_.platform32,installedSelection_.platform32,false,510,238);
-            if(os64) state(selection_.settings64,installedSelection_.settings64,false,60,307);
-            state(selection_.settings32,installedSelection_.settings32,false,510,307);
-            if (os64) state(selection_.openGlass,installedSelection_.openGlass,false,60,377);
+             const auto state=[&](bool selected, GlassProducts::ProductCondition condition, bool hasUpdate, int x, int y) {
+                 const auto actionCondition=hasUpdate?GlassProducts::ProductCondition::UpdateAvailable:condition;
+                 DrawLabel(dc,Text(ComponentStateId(selected,actionCondition)),Box(x,y,250,38),small_,accent);
+                 DrawComponentActionBadge(dc,condition,x+260,y+2);
+             };
+             {
+                 std::lock_guard<std::mutex> lock(inspectMutex_);
+                 const auto msiState=[&](bool selected, const GlassProductInspect::ProductReport& report, int x, int y) {
+                     state(selected,ConditionOf(&report,report.installed),report.updateAvailable,x,y);
+                 };
+                 if (os64) msiState(selection_.platform64,inspect_.x64,60,238);
+                 msiState(selection_.platform32,inspect_.x86,510,238);
+                 if (os64) msiState(selection_.settings64,inspect_.settings64,60,307);
+                 msiState(selection_.settings32,inspect_.settings32,510,307);
+             }
+             if (os64) state(selection_.openGlass,installedSelection_.openGlass?GlassProducts::ProductCondition::Healthy:
+                 GlassProducts::ProductCondition::NotInstalled,false,60,377);
             const bool sutExternal=secureUxThemeState_==GlassInstallUtil::SecureUxThemeState::External;
             const bool sutConflict=secureUxThemeState_==GlassInstallUtil::SecureUxThemeState::Conflict;
             const bool sutPending=secureUxThemeState_==GlassInstallUtil::SecureUxThemeState::ActivationPending||secureUxThemeState_==GlassInstallUtil::SecureUxThemeState::DeactivationPending;
@@ -5018,6 +5124,11 @@ private:
         DrawLabel(dc,shown,Box(50,kContentHeight+4,450,26),font_,RGB(231,229,246),
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
+    void PaintFooterBackground(HDC dc) {
+        const bool terminalPage=(page_==Page::Complete || page_==Page::Cancelled || page_==Page::Error) && !errorRecoverable_;
+        WizardTheme::PaintFooterBar(dc,Scale(kWidth),Scale(terminalPage?kHtmlHeight:kContentHeight),Scale(kHeight),
+            kFooterTop,kFooterBottom,RGB(74,71,109));
+    }
     void Paint() {
         PAINTSTRUCT ps{};
         HDC screen=BeginPaint(window,&ps);
@@ -5040,10 +5151,7 @@ private:
         // Do not rely on WM_ERASEBKGND: Windows may give it a clipped update region.
         // Terminal pages have no progress strip, so align the footer's single divider
         // with the bottom edge of the HTML content instead of drawing a second line.
-        const bool terminalPage=(page_==Page::Complete || page_==Page::Cancelled || page_==Page::Error) && !errorRecoverable_;
-        const int footerTop=terminalPage?kHtmlHeight:kContentHeight;
-        WizardTheme::PaintFooterBar(dc,Scale(kWidth),Scale(footerTop),Scale(kHeight),
-            kFooterTop,kFooterBottom,RGB(74,71,109));
+        PaintFooterBackground(dc);
         RenderFooterText(dc);
         if (buffered) BitBlt(screen,ps.rcPaint.left,ps.rcPaint.top,
             ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,
@@ -5056,7 +5164,12 @@ private:
             std::lock_guard<std::mutex> lock(startupMutex_);
             startupStop_.store(true,std::memory_order_release);
         }
+        inspectStop_.store(true,std::memory_order_release);
+        versionCheckCancel_.store(true,std::memory_order_release);
+        (void)InterruptCheckingWorker(inspectThread_);
+        (void)InterruptCheckingWorker(versionCheckThread_);
         downloads_.Stop();
+        KillTimer(window,kCheckingCloseTimer);
         KillTimer(window,kProductDownloadTimer);
         KillTimer(window,kStartupPollTimer); KillTimer(window,kLanguageWebTimer); KillTimer(window,kControllerWebTimer);
         for (HWND button : {languageNext_,languageCancel_})
@@ -5067,9 +5180,7 @@ private:
 #endif
         runtimeCancel_.store(true);
         if (runtimeThread_.joinable()) runtimeThread_.join();
-        versionCheckCancel_.store(true,std::memory_order_release);
         if (versionCheckThread_.joinable()) versionCheckThread_.join();
-        inspectStop_.store(true,std::memory_order_release);
         if (catalogRetryThread_.joinable()) catalogRetryThread_.join();
         if(!versionCheckResult_.workspace.empty())GlassMaintenanceCache::RemoveFlat(versionCheckResult_.workspace);
         frame_.Reset(); fadeFrame_.Reset();
@@ -5120,13 +5231,18 @@ private:
             if(l==0)ogMetadataBlocked_=w==0;else sutMetadataBlocked_=w==0;
             if(!closing_){EnableWindow(next_,!failurePending_&&ComponentsReady());SyncWebViewState();}
             return 0;
-        case kInspectReady: OnInspectReady(); return 0;
+        case kInspectReady: if (!checkingClosePending_ && !closing_) OnInspectReady(); return 0;
         case WM_ERASEBKGND:
-            // Paint() composes both content and footer into the back buffer.
+            if (w && darkBrush_) {
+                HDC dc=reinterpret_cast<HDC>(w);
+                RECT client{}; GetClientRect(window,&client);
+                FillRect(dc,&client,darkBrush_);
+                PaintFooterBackground(dc);
+            }
             return 1;
         case kInitWebView: if (!closing_) InitializeWebView(); return 0;
         case kSetupDownloadStarted:
-            if(!closing_&&page_==Page::Checking){
+            if(!closing_&&!checkingClosePending_&&page_==Page::Checking){
                 setupDownloadActive_=true;UpdateDownloadProgress();
                 checkingStatus_=Text(IDS_CHECKING_SETUP_DOWNLOAD);
                 SyncWebViewState();InvalidateRect(window,nullptr,FALSE);
@@ -5135,7 +5251,7 @@ private:
         case kSetupDownloadProgress:
             if(!closing_&&page_==Page::Checking&&setupDownloadActive_)UpdateDownloadProgress();
             return 0;
-        case kVersionCheckComplete: if (!closing_) CompleteVersionCheck(); return 0;
+        case kVersionCheckComplete: if (!checkingClosePending_ && !closing_) CompleteVersionCheck(); return 0;
         case kRuntimeStatus: {
             std::lock_guard<std::mutex> lock(runtimeMutex_); runtimeStatus_=Text(static_cast<UINT>(w));
             InvalidateContent(); InvalidateFooter(); return 0;
@@ -5202,7 +5318,8 @@ private:
         case WM_CTLCOLORBTN: {
             HDC dc=reinterpret_cast<HDC>(w);
             HWND button=reinterpret_cast<HWND>(l);
-            const bool footerButton=button==back_ || button==next_ || button==cancel_;
+            const bool footerButton=button==back_ || button==next_ || button==cancel_ ||
+                button==languageNext_ || button==languageCancel_;
             SetBkMode(dc,TRANSPARENT);
             SetBkColor(dc,footerButton?kButtonBase:kDark);
             // Footer captions are drawn by the DrawThemeTextEx detour.
@@ -5379,7 +5496,7 @@ private:
                 else if (page_==Page::License && accepted_) {
                     // Persist only the explicit Next action, not a transient
                     // checkbox toggle, ticket handoff or install completion.
-                    (void)Shared::GlassInstallerLaunch::MarkEulaAccepted(SetupLicenseIdentity().c_str());
+                    (void)Shared::GlassInstallerLaunch::MarkEulaAccepted(setupIdentity_.c_str());
                     SetPage(Page::Components);
                 }
                 else if (page_==Page::Components) {
@@ -5393,10 +5510,13 @@ private:
             }
             break;
         case WM_TIMER:
+            if (w==kCheckingCloseTimer) { CompleteCheckingClose(); return 0; }
             if(w==kLanguageWebTimer) { LanguageWebFailure(); return 0; }
             if(w==kControllerWebTimer) {
                 KillTimer(window,kControllerWebTimer);
-                if(controllerWindowDeferred_) { web_.Close(); WebFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT)); CompleteStartupIfReady(); }
+                if(!webReady_ && webStartupExpected_ && SUCCEEDED(webError_)) {
+                    web_.Close(); WebFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                }
                 return 0;
             }
             if(w==kProductDownloadTimer) {
@@ -5410,7 +5530,10 @@ private:
                     nativeComponentNotice_.clear();KillTimer(window,kComponentNoticeTimer);InvalidateContent();
                 }
             }
-            else if (w==kStartupPollTimer) CompleteStartupIfReady();
+            else if (w==kStartupPollTimer) {
+                if (controllerTransitionPending_) CompleteVersionCheck();
+                else CompleteStartupIfReady();
+            }
             else if (w==kInstallTimer) Tick();
 #ifdef _DEBUG
             else if (w==kDebugDemoTimer) TickDebugDemo();
@@ -5477,7 +5600,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if(GetLastError()==ERROR_ALREADY_EXISTS&&!IsControllerChild()) {
         // No second wizard/error page. A validated controller handoff is exempt.
         for(unsigned attempt=0;attempt<40;++attempt) {
-            const HWND existing=FindWindowW(L"GlassSetupWindow",nullptr);
+            HWND existing=nullptr;
+            while ((existing=FindWindowExW(nullptr,existing,L"GlassSetupWindow",nullptr))!=nullptr)
+                if (IsWindowVisible(existing)) break;
             if(existing) {
                 DWORD pid=0;GetWindowThreadProcessId(existing,&pid);
                 if(pid)AllowSetForegroundWindow(pid);

@@ -291,19 +291,26 @@ static bool Discover(GlassPackageCatalog::Product product,const GlassPackageCata
             diagnostics+=L"\n"+path+L": "+reason;
         };
         for(std::size_t n=0;n<paths.size();++n) {
+            if(cancel.load())return false;
             if(paths[n].empty())continue;
             Handle file;file.h=CreateFileW(paths[n].c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+            if(cancel.load())return false;
             if(file.h==INVALID_HANDLE_VALUE){rejected(paths[n],L"cannot open file (Win32 "+std::to_wstring(GetLastError())+L")");continue;}
             BY_HANDLE_FILE_INFORMATION info{};LARGE_INTEGER size{};
             if(!GetFileInformationByHandle(file.h,&info)||!GetFileSizeEx(file.h,&size)||
                 (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||info.nNumberOfLinks!=1||
                 size.QuadPart<512||size.QuadPart>1024ll*1024*1024){rejected(paths[n],L"unsafe file attributes, links or size");continue;}
+            if(cancel.load())return false;
             Version v;std::wstring code,display;
             if(!Metadata(paths[n],spec,v,code,display)){rejected(paths[n],L"MSI identity, architecture or version mismatch (or unreadable MSI)");continue;}
+             if(cancel.load())return false;
             bool trusted=n==0&&GlassMaintenanceCache::MatchesInstalled(paths[n],code,display);
+            if(cancel.load())return false;
             if(!trusted&&remote&&remote->downloadable&&Compare(v,remote->version)==0)
                 trusted=GlassReleaseClient::VerifyHash(file.h,remote->size,remote->sha256,cancel,error);
+            if(cancel.load())return false;
             if(!trusted&&n!=4)trusted=SameMsiPublisher(paths[n]);
+            if(cancel.load())return false;
             if(!trusted) {
                 rejected(paths[n],n==4?L"download cache entry is not the current release (version or hash mismatch)":
                     L"signature/publisher or release hash verification failed (see log); unsigned local MSI is not trusted");
@@ -330,7 +337,8 @@ bool Describe(GlassPackageCatalog::Product product,const GlassPackageCatalog::Ca
         std::vector<Candidate> candidates;std::vector<std::wstring> sources,labels;
         std::wstring diagnostics,error;
         if(!Discover(product,catalog,cancel,candidates,sources,diagnostics,error,&labels)) {
-            InstallLog::LineFormat(L"MSI offer discovery failed: product=%u error=%s details=%s",static_cast<unsigned>(product),error.c_str(),diagnostics.c_str());return false;
+            if(!cancel.load()) InstallLog::LineFormat(L"MSI offer discovery failed: product=%u error=%s details=%s",static_cast<unsigned>(product),error.c_str(),diagnostics.c_str());
+            return false;
         }
         std::optional<std::size_t> attached;
         for(std::size_t i=0;i<candidates.size();++i) {

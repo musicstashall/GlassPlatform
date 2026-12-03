@@ -126,7 +126,7 @@ assert 'if(!in.os64 && job.product==GlassPackageCatalog::Product::OpenGlassResou
 # Graphics uses the installed MSI baseline, never the external Resources directory,
 # and never PE payload version/service/task checks belonging to OG itself.
 assert 'InstalledBaselineMatches(reference,installedCode)' in inspection
-assert 'CheckProductFiles(reference,installedCode,signerSha1,*job.rep,job.product==GlassPackageCatalog::Product::OpenGlass)' in inspection
+assert 'CheckProductFiles(reference,installedCode,signerSha1,*job.rep,job.product==GlassPackageCatalog::Product::OpenGlass,cancel)' in inspection
 print('PASS: separate x64 graphics inventory/offer/installed-baseline lane; exact two upstream prerequisite identities, no ambiguous roots')
 
 util=(root/'GlassSetup/src/InstallSupport/GlassInstallUtil.cpp').read_text()

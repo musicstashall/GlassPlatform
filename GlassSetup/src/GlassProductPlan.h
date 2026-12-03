@@ -48,6 +48,7 @@ struct Facts {
     Transition transition = Transition::Idle;
     // Distinct from presence: prepared MSI does not mean an active hook.
     Activity activity = Activity::Unknown;
+    bool installedBaselineVerified = false;
 };
 struct Request {
     Mode mode = Mode::Install;
@@ -88,7 +89,8 @@ constexpr Error MutationError(const Facts& f, bool install) noexcept {
     case Transition::RecoveryRequired: return Error::RecoveryRequired;
     default: break;
     }
-    if (f.condition == Condition::Unverifiable) return Error::Unverifiable;
+    if (f.condition == Condition::Unverifiable &&
+        !(install && f.presence == Presence::Installed && f.installedBaselineVerified)) return Error::Unverifiable;
     if (!install) return Error::None; // Removal does not require installation media.
     if (f.presence == Presence::Installed) {
         if (f.version == Version::Newer) return Error::Downgrade;

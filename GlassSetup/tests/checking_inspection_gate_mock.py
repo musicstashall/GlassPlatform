@@ -36,9 +36,15 @@ enum class VersionCheckStage : unsigned {None,Catalog,Download};
 struct VersionCheckResult{bool completed=false,fetched=false,newer=false,setupDownloadFailed=false,recoverable=false;VersionCheckStage stage=VersionCheckStage::None;GlassPackageCatalog::Catalog catalog=7;
  std::wstring self=L"2.0.0.90",latest=L"2.0.0.70",preparedSetup,diagnostic,workspace;};
 struct App{Page page_=Page::Checking;std::mutex versionCheckMutex_;
- VersionCheckResult versionCheckResult_;bool versionCheckHandled_=false,inspectionApplied_=false,controllerCheckHandled_=false;
- GlassPackageCatalog::Catalog releaseCatalog_;int scans=0,advances=0,transitions=0,errors=0;bool transfer=false;
- bool TransitionController(const std::wstring&){++transitions;return transfer;}
+  VersionCheckResult versionCheckResult_;bool versionCheckHandled_=false,inspectionApplied_=false,controllerCheckHandled_=false;
+  GlassPackageCatalog::Catalog releaseCatalog_;int scans=0,advances=0,transitions=0,errors=0;bool transfer=false;
+  bool controllerTransitionPending_=false,transitionReady=false,suppressFooterButtons_=false;
+  void ApplyFooterButtons(){}
+  void StartControllerTransition(const std::wstring&){++transitions;controllerTransitionPending_=true;}
+  bool CompleteControllerTransition(){
+   if(!transitionReady)return true;
+   controllerCheckHandled_=true;controllerTransitionPending_=false;return transfer;
+  }
  bool BeginProductInspection(){++scans;return true;}
  bool RunPreflightChecks(){return true;}
  void ContinueAfterLicenseCheck(){++advances;page_=Page::Components;}
@@ -50,16 +56,20 @@ main=r'''
 };
 int main(){
  {App a;a.CompleteVersionCheck();assert(a.advances==0);
-  a.versionCheckResult_.completed=true;a.CompleteVersionCheck();assert(a.advances==0&&!a.versionCheckHandled_);
-  a.inspectionApplied_=true;a.CompleteVersionCheck();assert(a.advances==1&&a.releaseCatalog_==7);
+   a.versionCheckResult_.completed=true;a.CompleteVersionCheck();assert(a.advances==0&&!a.versionCheckHandled_);
+   a.CompleteVersionCheck();assert(a.advances==0&&a.scans==0&&a.transitions==1);
+   a.transitionReady=true;a.CompleteVersionCheck();assert(a.advances==0&&a.scans==1);
+   a.inspectionApplied_=true;a.CompleteVersionCheck();assert(a.advances==1&&a.releaseCatalog_==7);
   a.CompleteVersionCheck();assert(a.advances==1);}
  for(bool fetched:{false,true})for(bool newer:{false,true}){
   App a;a.inspectionApplied_=true;a.CompleteVersionCheck();assert(a.advances==0);
   a.versionCheckResult_.completed=true;a.versionCheckResult_.fetched=fetched;a.versionCheckResult_.newer=newer;
-  a.CompleteVersionCheck();assert(a.advances==1&&a.versionCheckHandled_);
- }
- {App a;a.inspectionApplied_=true;a.versionCheckResult_.completed=true;a.transfer=true;
-  a.CompleteVersionCheck();assert(a.transitions==1&&a.advances==0&&a.scans==0);}
+   a.CompleteVersionCheck();assert(a.advances==0&&a.scans==0);
+   a.transitionReady=true;a.CompleteVersionCheck();assert(a.advances==1&&a.versionCheckHandled_);
+  }
+  {App a;a.inspectionApplied_=true;a.versionCheckResult_.completed=true;a.transfer=true;
+   a.CompleteVersionCheck();a.transitionReady=true;a.CompleteVersionCheck();
+   assert(a.transitions==1&&a.advances==0&&a.scans==0);}
  {App a;a.inspectionApplied_=true;a.versionCheckResult_.completed=true;a.versionCheckResult_.fetched=true;
   a.versionCheckResult_.newer=true;a.versionCheckResult_.setupDownloadFailed=true;
   a.CompleteVersionCheck();assert(a.advances==0&&a.errors==1&&a.versionCheckHandled_);}

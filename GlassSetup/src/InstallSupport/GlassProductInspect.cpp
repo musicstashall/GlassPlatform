@@ -47,7 +47,7 @@ void AddReason(ProductReport& rep, Reason reason) noexcept
         if (existing == reason)
             return;
     rep.reasons.push_back(reason);
-    rep.damaged = true;
+    if (reason != Reason::InspectionUnavailable) rep.damaged = true;
 }
 
 [[nodiscard]] std::wstring LongFileName(const wchar_t* raw) noexcept
@@ -292,8 +292,12 @@ using MsiFileHashBuffer = std::remove_pointer_t<decltype(ThirdParameter(&MsiGetF
 {
     wchar_t path[MAX_PATH * 2]{};
     DWORD cch = _countof(path);
-    if (MsiGetProductInfoW(productCode, L"LocalPackage", path, &cch) != ERROR_SUCCESS || !path[0])
+    const UINT status=MsiGetProductInfoW(productCode,INSTALLPROPERTY_LOCALPACKAGE,path,&cch);
+    if (status!=ERROR_SUCCESS || !path[0]) {
+        GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=LocalPackage status=%u empty=%d",
+            productCode,status,path[0]?0:1);
         return {};
+    }
     return path;
 }
 
@@ -356,20 +360,37 @@ void CompareNativeWithOffer(const std::wstring& offer,const std::wstring& instal
 // cache and exact registered identity, not the version of a replacement MSI.
 bool InstalledBaselineMatches(const std::wstring& path,const wchar_t* code) noexcept {
     wchar_t windows[32768]{};const UINT length=GetWindowsDirectoryW(windows,_countof(windows));
-    if(!length || length>=_countof(windows))return false;
+    const auto fail=[&](const wchar_t* stage,DWORD status) {
+        GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=%s status=%lu path=%s",
+            code,stage,status,path.c_str());
+        return false;
+    };
+    if(!length || length>=_countof(windows))return fail(L"GetWindowsDirectory",length?ERROR_INSUFFICIENT_BUFFER:GetLastError());
     const auto parent=std::wstring(windows)+L"\\Installer";
     const auto slash=path.find_last_of(L"\\/");
-    if(slash==std::wstring::npos || _wcsicmp(path.substr(0,slash).c_str(),parent.c_str()) ||
-       !GlassMaintenanceCache::TrustedDirectory(parent) || !GlassMaintenanceCache::TrustedPath(path,false))return false;
+    if(slash==std::wstring::npos || _wcsicmp(path.substr(0,slash).c_str(),parent.c_str()))
+        return fail(L"InstallerCachePath",ERROR_INVALID_NAME);
+    if(!GlassMaintenanceCache::TrustedDirectory(parent))return fail(L"InstallerCacheDirectoryTrust",GetLastError());
+    if(!GlassMaintenanceCache::TrustedPath(path,false))return fail(L"LocalPackageTrust",GetLastError());
     MSIHANDLE db=0,summary=0;
-    if(MsiOpenDatabaseW(path.c_str(),MSIDBOPEN_READONLY,&db)!=ERROR_SUCCESS)return false;
-    bool ok=_wcsicmp(QueryMsiProperty(db,L"ProductCode").c_str(),code)==0;
-    wchar_t registered[256]{},package[256]{};DWORD n=_countof(registered),size=_countof(package);
-    UINT type=0;INT number=0;FILETIME time{};
-    ok=ok && MsiGetProductInfoW(code,INSTALLPROPERTY_PACKAGECODE,registered,&n)==ERROR_SUCCESS &&
-        MsiGetSummaryInformationW(db,nullptr,0,&summary)==ERROR_SUCCESS;
-    if(ok)ok=MsiSummaryInfoGetPropertyW(summary,9,&type,&number,&time,package,&size)==ERROR_SUCCESS &&
-        registered[0] && _wcsicmp(registered,package)==0;
+    UINT status=MsiOpenDatabaseW(path.c_str(),MSIDBOPEN_READONLY,&db);
+    if(status!=ERROR_SUCCESS)return fail(L"OpenLocalPackage",status);
+    const auto verify=[&]() {
+        if(_wcsicmp(QueryMsiProperty(db,L"ProductCode").c_str(),code)!=0)
+            return fail(L"ProductCodeMismatchOrUnreadable",ERROR_INVALID_DATA);
+        wchar_t registered[256]{},package[256]{};DWORD n=_countof(registered),size=_countof(package);
+        UINT type=0;INT number=0;FILETIME time{};
+        status=MsiGetProductInfoW(code,INSTALLPROPERTY_PACKAGECODE,registered,&n);
+        if(status!=ERROR_SUCCESS)return fail(L"RegisteredPackageCode",status);
+        status=MsiGetSummaryInformationW(db,nullptr,0,&summary);
+        if(status!=ERROR_SUCCESS)return fail(L"OpenMsiSummary",status);
+        status=MsiSummaryInfoGetPropertyW(summary,9,&type,&number,&time,package,&size);
+        if(status!=ERROR_SUCCESS)return fail(L"ReadMsiPackageCode",status);
+        if(!registered[0] || _wcsicmp(registered,package)!=0)
+            return fail(L"PackageCodeMismatch",ERROR_INVALID_DATA);
+        return true;
+    };
+    const bool ok=verify();
     if(summary)MsiCloseHandle(summary);MsiCloseHandle(db);return ok;
 }
 
@@ -393,19 +414,28 @@ bool CheckProductFiles(
     const wchar_t* productCode,
     const std::wstring& signerSha1,
     ProductReport& rep,
-    bool openGlassProduct) noexcept
+    bool openGlassProduct, const std::atomic_bool& cancel) noexcept
 {
+    if (cancel.load()) return false;
     MSIHANDLE database = 0;
-    if (MsiOpenDatabaseW(msiPath.c_str(), MSIDBOPEN_READONLY, &database) != ERROR_SUCCESS)
+    const UINT openStatus=MsiOpenDatabaseW(msiPath.c_str(),MSIDBOPEN_READONLY,&database);
+    if (openStatus!=ERROR_SUCCESS) {
+        GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=OpenFileInventory status=%u path=%s",
+            productCode,openStatus,msiPath.c_str());
         return false;
+    }
     std::vector<FileCheck> files;
     if(openGlassProduct)rep.installedPayloadVersion=QueryFileVersion(database,L"OpenGlass.dll");
     const bool enumerated=EnumProductFiles(database, files);
     MsiCloseHandle(database);
-    if(!enumerated)return false;
+    if(!enumerated) {
+        GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=EnumerateFileInventory path=%s",productCode,msiPath.c_str());
+        return false;
+    }
 
     for (const auto& file : files)
     {
+        if (cancel.load()) return false;
         wchar_t path[MAX_PATH * 2]{};
         DWORD cch = _countof(path);
         const UINT state = MsiGetComponentPathW(productCode, file.componentId.c_str(), path, &cch);
@@ -431,7 +461,11 @@ bool CheckProductFiles(
         // All files of a component share its directory; use this File row's name.
         std::wstring filePath(path);
         const auto separator = filePath.find_last_of(L"\\/");
-        if (separator == std::wstring::npos) return false;
+        if (separator == std::wstring::npos) {
+            GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=ComponentKeyPath component=%s path=%s",
+                productCode,file.componentId.c_str(),filePath.c_str());
+            return false;
+        }
         filePath.resize(separator + 1);
         filePath += file.fileName;
         if (openGlassProduct && IsOpenGlassUserResource(filePath))
@@ -448,6 +482,7 @@ bool CheckProductFiles(
             AddReason(rep, Reason::FileSizeMismatch);
         if (file.hasHash && !FileHashMatches(filePath, file.hash))
             AddReason(rep, Reason::FileHashMismatch);
+        if (cancel.load()) return false;
         if (HasPeExtension(filePath))
         {
             std::wstring signer;
@@ -589,22 +624,17 @@ Report Run(const Inputs& in)
         {GlassPackageCatalog::Product::OpenGlass,&report.og,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass},
         {GlassPackageCatalog::Product::OpenGlassResources,&report.openGlassResources,GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr}};
     for(const auto& job:jobs) {
-        if(cancel.load())break;
+        if(cancel.load())return report;
         if(!in.os64 && job.product==GlassPackageCatalog::Product::OpenGlassResources)continue;
         if(job.product==GlassPackageCatalog::Product::OpenGlass)continue; // Upstream file product, never adjacent/cached Glass MSI.
         std::wstring offerPath;
         if(in.inspectSources && GlassPackageAcquisition::Describe(job.product,catalog,cancel,
             job.rep->targetVersion,job.rep->sourceVerified,&offerPath,
             &job.rep->attachedPackageVersion,&job.rep->attachedPackagePath)) {
-            GlassPackageRules::Version installed,target;
-            const auto numeric=[](const std::wstring& text,GlassPackageRules::Version& out) {
-                for(wchar_t c:text)if(static_cast<unsigned>(c)>127)return false;
-                return GlassPackageRules::ParseVersion(std::string(text.begin(),text.end()),out);
-            };
             job.rep->updateAvailable=job.rep->installed &&
-                numeric(job.rep->installedPackageVersion,installed) && numeric(job.rep->targetVersion,target) &&
-                GlassPackageRules::Compare(installed,target)<0;
+                GlassPackageRules::CompareVersionText(job.rep->installedPackageVersion,job.rep->targetVersion).value_or(0)<0;
         }
+        if(cancel.load())return report;
         job.rep->selectedPackagePath=offerPath;
         const bool payload=job.product==GlassPackageCatalog::Product::OpenGlass||job.product==GlassPackageCatalog::Product::Settings64||job.product==GlassPackageCatalog::Product::Settings32;
         const wchar_t* payloadFile=job.product==GlassPackageCatalog::Product::OpenGlass?L"OpenGlass.dll":L"GlassSettings.exe";
@@ -614,12 +644,14 @@ Report Run(const Inputs& in)
                 job.rep->attachedPayloadVersion=QueryFileVersion(db,payloadFile);MsiCloseHandle(db);
             }
         }
+        if(cancel.load())return report;
         if(payload&&!offerPath.empty()) {
             MSIHANDLE db=0;
             if(MsiOpenDatabaseW(offerPath.c_str(),MSIDBOPEN_READONLY,&db)==ERROR_SUCCESS) {
                 job.rep->targetPayloadVersion=QueryFileVersion(db,payloadFile);MsiCloseHandle(db);
             }
         }
+        if(cancel.load())return report;
         if(job.rep->installed&&job.rep->sourceVerified&&!offerPath.empty()&&rootsOk&&
             (job.product==GlassPackageCatalog::Product::Settings64||job.product==GlassPackageCatalog::Product::Settings32)) {
             const auto& root=job.product==GlassPackageCatalog::Product::Settings64?roots.x64:roots.x86;
@@ -629,6 +661,7 @@ Report Run(const Inputs& in)
                 job.code,job.rep->nativeSourceCompared?1:0,job.rep->nativeSourceDiffers?1:0,
                 job.rep->installedPackageVersion.c_str(),job.rep->targetVersion.c_str());
         }
+        if(cancel.load())return report;
         if(!job.rep->installed)continue;
         // Integrity always uses the installed package, never a same-version
         // replacement guessed to have identical bytes/PackageCode.
@@ -636,10 +669,17 @@ Report Run(const Inputs& in)
             job.legacy && GlassInstallMsi::IsProductInstalled(job.legacy)?job.legacy:job.code;
         const auto reference=CachedMsiPath(installedCode);
         std::wstring contextDetail;
-        if(!reference.empty() && InstalledBaselineMatches(reference,installedCode) && GlassInstallMsi::CheckProductContexts(installedCode,contextDetail)==GlassInstallMsi::ProductPathCheck::Safe)
-            job.rep->integrityKnown=CheckProductFiles(reference,installedCode,signerSha1,*job.rep,job.product==GlassPackageCatalog::Product::OpenGlass);
+        if(!reference.empty() && InstalledBaselineMatches(reference,installedCode)) {
+            const auto context=GlassInstallMsi::CheckProductContexts(installedCode,contextDetail);
+            if(context==GlassInstallMsi::ProductPathCheck::Safe)
+                job.rep->integrityKnown=CheckProductFiles(reference,installedCode,signerSha1,*job.rep,job.product==GlassPackageCatalog::Product::OpenGlass,cancel);
+            else GlassInstallLog::LineFormat(L"Installed MSI inspection: product=%s stage=ProductContext status=%u detail=%s",
+                installedCode,static_cast<unsigned>(context),contextDetail.c_str());
+        }
+        if(cancel.load())return report;
         if(!job.rep->integrityKnown)AddReason(*job.rep,Reason::InspectionUnavailable);
     }
+    if(cancel.load())return report;
     if(report.og.installed&&rootsOk&&!roots.openGlass.empty())
         report.og.installedPayloadVersion=PayloadFileVersion(roots.openGlass+L"\\OpenGlass.dll");
     // The application FileVersion is a display fact, not MSI version authority.
@@ -692,7 +732,9 @@ Report Run(const Inputs& in)
             {std::lock_guard<std::mutex> lock(GlassSetupSourceLayout::openGlassCatalogMutex);
              GlassSetupSourceLayout::openGlassCatalogText=text;}
             GlassInstallLog::LineFormat(L"OpenGlass upstream release: %s; local DLL: %s",report.og.remotePayloadVersion.c_str(),report.og.installedPayloadVersion.c_str());
-        }else {report.openGlassDiscoveryError=error;
+        }else {
+            if(cancel.load())return report;
+            report.openGlassDiscoveryError=error;
             if(GlassOpenGlassPackage::DescribeLocal(report.og.targetPayloadVersion,report.og.selectedPackagePath)) {
                 report.og.sourceVerified=true;report.og.attachedPayloadVersion=report.og.targetPayloadVersion;
             }

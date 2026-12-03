@@ -325,7 +325,7 @@ assert 'components-installed-grid' in ui and 'class="c-lane installed"' in ui
 assert "productActionLabel(item)" in ui and "input.dispatchEvent(new Event('change'" in ui
 assert ".comp-action{display:flex" in ui and "components-stack" in ui  # карточки и информационная полоса в прокручиваемой раскладке
 assert "#a7dfff" in ui and "#efb94f" in ui  # independent blue-and-gold lock, not badge-tinted
-assert "DrawComponentActionBadge(dc,selected,installed" in setup and "DrawMandatoryLock(dc," in setup
+assert "DrawComponentActionBadge(dc,condition" in setup and "report.updateAvailable,x,y" in setup
 assert "item.state" in ui and "white-space:pre-line" in ui  # строка «что будет выполнено» вернулась
 assert "const auto warnings=ComponentWarnings()" in setup and "DrawLabel(dc,warnings" in setup
 assert "GlassProductUiPolicy::WarningText" in setup
@@ -406,12 +406,15 @@ controls_init = section(setup, "    void InitializeControls()", "    void Startu
 assert "InstallLog::" not in controls_init and "IsProductInstalled" not in controls_init
 begin_startup = section(setup, "    void BeginStartup()", "    void CompleteStartupIfReady()")
 assert "std::thread" in begin_startup and "kStartupPollTimer" in begin_startup
-assert begin_startup.index("WizardTheme::InstallDetours()") < begin_startup.index("std::thread")
+initial_flow = section(setup, "    void BeginInitialFlow()", "    void BeginStartup()")
+assert initial_flow.index("WizardTheme::InstallDetours()") < initial_flow.index("BeginStartup()")
+assert initial_flow.index("WizardTheme::InstallDetours()") < initial_flow.index("WizardTheme::AttachButtonScope(languageNext_)")
 assert "--debug-slow-startup" in begin_startup and "IDS_STARTUP_FAILED" in begin_startup
 complete_startup = section(setup, "    void CompleteStartupIfReady()", "    void Layout()")
 assert "startupThread_.join()" in complete_startup and "StartRuntimeInstallation()" in complete_startup
 assert "Page::RuntimeRequired" not in setup
-assert "Page::AlreadyRunning" not in setup and "PostMessageW(window,kInitWebView" in complete_startup
+assert "Page::AlreadyRunning" not in setup and "PostWebViewInit()" in begin_startup
+assert setup.count("PostMessageW(window,kInitWebView") == 1
 assert "case kInitWebView: if (!closing_) InitializeWebView()" in setup
 assert "COINIT_APARTMENTTHREADED" in setup
 cleanup = section(setup, "    void Cleanup()", "    LRESULT Handle(")

@@ -1609,7 +1609,10 @@ bool InstallEngine::RunOneMsi(const std::wstring& msiPath, const std::wstring& i
     msiMessage_.clear();
     ReleaseSRWLockExclusive(&statusLock_);
 
-    const std::wstring msiLog = InstallLog::NextMsiVerboseLogPath(label.c_str());
+    auto packageName=msiPath.substr(msiPath.find_last_of(L"\\/")+1);
+    const auto extension=packageName.find_last_of(L'.');
+    if (extension!=std::wstring::npos) packageName.resize(extension);
+    const std::wstring msiLog=InstallLog::NextMsiVerboseLogPath(packageName.c_str());
     // Removal and installation are separate MSI sessions. Append both so the
     // second session does not erase evidence from the preceding uninstall.
     if (!msiLog.empty()) {
@@ -1998,12 +2001,12 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
     namespace P=GlassProductPlan;
     executionPlanReady_=false;
     openGlassResidualRemoval_=false;
-    const auto refuse=[&](const wchar_t* detail)->bool {
-        InstallLog::LineFormat(L"Execution plan preflight refused: %s",detail);
+    const auto refuse=[&](const std::wstring& detail)->bool {
+        InstallLog::LineFormat(L"Execution plan preflight refused: %s",detail.c_str());
         if(!IsCancelRequested()) {
             const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
             SetFailure(ru?L"План установки нельзя безопасно выполнить. Продукты не изменены; откройте обслуживание повторно.":
-                L"The installation plan cannot be executed safely. Products were not changed; reopen maintenance.",ERROR_INSTALL_PACKAGE_REJECTED);
+                L"The installation plan cannot be executed safely. Products were not changed; reopen maintenance.",0);
         }
         return false;
     };
@@ -2074,8 +2077,8 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             fact.presence=!presenceKnown?P::Presence::Unknown:present?P::Presence::Installed:P::Presence::Absent;
             // Kept products do not need installation media or mutation authority.
             if(!probe.selected&&!removing)continue;
-            if(!presenceKnown)return refuse(L"Ambiguous or foreign MSI registration");
-            if(present!=probe.report->installed)return refuse(L"MSI presence changed during inspection");
+            if(!presenceKnown)return refuse(std::wstring(probe.code)+L": ambiguous or foreign MSI registration");
+            if(present!=probe.report->installed)return refuse(std::wstring(probe.code)+L": MSI presence changed during inspection");
             fact.condition=!present?P::Condition::Healthy:!probe.report->integrityKnown?P::Condition::Unverifiable:
                 probe.report->damaged?P::Condition::Damaged:P::Condition::Healthy;
             if(removing) {
@@ -2110,7 +2113,7 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
                 if(!code)continue;
                 std::wstring detail;
                 if(GlassInstallMsi::CheckProductContexts(code,detail,&cancelRequested_)!=GlassInstallMsi::ProductPathCheck::Safe)
-                    return refuse(L"MSI context is not safe");
+                    return refuse(std::wstring(code)+L": MSI context is not safe: "+detail);
                 const auto currentState=MsiQueryProductStateW(code);
                 if((currentState!=INSTALLSTATE_DEFAULT && currentState!=INSTALLSTATE_UNKNOWN) ||
                    (currentState==INSTALLSTATE_DEFAULT)!=wasInstalled[codeIndex++])
@@ -2119,20 +2122,30 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
                 if(!RecheckSnapshottedProduct(code))return false;
                 bool baseline=false;
                 for(const auto& old:rollbackSession_.oldProducts) {
-                    if(_wcsicmp(old.productCode.c_str(),code)!=0)continue;
-                    std::wstring oldCode,oldVersion;GlassPackageRules::Version installed{};
+                     if(_wcsicmp(old.productCode.c_str(),code)!=0)continue;
+                     const DWORD rootAttrs=old.installDir.empty()?INVALID_FILE_ATTRIBUTES:GetFileAttributesW(old.installDir.c_str());
+                     if(rootAttrs==INVALID_FILE_ATTRIBUTES || !(rootAttrs&FILE_ATTRIBUTE_DIRECTORY)) {
+                         const DWORD status=old.installDir.empty()?ERROR_PATH_NOT_FOUND:
+                             rootAttrs==INVALID_FILE_ATTRIBUTES?GetLastError():ERROR_DIRECTORY;
+                         return refuse(std::wstring(code)+L": cannot verify installed directory "+old.installDir+
+                             L" (Win32 "+std::to_wstring(status)+L")");
+                     }
+                     std::wstring oldCode,oldVersion;GlassPackageRules::Version installed{};
                     if(!GlassMaintenanceCache::Identity(old.cachedMsiPath,oldCode,oldVersion) ||
                        _wcsicmp(oldCode.c_str(),code)!=0 ||
                        !GlassPackageRules::ParseVersion(std::string(oldVersion.begin(),oldVersion.end()),installed))
-                        return refuse(L"Installed MSI baseline identity is invalid");
+                         return refuse(std::wstring(code)+L": installed rollback MSI identity is invalid: "+old.cachedMsiPath);
                     const int comparison=GlassPackageRules::Compare(installed,target);
                     if(comparison>0)fact.version=P::Version::Newer;
                     else if(comparison<0 && fact.version!=P::Version::Newer)fact.version=P::Version::Older;
                     baseline=true;break;
                 }
-                if(!baseline)return refuse(L"Installed product has no rollback baseline");
+                if(!baseline)return refuse(std::wstring(code)+L": installed product has no rollback baseline");
             }
             if(!RecheckRelatedProducts(probe.code))return false;
+            fact.installedBaselineVerified=present;
+            if(fact.condition==P::Condition::Unverifiable)
+                InstallLog::LineFormat(L"Execution plan: installed file integrity unavailable for %s; registered MSI, install directory and rollback baseline verified",probe.code);
             // Acquisition verified this private staged MSI; context/root/cache
             // guards above authorize only these fixed Glass product families.
             fact.source=P::Source::Verified;fact.ownership=P::Ownership::Managed;
@@ -2198,8 +2211,13 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
         }
         executionPlan_=P::Build(facts,request);
         if(!executionPlan_.valid) {
-            for(std::size_t i=0;i<P::kProductCount;++i)if(executionPlan_.rows[i].error!=P::Error::None)
-                InstallLog::LineFormat(L"Execution plan row=%u error=%u",static_cast<unsigned>(i),static_cast<unsigned>(executionPlan_.rows[i].error));
+            for(std::size_t i=0;i<P::kProductCount;++i)if(executionPlan_.rows[i].error!=P::Error::None) {
+                const auto& fact=facts[i];
+                InstallLog::LineFormat(L"Execution plan row=%u error=%u presence=%u ownership=%u integrity=%u baselineVerified=%d version=%u source=%u transition=%u",
+                    static_cast<unsigned>(i),static_cast<unsigned>(executionPlan_.rows[i].error),static_cast<unsigned>(fact.presence),
+                    static_cast<unsigned>(fact.ownership),static_cast<unsigned>(fact.condition),fact.installedBaselineVerified?1:0,
+                    static_cast<unsigned>(fact.version),static_cast<unsigned>(fact.source),static_cast<unsigned>(fact.transition));
+            }
             return refuse(L"Product policy rejected the discovered facts");
         }
         executionPlanReady_=true;
@@ -2352,7 +2370,7 @@ bool InstallEngine::RemoveManagedProduct(GlassProductPlan::Product product) noex
         if(!GlassInstallMsi::IsProductInstalled(code))continue;
         if(!RecheckSnapshottedProduct(code))return false;
         GlassInstallRollback::NoteModified(rollbackSession_,code); // Before MSI, including its failure path.
-        const auto log=InstallLog::NextMsiVerboseLogPath(sink.label.c_str());
+        const auto log=InstallLog::NextMsiVerboseLogPath((std::wstring(L"remove-")+title).c_str());
         if(!log.empty())MsiEnableLogW(INSTALLLOGMODE_VERBOSE|INSTALLLOGMODE_ERROR|INSTALLLOGMODE_WARNING,log.c_str(),INSTALLLOGATTRIBUTES_FLUSHEACHLINE);
         UINT result=ERROR_SUCCESS;
         const bool removed=GlassInstallMsi::UninstallProduct(code,&sink,&result);

@@ -26,6 +26,10 @@ def function(token):
             if depth == 0: return source[start:pos + 1]
     raise ValueError(token)
 
+log_calls = [line for line in source.splitlines() if 'InstallLog::NextMsiVerboseLogPath(' in line]
+assert len(log_calls)==4 and all('label' not in line for line in log_calls)
+assert 'NextMsiVerboseLogPath(packageName.c_str())' in function('bool InstallEngine::RunOneMsi(')
+assert 'NextMsiVerboseLogPath((std::wstring(L"remove-")+title).c_str())' in function('bool InstallEngine::RemoveManagedProduct(')
 worker = section("DWORD WINAPI InstallEngine::RunGlassWorker(", "bool InstallEngine::Start(")
 stages = ["CapturePriorHostState()", "ExtractPayload(", "CreateRollbackSnapshot()", "BuildExecutionPlan()",
           "WaitForSelectedSettings()", "StopRunningHosts()", "InstallGlassSettingsEarly()",
