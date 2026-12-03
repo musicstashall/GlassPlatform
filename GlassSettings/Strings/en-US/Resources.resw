@@ -801,13 +801,6 @@
   <data name="System_MenuOgAction" xml:space="preserve"><value>Action for OpenGlass</value></data>
   <data name="System_MenuOgDesc" xml:space="preserve"><value>OpenGlass scheduled task</value></data>
   <data name="System_NoticeImmediateApply" xml:space="preserve"><value>OpenGlass brings back the Windows 7 "glass" look for windows: blur, reflections, and colored frames.&#10;Glass Platform adds modern see-through glass for menus, pop-ups, and the taskbar.&#10;Below you can enable autorun and the context-menu item; changes apply right away.</value></data>
-  <data name="System_NoticeBannerGlass" xml:space="preserve"><value>Glass Platform — global glass effects for Win32 application windows, plus menus, tooltip pop-ups, and the taskbar. It runs in the background alongside your apps.</value></data>
-  <data name="System_NoticeBannerImportantBefore" xml:space="preserve"><value>Important: platform modules are loaded globally into all processes. This carries a certain stability and security risk. Unwanted or risky processes can be added to the </value></data>
-  <data name="System_NoticeBannerImportantAfter" xml:space="preserve"><value>.</value></data>
-  <data name="System_NoticeProcessesLink" xml:space="preserve"><value>Blocked process list</value></data>
-  <data name="System_NoticeBannerOpenGlassBefore" xml:space="preserve"><value>OpenGlass is Legacy AeroGlass: blur behind the window; parallax movement of the glass glow texture (</value></data>
-  <data name="System_NoticeBannerOpenGlassAfter" xml:space="preserve"><value>); custom window frame; glass color and transparency.</value></data>
-  <data name="System_NoticeReflectionLink" xml:space="preserve"><value>textures</value></data>
   <data name="System_OpenGlassUpdateTitle" xml:space="preserve"><value>A new OpenGlass version {0} is available. Installed: {1}.</value></data>
   <data name="System_GlassUpdateTitle" xml:space="preserve"><value>A new Glass version {0} is available. Installed: {1}.</value></data>
   <data name="System_GlassUpdateSummary" xml:space="preserve"><value>Updates are available for the installed Glass products: {0}.</value></data>

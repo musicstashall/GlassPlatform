@@ -806,13 +806,6 @@
   <data name="System_MenuOgAction" xml:space="preserve"><value>Действие для OpenGlass</value></data>
   <data name="System_MenuOgDesc" xml:space="preserve"><value>Задача OpenGlass</value></data>
   <data name="System_NoticeImmediateApply" xml:space="preserve"><value>OpenGlass возвращает «стеклянный» вид окон в стиле Windows 7: размытие, блики и цветные рамки.&#10;Платформа Glass добавляет современное прозрачное стекло для меню, всплывающих окон и панели задач.&#10;Ниже — автозапуск и пункт в контекстном меню; изменения применяются сразу.</value></data>
-  <data name="System_NoticeBannerGlass" xml:space="preserve"><value>Платформа Glass — глобальное остекление окон Win32-приложений, а также меню, всплывающих подсказок и панели задач. Работает в фоне и дополняет ваши программы.</value></data>
-  <data name="System_NoticeBannerImportantBefore" xml:space="preserve"><value>Важно: модули платформы загружаются глобально во все процессы. Это несёт определённый риск для стабильности и безопасности. Нежелательные и опасные процессы можно добавить в </value></data>
-  <data name="System_NoticeBannerImportantAfter" xml:space="preserve"><value>.</value></data>
-  <data name="System_NoticeProcessesLink" xml:space="preserve"><value>Список запрещённых процессов</value></data>
-  <data name="System_NoticeBannerOpenGlassBefore" xml:space="preserve"><value>OpenGlass — это Legacy AeroGlass: размытие за окном; движение текстуры свечения стекла (</value></data>
-  <data name="System_NoticeBannerOpenGlassAfter" xml:space="preserve"><value>); пользовательская рамка окна; цвет и прозрачность стекла.</value></data>
-  <data name="System_NoticeReflectionLink" xml:space="preserve"><value>текстуры</value></data>
   <data name="System_OpenGlassUpdateTitle" xml:space="preserve"><value>Доступна новая версия OpenGlass {0}. Установлена: {1}.</value></data>
   <data name="System_GlassUpdateTitle" xml:space="preserve"><value>Доступна новая версия Glass {0}. Установлена: {1}.</value></data>
   <data name="System_GlassUpdateSummary" xml:space="preserve"><value>Доступны обновления установленных продуктов Glass: {0}.</value></data>

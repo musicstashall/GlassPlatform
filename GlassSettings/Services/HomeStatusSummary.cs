@@ -8,7 +8,7 @@ namespace GlassSettings.Services;
 public static class HomeStatusSummary
 {
     public static string OpenGlassLine() =>
-        MapOpenGlassState(GetOpenGlassState()) switch
+        GetOpenGlassUiState() switch
         {
             OpenGlassHostUiState.Running => GlassSettingsResources.Get("Status_Running"),
             OpenGlassHostUiState.Ready => GlassSettingsResources.Get("Status_Ready"),
@@ -23,7 +23,7 @@ public static class HomeStatusSummary
         QueryGlassPlatformUi(arch).Line;
 
     public static Windows.UI.Color OpenGlassStatusColor() =>
-        PlatformStatusColors.OpenGlass(MapOpenGlassState(GetOpenGlassState()));
+        PlatformStatusColors.OpenGlass(GetOpenGlassUiState());
 
     public static Windows.UI.Color GlassPlatformStatusColor() =>
         GlassPlatformStatusColor(GlassPlatformNames.NativeArch);
@@ -155,12 +155,17 @@ public static class HomeStatusSummary
         };
     }
 
-    private static int GetOpenGlassState()
+    /// <summary>
+    /// Состояние OpenGlass для строки и точки: снимок presence + политика автозапуска
+    /// (остановленная служба со снятым автозапуском — «Отключена», как на странице «Система»).
+    /// </summary>
+    private static OpenGlassHostUiState GetOpenGlassUiState()
     {
         var snap = PlatformPresenceService.Instance.CurrentSnapshot;
-        if (snap.Revision > 0)
-            return snap.OpenGlassOrchestration;
-        return (int)OpenGlassHostService.QueryOpenGlassHostUiState();
+        var state = snap.Revision > 0
+            ? (OpenGlassHostUiState)snap.OpenGlassOrchestration
+            : OpenGlassHostService.QueryOpenGlassHostUiState();
+        return OpenGlassHostService.ResolveEffectiveUiState(state);
     }
 
     private static int GetGlassState() => GetGlassState(GlassPlatformNames.NativeArch);
@@ -177,9 +182,6 @@ public static class HomeStatusSummary
 
         return (int)GlassPlatformService.QueryGlassAutorunUiState(arch);
     }
-
-    private static OpenGlassHostUiState MapOpenGlassState(int value) =>
-        (OpenGlassHostUiState)value;
 
     private static GlassAutorunUiState MapGlassState(int value) =>
         (GlassAutorunUiState)value;

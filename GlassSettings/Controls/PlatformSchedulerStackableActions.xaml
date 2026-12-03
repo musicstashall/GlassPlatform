@@ -49,6 +49,16 @@
                     </MenuFlyout>
                 </SplitButton.Flyout>
             </SplitButton>
+            <!--
+              Перехват нажатий по основной части в состоянии «Отключена»: запуск заблокирован,
+              а меню (вторичная часть split-кнопки) остаётся доступным — «Включить» / «Удалить».
+            -->
+            <Border
+                x:Name="PrimaryBlocker"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Background="Transparent"
+                Visibility="Collapsed" />
             <ProgressRing
                 x:Name="BusyRing"
                 Width="20"

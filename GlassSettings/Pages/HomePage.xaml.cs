@@ -1260,6 +1260,8 @@ public sealed partial class HomePage : Page
     private bool _openGlassSuppress;
     private bool _glassPlatformSuppress;
     private bool _openGlassBusy;
+    /// <summary>Выбранное пользователем положение тумблера OpenGlass на время start/stop.</summary>
+    private bool? _openGlassIntent;
     private bool _glassPlatformBusy;
 
     private void RefreshSystemCard()
@@ -1314,11 +1316,17 @@ public sealed partial class HomePage : Page
             shellRegistered = ShellExtensionService.IsBundledDllRegistered();
         }
 
+        // Пока идёт start/stop, тумблер держит выбранное пользователем положение: снимок presence
+        // на середине операции иначе откатывает его назад (вкл → выкл → вкл).
+        var ogToggleOn = _openGlassBusy && _openGlassIntent is { } ogIntent
+            ? ogIntent
+            : ogRunning;
+
         var fingerprint = BuildSystemCardFingerprint(
             ogLine,
             ogColor,
             ogTaskExists,
-            ogRunning,
+            ogToggleOn,
             singleUi,
             dualX86,
             dualX64,
@@ -1350,7 +1358,7 @@ public sealed partial class HomePage : Page
             ref _openGlassSuppress,
             _openGlassBusy,
             ogTaskExists,
-            ogRunning);
+            ogToggleOn);
 
         if (_glassPlatformDualRow is null && _glassPlatformRow is not null && singleUi is { } ui)
         {
@@ -1402,7 +1410,7 @@ public sealed partial class HomePage : Page
         string ogLine,
         Color ogColor,
         bool ogTaskExists,
-        bool ogRunning,
+        bool ogToggleOn,
         HomeStatusSummary.GlassPlatformUiSnapshot? singleUi,
         HomeStatusSummary.GlassPlatformUiSnapshot? dualX86,
         HomeStatusSummary.GlassPlatformUiSnapshot? dualX64,
@@ -1413,7 +1421,7 @@ public sealed partial class HomePage : Page
     {
         var sb = new System.Text.StringBuilder(192);
         sb.Append(ogLine).Append('|').Append(PackColor(ogColor)).Append('|')
-            .Append(ogTaskExists ? '1' : '0').Append(ogRunning ? '1' : '0')
+            .Append(ogTaskExists ? '1' : '0').Append(ogToggleOn ? '1' : '0')
             .Append(_openGlassBusy ? '1' : '0').Append('|');
 
         if (dualX86 is { } x86 && dualX64 is { } x64)
@@ -1518,6 +1526,7 @@ public sealed partial class HomePage : Page
         }
 
         _openGlassBusy = true;
+        _openGlassIntent = want;
         _openGlassSwitch.IsEnabled = false;
         try
         {
@@ -1538,6 +1547,7 @@ public sealed partial class HomePage : Page
         finally
         {
             _openGlassBusy = false;
+            _openGlassIntent = null;
             RefreshSystemCard();
             if (SettingsSession.Current.HasUnsavedChanges)
                 HomeSessionNoticeState.InvalidateDismissOnMutation();

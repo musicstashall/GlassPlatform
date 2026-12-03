@@ -56,6 +56,19 @@ public static class OpenGlassHostService
     public static OpenGlassHostUiState QueryOpenGlassHostUiState() =>
         (OpenGlassHostUiState)(int)NativeHostInterop.QueryOpenGlassHostUiState();
 
+    /// <summary>
+    /// Состояние для UI с учётом политики автозапуска службы. Остановленная служба со снятым
+    /// автозапуском (SERVICE_DEMAND_START) — это «Отключена», а не «Готова»: запуск кнопкой
+    /// заблокирован, сначала «Включить» в меню. Работающая служба/задача остаётся «Работает»;
+    /// у legacy-задачи состояние «Отключена» уже приходит из планировщика.
+    /// </summary>
+    public static OpenGlassHostUiState ResolveEffectiveUiState(OpenGlassHostUiState state) =>
+        state == OpenGlassHostUiState.Ready
+            && IsServiceBackendInstalled()
+            && !IsServiceAutostartEnabled()
+            ? OpenGlassHostUiState.Disabled
+            : state;
+
     public static bool SetLegacyHostTaskSchedulerEnabled(bool enable) =>
         NativeHostInterop.SetLegacyHostTaskSchedulerEnabled(enable);
 

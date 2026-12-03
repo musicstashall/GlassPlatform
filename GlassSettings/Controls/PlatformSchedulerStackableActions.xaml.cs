@@ -24,6 +24,7 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
     }
 
     private bool _statusHovered;
+    private bool _primaryBlocked;
     private string _lastStatusText = string.Empty;
     private StatusTone _lastTone = StatusTone.Disabled;
     private Brush? _statusBaseBrush;
@@ -59,6 +60,26 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         StatusSplit.IsEnabled = splitEnabled && !busy;
         StatusSplit.Opacity = busy ? 0.55 : 1.0;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Блокирует нажатие основной части split-кнопки (статус «Отключена»): запуск не выполняется,
+    /// меню во вторичной части остаётся доступным.
+    /// </summary>
+    public void SetPrimaryActionBlocked(bool blocked)
+    {
+        if (_primaryBlocked == blocked)
+            return;
+
+        _primaryBlocked = blocked;
+        PrimaryBlocker.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatusFillSize();
+        if (!blocked)
+            return;
+
+        // Заблокированная основная часть не подсвечивается при наведении.
+        _statusHovered = false;
+        ApplyStatusBrush(_lastTone);
     }
 
     private void SetStatus(string text, StatusTone tone)
@@ -103,7 +124,7 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
 
     private void StatusSplit_OnPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (!StatusSplit.IsEnabled || _statusBaseBrush is null)
+        if (!StatusSplit.IsEnabled || _primaryBlocked || _statusBaseBrush is null)
             return;
 
         _statusHovered = true;
@@ -125,6 +146,8 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         var primaryWidth = Math.Max(1, StatusSplit.ActualWidth - SplitFlyoutPartWidth);
         StatusColorFill.Width = primaryWidth;
         StatusColorFill.Height = StatusSplit.ActualHeight;
+        PrimaryBlocker.Width = primaryWidth;
+        PrimaryBlocker.Height = StatusSplit.ActualHeight;
     }
 
     private static Brush ResolveStatusBrush(StatusTone tone) => tone switch
@@ -135,8 +158,14 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         _ => new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)),
     };
 
-    private void StatusSplit_OnClick(SplitButton sender, SplitButtonClickEventArgs args) =>
+    private void StatusSplit_OnClick(SplitButton sender, SplitButtonClickEventArgs args)
+    {
+        // «Отключена»: нажатие основной части игнорируется (клавиатура/перехват указателя).
+        if (_primaryBlocked)
+            return;
+
         StatusSplitClicked?.Invoke(this, args);
+    }
 
     private void MenuToggle_OnClick(object sender, RoutedEventArgs e) =>
         MenuToggleClicked?.Invoke(this, e);
