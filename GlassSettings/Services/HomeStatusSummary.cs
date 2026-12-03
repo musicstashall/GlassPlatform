@@ -7,14 +7,20 @@ namespace GlassSettings.Services;
 
 public static class HomeStatusSummary
 {
-    public static string OpenGlassLine() =>
-        MapOpenGlassState(GetOpenGlassState()) switch
+    public static string OpenGlassLine()
+    {
+        var (running, mode) = GetOpenGlassStatus();
+        if (running)
+            return GlassSettingsResources.Get("Status_Running");
+
+        return mode switch
         {
-            OpenGlassHostUiState.Running => GlassSettingsResources.Get("Status_Running"),
-            OpenGlassHostUiState.Ready => GlassSettingsResources.Get("Status_Ready"),
-            OpenGlassHostUiState.Disabled => GlassSettingsResources.Get("Status_Disabled"),
+            PlatformStartMode.Auto => GlassSettingsResources.Get("Status_Ready"),
+            PlatformStartMode.Manual => GlassSettingsResources.Get("Status_Manual"),
+            PlatformStartMode.Disabled => GlassSettingsResources.Get("Status_Disabled"),
             _ => GlassSettingsResources.Get("Status_NoTask")
         };
+    }
 
     public static string GlassPlatformLine() =>
         GlassPlatformLine(GlassPlatformNames.NativeArch);
@@ -22,8 +28,11 @@ public static class HomeStatusSummary
     public static string GlassPlatformLine(GlassPlatformArch arch) =>
         QueryGlassPlatformUi(arch).Line;
 
-    public static Windows.UI.Color OpenGlassStatusColor() =>
-        PlatformStatusColors.OpenGlass(MapOpenGlassState(GetOpenGlassState()));
+    public static Windows.UI.Color OpenGlassStatusColor()
+    {
+        var (running, mode) = GetOpenGlassStatus();
+        return PlatformStatusColors.StartMode(running, mode);
+    }
 
     public static Windows.UI.Color GlassPlatformStatusColor() =>
         GlassPlatformStatusColor(GlassPlatformNames.NativeArch);
@@ -41,6 +50,7 @@ public static class HomeStatusSummary
     public readonly record struct GlassPlatformUiSnapshot(
         NativeHostInterop.InjectLifecycleUi Life,
         GlassAutorunUiState Autorun,
+        PlatformStartMode Mode,
         bool IsUnloading,
         bool LifecycleBusy,
         string Line,
@@ -58,7 +68,10 @@ public static class HomeStatusSummary
             var stopSignaled = arch == GlassPlatformNames.NativeArch
                 ? snap.StopEventSignaled != 0
                 : IsStopEventSignaled(arch);
-            return BuildGlassPlatformUiSnapshot(arch, life, autorun, stopSignaled);
+            var mode = (PlatformStartMode)(arch == GlassPlatformArch.X64
+                ? snap.GlassAutorunModeX64
+                : snap.GlassAutorunModeX86);
+            return BuildGlassPlatformUiSnapshot(life, autorun, mode, stopSignaled);
         }
 
         // Старт держит schtasks: прямой опрос планировщика с UI замораживает окно.
@@ -68,7 +81,8 @@ public static class HomeStatusSummary
             var autorun = life == NativeHostInterop.InjectLifecycleUi.Starting
                 ? GlassAutorunUiState.Ready
                 : GlassAutorunUiState.NoTask;
-            return BuildGlassPlatformUiSnapshot(arch, life, autorun, IsStopEventSignaled(arch));
+            // Режим во время start/stop не опрашиваем: кнопка и так занята, режим читается после.
+            return BuildGlassPlatformUiSnapshot(life, autorun, PlatformStartMode.Auto, IsStopEventSignaled(arch));
         }
 
         return QueryGlassPlatformUiDirect(arch);
@@ -78,14 +92,15 @@ public static class HomeStatusSummary
     {
         var life = NativeHostInterop.QueryInjectLifecycleUi(arch);
         var autorun = GlassPlatformService.QueryGlassAutorunUiState(arch);
+        var mode = GlassPlatformService.QueryGlassAutorunMode(arch);
         var stopSignaled = IsStopEventSignaled(arch);
-        return BuildGlassPlatformUiSnapshot(arch, life, autorun, stopSignaled);
+        return BuildGlassPlatformUiSnapshot(life, autorun, mode, stopSignaled);
     }
 
     private static GlassPlatformUiSnapshot BuildGlassPlatformUiSnapshot(
-        GlassPlatformArch arch,
         NativeHostInterop.InjectLifecycleUi life,
         GlassAutorunUiState autorun,
+        PlatformStartMode mode,
         bool stopSignaled)
     {
         var unloading = life == NativeHostInterop.InjectLifecycleUi.Residual
@@ -101,19 +116,25 @@ public static class HomeStatusSummary
             line = GlassSettingsResources.Get("Status_Unloading");
             dot = PlatformStatusColors.GlassPlatformUnloading;
         }
+        else if (autorun == GlassAutorunUiState.Running)
+        {
+            // Работает при любом режиме — в т.ч. «Отключена»: остановка доступна всегда.
+            line = GlassSettingsResources.Get("Status_Running");
+            dot = PlatformStatusColors.StartMode(true, mode);
+        }
         else
         {
-            line = autorun switch
+            line = mode switch
             {
-                GlassAutorunUiState.Running => GlassSettingsResources.Get("Status_Running"),
-                GlassAutorunUiState.Ready => GlassSettingsResources.Get("Status_Ready"),
-                GlassAutorunUiState.Disabled => GlassSettingsResources.Get("Status_Disabled"),
+                PlatformStartMode.Auto => GlassSettingsResources.Get("Status_Ready"),
+                PlatformStartMode.Manual => GlassSettingsResources.Get("Status_Manual"),
+                PlatformStartMode.Disabled => GlassSettingsResources.Get("Status_Disabled"),
                 _ => GlassSettingsResources.Get("Status_NoTask")
             };
-            dot = PlatformStatusColors.GlassPlatform(autorun);
+            dot = PlatformStatusColors.StartMode(false, mode);
         }
 
-        return new GlassPlatformUiSnapshot(life, autorun, unloading, lifeBusy, line, dot);
+        return new GlassPlatformUiSnapshot(life, autorun, mode, unloading, lifeBusy, line, dot);
     }
 
     public static bool IsStopEventSignaled(GlassPlatformArch arch)
@@ -155,12 +176,23 @@ public static class HomeStatusSummary
         };
     }
 
-    private static int GetOpenGlassState()
+    /// <summary>
+    /// OpenGlass для строки и точки: работает + режим запуска (Авто / Вручную / Отключена).
+    /// Работающая служба/задача — «Работает» при любом режиме.
+    /// </summary>
+    private static (bool Running, PlatformStartMode Mode) GetOpenGlassStatus()
     {
         var snap = PlatformPresenceService.Instance.CurrentSnapshot;
         if (snap.Revision > 0)
-            return snap.OpenGlassOrchestration;
-        return (int)OpenGlassHostService.QueryOpenGlassHostUiState();
+        {
+            return (
+                (OpenGlassHostUiState)snap.OpenGlassOrchestration == OpenGlassHostUiState.Running,
+                (PlatformStartMode)snap.OpenGlassMode);
+        }
+
+        return (
+            OpenGlassHostService.QueryOpenGlassHostUiState() == OpenGlassHostUiState.Running,
+            OpenGlassHostService.QueryOrchestrationMode());
     }
 
     private static int GetGlassState() => GetGlassState(GlassPlatformNames.NativeArch);
@@ -177,9 +209,6 @@ public static class HomeStatusSummary
 
         return (int)GlassPlatformService.QueryGlassAutorunUiState(arch);
     }
-
-    private static OpenGlassHostUiState MapOpenGlassState(int value) =>
-        (OpenGlassHostUiState)value;
 
     private static GlassAutorunUiState MapGlassState(int value) =>
         (GlassAutorunUiState)value;

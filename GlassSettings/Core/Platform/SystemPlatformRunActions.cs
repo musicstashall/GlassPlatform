@@ -32,7 +32,9 @@ public static class SystemPlatformRunActions
             try
             {
                 _ = GlassPlatformService.TrySyncAutorunTaskActionPath(arch);
-                GlassPlatformService.StartPlatform(arch);
+                // false — задача «Отключена» или запуск отклонён планировщиком: ждём Running
+                // с таймаутом, тумблер вернётся в фактическое состояние.
+                _ = GlassPlatformService.StartPlatform(arch);
                 if (await WaitForGlassRunningAsync(arch, DefaultRunningWait).ConfigureAwait(false))
                 {
                     await SettingsSession.Current.ReloadBaselinesAfterPlatformSubsystemStartAsync()

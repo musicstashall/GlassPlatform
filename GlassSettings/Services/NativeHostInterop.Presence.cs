@@ -29,6 +29,10 @@ public static partial class NativeHostInterop
         // --- OG x64 only ---
         public uint OgLegacyTaskExists;
         public uint OgCurrentTaskExists;
+        // --- режим запуска (PlatformStartMode): только для снимка, который строит сам GlassSettings ---
+        public int GlassAutorunModeX64;
+        public int GlassAutorunModeX86;
+        public int OpenGlassMode;
     }
 
     public static bool TryReadPresenceSnapshot(out PresenceSnapshot snapshot)
@@ -67,12 +71,6 @@ public static partial class NativeHostInterop
 
     public static bool IsOpenGlassServiceRunning() =>
         Native_IsOpenGlassServiceRunning();
-
-    public static bool IsOpenGlassServiceAutostartEnabled() =>
-        Native_IsOpenGlassServiceAutostartEnabled();
-
-    public static bool SetOpenGlassServiceAutostartEnabled(bool enable) =>
-        Native_SetOpenGlassServiceAutostartEnabled(enable);
 
     public static bool InstallOpenGlassService(string exePath) =>
         Native_InstallOpenGlassService(exePath);
@@ -122,15 +120,6 @@ public static partial class NativeHostInterop
     [DllImport(Dll, EntryPoint = "GlassSettings_IsOpenGlassServiceRunning")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Native_IsOpenGlassServiceRunning();
-
-    [DllImport(Dll, EntryPoint = "GlassSettings_IsOpenGlassServiceAutostartEnabled")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_IsOpenGlassServiceAutostartEnabled();
-
-    [DllImport(Dll, EntryPoint = "GlassSettings_SetOpenGlassServiceAutostartEnabled")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool Native_SetOpenGlassServiceAutostartEnabled(
-        [MarshalAs(UnmanagedType.Bool)] bool enable);
 
     [DllImport(Dll, EntryPoint = "GlassSettings_InstallOpenGlassService", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -321,8 +321,20 @@ namespace Shared::OpenGlassDwmGuard
             CloseServiceHandle(svc);
         }
 
+        /// Legacy-задача → ручной запуск (триггеры сняты, задача остаётся включённой) — как у службы.
+        /// Уже «Вручную» / «Отключена» не трогаем: это явный выбор пользователя.
+        /// Если режим прочитать не удалось (COM недоступен) — прежний жёсткий /DISABLE:
+        /// автозапуск гарантированно снят, ручной запуск вернёт пользователь через меню.
         [[nodiscard]] bool DisableOgLegacyHostTask() noexcept
         {
+            using Shared::OpenGlassHostState::StartMode;
+
+            const StartMode mode = Shared::OpenGlassHostState::QueryLegacyTaskMode();
+            if (mode == StartMode::Auto)
+                return Shared::OpenGlassHostState::SetLegacyTaskMode(StartMode::Manual);
+            if (mode == StartMode::Manual || mode == StartMode::Disabled)
+                return true;
+
             return GlassShared::RunSchtasksOnTask(L"OpenGlass Host", L"/Change /DISABLE")
                 || GlassShared::RunSchtasksOnTask(L"OpenGlass Legacy Host", L"/Change /DISABLE");
         }
@@ -342,13 +354,14 @@ namespace Shared::OpenGlassDwmGuard
             SignalStateChanged();
 
             wchar_t msg[192]{};
-            swprintf_s(msg, L"[OpenGlassDwmGuard] dwm.exe crashed within %u s of OpenGlass start; OG stopped, autostart disabled (reason=%lu)\n",
+            swprintf_s(msg, L"[OpenGlassDwmGuard] dwm.exe crashed within %u s of OpenGlass start; OG stopped, autostart set to manual (reason=%lu)\n",
                        kWatchWindowSeconds, reason);
             OutputDebugStringW(msg);
 
             // 1) Остановка оркестрации (служба или legacy-задача) — общая логика платформы.
             (void)Shared::OpenGlassHostLaunch::TryShutdown();
-            // 2) Отключение автозапуска: служба → DEMAND_START (DISABLED не трогаем), legacy-задача → /DISABLE.
+            // 2) Отключение автозапуска: служба → DEMAND_START (DISABLED не трогаем),
+            //    legacy-задача → «Вручную» (триггеры сняты; «Отключена» не трогаем).
             DisableOgServiceAutostartKeepingDisabled();
             (void)DisableOgLegacyHostTask();
 

@@ -397,7 +397,8 @@ namespace
             return;
 
         // Только задача планировщика — пути GlassCompat.dll ShellExt не резолвит.
-        GS::StartPlatform(arch);
+        // «Отключена»: StartPlatform отклоняет запуск (без молчаливого включения).
+        (void)GS::StartPlatform(arch);
     }
 }
 
@@ -472,7 +473,18 @@ namespace GlassDesktopActions
         {
             return false;
         }
-        return GS::GlassAutorunTaskExists(arch);
+        if (!GS::GlassAutorunTaskExists(arch))
+        {
+            return false;
+        }
+        // «Отключена» (задача выключена, платформа не запущена): запуск невозможен.
+        // Работающую платформу останавливать можно при любом режиме.
+        if (life == GS::InjectLifecycleUi::Idle
+            && GS::QueryGlassAutorunUiState(arch) == GS::AutorunUiState::Disabled)
+        {
+            return false;
+        }
+        return true;
     }
 
     UINT GetPlatformToggleMenuState() noexcept
@@ -503,7 +515,9 @@ namespace GlassDesktopActions
         }
 
         const GS::AutorunUiState ui = GS::QueryGlassAutorunUiState(arch);
-        if (ui == GS::AutorunUiState::Ready || ui == GS::AutorunUiState::Disabled)
+        // Ready — задача включена и не запущена (в т.ч. «Вручную»: триггеры сняты).
+        // «Отключена» сюда не попадает: запуск заблокирован.
+        if (ui == GS::AutorunUiState::Ready)
         {
             if (!GS::TryBeginLifecycleBusy(arch))
                 return;

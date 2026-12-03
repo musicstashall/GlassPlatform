@@ -87,7 +87,7 @@ public sealed partial class HomeDualGlassPlatformRow : UserControl
         $"{PackUi(x86)}|{PackUi(x64)}|{(busyX86 ? '1' : '0')}{(busyX64 ? '1' : '0')}{(x86Locked ? '1' : '0')}{(preserveOnX86 ? '1' : '0')}{(preserveOnX64 ? '1' : '0')}";
 
     private static string PackUi(HomeStatusSummary.GlassPlatformUiSnapshot ui) =>
-        $"{(int)ui.Life}|{(int)ui.Autorun}|{(ui.IsUnloading ? 1 : 0)}|{(ui.LifecycleBusy ? 1 : 0)}|{ui.Line}|{PackColor(ui.DotColor)}";
+        $"{(int)ui.Life}|{(int)ui.Autorun}|{(int)ui.Mode}|{(ui.IsUnloading ? 1 : 0)}|{(ui.LifecycleBusy ? 1 : 0)}|{ui.Line}|{PackColor(ui.DotColor)}";
 
     private static uint PackColor(Windows.UI.Color c) =>
         ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
@@ -138,7 +138,11 @@ public sealed partial class HomeDualGlassPlatformRow : UserControl
         var hasTask = ui.Autorun != GlassAutorunUiState.NoTask;
         var stopping = ui.Life is NativeHostInterop.InjectLifecycleUi.Stopping
             or NativeHostInterop.InjectLifecycleUi.Residual;
-        var enabled = hasTask && !ui.LifecycleBusy && !preserveGateOn;
+        // «Отключена» + не запущена: запуск невозможен — тумблер заблокирован.
+        // «Отключена» + запущена: остановка доступна.
+        var canToggle = ui.Autorun == GlassAutorunUiState.Running
+            || ui.Mode is PlatformStartMode.Auto or PlatformStartMode.Manual;
+        var enabled = hasTask && canToggle && !ui.LifecycleBusy && !preserveGateOn;
         if (gate.IsEnabled != enabled)
             gate.IsEnabled = enabled;
         // Gate position: OFF when stopping/residual (regardless of preserveGateOn),
@@ -211,7 +215,10 @@ public sealed partial class HomeDualGlassPlatformRow : UserControl
         {
             if (wantRun)
             {
-                if (st is GlassAutorunUiState.Ready or GlassAutorunUiState.Disabled)
+                // Запуск — только «Готова» в режимах Авто / Вручную («Отключена» заблокирована).
+                if (st == GlassAutorunUiState.Ready
+                    && GlassPlatformService.QueryGlassAutorunMode(arch)
+                        is PlatformStartMode.Auto or PlatformStartMode.Manual)
                 {
                     if (!await SystemPlatformRunActions.StartGlassAsync(arch).ConfigureAwait(true))
                     {

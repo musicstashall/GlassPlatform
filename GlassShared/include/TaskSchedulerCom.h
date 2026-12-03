@@ -68,6 +68,24 @@ namespace GlassShared
 
     [[nodiscard]] bool RunSchtasksOnTask(const wchar_t* fullTaskPathOrName, const wchar_t* verbArgs) noexcept;
 
+    /// Режим запуска задачи: флаг задачи + флаги триггеров (единая модель со службой).
+    enum class TaskStartMode : int
+    {
+        Unknown = 0,   // задачи нет / определение прочитать не удалось
+        Auto = 1,      // задача включена, есть включённые триггеры
+        Manual = 2,    // задача включена, все триггеры выключены — только ручной запуск
+        Disabled = 3,  // задача выключена — планировщик не запускает ни триггеры, ни Run
+    };
+
+    /// Режим существующей задачи (Unknown — определение прочитать не удалось).
+    [[nodiscard]] TaskStartMode QueryTaskStartMode(IRegisteredTask* task) noexcept;
+
+    /// Включить/выключить задачу и её триггеры.
+    /// Disabled — IRegisteredTask::put_Enabled(FALSE); Auto/Manual — флаг задачи и флаги
+    /// триггеров через RegisterTaskDefinition(TASK_UPDATE) с путём папки из IRegisteredTask::Path.
+    [[nodiscard]] bool SetTaskStartMode(
+        ITaskService* service, IRegisteredTask* task, TaskStartMode mode) noexcept;
+
     /// Поток UI GlassSettings: с него нельзя обходить дерево задач.
     void NoteSchedulerUiThread() noexcept;
 

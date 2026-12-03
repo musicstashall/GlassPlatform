@@ -348,4 +348,131 @@ namespace GlassShared
         return exitCode == 0;
     }
 
+    TaskStartMode QueryTaskStartMode(IRegisteredTask* task) noexcept
+    {
+        if (!task)
+            return TaskStartMode::Unknown;
+
+        wil::com_ptr<ITaskDefinition> def;
+        if (FAILED(task->get_Definition(def.put())) || !def)
+            return TaskStartMode::Unknown;
+
+        wil::com_ptr<ITaskSettings> settings;
+        if (FAILED(def->get_Settings(settings.put())) || !settings)
+            return TaskStartMode::Unknown;
+
+        VARIANT_BOOL enabled = VARIANT_FALSE;
+        if (FAILED(settings->get_Enabled(&enabled)))
+            return TaskStartMode::Unknown;
+        if (enabled != VARIANT_TRUE)
+            return TaskStartMode::Disabled;
+
+        // Триггеров нет или все выключены — автоматического запуска нет, ручной работает.
+        wil::com_ptr<ITriggerCollection> triggers;
+        if (FAILED(def->get_Triggers(triggers.put())) || !triggers)
+            return TaskStartMode::Manual;
+
+        LONG count = 0;
+        if (FAILED(triggers->get_Count(&count)) || count <= 0)
+            return TaskStartMode::Manual;
+
+        for (LONG i = 1; i <= count; ++i)
+        {
+            ITrigger* raw = nullptr;
+            if (FAILED(triggers->get_Item(i, &raw)) || !raw)
+                continue;
+            wil::com_ptr<ITrigger> trigger;
+            trigger.attach(raw);
+
+            VARIANT_BOOL triggerEnabled = VARIANT_FALSE;
+            if (SUCCEEDED(trigger->get_Enabled(&triggerEnabled)) && triggerEnabled == VARIANT_TRUE)
+                return TaskStartMode::Auto;
+        }
+
+        return TaskStartMode::Manual;
+    }
+
+    bool SetTaskStartMode(ITaskService* service, IRegisteredTask* task, TaskStartMode mode) noexcept
+    {
+        if (!service || !task || mode == TaskStartMode::Unknown)
+            return false;
+
+        if (mode == TaskStartMode::Disabled)
+            return SUCCEEDED(task->put_Enabled(VARIANT_FALSE));
+
+        BSTR pathRaw = nullptr;
+        if (FAILED(task->get_Path(&pathRaw)) || !pathRaw)
+            return false;
+        std::wstring fullPath(pathRaw);
+        ::SysFreeString(pathRaw);
+
+        // \Folder\Sub\Name → папка \Folder\Sub, имя Name.
+        const size_t slash = fullPath.find_last_of(L'\\');
+        if (slash == std::wstring::npos || slash + 1 >= fullPath.size())
+            return false;
+        const std::wstring folderPath = slash == 0 ? std::wstring(L"\\") : fullPath.substr(0, slash);
+        const std::wstring taskName = fullPath.substr(slash + 1);
+
+        wil::com_ptr<ITaskDefinition> def;
+        if (FAILED(task->get_Definition(def.put())) || !def)
+            return false;
+
+        wil::com_ptr<ITaskSettings> settings;
+        if (FAILED(def->get_Settings(settings.put())) || !settings)
+            return false;
+        if (FAILED(settings->put_Enabled(VARIANT_TRUE)))
+            return false;
+
+        wil::com_ptr<ITriggerCollection> triggers;
+        if (SUCCEEDED(def->get_Triggers(triggers.put())) && triggers)
+        {
+            LONG count = 0;
+            (void)triggers->get_Count(&count);
+            const VARIANT_BOOL want = mode == TaskStartMode::Auto ? VARIANT_TRUE : VARIANT_FALSE;
+            for (LONG i = 1; i <= count; ++i)
+            {
+                ITrigger* raw = nullptr;
+                if (FAILED(triggers->get_Item(i, &raw)) || !raw)
+                    continue;
+                wil::com_ptr<ITrigger> trigger;
+                trigger.attach(raw);
+                (void)trigger->put_Enabled(want);
+            }
+        }
+
+        BstrWrap folder(folderPath.c_str());
+        BstrWrap name(taskName.c_str());
+        BstrWrap emptySddl(L"");
+        if (!folder || !name || !emptySddl)
+            return false;
+
+        wil::com_ptr<ITaskFolder> folderObj;
+        if (FAILED(service->GetFolder(folder.b, folderObj.put())) || !folderObj)
+            return false;
+
+        VARIANT vEmptyUser{};
+        VARIANT vEmptyPassword{};
+        VARIANT vSddl{};
+        ::VariantInit(&vEmptyUser);
+        ::VariantInit(&vEmptyPassword);
+        ::VariantInit(&vSddl);
+        vSddl.vt = VT_BSTR;
+        vSddl.bstrVal = emptySddl.b;
+
+        // TASK_LOGON_NONE — принципал берётся из самого определения задачи (как в
+        // ApplyAutorunTaskPowerIndependence); пустой SDDL — дескриптор по умолчанию.
+        wil::com_ptr<IRegisteredTask> updated;
+        const HRESULT hr = folderObj->RegisterTaskDefinition(
+            name.b,
+            def.get(),
+            TASK_UPDATE,
+            vEmptyUser,
+            vEmptyPassword,
+            TASK_LOGON_NONE,
+            vSddl,
+            updated.put());
+
+        return SUCCEEDED(hr) && updated != nullptr;
+    }
+
 }

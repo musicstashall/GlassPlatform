@@ -914,7 +914,8 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
                                        cmd.find(L"-shellStartPlatform") != std::wstring::npos);
     if (isShellStartPlatform)
     {
-        // Один повышенный вызов из GlassShellExt: при необходимости /ENABLE и запуск задачи/хоста.
+        // Один повышенный вызов из GlassShellExt: запуск задачи/хоста.
+        // «Отключена»: задача не запускается — режим меняется только явно в GlassSettings.
         if (GlassShared::GlassPlatformTask::IsGlassPlatformRunning())
         {
             StopLogClientForShortLivedMain();
@@ -928,10 +929,7 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
             return;
         }
 
-        if (ui == GlassShared::GlassPlatformTask::AutorunUiState::Disabled)
-            (void)GlassShared::GlassPlatformTask::SetGlassAutorunTaskSchedulerEnabled(true);
-
-        GlassShared::GlassPlatformTask::StartPlatform();
+        (void)GlassShared::GlassPlatformTask::StartPlatform();
         StopLogClientForShortLivedMain();
         return;
     }

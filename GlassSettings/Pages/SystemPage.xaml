@@ -12,8 +12,6 @@
 
         <StackPanel Spacing="{StaticResource SettingsCardSpacing}">
 
-            <ctrl:SettingsInfoBlock x:Name="SystemInfoBlock" />
-
             <ctrl:SettingsInfoBlock x:Name="WindowsShellListReview" IconGlyph="&#xE7BA;" Visibility="Collapsed" />
 
             <ctrl:SettingsNavigationHost x:Name="NavHost" />

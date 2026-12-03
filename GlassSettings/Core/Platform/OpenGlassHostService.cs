@@ -31,33 +31,18 @@ public static class OpenGlassHostService
             : OpenGlassOrchestrationBackend.Task;
     }
 
-    public static bool IsServiceBackendInstalled() =>
-        NativeHostInterop.TryGetOpenGlassServiceBinPath(out _);
+    /// <summary>
+    /// Режим запуска оркестрации: служба (service-first) или legacy-задача.
+    /// Авто — запуск при входе; Вручную — только кнопкой; Отключена — запуск невозможен.
+    /// </summary>
+    public static PlatformStartMode QueryOrchestrationMode() =>
+        NativeHostInterop.QueryOpenGlassOrchestrationMode();
 
-    public static bool IsServiceAutostartEnabled() =>
-        NativeHostInterop.IsOpenGlassServiceAutostartEnabled();
-
-    public static bool SetServiceAutostartEnabled(bool enable) =>
-        NativeHostInterop.SetOpenGlassServiceAutostartEnabled(enable);
-
-    public static bool SetOrchestrationAutostartEnabled(bool enable) =>
-        ResolveOrchestrationBackend() == OpenGlassOrchestrationBackend.Service
-            ? SetServiceAutostartEnabled(enable)
-            : SetLegacyHostTaskSchedulerEnabled(enable);
-
-    public static bool IsOrchestrationAutostartEnabled()
-    {
-        if (ResolveOrchestrationBackend() == OpenGlassOrchestrationBackend.Service)
-            return IsServiceAutostartEnabled();
-
-        return QueryOpenGlassHostUiState() != OpenGlassHostUiState.Disabled;
-    }
+    public static bool SetOrchestrationMode(PlatformStartMode mode) =>
+        NativeHostInterop.SetOpenGlassOrchestrationMode(mode);
 
     public static OpenGlassHostUiState QueryOpenGlassHostUiState() =>
         (OpenGlassHostUiState)(int)NativeHostInterop.QueryOpenGlassHostUiState();
-
-    public static bool SetLegacyHostTaskSchedulerEnabled(bool enable) =>
-        NativeHostInterop.SetLegacyHostTaskSchedulerEnabled(enable);
 
     public static bool RemoveLegacyHostTaskCompletely() =>
         NativeHostInterop.RemoveLegacyHostTaskCompletely();

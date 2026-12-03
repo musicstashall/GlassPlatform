@@ -426,7 +426,7 @@ bool InstallEngine::RestorePriorHosts(bool keptOnly) noexcept {
                     GP::GlassAutorunTaskName(arch),error.c_str());
                 return false;
             }
-            GP::StartPlatform(arch);
+            (void)GP::StartPlatform(arch);
         } else {
             // CapturePriorHostState rejects this unsupported situation before
             // any stop; never invent a DLL path if the state changed later.
@@ -2726,8 +2726,9 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
                L"Commands or removal policy for remaining products could not be refreshed. See the log.");
 
     // Policy: a selected platform is always started, whether or not it was
-    // running (or its task was enabled) when Setup began. StartPlatform
-    // re-enables a disabled task itself.
+    // running (or its task was enabled) when Setup began. Setup enables a
+    // disabled task explicitly (enableIfDisabled) — GlassSettings and the shell
+    // menu never re-enable a task as a side effect of a start.
     auto startArch = [this, ru](
         GP::PlatformArch arch,
         const std::wstring& dir,
@@ -2750,8 +2751,8 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
                     ? L"The platform autostart task changed during setup; the platform was not started." : warnTask, error);
                 return;
             }
-            InstallLog::LineFormat(L"Autostart: StartPlatform arch %d", static_cast<int>(arch));
-            GP::StartPlatform(arch);
+            InstallLog::LineFormat(L"Autostart: StartPlatform arch %d (enableIfDisabled=1)", static_cast<int>(arch));
+            (void)GP::StartPlatform(arch, true);
             const ULONGLONG start = GetTickCount64();
             while (!GP::IsGlassPlatformRunning(arch)) {
                 if (GetTickCount64() - start >= GP::kDefaultPlatformShutdownWaitMs) {

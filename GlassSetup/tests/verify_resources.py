@@ -282,7 +282,8 @@ assert "AddFinishWarning(" in seed and "SetFailure(" not in seed and "IDS_WARN_U
 # Every selected platform is started after the installation, whatever its prior state was.
 assert "ShouldStartPlatformArch" not in engine
 launch = section(engine, "void InstallEngine::LaunchSelectedProducts()", "bool InstallEngine::StopHostsForRollback()")
-assert "GP::StartPlatform(arch)" in launch and "skip start" not in launch and "taskEnabledBefore)" not in launch
+# Запуск выбранной платформы: отключённую задачу включает явно только Setup (enableIfDisabled).
+assert "GP::StartPlatform(arch, true)" in launch and "skip start" not in launch and "taskEnabledBefore)" not in launch
 assert "TASK_LOGON_PASSWORD" in removal and "TASK_LOGON_S4U" in removal
 assert all(t in removal for t in ("GetSecurityDescriptor(kTaskSecurity", "SACL_SECURITY_INFORMATION", "ExpectedAction",
                                   "TASK_DONT_ADD_PRINCIPAL_ACE", "TASK_IGNORE_REGISTRATION_TRIGGERS",

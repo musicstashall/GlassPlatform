@@ -1,6 +1,5 @@
 using GlassSettings.Core.Platform;
 using GlassSettings.Services;
-using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -24,32 +23,33 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
     }
 
     private bool _statusHovered;
+    private bool _primaryBlocked;
     private string _lastStatusText = string.Empty;
     private StatusTone _lastTone = StatusTone.Disabled;
     private Brush? _statusBaseBrush;
 
     public event EventHandler<SplitButtonClickEventArgs>? StatusSplitClicked;
-    public event EventHandler<RoutedEventArgs>? MenuToggleClicked;
-    public event EventHandler<RoutedEventArgs>? MenuDeleteClicked;
+    public event EventHandler<RoutedEventArgs>? MenuPrimaryClicked;
+    public event EventHandler<RoutedEventArgs>? MenuSecondaryClicked;
 
     public PlatformSchedulerStackableActions()
     {
         InitializeComponent();
         // Правый отступ равен секции шеврона: кольцо стоит по центру основной части.
         BusyRing.Margin = new Thickness(0, 0, SplitFlyoutPartWidth, 0);
-        ApplyLocalizedStrings();
         StatusSplit.SizeChanged += (_, _) => UpdateStatusFillSize();
         ActualThemeChanged += (_, _) => RefreshStatusChrome();
     }
 
-    public void ApplyLocalizedStrings() =>
-        MenuDelete.Text = GlassSettingsResources.Get("Status_DeleteTask");
-
     public void SetOrchestrationKindLabel(string text) =>
         OrchestrationKindText.Text = text;
 
-    public void SetMenuToggleText(string text) =>
-        MenuToggle.Text = text;
+    /// <summary>Два пункта меню: режимы, в которые можно перейти из текущего.</summary>
+    public void SetMenuTexts(string primary, string secondary)
+    {
+        MenuPrimary.Text = primary;
+        MenuSecondary.Text = secondary;
+    }
 
     public void SetSplitEnabled(bool enabled) =>
         StatusSplit.IsEnabled = enabled;
@@ -59,6 +59,26 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         StatusSplit.IsEnabled = splitEnabled && !busy;
         StatusSplit.Opacity = busy ? 0.55 : 1.0;
         BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Блокирует нажатие основной части split-кнопки (режим «Отключена»): запуск не выполняется,
+    /// меню во вторичной части остаётся доступным.
+    /// </summary>
+    public void SetPrimaryActionBlocked(bool blocked)
+    {
+        if (_primaryBlocked == blocked)
+            return;
+
+        _primaryBlocked = blocked;
+        PrimaryBlocker.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatusFillSize();
+        if (!blocked)
+            return;
+
+        // Заблокированная основная часть не подсвечивается при наведении.
+        _statusHovered = false;
+        ApplyStatusBrush(_lastTone);
     }
 
     private void SetStatus(string text, StatusTone tone)
@@ -103,7 +123,7 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
 
     private void StatusSplit_OnPointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (!StatusSplit.IsEnabled || _statusBaseBrush is null)
+        if (!StatusSplit.IsEnabled || _primaryBlocked || _statusBaseBrush is null)
             return;
 
         _statusHovered = true;
@@ -125,6 +145,8 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         var primaryWidth = Math.Max(1, StatusSplit.ActualWidth - SplitFlyoutPartWidth);
         StatusColorFill.Width = primaryWidth;
         StatusColorFill.Height = StatusSplit.ActualHeight;
+        PrimaryBlocker.Width = primaryWidth;
+        PrimaryBlocker.Height = StatusSplit.ActualHeight;
     }
 
     private static Brush ResolveStatusBrush(StatusTone tone) => tone switch
@@ -135,14 +157,20 @@ public sealed partial class PlatformSchedulerStackableActions : UserControl
         _ => new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)),
     };
 
-    private void StatusSplit_OnClick(SplitButton sender, SplitButtonClickEventArgs args) =>
+    private void StatusSplit_OnClick(SplitButton sender, SplitButtonClickEventArgs args)
+    {
+        // «Отключена»: нажатие основной части игнорируется (клавиатура/перехват указателя).
+        if (_primaryBlocked)
+            return;
+
         StatusSplitClicked?.Invoke(this, args);
+    }
 
-    private void MenuToggle_OnClick(object sender, RoutedEventArgs e) =>
-        MenuToggleClicked?.Invoke(this, e);
+    private void MenuPrimary_OnClick(object sender, RoutedEventArgs e) =>
+        MenuPrimaryClicked?.Invoke(this, e);
 
-    private void MenuDelete_OnClick(object sender, RoutedEventArgs e) =>
-        MenuDeleteClicked?.Invoke(this, e);
+    private void MenuSecondary_OnClick(object sender, RoutedEventArgs e) =>
+        MenuSecondaryClicked?.Invoke(this, e);
 
     public enum StatusToneKind
     {

@@ -84,13 +84,33 @@ public static partial class GlassPlatformService
 
     /// <summary>
     /// Перезаписать /TR задачи текущим Resolve (корень GS / InstallPath x86).
+    /// Режим запуска (Авто / Вручную / Отключена) сохраняется: schtasks /Create /F создаёт
+    /// задачу заново с включённым триггером, поэтому после пересоздания режим возвращается.
     /// </summary>
     public static bool TrySyncAutorunTaskActionPath(GlassPlatformArch arch)
     {
         if (ResolveGlassCompatDllPath(arch) is null)
             return false;
+
+        if (!GlassAutorunTaskExists(arch))
+        {
+            // Задачи нет — создаём в режиме «Авто».
+            return TryInstallGlassAutorunTask(arch, applyPowerIndependence: false);
+        }
+
+        var mode = QueryGlassAutorunMode(arch);
         // Старт платформы не должен переписывать флаги уже созданной задачи.
-        return TryInstallGlassAutorunTask(arch, applyPowerIndependence: false);
+        if (!TryInstallGlassAutorunTask(arch, applyPowerIndependence: false))
+            return false;
+
+        if (mode is PlatformStartMode.Auto or PlatformStartMode.Manual or PlatformStartMode.Disabled
+            && !SetGlassAutorunMode(arch, mode))
+        {
+            // Режим вернуть не удалось — не считаем задачу синхронизированной.
+            return false;
+        }
+
+        return true;
     }
 
     private static string? ResolveGlassCompatDllPath(GlassPlatformArch arch) =>

@@ -19,6 +19,16 @@ public static class PlatformStatusColors
         _ => Color.FromArgb(255, 140, 140, 140)
     };
 
+    /// <summary>
+    /// Цвет точки по режиму запуска: работает — зелёный; Авто/Вручную — жёлтый;
+    /// Отключена / нет службы или задачи — серый.
+    /// </summary>
+    public static Color StartMode(bool running, PlatformStartMode mode) =>
+        running ? Color.FromArgb(255, 0, 180, 70)
+            : mode is PlatformStartMode.Auto or PlatformStartMode.Manual
+                ? Color.FromArgb(255, 230, 190, 0)
+                : Color.FromArgb(255, 140, 140, 140);
+
     /// <summary>Stopping/Residual — красная точка на Главной / тон на Системе.</summary>
     public static Color GlassPlatformUnloading { get; } = Color.FromArgb(255, 196, 43, 28);
 }

@@ -104,31 +104,6 @@ namespace
         return false;
     }
 
-    [[nodiscard]] bool RunSchtasksChangeEnable(const wchar_t* taskPathForTn, bool enable) noexcept
-    {
-        return GlassShared::RunSchtasksOnTask(
-            taskPathForTn, enable ? L"/Change /ENABLE" : L"/Change /DISABLE");
-    }
-
-    [[nodiscard]] bool RunSchtasksEnableFallbackBoth(bool enable) noexcept
-    {
-        if (RunSchtasksChangeEnable(kOgHostTaskNameCurrent, enable))
-            return true;
-        return RunSchtasksChangeEnable(kOgHostTaskNameLegacy, enable);
-    }
-
-    [[nodiscard]] bool ResolveLegacyHostPath(std::wstring& pathOut) noexcept
-    {
-        ComInitGuard com;
-        if (FAILED(com.hr))
-            return false;
-        GlassShared::TaskSchedulerCom ts;
-        if (!ts.Connect())
-            return false;
-        wil::com_ptr<IRegisteredTask> t;
-        return OpenOgHostTask(ts, t, &pathOut) && !pathOut.empty();
-    }
-
     [[nodiscard]] int QueryOpenGlassHostUiStateNative() noexcept
     {
         const auto st = Shared::OpenGlassHostState::QueryOrchestrationUiState();
@@ -155,20 +130,10 @@ namespace
 
         bool enabled = true;
         (void)GlassShared::TaskSchedulerCom::GetTaskSchedulerEnabled(task.get(), &enabled);
+        // «Отключена»: задача не запускается. Молча включать её больше нельзя —
+        // режим меняется только явно через меню («Авто» / «Вручную»).
         if (!enabled)
-        {
-            task.reset();
-            std::wstring path;
-            if (ResolveLegacyHostPath(path))
-                (void)RunSchtasksChangeEnable(path.c_str(), true);
-            else
-                (void)RunSchtasksEnableFallbackBoth(true);
-
-            if (!ts.Connect())
-                return false;
-            if (!OpenOgHostTask(ts, task, nullptr))
-                return false;
-        }
+            return false;
 
         return GlassShared::TaskSchedulerCom::RunTask(task.get());
     }
@@ -223,14 +188,6 @@ extern "C"
         if (!GlassShared::TaskSchedulerCom::StopTask(task.get()))
             return FALSE;
         return WaitForOpenGlassState(false, 7000) ? TRUE : FALSE;
-    }
-
-    __declspec(dllexport) BOOL WINAPI GlassSettings_SetLegacyHostTaskSchedulerEnabled(BOOL enable) noexcept
-    {
-        std::wstring path;
-        if (ResolveLegacyHostPath(path))
-            return RunSchtasksChangeEnable(path.c_str(), enable != FALSE) ? TRUE : FALSE;
-        return RunSchtasksEnableFallbackBoth(enable != FALSE) ? TRUE : FALSE;
     }
 
     __declspec(dllexport) BOOL WINAPI GlassSettings_RemoveLegacyHostTaskCompletely() noexcept
@@ -402,14 +359,55 @@ extern "C"
             : FALSE;
     }
 
-    __declspec(dllexport) void WINAPI GlassSettings_StartPlatform() noexcept
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StartPlatform() noexcept
     {
-        GlassShared::GlassPlatformTask::StartPlatform();
+        return GlassShared::GlassPlatformTask::StartPlatform() ? TRUE : FALSE;
     }
 
-    __declspec(dllexport) void WINAPI GlassSettings_StartPlatformForArch(int arch) noexcept
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StartPlatformForArch(int arch) noexcept
     {
-        GlassShared::GlassPlatformTask::StartPlatform(ToPlatformArch(arch));
+        return GlassShared::GlassPlatformTask::StartPlatform(ToPlatformArch(arch)) ? TRUE : FALSE;
+    }
+
+    // --- Режим запуска (Авто / Вручную / Отключена): 0=None, 1=Auto, 2=Manual, 3=Disabled ---
+
+    __declspec(dllexport) int WINAPI GlassSettings_QueryGlassAutorunModeForArch(int arch) noexcept
+    {
+        return static_cast<int>(GlassShared::GlassPlatformTask::QueryGlassAutorunMode(ToPlatformArch(arch)));
+    }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_SetGlassAutorunModeForArch(int arch, int mode) noexcept
+    {
+        if (mode < static_cast<int>(GlassShared::GlassPlatformTask::AutorunMode::Auto)
+            || mode > static_cast<int>(GlassShared::GlassPlatformTask::AutorunMode::Disabled))
+        {
+            return FALSE;
+        }
+
+        return GlassShared::GlassPlatformTask::SetGlassAutorunMode(
+                   ToPlatformArch(arch),
+                   static_cast<GlassShared::GlassPlatformTask::AutorunMode>(mode))
+            ? TRUE
+            : FALSE;
+    }
+
+    __declspec(dllexport) int WINAPI GlassSettings_QueryOpenGlassOrchestrationMode() noexcept
+    {
+        return static_cast<int>(Shared::OpenGlassHostState::QueryOrchestrationMode());
+    }
+
+    __declspec(dllexport) BOOL WINAPI GlassSettings_SetOpenGlassOrchestrationMode(int mode) noexcept
+    {
+        if (mode < static_cast<int>(Shared::OpenGlassHostState::StartMode::Auto)
+            || mode > static_cast<int>(Shared::OpenGlassHostState::StartMode::Disabled))
+        {
+            return FALSE;
+        }
+
+        return Shared::OpenGlassHostState::SetOrchestrationMode(
+                   static_cast<Shared::OpenGlassHostState::StartMode>(mode))
+            ? TRUE
+            : FALSE;
     }
 
     __declspec(dllexport) BOOL WINAPI GlassSettings_SetGlassAutorunTaskSchedulerEnabled(BOOL enable) noexcept

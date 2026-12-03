@@ -30,7 +30,6 @@ public sealed partial class SystemPage : Page
         InitializeComponent();
         ApplyLocalizedStrings();
         WireBackupLayout();
-        BuildInfoBanner();
         ConfigureUpdateIntervalRow();
         ShellExtensionRow.IconGlyph = SettingsSectionGlyphs.ForKind(SettingsSectionGlyphs.SectionKind.ShellExtension);
 
@@ -268,27 +267,6 @@ public sealed partial class SystemPage : Page
         if (_glassNav is not null)
             _glassNav.Visibility = platform ? Visibility.Visible : Visibility.Collapsed;
         ShellExtensionRow.Visibility = platform ? Visibility.Visible : Visibility.Collapsed;
-        BuildInfoBanner();
-    }
-
-    private void BuildInfoBanner()
-    {
-        var text = SystemInfoBlock.MessageTextBlock;
-        text.Inlines.Clear();
-        AddInlineText(text, GlassSettingsResources.Get("System_NoticeBannerGlass"));
-        text.Inlines.Add(new LineBreak());
-
-        AddInlineText(text, GlassSettingsResources.Get("System_NoticeBannerImportantBefore"));
-        AddHyperlink(text, GlassSettingsResources.Get("System_NoticeProcessesLink"), NavigateToProcessesBlockList);
-        AddInlineText(text, GlassSettingsResources.Get("System_NoticeBannerImportantAfter"));
-
-        if (!OpenGlassUiPolicy.IsFeatureExposedInUi())
-            return;
-
-        text.Inlines.Add(new LineBreak());
-        AddInlineText(text, GlassSettingsResources.Get("System_NoticeBannerOpenGlassBefore"));
-        AddHyperlink(text, GlassSettingsResources.Get("System_NoticeReflectionLink"), NavigateToReflectionPicker);
-        AddInlineText(text, GlassSettingsResources.Get("System_NoticeBannerOpenGlassAfter"));
     }
 
     private static void AddInlineText(TextBlock target, string text) =>
@@ -319,9 +297,6 @@ public sealed partial class SystemPage : Page
 
     private void NavigateToProcessesBlockList() =>
         App.ShellWindow?.NavigateToAttachPage();
-
-    private void NavigateToReflectionPicker() =>
-        App.ShellWindow?.NavigateHomeDwmReflectionPicker();
 
     private void RefreshOpenGlassRowSubtitle()
     {
