@@ -187,13 +187,6 @@ namespace Shared::SwcaBackdrop
         // Акрил на этом окне уже инициализировался (один раз за время жизни окна):
         // повторные переходы в акрил не должны ждать DwmFlush (на VM это сотни мс).
         constexpr wchar_t kWin10AcrylicEverProp[] = L"GlassPlatform.Win10AcrylicEver";
-        // Эксперимент 4 (Win10 < 22000): однократный цикл SWP_HIDEWINDOW -> DwmFlush ->
-        // SWCA -> SWP_SHOWWINDOW для рамочных окон, уже видимых до старта GlassPlatform,
-        // чтобы udwm.dll!CWindowList::ShowHide реально зафиксировал скрытый кадр и
-        // пересоздал CTopLevelWindow поверх активного ACCENT_POLICY (как у новых окон).
-        // Значение 1 = цикл выполнен; 2 = окно подключено ещё невидимым (цикл не нужен).
-        constexpr wchar_t kWin10TitlebarHideShowRefreshedProp[] =
-            L"GlassPlatform.Win10TitlebarHideShowRefreshed";
         // AccentFlags последнего успешного SetWindowCompositionAttribute: на Win10
         // анимация ET3 должна сохранять blur-rect (0x200) и флаги border (dropShadow).
         constexpr wchar_t kSwcaAppliedFlagsProp[]  = L"GlassPlatform.SwcaTintAppliedFlags";
@@ -1797,8 +1790,6 @@ namespace Shared::SwcaBackdrop
                 RemovePropW(hwnd, kSwcaTintCachedProp);
                 RemovePropW(hwnd, kSwcaAppliedFlagsProp);
                 RemovePropW(hwnd, kSwcaLastStateProp);
-                if (isWin10)
-                    RemovePropW(hwnd, kWin10TitlebarHideShowRefreshedProp);
             }
 
             DebugLog(
@@ -1842,79 +1833,6 @@ namespace Shared::SwcaBackdrop
                 else if (!result)
                 {
                     SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
-                }
-
-                // Эксперимент 4 (Win10 < 22000): в Эксперименте 2 (SWP_HIDEWINDOW -> SWCA ->
-                // SWP_SHOWWINDOW) отсутствовал DwmFlush(), из-за чего dwm.exe склеивал скрытие
-                // и показ в одном кадре и не пересоздавал CTopLevelWindow. Здесь фиксируем
-                // скрытый кадр через DwmFlush(), затем применяем SWCA на скрытом окне (как на
-                // новом окне до первого ShowWindow) и показываем окно обратно.
-                if (swcaOk
-                    && accent.AccentState != static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED)
-                    && !win10ShellTray
-                    && IsWin10ClipEligibleRootHwnd(hwnd)
-                    && GetPropW(hwnd, kWin10TitlebarHideShowRefreshedProp) == nullptr)
-                {
-                    if (!IsWindowVisible(hwnd))
-                    {
-                        SetPropDword(hwnd, kWin10TitlebarHideShowRefreshedProp, 2u);
-                        DebugLog(
-                            DBG_IMPORTANT,
-                            L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh4 skip-hidden hwnd=0x%p",
-                            hwnd);
-                    }
-                    else if (!IsIconic(hwnd)
-                             && GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId())
-                    {
-                        const LONG_PTR prevStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                        if ((prevStyle & WS_CAPTION) == WS_CAPTION)
-                        {
-                            SetPropDword(hwnd, kWin10TitlebarHideShowRefreshedProp, 1u);
-                            const ULONGLONG t0 = GetTickCount64();
-                            const bool wasFg = (GetForegroundWindow() == hwnd);
-                            constexpr UINT kBaseFlags =
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER;
-
-                            const BOOL hideOk = SetWindowPos(
-                                hwnd, nullptr, 0, 0, 0, 0,
-                                kBaseFlags | SWP_NOACTIVATE | SWP_HIDEWINDOW);
-                            const BOOL visAfterHide = IsWindowVisible(hwnd);
-                            const HRESULT flushHr = DwmFlush();
-                            const BOOL hiddenSwcaOk = swcaFn(hwnd, &data);
-                            const BOOL showOk = SetWindowPos(
-                                hwnd, nullptr, 0, 0, 0, 0,
-                                kBaseFlags | SWP_FRAMECHANGED | SWP_SHOWWINDOW
-                                    | (wasFg ? 0u : SWP_NOACTIVATE));
-                            if (wasFg)
-                                (void)SetForegroundWindow(hwnd);
-                            const BOOL visAfterShow = IsWindowVisible(hwnd);
-                            const BOOL postSwcaOk = swcaFn(hwnd, &data);
-
-                            if (useWin10BlurRect && (!result || clipMarked))
-                            {
-                                const HRESULT hr = UpdateWin10AccentBlurRect(hwnd, false, true, true);
-                                if (result)
-                                    result->ClipResult = hr;
-                            }
-
-                            DebugLog(
-                                DBG_IMPORTANT,
-                                L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh4 hwnd=0x%p "
-                                L"style=0x%08lX wasFg=%d hideOk=%d visHide=%d flushHr=0x%08X "
-                                L"hidSwca=%d showOk=%d visShow=%d postSwca=%d dtMs=%llu",
-                                hwnd,
-                                static_cast<unsigned long>(prevStyle),
-                                wasFg ? 1 : 0,
-                                hideOk ? 1 : 0,
-                                visAfterHide ? 1 : 0,
-                                static_cast<unsigned>(flushHr),
-                                hiddenSwcaOk ? 1 : 0,
-                                showOk ? 1 : 0,
-                                visAfterShow ? 1 : 0,
-                                postSwcaOk ? 1 : 0,
-                                static_cast<unsigned long long>(GetTickCount64() - t0));
-                        }
-                    }
                 }
 
                 if (kickWin10AcrylicSize && swcaOk && (!result || effectTypeReg != 0))
@@ -2309,7 +2227,6 @@ namespace Shared::SwcaBackdrop
         RemovePropW(hwnd, kWin10InSizeMoveProp);
         RemovePropW(hwnd, kWin10InAcrylicKickProp);
         RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
-        RemovePropW(hwnd, kWin10TitlebarHideShowRefreshedProp);
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }
