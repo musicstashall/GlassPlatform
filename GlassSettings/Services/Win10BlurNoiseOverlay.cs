@@ -11,8 +11,8 @@ namespace GlassSettings.Services;
 /// Слой системного шума WinUI 3 (Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png) для
 /// режима «Размытие» (SWCA ET3) на Windows 10.
 /// Повторяет композитинг шума из WinUI 3 AcrylicBrush / Windows 11 DesktopAcrylicController:
-/// бесшовная плитка 1:1 по физическим пикселям поверх размытой подложки с низкой
-/// непрозрачностью (2%) и синхронным затуханием при деактивации окна.
+/// бесшовная плитка 1:1 по физическим пикселям поверх размытой подложки с усиленной
+/// непрозрачностью для ET3 и синхронным приглушением при деактивации окна.
 /// Для Acrylic (ET4) не применяется — у него собственный системный слой шума DWM.
 /// </summary>
 internal sealed class Win10BlurNoiseOverlay : IDisposable
@@ -41,7 +41,7 @@ internal sealed class Win10BlurNoiseOverlay : IDisposable
 
     public Win10BlurNoiseOverlay(Grid root) => _root = root;
 
-    public void Update(bool blurActive, bool windowActive, bool animate, uint durationMs)
+    public void Update(bool blurActive, bool dark, bool windowActive, bool animate, uint durationMs)
     {
         if (_disposed)
             return;
@@ -64,7 +64,7 @@ internal sealed class Win10BlurNoiseOverlay : IDisposable
         _container.IsVisible = true;
         RebuildTiles();
 
-        var targetOpacity = windowActive ? Win10BackdropProfile.BlurNoiseOpacity : 0f;
+        var targetOpacity = Win10BackdropProfile.ResolveBlurNoiseOpacity(dark, windowActive);
         if (MathF.Abs(targetOpacity - _lastTargetOpacity) < 0.0001f)
             return;
 

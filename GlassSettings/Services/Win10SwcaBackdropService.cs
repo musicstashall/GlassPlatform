@@ -477,6 +477,7 @@ internal static class Win10SwcaBackdropService
         _owner = owner;
         _blurNoiseOverlay?.Update(
             blurActive: owner == MaterialOwner.NativeBlur,
+            dark: dark,
             windowActive: _isWindowActive,
             animate: animateNoise,
             durationMs: animateNoise ? Win10BackdropProfile.ReadStateTransitionDurationMs() : 0u);
