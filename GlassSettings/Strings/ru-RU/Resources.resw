@@ -566,10 +566,32 @@
   <data name="Popup_ScopeSeparate" xml:space="preserve"><value>Раздельные настройки</value></data>
   <data name="Popup_GeneralFallbackMarker" xml:space="preserve"><value>Задан общий параметр</value></data>
   <data name="Popup_GeneralFallbackTooltip" xml:space="preserve"><value>Локальный ключ отсутствует. Сейчас используется значение из общих настроек.</value></data>
+  <data name="Popup_ParallelSetInPartsFormat" xml:space="preserve"><value>Задан в: {0}</value></data>
+  <data name="Popup_ParallelOverriddenBySeparateTooltip" xml:space="preserve"><value>Для указанных раздельных секций локальное значение имеет приоритет и перекрывает это общее значение.</value></data>
+  <data name="Popup_ParallelConfiguredInSeparateTooltip" xml:space="preserve"><value>Параметр задан в раздельных настройках.</value></data>
+  <data name="Popup_ParallelDuplicateInGeneralTooltip" xml:space="preserve"><value>Также задан в общих настройках. Для этого раздела приоритет у локального значения.</value></data>
+  <data name="Popup_ParallelTabFallbackTooltip" xml:space="preserve"><value>Часть параметров не задана локально и берётся из общих настроек.</value></data>
+  <data name="Popup_ParallelTabDuplicateTooltip" xml:space="preserve"><value>Часть параметров также задана в общих настройках.</value></data>
+  <data name="Popup_ParallelScopeSharedTooltip" xml:space="preserve"><value>В общих настройках заданы параметры.</value></data>
+  <data name="Popup_ParallelScopeSeparateTooltip" xml:space="preserve"><value>В раздельных настройках заданы параметры, которые имеют приоритет над общими.</value></data>
   <data name="Root_ScopeStateIndependent" xml:space="preserve"><value>Без учёта состояния</value></data>
   <data name="Root_ScopePerWindowState" xml:space="preserve"><value>По состоянию окна</value></data>
   <data name="Root_ScopeStateIndependentDesc" xml:space="preserve"><value>Один набор параметров для активных и неактивных окон</value></data>
   <data name="Root_ScopePerWindowStateDesc" xml:space="preserve"><value>Отдельные ключи Active и Inactive; при отсутствии — значение из Root</value></data>
+  <data name="Root_ParallelSetInActive" xml:space="preserve"><value>Задан в «Активном»</value></data>
+  <data name="Root_ParallelSetInInactive" xml:space="preserve"><value>Задан в «Неактивном»</value></data>
+  <data name="Root_ParallelSetInBothStates" xml:space="preserve"><value>Задан в «Активном» и «Неактивном»</value></data>
+  <data name="Root_ParallelConflictOverridden" xml:space="preserve"><value>; перекрывается</value></data>
+  <data name="Root_ParallelOverriddenByStateTooltip" xml:space="preserve"><value>Значение из раздела «По состоянию окна» имеет приоритет и перекрывает это значение.</value></data>
+  <data name="Root_ParallelConfiguredInStateTooltip" xml:space="preserve"><value>Параметр задан в разделе «По состоянию окна».</value></data>
+  <data name="Root_ParallelStateIgnoredTooltip" xml:space="preserve"><value>В реестре задано SeparateActiveInactive=0: ключи по состоянию окна игнорируются, используется значение без учёта состояния.</value></data>
+  <data name="Root_ParallelStateIndependentSetMarker" xml:space="preserve"><value>Задан «Без учёта состояния»</value></data>
+  <data name="Root_ParallelFallbackFromRootTooltip" xml:space="preserve"><value>Локальный ключ отсутствует. Сейчас используется значение из раздела «Без учёта состояния».</value></data>
+  <data name="Root_ParallelDuplicateInRootTooltip" xml:space="preserve"><value>Также задан в разделе «Без учёта состояния». Для этого состояния приоритет у локального значения.</value></data>
+  <data name="Root_ParallelTabFallbackTooltip" xml:space="preserve"><value>Часть параметров не задана локально и берётся из раздела «Без учёта состояния».</value></data>
+  <data name="Root_ParallelTabDuplicateTooltip" xml:space="preserve"><value>Часть параметров также задана в разделе «Без учёта состояния».</value></data>
+  <data name="Root_ParallelScopeSharedTooltip" xml:space="preserve"><value>В разделе «Без учёта состояния» заданы параметры.</value></data>
+  <data name="Root_ParallelScopeSeparateTooltip" xml:space="preserve"><value>В разделе «По состоянию окна» заданы параметры, которые имеют приоритет над общими.</value></data>
   <data name="Glass_PopupDropDown" xml:space="preserve"><value>DropDown</value></data>
   <data name="Glass_PopupDropDownDesc" xml:space="preserve"><value>Выпадающие списки</value></data>
   <data name="Glass_PopupMenu" xml:space="preserve"><value>Меню</value></data>

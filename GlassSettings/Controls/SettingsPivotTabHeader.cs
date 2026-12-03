@@ -2,6 +2,7 @@ using GlassSettings.Core.Snapshot;
 using GlassSettings.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace GlassSettings.Controls;
 
@@ -10,24 +11,27 @@ public sealed class SettingsPivotTabHeader
 {
     public UnsavedIndicatorDot Dot { get; }
 
-    public StackPanel Root { get; }
+    public FrameworkElement Root => _root;
 
+    private readonly Border _root;
     private readonly TextBlock _label;
     private readonly TextBlock _parallelMarker;
+    private bool _hasParallelFill;
 
     private SettingsPivotTabHeader(
         UnsavedIndicatorDot dot,
         TextBlock label,
         TextBlock parallelMarker,
-        StackPanel root)
+        Border root)
     {
         Dot = dot;
         _label = label;
         _parallelMarker = parallelMarker;
-        Root = root;
+        _root = root;
+        _root.ActualThemeChanged += (_, _) => RefreshThemeChrome();
     }
 
-    public static SettingsPivotTabHeader Create(string labelText)
+    public static SettingsPivotTabHeader Create(string labelText, bool padForFill = false)
     {
         var dot = new UnsavedIndicatorDot
         {
@@ -52,11 +56,18 @@ public sealed class SettingsPivotTabHeader
             Style = Application.Current.Resources["CaptionTextBlockStyle"] as Style,
             Visibility = Visibility.Collapsed
         };
-        var root = new StackPanel
+        var content = new StackPanel
         {
             Orientation = Orientation.Vertical,
             Spacing = 1,
             Children = { titleLine, parallelMarker }
+        };
+        var root = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = padForFill ? new Thickness(8, 2, 8, 2) : new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = content
         };
         return new SettingsPivotTabHeader(dot, label, parallelMarker, root);
     }
@@ -75,6 +86,29 @@ public sealed class SettingsPivotTabHeader
         _parallelMarker.Text = markerText ?? string.Empty;
         _parallelMarker.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(_parallelMarker, visible ? toolTip : null);
+    }
+
+    /// <summary>Мягкая заливка вкладки без обводки (не конфликтует с точкой несохранённых изменений).</summary>
+    public void SetParallelFillWarning(bool visible, string? toolTip)
+    {
+        _hasParallelFill = visible;
+        ApplyParallelFillChrome();
+        ToolTipService.SetToolTip(_root, visible ? toolTip : null);
+    }
+
+    public void RefreshThemeChrome()
+    {
+        _parallelMarker.Foreground = AppThemeVisualResolver.ResolveThemeBrush("SystemFillColorCautionBrush");
+        ApplyParallelFillChrome();
+        if (Dot.Visibility == Visibility.Visible)
+            Dot.RefreshChrome();
+    }
+
+    private void ApplyParallelFillChrome()
+    {
+        _root.Background = _hasParallelFill
+            ? SettingsIndicatorChrome.ResolveBackgroundBrush(SettingsNoticeSeverity.Warning)
+            : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     public void RefreshUnsaved(SettingsCommitScope? scope)
