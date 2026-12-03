@@ -154,6 +154,11 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kWin10InSizeMoveProp[]           = L"GlassPlatform.Win10InSizeMove";
         constexpr wchar_t kWin10InAcrylicKickProp[]        = L"GlassPlatform.Win10InAcrylicKick";
         constexpr wchar_t kWin10AcrylicHeightShrunkProp[]  = L"GlassPlatform.Win10AcrylicHeightShrunk";
+        // Эксперимент 6: однократный цикл WS_EX_LAYERED (add -> LWA 255 -> DwmFlush -> remove ->
+        // SWP_FRAMECHANGED -> DwmFlush -> повторный SWCA) на уже видимом root-окне Win10, чтобы
+        // win32k пересоздал DWM redirection sprite (GreDeleteSprite/GreCreateSprite) уже при
+        // активном WCA_ACCENT_POLICY.
+        constexpr wchar_t kWin10TitlebarRefreshed6Prop[]   = L"GlassPlatform.Win10TitlebarRefreshed6";
         std::atomic<unsigned> g_win10KickSuppressedCount{ 0 };
 
         // Win11 (>=22000) SWCA acrylic: caption/NC заголовка.
@@ -624,6 +629,98 @@ namespace Shared::SwcaBackdrop
                     static_cast<unsigned>(restoreFlushHr));
             }
             return committed;
+        }
+
+        // Эксперимент 6 (Win10 <22000): для уже видимого на момент первого SWCA-подключения
+        // рамочного root-окна кратковременно переключаем WS_EX_LAYERED, чтобы win32kfull.sys
+        // пересоздал DWM redirection sprite и отправил StyleChange в udwm.dll уже при
+        // выставленном WCA_ACCENT_POLICY. Скрытые новые окна не трогаем (они получают стекло
+        // нативно при первом ShowWindow).
+        void TryRefreshWin10ExistingTitlebarLayered(
+            HWND hwnd,
+            FnSWCA swcaFn,
+            WINDOWCOMPOSITIONATTRIBUTEDATA& accentData) noexcept
+        {
+            if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd) || !swcaFn)
+                return;
+            if (GetPropW(hwnd, kWin10TitlebarRefreshed6Prop) != nullptr)
+                return;
+
+            SetPropW(hwnd, kWin10TitlebarRefreshed6Prop, reinterpret_cast<HANDLE>(1));
+
+            if (!IsWindowVisible(hwnd))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh6 skip-hidden hwnd=0x%p",
+                    hwnd);
+                return;
+            }
+            if (IsIconic(hwnd))
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh6 skip-iconic hwnd=0x%p",
+                    hwnd);
+                return;
+            }
+
+            DWORD ownerPid = 0;
+            const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
+            if (ownerTid == 0 || ownerTid != GetCurrentThreadId()
+                || ownerPid != GetCurrentProcessId())
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh6 skip-thread hwnd=0x%p",
+                    hwnd);
+                return;
+            }
+
+            const LONG_PTR origExStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if ((origExStyle & WS_EX_LAYERED) != 0)
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh6 skip-already-layered hwnd=0x%p origEx=0x%08lX",
+                    hwnd,
+                    static_cast<unsigned long>(origExStyle));
+                return;
+            }
+
+            const ULONGLONG t0 = GetTickCount64();
+
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, origExStyle | WS_EX_LAYERED);
+            const BOOL lwaOk = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            const HRESULT flush1Hr = DwmFlush();
+
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, origExStyle);
+            const BOOL swpOk = SetWindowPos(
+                hwnd,
+                nullptr,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                    | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            const HRESULT flush2Hr = DwmFlush();
+
+            const BOOL reSwcaOk = swcaFn(hwnd, &accentData);
+            const ULONGLONG dtMs = GetTickCount64() - t0;
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] Win10TitlebarRefresh6 hwnd=0x%p origEx=0x%08lX "
+                L"lwa=%d flush1Hr=0x%08X swp=%d flush2Hr=0x%08X reSwca=%d dtMs=%llu",
+                hwnd,
+                static_cast<unsigned long>(origExStyle),
+                lwaOk ? 1 : 0,
+                static_cast<unsigned>(flush1Hr),
+                swpOk ? 1 : 0,
+                static_cast<unsigned>(flush2Hr),
+                reSwcaOk ? 1 : 0,
+                static_cast<unsigned long long>(dtMs));
         }
 
         void TriggerWindowNCRendering(HWND hwnd) noexcept
@@ -1812,6 +1909,11 @@ namespace Shared::SwcaBackdrop
 
             if (isWin10 && !flyoutBackdrop)
             {
+                if (!result && useWin10BlurRect && swcaOk)
+                {
+                    TryRefreshWin10ExistingTitlebarLayered(hwnd, swcaFn, data);
+                }
+
                 bool clipMarked = false;
                 if (useWin10BlurRect && swcaOk)
                 {
@@ -2227,6 +2329,8 @@ namespace Shared::SwcaBackdrop
         RemovePropW(hwnd, kWin10InSizeMoveProp);
         RemovePropW(hwnd, kWin10InAcrylicKickProp);
         RemovePropW(hwnd, kWin10AcrylicHeightShrunkProp);
+        RemovePropW(hwnd, kWin10TitlebarRefreshed6Prop);
+        RemovePropW(hwnd, kWin10AcrylicEverProp);
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }
