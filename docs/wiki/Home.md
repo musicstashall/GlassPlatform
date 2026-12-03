@@ -32,6 +32,7 @@
 | 12 | [Сборка, 5 MSI-пакетов установщика и подпись](12-build-signing) | — |
 | 13 | [Текстуры стекла OpenGlass и ReflectionTextureService](13-openglass-textures) | Mermaid · `flowchart` |
 | 14 | [UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators) | — |
+| 15 | [`SetWindowBackdrop`: эффекты, обрезка «ушей» (Win10) и анимация переходов](15-set-window-backdrop) | Mermaid · 5 диаграмм (`flowchart`, `sequenceDiagram`) + схема геометрии |
 
 ## Где что лежит: сайт и GitHub
 

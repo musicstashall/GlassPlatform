@@ -10,6 +10,7 @@
 - [07 · AppContainer и CoreWindow](07-appcontainer)
 - [08 · IPC и объекты ядра](08-ipc)
 - [09 · Конфигурация и эффекты](09-registry)
+- [15 · `SetWindowBackdrop` (эффекты, Win10, анимация)](15-set-window-backdrop)
 - [10 · Чистая выгрузка](10-unload)
 - [11 · Инструменты и оболочка](11-tools)
 - [14 · UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators)

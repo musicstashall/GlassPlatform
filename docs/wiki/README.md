@@ -11,10 +11,10 @@
 
 | Файл | Страница вики |
 |---|---|
-| `Home.md` | главная: сводка, оглавление 01–13, ссылки на интерактив |
+| `Home.md` | главная: сводка, оглавление 01–15, ссылки на интерактив |
 | `_Sidebar.md` | навигация слева на всех страницах |
 | `_Footer.md` | подпись снизу на всех страницах |
-| `01-overview.md` … `13-openglass-textures.md` | разделы документации, 8 из них с Mermaid-диаграммами |
+| `01-overview.md` … `15-set-window-backdrop.md` | разделы документации, 10 из них с Mermaid-диаграммами |
 
 ## Как опубликовать
 
@@ -75,6 +75,7 @@ git add . && git commit -m "wiki: разделы 01–13 и диаграммы M
 | UICompat / AppContainer COREWINDOW | ✅ граница песочницы = `subgraph` | [07](07-appcontainer) |
 | `InjectProcessMap` MEMORY MAP | ✅ таблица смещений 176 B | [08](08-ipc) |
 | RESOLVER & SPECTRUM (`EffectType 0..8`) + Root Win10/Win11 SWCA/DWM & анимация | ✅ каскад + пайплайн Root + таблица ET | [09](09-registry) |
+| `SetWindowBackdrop` (конвейер, Win10 «уши», 1px Acrylic, Win11 titlebar, анимация) | ✅ 5 диаграмм (`flowchart` + `sequenceDiagram`) + геометрия `rcBlur` | [15](15-set-window-backdrop) |
 | `ExecuteShutdown` SEQUENCE (S0 + 1–6) | ✅ `sequenceDiagram` + таблица фаз | [10](10-unload) |
 | OPENGLASS STACK 3D | ⚠️ `flowchart LR` конвейера полотна | [13](13-openglass-textures) |
 | SIMULATOR: `IATRegistry`, Taskbar corners, Texture Lab | ❌ только сайт | — |
