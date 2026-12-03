@@ -49,10 +49,9 @@
 namespace
 {
     constexpr wchar_t kDwmKeyPath[] = L"Software\\Microsoft\\Windows\\DWM";
-    // Win10 (<22000): маркер того, что платформа сама включала DwmEnableBlurBehindWindow(TRUE)
-    // (DWM-режим). В SWCA-режиме мы не должны вызывать DwmEnableBlurBehindWindow(FALSE) /
-    // DwmExtendFrameIntoClientArea({0,0,0,0}) на уже видимых окнах, если DWM-режим не включался —
-    // иначе на Win10 18363 NC-заголовок сбрасывается в непрозрачный белый дефолт.
+    // Win10 (<22000): маркер того, что платформа включала DwmEnableBlurBehindWindow(TRUE)
+    // (DWM-режим), чтобы при переходе DWM → SWCA гарантированно снять blur-behind даже при
+    // wasAlreadyApplied == true.
     constexpr wchar_t kWin10DwmBlurAppliedProp[] = L"GlassPlatform.Win10DwmBlurApplied";
 
     // =========================================================================
@@ -902,10 +901,16 @@ namespace GlassCore::Root
             // 1) Не вызываем DwmExtendFrameIntoClientArea({-1,-1,-1,-1}): без OpenGlass/DWMBlurGlass
             //    на Win10 18363 DWM-фрейм непрозрачный, и его расширение заливает всю клиентскую
             //    область сплошным цветом заголовка поверх SWCA.
-            // 2) Для Проводника (CabinetWClass/ExploreWClass с UIRibbon) не обнуляем margins в {0,0,0,0} —
-            //    сохраняем нативный верхний margin, чтобы на деактивации не пропадали кнопки окна.
-            // 3) На повторных REAPPLY/NCACTIVATE не сбрасываем DWM-фрейм и DwmEnableBlurBehindWindow(FALSE).
+            // 2) Для обычных Win32-окон (!explorerShellRoot) на первом ATTACH (!wasAlreadyApplied)
+            //    DwmExtendFrameIntoClientArea({0,0,0,0}) и DwmEnableBlurBehindWindow(FALSE) перед SWCA
+            //    необходимы, чтобы dwm.exe перестроил NC-заголовок под стекло (как в bc1fd66 и
+            //    GlassSettings/Native/WindowBackdropNative.cpp). Для Проводника (UIRibbon) {0,0,0,0}
+            //    не вызываем, чтобы не сбить его верхний margin и системные кнопки.
+            // 3) На повторных REAPPLY/NCACTIVATE (wasAlreadyApplied) не сбрасываем DWM-фрейм и
+            //    DwmEnableBlurBehindWindow(FALSE), кроме явного выхода из DWM-режима (hadWin10DwmBlur)
+            //    или сброса эффекта (effectType == 0).
             const bool isWin10 = Shared::SystemHelper::g_buildNumber < 22000;
+            const bool wasAlreadyApplied = Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot);
 
             if (!isWin10)
             {
@@ -920,23 +925,20 @@ namespace GlassCore::Root
             }
             else
             {
-                // Win10 (<22000) SWCA: на уже видимом окне DwmEnableBlurBehindWindow(FALSE) и
-                // DwmExtendFrameIntoClientArea({0,0,0,0}) сбрасывают NC-заголовок в непрозрачный
-                // белый дефолт. Вызываем их только если ранее платформа сама включала DWM-режим
-                // (kWin10DwmBlurAppliedProp), либо при явном сбросе эффекта (effectType == 0) для
-                // не-Explorer окон.
                 const bool hadWin10DwmBlur = (GetPropW(hRoot, kWin10DwmBlurAppliedProp) != nullptr);
                 if (hadWin10DwmBlur)
-                {
-                    if (!explorerShellRoot)
-                        (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
                     RemovePropW(hRoot, kWin10DwmBlurAppliedProp);
-                }
-                else if (backdrop.effectType == 0u && !explorerShellRoot)
-                {
+
+                if (!explorerShellRoot && (!wasAlreadyApplied || hadWin10DwmBlur || backdrop.effectType == 0u))
                     (void)Shared::WinApiUtils::ExtendFrameIntoEntireClientArea(hRoot, false);
-                }
+
+                const bool skipWin10BlurReset =
+                    !hadWin10DwmBlur
+                    && (wasAlreadyApplied
+                        || (backdrop.effectType >= 4u
+                            && Shared::SwcaBackdrop::IsWin10AcrylicPrimed(hRoot)));
+                if (!skipWin10BlurReset)
+                    (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
             }
 
             // Root SWCA: DWM colorization / COLOR_WINDOW и GlassOpacity (active|inactive). Без MergeGlassOpacityIntoArgb —
@@ -1814,21 +1816,15 @@ namespace GlassCore::Root
 
         // Win11 tray: не снимать BlurBehind/ExtendFrame — лишний «глухой» HWND
         // при уже выставленном SWCA Transparent.
-        // Win10 (<22000): в SWCA-режиме платформа не включает DwmEnableBlurBehindWindow(TRUE) и
-        // не расширяет DWM margins — вызовы EnableBlurBehindWindow(FALSE) / ExtendFrame({0})
-        // при detach не нужны и сбивают NC-заголовок (а у Explorer ломают UIRibbon). Сбрасываем
-        // их на Win10 только если ранее действительно включался DWM-режим (kWin10DwmBlurAppliedProp).
-        const bool hadWin10DwmBlur =
-            Shared::SystemHelper::g_buildNumber < 22000
-            && (GetPropW(hRoot, kWin10DwmBlurAppliedProp) != nullptr);
-        if (hadWin10DwmBlur)
+        // Win10 (<22000) Explorer / Tray: SWCA не расширяет DWM margins, а сброс
+        // ExtendFrameIntoClientArea({0,0,0,0}) уничтожает расширенный заголовок UIRibbon (кнопки окна).
+        if (Shared::SystemHelper::g_buildNumber < 22000)
             RemovePropW(hRoot, kWin10DwmBlurAppliedProp);
 
         const bool skipFrameReset =
             (isTray && Shared::SystemHelper::g_buildNumber >= 22000)
             || (Shared::SystemHelper::g_buildNumber < 22000
-                && (!hadWin10DwmBlur || isTray
-                    || Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot)));
+                && (isTray || Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot)));
         if (!skipFrameReset)
         {
             (void)Shared::WinApiUtils::EnableBlurBehindWindow(hRoot, false);
