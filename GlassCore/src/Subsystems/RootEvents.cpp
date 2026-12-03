@@ -1836,6 +1836,10 @@ namespace GlassCore::Root
             DebugLog(L"[GlassCore][Root] OnRootDetach (Tray): hwnd=0x%p", hRoot);
         }
 
+        if (Shared::SystemHelper::g_buildNumber < 22000)
+        {
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hRoot);
+        }
         Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
         RemoveRootSwcaApplyCacheEntry(hRoot);
 

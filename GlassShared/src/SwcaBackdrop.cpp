@@ -152,6 +152,7 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kWin10BlurRectActiveProp[] = L"GlassPlatform.Win10AccentBlurRect";
         constexpr wchar_t kWin10FrameInsetsProp[]    = L"GlassPlatform.Win10FrameInsets";
         constexpr wchar_t kWin10InSizeMoveProp[]     = L"GlassPlatform.Win10InSizeMove";
+        constexpr wchar_t kWin10InAcrylicKickProp[]  = L"GlassPlatform.Win10InAcrylicKick";
 
         // Win11 (>=22000) SWCA acrylic: caption/NC заголовка.
         constexpr DWORD    kDwmwaCaptionColor    = 35u;
@@ -174,7 +175,8 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kSwcaTintTickCountProp[]        = L"GlassPlatform.SwcaTintTickCount";
         // Win10 (<22000): однократный маркер обработки NC-политики заголовка (вариант 1 —
         // переключение DWMWA_NCRENDERING_POLICY для окон, открытых до старта платформы).
-        constexpr wchar_t kWin10NcPolicyRefreshedProp[]   = L"GlassPlatform.Win10NcPolicyRefreshed";
+        constexpr wchar_t kWin10NcPolicyRefreshedProp[]       = L"GlassPlatform.Win10NcPolicyRefreshed2";
+        constexpr wchar_t kWin10NcPolicyRefreshedLegacyProp[] = L"GlassPlatform.Win10NcPolicyRefreshed";
 
         // Последний применённый тинт SWCA-акрила. GetWindowCompositionAttribute
         // не отдаёт accent policy для части окон (напр. class="#32770"),
@@ -475,11 +477,15 @@ namespace Shared::SwcaBackdrop
             const bool hadSizeMoveProp = (GetPropW(hwnd, kWin10InSizeMoveProp) != nullptr);
             if (!hadSizeMoveProp)
                 SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
+            const bool hadKickProp = (GetPropW(hwnd, kWin10InAcrylicKickProp) != nullptr);
+            if (!hadKickProp)
+                SetPropW(hwnd, kWin10InAcrylicKickProp, reinterpret_cast<HANDLE>(1));
 
             constexpr UINT kKickFlags =
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
                 | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW;
 
+            const ULONGLONG t0 = GetTickCount64();
             const BOOL okGrow = SetWindowPos(hwnd, nullptr, 0, 0, w + 1, h, kKickFlags);
             BOOL okRestore = FALSE;
             HRESULT growFlushHr = S_OK;
@@ -496,7 +502,10 @@ namespace Shared::SwcaBackdrop
                 if (flush && okRestore)
                     restoreFlushHr = DwmFlush();
             }
+            const ULONGLONG dtMs = GetTickCount64() - t0;
 
+            if (!hadKickProp)
+                RemovePropW(hwnd, kWin10InAcrylicKickProp);
             if (!hadSizeMoveProp)
                 RemovePropW(hwnd, kWin10InSizeMoveProp);
 
@@ -506,58 +515,17 @@ namespace Shared::SwcaBackdrop
             {
                 DebugLog(
                     DBG_IMPORTANT,
-                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d growHr=0x%08X restoreHr=0x%08X",
+                    L"[GlassShared][SwcaBackdrop] KickWin10AcrylicSize hwnd=0x%p w=%d h=%d ok=%d flush=%d dtMs=%llu growHr=0x%08X restoreHr=0x%08X",
                     hwnd,
                     w,
                     h,
                     committed ? 1 : 0,
                     flush ? 1 : 0,
+                    static_cast<unsigned long long>(dtMs),
                     static_cast<unsigned>(growFlushHr),
                     static_cast<unsigned>(restoreFlushHr));
             }
             return committed;
-        }
-
-        // Win10 (<22000) ET 4 (вариант A с сохранённым 0x200): попытка переприменения тинта
-        // без изменения размера окна (w, h те же самые) и без снятия 0x200 через
-        // SWP_FRAMECHANGED | SWP_NOREDRAW (вызывает WM_NCCALCSIZE без WM_NCPAINT).
-        [[nodiscard]] bool NudgeWin10AcrylicSameSizeFrame(HWND hwnd) noexcept
-        {
-            if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd)
-                || !IsWindowVisible(hwnd) || IsIconic(hwnd))
-            {
-                return false;
-            }
-
-            DWORD ownerPid = 0;
-            const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
-            if (ownerTid == 0 || ownerTid != GetCurrentThreadId()
-                || ownerPid != GetCurrentProcessId())
-            {
-                return false;
-            }
-
-            if (IsZoomed(hwnd))
-            {
-                constexpr UINT kZoomedFlags =
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-                    | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW | SWP_FRAMECHANGED;
-                return SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, kZoomedFlags) != FALSE;
-            }
-
-            RECT rc{};
-            if (!GetWindowRect(hwnd, &rc))
-                return false;
-
-            const int w = rc.right - rc.left;
-            const int h = rc.bottom - rc.top;
-            if (w <= 2 || h <= 2)
-                return false;
-
-            constexpr UINT kSameSizeFlags =
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
-                | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING | SWP_NOREDRAW | SWP_FRAMECHANGED;
-            return SetWindowPos(hwnd, nullptr, 0, 0, w, h, kSameSizeFlags) != FALSE;
         }
 
         // Win10 (<22000), эксперимент вариант 1: у окон, открытых до старта платформы,
@@ -874,8 +842,8 @@ namespace Shared::SwcaBackdrop
         }
 
         /// Финальный кадр анимации тинта: ставит точный целевой тинт и полные флаги (с 0x200).
-        /// Для Win10 ET 4 гарантирует переприменение цвета через однократный KickWin10AcrylicWindowSize
-        /// (без DwmFlush) и фиксацию точного rcBlur — без снятия 0x200 и без «ушей».
+        /// Для Win10 ET 4 гарантирует переприменение цвета через KickWin10AcrylicWindowSize
+        /// с подавлением WM_WINDOWPOSCHANGED/WM_SIZE (без перевёрстки DirectUI и без «ушей»).
         [[nodiscard]] bool ApplySwcaTintAnimationFinalFrame(HWND hwnd) noexcept
         {
             const DWORD state = GetPropDword(hwnd, kSwcaTintStateProp);
@@ -887,7 +855,7 @@ namespace Shared::SwcaBackdrop
                 const bool isWin10Acrylic =
                     state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
                 if (isWin10Acrylic)
-                    (void)KickWin10AcrylicWindowSize(hwnd, /*flush=*/false, /*log=*/true);
+                    (void)KickWin10AcrylicWindowSize(hwnd, /*flush=*/true, /*log=*/true);
                 if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
                     SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/isWin10Acrylic);
             }
@@ -1271,14 +1239,18 @@ namespace Shared::SwcaBackdrop
             Shared::SystemHelper::g_buildNumber < 22000
             && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
-        bool swpOk = false;
+        bool kickOk = false;
+        ULONGLONG kickMs = 0;
         if (frameOk && Shared::SystemHelper::g_buildNumber < 22000)
         {
             if (isWin10Acrylic)
             {
-                // Вариант A с сохранённым 0x200 (без «ушей»): пробуем переприменить тинт
-                // акрила через SWP_FRAMECHANGED | SWP_NOREDRAW с теми же размерами (w, h).
-                swpOk = NudgeWin10AcrylicSameSizeFrame(hwnd);
+                // Вариант A с сохранённым 0x200 (без «ушей»): пересобираем CAccentAcrylicBlurBehind
+                // через 1px-толчок (w+1 → w, без DwmFlush), пока RootSubclassProc подавляет
+                // WM_WINDOWPOSCHANGED/WM_SIZE, чтобы приложение не перевёрстывало содержимое.
+                const ULONGLONG tKick0 = GetTickCount64();
+                kickOk = KickWin10AcrylicWindowSize(hwnd, /*flush=*/false, /*log=*/false);
+                kickMs = GetTickCount64() - tKick0;
             }
             if (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
                 SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
@@ -1290,14 +1262,15 @@ namespace Shared::SwcaBackdrop
                 DebugLog(
                     DBG_IMPORTANT,
                     L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
-                    L"elapsed=%lu value=0x%08X flags=0x%X ok=%d swpOk=%d",
+                    L"elapsed=%lu value=0x%08X flags=0x%X ok=%d kickOk=%d kickMs=%llu",
                     hwnd,
                     tickCount,
                     static_cast<unsigned long>(elapsed),
                     frameAbgr,
                     flags,
                     frameOk ? 1 : 0,
-                    swpOk ? 1 : 0);
+                    kickOk ? 1 : 0,
+                    static_cast<unsigned long long>(kickMs));
             }
             else
             {
@@ -1816,6 +1789,15 @@ namespace Shared::SwcaBackdrop
                     SyncWin10AccentBlurRect(hwnd, /*reset=*/true);
                 }
 
+                // При отключении эффекта (включая остановку платформы / OnRootDetach)
+                // сбрасываем маркер NC-политики, чтобы следующий запуск платформы снова
+                // смог обработать оставшееся открытым окно.
+                if (accent.AccentState == static_cast<DWORD>(ACCENT_STATE::ACCENT_DISABLED))
+                {
+                    RemovePropW(hwnd, kWin10NcPolicyRefreshedProp);
+                    RemovePropW(hwnd, kWin10NcPolicyRefreshedLegacyProp);
+                }
+
                 // Win10 (<22000), эксперимент вариант 1: патчинг непрозрачного заголовка
                 // окон, открытых ДО старта платформы. Новые окна в момент ATTACH скрыты
                 // (!IsWindowVisible) — сразу помечаем их как обработанные; уже видимые
@@ -2220,6 +2202,13 @@ namespace Shared::SwcaBackdrop
         }
     }
 
+    bool IsWin10AcrylicKickActive(HWND hwnd) noexcept
+    {
+        return Shared::SystemHelper::g_buildNumber < 22000
+            && hwnd
+            && GetPropW(hwnd, kWin10InAcrylicKickProp) != nullptr;
+    }
+
     void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept
     {
         if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd)
@@ -2228,7 +2217,9 @@ namespace Shared::SwcaBackdrop
         RemovePropW(hwnd, kWin10BlurRectActiveProp);
         RemovePropW(hwnd, kWin10FrameInsetsProp);
         RemovePropW(hwnd, kWin10InSizeMoveProp);
+        RemovePropW(hwnd, kWin10InAcrylicKickProp);
         RemovePropW(hwnd, kWin10NcPolicyRefreshedProp);
+        RemovePropW(hwnd, kWin10NcPolicyRefreshedLegacyProp);
         std::lock_guard lock(g_win10BlurRectCacheMutex);
         g_win10BlurRectCache.erase(hwnd);
     }
