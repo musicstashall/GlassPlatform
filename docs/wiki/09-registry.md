@@ -44,6 +44,11 @@ flowchart TB
 
 ## Применение эффектов к окнам рабочего стола (`Root`)
 
+> Подробный разбор `SetWindowBackdrop` с отдельными диаграммами конвейера, геометрии
+> обрезки «ушей» в Windows 10, `1px`-шага Acrylic, прозрачного заголовка Windows 11 и
+> последовательности кадров анимации `Active ↔ Inactive` вынесен на отдельную страницу:
+> **[15 · `SetWindowBackdrop`: эффекты, обрезка «ушей» (Win10) и анимация переходов](15-set-window-backdrop)**.
+
 Эффектами верхнеуровневых окон управляют `GlassCore/src/Subsystems/RootEvents.cpp`,
 `GlassShared/src/SwcaBackdrop.cpp` и сабклассы `WndCompat/Root/RootSubclass.cpp` /
 `ExplorerRootSubclass.cpp`. Для каждого окна состояние (`Active` / `Inactive`) и
