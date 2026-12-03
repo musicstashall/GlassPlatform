@@ -265,7 +265,6 @@ extern "C"
         if ((msg == WM_WINDOWPOSCHANGED || msg == WM_SIZE)
             && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hwnd))
         {
-            Shared::SwcaBackdrop::NotifyWin10AcrylicKickSuppressed();
             return TRUE;
         }
 

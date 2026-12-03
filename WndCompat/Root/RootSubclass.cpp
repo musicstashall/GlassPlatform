@@ -1129,7 +1129,6 @@ namespace
             if (Shared::SystemHelper::g_buildNumber < 22000
                 && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hWnd))
             {
-                Shared::SwcaBackdrop::NotifyWin10AcrylicKickSuppressed();
                 return 0;
             }
             const LRESULT lr = DefSubclassProc(hWnd, uMsg, wParam, lParam);
@@ -1149,7 +1148,6 @@ namespace
             if (Shared::SystemHelper::g_buildNumber < 22000
                 && Shared::SwcaBackdrop::IsWin10AcrylicKickActive(hWnd))
             {
-                Shared::SwcaBackdrop::NotifyWin10AcrylicKickSuppressed();
                 return 0;
             }
             return DefSubclassProc(hWnd, uMsg, wParam, lParam);

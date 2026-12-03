@@ -106,9 +106,6 @@ namespace Shared::SwcaBackdrop
     /// и мерцание содержимого окна (DirectUI/UIRibbon/ListView), пока DWM пересобирает акрил.
     [[nodiscard]] bool IsWin10AcrylicKickActive(HWND hwnd) noexcept;
 
-    /// Диагностический счётчик подавленных WM_WINDOWPOSCHANGED/WM_SIZE во время 1px-толчка.
-    void NotifyWin10AcrylicKickSuppressed() noexcept;
-
     /// Win10 (<22000): очищает локальный кэш и window property обрезки SWCA при WM_NCDESTROY / detach.
     void ClearWin10AccentBlurRectCache(HWND hwnd) noexcept;
 }
