@@ -163,7 +163,7 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t  kWin11AcrylicTitlebarModeProp[] =
             L"GlassPlatform.Win11AcrylicTitlebarMode";
 
-        // SWCA-тинт: интерполяция active↔inactive (Win11 ET 4/5, Win10 ET 3).
+        // SWCA-тинт: интерполяция active↔inactive (Win11 ET 4/5, Win10 ET 2/3/4).
         constexpr wchar_t kSwcaTintActiveProp[]     = L"GlassPlatform.SwcaTintActive";
         constexpr wchar_t kSwcaTintFromProp[]       = L"GlassPlatform.SwcaTintFrom";
         constexpr wchar_t kSwcaTintToProp[]         = L"GlassPlatform.SwcaTintTo";
@@ -172,6 +172,9 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kSwcaTintStartProp[]      = L"GlassPlatform.SwcaTintStart";
         constexpr wchar_t kSwcaTintDurationProp[]   = L"GlassPlatform.SwcaTintDuration";
         constexpr wchar_t kSwcaTintTickCountProp[]  = L"GlassPlatform.SwcaTintTickCount";
+        // Win10 ET 4 (вариант A): 1 = текущий rcBlur.right сдвинут на -1px для обхода
+        // раннего выхода EqualRect в udwm!CAccent::UpdateAccentBlurRect; 0 = точный rcBlur.
+        constexpr wchar_t kSwcaTintPulseDeltaProp[] = L"GlassPlatform.SwcaTintPulseDelta";
 
         // Последний применённый тинт SWCA-акрила. GetWindowCompositionAttribute
         // не отдаёт accent policy для части окон (напр. class="#32770"),
@@ -193,6 +196,9 @@ namespace Shared::SwcaBackdrop
         constexpr wchar_t kSwcaTintAnimationValueName[] = L"StateTintAnimation";
         constexpr wchar_t kSwcaTintDurationValueName[]  = L"StateTintAnimationDuration";
         constexpr UINT    kSwcaTintDefaultDurationMs     = 200u;
+        constexpr UINT    kSwcaTintTickMs                = 15u;
+        // Win10 Acrylic тяжелее легаси-блюра: шаг ~40 мс (~2.7x реже, ~5 кадров за 200 мс).
+        constexpr UINT    kWin10AcrylicTintTickMs        = 40u;
 
         [[nodiscard]] bool ReadCachedWin10FrameInsets(HWND hwnd, LONG& left, LONG& right, LONG& bottom) noexcept
         {
@@ -690,6 +696,42 @@ namespace Shared::SwcaBackdrop
             RemovePropW(hwnd, kSwcaTintStartProp);
             RemovePropW(hwnd, kSwcaTintDurationProp);
             RemovePropW(hwnd, kSwcaTintTickCountProp);
+            RemovePropW(hwnd, kSwcaTintPulseDeltaProp);
+        }
+
+        /// Win10 ET 4 (вариант A): обновляет DwmpUpdateAccentBlurRect с микро-сдвигом
+        /// rcBlur.right на rightDelta (0 или -1 px), чтобы udwm.dll!CAccent::UpdateAccentBlurRect
+        /// не делал ранний выход по EqualRect, сохраняя обрезку 0x200 без «ушей» и без SetWindowPos.
+        [[nodiscard]] HRESULT PulseWin10AccentBlurRect(
+            HWND hwnd, LONG rightDelta, LONG* outRight = nullptr) noexcept
+        {
+            if (outRight)
+                *outRight = 0;
+            if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
+                return E_INVALIDARG;
+            if (GetPropW(hwnd, kWin10BlurRectActiveProp) == nullptr)
+                return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+
+            const FnDwmpUpdateAccentBlurRect fn = ResolveDwmpUpdateAccentBlurRect();
+            if (!fn)
+                return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+
+            RECT rcBlur = ComputeWin10AccentBlurRect(hwnd);
+            const bool canPulse = (rcBlur.left >= 0) && ((rcBlur.right - rcBlur.left) > 2);
+            if (rightDelta != 0 && canPulse)
+                rcBlur.right += rightDelta;
+
+            if (outRight)
+                *outRight = rcBlur.right;
+
+            const HRESULT hr = fn(hwnd, &rcBlur);
+            if (SUCCEEDED(hr))
+            {
+                std::lock_guard lock(g_win10BlurRectCacheMutex);
+                g_win10BlurRectCache[hwnd] = rcBlur;
+                SetPropDword(hwnd, kSwcaTintPulseDeltaProp, (rightDelta != 0 && canPulse) ? 1u : 0u);
+            }
+            return hr;
         }
 
         [[nodiscard]] bool ApplyRawSwcaAccent(HWND hwnd, DWORD state, DWORD flags, DWORD abgr) noexcept
@@ -748,15 +790,31 @@ namespace Shared::SwcaBackdrop
         }
 
         /// Финальный кадр анимации тинта: ставит точный целевой тинт без толчков и без
-        /// подмены состояния — кадры идут в том же accent, что и финал (Win10 ET4 сюда
-        /// не доходит, см. PrepareSwcaTintAnimation).
+        /// подмены состояния — кадры идут в том же accent, что и финал.
+        /// Для Win10 с ACCENT_ENABLE_BLUR_RECT фиксирует точный rcBlur (для ET 4 — гарантируя
+        /// смену прямоугольника, если предыдущий тик уже был на точном rcBlur).
         [[nodiscard]] bool ApplySwcaTintAnimationFinalFrame(HWND hwnd) noexcept
         {
-            return ApplyRawSwcaAccent(
-                hwnd,
-                GetPropDword(hwnd, kSwcaTintStateProp),
-                GetPropDword(hwnd, kSwcaTintFlagsProp),
-                GetPropDword(hwnd, kSwcaTintToProp));
+            const DWORD state = GetPropDword(hwnd, kSwcaTintStateProp);
+            const DWORD flags = GetPropDword(hwnd, kSwcaTintFlagsProp);
+            const DWORD to    = GetPropDword(hwnd, kSwcaTintToProp);
+            const bool ok = ApplyRawSwcaAccent(hwnd, state, flags, to);
+            if (ok
+                && Shared::SystemHelper::g_buildNumber < 22000
+                && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
+            {
+                if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+                {
+                    if (GetPropDword(hwnd, kSwcaTintPulseDeltaProp) == 0u)
+                        (void)PulseWin10AccentBlurRect(hwnd, -1);
+                    (void)PulseWin10AccentBlurRect(hwnd, 0);
+                }
+                else
+                {
+                    SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+                }
+            }
+            return ok;
         }
 
         /// Акцентная политика, которой соответствует текущий backdrop окна:
@@ -984,7 +1042,16 @@ namespace Shared::SwcaBackdrop
                 hwnd);
             return false;
         }
-        if (fromAbgr == toAbgr)
+        const bool isWin10AcrylicAnim =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+        const auto normalizeWin10AcrylicAlpha = [&](DWORD abgr) noexcept -> DWORD {
+            if (isWin10AcrylicAnim && ((abgr >> 24) & 0xFFu) == 0u)
+                return (abgr & 0x00FFFFFFu) | 0x01000000u;
+            return abgr;
+        };
+
+        if (normalizeWin10AcrylicAlpha(fromAbgr) == normalizeWin10AcrylicAlpha(toAbgr))
         {
             DebugLog(DBG_IMPORTANT,
                 L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: same tint 0x%08X hwnd=0x%p",
@@ -1007,25 +1074,8 @@ namespace Shared::SwcaBackdrop
             return false;
         }
 
-        // Win10 ET4 не анимируем: акрил не перекрашивает тинт между кадрами — accent
-        // пересобирается только на изменении размера окна. Кадровые 1px-толчки дают
-        // мерцание и дёрганье (LogViewer-5), кадры легаси-блюром — видимую подмену
-        // материала и ресайз в финале (LogViewer-6). Поэтому тинт меняется мгновенно,
-        // одним толчком в SetWindowBackdrop.
-        if (Shared::SystemHelper::g_buildNumber < 22000
-            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim skip: win10 acrylic hwnd=0x%p "
-                L"from=0x%08X to=0x%08X",
-                hwnd,
-                fromAbgr,
-                toAbgr);
-            return false;
-        }
-
         const DWORD duration = ReadSwcaTintAnimationDurationMs();
+        const UINT tickMs = isWin10AcrylicAnim ? kWin10AcrylicTintTickMs : kSwcaTintTickMs;
 
         SetPropDword(hwnd, kSwcaTintFromProp, fromAbgr);
         SetPropDword(hwnd, kSwcaTintToProp, toAbgr);
@@ -1035,17 +1085,20 @@ namespace Shared::SwcaBackdrop
         SetPropDword(hwnd, kSwcaTintDurationProp, duration);
         SetPropDword(hwnd, kSwcaTintActiveProp, 1u);
         SetPropDword(hwnd, kSwcaTintTickCountProp, 0u);
+        SetPropDword(hwnd, kSwcaTintPulseDeltaProp, 0u);
 
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X eff=%d state=%u flags=0x%X dur=%u",
+            L"[GlassShared][SwcaBackdrop] SWCA tint anim start hwnd=0x%p from=0x%08X to=0x%08X "
+            L"eff=%d state=%u flags=0x%X dur=%u tickMs=%u",
             hwnd,
             fromAbgr,
             toAbgr,
             effectTypeReg,
             state,
             flags,
-            duration);
+            duration,
+            tickMs);
         return true;
     }
 
@@ -1068,11 +1121,19 @@ namespace Shared::SwcaBackdrop
         // Иначе первый WM_TIMER видит elapsed >= duration и сразу ставит target.
         SetPropDword(hwnd, kSwcaTintStartProp, GetTickCount());
 
-        const UINT_PTR timerId = SetTimer(hwnd, kSwcaTintTimerId, 15, nullptr);
+        const DWORD state = GetPropDword(hwnd, kSwcaTintStateProp);
+        const UINT tickMs =
+            (Shared::SystemHelper::g_buildNumber < 22000
+                && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND))
+            ? kWin10AcrylicTintTickMs
+            : kSwcaTintTickMs;
+
+        const UINT_PTR timerId = SetTimer(hwnd, kSwcaTintTimerId, tickMs, nullptr);
         DebugLog(
             DBG_IMPORTANT,
-            L"[GlassShared][SwcaBackdrop] SWCA tint anim timer id=%llu err=%lu hwnd=0x%p",
+            L"[GlassShared][SwcaBackdrop] SWCA tint anim timer id=%llu tickMs=%u err=%lu hwnd=0x%p",
             static_cast<unsigned long long>(timerId),
+            tickMs,
             static_cast<unsigned long>(GetLastError()),
             hwnd);
         if (timerId == 0)
@@ -1131,27 +1192,60 @@ namespace Shared::SwcaBackdrop
 
         const DWORD frameAbgr = LerpAbgr(from, to, eased);
         const bool frameOk = ApplyRawSwcaAccent(hwnd, state, flags, frameAbgr);
+        const bool isWin10Acrylic =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND);
+        HRESULT pulseHr = S_FALSE;
+        LONG pulseDelta = 0;
+        LONG pulseRight = 0;
         if (frameOk
             && Shared::SystemHelper::g_buildNumber < 22000
-            && state != static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_ACRYLICBLURBEHIND)
             && GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr)
         {
-            // Кадр блюра/градиента с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
-            // через DwmpUpdateAccentBlurRect, иначе композиция остаётся на прежнем тинте.
-            // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
-            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+            if (isWin10Acrylic)
+            {
+                // Вариант A (без «ушей»): чередуем rcBlur.right (-1 / 0 px), чтобы
+                // udwm.dll!CAccent::UpdateAccentBlurRect не делал early-return по EqualRect.
+                pulseDelta = (tickCount & 1u) != 0u ? -1 : 0;
+                pulseHr = PulseWin10AccentBlurRect(hwnd, pulseDelta, &pulseRight);
+            }
+            else
+            {
+                // Кадр блюра/градиента с ACCENT_ENABLE_BLUR_RECT: udwm обновляет такой accent
+                // через DwmpUpdateAccentBlurRect, иначе композиция остаётся на прежнем тинте.
+                // Двигаем rect на каждом кадре — это вызов без ресайза окна и без дёрганья.
+                SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
+            }
         }
-        if (tickCount <= 2u)
+        if (isWin10Acrylic ? (tickCount <= 6u) : (tickCount <= 2u))
         {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
-                L"elapsed=%lu value=0x%08X ok=%d",
-                hwnd,
-                tickCount,
-                static_cast<unsigned long>(elapsed),
-                frameAbgr,
-                frameOk ? 1 : 0);
+            if (isWin10Acrylic)
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
+                    L"elapsed=%lu value=0x%08X ok=%d pulseDelta=%ld rectRight=%ld hr=0x%08X",
+                    hwnd,
+                    tickCount,
+                    static_cast<unsigned long>(elapsed),
+                    frameAbgr,
+                    frameOk ? 1 : 0,
+                    pulseDelta,
+                    pulseRight,
+                    static_cast<unsigned>(pulseHr));
+            }
+            else
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassShared][SwcaBackdrop] SWCA tint anim tick hwnd=0x%p tick=%u "
+                    L"elapsed=%lu value=0x%08X ok=%d",
+                    hwnd,
+                    tickCount,
+                    static_cast<unsigned long>(elapsed),
+                    frameAbgr,
+                    frameOk ? 1 : 0);
+            }
         }
         return true;
     }
@@ -1162,8 +1256,13 @@ namespace Shared::SwcaBackdrop
             return;
         if (GetPropW(hwnd, kSwcaTintActiveProp) == nullptr)
             return;
+        const bool restoreExactRect =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && GetPropDword(hwnd, kSwcaTintPulseDeltaProp) != 0u;
         (void)KillTimer(hwnd, kSwcaTintTimerId);
         ClearSwcaTintAnimationProps(hwnd);
+        if (restoreExactRect)
+            SyncWin10AccentBlurRect(hwnd, /*reset=*/false, /*force=*/true, /*log=*/false);
         DebugLog(
             DBG_IMPORTANT,
             L"[GlassShared][SwcaBackdrop] SWCA tint anim cancel hwnd=0x%p",
@@ -2010,6 +2109,11 @@ namespace Shared::SwcaBackdrop
 
         if (active)
         {
+            if (IsSwcaTintAnimationActive(hwnd))
+            {
+                (void)ApplySwcaTintAnimationFinalFrame(hwnd);
+                CancelSwcaTintAnimation(hwnd);
+            }
             SetPropW(hwnd, kWin10InSizeMoveProp, reinterpret_cast<HANDLE>(1));
         }
         else
