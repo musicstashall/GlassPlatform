@@ -469,23 +469,39 @@ namespace GlassCore::Hooks::UxThemeHooks
 			pRect ? pRect->left : -1, pRect ? pRect->top : -1, pRect ? pRect->right : -1, pRect ? pRect->bottom : -1);
         if (!uxhooks)
         {
-            // Диагностика (LogViewer-*-3/probe-Lite): DTB классифицированного
-            // Immersive-меню, пришедший ВНЕ bracket'ов uxhooks (не покрытый путь
-            // отрисовки — например WM_PRINTCLIENT). Тег [GlassCore][UxTheme]
-            // подтверждённо видим в каптах; бюджет ограничивает шум. Если строки
-            // появятся после фикса bracket'ом WM_PAINT/WM_PRINT — волна идёт ещё
-            // и из uncovered-пути, и его надо добавить в bracket'ы MenuSubclassProc.
-            if (GlassCore::Menu::MenuHandler::GetContext().type ==
-                WndCompat::Menu::MenuType::Immersive)
+            // Ховер/перерисовка пунктов Immersive-меню приходит ВНЕ bracket'ов
+            // WM_PAINT/WM_PRINT: explorer перерисовывает rect'ы пунктов напрямую при
+            // движении мыши (LogViewer-5: partId=14 stateId=2 при uxhooks=0 на каждый
+            // ховер → системный uxtheme красит непрозрачный HOT-фон темы поверх
+            // стекла). Маршрутизируем ТОЛЬКО item-части (14/27) оконного DC активного
+            // «стеклянного» попапа: фоновая part 10 (POPUPBORDERS) остаётся на
+            // passthrough — её BLACKNESS на весь клиент могла бы стереть уже
+            // нарисованный текст. Маршрутизация ведёт в существующий поток:
+            // HOT → immersiveStyle-ветка (тема ImmersiveStart), NORMAL → BLACKNESS.
+            const HWND glassPopup = GlassCore::Menu::MenuHandler::GetGlassMenuPopupHwnd();
+            const bool glassItemPaint = glassPopup != nullptr && hdc != nullptr &&
+                WindowFromDC(hdc) == glassPopup &&
+                (iPartId == MENU_POPUPITEM || iPartId == MENU_POPUPITEMFOCUSABLE);
+
+            if (!glassItemPaint)
             {
-                static std::atomic<unsigned> s_silentGateLogBudget{ 128 };
-                if (s_silentGateLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+                // Диагностика (LogViewer-*-3/probe-Lite): DTB классифицированного
+                // Immersive-меню, пришедший ВНЕ bracket'ов uxhooks и вне item-DC
+                // попапа. Тег [GlassCore][UxTheme] подтверждённо видим в каптах;
+                // бюджет ограничивает шум. wnd= покажет, оконный ли DC.
+                if (GlassCore::Menu::MenuHandler::GetContext().type ==
+                    WndCompat::Menu::MenuType::Immersive)
                 {
-                    DebugLog(L"[GlassCore][UxTheme] DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=%d stateId=%d",
-                        iPartId, iStateId);
+                    static std::atomic<unsigned> s_silentGateLogBudget{ 128 };
+                    if (s_silentGateLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+                    {
+                        DebugLog(L"[GlassCore][UxTheme] DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=%d stateId=%d wnd=0x%p",
+                            iPartId, iStateId, hdc ? WindowFromDC(hdc) : nullptr);
+                    }
                 }
+                return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
             }
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            // else: fall through — маршрутизация item-части стеклянного попапа
         }
         WCHAR themeClassName[MAX_PATH + 1]{};
         HRESULT hrClass = Shared::ThemeHelper::GetThemeClass(hTheme, themeClassName, MAX_PATH);

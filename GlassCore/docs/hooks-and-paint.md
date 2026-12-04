@@ -314,6 +314,53 @@ menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки 
 - bracket НЕТ → WM_PAINT попапа не проходит через `MenuSubclassProc` (рисует другое окно/DC) — капт с probe-флагами покажет фактический путь;
 - нет маркера и нет `called:`-волны → старая DLL в explorer'е (шаги 1–4).
 
+### Ховер-баг: перерисовка пунктов вне bracket'ов (LogViewer-5, 2026-12-05 02:49)
+
+**Симптом (Win10, пользователь):** меню создаётся стеклянным, но при ховере пунктов
+вновь рисуется дефолтный непрозрачный фон.
+
+**Механизм (LogViewer-5):** после фикса `a6968bd` фоновые волны идут через
+bracket'ы (`DTB: BLACKNESS partId=14 stateId=1/3` — тег `[GlassCore][Menu]` в
+каптах теперь виден), но каждый ховер даёт `called: partId=14 stateId=2` (MPI_HOT)
+и `DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=14 stateId=2/1`:
+explorer перерисовывает rect'ы пунктов **напрямую при движении мыши** — вне
+WM_PAINT/WM_PRINT попапа (bracket-лог `WM_PAINT uxhooks-bracket` в капте ноль
+раз) и вне WM_DRAWITEM (иначе uxhooks=1). Системный uxtheme красил HOT-фон темы
+непрозрачно поверх стекла. В первой волне аналогично уходила в passthrough
+фоновая `partId=10 stateId=0` (рисовала border'ом системы — визуально приемлемо).
+
+**Фикс (коммит ниже):**
+
+1. `MenuHandler`: новое поле сессии `s_glassMenuPopupHwnd` — hwnd попапа со
+   стеклянным фоном. Ставится в `MenuEvents::OnAttachHooks` (случаи
+   Immersive/TraverseLog), снимается в `OnDetachHooks` (сверка по hwnd —
+   устаревший hwnd не маршрутизирует чужие вызовы).
+2. `UxThemeHooks::MyDrawThemeBackground`, ветка `!uxhooks`: если
+   `WindowFromDC(hdc) == s_glassMenuPopupHwnd` и partId ∈ {MENU_POPUPITEM(14),
+   MENU_POPUPITEMFOCUSABLE(27)} — вызов **падает в общий поток маршрутизации**
+   (дальше по коду без изменений): класс `"Menu"` → plainMenuClass →
+   immersiveStyle-ветка HOT (`DarkMode_/LightMode_ImmersiveStart::Menu` тема,
+   маркер `DTB: ImmersiveStart HOT`) либо `HandleDrawThemeBackground`
+   (NORMAL/DISABLED → BLACKNESS; HOT при customRendering=0 и immersiveStyle=0 →
+   паритетный actualDTB). Остальные части (включая part 10) и не-оконные DC
+   (WindowFromDC=NULL, PrintWindow) — прежний тихий passthrough: BLACKNESS part 10
+   на весь клиент мог бы стереть уже нарисованный текст, а offscreen-DC
+   маршрутизация по hwnd не определяется.
+3. Диагностика silent-passthrough расширена `wnd=0x%p` (WindowFromDC) — покажет,
+   оконный ли DC у непокрытых вызовов.
+
+**Границы (осознанно не тронуто):** поведение HOT при `immersiveStyle=0` и при
+неудачном `OpenThemeData(ImmersiveStart)` — паритетный opaque actualDTB (BWM);
+`HandleDrawThemeBackground`/`HandleCustomRendering` — без изменений; bracket'ы
+WM_PAINT/WM_PRINT из `a6968bd` — остаются (они закрывают фоновые волны).
+
+**Проверка:** пересобрать GlassCore (WndCompat не менялся), перезапустить
+explorer, капт с ховерами. Ожидание: на каждый ховер —
+`[GlassCore][UxTheme] DTB: ImmersiveStart HOT partId=14 dark=…` (или BLACKNESS
+для возврата NORMAL), непрозрачный HOT-фон темы исчезает; при
+`silent-passthrough … wnd=00000000` на ховере — explorer рисует в memory DC,
+тогда маршрут фиксировать по hTheme/клипу, а не по DC.
+
 **Что НЕ тронуто (осознанно):** ветка `immersiveMenuClass` + маркер
 `DTB immersive-glass` (`f1f6fad`/`ce8e832`) — корректны для меню с классами
 `ImmersiveStart::Menu` (другие билды Windows / Start menu), для `"Menu"`-класса

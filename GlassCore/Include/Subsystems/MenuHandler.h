@@ -33,8 +33,18 @@ namespace GlassCore::Menu
         static void SetUxHooksEnabled(bool enabled);
         static bool IsUxHooksEnabled();
 
+        // Popup-hwnd «стеклянной» сессии меню (Immersive/TraverseLog): ставится
+        // в OnAttachHooks, снимается в OnDetachHooks. Нужен MyDrawThemeBackground,
+        // чтобы маршрутизировать перерисовку пунктов (ховер мыши приходит ВНЕ
+        // bracket'ов WM_PAINT/WM_PRINT — explorer перерисовывает rect'ы пунктов
+        // напрямую; LogViewer-5: partId=14 stateId=2 при uxhooks=0 → непрозрачный
+        // HOT-фон темы) по WindowFromDC, не по флагу сессии.
+        static void SetGlassMenuPopupHwnd(HWND hwnd);
+        static HWND GetGlassMenuPopupHwnd();
+
     private:
         static WndCompat::Menu::MenuContext s_context;
         static bool s_uxhooksEnabled;
+        static HWND s_glassMenuPopupHwnd;
     };
 }
