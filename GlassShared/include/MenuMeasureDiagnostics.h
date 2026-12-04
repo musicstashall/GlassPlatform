@@ -3,7 +3,7 @@
 #if defined(_DEBUG)
 namespace Shared::MenuMeasureDiagnostics
 {
-    // Measurement-only logging. Rebuild both DLLs.
+    // Measurement logging. Dark-mode tests require rebuilding all consuming DLLs.
     inline constexpr bool kEnabled = false;
     // Diagnostic A/B only: omit this measure call's OnUxHooksBegin/End pair.
     // Does NOT clear an inherited outer UxHooks flag or disable other detours.
@@ -15,5 +15,8 @@ namespace Shared::MenuMeasureDiagnostics
     // Narrow follow-up: retain app-mode/refresh/flush, skip only window allow-dark.
     // Set the combined switch above false when testing this one.
     inline constexpr bool kBypassWin10GuiMenuWindowDarkModeKick = false;
+    // Inverse follow-up: skip app-mode/refresh/flush, retain window allow-dark.
+    // Set combined and window-only switches false for this test.
+    inline constexpr bool kBypassWin10GuiMenuProcessDarkModeKick = false;
 }
 #endif

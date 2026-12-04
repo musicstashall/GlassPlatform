@@ -535,7 +535,8 @@ namespace Shared::ThemeHelper
         bool BypassGuiMenuDarkModeKick(bool windowCall = false) noexcept
         {
             if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick
-                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick))
+                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick)
+                && !(!windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick))
                 return false;
             const DWORD build = Shared::SystemHelper::g_buildNumber;
             if (build < 17763 || build >= 22000)
@@ -674,6 +675,16 @@ namespace Shared::ThemeHelper
             return;
 
         (void)pfn(hwnd, dark ? TRUE : FALSE);
+#if defined(_DEBUG)
+        // Confirm the other half of the process-only A/B actually ran.
+        if (Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick
+            && BypassGuiMenuDarkModeKick(false))
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][MenuMeasure] DARKKICK window-call executed hwnd=%p requestedDark=%d",
+                hwnd, dark ? 1 : 0);
+        }
+#endif
     }
 
     bool TrySampleThemeImagePixelColor(

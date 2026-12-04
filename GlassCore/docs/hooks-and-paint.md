@@ -889,3 +889,29 @@ kick; конкретный API ещё не разделён. Исходный б
 Mock-тест извлечённого gate расширен на все четыре комбинации двух обходов:
 processCall пропускается только combined; windowCall — combined или windowOnly.
 Проверки build/name/failure/truncation также прошли. Windows runtime — у пользователя.
+
+### LogViewer-Win10-7: window-only bypass недостаточен
+
+Пользователь подтвердил повторение бага. Лог: dark=1/build18363, два обычных
+TryEnableProcessDarkMode и четыре DARKKICK bypass window; process-bypass нет.
+ROUTE skipUxBracket=0. EXIT widths=1478187146/1478187157/1478187163,
+bar1=29/40/46, общая неверная добавка 1478187117; три строки UAHITEM.
+Следовательно, пропуск только AllowDarkModeForWindow недостаточен.
+В паре с Win10-6 это указывает на участие process-kick группы, но пока не
+разделяет SetPreferredAppMode и refresh/flush и не устанавливает механизм
+ошибки метрик внутри UxTheme.
+
+Подготовлен обратный A/B: новый _DEBUG opt-in
+`kBypassWin10GuiMenuProcessDarkModeKick=true`, все остальные bypass=false,
+kEnabled=true, ThemeRouteProbe=false. Он пропускает только
+TryEnableProcessDarkMode (app-mode/refresh/flush), сохраняя window allow-dark.
+Те же ограничения GUIMenu.exe + Win10; по умолчанию false, Release не меняется.
+Выполненный оконный вызов отмечается `DARKKICK window-call executed` (это
+подтверждение вызова, не интерпретация возвращаемого BOOL как успеха).
+Ожидаются process bypass + window-call executed, без window bypass,
+ROUTE skipUxBracket=0. Пересобрать весь Debug x64 комплект с GlassShared и
+всеми потребителями, запустить новый GUIMenu.exe в той же кастомной теме.
+Не включать несколько bypass одновременно в этом тесте.
+Mock gate tests проверяют все восемь комбинаций трёх переключателей и
+Win10/name/failure guards; Release после исключения _DEBUG совпадает с
+предыдущим исходником. Полная Windows-сборка здесь не выполнялась.
