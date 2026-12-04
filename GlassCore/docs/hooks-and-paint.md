@@ -446,3 +446,77 @@ NCDESTROY, safety-detach).
 LogViewer-6 подтверждает: одинаковые `MenuPolicy`/`Menu settings`/`OnPopupSized`
 у `0x80174`, `0x37033A`, `0x38033A`. Расхождение опций между дочерним и
 родительским попапом невозможно в рамках одной сессии меню explorer'а.
+
+### Меню-бар: фоны кнопок минуют маршрутизацию (LogViewer-7, 2026-12-04 03:26)
+
+**Симптом (Win10, пользователь):** пропуски обработки кнопок меню-бара —
+классическое themed-меню (Regedit `0xA02F2`: &Файл &Правка &Вид &Избранное
+&Справка) при ховере/активации обрабатывается не полностью.
+
+**Что видно в логе (процесс 8884, окно `0xA02F2`, классический UAH-путь):**
+
+| Фаза | События | Что перехвачено |
+|---|---|---|
+| активация 32.599 | INITMENU ×2 → 0x91 → 0x92 ×N | `DTB partId=7 stateId=1` (фон бара, весь rect [8,31,1052,50]) → BLACKNESS (паритет BWM); текст каждого пункта — `MyDrawTextExW` под bracket'ом |
+| ховер-свип 36.349–39.959 | 0x92 на пункт при смене hot-состояния | **только текст** — ноль `MyDrawThemeBackground called:` |
+| деактивация 58.849 | INITMENU ×2 → 0x91 → 0x92 ×N | `DTB partId=7 stateId=2` → BLACKNESS; текст — `MyDrawTextExW` |
+
+**Ключевой факт:** за весь капт `DrawThemeBackground` вызван лишь ДВА раза —
+оба part 7 (фон бара). Фоны пунктов (part 8, состояния HOT/PUSHED/DISABLED)
+не проходят через `DrawThemeBackground** вообще**. Это не эффект гейта: лог
+`called:` печатается до всех проверок, а детур DTB в момент обработки 0x92
+**attached** (bracket `EnableThemeHooks` открыт). Значит uxtheme данного
+сборочного Win10 рисует фон кнопки меню-бара другим API — которым Glass не
+перехватывает:
+
+1. `DrawThemeBackgroundEx` — продуктовый детур существует
+   (`DirectUIHooks::EnableDtbExPaintSessionDetour`), но живёт **только в
+   сессии DirectUIHWND**; в процессах без DirectUI (Regedit) вызовы DTBEx
+   идут мимо Glass и мимо лога.
+2. Ручная заливка: `GetThemeColor` + `FillRect`/`CreateSolidBrush`/
+   `GetSysColorBrush` (uxtheme может красить hot-фон кистью сам).
+3. Крайний случай: фон не рисуется вовсе — тогда «пропуск» = у хот-состояния
+   кнопки просто нет визуала на стеклянном баре.
+
+**Структурные слепые зоны (зафиксированы, чтобы не путать с багом):**
+
+- Детуры DTB/DTTEx **bracket-gated**: `EnableThemeHooks(false)` при ref 1→0
+  снимает детуры — вызовы DTB ВНЕ bracket'ов невидимы и в Release, и в логе.
+  Внутри bracket'а слепой зоны нет — отсюда надёжность вывода «part 8 не
+  вызывается».
+- Ветка меню-бара (`caller==uxtheme && part 7/8`) в `MyDrawThemeBackground`
+  стоит ПОСЛЕ раннего возврата `!uxhooks` — при uxhooks=0 она недостижима;
+  для не-Immersive контекста passthrough не логируется вовсе.
+- Лог-строки WndCompat и GlassCore с одинаковым millisecond могут переставляться
+  в капте (разные буферы) — микровпорядок bracket'ов внутри одной_ms не
+  доказателен; максимумы (набор partId/stateId) доказуемы.
+
+**Зонд (эта правка):** `DDH_MenuBarBackgroundProbe` =
+`DrawThemeBackgroundEx | GetThemeColor | CreateSolidBrush | GetSysColorBrush |
+FillRect` (DebugDetourHooks.h; строки `[GlassCore][DebugDetour]` с caller-модулем,
+rect'ом и классом hdc-окна; вызовы из GlassCore отфильтрованы
+`CallerModuleIsGlassCore`). Включение — раскомментировать строку
+`SetEnabled(DDH_MenuBarBackgroundProbe, true)` в `RootWindowHooks::Startup`
+(шаблон рядом с `DDH_All`), собрать **Debug x64**, снять капт: Aktivировать окно
+→ ховер-свип по меню-бару → открыть одно меню → закрыть. Параллельно в
+продукт добавлен dump `UAHITEM rcItem=(…) itemAction=… itemState=…` на каждый
+`WM_UAHDRAWMENUITEM` — свяжет вызовы отрисовки с конкретным пунктом и его
+состоянием (ODS_HOTLIGHT/ODS_SELECTED).
+
+**Ожидания по следующему капту:**
+
+- Строки `DrawThemeBackgroundEx … partId=8 …` (или part 7) с caller=uxtheme →
+  чинить маршрутизацией DTBEx (расширить гейт меню-бара на DTBEx-путь;
+  ВНИМАНИЕ: слот 22 зонда конфликтует с DTBEx-детуром DirectUI при активной
+  DirectUI-сессии — в капте Regedit её нет).
+- Только `GetThemeColor`/`FillRect`/`CreateSolidBrush` с rect'ом пункта →
+  чинить перехватом заливки по rect'у меню-бара.
+- Ни одной строки с rect'ом внутри `rcItem` пункта при смене hot-состояния →
+  uxtheme фон не рисует; «пропуск» = отсутствие хот-визуала, решение отдельное
+  (например, подсветка rcItem на стороне MenuOwner после DefSubclassProc).
+
+**Границы (осознанно не тронуто):** фон бара (part 7) работает — BLACKNESS в
+обеих фазах; текст пунктов работает (DrawTextExW + DrawTextWithAlpha);
+паритетный opaque HOT для part 8 state 2 при `immersiveStyle=0` (BWM) не
+менялся; продуктовое поведение Release-сборки не изменилось (зонд — только
+`_DEBUG`, включение — опциональное).
