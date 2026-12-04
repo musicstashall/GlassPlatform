@@ -556,9 +556,46 @@ namespace Shared::ThemeHelper
         }
 #endif
 
+        // Win10 custom-dark A/B: omitting app-mode selection restored UAH widths
+        // while refresh/flush and window allow-dark remained enabled. Preserve
+        // the host mode; do not repair corrupted widths after measurement.
+        bool PreserveCustomStyleAppMode(bool dark) noexcept
+        {
+            const DWORD build = Shared::SystemHelper::g_buildNumber;
+            if (!dark || build < 18362 || build >= 22000 || IsHighContrastActive())
+                return false;
+
+            wchar_t themePath[MAX_PATH]{};
+            const HRESULT hr = GetCurrentThemeName(themePath, MAX_PATH, nullptr, 0, nullptr, 0);
+            wchar_t windowsPath[MAX_PATH]{};
+            const UINT length = GetWindowsDirectoryW(windowsPath, MAX_PATH);
+            if (FAILED(hr) || !themePath[0] || !length || length >= MAX_PATH)
+            {
+                DebugLog(DBG_WARNING,
+                    L"[GlassShared][ThemeHelper] AppMode compatibility: theme unresolved hr=0x%08X; existing behavior retained",
+                    static_cast<unsigned>(hr));
+                return false;
+            }
+
+            wchar_t nativePath[MAX_PATH]{};
+            if (swprintf_s(nativePath, MAX_PATH, L"%ls\\Resources\\Themes\\aero\\aero.msstyles", windowsPath) < 0)
+                return false;
+            // Compare the full path, not merely the basename: a custom style can
+            // also be named aero.msstyles. Stock high-contrast is excluded above.
+            if (_wcsicmp(themePath, nativePath) == 0)
+                return false;
+
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][ThemeHelper] AppMode compatibility: preserve host mode build=%u dark=1 customStyle=\"%s\"; SetPreferredAppMode skipped",
+                build, themePath);
+            return true;
+        }
+
         void ApplyPreferredAppMode(HMODULE hUx, bool dark) noexcept
         {
             if (!hUx)
+                return;
+            if (PreserveCustomStyleAppMode(dark))
                 return;
 
             const DWORD build = Shared::SystemHelper::g_buildNumber;

@@ -938,3 +938,37 @@ TryEnableProcessDarkMode (последний означает прохожден
 GUIMenu-only диагностический обход в Release как универсальное исправление.
 Общие target/gate mock-проверки после рефакторинга прошли; Windows build/runtime
 в этой среде не выполнялись. Все переключатели в репозитории false.
+
+### LogViewer-Win10-9 и продуктовая защита custom-style app-mode
+
+Пользователь подтвердил отсутствие бага. Два `bypass app-mode-only` при
+build18363/requestedDark=1; refresh/flush оставлены в коде, оконный обход
+отключён. ROUTE skipUxBracket=0; EXIT widths=43/54/60 и height=19,
+bar1=29×15/40×15/46×15. Это локализует достаточный обход до
+ApplyPreferredAppMode; механизм порчи метрик внутри системной темы не доказан.
+
+Добавлена продуктовая защита (Debug И Release): при dark=true, Win10 build
+18362..21999, вне high-contrast, если GetCurrentThemeName успешно вернул путь
+не к штатному `%WINDIR%\Resources\Themes\aero\aero.msstyles`, не вызывать
+SetPreferredAppMode. Сравнение полного пути без учёта регистра. Это явная
+политика совместимости для нестандартных стилей, а не универсальный детектор
+содержимого msstyles: модифицированный файл по штатному пути не распознаётся.
+Не зависит от GUIMenu.exe, не ограничивает размеры, сохраняет текущий режим
+процесса хоста. Refresh/flush и AllowDarkModeForWindow остаются. Win11,
+light intent, high-contrast и штатный Aero сохраняют прежнее поведение.
+Если путь темы/Windows получить не удалось, сохраняется прежнее поведение
+и пишется warning. Обобщение защиты на другие custom styles ещё не проверено.
+
+Маркер продуктовой ветки:
+`[GlassShared][ThemeHelper] AppMode compatibility: preserve host mode ... customStyle="..."; SetPreferredAppMode skipped`.
+Следующая проверка — все kBypass*=false, ThemeRouteProbe=false, kEnabled=true
+только для размеров. Пересобрать весь Debug x64 комплект из корня solution,
+заново запустить GUIMenu.exe в той же теме. Ожидаются продуктовый маркер,
+43/54/60, одна строка; DARKKICK bypass быть не должно. Затем нужна проверка
+штатной темы Win10 и Win11 на отсутствие регрессий. Исходный баг фонов
+пунктов не объявлен исправленным.
+
+Проверки: извлечённая функция политики собрана с g++/mock WinAPI, проверены
+Win10/Win11/legacy границы, light/dark, high-contrast, штатный путь с другим
+регистром, custom path с basename aero.msstyles, ошибки API и пустое имя.
+Полная Windows Debug/Release сборка и проверка защитной ветки ещё не выполнены.
