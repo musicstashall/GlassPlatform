@@ -235,3 +235,36 @@ Immersive-классов **и** активная сессия меню типа 
 explorer'а), NC-black priming, дефолты градиентов, ветки TraverseLog/ThirdParty,
 menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки в начале
 `MyDrawThemeBackground`.
+
+### Протокол верификации фикса (после LogViewer-Lite-2/Dark-2, 2026-12-05 00:12/00:13)
+
+В каптах после «фикса» — волна DTB байт-в-байт как до (22 вызова part 14/15/10),
+`EnableThemeHooks: 1` перед волной, но **ноль новых строк**: ни
+`DTB passthrough: class=` (диагностика из `716423f`, тег `[GlassCore][UxTheme]` —
+точно видимый, т.к. строки `called:` с того же тега видны), ни `DTB: BLACKNESS`
+(тег `[GlassCore][Menu]` — мог скрываться Filter-полосой LogViewer). Единственное
+согласованное объяснение: **в запущенном explorer'е старая GlassCore.dll** (билд
+< `716423f`) — фикс в процесс не загружался (пересборка без перезапуска explorer'а
+не заменяет DLL в памяти; либо не подтянуты коммиты ветки).
+
+Чтобы следующий капт был одноznaчным: в immersive-ветке добавлен маркер
+`[GlassCore][UxTheme] DTB immersive-glass: class="…" partId=… stateId=…`
+(бюджет 256 на процесс) — под заведомо видимым тегом, независимо от фильтрации
+`[GlassCore][Menu]`.
+
+Порядок проверки:
+1. `git pull` ветки `arena/56e87dd0-glassplatform` (содержит `f1f6fad` + маркер);
+2. пересобрать решение (та же конфигурация, что инъектируется);
+3. **полностью перезапустить explorer** (`taskkill /f /im explorer.exe` →
+   `start explorer.exe` или перелогин) — иначе в памяти останется старая DLL;
+4. сверить timestamp `GlassCore.dll` в каталоге инъекции;
+5. повторный капт меню taskbar.
+
+Чтение капта:
+- нет `DTB immersive-glass:` и нет `DTB passthrough: class=` — процесс всё ещё на
+  старом билде (шаги 1–4);
+- есть `DTB immersive-glass:` и меню стеклянное — фикс работает;
+- есть `DTB immersive-glass:`, но фон непрозрачный — следующий подозреваемый:
+  explorerframe перекрывает клиент своим brush'ом (`CreateSolidBrush 0xEEEEEE /
+  0x2B2B2B`) ПОСЛЕ DTB-волны; тогда перехватывать путь заливки (FillRect/PatBlt
+  сессии immersive-меню), не DTB.

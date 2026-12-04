@@ -1,5 +1,7 @@
 #include "CorePch.h"
 
+#include <atomic>
+
 #include <Hooks/UxThemeHooks.h>
 #include <Hooks/delphi/TBitBtnHooks.h>
 #include <Hooks/delphi/TListBoxDraw.h>
@@ -499,6 +501,17 @@ namespace GlassCore::Hooks::UxThemeHooks
             if (GlassCore::Menu::Rendering::HandleDrawThemeBackground(
                     hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground))
             {
+                // Маркер под явно ВИДИМЫМ тегом [GlassCore][UxTheme] (лог BLACKNESS из
+                // HandleDrawThemeBackground идёт под [GlassCore][Menu], который Filter-полоса
+                // LogViewer может скрывать): наличие этих строк в капте однозначно
+                // подтверждает, что в процессе загружен билд с фиксом. Бюджет ограничен,
+                // чтобы не удвоить шум волны DTB.
+                static std::atomic<unsigned> s_immersiveGlassLogBudget{ 256 };
+                if (s_immersiveGlassLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+                {
+                    DebugLog(L"[GlassCore][UxTheme] DTB immersive-glass: class=\"%s\" partId=%d stateId=%d",
+                        themeClassName, iPartId, iStateId);
+                }
                 return S_OK;
             }
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
