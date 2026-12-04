@@ -1,6 +1,6 @@
 // Маркировка ListBox / WinForms .LISTBOX для PaintDispatcher (GlassCore ListBoxHooks).
 #include "WndPch.h"
-#include "ListBoxSubclass.h"
+#include "ListBoxHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 #include <algorithm>

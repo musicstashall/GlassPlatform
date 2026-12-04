@@ -1,5 +1,5 @@
 #include "WndPch.h"
-#include "StatusBarSubclass.h"
+#include "StatusBarHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 #include <algorithm>

@@ -64,7 +64,7 @@ namespace WndCompat::DropDown
         void (*OnComboBoxDropDown)(HWND hComboBox) = nullptr;
 
         // ── Net UI Tool Window / Layered (ленточные popup) ───────────────────
-        // Реализации в GlassCore::UiRibbon; вызов из NetUISubclass после GlassMarkWindow.
+        // Реализации в GlassCore::UiRibbon; вызов из NetUIHost после GlassMarkWindow.
         void (*OnNetUiToolWindowHooksAttach)(HWND hWnd) = nullptr;
         void (*OnNetUiToolWindowAttach)(HWND hWnd) = nullptr;
         void (*OnNetUiToolWindowDetach)(HWND hWnd) = nullptr;

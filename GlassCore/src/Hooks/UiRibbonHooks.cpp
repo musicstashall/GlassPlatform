@@ -546,7 +546,7 @@ namespace GlassCore::UiRibbon
     void OnNetUiToolWindowHooksAttach(HWND /*hWnd*/) noexcept
     {
         // IAT UIRibbon включаются в OnBeginPaintGlobal по GlassControlKind::NetUiToolWindow
-        // (маркер — NetUISubclass; коллбэки в этом модуле через DropDownEventProvider), как у NetUIHWND.
+        // (маркер — NetUIHost; коллбэки в этом модуле через DropDownEventProvider), как у NetUIHWND.
     }
 
     void OnNetUiToolWindowAttach(HWND hWnd) noexcept

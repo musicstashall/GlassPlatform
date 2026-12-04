@@ -173,17 +173,16 @@
   </ItemDefinitionGroup>
   <!-- SOURCE FILES -->
   <ItemGroup>
-    <ClCompile Include="Controls\ButtonSubclass.cpp" />
-    <ClCompile Include="Controls\ControlNameSubclass.cpp" />
+    <ClCompile Include="Controls\ButtonHost.cpp" />
     <ClCompile Include="Providers\DirectUIEventProvider.cpp" />
-    <ClCompile Include="Controls\DirectUISubclass.cpp" />
-    <ClCompile Include="Controls\NetUISubclass.cpp" />
-    <ClCompile Include="Controls\EditSubclass.cpp" />
-    <ClCompile Include="Controls\ListViewSubclass.cpp" />
-    <ClCompile Include="Controls\HeaderSubclass.cpp" />
-    <ClCompile Include="Controls\ListBoxSubclass.cpp" />
-    <ClCompile Include="Controls\StatusBarSubclass.cpp" />
-    <ClCompile Include="Controls\ProgressBarSubclass.cpp" />
+    <ClCompile Include="Controls\DirectUIHost.cpp" />
+    <ClCompile Include="Controls\NetUIHost.cpp" />
+    <ClCompile Include="Controls\EditHost.cpp" />
+    <ClCompile Include="Controls\ListViewHost.cpp" />
+    <ClCompile Include="Controls\HeaderHost.cpp" />
+    <ClCompile Include="Controls\ListBoxHost.cpp" />
+    <ClCompile Include="Controls\StatusBarHost.cpp" />
+    <ClCompile Include="Controls\ProgressBarHost.cpp" />
     <ClCompile Include="Controls\DateTimePickerSubclass.cpp" />
     <ClCompile Include="Providers\CoolBarEventProvider.cpp" />
     <ClCompile Include="Providers\RebarEventProvider.cpp" />
@@ -191,12 +190,12 @@
     <ClCompile Include="Controls\RebarSubclass.cpp" />
     <ClCompile Include="Controls\StaticSubclass.cpp" />
     <ClCompile Include="Controls\MonthCalSubclass.cpp" />
-    <ClCompile Include="Controls\TabControlSubclass.cpp" />
-    <ClCompile Include="Controls\CustomTabSubclass.cpp" />
-    <ClCompile Include="Controls\ToolbarSubclass.cpp" />
-    <ClCompile Include="Controls\TrackBarHost.cpp" />
+    <ClCompile Include="Controls\TabControlHost.cpp" />
+    <ClCompile Include="Controls\CustomTabHost.cpp" />
+    <ClCompile Include="Controls\ToolbarHost.cpp" />
+    <ClCompile Include="Controls\TrackBarSubclass.cpp" />
     <ClCompile Include="Controls\UpDownHost.cpp" />
-    <ClCompile Include="Controls\TreeViewSubclass.cpp" />
+    <ClCompile Include="Controls\TreeViewHost.cpp" />
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="Popup\ComboLBox\ComboBoxSubclass.cpp" />
     <ClCompile Include="Popup\ComboLBox\ComboLBoxSubclass.cpp" />
@@ -241,23 +240,22 @@
   </ItemGroup>
   <!-- HEADER FILES -->
   <ItemGroup>
-    <ClInclude Include="Controls\ButtonSubclass.h" />
-    <ClInclude Include="Controls\ControlNameSubclass.h" />
-    <ClInclude Include="Controls\DirectUISubclass.h" />
-    <ClInclude Include="Controls\NetUISubclass.h" />
-    <ClInclude Include="Controls\EditSubclass.h" />
-    <ClInclude Include="Controls\ListViewSubclass.h" />
-    <ClInclude Include="Controls\HeaderSubclass.h" />
+    <ClInclude Include="Controls\ButtonHost.h" />
+    <ClInclude Include="Controls\DirectUIHost.h" />
+    <ClInclude Include="Controls\NetUIHost.h" />
+    <ClInclude Include="Controls\EditHost.h" />
+    <ClInclude Include="Controls\ListViewHost.h" />
+    <ClInclude Include="Controls\HeaderHost.h" />
     <ClInclude Include="Controls\TCoolBarSubclass.h" />
     <ClInclude Include="Controls\RebarSubclass.h" />
     <ClInclude Include="Controls\StaticSubclass.h" />
     <ClInclude Include="Controls\MonthCalSubclass.h" />
-    <ClInclude Include="Controls\TabControlSubclass.h" />
-    <ClInclude Include="Controls\CustomTabSubclass.h" />
-    <ClInclude Include="Controls\ToolbarSubclass.h" />
-    <ClInclude Include="Controls\TrackBarHost.h" />
+    <ClInclude Include="Controls\TabControlHost.h" />
+    <ClInclude Include="Controls\CustomTabHost.h" />
+    <ClInclude Include="Controls\ToolbarHost.h" />
+    <ClInclude Include="Controls\TrackBarSubclass.h" />
     <ClInclude Include="Controls\UpDownHost.h" />
-    <ClInclude Include="Controls\TreeViewSubclass.h" />
+    <ClInclude Include="Controls\TreeViewHost.h" />
     <ClInclude Include="Popup\ComboLBox\ComboBoxSubclass.h" />
     <ClInclude Include="Popup\ComboLBox\ComboLBoxSubclass.h" />
     <ClInclude Include="Popup\DropDown\DropDownSubclass.h" />

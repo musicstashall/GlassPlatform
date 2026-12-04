@@ -7,9 +7,9 @@
 #include "Tracker/WinEventHandler.h"
 #include "Root/RootSubclass.h"
 #include "Root/ExplorerRootSubclass.h"
-#include <Controls/TreeViewSubclass.h>
-#include <Controls/ButtonSubclass.h>
-#include <Controls/ListViewSubclass.h>
+#include <Controls/TreeViewHost.h>
+#include <Controls/ButtonHost.h>
+#include <Controls/ListViewHost.h>
 #include <Controls/RebarSubclass.h>
 #include <Controls/TCoolBarSubclass.h>
 #include <Explorer/ExplorerIslandContainerSubclass.h>

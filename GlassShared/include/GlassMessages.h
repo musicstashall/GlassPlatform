@@ -44,8 +44,7 @@ namespace WndCompat
 
     // 0x208 зарезервирован (ранее WM_GLASS_DETACH_TREEVIEW — SubclassProc удалён)
 
-    // SendMessageTimeout → TabControlSubclassProc → RemoveWindowSubclass
-    inline constexpr UINT WM_GLASS_DETACH_TABCONTROL = WM_APP + 0x209;
+    // 0x209 зарезервирован (ранее WM_GLASS_DETACH_TABCONTROL — SubclassProc удалён)
 
     // SendMessageTimeout/PostMessage → TrackBarSubclassProc → RemoveWindowSubclass
     inline constexpr UINT WM_GLASS_DETACH_TRACKBAR   = WM_APP + 0x20A;
@@ -145,8 +144,7 @@ namespace WndCompat
 
     // 0x20D зарезервирован (ранее WM_GLASS_DETACH_TOOLBAR — SubclassProc удалён)
 
-    // SendMessageTimeout → EditSubclassProc → RemoveWindowSubclass
-    inline constexpr UINT WM_GLASS_DETACH_EDIT       = WM_APP + 0x20E;
+    // 0x20E зарезервирован (ранее WM_GLASS_DETACH_EDIT — SubclassProc удалён)
 
     // SendMessageTimeout → IslandContainerSubclassProc → RemoveWindowSubclass
     inline constexpr UINT WM_GLASS_DETACH_EXPLORER_ISLAND = WM_APP + 0x215;

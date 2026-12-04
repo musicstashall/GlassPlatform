@@ -13,6 +13,7 @@ namespace WndCompat
 
     void Tooltip_Detach(HWND hWnd);
     void Tooltip_DetachAll();
+    bool Tooltip_ForceDetachSubclass(HWND hWnd) noexcept;
 
     void Tooltip_BroadcastThemeChanged(HWND exceptHwnd);
 }

@@ -1,5 +1,5 @@
 #include "WndPch.h"
-#include "NetUISubclass.h"
+#include "NetUIHost.h"
 #include "Tracker/WindowClassifier.h"
 #include <GlassControlKind.h>
 #include <DropDownEventProvider.h>

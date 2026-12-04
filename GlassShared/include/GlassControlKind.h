@@ -50,7 +50,7 @@ namespace GlassShared
         DateTimePicker          = 30, // SysDateTimePick32 (нативный)
         // 31: зарезервировано (раньше отдельный kind превью текста — не используется).
         // Превью «Текст» в GlassSettings: обычный Edit (GlassMarkWindow Edit), RAM-капсула — preview API GlassCore.
-        TrackBar                  = 32, // msctls_trackbar32 — маркер в WndCompat::TrackBar_Attach (TrackBarHost)
+        TrackBar                  = 32, // msctls_trackbar32 — маркер в WndCompat::TrackBar_Attach (TrackBarSubclass)
         WinForms_Static           = 33, // .STATIC (WindowsForms10)
         WinForms_ComboBox         = 34, // .COMBOBOX (WindowsForms10)
         WinForms_DateTimePicker   = 35, // .SysDateTimePick32 (WindowsForms10)

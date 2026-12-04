@@ -1,4 +1,4 @@
-﻿#include "WndPch.h"
+#include "WndPch.h"
 #include "WinEventHandler.h"
 #include "Tracker/BackdropPolicyRescan.h"
 #include "Tracker/SubclassDiagPublish.h"
@@ -34,25 +34,25 @@
 #include <Popup/DropDown/ListviewPopupSubclass.h>
 #include <Popup/DropDown/ViewControlSubclass.h>
 #include <Controls/MonthCalSubclass.h>
-#include <Controls/TreeViewSubclass.h>
-#include <Controls/TabControlSubclass.h>
-#include <Controls/CustomTabSubclass.h>
-#include <Controls/TrackBarHost.h>
+#include <Controls/TreeViewHost.h>
+#include <Controls/TabControlHost.h>
+#include <Controls/CustomTabHost.h>
+#include <Controls/TrackBarSubclass.h>
 #include <Controls/UpDownHost.h>
 #include <Popup/DropDown/DropDownSubclass.h>
-#include <Controls/ToolbarSubclass.h>
-#include <Controls/ButtonSubclass.h>
+#include <Controls/ToolbarHost.h>
+#include <Controls/ButtonHost.h>
 #include <GlassControlKind.h>
 #include <SystemHelper.h>
-#include <Controls/ListViewSubclass.h>
-#include <Controls/EditSubclass.h>
+#include <Controls/ListViewHost.h>
+#include <Controls/EditHost.h>
 #include <Controls/StaticSubclass.h>
 #include <Controls/RebarSubclass.h>
 #include <Controls/TCoolBarSubclass.h>
-#include <Controls/HeaderSubclass.h>
-#include <Controls/ListBoxSubclass.h>
-#include <Controls/StatusBarSubclass.h>
-#include <Controls/ProgressBarSubclass.h>
+#include <Controls/HeaderHost.h>
+#include <Controls/ListBoxHost.h>
+#include <Controls/StatusBarHost.h>
+#include <Controls/ProgressBarHost.h>
 #include <Controls/DateTimePickerSubclass.h>
 #include <Mshtml/IeServerHost.h>
 #include <WinUiBridge/WinUiDesktopBridgeHost.h>
@@ -66,8 +66,8 @@
 #include <Popup/Tooltip/KbxLabelSubclass.h>
 #include <DropDownEventProvider.h>
 #include <CommCtrl.h>
-#include <Controls/DirectUISubclass.h>
-#include <Controls/NetUISubclass.h>
+#include <Controls/DirectUIHost.h>
+#include <Controls/NetUIHost.h>
 
 extern HMODULE g_hModule;
 
@@ -1621,6 +1621,8 @@ namespace WndCompat
             unsigned child{};
             unsigned removedRoot{};      // RemoveWindowSubclass(RootSubclassProc) == TRUE
             unsigned removedExplorer{};  // RemoveWindowSubclass(ExplorerRootSubclassProc) == TRUE
+            unsigned removedTooltip{};   // Tooltip_ForceDetachSubclass == true
+            unsigned removedKbxLabel{};  // KbxLabel_ForceDetachSubclass == true
         };
 
         void ForceDetachOne(HWND hwnd, ForceDetachCtx& ctx) noexcept
@@ -1629,6 +1631,10 @@ namespace WndCompat
                 ++ctx.removedRoot;
             if (WndCompat::ExplorerRoot::ExplorerRoot_ForceDetachSubclass(hwnd))
                 ++ctx.removedExplorer;
+            if (WndCompat::Tooltip_ForceDetachSubclass(hwnd))
+                ++ctx.removedTooltip;
+            if (WndCompat::KbxLabel_ForceDetachSubclass(hwnd))
+                ++ctx.removedKbxLabel;
             ++ctx.visited;
         }
 
@@ -1687,8 +1693,9 @@ namespace WndCompat
             }
 
             DebugLog(L"[WndCompat][WinEvent] ForceDetachAllSubclasses: visited %u "
-                     L"(top %u, child %u), removed root %u explorer %u",
-                ctx.visited, ctx.topLevel, ctx.child, ctx.removedRoot, ctx.removedExplorer);
+                     L"(top %u, child %u), removed root %u explorer %u tooltip %u kbxlabel %u",
+                ctx.visited, ctx.topLevel, ctx.child, ctx.removedRoot, ctx.removedExplorer,
+                ctx.removedTooltip, ctx.removedKbxLabel);
             return ctx.visited;
         }
     }

@@ -7,6 +7,7 @@
 #include <Hooks/KbxLabelHooks.h>
 #include <Hooks/delphi/THintWindowDraw.h>
 #include <RegHelper.h>
+#include <Helpers/SwcaBackdrop.h>
 #include <Helpers/ThemeHelper.h>
 #include <CommCtrl.h>
 #include <cstring>
@@ -125,18 +126,31 @@ namespace GlassCore::Tooltip
 
     void OnTooltipSubclassDetached(HWND hWnd, BOOL isShutdown)
     {
-        if (g_tooltipSubsystemShutdown.load(std::memory_order_acquire))
-            return;
-        if (isShutdown)
+        (void)isShutdown;
+        if (!hWnd || !IsWindow(hWnd))
             return;
 
+        // Восстановление обязано работать и при Stop платформы (когда GlassCore_Shutdown
+        // уже выставил g_tooltipSubsystemShutdown=true до WndCompat_BeginShutdown):
+        // в explorer.exe на Win10 окно tooltips_class32 рабочего стола и окна трея живут
+        // весь сеанс, и оставленный на них AccentState=3 (BLURBEHIND) делает GDI-текст
+        // штатного comctl32 (alpha=0) невидимым поверх светлого фона TTP_STANDARD.
+        Shared::SwcaBackdrop::SetImmersiveDarkMode(hWnd, FALSE);
         GlassCore::Settings::DropEffect(L"Tooltip", hWnd);
+        Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hWnd);
 
-        auto& ctx = Detail::Context();
-        ctx.noMarginsHandling = true;
-        SendMessageW(hWnd, WM_THEMECHANGED, 0, 0);
-        SendMessageW(hWnd, TTM_UPDATE, 0, 0);
-        ctx.noMarginsHandling = false;
+        WCHAR cn[64]{};
+        const bool isVclHint = GetClassNameW(hWnd, cn, static_cast<int>(std::size(cn))) > 0
+            && _wcsicmp(cn, L"THintWindow") == 0;
+        if (!isVclHint)
+        {
+            auto& ctx = Detail::Context();
+            ctx.noMarginsHandling = true;
+            SendMessageW(hWnd, WM_THEMECHANGED, 0, 0);
+            SendMessageW(hWnd, TTM_UPDATE, 0, 0);
+            ctx.noMarginsHandling = false;
+            InvalidateRect(hWnd, nullptr, TRUE);
+        }
     }
 
     bool OnTooltipPaintSessionBegin(HWND hWnd)
@@ -183,11 +197,13 @@ namespace GlassCore::Tooltip
 
     void OnKbxLabelSubclassDetached(HWND hWnd, BOOL isShutdown)
     {
-        if (g_tooltipSubsystemShutdown.load(std::memory_order_acquire))
+        (void)isShutdown;
+        if (!hWnd || !IsWindow(hWnd))
             return;
-        if (isShutdown)
-            return;
+
+        Shared::SwcaBackdrop::SetImmersiveDarkMode(hWnd, FALSE);
         GlassCore::Settings::DropEffect(L"Tooltip", hWnd);
+        Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hWnd);
     }
 
     void OnKbxLabelPaintSessionBegin(HWND /*hWnd*/)
