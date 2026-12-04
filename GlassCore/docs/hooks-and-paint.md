@@ -51,3 +51,15 @@
 - **Attach-политика для popup'ов (PopupOnly).** Сессия открывается только на маркированные kind-окна. Матчинг attach-ветки в WinEventHandler по цепочке предков управляет, кто получает сессию: `Toolbar`/`TrackBar` (под `ViewControlClass`), теперь и `ListView`/`WinForms_ListView` (под `DropDown`/`ListviewPopup` — `WindowClassifier::IsUnderDropDownAncestor`, 8 уровней). Unmarked (`None`) — `Foreign`/fast-path без сессий, как раньше.
 
 Сабкласс корня — один `RootSubclassProc` в любом режиме; режим проверяется на каждом сообщении, поэтому live-смена режима (`WinEventHook_SetMode`) не требует переустановки сабкласса. В PopupOnly он передаёт управление `PopupOnlyRootSubclassProc` (`WndCompat`): служебные `WM_GLASS_*`, меню-владелец, NC/активация и уничтожение уходят в общий обработчик как есть; `WM_COMMAND` (`CBN_DROPDOWN`) и `WM_CTLCOLORLISTBOX` приаттаченного ComboLBox (`BLACK_BRUSH`) обрабатываются там; остальное — `DefSubclassProc`. Узкий sink на чужом `#32770` — тот же прок с id 2. Class brush, SWCA и dark mode на чужой диалог не ставятся.
+
+### Диспетчер устройств (mmc.exe): текст дерева через IAT DrawTextExW uxtheme
+
+Выводы из лога зонда `DebugDetourHooks` (LogViewer.txt, 2026-12-04, Win10, создание окна «Диспетчер устройств»):
+
+- 303 из 307 текстовых вызовов окна приходят как `DrawTextExW` с **caller=UxTheme.dll** — то есть растеризует текст сам `uxtheme.dll` через свой IAT-слот `DrawTextExW` (импорт из user32/ntuser-draw). Классы окон: `SysTreeView32` (дерево устройств), `MMCChildFrm` (заголовок фрейма), `ToolbarWindow32`, `msctls_statusbar32`, `MMCMainFrame`, `#32769`. Остальные 4 — `DrawTextW` с caller=DUI70.dll (полоса действий `DirectUIHWND`; этот путь закрыт `DirectUIHooks`).
+- Текст дерева рисуется пачками: сначала измерения `format=0xC00` (DT_CALCRECT|DT_NOPREFIX, rect=0,0,0,0 — на перерисовку ~216 вызовов, много повторов), затем отрисовки `format=0x800` (DT_NOPREFIX) с реальными rect.
+- Ветка без Glow в `EnableTreeViewHooksForModule` вешала `DrawThemeTextEx` только на `callerMod` (comctl32). Зонд зафиксировал растеризацию только через uxtheme-слот — путь MMC-дерева этот перехват не покрывает (симптом: текст не рисуется). В итоге фон TreeView уже прозрачный (DTB → BLACKNESS), а оригинальная растеризация текста остаётся неперехваченной — текст невидим на «стекле».
+
+Исправление (`TreeViewHooks.cpp`): в ветке без Glow дополнительно включается `EnableHooksOnModule(hUx, OHK_DRAWTEXTEX)` — слот `DrawTextExW` в IAT `uxtheme.dll`, только на время paint-сессии дерева. В `Overall_MyDrawTextExW` добавлены: passthrough измерений `DT_CALCRECT`/`DT_MODIFYSTRING` в orig (инк-проход их не меняет, а буферизованный paint на потоке измерений дорог) и счётчик `g_textInkTransformDepth` — вложенный вызов того же слота внутри собственного преобразования (DTTEx → DrawThemeContent или DrawTextWithAlpha → #126) уходит в orig, без двойного ink и реентранции.
+
+Текст тулбара/статус-бара/заголовка в mmc.exe приходит тем же слотом uxtheme `DrawTextExW`, но их сессии принадлежат `ToolbarHooks`/`StatusBarHooks` (там тот же glow-гейт: без glow — DTT/DTTEx на callerMod). Расширение на них — отдельная задача по тому же образцу.
