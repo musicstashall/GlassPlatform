@@ -119,6 +119,14 @@ namespace GlassCore::Hooks::DebugDetourHooks
         DDH_BitBlt;
 
 #if defined(_DEBUG)
+    // Opt-in: GUIMenu.exe only; do not combine with other DTBEx probes/DirectUI.
+    inline constexpr bool kMenuBarThemeRouteProbe = false;
+    void BeginMenuBarThemeProbe(HWND owner) noexcept;
+    void EndMenuBarThemeProbe() noexcept;
+    void MenuBarThemeProbeHooks(bool enabled) noexcept;
+    void TraceMenuBarThemeCall(const wchar_t* api, HTHEME theme, HDC dc,
+        int part, int state, LPCRECT rect) noexcept;
+    void TraceMenuBarThemeResult(const wchar_t* api, HRESULT result) noexcept;
     // Включает или выключает перехват для каждого установленного в mask бита.
     // На слот ведётся ref-count: повторный SetEnabled(..., true) требует столько же false.
     [[nodiscard]] HRESULT SetEnabled(uint64_t mask, bool enable) noexcept;

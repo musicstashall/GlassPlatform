@@ -447,6 +447,8 @@ LogViewer-6 подтверждает: одинаковые `MenuPolicy`/`Menu se
 у `0x80174`, `0x37033A`, `0x38033A`. Расхождение опций между дочерним и
 родительским попапом невозможно в рамках одной сессии меню explorer'а.
 
+> **Уточнение после сравнительных логов Win10/Win11:** ниже сохранена история исследования. Выводы о «выбрасываемых тайлах», отсутствии тематической отрисовки и необходимости перерисовать пункты не доказаны. Отсутствие вызова в выбранном перехвате не означает отсутствия отрисовки. Актуальный план и зонд описаны в конце раздела.
+
 ### Меню-бар: фоны кнопок минуют маршрутизацию (LogViewer-7, 2026-12-04 03:26)
 
 **Симптом (Win10, пользователь):** пропуски обработки кнопок меню-бара —
@@ -643,48 +645,57 @@ cls="…" dcSize=%dx%d` (WindowFromDC строго внутри вызова + �
 опциональное включение; фон бара (part 7) и путь `DrawTextWithAlpha` не
 трогались; ни один API-ховер-гейт не расширялся.
 
-**Фикс — ETW-детур для themed меню-бара (решение round 3, без round-4 капта):**
 
-Симптом от пользователя: «общий фон меню очищен в Glass, фоны кнопок остаются
-в дефолте, текст не просвечивает — рисуется в Glass». С учётом вердикта H2
-(тайлы пунктов не доезжают до экрана BitBlt/StretchBlt'ами) единственный
-непрозрачный путь uxtheme для фонов пунктов, не виденный зонду —
-`ExtTextOutW(ETO_OPAQUE)`: ETO_OPAQUE заполняет lprect текущим BkColor (белый,
-см. белые FillRect text-размера) и рисует текст одним вызовом. ExtTextOut не
-входил в маску `DDH_MenuBarBackgroundProbe`, а BWM-паритетная ветка
-`caller==uxtheme && ETO_OPAQUE → PatBlt(BLACKNESS)` в `MyExtTextOutW` уже
-существовала, но ETW-детур включался **только для classic** меню-баров
-(`BeginMenuBarUxThemeDraw`: `!IsThemed`). Для themed (UAH) баров фон пунктов
-шёл мимо перехвата → «остаются в дефолте».
+### Меню-бар: сравнение Win10/Win11 и узкий ThemeRoute-зонд
 
-**Правка (`UxThemeHooks.cpp`, продуктовый код, не `_DEBUG`):**
+`LogViewer-Win10.txt` (build 18363): DTB part 7 — 3, part 8 — 0,
+DrawTextExW — 15. `LogViewer-Win11.txt` (build 26100): part 7 — 26,
+part 8 — 19 (state 1: 12, state 2: 1, state 4: 6), DrawTextExW — 20.
+В обоих логах помощник сообщает dark=0/COLOR_WINDOW=FFFFFF; это не
+устанавливает класс темы конкретного пункта. Пользователь подтверждает
+правильную отрисовку Win11. Причина различия пока не установлена.
 
-1. `BeginMenuBarUxThemeDraw`: для themed-баров тоже включает ETW-детур, но с
-   thread_local-флагом `s_etwThemedBarUxOnly` — в `MyExtTextOutW` активна
-   только uxtheme-ветка (ETO_OPAQUE → BLACKNESS + лог), user32 и прочие
-   caller'ы в UAH-сессии — passthrough (классическая логика перечерчивания
-   не должна срабатывать во время UAH-рисования).
-2. `EndMenuBarUxThemeDraw`: симметричное выключение по `s_etwMenuBarActive`
-   (детур не зависнет, даже если `IsThemed` переключился между Begin/End).
-3. Лог в uxtheme-ветке: `MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS
-   rect=[…] bk=0x… c=… themedBar=…` — видимость фикса в следующем капте.
+Изменение 35d7f23 (включение ETW для themed bar) отменено: ETO-гипотеза
+не была доказана. Classic-путь восстановлен без изменений.
 
-**Почему текст не теряется (return TRUE — swallow как в BWM):** текст пунктов
-меню приходит отдельным `DrawTextExW → MyDrawTextExW → DrawTextWithAlpha`
-(LogViewer-9: 13/13 пунктов; комментарий #126 в этом же файле). `c=%u` в логе
-позволит увидеть, если uxtheme когда-нибудь передаст текст внутри ETO_OPAQUE.
+Проверка кода:
+- MenuOwnerSubclass допускает UAH только через Full/backdrop/shutdown gate;
+  Begin → DefSubclassProc → scope_exit End. В логах пункты проходят этот gate.
+- Begin включает DTB/DTTEx detours и DrawTextExW IAT диспетчер UxTheme;
+  DTBEx в этой продуктовой группе не перехватывается.
+- Стандартная строка DTB стоит до uxhooks/class/dark gates, но после
+  Delphi-helper'ов. Новый зонд пишет вход **до этих helper'ов**.
+- Исправление taskbar popup обрабатывает уже пришедшие вызовы DTB для
+  ImmersiveStart/LightMode_/DarkMode_ классов. Оно не объясняет отсутствие
+  входа part 8 в menu bar и не переносится сюда автоматически.
 
-**Границы:** classic-путь не изменён; гейты — Full-инъекция + backdrop allowed
-(`IsMenuBarGlassCustomizationEnabled`) + bracket WM_UAHDRAWMENU* + caller=
-uxtheme + ETO_OPAQUE; ref-count детура как у classic; продуктовое поведение
-вне меню-бара не меняется.
+**Включение (только Debug x64):** в
+`GlassCore/Include/Core/Intercept/DebugDetourHooks.h` установить
+`kMenuBarThemeRouteProbe = true` (по умолчанию false).
+Не включать прежний DDH_MenuBarBackgroundProbe или другие зондовые маски.
+Захват — GUIMenu.exe, без активных DirectUIHWND: DTBEx slot 22 имеет
+известный конфликт с детуром DirectUI. Это диагностическое ограничение,
+а не исправленный механизм совместного владения детурами.
 
-**Ожидания по следующему капту (GUIMenu.exe):**
+Зонд использует существующий ref-counted DTBEx slot только внутри UAH
+bracket; DTB наблюдается в существующем продуктовом перехвате, без второго
+детура на тот же экспорт. Весь новый код/состояние зонда — под `_DEBUG`.
+Тег `[GlassCore][MenuThemeProbe]` должен быть виден без фильтрации:
+- BEGIN/END: id внешнего UAH-события, depth вложенности, owner и COLOR_WINDOW;
+  сопоставлять с соседней UAHITEM того же потока (provider не передаёт msg/rect).
+- attachEx/detachEx: HRESULT транзакции; DTB/DTBEx: адреса экспортов;
+  EnableThemeHooks ok: результат продуктового включения (при ошибке см. его hr-лог).
+- ENTER DTB/DTBEx: HTHEME, class/classHr, DC, part/state/rect до фильтров;
+  16 кадров стека с адресом и module+offset (без загрузки символов).
+- RETURN DTB.original/DTBEx.original: HRESULT прямого вызова оригинала;
+  DTB.handled: результат обработанной Glass ветки, **не** HRESULT оригинала.
+  Вызовы оригинала из делегированных rendering-helper'ов этим маркером
+  не покрываются. Зонд не вызывает отрисовку дополнительно и не меняет заливки.
 
-- Строки `MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS rect=[…3,26,46,45…]
-  themedBar=1` на каждый пункт (включая hot-фазы 0x140/0x180) → фон пунктов
-  на экране должен стать стеклянным (как общий фон бара).
-- Строок нет, фон всё ещё «дефолтный» → uxtheme красит пункты другим
-  невиденным API (вероятно DIB-blit тайлов: StretchDIBits/SetDIBitsToDevice/
-  PatBlt вне маски) — следующий шаг: round-4 капт (hdcWin/dcSize текста уже
-  в логе) + расширение маски зонда на DIB-blit'ы.
+С одной сборкой снять Win10 Light и Dark: перезапустить GUIMenu.exe после
+смены режима, открыть окно, навести Файл → Правка → Справка, деактивировать.
+Желателен короткий контроль Win11 с этим же зондом. Если part 8 не попадёт
+ни в DTB, ни в DTBEx, нулевой результат не доказывает отсутствие темы:
+следующий шаг — стек системной UAH-отрисовки в отладчике с символами.
+После захвата вернуть переключатель false. Windows-сборка и запуск
+в этой среде не выполнялись; Linux-проверки не заменяют Debug/Release build.

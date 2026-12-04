@@ -184,12 +184,6 @@ namespace GlassCore::Hooks::UxThemeHooks
     static bool   s_enableThemeDtexIatArmed{ false };
     static bool   s_enableThemeDttexDetourArmed{ false };
     thread_local HWND g_etwMenuHwnd = nullptr;
-    // Themed (UAH) menu-bar: ETW-Detour включён, но обрабатываем только ветку
-    // caller==uxtheme && ETO_OPAQUE (LogViewer-9: фоны пунктов part 8 не приходят
-    // в DrawThemeBackground — uxtheme рисует их непрозрачным ExtTextOutW;
-    // классическая user32-логика перечерчивания в UAH-сессии не должна срабатывать).
-    thread_local bool s_etwMenuBarActive = false;
-    thread_local bool s_etwThemedBarUxOnly = false;
     // ------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------
@@ -387,56 +381,37 @@ namespace GlassCore::Hooks::UxThemeHooks
     void BeginMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
         // Порядок как в BWM WinHandler: сначала флаг обработки, затем детуры.
+#if defined(_DEBUG)
+        DebugDetourHooks::BeginMenuBarThemeProbe(menuOwnerHwnd);
+#endif
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(true);
+#if defined(_DEBUG)
+        DebugDetourHooks::MenuBarThemeProbeHooks(EnableThemeHooks(true));
+#else
         EnableThemeHooks(true);
+#endif
 
-        if (menuOwnerHwnd)
+        // Classic (нет visual styles): user32 рисует текст через ExtTextOutW — как MN_SIZEWINDOW Classic.
+        if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
         {
-            const bool themed = Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu");
-            if (!themed)
-            {
-                // Classic (нет visual styles): user32 рисует текст через ExtTextOutW — как MN_SIZEWINDOW Classic.
-                SetCurrentMenuHwnd(menuOwnerHwnd);
-                EnableExtTextOutHook(true);
-                s_etwMenuBarActive = true;
-                s_etwThemedBarUxOnly = false;
-            }
-            else
-            {
-                // Themed (UAH), фикс LogViewer-9: фоны пунктов меню-бара не приходят
-                // в DrawThemeBackground (part 8 = 0 вызовов) — uxtheme красит их
-                // ExtTextOutW(ETO_OPAQUE) с непрозрачным фоном. Включаем ETW-детур
-                // строго для uxtheme-ветки MyExtTextOutW: ETO_OPAQUE → BLACKNESS
-                // (под пунктом — стекло); user32 и прочие caller'ы в UAH-сессии —
-                // passthrough (классическая логика перечерчивания не мешает).
-                EnableExtTextOutHook(true);
-                s_etwMenuBarActive = true;
-                s_etwThemedBarUxOnly = true;
-            }
+            SetCurrentMenuHwnd(menuOwnerHwnd);
+            EnableExtTextOutHook(true);
         }
     }
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
-        // Симметрично Begin: выключаем ETW-детур, если bracket его включал, —
-        // даже если IsThemed уже изменился (смена темы между Draw и Draw-End
-        // не должна оставлять детур подвешенным).
-        if (s_etwMenuBarActive)
+        if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
         {
             EnableExtTextOutHook(false);
-            s_etwMenuBarActive = false;
-        }
-        if (s_etwThemedBarUxOnly)
-        {
-            s_etwThemedBarUxOnly = false;
-        }
-        else if (menuOwnerHwnd)
-        {
             SetCurrentMenuHwnd(nullptr);
         }
 
         EnableThemeHooks(false);
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(false);
+#if defined(_DEBUG)
+        DebugDetourHooks::EndMenuBarThemeProbe();
+#endif
     }
 
     void EnableExtTextOutHook(bool enable)
@@ -489,6 +464,9 @@ namespace GlassCore::Hooks::UxThemeHooks
         LPCRECT pRect,
         LPCRECT pClipRect)
     {
+#if defined(_DEBUG)
+        DebugDetourHooks::TraceMenuBarThemeCall(L"DTB", hTheme, hdc, iPartId, iStateId, pRect);
+#endif
         HRESULT delphiResult = S_OK;
         if (GlassCore::DelphiListBox::TryCheckListThemeBackground(
                 g_actualDrawThemeBackground, hTheme, hdc, iPartId, iStateId,
@@ -536,7 +514,11 @@ namespace GlassCore::Hooks::UxThemeHooks
                             iPartId, iStateId, hdc ? WindowFromDC(hdc) : nullptr);
                     }
                 }
-                return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+                return originalHr;
             }
             // else: fall through — маршрутизация item-части стеклянного попапа
         }
@@ -584,8 +566,17 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
 
             if (handled)
+            {
+#if defined(_DEBUG)
+                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
+#endif
                 return S_OK;
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            }
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+            return originalHr;
         }
 
         if (FAILED(hrClass) || !plainMenuClass)
@@ -598,11 +589,19 @@ namespace GlassCore::Hooks::UxThemeHooks
                 DebugLog(L"[GlassCore][UxTheme] DTB passthrough: class=\"%s\" partId=%d stateId=%d",
                     themeClassName, iPartId, iStateId);
             }
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+            return originalHr;
         }
         if (!pRect || IsRectEmpty(pRect))
         {
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+            return originalHr;
         }
         RECT clipRect{};
         CopyRect(&clipRect, pRect);
@@ -618,6 +617,9 @@ namespace GlassCore::Hooks::UxThemeHooks
         {
             PatBlt(hdc, clipRect.left, clipRect.top,
                 clipRect.right - clipRect.left, clipRect.bottom - clipRect.top, BLACKNESS);
+#if defined(_DEBUG)
+            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
+#endif
             return S_OK;
         }
         COLORREF color{ DWMWA_COLOR_NONE }, expectedColor{ 0 };
@@ -655,6 +657,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                     clipBoxRect.left + immersiveContextMenuSeparatorPadding - pRect->left, 0);
 
             if (iPartId == MENU_POPUPCHECKBACKGROUND)
+#if defined(_DEBUG)
+                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
+#endif
                 return S_OK;
 
             // Паритет BWM/TF: ImmersiveStart HOT только без EnableCustomRendering;
@@ -668,10 +673,17 @@ namespace GlassCore::Hooks::UxThemeHooks
                     : L"LightMode_ImmersiveStart::Menu";
                 wil::unique_htheme immTheme{ OpenThemeData(nullptr, themeClass) };
                 if (!immTheme)
-                    return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                    const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+                    DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+                    return originalHr;
 
                 DebugLog(L"[GlassCore][UxTheme] DTB: ImmersiveStart HOT partId=%d dark=%d", iPartId, ctx.useDarkMode);
                 g_actualDrawThemeBackground(immTheme.get(), hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
+#endif
                 return S_OK;
             }
         }
@@ -680,10 +692,17 @@ namespace GlassCore::Hooks::UxThemeHooks
         if (GlassCore::Menu::Rendering::HandleDrawThemeBackground(
             hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground))
         {
+#if defined(_DEBUG)
+            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
+#endif
             return S_OK;
         }
 
-        return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+#if defined(_DEBUG)
+        DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
+#endif
+        return originalHr;
     }
 
     // Не вешается: тело через DrawThemeTextEx затирает Glow. Текст идёт в MyDrawTextExW / MyExtTextOutW.
@@ -858,27 +877,10 @@ namespace GlassCore::Hooks::UxThemeHooks
 
         if (callerModule == hUxTheme && options == ETO_OPAQUE && lprect)
         {
-            // Фикс LogViewer-9: непрозрачный фон пункта themed меню-бара
-            // (uxtheme ExtTextOutW + ETO_OPAQUE) → BLACKNESS, под пунктом
-            // проступает стекло (паритет BWM MenuBar). Текст не теряется:
-            // текст пунктов приходит отдельным DrawTextExW → MyDrawTextExW →
-            // DrawTextWithAlpha (LogViewer-9: 13/13 пунктов). Лог — видимость
-            // фикса в следующем капте.
-            DebugLog(
-                L"[GlassCore][UxThemeHooks] MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS "
-                L"rect=[%d,%d,%d,%d] bk=0x%06X c=%u themedBar=%d",
-                lprect->left, lprect->top, lprect->right, lprect->bottom,
-                static_cast<unsigned>(hdc ? GetBkColor(hdc) : 0), c,
-                s_etwThemedBarUxOnly ? 1 : 0);
             PatBlt(hdc, lprect->left, lprect->top,
                 lprect->right - lprect->left, lprect->bottom - lprect->top, BLACKNESS);
             return TRUE;
         }
-
-        // Themed меню-бар: bracket включил детур только под фоны uxtheme —
-        // user32 и прочие caller'ы в UAH-сессии идут в оригинал напрямую.
-        if (s_etwThemedBarUxOnly && callerModule != hUxTheme)
-            return g_actualExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);
 
         if (callerModule != hUser32)
             return g_actualExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);
