@@ -37,7 +37,7 @@ cpp = r'''
 #include <string>
 using UINT=unsigned; using DWORD=unsigned;
 #define _wcsicmp wcscasecmp
-constexpr UINT INSTALLSTATE_ABSENT=2, INSTALLSTATE_UNKNOWN=static_cast<UINT>(-1), INSTALLSTATE_LOCAL=3;
+constexpr UINT INSTALLSTATE_ABSENT=2, INSTALLSTATE_UNKNOWN=static_cast<UINT>(-1), INSTALLSTATE_LOCAL=3, INSTALLSTATE_NOTUSED=static_cast<UINT>(-7);
 struct FileCheck { std::wstring fileName, condition; };
 ''' + function + r'''
 int main() {
@@ -45,7 +45,10 @@ int main() {
   FileCheck f{name,L"GLASS_WINDOWS_BUILD >= 22000"};
   assert(ExpectedAbsentWin11Component(f,INSTALLSTATE_ABSENT,19045,false));
   assert(ExpectedAbsentWin11Component(f,INSTALLSTATE_UNKNOWN,19045,false));
+  assert(ExpectedAbsentWin11Component(f,INSTALLSTATE_NOTUSED,19045,false));
   assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_LOCAL,19045,false));
+  assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_NOTUSED,22000,false));
+  assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_NOTUSED,19045,true));
   assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_ABSENT,22000,false));
   assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_ABSENT,0,false));
   assert(!ExpectedAbsentWin11Component(f,INSTALLSTATE_ABSENT,19045,true));

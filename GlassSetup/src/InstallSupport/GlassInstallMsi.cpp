@@ -644,6 +644,15 @@ ProductPathCheck CheckProductFileRoots(const wchar_t* productCode, const std::ws
                 DWORD size=static_cast<DWORD>(path.size());
                 const INSTALLSTATE state=MsiGetComponentPathW(productCode,id,path.data(),&size);
                 if (state==INSTALLSTATE_ABSENT) continue; // Not installed: no component resource to remove.
+                if (state==INSTALLSTATE_NOTUSED) {
+                    // Condition-disabled components (e.g. the Win11-only compat
+                    // DLLs on Windows 10) are never installed and keep no key
+                    // path record: there is nothing to verify. Verified against
+                    // a real Win10 18363 machine (Diagnose-MsiGuard run).
+                    GlassInstallLog::LineFormat(L"MSI component path check skipped: product=%s component=%s state=NOTUSED",
+                        productCode,id);
+                    continue;
+                }
                 if (state!=INSTALLSTATE_LOCAL || !path[0] || size>=path.size()) {
                     detail=std::wstring(L"component ")+id+L" (state="+std::to_wstring(static_cast<int>(state))+L")";
                     return ProductPathCheck::Unverifiable;

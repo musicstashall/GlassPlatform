@@ -96,7 +96,7 @@ constexpr UINT ERROR_SUCCESS=0,ERROR_NO_MORE_ITEMS=259,ERROR_UNKNOWN_PRODUCT=160
  ERROR_INVALID_DATA=13,ERROR_CANCELLED=1223,ERROR_FILE_NOT_FOUND=2,ERROR_PATH_NOT_FOUND=3,ERROR_GEN_FAILURE=31,ERROR_MORE_DATA=234;
 constexpr DWORD MSIINSTALLCONTEXT_ALL=7;
 constexpr int MSIDBOPEN_READONLY=0;
-enum INSTALLSTATE {INSTALLSTATE_UNKNOWN=-1,INSTALLSTATE_ABSENT=2,INSTALLSTATE_LOCAL=3,INSTALLSTATE_SOURCE=4,INSTALLSTATE_DEFAULT=5};
+enum INSTALLSTATE {INSTALLSTATE_UNKNOWN=-1,INSTALLSTATE_NOTUSED=-7,INSTALLSTATE_ABSENT=2,INSTALLSTATE_LOCAL=3,INSTALLSTATE_SOURCE=4,INSTALLSTATE_DEFAULT=5};
 enum MSICONDITION {MSICONDITION_FALSE=0,MSICONDITION_TRUE=1,MSICONDITION_NONE=2,MSICONDITION_ERROR=3};
 struct Row {std::wstring id,path;INSTALLSTATE state=INSTALLSTATE_LOCAL;bool readOk=true;
  std::wstring folderId=L"directory",componentDir=L"directory";bool keyNull=true;};
@@ -237,6 +237,9 @@ int main(){
  reset();fake.rows={{L"",L"C:\\fixed\\a.dll"}};
  assert(CheckProductFileRoots(L"p",L"cached",L"C:\\fixed",detail,&cancelled)==ProductPathCheck::Unverifiable);
  reset();fake.rows={{L"{one}",L"C:\\fixed\\a.dll",INSTALLSTATE_ABSENT}};
+ assert(CheckProductFileRoots(L"p",L"cached",L"C:\\fixed",detail,&cancelled)==ProductPathCheck::Safe);
+ // Condition-disabled (-7 NOTUSED, e.g. Win11-only DLLs on Win10) was never installed either.
+ reset();fake.rows={{L"{one}",L"C:\\fixed\\a.dll",INSTALLSTATE_NOTUSED}};
  assert(CheckProductFileRoots(L"p",L"cached",L"C:\\fixed",detail,&cancelled)==ProductPathCheck::Safe);
  // A confirmed absent optional component has no resource to remove; Unknown is not absence.
  reset();fake.rows={{L"{one}",L"C:\\fixed\\a.dll",INSTALLSTATE_UNKNOWN}};

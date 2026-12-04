@@ -20,7 +20,7 @@ cpp=r'''
 #define _countof(x) (sizeof(x)/sizeof((x)[0]))
 #endif
 using DWORD=unsigned;using UINT=unsigned;using MSIHANDLE=unsigned;using BYTE=unsigned char;
-constexpr UINT ERROR_SUCCESS=0, MSIDBOPEN_READONLY=0, INSTALLSTATE_ABSENT=2, INSTALLSTATE_LOCAL=3, INSTALLSTATE_UNKNOWN=static_cast<UINT>(-1);
+constexpr UINT ERROR_SUCCESS=0, MSIDBOPEN_READONLY=0, INSTALLSTATE_ABSENT=2, INSTALLSTATE_LOCAL=3, INSTALLSTATE_UNKNOWN=static_cast<UINT>(-1), INSTALLSTATE_NOTUSED=static_cast<UINT>(-7);
 constexpr int MAX_PATH=260,GetFileExInfoStandard=0;
 struct WIN32_FILE_ATTRIBUTE_DATA {DWORD nFileSizeHigh=0,nFileSizeLow=10;};
 struct FileCheck {std::wstring componentId,fileName,condition;unsigned long long size=10;DWORD hash[4]{};bool hasHash=false;};
@@ -45,10 +45,13 @@ int main(){
  input={{L"component",L"ExplorerCompat.dll",L"GLASS_WINDOWS_BUILD >= 22000"}};
   std::atomic_bool cancel{false};
   ProductReport r; assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged);
+ componentState=INSTALLSTATE_NOTUSED;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged); // Win10 + -7: condition-disabled, healthy
  GlassInstallUtil::build=22000;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&r.damaged);
- componentState=INSTALLSTATE_LOCAL;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged);
+ componentState=INSTALLSTATE_ABSENT;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&r.damaged); // Win11 + absent: damaged
+ componentState=INSTALLSTATE_NOTUSED;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&r.damaged); // Win11 + -7: still damaged (strictness kept)
+ GlassInstallUtil::build=19045;componentState=INSTALLSTATE_LOCAL;r={};assert(CheckProductFiles(L"installed.msi",L"product",L"publisher",r,false,cancel)&&!r.damaged);
  assert(checkedPath==L"C:\\Glass\\ExplorerCompat.dll"); // component keypath may be another file
- std::cout<<"PASS: same conditional MSI is healthy on Win10 and missing/damaged on Win11; component keypath handled\n";
+ std::cout<<"PASS: conditional MSI is healthy on Win10 (ABSENT/NOTUSED), missing/damaged on Win11; component keypath handled\n";
 }
 '''
 with tempfile.TemporaryDirectory() as d:
