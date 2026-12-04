@@ -568,13 +568,14 @@ namespace GlassCore::Menu
             Hooks::UxThemeHooks::EnableThemeHooks(true);
             // Маркер «стеклянной» сессии: перерисовка пунктов (ховер) приходит
             // вне bracket'ов WM_PAINT/WM_PRINT — маршрутизируется по WindowFromDC.
-            MenuHandler::SetGlassMenuPopupHwnd(hWnd);
+            // Реестр, а не одна переменная: подменю и главный попап живут одновременно.
+            MenuHandler::AddGlassMenuPopupHwnd(hWnd);
             break;
 
         case MenuType::TraverseLog:
             Hooks::TraverseLog::EnableHooks(true);
             Hooks::UxThemeHooks::EnableThemeHooks(true);
-            MenuHandler::SetGlassMenuPopupHwnd(hWnd);
+            MenuHandler::AddGlassMenuPopupHwnd(hWnd);
             break;
 
         default:
@@ -593,9 +594,8 @@ namespace GlassCore::Menu
         g_insideOwnerDraw = false;
 
         // Маркер «стеклянной» сессии снимаем при закрытии попапа — иначе устаревший
-        // hwnd маршрутизировал бы чужие DTB-вызовы (сверка по hwnd в гейте).
-        if (MenuHandler::GetGlassMenuPopupHwnd() == hWnd)
-            MenuHandler::SetGlassMenuPopupHwnd(nullptr);
+        // hwnd маршрутизировал бы чужие DTB-вызовы (точная сверка по hwnd в реестре).
+        MenuHandler::RemoveGlassMenuPopupHwnd(hWnd);
 
         switch (ctx.type)
         {

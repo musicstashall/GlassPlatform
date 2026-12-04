@@ -473,14 +473,16 @@ namespace GlassCore::Hooks::UxThemeHooks
             // WM_PAINT/WM_PRINT: explorer перерисовывает rect'ы пунктов напрямую при
             // движении мыши (LogViewer-5: partId=14 stateId=2 при uxhooks=0 на каждый
             // ховер → системный uxtheme красит непрозрачный HOT-фон темы поверх
-            // стекла). Маршрутизируем ТОЛЬКО item-части (14/27) оконного DC активного
-            // «стеклянного» попапа: фоновая part 10 (POPUPBORDERS) остаётся на
+            // стекла). Маршрутизируем ТОЛЬКО item-части (14/27) оконного DC любого
+            // «стеклянного» попапа из реестра (главный + подменю одновременно —
+            // LogViewer-6: однослотовый маркер терял главный попап при открытии
+            // подменю → silent-passthrough и непрозрачные кисти на всех пунктах);
+            // фоновая part 10 (POPUPBORDERS) остаётся на
             // passthrough — её BLACKNESS на весь клиент могла бы стереть уже
             // нарисованный текст. Маршрутизация ведёт в существующий поток:
             // HOT → immersiveStyle-ветка (тема ImmersiveStart), NORMAL → BLACKNESS.
-            const HWND glassPopup = GlassCore::Menu::MenuHandler::GetGlassMenuPopupHwnd();
-            const bool glassItemPaint = glassPopup != nullptr && hdc != nullptr &&
-                WindowFromDC(hdc) == glassPopup &&
+            const bool glassItemPaint = hdc != nullptr &&
+                GlassCore::Menu::MenuHandler::IsGlassMenuPopupHwnd(WindowFromDC(hdc)) &&
                 (iPartId == MENU_POPUPITEM || iPartId == MENU_POPUPITEMFOCUSABLE);
 
             if (!glassItemPaint)

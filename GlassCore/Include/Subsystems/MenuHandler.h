@@ -33,18 +33,24 @@ namespace GlassCore::Menu
         static void SetUxHooksEnabled(bool enabled);
         static bool IsUxHooksEnabled();
 
-        // Popup-hwnd «стеклянной» сессии меню (Immersive/TraverseLog): ставится
-        // в OnAttachHooks, снимается в OnDetachHooks. Нужен MyDrawThemeBackground,
-        // чтобы маршрутизировать перерисовку пунктов (ховер мыши приходит ВНЕ
-        // bracket'ов WM_PAINT/WM_PRINT — explorer перерисовывает rect'ы пунктов
-        // напрямую; LogViewer-5: partId=14 stateId=2 при uxhooks=0 → непрозрачный
-        // HOT-фон темы) по WindowFromDC, не по флагу сессии.
-        static void SetGlassMenuPopupHwnd(HWND hwnd);
-        static HWND GetGlassMenuPopupHwnd();
+        // Popup-hwnd «стеклянных» сессий меню (Immersive/TraverseLog). НЕСКОЛЬКО
+        // слотов: одновременно живут главный попап и его подменю — LogViewer-6:
+        // однослотовая переменная перезаписывалась при открытии подменю, главный
+        // попап терял маршрутизацию ховеров (partId=14 stateId=2/1 → silent-
+        // passthrough → непрозрачная кисть темы на всех пунктах). Ставятся в
+        // OnAttachHooks, снимаются в OnDetachHooks (точная сверка hwnd). Нужны
+        // MyDrawThemeBackground, чтобы маршрутизировать перерисовку пунктов
+        // (ховер приходит ВНЕ bracket'ов WM_PAINT/WM_PRINT — explorer перерисовывает
+        // rect'ы пунктов напрямую) по WindowFromDC, не по флагу сессии.
+        static void AddGlassMenuPopupHwnd(HWND hwnd);
+        static void RemoveGlassMenuPopupHwnd(HWND hwnd);
+        static bool IsGlassMenuPopupHwnd(HWND hwnd);
 
     private:
         static WndCompat::Menu::MenuContext s_context;
         static bool s_uxhooksEnabled;
-        static HWND s_glassMenuPopupHwnd;
+        static constexpr int kGlassMenuPopupSlots = 8;
+        static HWND s_glassMenuPopupHwnds[kGlassMenuPopupSlots];
+        static int s_glassMenuPopupCount;
     };
 }
