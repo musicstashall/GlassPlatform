@@ -657,10 +657,12 @@ namespace GlassCore::Hooks::UxThemeHooks
                     clipBoxRect.left + immersiveContextMenuSeparatorPadding - pRect->left, 0);
 
             if (iPartId == MENU_POPUPCHECKBACKGROUND)
+            {
 #if defined(_DEBUG)
                 DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
 #endif
                 return S_OK;
+            }
 
             // Паритет BWM/TF: ImmersiveStart HOT только без EnableCustomRendering;
             // иначе MenuRendering рисует hot_color из Menu\Hot\LightMode_Color / DarkMode_Color.
@@ -673,11 +675,13 @@ namespace GlassCore::Hooks::UxThemeHooks
                     : L"LightMode_ImmersiveStart::Menu";
                 wil::unique_htheme immTheme{ OpenThemeData(nullptr, themeClass) };
                 if (!immTheme)
+                {
                     const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
 #if defined(_DEBUG)
                     DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
 #endif
                     return originalHr;
+                }
 
                 DebugLog(L"[GlassCore][UxTheme] DTB: ImmersiveStart HOT partId=%d dark=%d", iPartId, ctx.useDarkMode);
                 g_actualDrawThemeBackground(immTheme.get(), hdc, iPartId, iStateId, pRect, pClipRect);
