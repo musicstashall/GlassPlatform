@@ -18,5 +18,7 @@ namespace Shared::MenuMeasureDiagnostics
     // Inverse follow-up: skip app-mode/refresh/flush, retain window allow-dark.
     // Set combined and window-only switches false for this test.
     inline constexpr bool kBypassWin10GuiMenuProcessDarkModeKick = false;
+    // Retain refresh/flush and window calls; omit only ApplyPreferredAppMode.
+    inline constexpr bool kBypassWin10GuiMenuPreferredAppMode = false;
 }
 #endif

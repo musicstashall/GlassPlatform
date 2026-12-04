@@ -532,12 +532,8 @@ namespace Shared::ThemeHelper
         }
 
 #if defined(_DEBUG)
-        bool BypassGuiMenuDarkModeKick(bool windowCall = false) noexcept
+        bool IsGuiMenuWin10DiagnosticTarget() noexcept
         {
-            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick
-                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick)
-                && !(!windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick))
-                return false;
             const DWORD build = Shared::SystemHelper::g_buildNumber;
             if (build < 17763 || build >= 22000)
                 return false;
@@ -548,6 +544,15 @@ namespace Shared::ThemeHelper
             const wchar_t* name = wcsrchr(path, L'\\');
             name = name ? name + 1 : path;
             return _wcsicmp(name, L"GUIMenu.exe") == 0;
+        }
+
+        bool BypassGuiMenuDarkModeKick(bool windowCall = false) noexcept
+        {
+            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick
+                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick)
+                && !(!windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick))
+                return false;
+            return IsGuiMenuWin10DiagnosticTarget();
         }
 #endif
 
@@ -641,7 +646,20 @@ namespace Shared::ThemeHelper
         if (!hUx)
             return;
 
-        ApplyPreferredAppMode(hUx, dark);
+#if defined(_DEBUG)
+        const bool skipAppMode = Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuPreferredAppMode
+            && IsGuiMenuWin10DiagnosticTarget();
+        if (skipAppMode)
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][MenuMeasure] DARKKICK bypass app-mode-only build=%u requestedDark=%d; refresh/flush retained",
+                Shared::SystemHelper::g_buildNumber, dark ? 1 : 0);
+        }
+        else
+#endif
+        {
+            ApplyPreferredAppMode(hUx, dark);
+        }
         RefreshUxThemeAfterAppMode(hUx);
 
         DebugLog(DBG_IMPORTANT,

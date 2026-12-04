@@ -915,3 +915,26 @@ ROUTE skipUxBracket=0. Пересобрать весь Debug x64 комплек�
 Mock gate tests проверяют все восемь комбинаций трёх переключателей и
 Win10/name/failure guards; Release после исключения _DEBUG совпадает с
 предыдущим исходником. Полная Windows-сборка здесь не выполнялась.
+
+### LogViewer-Win10-8: process-only bypass достаточен в тестовой конфигурации
+
+Пользователь подтвердил отсутствие бага. Два process-bypass, четыре
+window-call executed (requestedDark=1), обычных TryEnableProcessDarkMode нет.
+Все три ROUTE skipUxBracket=0, mis widths=43/54/60, height=19. Таким образом,
+оконное allow-dark может остаться включённым при обходе process-группы.
+Это ещё не разделяет ApplyPreferredAppMode и RefreshUxThemeAfterAppMode.
+
+Подготовлен следующий независимый opt-in _DEBUG тест:
+kEnabled=true; все прежние bypass=false;
+kBypassWin10GuiMenuPreferredAppMode=true; ThemeRouteProbe=false.
+Пропускается только ApplyPreferredAppMode в GUIMenu.exe/Win10; refresh/flush
+и оконные вызовы сохраняются. Пересобрать весь Debug x64 комплект, новый
+процесс GUIMenu.exe, та же кастомная тема. Маркер:
+`DARKKICK bypass app-mode-only ... refresh/flush retained` и обычный
+TryEnableProcessDarkMode (последний означает прохождение процедуры, а не
+выполнение пропущенного app-mode вызова). Process/window-bypass быть не должно.
+Положительный результат сузит достаточный обход до установки app-mode;
+отрицательный потребует проверить refresh/flush отдельно. Не переносить
+GUIMenu-only диагностический обход в Release как универсальное исправление.
+Общие target/gate mock-проверки после рефакторинга прошли; Windows build/runtime
+в этой среде не выполнялись. Все переключатели в репозитории false.
