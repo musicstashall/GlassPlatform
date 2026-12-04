@@ -30,6 +30,39 @@
 ```
 GlassCompat::ExecuteShutdown()
   │
+  ├─ (explorer) GlassCore_BeginExplorerShellChromeRestore()  — S0: passthrough
+  │    ExtendFrame/DWM до XAML CHROME_REDRAW (glass ON, policy ещё true)
+  │
+  ├─ TrySetShutdownPhase(ShutdownPhaseUiDetaching) → shared memory
+  ├─ UICompat_Shutdown()  ← ПЕРВЫМ до остального XAML (Unadvise XAML до XAML teardown)
+  │    ├─ UICompat_StopXamlDiagnostics()
+  │    │    ├─ UnhookSearchDeferIfAny()
+  │    │    ├─ g_shutdownDone = true
+  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_UI_XAML_SHUTDOWN на UI-поток
+  │    │    ├─ g_ixdeStaMayExit = true (отпускаем STA IXDE-поток)
+  │    │    ├─ WaitForSingleObject(g_installThreadActive, 8s)
+  │    │    ├─ WaitForSingleObject(g_objectCount==0 && g_serverLocks==0, 5s)  ← COM drain
+  │    │    └─ return (безопасно: COM callbacks завершены)
+  │    ├─ CoFreeUnusedLibraries()
+  │    └─ return
+  │
+  ├─ TrySetShutdownPhase(ShutdownPhaseUiDone) → shared memory
+  ├─ TaskbarCompat_Shutdown()  ← до ExplorerCompat: Unadvise/RestoreAll на STA трея
+  │    │                          до RedrawWindow(Shell_TrayWnd) в ExplorerCompat_Shutdown
+  │    ├─ TaskbarCompat_StopXamlDiagnostics()
+  │    │    ├─ g_shutdownDone = true
+  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_TASKBAR_XAML_SHUTDOWN на STA
+  │    │    │    ├─ активная сессия (g_activeWatcher): RestoreAllFills + Unadvise + Release
+  │    │    │    └─ брошенная сессия (g_pending* stash после неудачного Advise/SEH):
+  │    │    │         тот же RunShutdownSession; «пустой lParam» = stash не было
+  │    │    ├─ g_ixdeStaMayExit = true; drain g_installThreadActive (8s)
+  │    │    └─ COM drain: PeekMessage-pump + CoFreeUnusedLibraries,
+  │    │         ожидание objectCount==0 (~2.5 s, паритет UICompat)
+  │    ├─ CoFreeUnusedLibraries()
+  │    └─ return
+  │
+  ├─ ExplorerCompat_Shutdown()  — XAML Restore/Unadvise на STA до снятия Core-хуков
+  │
   ├─ TrySetShutdownPhase(ShutdownPhaseCoreDetaching) → shared memory
   ├─ GlassCore_Shutdown()
   │    ├─ AnimationWorker::Shutdown()
@@ -42,18 +75,6 @@ GlassCompat::ExecuteShutdown()
   │    └─ return
   │
   ├─ TrySetShutdownPhase(ShutdownPhaseCoreDone) → shared memory
-  ├─ UICompat_Shutdown()  ← ПЕРВЫМ до WndCompat (Unadvise XAML до XAML teardown)
-  │    ├─ UICompat_StopXamlDiagnostics()
-  │    │    ├─ UnhookSearchDeferIfAny()
-  │    │    ├─ g_shutdownDone = true
-  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_UI_XAML_SHUTDOWN на UI-поток
-  │    │    ├─ g_ixdeStaMayExit = true (отпускаем STA IXDE-поток)
-  │    │    ├─ WaitForSingleObject(g_installThreadActive, 8s)
-  │    │    ├─ WaitForSingleObject(g_objectCount==0 && g_serverLocks==0, 5s)  ← COM drain
-  │    │    └─ return (безопасно: COM callbacks завершены)
-  │    ├─ CoFreeUnusedLibraries()
-  │    └─ return
-  │
   ├─ TrySetShutdownPhase(ShutdownPhaseWndDetaching) → shared memory
   ├─ WndCompat_BeginShutdown()
   │    ├─ WinEventHook_Shutdown()
@@ -68,6 +89,8 @@ GlassCompat::ExecuteShutdown()
   ├─ TrySetShutdownPhase(ShutdownPhaseWndDone) → shared memory
   └─ FreeLibrary sequence (безопасно: все подклассы и COM callbacks сняты)
 ```
+
+Порядок модулей в `ExecuteShutdown` (см. `GlassCompat/src/GlassCompat.cpp`): **UICompat → TaskbarCompat → ExplorerCompat → GlassCore → WndCompat**. Шаг TaskbarCompat в этой диаграмме фиксируется впервые (12.12: COM drain + stash брошенных TAP-сессий).
 
 #### Запрещено
 
@@ -232,6 +255,26 @@ UICompat использует COM-объекты (IXDE, TAP, visual tree watcher
 
 **Без COM drain:** `c0000005` Access Violation в ShellHost.exe (`<Unloaded_UICompat.dll>+0x11eae2`).
 
+### TaskbarCompat COM lifecycle
+
+Тот же контур, что у UICompat (TAP + visual tree watcher с callback'ами на STA трея), плюс два
+факта из инцидента 12.12 (log explorer PID 9608):
+
+1. `TaskbarCompat_Shutdown()` → `TaskbarCompat_StopXamlDiagnostics()`; marshal shutdown на STA
+   (`SendMessageTimeoutW`, 15+30 с) — `ShutdownActiveWatcher` прибирает и активную сессию, и
+   брошенную `g_pending*`-запись (stash неудавшейся SetSite/TAP-сессии: в walk-эвенте
+   `RestoreAllFills` уже прошёл, но `Advise` упал — патчи в реестрах остались, сессии не было);
+   `Unadvise` defensive (return value не критичен), `Release` — в конце `RunShutdownSession`.
+2. **COM drain** (с 12.12): `CoFreeUnusedLibraries` + насос (`PeekMessage`) до `objectCount==0`
+   (~2.5 s), объекты посчитаны через выход `AddRef`/`Release`. До фикса drain был только в
+   UICompat: осиротевший COM-объект под `TryDropIxdeResidualModule` → `FreeLibrary` отменялся
+   («freeing blocked: objectCount=1») и TaskbarCompat оставался загруженным в explorer после
+   стопа платформы (evidence: «DLL already loaded», на повторной загрузке — инжект в explorer).
+
+Маркер в логе стопа, что TAP-сессия не была опубликована (патчи могли остаться):
+`«WM_GLASS_TASKBAR_XAML_SHUTDOWN: пустой lParam, Taskbar TAP отсутствует»` +
+`«Shutdown: nothing to stop»`.
+
 ### Файлы-источники
 
 | Файл | Функция |
@@ -241,6 +284,8 @@ UICompat использует COM-объекты (IXDE, TAP, visual tree watcher
 | `UICompat/xaml/XamlDiagInit.cpp` | `UICompat_StopXamlDiagnostics()`, COM drain (`g_objectCount`/`g_serverLocks`) |
 | `UICompat/xaml/UiTapSite.cpp` | `ShutdownActiveWatcher()`, marshal shutdown на UI-поток |
 | `UICompat/xaml/DllGetClassObject.cpp` | `DllCanUnloadNow()`, `g_objectCount`/`g_serverLocks`/`g_shutdownDone` |
+| `TaskbarCompat/xaml/XamlDiagInit.cpp` | `TaskbarCompat_StopXamlDiagnostics()`, COM drain (12.12) |
+| `TaskbarCompat/xaml/TaskbarTapSite.cpp` | `ShutdownActiveWatcher()`, stash `g_pending*`, `RetryPendingSession` (self-heal TAP/Advise) |
 | `GlassSettings/Services/NativeHostInterop.InjectMap.cs` | `InjectDiagFlags.Loader`, `InjectDiagLifecycle.Loader` |
 | `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` | Строка `("Loader", DiagLoader, Compat)` в `DiagMatrixRows` |
 
