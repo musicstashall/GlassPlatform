@@ -5,7 +5,6 @@
 #include <Helpers/ColorUtils.h>
 #include <SystemHelper.h>
 #include <DebugLog.h>
-#include <MenuMeasureDiagnostics.h>
 
 #include <dwmapi.h>
 #include <vsstyle.h>
@@ -531,31 +530,6 @@ namespace Shared::ThemeHelper
             return ReadAppsUseLightThemeIsDark();
         }
 
-#if defined(_DEBUG)
-        bool IsGuiMenuWin10DiagnosticTarget() noexcept
-        {
-            const DWORD build = Shared::SystemHelper::g_buildNumber;
-            if (build < 17763 || build >= 22000)
-                return false;
-            wchar_t path[MAX_PATH]{};
-            const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-            if (!length || length >= MAX_PATH)
-                return false;
-            const wchar_t* name = wcsrchr(path, L'\\');
-            name = name ? name + 1 : path;
-            return _wcsicmp(name, L"GUIMenu.exe") == 0;
-        }
-
-        bool BypassGuiMenuDarkModeKick(bool windowCall = false) noexcept
-        {
-            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick
-                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick)
-                && !(!windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick))
-                return false;
-            return IsGuiMenuWin10DiagnosticTarget();
-        }
-#endif
-
         // Win10 custom-dark A/B: omitting app-mode selection restored UAH widths
         // while refresh/flush and window allow-dark remained enabled. Preserve
         // the host mode; do not repair corrupted widths after measurement.
@@ -662,15 +636,6 @@ namespace Shared::ThemeHelper
 
     void TryEnableProcessDarkMode() noexcept
     {
-#if defined(_DEBUG)
-        if (BypassGuiMenuDarkModeKick())
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][MenuMeasure] DARKKICK bypass process=GUIMenu.exe build=%u (app-mode/refresh/flush skipped)",
-                Shared::SystemHelper::g_buildNumber);
-            return;
-        }
-#endif
         if (!IsWin32DarkModeKickEnabled())
             return;
 
@@ -683,20 +648,7 @@ namespace Shared::ThemeHelper
         if (!hUx)
             return;
 
-#if defined(_DEBUG)
-        const bool skipAppMode = Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuPreferredAppMode
-            && IsGuiMenuWin10DiagnosticTarget();
-        if (skipAppMode)
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][MenuMeasure] DARKKICK bypass app-mode-only build=%u requestedDark=%d; refresh/flush retained",
-                Shared::SystemHelper::g_buildNumber, dark ? 1 : 0);
-        }
-        else
-#endif
-        {
-            ApplyPreferredAppMode(hUx, dark);
-        }
+        ApplyPreferredAppMode(hUx, dark);
         RefreshUxThemeAfterAppMode(hUx);
 
         DebugLog(DBG_IMPORTANT,
@@ -708,15 +660,6 @@ namespace Shared::ThemeHelper
 
     void EnableWindowDarkModeUxTheme(HWND hwnd, bool dark) noexcept
     {
-#if defined(_DEBUG)
-        if (BypassGuiMenuDarkModeKick(true))
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][MenuMeasure] DARKKICK bypass window=%p requestedDark=%d (AllowDarkModeForWindow skipped)",
-                hwnd, dark ? 1 : 0);
-            return;
-        }
-#endif
         if (!hwnd || !IsWindow(hwnd) || !IsWin32DarkModeKickEnabled())
             return;
 
@@ -730,16 +673,6 @@ namespace Shared::ThemeHelper
             return;
 
         (void)pfn(hwnd, dark ? TRUE : FALSE);
-#if defined(_DEBUG)
-        // Confirm the other half of the process-only A/B actually ran.
-        if (Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuProcessDarkModeKick
-            && BypassGuiMenuDarkModeKick(false))
-        {
-            DebugLog(DBG_IMPORTANT,
-                L"[GlassShared][MenuMeasure] DARKKICK window-call executed hwnd=%p requestedDark=%d",
-                hwnd, dark ? 1 : 0);
-        }
-#endif
     }
 
     bool TrySampleThemeImagePixelColor(

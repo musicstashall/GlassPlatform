@@ -14,7 +14,6 @@
 
 #include <Helpers/ThemeHelper.h>
 #include <MenuUtils.h>
-#include <MenuMeasureDiagnostics.h>
 #include <WinApiUtils.h>
 #include <Core/Intercept/DebugDetourHooks.h>
 #include <Subsystems/GdiHookUtils.h>
@@ -1156,27 +1155,7 @@ namespace GlassCore::Hooks::UxThemeHooks
         // Measurement must keep the caller's font, RECT and DRAWTEXTPARAMS contract.
         // Do not allocate a paint buffer or run Glow for DT_CALCRECT.
         if (format & DT_CALCRECT)
-        {
-#if defined(_DEBUG)
-            RECT before{};
-            if (Shared::MenuMeasureDiagnostics::kEnabled && lprc)
-                before = *lprc;
-#endif
-            const int measured = orig(hdc, lpchText, cchText, lprc, format, lpdtp);
-#if defined(_DEBUG)
-            if (Shared::MenuMeasureDiagnostics::kEnabled)
-            {
-                const DWORD error = GetLastError();
-                DebugLog(L"[GlassCore][MenuMeasure] DrawTextExW native dc=%p font=%p count=%d flags=0x%X rect=%p before=[%ld,%ld,%ld,%ld] after=[%ld,%ld,%ld,%ld] result=%d dtp=%p",
-                    hdc, GetCurrentObject(hdc, OBJ_FONT), cchText, format, lprc,
-                    before.left, before.top, before.right, before.bottom,
-                    lprc ? lprc->left : 0L, lprc ? lprc->top : 0L,
-                    lprc ? lprc->right : 0L, lprc ? lprc->bottom : 0L, measured, lpdtp);
-                SetLastError(error);
-            }
-#endif
-            return measured;
-        }
+            return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
         if (!GlassCore::Menu::MenuHandler::IsUxHooksEnabled())
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
         if (lpdtp)

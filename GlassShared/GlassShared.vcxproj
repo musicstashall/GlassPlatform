@@ -205,7 +205,6 @@
     <ClInclude Include="include\PartRegistryQuery.h" />
     <ClInclude Include="include\RootRegistryMigration.h" />
     <ClInclude Include="include\GlassBackdropMark.h" />
-    <ClInclude Include="include\MenuMeasureDiagnostics.h" />
     <ClInclude Include="include\GlassDelphiInputBackground.h" />
     <ClInclude Include="include\GlassDelphiMemoBackground.h" />
     <ClInclude Include="include\GlassDelphiPanel.h" />
