@@ -781,3 +781,33 @@ DT_CALCRECT не устранило ошибочную геометрию и е�
 Следующее различающее испытание: системный measure без флага OnUxHooksBegin
 в диагностическом варианте, затем при необходимости трассировка запросов
 метрик темы внутри measure. Не подменять результат формулой bar1+14.
+
+### A/B: обход UxHooks-bracket только при измерении
+
+Подготовлен диагностический переключатель (по умолчанию false):
+`GlassShared/include/MenuMeasureDiagnostics.h` → `kBypassUxHooksBracket`.
+В Debug при true оба обработчика WM_UAHMEASUREMENUITEM / WM_MEASUREITEM
+пропускают свою пару provider OnUxHooksBegin/End. Пропуск симметричен и
+на обычном выходе, и при раннем возврате из Policy. Policy и DefSubclassProc
+сохраняют прежние пути; размеры и LRESULT не подменяются. Release всегда
+выполняет прежнюю пару независимо от переключателя.
+
+Важно: это пропуск локальной пары, а не принудительное обнуление глобального
+UxHooks-состояния. Вложенный вызов может унаследовать внешний активный флаг;
+другие детуры тоже остаются активны. Поэтому неизменность дефекта в таком
+тесте сама по себе не исключает все зависимости от UxHooks.
+
+Тест: kEnabled=true, kBypassUxHooksBracket=true, Debug x64, пересобрать
+GlassCore/WndCompat. kMenuBarThemeRouteProbe=false, DDH-маски выключены.
+Перезапустить GUIMenu.exe в той же тёмной кастомной теме Win10, открыть
+окно и провести мышью по пунктам. Признак реально активного обхода:
+`[WndCompat][MenuMeasure] ROUTE ... msg=0x94 skipUxBracket=1`.
+Сохранены ENTER/EXIT/NATIVE и UAH bar0/bar1; обход автоматически включает
+эти WndCompat-логи даже если kEnabled=false. Сравнивать с Win10-4.
+После захвата вернуть оба переключателя false.
+
+Проверка: реальные тела обоих case извлечены из исходника и скомпилированы
+с mock-provider/DefSubclassProc в g++: Debug/Release × bypass=0/1.
+Проверены оба сообщения, Policy early return, отсутствующий provider,
+число Begin/End/native вызовов, сохранение LRESULT и выходного itemWidth.
+Все четыре конфигурации прошли. Это не Windows DLL build/runtime test.

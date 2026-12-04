@@ -181,7 +181,7 @@ namespace WndCompat
                 hWnd, mis ? mis->itemID : 0u);
 
 #if defined(_DEBUG)
-            if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+            if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket) && mis)
             {
                 const DWORD error = GetLastError();
                 DebugLog(L"[WndCompat][MenuMeasure] ENTER hwnd=%p msg=0x%X type=%u item=%u rawSize=%ux%u",
@@ -193,7 +193,7 @@ namespace WndCompat
                 SetLastError(error);
             }
             auto traceMeasureExit = wil::scope_exit([&] {
-                if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+                if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket) && mis)
                 {
                     const DWORD error = GetLastError();
                     DebugLog(L"[WndCompat][MenuMeasure] EXIT hwnd=%p msg=0x%X type=%u item=%u size=%ux%u",
@@ -207,21 +207,33 @@ namespace WndCompat
             });
 #endif
 
+#if defined(_DEBUG)
+            const bool useUxBracket = !Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket;
+            if (Shared::MenuMeasureDiagnostics::kEnabled || !useUxBracket)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] ROUTE hwnd=%p msg=0x%X skipUxBracket=%d",
+                    hWnd, uMsg, useUxBracket ? 0 : 1);
+                SetLastError(error);
+            }
+#else
+            constexpr bool useUxBracket = true;
+#endif
             auto provider = WndCompat::Menu::GetMenuEventProvider();
-            if (provider && provider->OnUxHooksBegin)
+            if (useUxBracket && provider && provider->OnUxHooksBegin)
                 provider->OnUxHooksBegin(hWnd, WndCompat::Menu::g_MenuContext);
 
             if (mis && mis->CtlType == ODT_MENU && Menu::Policy::OnOwnerMeasureItem(hWnd, mis))
             {
                 DebugLog(L"[WndCompat][MenuOwner] WM_UAHMEASUREMENUITEM handled by Policy hwnd=0x%p", hWnd);
-                if (provider && provider->OnUxHooksEnd)
+                if (useUxBracket && provider && provider->OnUxHooksEnd)
                     provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);
                 return TRUE;
             }
 
             LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
 #if defined(_DEBUG)
-            if (Shared::MenuMeasureDiagnostics::kEnabled)
+            if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket))
             {
                 const DWORD error = GetLastError();
                 DebugLog(L"[WndCompat][MenuMeasure] NATIVE hwnd=%p msg=0x%X result=%lld",
@@ -230,7 +242,7 @@ namespace WndCompat
             }
 #endif
 
-            if (provider && provider->OnUxHooksEnd)
+            if (useUxBracket && provider && provider->OnUxHooksEnd)
                 provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);
 
             return result;
@@ -245,7 +257,7 @@ namespace WndCompat
             DebugLog(L"[WndCompat][MenuOwner] WM_MEASUREITEM hwnd=0x%p itemID=%u", hWnd, mis->itemID);
 
 #if defined(_DEBUG)
-            if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+            if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket) && mis)
             {
                 const DWORD error = GetLastError();
                 DebugLog(L"[WndCompat][MenuMeasure] ENTER hwnd=%p msg=0x%X type=%u item=%u rawSize=%ux%u",
@@ -253,7 +265,7 @@ namespace WndCompat
                 SetLastError(error);
             }
             auto traceMeasureExit = wil::scope_exit([&] {
-                if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+                if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket) && mis)
                 {
                     const DWORD error = GetLastError();
                     DebugLog(L"[WndCompat][MenuMeasure] EXIT hwnd=%p msg=0x%X type=%u item=%u size=%ux%u",
@@ -263,21 +275,33 @@ namespace WndCompat
             });
 #endif
 
+#if defined(_DEBUG)
+            const bool useUxBracket = !Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket;
+            if (Shared::MenuMeasureDiagnostics::kEnabled || !useUxBracket)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] ROUTE hwnd=%p msg=0x%X skipUxBracket=%d",
+                    hWnd, uMsg, useUxBracket ? 0 : 1);
+                SetLastError(error);
+            }
+#else
+            constexpr bool useUxBracket = true;
+#endif
             auto provider = WndCompat::Menu::GetMenuEventProvider();
-            if (provider && provider->OnUxHooksBegin)
+            if (useUxBracket && provider && provider->OnUxHooksBegin)
                 provider->OnUxHooksBegin(hWnd, WndCompat::Menu::g_MenuContext);
 
             if (Menu::Policy::OnOwnerMeasureItem(hWnd, mis))
             {
                 DebugLog(L"[WndCompat][MenuOwner] WM_MEASUREITEM handled hwnd=0x%p", hWnd);
-                if (provider && provider->OnUxHooksEnd)
+                if (useUxBracket && provider && provider->OnUxHooksEnd)
                     provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);
                 return TRUE;
             }
 
             LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
 #if defined(_DEBUG)
-            if (Shared::MenuMeasureDiagnostics::kEnabled)
+            if ((Shared::MenuMeasureDiagnostics::kEnabled || Shared::MenuMeasureDiagnostics::kBypassUxHooksBracket))
             {
                 const DWORD error = GetLastError();
                 DebugLog(L"[WndCompat][MenuMeasure] NATIVE hwnd=%p msg=0x%X result=%lld",
@@ -286,7 +310,7 @@ namespace WndCompat
             }
 #endif
 
-            if (provider && provider->OnUxHooksEnd)
+            if (useUxBracket && provider && provider->OnUxHooksEnd)
                 provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);
 
             return result;
