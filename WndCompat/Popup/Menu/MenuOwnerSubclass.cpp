@@ -13,6 +13,7 @@
 #include <ColorUtils.h>
 #include <wil.h>
 #include <uah.h>
+#include <MenuMeasureDiagnostics.h>
 
 namespace WndCompat
 {
@@ -179,6 +180,33 @@ namespace WndCompat
             DebugLog(L"[WndCompat][MenuOwner] WM_UAHMEASUREMENUITEM hwnd=0x%p itemID=%u",
                 hWnd, mis ? mis->itemID : 0u);
 
+#if defined(_DEBUG)
+            if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] ENTER hwnd=%p msg=0x%X type=%u item=%u rawSize=%ux%u",
+                    hWnd, uMsg, mis->CtlType, mis->itemID, mis->itemWidth, mis->itemHeight);
+                const auto* uah = reinterpret_cast<const UAHMEASUREMENUITEM*>(lParam);
+                DebugLog(L"[WndCompat][MenuMeasure] ENTER UAH position=%d bar0=%lux%lu bar1=%lux%lu",
+                    uah->umi.iPosition, uah->umi.umim.rgsizeBar[0].cx, uah->umi.umim.rgsizeBar[0].cy,
+                    uah->umi.umim.rgsizeBar[1].cx, uah->umi.umim.rgsizeBar[1].cy);
+                SetLastError(error);
+            }
+            auto traceMeasureExit = wil::scope_exit([&] {
+                if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+                {
+                    const DWORD error = GetLastError();
+                    DebugLog(L"[WndCompat][MenuMeasure] EXIT hwnd=%p msg=0x%X type=%u item=%u size=%ux%u",
+                        hWnd, uMsg, mis->CtlType, mis->itemID, mis->itemWidth, mis->itemHeight);
+                    const auto* uah = reinterpret_cast<const UAHMEASUREMENUITEM*>(lParam);
+                    DebugLog(L"[WndCompat][MenuMeasure] EXIT UAH position=%d bar0=%lux%lu bar1=%lux%lu",
+                        uah->umi.iPosition, uah->umi.umim.rgsizeBar[0].cx, uah->umi.umim.rgsizeBar[0].cy,
+                        uah->umi.umim.rgsizeBar[1].cx, uah->umi.umim.rgsizeBar[1].cy);
+                    SetLastError(error);
+                }
+            });
+#endif
+
             auto provider = WndCompat::Menu::GetMenuEventProvider();
             if (provider && provider->OnUxHooksBegin)
                 provider->OnUxHooksBegin(hWnd, WndCompat::Menu::g_MenuContext);
@@ -192,6 +220,15 @@ namespace WndCompat
             }
 
             LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+#if defined(_DEBUG)
+            if (Shared::MenuMeasureDiagnostics::kEnabled)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] NATIVE hwnd=%p msg=0x%X result=%lld",
+                    hWnd, uMsg, static_cast<long long>(result));
+                SetLastError(error);
+            }
+#endif
 
             if (provider && provider->OnUxHooksEnd)
                 provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);
@@ -207,6 +244,25 @@ namespace WndCompat
 
             DebugLog(L"[WndCompat][MenuOwner] WM_MEASUREITEM hwnd=0x%p itemID=%u", hWnd, mis->itemID);
 
+#if defined(_DEBUG)
+            if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] ENTER hwnd=%p msg=0x%X type=%u item=%u rawSize=%ux%u",
+                    hWnd, uMsg, mis->CtlType, mis->itemID, mis->itemWidth, mis->itemHeight);
+                SetLastError(error);
+            }
+            auto traceMeasureExit = wil::scope_exit([&] {
+                if (Shared::MenuMeasureDiagnostics::kEnabled && mis)
+                {
+                    const DWORD error = GetLastError();
+                    DebugLog(L"[WndCompat][MenuMeasure] EXIT hwnd=%p msg=0x%X type=%u item=%u size=%ux%u",
+                        hWnd, uMsg, mis->CtlType, mis->itemID, mis->itemWidth, mis->itemHeight);
+                    SetLastError(error);
+                }
+            });
+#endif
+
             auto provider = WndCompat::Menu::GetMenuEventProvider();
             if (provider && provider->OnUxHooksBegin)
                 provider->OnUxHooksBegin(hWnd, WndCompat::Menu::g_MenuContext);
@@ -220,6 +276,15 @@ namespace WndCompat
             }
 
             LRESULT result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+#if defined(_DEBUG)
+            if (Shared::MenuMeasureDiagnostics::kEnabled)
+            {
+                const DWORD error = GetLastError();
+                DebugLog(L"[WndCompat][MenuMeasure] NATIVE hwnd=%p msg=0x%X result=%lld",
+                    hWnd, uMsg, static_cast<long long>(result));
+                SetLastError(error);
+            }
+#endif
 
             if (provider && provider->OnUxHooksEnd)
                 provider->OnUxHooksEnd(hWnd, WndCompat::Menu::g_MenuContext);

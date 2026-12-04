@@ -148,6 +148,9 @@
     <ClInclude Include="include\GlassBackdropMark.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\MenuMeasureDiagnostics.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\GlassDelphiInputBackground.h">
       <Filter>include</Filter>
     </ClInclude>
