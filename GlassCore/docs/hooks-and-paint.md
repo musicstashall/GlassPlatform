@@ -63,3 +63,55 @@
 Исправление (`TreeViewHooks.cpp`): в ветке без Glow дополнительно включается `EnableHooksOnModule(hUx, OHK_DRAWTEXTEX)` — слот `DrawTextExW` в IAT `uxtheme.dll`, только на время paint-сессии дерева. В `Overall_MyDrawTextExW` добавлены: passthrough измерений `DT_CALCRECT`/`DT_MODIFYSTRING` в orig (инк-проход их не меняет, а буферизованный paint на потоке измерений дорог) и счётчик `g_textInkTransformDepth` — вложенный вызов того же слота внутри собственного преобразования (DTTEx → DrawThemeContent или DrawTextWithAlpha → #126) уходит в orig, без двойного ink и реентранции.
 
 Текст тулбара/статус-бара/заголовка в mmc.exe приходит тем же слотом uxtheme `DrawTextExW`, но их сессии принадлежат `ToolbarHooks`/`StatusBarHooks` (там тот же glow-гейт: без glow — DTT/DTTEx на callerMod). Расширение на них — отдельная задача по тому же образцу.
+
+---
+
+# Чёрный фон контекстного меню Taskbar при светлой теме (Win10) — расследование и откат 5efe408
+
+Диагноз по логам `LogViewer-2.txt` (выключенные probe-флаги) и `LogViewer-3.txt` (включённые
+`DDH_DrawThemeBackground | DDH_PaintBackground | DDH_DrawThemeBackgroundEx`): меню
+`#32768` с owner-окном `0x30026` (TaskbarBandObj) классифицировано как **Immersive**
+(`MenuPolicy: Immersive menu`, `type=4 dark=1 immersive=1`). Волна DTB та же: partId=14
+(MENU_POPUPITEM, states 1/3), partId=15 (MENU_POPUPSEPARATOR, state 3), один partId=10
+(MENU_POPUPBORDERS, state 0) rect=[0,0,356,470] — клиентская отрисовка идёт, но при
+`dark=1` our gradient `0x412B2B2B` (tint Abgr) + `CreateSolidBrush 0x002B2B2B` +
+`PaintFlyoutImmersiveStartBorderGdi darkMode=1` заставляют flyout выглядеть чёрным при светлой
+теме Windows 10.
+
+**Итог:** правки `5efe408` (uxhooks-bracket WM_PAINT/WM_PRINT для NativeTheme) **не относятся**
+к этому сценарию — `type=4` это Immersive, а не NativeTheme, и их ветки не исполняются. Откат
+`a017441`. Мёртвых правок не накапливаем; расследование остаётся в этом разделе как карта.
+
+## Где живёт «темнота» Immersive-меню
+
+1. `Shared::MenuUtils::IsImmersiveDarkMode()` (`MenuUtils.cpp`) → `IsSystemDarkMode()` →
+   `Shared::ThemeHelper::IsSystemDarkMode()` (`ThemeHelper.cpp:476`):
+   `ShouldAppsUseDarkMode() && IsDarkModeAllowedForApp()`; fallback через HKCU
+   `…\Themes\Personalize\AppsUseLightTheme` (`ReadAppsUseLightThemeIsDark`),
+   `ResolveProcessDarkIntent()` = `IsSystemDarkMode() || registry says dark`.
+2. Градиент: `RootEvents.cpp:456` (`kDarkGradientDefault = 0x412B2B2B`), `Settings.cpp:485`
+   (`kDarkGradient`), `RootSwcaRegistryQuery.h:22` (`kDefaultDarkGradientArgb`); светлый
+   дефолт BWM — `0x9EDDDDDD` (комментарий `Settings.cpp:7`).
+3. WndCompat: `MenuSubclass.cpp` читает `ImmersiveContextMenuArray_` prop и т.д. — но решение
+   «dark» приходит из системной темы, а не из registry-настроек Glass.
+
+## Гипотезы и проверка по логам
+
+- «Оригинальный uxtheme рисует непрозрачный фон поверх нашего стекла» — **опровергнуто**: ноль
+  строк `BLACKNESS`, ноль `MyDrawTextExW`, ноль popup-part probe-строк даже при включённых
+  `DDH_*` (probe hook в `DebugDetourHooks.cpp` логирует только caller=Explorer.EXE
+  className=TaskbarPearl part=1 — это DTB панели задач, не popup).
+- Probe-hook не ловит popup DTB — не полагаться на него для перечисления popup-вызовов;
+  `UxThemeHooks::MyDrawThemeBackground` уже пишет безусловно.
+- В логах `LogViewer` нет строк `[WndCompat][Menu]` даже при включённых probe — фильтр
+  LogViewer скрывает часть WndCompat-тегов; отсутствие строки ≠ пропуск ветки.
+
+## Следующий шаг (не сделано в этом коммите)
+
+Разобраться, почему при светлой теме Windows `IsSystemDarkMode()` возвращает true для
+процесса Explorer/ExplorerFrame: проверить `ShouldAppsUseDarkMode()` /
+`IsDarkModeAllowedForApp()` (`ThemeHelper.cpp` ≈380–476), `ResolveProcessDarkIntent`,
+`ReadAppsUseLightThemeIsDark`. Если тема системы светлая — Immersive-меню должно получать
+`useDarkTheme=false` и светлый градиент `0x9EDDDDDD`; при этом NC-black priming
+(`FlyoutFrame::PrimeFlyoutNcBlackBeforeCloak`, `MenuSubclass` WM_PRINT/WM_NCPAINT)
+нужно согласовать с реальной темой. Менять только после подтверждения на логах.
