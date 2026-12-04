@@ -9,7 +9,7 @@
 - **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*, синхронизация обрезки Win10 SWCA (`WM_ENTERSIZEMOVE`/`WM_WINDOWPOSCHANGED`/`WM_EXITSIZEMOVE`), диспетчер `WM_GLASS_SWCA_TINT_ANIM`/`WM_TIMER` для интерполяции акрилового тинта Win11
 - **ComboLBoxSubclassProc** — субкласс ComboLBox: WM_PAINT, WM_MOUSEMOVE, WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN
 - **ComboBoxSubclassProc** — субкласс ComboBox: WM_LBUTTONDOWN → AnimateWindow hook
-- **ControlTracker** — Attach SubclassProc для Button, Edit, Static, ListView, ToolBar, Rebar, DirectUI
+- **Controls** — `*_Attach` из `WinEventHandler`: `*Subclass` (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar) ставят `SetWindowSubclass`, `*Host` (Button, Edit, ListView, ToolBar, DirectUI и др.) — только `GlassMarkWindow` + учёт HWND
 - **UiDispatcher** — thread-local диспетчер, гарантирует выполнение в GUI-потоке
 
 **Именование исходников WndCompat — явное правило (`*Host.cpp` vs `*Subclass.cpp`):**
@@ -40,7 +40,7 @@
 - `RemoveWindowSubclass` вызывать **только с потока-владельца окна** — для чужих потоков использовать `WM_GLASS_DETACH_*` через `SendMessageTimeoutW`
 - Порядок DetachAll при shutdown: `ComboBox_DetachAll` → `ComboLBox_DetachAll` → `Root_DetachAll`
 - Провайдеры (`GetDropDownEventProvider`, `GetRootEventProvider`) проверять на `nullptr` **и** на `IsShuttingDown()` перед вызовом
-- `ControlTracker_AttachIfNeeded` субклассирует контролы без DetachAll — при shutdown сабклассы снимаются через `WM_NCDESTROY` каждого контрола
+- У каждого контрола есть `*_DetachAll` (вызывается при shutdown из `Win32ChromeRestore`): `*Host` сбрасывают учёт HWND и маркеры, `*Subclass` снимают субкласс (`WM_GLASS_DETACH_*` / `RemoveWindowSubclass`); `WM_NCDESTROY` в `*SubclassProc` — только очистка при уничтожении окна, не shutdown
 - **InternetExplorer_Server**: `IeServer_Attach` / `Detach` / `DetachAll` — только учёт HWND + `GlassMarkWindow` / `GlassUnmarkWindow` (субкласс и `WM_APP` для IE не используются); снятие маркера в `EVENT_OBJECT_DESTROY` и в `IeServer_DetachAll` при shutdown.
 
 ## Документация
