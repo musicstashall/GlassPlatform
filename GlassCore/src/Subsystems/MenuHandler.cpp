@@ -54,7 +54,16 @@ namespace GlassCore::Menu
 
     void MenuHandler::SetUxHooksEnabled(bool enabled)
     {
-        s_uxhooksEnabled = enabled;
+        // Счётчик вложенности скобок: OnOwnerDrawEnd (WM_DRAWITEM) может прийти
+        // вложенным SendMessage'ом внутрь bracket'а WM_PAINT попапа и преждевременно
+        // погасить uxhooks посреди отрисовки — внешний флаг не должен отменяться.
+        // Разрядённый false зажимается на 0 (семантика прежних парных вызовов).
+        static int depth = 0;
+        if (enabled)
+            ++depth;
+        else if (depth > 0)
+            --depth;
+        s_uxhooksEnabled = depth > 0;
     }
 
     bool MenuHandler::IsUxHooksEnabled()

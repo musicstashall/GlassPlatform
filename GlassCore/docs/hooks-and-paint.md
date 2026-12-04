@@ -181,6 +181,16 @@
 
 ## Фикс: стеклянный фон Immersive-меню (перехват DTB-классов explorer'а)
 
+> **КОРРЕКТИРОВКА (LogViewer-probe-Lite, 2026-12-05 00:30):** предположение о классах
+> темы `ImmersiveStart::Menu` / `LightMode_…` / `DarkMode_…` **не подтвердилось** —
+> probe-детур `GetThemeColor` показал, что это меню рисуется классом **`"Menu"`**
+> (`class="Menu" part=9 prop=3802 color=0xEEEEEE` от Explorer.EXE/explorerframe).
+> Ветка `immersiveMenuClass` из `f1f6fad` для этого меню не срабатывает by design.
+> Настоящий корень — **uxhooks-гейт** в `MyDrawThemeBackground` (см. секцию
+> «Корень: uxhooks-гейт…» ниже); `f1f6fad`/`716423f`/`ce8e832` стояли ПОСЛЕ гейта и
+> потому молчали во всех каптах. Ветка `immersiveMenuClass` оставлена — она корректна
+> для меню с классами `ImmersiveStart::Menu` (Start menu / другие билды Windows).
+
 **Уточнение от пользователя (LogViewer-Dark.txt / LogViewer-Lite.txt, 2026-12-05 00:05/00:06):**
 режим приложений светлый; режим Windows переключался тёмный↔светлый. Баг проявляется
 **в обоих режимах**: непрозрачный фон, рисуемый темой через DTB — белый
@@ -236,44 +246,73 @@ explorer'а), NC-black priming, дефолты градиентов, ветки 
 menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки в начале
 `MyDrawThemeBackground`.
 
-### Протокол верификации фикса (после LogViewer-Lite-2/Dark-2, 2026-12-05 00:12/00:13)
+### Корень: uxhooks-гейт в MyDrawThemeBackground (подтверждено LogViewer-probe-Lite, 2026-12-05 00:30)
 
-В каптах после «фикса» — волна DTB байт-в-байт как до (part 14/15/10),
-`EnableThemeHooks: 1` перед волной, но **ноль новых строк**: ни
-`DTB passthrough: class=` (диагностика из `716423f`), ни `DTB: BLACKNESS`
-(тег `[GlassCore][Menu]` — его видимость в каптах не подтверждена). При этом
-`MyDrawThemeBackground called:` с того же тега `[GlassCore][UxTheme]` в каптах
-ПРОИХОДЯТ — значит тег видим, и для билда ≥ `716423f` при несовпадении класса
-обязан была бы появиться строка `passthrough`. Её отсутствие ⇒ наиболее
-правдоподобное объяснение: **в запущенном explorer'е старая GlassCore.dll** (билд
-< `716423f`) — фикс в процесс не загружался (пересборка без перезапуска explorer'а
-не заменяет DLL в памяти; либо не подтянуты коммиты ветки). Альтернатива (менее
-вероятная): новый билд, ветка immersive отработала, BLACKNESS применилась, но
-explorerframe перекрыл клиент своим brush'ом — тогда в капте были бы строки
-`[GlassCore][Menu] DTB: BLACKNESS` (если тег не скрыт фильтром).
+**Механизм (все факты — из кода и каптов probe-Lite/Dark-3/Lite-3):**
 
-Чтобы следующий капт был однозначным, в immersive-ветке добавлен маркер
-`[GlassCore][UxTheme] DTB immersive-glass: class="…" partId=… stateId=… handled=0|1`
-(бюджет 512 на процесс) — под заведомо видимым тегом, независимо от фильтрации
-`[GlassCore][Menu]`; `handled` показывает, заблокировала ли ветка системную
-заливку (1) или отдала вызов оригинальному DTB (0).
+1. Класс темы меню Taskbar — обычный **`"Menu"`** (probe-детур `GetThemeColor`:
+   `outerCaller=Explorer.EXE/explorerframe class="Menu" part=9 color=0xEEEEEE` —
+   light; в Dark-3 аналогично `0x2B2B2B`). Не `ImmersiveStart::Menu`.
+2. DTB-волна (part 14 пункты / 15 разделители / 10 рамка, ~22 вызова за миллисекунду —
+   single-pass отрисовки всего клиента) приходит внутри **WM_PAINT попапа**, ВНЕ
+   WM_DRAWITEM. Для `MenuType::Immersive` флаг `s_uxhooksEnabled` выставляется
+   только `OnOwnerDrawBegin/End` (вокруг WM_DRAWITEM owner'а) — фоновую волну он
+   не покрывает.
+3. `MyDrawThemeBackground` начинается с гейта `if (!uxhooks) return original(...)` —
+   **тихий passthrough до всякой диагностики и до всех веток фикса**. Отсюда:
+   - `DTB passthrough: class=` (`71642f`) никогда не логировался — он ПОСЛЕ гейта;
+   - ветка `immersiveMenuClass` (`f1f6fad`) никогда не выполнялась — она ПОСЛЕ гейта
+     (и класс не совпадал бы в любом случае);
+   - `DTB: BLACKNESS` (`[GlassCore][Menu]`) отсутствует ВО ВСЕХ 12 каптах — гейт
+     объясняет это без предположения о фильтрации тегов;
+   - системный uxtheme красит клиент непрозрачной палитрой темы (`0xEEEEEE`/`0x2B2B2B`)
+     поверх BLACKNESS из WM_ERASEBKGND → меню непрозрачно в обеих темах.
+4. `WM_ERASEBKGND` у попапа уже чернит клиент (PatBlt BLACKNESS, все типы), и
+   SWCA-эффект (eff=3, tint `0x9EDDDDDD`/`0x412B2B2B`) применяется — но фоновая
+   DTB-волна перекрывает его системной заливкой.
 
-Порядок проверки:
-1. `git pull` ветки `arena/56e87dd0-glassplatform` (содержит `f1f6fad` + маркер);
-2. пересобрать решение (та же конфигурация, что инъектируется);
-3. **полностью перезапустить explorer** (`taskkill /f /im explorer.exe` →
-   `start explorer.exe` или перелогин) — иначе в памяти останется старая DLL;
-4. сверить timestamp `GlassCore.dll` в каталоге инъекции;
-5. повторный капт меню taskbar.
+**Фикс (коммит ниже):**
 
-Чтение капта:
-- нет `DTB immersive-glass:` и нет `DTB passthrough: class=`, но `called:` есть —
-  процесс всё ещё на старом билде (шаги 1–4);
-- есть `DTB immersive-glass: … handled=1` и меню стеклянное — фикс работает;
-- есть `DTB immersive-glass: … handled=1`, но фон непрозрачный — следующий
-  подозреваемый: explorerframe перекрывает клиент своим brush'ом
-  (`CreateSolidBrush 0xEEEEEE / 0x2B2B2B`) ПОСЛЕ DTB-волны; тогда перехватывать
-  путь заливки (FillRect/PatBlt сессии immersive-меню), не DTB;
-- только `handled=0` — `HandleDrawThemeBackground` вернул false: сверить строку
-  `class=` с ожидаемыми `ImmersiveStart::Menu` / `LightMode_…` / `DarkMode_…`
-  (на этой Windows тема может иметь иное имя — расширить список классов).
+1. `MenuSubclassProc` (WndCompat/Popup/Menu/MenuSubclass.cpp): bracket uxhooks
+   (`provider->OnUxHooksBegin/End`) вокруг `DefSubclassProc` в **WM_PAINT** и
+   **WM_PRINT** для `Immersive`/`TraverseLog` — по образцу ветки Classic. Волна
+   проходит в `MyDrawThemeBackground` уже с `uxhooks==true`: класс `"Menu"` →
+   `plainMenuClass` → `HandleDrawThemeBackground` → BLACKNESS для part 14/10
+   (стекло под SWCA-blur), разделитель part 15 и рамка — системе/теме.
+   Лог-маркер `Menu (Immersive): WM_PAINT uxhooks-bracket` под тегом
+   `[WndCompat][Menu]` (подтверждённо видимом — MenuPolicy-строки были в каптах).
+2. `MenuHandler::SetUxHooksEnabled` — счётчик вложенности depth: вложенный
+   `OnOwnerDrawEnd` (WM_DRAWITEM может приходить вложенным SendMessage'ом внутри
+   WM_PAINT) больше не гасит внешний bracket посреди отрисовки; разрядённый false
+   зажимается на 0 — семантика прежних парных вызовов сохранена.
+3. `MyDrawThemeBackground`: диагностика тихого гейта — при `!uxhooks` и
+   `ctx.type==Immersive` логируется (бюджет 128)
+   `[GlassCore][UxTheme] DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=… stateId=…`
+   — если после фикса волна придёт ещё и из uncovered-пути (напр. WM_PRINTCLIENT),
+   это будет видно.
+
+**Порядок проверки:**
+
+1. `git pull` ветки `arena/56e87dd0-glassplatform`;
+2. пересобрать (изменены GlassCore **и WndCompat** — обе DLL);
+3. полностью перезапустить explorer (`taskkill /f /im explorer.exe` → `start explorer.exe`);
+4. сверить timestamp `GlassCore.dll` и `WndCompat.dll` в каталоге инъекции;
+5. повторный капт меню taskbar в обеих темах.
+
+**Чтение капта:**
+
+- `Menu (Immersive): WM_PAINT uxhooks-bracket` есть + меню стеклянное → фикс работает;
+- bracket есть, но фон непрозрачный, и `DTB silent-passthrough` НЕТ → непрозрачная
+  заливка идёт не через DTB: следующий рычаг — GDI-путь explorerframe
+  (`GetThemeColor part=9` + `CreateSolidBrush 0xEEEEEE/0x2B2B2B` + FillRect);
+- bracket есть + `DTB silent-passthrough (uxhooks=0)` есть → часть волны идёт из
+  uncovered-пути отрисовки — добавить его в bracket'ы `MenuSubclassProc`;
+- bracket НЕТ → WM_PAINT попапа не проходит через `MenuSubclassProc` (рисует другое окно/DC) — капт с probe-флагами покажет фактический путь;
+- нет маркера и нет `called:`-волны → старая DLL в explorer'е (шаги 1–4).
+
+**Что НЕ тронуто (осознанно):** ветка `immersiveMenuClass` + маркер
+`DTB immersive-glass` (`f1f6fad`/`ce8e832`) — корректны для меню с классами
+`ImmersiveStart::Menu` (другие билды Windows / Start menu), для `"Menu"`-класса
+не применимы; `OnDetachHooks` флаг не сбрасывает (существующее решение);
+`Overall_MyCreateSolidBrush` не расширялся (перехват явных `0xEEEEEE/0x2B2B2B`
+затронул бы весь UI explorerframe — слишком широко без доказательств необходимости).

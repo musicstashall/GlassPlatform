@@ -469,6 +469,22 @@ namespace GlassCore::Hooks::UxThemeHooks
 			pRect ? pRect->left : -1, pRect ? pRect->top : -1, pRect ? pRect->right : -1, pRect ? pRect->bottom : -1);
         if (!uxhooks)
         {
+            // Диагностика (LogViewer-*-3/probe-Lite): DTB классифицированного
+            // Immersive-меню, пришедший ВНЕ bracket'ов uxhooks (не покрытый путь
+            // отрисовки — например WM_PRINTCLIENT). Тег [GlassCore][UxTheme]
+            // подтверждённо видим в каптах; бюджет ограничивает шум. Если строки
+            // появятся после фикса bracket'ом WM_PAINT/WM_PRINT — волна идёт ещё
+            // и из uncovered-пути, и его надо добавить в bracket'ы MenuSubclassProc.
+            if (GlassCore::Menu::MenuHandler::GetContext().type ==
+                WndCompat::Menu::MenuType::Immersive)
+            {
+                static std::atomic<unsigned> s_silentGateLogBudget{ 128 };
+                if (s_silentGateLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+                {
+                    DebugLog(L"[GlassCore][UxTheme] DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=%d stateId=%d",
+                        iPartId, iStateId);
+                }
+            }
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
         }
         WCHAR themeClassName[MAX_PATH + 1]{};
