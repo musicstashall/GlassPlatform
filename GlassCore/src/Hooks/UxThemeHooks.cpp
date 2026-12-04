@@ -473,6 +473,15 @@ namespace GlassCore::Hooks::UxThemeHooks
         HRESULT hrClass = Shared::ThemeHelper::GetThemeClass(hTheme, themeClassName, MAX_PATH);
         if (FAILED(hrClass) || _wcsicmp(themeClassName, L"Menu") != 0)
         {
+            // Диагностика «чёрное меню при светлой теме»: какой палитрой uxtheme
+            // реально рисуется меню (DarkMode_ImmersiveStart::Menu у explorer'а при
+            // его native-решении useDarkTheme=1, либо LightMode_/ImmersiveStart).
+            // Срабатывает только при активном uxhooks (сессия menu), вне её — тихий passthrough.
+            if (SUCCEEDED(hrClass))
+            {
+                DebugLog(L"[GlassCore][UxTheme] DTB passthrough: class=\"%s\" partId=%d stateId=%d",
+                    themeClassName, iPartId, iStateId);
+            }
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
         }
         if (!pRect || IsRectEmpty(pRect))

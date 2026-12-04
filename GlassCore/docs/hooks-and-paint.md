@@ -137,24 +137,51 @@
    0x9EDDDDDD)`. Светлый дефолт существует и выбирается при `dark=0`; ломать нечего —
    всё зависит только от флага `dark`.
 
-5. **Вывод**: `dark=1` в логе при заявленной светлой теме означает либо
-   (a) `useDarkTheme=true` в данных самого explorer'а (`ImmersiveContextMenuArray_`) —
-   тогда тёмное меню нативно и Glass консистентен, либо (b) сработал fallback
-   `IsDarkModeActiveForImmeriveMenu(false, false) → IsSystemDarkMode()` — приватные
-   ординалы #132/#139 противоречат реальной теме (например, #132 без маски `& 0x01`).
-   Статически отличить (a) от (b) невозможно — нужны данные машины.
+5. **Корень подтверждён (LogViewer-4.txt, 2026-12-04 23:58)**: расширенная диагностика
+   дала `useDarkTheme=1 useSystemPadding=1 dark=1 sysDark=0 COLOR_WINDOW=0xFFFFFF` —
+   вариант (a): **сам explorer** записал `useDarkTheme=1` в `ImmersiveContextMenuArray_`,
+   при том что системные цвета процесса светлые. Fallback `IsSystemDarkMode()` не при чём.
 
-6. **Диагностика (этот коммент)**: в `MenuSubclassProc` (Immersive-ветка) лог
-   `MenuPolicy: Immersive menu` расширен входами решения:
-   `useDarkTheme=%d useSystemPadding=%d dark=%d sysDark=%d COLOR_WINDOW=0x%06X`.
-   Следующий лог однозначно укажет, какой вход дал `dark=1`.
+6. **Почему explorer решает «dark» — нативная логика shell, не Glass**:
+   - strings explorer.exe (сборка 10.0.22622, репозиторий WinDLLsExports) содержат
+     `shell\lib\immersivecontextmenu\immersivecontextmenuownerdrawhelper.cpp`,
+     `TaskbarPearl`, `ImmersiveContextMenuArray_%lu-%lu`, `SystemUsesLightTheme`,
+     `personalize-systemUsesLightTheme` — механизм immersive owner-draw меню и чтение
+     Personalize нативны для explorer'а (классы `TaskbarPearl`/`TaskbarBandObj` из логов —
+     тоже нативные, не сторонние твики).
+   - Реплика-библиотека ysc3839/ImmersiveContextMenu (сделана по debug-символам explorer'а)
+     показывает формулу решения:
+     `ShouldUseDarkTheme = !RegGetBoolWithFlags(HKCU, …\Themes\Personalize, SystemUsesLightTheme)` —
+     если значение **отсутствует или ≠ 1**, меню IMMERSIVE становится тёмным, даже когда
+     визуальная тема светлая. Тема открывает explorer так:
+     `useDarkTheme ? DarkMode_ImmersiveStart::Menu : (ICMO_USESYSTEMTHEME ?
+     LightMode_ImmersiveStart::Menu : ImmersiveStart::Menu)`.
+   - Glass это свойство только **читает** (`MenuUtils.cpp:125`, `MenuOwnerSubclass.cpp:30`),
+     в `Personalize` никогда не пишет; uxtheme-кинок при светлой теме даёт
+     `SetPreferredAppMode(ForceLight)`. На решение explorer'а Glass не влияет.
 
-7. **Что запросить у пользователя**: (а) новый лог с этой строкой при открытии меню
-   taskbar; (б) `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize
-   /v AppsUseLightTheme` и `/v SystemUsesLightTheme`; (в) тем же ли выглядит меню при
-   выключенном Glass. Если (a)-ветка и AppsUseLightTheme=0 — это Custom-режим Windows
-   (светлая оболочка + тёмные приложения), поведение нативное, не баг Glass.
+7. **Итоговый диагноз**: чёрное меню taskbar — нативное решение explorer'а по реестру
+   `SystemUsesLightTheme` (0/отсутствует) при визуально светлой теме. Клиент рисует uxtheme
+   DarkMode-палитрой (#2B2B2B — подтверждено `CreateSolidBrush 0x002B2B2B` из IAT
+   explorerframe); слои Glass (тинт `0x412B2B2B`, NC-кольцо, тёмная рамка) консистентны
+   с этим решением и делают меню лишь «чернее» нативного. **Это не баг отрисовки Glass.**
 
-**Не трогать без подтверждения на новом логе**: fallback `IsSystemDarkMode()` в
-`IsDarkModeActiveForImmeriveMenu` (может потребовать маски `& 0x01` для #132 или
-корроболяции `COLOR_WINDOW`), NC-black priming, дефолты градиентов.
+8. **Фикс (на стороне системы)**: проверить
+   `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`
+   (значение `SystemUsesLightTheme`). Если отсутствует/0 — выставить светлую тему через
+   «Параметры → Персонализация → Цвета → Режим: Светлый» (пишет `SystemUsesLightTheme=1`)
+   или `reg add …\Personalize /v SystemUsesLightTheme /t REG_DWORD /d 1 /f` + перезапуск
+   explorer'а. После этого `useDarkTheme=0`: меню нативно светлое, слои Glass автоматически
+   берут светлый градиент `0x9EDDDDDD` и светлую рамку.
+
+9. **Дополнительная диагностика (этот коммит)**: в `UxThemeHooks::MyDrawThemeBackground`
+   passthrough-ветка (uxhooks активен, класс темы ≠ `"Menu"`) теперь логирует
+   `DTB passthrough: class="%s"` — следующий капт покажет точную палитру, которой
+   рисует uxtheme (`DarkMode_ImmersiveStart::Menu` ожидается до фикса реестра).
+
+**Не менять** (диагностика подтвердила источник — данные explorer'а, Glass консистентен):
+fallback `IsSystemDarkMode()` в `IsDarkModeActiveForImmeriveMenu`, NC-black priming,
+дефолты градиентов. Override «принудительно светлое immersive-меню при sysDark=0»
+замена палитры DarkMode_ImmersiveStart::Menu на светлую **небезопасен**: палитру
+нужно подменять не только в DTB, но и в вызовах текста/иконок explorer'а, иначе
+белый текст на светлом фоне. Delphi-ветки и menu-bar BLACKNESS не трогать.
