@@ -12,5 +12,8 @@ namespace Shared::MenuMeasureDiagnostics
     // Independent A/B: suppress platform dark-mode kick only in GUIMenu.exe,
     // Win10 build 17763..21999. Restart the process; does not undo previous calls.
     inline constexpr bool kBypassWin10GuiMenuDarkModeKick = false;
+    // Narrow follow-up: retain app-mode/refresh/flush, skip only window allow-dark.
+    // Set the combined switch above false when testing this one.
+    inline constexpr bool kBypassWin10GuiMenuWindowDarkModeKick = false;
 }
 #endif

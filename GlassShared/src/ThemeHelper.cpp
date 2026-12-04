@@ -532,9 +532,10 @@ namespace Shared::ThemeHelper
         }
 
 #if defined(_DEBUG)
-        bool BypassGuiMenuDarkModeKick() noexcept
+        bool BypassGuiMenuDarkModeKick(bool windowCall = false) noexcept
         {
-            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick)
+            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick
+                && !(windowCall && Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuWindowDarkModeKick))
                 return false;
             const DWORD build = Shared::SystemHelper::g_buildNumber;
             if (build < 17763 || build >= 22000)
@@ -652,7 +653,7 @@ namespace Shared::ThemeHelper
     void EnableWindowDarkModeUxTheme(HWND hwnd, bool dark) noexcept
     {
 #if defined(_DEBUG)
-        if (BypassGuiMenuDarkModeKick())
+        if (BypassGuiMenuDarkModeKick(true))
         {
             DebugLog(DBG_IMPORTANT,
                 L"[GlassShared][MenuMeasure] DARKKICK bypass window=%p requestedDark=%d (AllowDarkModeForWindow skipped)",

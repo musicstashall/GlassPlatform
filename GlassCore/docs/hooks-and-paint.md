@@ -859,3 +859,33 @@ GetModuleFileNameW. Release-исходник ThemeHelper после удален
 совпадает с предыдущим (кроме include и whitespace). Windows build/runtime
 в этой среде не выполнялись. Если A/B не поможет, следующий шаг — трассировка
 возвратов theme metrics внутри WM_UAHMEASUREMENUITEM, не подмена размеров.
+
+### LogViewer-Win10-6: совместный dark-kick bypass нормализовал ширины
+
+Пользователь подтвердил отсутствие бага ширины. В логе build 18363:
+два DARKKICK bypass process и четыре window; process TryEnableProcessDarkMode
+отсутствует. Для HWND 0xE0458 все три ROUTE skipUxBracket=0, размеры после
+measure 43×19 / 54×19 / 60×19, bar1=29×15 / 40×15 / 46×15.
+Добавка теперь штатная 14; UAHITEM=(3,26,46,45), (46,26,100,45),
+(100,26,160,45); общий фон (3,26,403,45), одна строка.
+Это положительный A/B для совместного пропуска платформенного process/window
+kick; конкретный API ещё не разделён. Исходный баг фонов отдельно не закрыт:
+в файле пять MyDrawThemeBackground part 7 и ни одного part 8.
+
+Подготовлен более узкий тест без продуктового изменения:
+`kEnabled=true`, `kBypassUxHooksBracket=false`,
+`kBypassWin10GuiMenuDarkModeKick=false`,
+`kBypassWin10GuiMenuWindowDarkModeKick=true`.
+Последний переключатель пропускает только AllowDarkModeForWindow в GUIMenu.exe
+на Win10; process app-mode/refresh/flush выполняются как раньше. Оба обхода
+по умолчанию false, только _DEBUG. Пересобрать весь Debug x64 комплект
+(GlassShared/GlassCompat/GlassCore/WndCompat), затем новый процесс GUIMenu.exe.
+Ожидаемые маркеры: обычный TryEnableProcessDarkMode, DARKKICK bypass window,
+отсутствие DARKKICK bypass process, ROUTE skipUxBracket=0. Та же кастомная тема.
+Если ширины нормальны, process kick без window allow-dark недостаточен для
+воспроизведения; если ошибочны, window-only bypass недостаточен. Не выдавать
+ни один исход за доказательство конкретной неисправной системной функции.
+
+Mock-тест извлечённого gate расширен на все четыре комбинации двух обходов:
+processCall пропускается только combined; windowCall — combined или windowOnly.
+Проверки build/name/failure/truncation также прошли. Windows runtime — у пользователя.
