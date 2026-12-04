@@ -367,3 +367,82 @@ explorer, капт с ховерами. Ожидание: на каждый хо
 не применимы; `OnDetachHooks` флаг не сбрасывает (существующее решение);
 `Overall_MyCreateSolidBrush` не расширялся (перехват явных `0xEEEEEE/0x2B2B2B`
 затронул бы весь UI explorerframe — слишком широко без доказательств необходимости).
+
+### Регресс: однослотовый маркер перезаписывается flyout'ом (LogViewer-6, 2026-12-05 03:11)
+
+**Симптом (пользователь):** первый свип ховера снизу вверх чист; в момент, когда
+ховер доходит до верхнего пункта, ранее наведённый пункт остаётся наведённым
+(непрозрачная кисть темы), далее ховеры не обрабатываются вовсе и меню целиком
+заливается непрозрачным фоном темы.
+
+**Механизм (LogViewer-6, процесс 8420):**
+
+| Время | Событие | Маркер `s_glassMenuPopupHwnd` |
+|---|---|---|
+| 33.905 | attach главного попапа `0x80174` (type=4 Immersive) | `0x80174` |
+| 35.874–37.421 | свип ховера bottom→top: `ImmersiveStart HOT` + `BLACKNESS stateId=1` — всё маршрутизируется | `0x80174` |
+| 37.827 | ховер достиг верхнего пункта → открылся flyout `0x37033A` (EVENT_OBJECT_CREATE, `PrimeDeferredFlyoutThumbnail 240x108`) — его `OnAttachHooks` **перезаписал** маркер | `0x37033A` |
+| 40.421/40.499 | перерисовка главного меню `wnd=0x80174` (`stateId=1`, затем `stateId=2`): `WindowFromDC ≠ маркер` → `silent-passthrough` — непрозрачные кисти NORMAL/HOT | `0x37033A` |
+| 40.828 | flyout `0x37033A` detached → маркер снят (совпал с hwnd) | `nullptr` |
+| 40.953 | новый flyout `0x38033A` attach (`282x149`) → маркер снова чужой | `0x38033A` |
+| 42.077–45.343 | КАЖДЫЙ ховер главного меню: `silent-passthrough … wnd=0x80174` — даже после detaching `0x38033A` (42.484) маркер пуст, `WindowFromDC=0x80174` ни с чем не сверяется | `nullptr` |
+| 46.765 | главный попап закрыт (`Menu_Detach (safety)`, `EnableThemeHooks: 0 (ref=0)`) | — |
+
+Корень: **главный попап и его flyout/подменю живут одновременно** (explorer
+не закрывает родительское меню при открытии дочернего), а однослотовая
+переменная держит только последнего attach'ившегося. Маршрутизация ховеров
+главного меню умирала в ту секунду, когда открывался первый flyout — что
+визуально совпадает с «ховер дошёл до верхнего пункта» (верхние пункты — как раз
+те, что открывают дочерние меню/флайауты).
+
+**Фикс:** `s_glassMenuPopupHwnd` заменён на реестр из `kGlassMenuPopupSlots`(8)
+hwnd: `MenuHandler::AddGlassMenuPopupHwnd` (дедуп по hwnd; переполнение —
+замена старейшего), `RemoveGlassMenuPopupHwnd` (swap-remove; идемпотентен —
+`OnDetachHooks` приходит и из `Menu_Detach`, и из WM_NCDESTROY),
+`IsGlassMenuPopupHwnd`. Гейт в `MyDrawThemeBackground` (`!uxhooks`) сверяет
+`WindowFromDC(hdc)` со всем реестром: главный попап остаётся маршрутизируемым,
+пока жив, пока flyout'ы приходят и уходят. Вызовы `OnAttachHooks`/`OnDetachHooks`
+не менялись (те же точки: ранний pre-MN attach, MN_SIZEWINDOW, `undoEarly`,
+NCDESTROY, safety-detach).
+
+**Границы:** part 10 (POPUPBORDERS) и не-оконные DC (`WindowFromDC=NULL`) —
+по-прежнему passthrough; опции-гейты внутри маршрута не тронуты (см. раздел
+ниже — маршрутизация падает в тот же единственный поток, что и bracket'ы).
+
+### Зависимость отрисовки пунктов меню от опций Glass (анализ по запросу)
+
+Единая точка принятия решения — `MyDrawThemeBackground` (UxThemeHooks.cpp):
+ветка `uxhooks=1` (bracket'ы WM_PAINT/WM_PRINT/WM_DRAWITEM) и ветка `uxhooks=0`
+(ховер вне bracket'ов, маршрутизируемая по реестру hwnd) сходятся в ОДИН и тот
+же код после гейта. Опции интерпретируются только ниже по коду
+(`ctx.immersiveStyle`, `ctx.useDarkMode`, `ctx.customRendering.*`,
+`HandleDrawThemeBackground`), поэтому ховер-вызов физически не может
+разойтись с вызовом внутри bracket'а — разница только в том, кто инициировал
+вызов, а не в логике. Все опции — поля `MenuContext` (GlassShared
+`Providers/MenuContext.h`), заполняются `OnPopupSized`/`MenuPolicy` из реестра
+(`Settings.cpp: QueryMenuCustomRenderingContext`) данными владельца меню.
+
+| Опция (лог) | Где читается | Влияние на отрисовку пунктов/частей |
+|---|---|---|
+| `type=4` (Immersive) | `MenuContext.type`; гейт `immersiveMenuClass`, ветка immersiveStyle, diag silent-passthrough | Не-Immersive сессии не получают ни immersive-HOT, ни glass-классов |
+| `immersiveStyle=1` (`Menu\EnableImmersiveStyle`, по умолч. 1) | блок `if (ctx.immersiveStyle)` | separator/check inset +8px; `CHECKBACKGROUND` глушится; **HOT** → тема `DarkMode_/LightMode_ImmersiveStart::Menu` (маркер `DTB: ImmersiveStart HOT`) |
+| `useDarkMode` (probe `TMT_TEXTCOLOR` vs `DarkMode::Menu`) | выбор темы HOT; `useDarkTheme=1` в MenuPolicy | `DarkMode_…` vs `LightMode_…ImmersiveStart::Menu`; `dark=1` в маркерах |
+| `customRendering.enable=0` | immersive-HOT-гейт (`!enable`) + `HandleDrawThemeBackground` | `enable=0`: HOT рисуется темой ImmersiveStart (непрозрачный hover-фон темы поверх стекла — паритет BWM), separator/focus/DISABLEDHOT — системные DTB. `enable=1`: immersive-HOT глушится, все состояния пунктов уходят в D2D `HandleCustomRendering` (PatBlt BLACKNESS + кисти из реестра) |
+| `customRendering.separator_disabled/width/color/cornerRadius` | `HandleCustomRendering` (part 15) | `disabled=1` → BLACKNESS и блокировка системы (линии нет); иначе D2D-линия, толщина = `width/1000` |
+| `customRendering.hot_*/disabledHot_*/focusing_*` | `HandleCustomRendering` (part 14/27 states 2/5, part 16) | цвета/скругления/толщины D2D-заливок; `*_disabled=1` → возврат false (BLACKNESS уже залит, система блокируется родителем) |
+| `ctx.border` (`BorderContext`) | `HandleDrawThemeBackground` part 10 | NC-border цвета/углы (`HandlePopupMenuNonClientBorderColors`), иначе outline 1px + системный DTB |
+| `animEnable=1` | только анимация `MenuPopupIn` | на отрисовку пунктов не влияет |
+| `noShadow`, `useSystemPadding`, `sysDark` | policy/подложка (DWM, NC) | на DTB-пункты не влияют |
+
+**Состояния пункта (part 14/27) при `immersiveStyle=1, customRendering.enable=0`
+(конфигурация LogViewer-6):** `stateId=1` NORMAL → BLACKNESS (стекло);
+`stateId=2` HOT → ImmersiveStart-тема (маркер); `stateId=3` PUSHED → BLACKNESS;
+`stateId=4/5` DISABLED/DISABLEDHOT → BLACKNESS. При `immersiveStyle=0` или
+неудачном `OpenThemeData` — HOT остаётся паритетно непрозрачным actualDTB
+(требование паритета BWM, не менять).
+
+**Замечание о `GetContext()`:** контекст сессии один на процесс, но все попапы
+одного владельца (главное меню + flyout'ы) получают идентичные опции —
+LogViewer-6 подтверждает: одинаковые `MenuPolicy`/`Menu settings`/`OnPopupSized`
+у `0x80174`, `0x37033A`, `0x38033A`. Расхождение опций между дочерним и
+родительским попапом невозможно в рамках одной сессии меню explorer'а.

@@ -6,7 +6,8 @@ namespace GlassCore::Menu
 {
     WndCompat::Menu::MenuContext MenuHandler::s_context{};
     bool MenuHandler::s_uxhooksEnabled = false;
-    HWND MenuHandler::s_glassMenuPopupHwnd = nullptr;
+    HWND MenuHandler::s_glassMenuPopupHwnds[MenuHandler::kGlassMenuPopupSlots] = {};
+    int MenuHandler::s_glassMenuPopupCount = 0;
 
     void MenuHandler::Prepare()
     {
@@ -72,13 +73,42 @@ namespace GlassCore::Menu
         return s_uxhooksEnabled;
     }
 
-    void MenuHandler::SetGlassMenuPopupHwnd(HWND hwnd)
+    void MenuHandler::AddGlassMenuPopupHwnd(HWND hwnd)
     {
-        s_glassMenuPopupHwnd = hwnd;
+        if (!hwnd)
+            return;
+        for (int i = 0; i < s_glassMenuPopupCount; ++i)
+        {
+            if (s_glassMenuPopupHwnds[i] == hwnd)
+                return; // повторный attach — уже в реестре
+        }
+        if (s_glassMenuPopupCount < kGlassMenuPopupSlots)
+            s_glassMenuPopupHwnds[s_glassMenuPopupCount++] = hwnd;
+        else
+            s_glassMenuPopupHwnds[0] = hwnd; // переполнение: заменяем старейший
     }
 
-    HWND MenuHandler::GetGlassMenuPopupHwnd()
+    void MenuHandler::RemoveGlassMenuPopupHwnd(HWND hwnd)
     {
-        return s_glassMenuPopupHwnd;
+        for (int i = 0; i < s_glassMenuPopupCount; ++i)
+        {
+            if (s_glassMenuPopupHwnds[i] == hwnd)
+            {
+                s_glassMenuPopupHwnds[i] = s_glassMenuPopupHwnds[--s_glassMenuPopupCount];
+                return;
+            }
+        }
+    }
+
+    bool MenuHandler::IsGlassMenuPopupHwnd(HWND hwnd)
+    {
+        if (!hwnd)
+            return false;
+        for (int i = 0; i < s_glassMenuPopupCount; ++i)
+        {
+            if (s_glassMenuPopupHwnds[i] == hwnd)
+                return true;
+        }
+        return false;
     }
 }
