@@ -998,6 +998,15 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
 
         auto hBitmap = reinterpret_cast<HBITMAP>(GetCurrentObject(hdcSrc, OBJ_BITMAP));
+
+        // LogViewer-8 round 2: uxtheme blit'ит тайлы пунктов меню-бара (белый фон +
+        // текст в memory DC) — этот лог делает StretchBlt-путь видимым в капте
+        // (BitBlt-путь ловит DDH_MenuBarBackgroundProbe). Печатается только при
+        // прошедших гейтах (uxhooks + caller==uxtheme + ненулевые размеры).
+        DebugLog(L"[GlassCore][UxTheme] StretchBlt uxtheme: dst=0x%p (%d,%d %dx%d) src=0x%p (%d,%d %dx%d) rop=0x%08X",
+            hdcDest, xDest, yDest, wDest, hDest,
+            hdcSrc, xSrc, ySrc, wSrc, hSrc, rop);
+
         GlassCore::GdiUtils::BitmapAlphaPrepareOptions opts{};
         const auto& removal = GlassCore::Menu::MenuHandler::GetContext().iconBackgroundColorRemoval;
         if (removal.enable)
@@ -1104,7 +1113,9 @@ namespace GlassCore::Hooks::UxThemeHooks
             if (oldGdi)
                 SelectObject(hdc, oldGdi);
         });
-        DebugLog(L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s", lpchText);
+        // hdc в логе (LogViewer-8 round 2): коррелировать целевой DC текста с
+        // memory-DC белых тайлов uxtheme (FillRect/BitBlt-логи зонда).
+        DebugLog(L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s hdc=0x%p", lpchText, hdc);
         int result = 0;
         if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
                 hdc, lpchText, cchText, lprc, format, result)))
