@@ -629,6 +629,58 @@ void TaskbarCompat_StopXamlDiagnostics() noexcept
         DebugLog(DBG_WARNING, L"[TaskbarCompat][XamlDiag] Stop: поток IXDE-install ещё активен");
     }
 
+    // COM-drain (паритет UICompat): после Shutdown/Unadvise XAML-хост и COM-runtime
+    // отпускают proxy-ссылки асинхронно (PeekMessage + CoFreeUnusedLibraries дают им
+    // шанс). Без drain objectCount читался сразу (1) и residual-гейт в GlassCompat
+    // (TryDropIxdeResidualModule требует objectCount==0) оставлял TaskbarCompat
+    // загруженным в explorer после стопа платформы.
+    constexpr int kComDrainRounds  = 5;
+    constexpr int kComDrainBaseMs  = 500;
+    for (int round = 0; round < kComDrainRounds; ++round)
+    {
+        const long objCount = TaskbarCompatCom::g_objectCount.load(std::memory_order_acquire);
+        const long srvLocks = TaskbarCompatCom::g_serverLocks.load(std::memory_order_acquire);
+        if (objCount == 0 && srvLocks == 0)
+        {
+            // Доп. пауза с msg pump — COM runtime мог отложить release до idle.
+            for (int m = 0; m < 200; m += 10)
+            {
+                MSG msg;
+                PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | PM_NOYIELD);
+                Sleep(10);
+            }
+            CoFreeUnusedLibraries();
+            const long reCheck = TaskbarCompatCom::g_objectCount.load(std::memory_order_acquire);
+            const long reLocks = TaskbarCompatCom::g_serverLocks.load(std::memory_order_acquire);
+            if (reCheck == 0 && reLocks == 0)
+                break;
+            DebugLog(
+                DBG_WARNING,
+                L"[TaskbarCompat][XamlDiag] Stop: COM refs rebound after idle — obj=%ld locks=%ld (round %d)",
+                reCheck, reLocks, round);
+        }
+        const int delayMs = kComDrainBaseMs * (1 + round);
+        for (int w = 0; w < delayMs; w += 10)
+        {
+            MSG msg;
+            PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | PM_NOYIELD);
+            Sleep(10);
+        }
+        CoFreeUnusedLibraries();
+    }
+    {
+        const long objCount = TaskbarCompatCom::g_objectCount.load(std::memory_order_acquire);
+        const long srvLocks = TaskbarCompatCom::g_serverLocks.load(std::memory_order_acquire);
+        if (objCount != 0 || srvLocks != 0)
+        {
+            DebugLog(
+                DBG_WARNING,
+                L"[TaskbarCompat][XamlDiag] Stop: COM drain FINAL — objectCount=%ld serverLocks=%ld",
+                objCount,
+                srvLocks);
+        }
+    }
+
     DebugLog(DBG_IMPORTANT, L"[TaskbarCompat][XamlDiag] Stop: END");
 }
 

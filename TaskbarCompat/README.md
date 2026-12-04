@@ -42,6 +42,21 @@
 
 `TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → `RestoreAllFills` (tray + InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → Unadvise. Без отдельных Wait под смежные панели.
 
+`ShutdownActiveWatcher` прибирает **оба** комплекта: активную сессию (`g_activeWatcher`) и брошенную (`g_pending*`, см. ниже). На Stop — ещё и COM-drain в `TaskbarCompat_StopXamlDiagnostics` (паритет UICompat: PeekMessage-pump + `CoFreeUnusedLibraries`, ожидание `objectCount==0` до ~2.5 с) — иначе residual-гейт `TryDropIxdeResidualModule` в GlassCompat сразу читал `objectCount=1` и оставлял `TaskbarCompat.dll` загруженным в explorer.
+
+## Повтор TAP/Advise после неудачного старта (self-heal)
+
+Сценарий (инцидент 2026-12-04, Win11, лог LogViewer): платформа стартовала, IXDE поднимался (`InitializeXamlDiagnosticsEx OK`), VTC-walk внутри `AdviseVisualTreeChange` уже патчил MenuFlyout/HoverFlyout, но сам Advise не проходил (`E_UNEXPECTED`, раса с XAML-хостом при старте explorer) — `SetSiteImpl` выходил до постановки таймеров патча и до публикации `g_activeWatcher`. Последствия: таскбар без патчей (pending-Rectangle никто не ретраил), на стопе `ShutdownActiveWatcher` видел «nothing to stop» (пустой `lParam` у `WM_GLASS_TASKBAR_XAML_SHUTDOWN`) — стеклянные меню оставались применёнными, Unadvise не выполнялся, `objectCount≠0` → модуль не выгружался. Повтор `kTrayIxdeRetryTimerId`, созданный для такого случая, был мёртв: у таймера не было `WM_TIMER`-обработчика.
+
+Теперь:
+
+- **stash (`g_pendingWatcher`/`g_pendingVts`)** — watcher+vts3 живут в нём с момента создания; fail-ветки (неудачный Advise / SEH в SetSite) больше не теряют объекты: патчи walk-а остаются в registries сессии, а Unadvise/Restore делает либо повтор, либо Stop (`ResolvePendingSessionIfStopping` / `ShutdownActiveWatcher`). Defensive `UnadviseVisualTreeChange` на fail (parity UiTapSite) — LVT не держит callback.
+- **повтор Advise** — `TaskbarTapSite::RetryPendingSession` (SEH-обёртка, из `WM_TIMER(kTrayIxdeRetryTimerId)` и `WM_GLASS_TASKBAR_IXDE_RETRY`): бэкофф 2→4→8→16→20 с; успех публикует сессию и ставит таймеры патча (1.2/2.8/5.2 с) — pending-Rectangle и перепатч добираются ими. Без stash — прежний перезапуск бёрста IXDE (`TaskbarCompat_ScheduleIxdeRetry`).
+- **новая сессия SetSite** заменяет stash (старую прибирает `RunShutdownSession`) — восстановление возможно и без таймера, если XAML-хост сам переделал TAP.
+- **логи** — «тихие» ветки SetSite/Retry пишутся в LogViewer через `SafeDebugLog` (DebugLog под SEH: AV логгера не валит explorer, текст дублируется в OutputDebugString).
+
+Гонки: `g_setSiteBusy` сериализует SetSite/Retry со `ShutdownActiveWatcher` (stash в руках потока не трогается — его приберёт сам поток через store-then-check `ResolvePendingSessionIfStopping`).
+
 ## Особенности старта (race WndCompat ↔ TaskbarCompat)
 
 `WndCompat.dll` грузится раньше `TaskbarCompat.dll` при старте `explorer.exe` и сканирует мосты трея уже до того, как `TaskbarCompat_PrepareXamlDiagnostics()` поднимет `g_tapPathReady`. Экспорты `TaskbarCompat_NotifyTrayTrackBarHwnd` / `TaskbarCompat_NotifyContentBridgeWindow` принимают уведомления **до** готовности TAP — интерес IXDE накапливается независимо от `g_tapPathReady`, и `PrepareXamlDiagnostics()` вызывает `ScheduleIxdeThreadIfPossible()` в конце, чтобы IXDE стартовал сразу, если интерес уже набит.
@@ -54,4 +69,4 @@
 - `g_activeVts` указывает на `m_site`, а `RunShutdownSession()` вызывает `UnadviseVisualTreeChange` через него.
 - Без предварительного `ShutdownActiveWatcher()` watcher остаётся advisen в LVT после отключения IXDE, `objectCount` не обнуляется, `TaskbarCompat` не выгружается после стопа, а `RestoreAllFills` не отрабатывает — патчи трея (меню/тултипы) остаются применёнными в выгружающемся образе.
 
-`WM_GLASS_TASKBAR_XAML_SHUTDOWN` с пустым `lParam` означает, что `ShutdownActiveWatcher()` попал в ветку «нет активного watcher» и не выполнил `Unadvise`/`Release` watcher/VTS.
+`WM_GLASS_TASKBAR_XAML_SHUTDOWN` с пустым `lParam` означает, что `ShutdownActiveWatcher()` попал в ветку «нет активного watcher» и не выполнил `Unadvise`/`Release` watcher/VTS. Пара строк «`пустой lParam`» + «`Shutdown: nothing to stop`» в логе стопа — маркер брошенной TAP-сессии (Advise не прошёл / SEH в SetSite): см. раздел «Повтор TAP/Advise после неудачного старта (self-heal)».
