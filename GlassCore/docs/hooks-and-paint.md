@@ -106,12 +106,55 @@
 - В логах `LogViewer` нет строк `[WndCompat][Menu]` даже при включённых probe — фильтр
   LogViewer скрывает часть WndCompat-тегов; отсутствие строки ≠ пропуск ветки.
 
-## Следующий шаг (не сделано в этом коммите)
+## Итоги проверки цепочки (продолжение)
 
-Разобраться, почему при светлой теме Windows `IsSystemDarkMode()` возвращает true для
-процесса Explorer/ExplorerFrame: проверить `ShouldAppsUseDarkMode()` /
-`IsDarkModeAllowedForApp()` (`ThemeHelper.cpp` ≈380–476), `ResolveProcessDarkIntent`,
-`ReadAppsUseLightThemeIsDark`. Если тема системы светлая — Immersive-меню должно получать
-`useDarkTheme=false` и светлый градиент `0x9EDDDDDD`; при этом NC-black priming
-(`FlyoutFrame::PrimeFlyoutNcBlackBeforeCloak`, `MenuSubclass` WM_PRINT/WM_NCPAINT)
-нужно согласовать с реальной темой. Менять только после подтверждения на логах.
+1. **Ординалы uxtheme подтверждены** по независимому источнику (sktoolslib
+   `DarkModeHelper.cpp`): #132 `ShouldAppsUseDarkMode`, #133 `AllowDarkModeForWindow`,
+   #135 `SetPreferredAppMode`(18362+)/legacy `AllowDarkModeForApp`, #136 `FlushMenuThemes`,
+   #138 `ShouldSystemUseDarkMode`, #139 `IsDarkModeAllowedForApp`, #104
+   `RefreshImmersiveColorPolicyState`. Маппинг в `ThemeHelper.cpp` верен. Нюанс:
+   sktoolslib маскирует результат #132 через `& 0x01`, Glass — нет (см. ниже как риск).
+
+2. **Glass не форсит explorer в dark при светлой теме.** Единственная
+   процесс-широкая точка — `TryEnableProcessDarkMode()` (зовётся из
+   `GlassCompat::DoInitialize` и `WndCompat::Initialize`): при светлой системе
+   `ResolveProcessDarkIntent()` = false → `SetPreferredAppMode(ForceLight)`.
+   `Root_Attach` вызывает `EnableWindowDarkModeUxTheme(root, ResolveEffectiveDarkMode())`
+   (= false при светлой теме). Иных вызовов #135/#133 по процессу нет.
+
+3. **DTB Immersive-меню проходит насквозь (passthrough).** В
+   `UxThemeHooks::MyDrawThemeBackground` строгая проверка
+   `_wcsicmp(themeClassName, L"Menu") != 0 → orig`: класс темы explorer'а для
+   Immersive-меню — `ImmersiveStart::Menu`/`DarkMode_ImmersiveStart::Menu`, не plain
+   `"Menu"`, поэтому все 22 DTB-вызова из лога ушли в оригинальный uxtheme
+   (поэтому ноль строк `DTB: BLACKNESS`). Клиент меню красит uxtheme палитрой,
+   которую открыл сам explorer; `CreateSolidBrush 0x002B2B2B` из
+   `ExplorerFrameHooks` подтверждает: explorerframe сам запрашивал тёмную кисть
+   #2B2B2B — тёмная палитра пришла из процесса explorer'а, а не из слоёв Glass.
+
+4. **Градиент чисто theme-driven**: `Settings::QueryBackdropEffectContext` →
+   `dark ? DarkMode_GradientColor(деф. 0x412B2B2B) : LightMode_GradientColor(деф.
+   0x9EDDDDDD)`. Светлый дефолт существует и выбирается при `dark=0`; ломать нечего —
+   всё зависит только от флага `dark`.
+
+5. **Вывод**: `dark=1` в логе при заявленной светлой теме означает либо
+   (a) `useDarkTheme=true` в данных самого explorer'а (`ImmersiveContextMenuArray_`) —
+   тогда тёмное меню нативно и Glass консистентен, либо (b) сработал fallback
+   `IsDarkModeActiveForImmeriveMenu(false, false) → IsSystemDarkMode()` — приватные
+   ординалы #132/#139 противоречат реальной теме (например, #132 без маски `& 0x01`).
+   Статически отличить (a) от (b) невозможно — нужны данные машины.
+
+6. **Диагностика (этот коммент)**: в `MenuSubclassProc` (Immersive-ветка) лог
+   `MenuPolicy: Immersive menu` расширен входами решения:
+   `useDarkTheme=%d useSystemPadding=%d dark=%d sysDark=%d COLOR_WINDOW=0x%06X`.
+   Следующий лог однозначно укажет, какой вход дал `dark=1`.
+
+7. **Что запросить у пользователя**: (а) новый лог с этой строкой при открытии меню
+   taskbar; (б) `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize
+   /v AppsUseLightTheme` и `/v SystemUsesLightTheme`; (в) тем же ли выглядит меню при
+   выключенном Glass. Если (a)-ветка и AppsUseLightTheme=0 — это Custom-режим Windows
+   (светлая оболочка + тёмные приложения), поведение нативное, не баг Glass.
+
+**Не трогать без подтверждения на новом логе**: fallback `IsSystemDarkMode()` в
+`IsDarkModeActiveForImmeriveMenu` (может потребовать маски `& 0x01` для #132 или
+корроболяции `COLOR_WINDOW`), NC-black priming, дефолты градиентов.

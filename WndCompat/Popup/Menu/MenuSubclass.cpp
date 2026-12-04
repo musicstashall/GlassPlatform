@@ -652,7 +652,24 @@ namespace
                         g_MenuContext.useDarkMode = Shared::ThemeHelper::IsSystemDarkMode();
                     }
 
-                    DebugLog(L"[WndCompat][Menu] MenuPolicy: Immersive menu hwnd=0x%p", hWnd);
+                    // Диагностика «чёрное меню при светлой теме»: пишем ВСЕ входы решения
+                    // о dark — данные owner'а (useDarkTheme/useSystemPadding из
+                    // ImmersiveContextMenuArray_), приватные ординалы uxtheme (#132/#139
+                    // через IsSystemDarkMode) и фактический системный цвет COLOR_WINDOW.
+                    // Без этого по логу не отличить «owner сам хочет dark» от
+                    // «сработал fallback IsSystemDarkMode()».
+                    const unsigned sysWindow = static_cast<unsigned>(
+                        static_cast<COLORREF>(GetSysColor(COLOR_WINDOW)) & 0xFFFFFFu);
+                    DebugLog(L"[WndCompat][Menu] MenuPolicy: Immersive menu hwnd=0x%p "
+                        L"useDarkTheme=%d useSystemPadding=%d dark=%d sysDark=%d COLOR_WINDOW=0x%06X",
+                        hWnd,
+                        firstMenuDataForImmersive
+                            ? (firstMenuDataForImmersive->useDarkTheme ? 1 : 0) : -1,
+                        firstMenuDataForImmersive
+                            ? (firstMenuDataForImmersive->useSystemPadding ? 1 : 0) : -1,
+                        g_MenuContext.useDarkMode ? 1 : 0,
+                        sysWindow != 0xFFFFFFu ? 1 : 0,
+                        sysWindow);
                 }
                 else if (hasOwnerDraw)
                 {
