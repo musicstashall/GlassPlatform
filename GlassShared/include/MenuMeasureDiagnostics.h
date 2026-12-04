@@ -9,5 +9,8 @@ namespace Shared::MenuMeasureDiagnostics
     // Does NOT clear an inherited outer UxHooks flag or disable other detours.
     // Also enables WndCompat measure logs. Never used in Release.
     inline constexpr bool kBypassUxHooksBracket = false;
+    // Independent A/B: suppress platform dark-mode kick only in GUIMenu.exe,
+    // Win10 build 17763..21999. Restart the process; does not undo previous calls.
+    inline constexpr bool kBypassWin10GuiMenuDarkModeKick = false;
 }
 #endif

@@ -811,3 +811,51 @@ GlassCore/WndCompat. kMenuBarThemeRouteProbe=false, DDH-маски выключ�
 Проверены оба сообщения, Policy early return, отсутствующий provider,
 число Begin/End/native вызовов, сохранение LRESULT и выходного itemWidth.
 Все четыре конфигурации прошли. Это не Windows DLL build/runtime test.
+
+### LogViewer-Win10-5: bypass bracket не устранил геометрию
+
+Win10 build 18363, dark=1, COLOR_WINDOW=212121, HWND 0x140082.
+Все три ROUTE msg=0x94 подтверждают skipUxBracket=1. ENTER mis 0×16,
+bar0/bar1 нулевые; EXIT widths=665443466/665443477/665443483, height=19,
+bar1=29×15/40×15/46×15. Общая добавка равна 665443437.
+UAHITEM по-прежнему на трёх строках с правыми границами
+665443469/665443480/665443486. Следовательно, обход локальной пары
+OnUxHooksBegin/End не исправил дефект; не объявляем это исключением всех
+перехватов или внешнего UxHooks-контекста.
+
+Ревизия выявила более раннее изменение тем платформой: TryEnableProcessDarkMode
+вызывает SetPreferredAppMode (AllowDark при dark=1), RefreshImmersiveColorPolicyState
+и FlushMenuThemes; Root_Attach вызывает AllowDarkModeForWindow. Это отдельный
+кандидат взаимодействия с кастомной msstyles, не доказанная причина.
+
+Новый независимый A/B-переключатель в MenuMeasureDiagnostics.h:
+`kBypassWin10GuiMenuDarkModeKick=true` (по умолчанию false, только _DEBUG).
+Действует только на GUIMenu.exe (сравнение имени без учёта регистра),
+build 17763..21999; Win11 и другие процессы не затрагиваются.
+Пропускает платформенные process app-mode/refresh/flush и window allow-dark
+вызовы; не отключает установленную кастомную тему, меню-отрисовку или Glass.
+Не отменяет уже выполненные вызовы: нужен новый процесс после обновления DLL.
+Если разрешение имени процесса/версии не удалось, обход не применяется.
+
+Следующий тест:
+- kEnabled=true;
+- kBypassUxHooksBracket=false (вернуть исходный bracket для независимого A/B);
+- kBypassWin10GuiMenuDarkModeKick=true;
+- kMenuBarThemeRouteProbe=false, остальные DDH-зонды выключены.
+Пересобрать Debug x64 весь комплект из корня solution, включая GlassShared,
+GlassCompat, GlassCore и WndCompat: ThemeHelper статически входит в несколько
+DLL, обход должен действовать с первого TryEnableProcessDarkMode.
+Перезапустить GUIMenu.exe под той же тёмной кастомной темой; открыть окно,
+навести на пункты, деактивировать. В логе должны быть
+`[GlassShared][MenuMeasure] DARKKICK bypass process=GUIMenu.exe ...`
+и `DARKKICK bypass window=...`, а также ROUTE skipUxBracket=0.
+Проверить ширины, число строк, видимость текста, затем фон пунктов отдельно.
+Отсутствие маркеров означает, что новый A/B не подтверждён.
+После проверки вернуть диагностические переключатели false.
+
+Проверки: извлечённая функция gate скомпилирована g++/mock Windows API;
+проверены toggle, границы build, регистр/точность имени, ошибка и усечение
+GetModuleFileNameW. Release-исходник ThemeHelper после удаления _DEBUG
+совпадает с предыдущим (кроме include и whitespace). Windows build/runtime
+в этой среде не выполнялись. Если A/B не поможет, следующий шаг — трассировка
+возвратов theme metrics внутри WM_UAHMEASUREMENUITEM, не подмена размеров.

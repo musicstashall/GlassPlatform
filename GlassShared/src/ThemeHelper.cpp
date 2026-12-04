@@ -5,6 +5,7 @@
 #include <Helpers/ColorUtils.h>
 #include <SystemHelper.h>
 #include <DebugLog.h>
+#include <MenuMeasureDiagnostics.h>
 
 #include <dwmapi.h>
 #include <vsstyle.h>
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <vector>
 
 #pragma comment(lib, "uxtheme.lib")
@@ -529,6 +531,24 @@ namespace Shared::ThemeHelper
             return ReadAppsUseLightThemeIsDark();
         }
 
+#if defined(_DEBUG)
+        bool BypassGuiMenuDarkModeKick() noexcept
+        {
+            if (!Shared::MenuMeasureDiagnostics::kBypassWin10GuiMenuDarkModeKick)
+                return false;
+            const DWORD build = Shared::SystemHelper::g_buildNumber;
+            if (build < 17763 || build >= 22000)
+                return false;
+            wchar_t path[MAX_PATH]{};
+            const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+            if (!length || length >= MAX_PATH)
+                return false;
+            const wchar_t* name = wcsrchr(path, L'\\');
+            name = name ? name + 1 : path;
+            return _wcsicmp(name, L"GUIMenu.exe") == 0;
+        }
+#endif
+
         void ApplyPreferredAppMode(HMODULE hUx, bool dark) noexcept
         {
             if (!hUx)
@@ -598,6 +618,15 @@ namespace Shared::ThemeHelper
 
     void TryEnableProcessDarkMode() noexcept
     {
+#if defined(_DEBUG)
+        if (BypassGuiMenuDarkModeKick())
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][MenuMeasure] DARKKICK bypass process=GUIMenu.exe build=%u (app-mode/refresh/flush skipped)",
+                Shared::SystemHelper::g_buildNumber);
+            return;
+        }
+#endif
         if (!IsWin32DarkModeKickEnabled())
             return;
 
@@ -622,6 +651,15 @@ namespace Shared::ThemeHelper
 
     void EnableWindowDarkModeUxTheme(HWND hwnd, bool dark) noexcept
     {
+#if defined(_DEBUG)
+        if (BypassGuiMenuDarkModeKick())
+        {
+            DebugLog(DBG_IMPORTANT,
+                L"[GlassShared][MenuMeasure] DARKKICK bypass window=%p requestedDark=%d (AllowDarkModeForWindow skipped)",
+                hwnd, dark ? 1 : 0);
+            return;
+        }
+#endif
         if (!hwnd || !IsWindow(hwnd) || !IsWin32DarkModeKickEnabled())
             return;
 
