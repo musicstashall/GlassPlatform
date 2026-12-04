@@ -1115,7 +1115,25 @@ namespace GlassCore::Hooks::UxThemeHooks
         });
         // hdc в логе (LogViewer-8 round 2): коррелировать целевой DC текста с
         // memory-DC белых тайлов uxtheme (FillRect/BitBlt-логи зонда).
-        DebugLog(L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s hdc=0x%p", lpchText, hdc);
+        // Round 3 (LogViewer-9): хендлы DC переиспользуются между вызовами
+        // (один и тот же hdc успевает быть DC Button'а, потом Static'а, потом
+        // тайла меню), поэтому корреляция только по hdc ненадёжна —
+        // WindowFromDC валидна строго внутри одного вызова, а dcSize отличает
+        // тайл (29×15 и т.п.) от поверхности окна (меню-бар ~404×327).
+        {
+            HWND const hTextWin = WindowFromDC(hdc);
+            wchar_t clsBuf[96] = L"-";
+            if (hTextWin && !GetClassNameW(hTextWin, clsBuf, 95))
+                wcscpy_s(clsBuf, L"?");
+            BITMAP bm{};
+            BOOL const hasSurface = GetObjectW(hdc, sizeof(bm), &bm) != 0;
+            DebugLog(
+                L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s hdc=0x%p "
+                L"hdcWin=%p cls=\"%s\" dcSize=%dx%d",
+                lpchText, hdc, hTextWin, clsBuf,
+                hasSurface ? bm.bmWidth : -1,
+                hasSurface ? bm.bmHeight : -1);
+        }
         int result = 0;
         if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
                 hdc, lpchText, cchText, lprc, format, result)))
