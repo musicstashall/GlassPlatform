@@ -31,8 +31,15 @@ namespace TaskbarCompat
         HRESULT SetSiteImpl(IUnknown* pUnkSite) noexcept;
 
         // Глобальный shutdown активной сессии — снимает Advise и восстанавливает Fill.
-        // Вызывается из TaskbarCompat_Shutdown (см. TaskbarCompat.cpp).
+        // Вызывается из TaskbarCompat_Shutdown (см. TaskbarCompat.cpp). Прибирает и
+        // активную сессию, и брошенную (g_pending*): без этого патчи walk-а остаются
+        // применёнными, а watcher — в LVT без Unadvise (модуль не выгружается).
         static void ShutdownActiveWatcher() noexcept;
+
+        // Повтор AdviseVisualTreeChange брошенной сессии (g_pending*, таймер
+        // kTrayIxdeRetryTimerId); без stash — TaskbarCompat_ScheduleIxdeRetry
+        // (перезапуск бёрста IXDE). SEH-обёртка: вызывается из marshal-wndproc.
+        static void RetryPendingSession() noexcept;
 
         // Переутверждение BackgroundFill/Stroke после SWCA ApplyEffect на Shell_*Tray*.
         static void ReapplyActiveWatcherXamlBackgroundPatches() noexcept;
