@@ -179,9 +179,59 @@
    `DTB passthrough: class="%s"` — следующий капт покажет точную палитру, которой
    рисует uxtheme (`DarkMode_ImmersiveStart::Menu` ожидается до фикса реестра).
 
-**Не менять** (диагностика подтвердила источник — данные explorer'а, Glass консистентен):
-fallback `IsSystemDarkMode()` в `IsDarkModeActiveForImmeriveMenu`, NC-black priming,
-дефолты градиентов. Override «принудительно светлое immersive-меню при sysDark=0»
-замена палитры DarkMode_ImmersiveStart::Menu на светлую **небезопасен**: палитру
-нужно подменять не только в DTB, но и в вызовах текста/иконок explorer'а, иначе
-белый текст на светлом фоне. Delphi-ветки и menu-bar BLACKNESS не трогать.
+## Фикс: стеклянный фон Immersive-меню (перехват DTB-классов explorer'а)
+
+**Уточнение от пользователя (LogViewer-Dark.txt / LogViewer-Lite.txt, 2026-12-05 00:05/00:06):**
+режим приложений светлый; режим Windows переключался тёмный↔светлый. Баг проявляется
+**в обоих режимах**: непрозрачный фон, рисуемый темой через DTB — белый
+(`CreateSolidBrush 0x00EEEEEE`, `dark=0`, тинт `0x9EDDDDDD`) в светлом и чёрный
+(`CreateSolidBrush 0x002B2B2B`, `dark=1`, тинт `0x412B2B2B`) в тёмном. Т.е. тема и
+слои Glass уже согласованы между собой; само меню при этом **не стеклянное** —
+uxtheme заливает клиент непрозрачной палитрой поверх SWCA-blur бэкдропа.
+
+**Причина (подтверждена кодом и логами):** explorer рисует Immersive-меню классами
+темы `ImmersiveStart::Menu` / `LightMode_ImmersiveStart::Menu` /
+`DarkMode_ImmersiveStart::Menu` (нативный `shell\lib\immersivecontextmenu`,
+owner-draw, данные `ImmersiveContextMenuArray_`). В `MyDrawThemeBackground` строгая
+проверка `_wcsicmp(themeClassName, L"Menu") != 0 → passthrough` отправляла все эти
+вызовы в оригинальный uxtheme, и тот заливал: part 14 (MENU_POPUPITEM, states 1/3 —
+фон каждого пункта), part 15 (MENU_POPUPSEPARATOR), part 10 (MENU_POPUPBORDERS,
+rect всего окна [0,0,356,470]). Классическое стекло (BLACKNESS → blur под клиентом)
+для Immersive-меню не включалось никогда.
+
+**Фикс (`UxThemeHooks.cpp`, этот коммит):** если класс темы — один из трёх
+Immersive-классов **и** активная сессия меню типа `Immersive`
+(`MenuHandler::GetContext().type`), вызов уходит в
+`Menu::Rendering::HandleDrawThemeBackground` — тот же конвейер, что и у classic-меню:
+
+| Часть | Поведение |
+|-------|-----------|
+| MENU_POPUPBACKGROUND (9), GUTTER (13), ITEM/ITEMFOCUSABLE (14/27) NORMAL+DISABLED+DISABLEDHOT | **BLACKNESS** → стеклянный blur+тинт бэкдропа виден через клиент |
+| MENU_POPUPBORDERS (10) | BLACKNESS + `HandlePopupMenuNonClientBorderColors` / theme-outline (1px inset) |
+| ITEM MPI_HOT | подсветка темой (`actualDTB` с исходным handle — палитра режима сохраняется) |
+| SEPARATOR (15), CHECK (11), CHECKBACKGROUND (12), ITEMKBFOCUS (26) | passthrough теме (customRendering выкл. по умолчанию) |
+
+Особенно:
+- **без** immersiveStyle-корректировок rect'ов — explorer уже передаёт inset-
+  разделители (`rect=[8,40,342,46]` в логах), повторный inset их сузил бы;
+- **без** dark-пробы `DarkMode::Menu` — dark уже решён классификацией
+  `IsDarkModeActiveForImmeriveMenu` по данным owner'а;
+- ветка gated активным uxhooks (включается `OnAttachHooks` для Immersive до первого
+  DTB — порядок в логах: `Menu settings: type=4` → `EnableThemeHooks: 1` →
+  `OnPopupSized` → волна DTB); обе волны (WM_PAINT + WM_PRINT thumbnail prime)
+  получают BLACKNESS — во время анимации DComp-композиция показывает blur-бэкдроп
+  через прозрачный клиент, после uncloak — SWCA-blur самого окна меню
+  (`SetWindowBackdrop eff=3 AccentState=3 tint`).
+- текст/иконки/чекбоксы рисует explorer отдельными вызовами (не DTB part 14/10/15) —
+  палитра текста остаётся нативной и читаемой на тонированном blur
+  (`0x9EDDDDDD` light / `0x412B2B2B` dark).
+
+Требует приёмки на машине: в обоих режимах Windows фон меню taskbar должен стать
+полупрозрачным (blur+тинт), в логах — `DTB: BLACKNESS partId=14/10` вместо
+`DTB passthrough: class="…ImmersiveStart::Menu"`.
+
+**Не менять**: fallback `IsSystemDarkMode()` в `IsDarkModeActiveForImmeriveMenu`
+(решение dark остаётся за данными owner'а — от него зависит и палитра текста
+explorer'а), NC-black priming, дефолты градиентов, ветки TraverseLog/ThirdParty,
+menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки в начале
+`MyDrawThemeBackground`.

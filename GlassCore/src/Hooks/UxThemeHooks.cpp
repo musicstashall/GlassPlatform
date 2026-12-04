@@ -471,12 +471,44 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
         WCHAR themeClassName[MAX_PATH + 1]{};
         HRESULT hrClass = Shared::ThemeHelper::GetThemeClass(hTheme, themeClassName, MAX_PATH);
-        if (FAILED(hrClass) || _wcsicmp(themeClassName, L"Menu") != 0)
+        const bool plainMenuClass = SUCCEEDED(hrClass) && _wcsicmp(themeClassName, L"Menu") == 0;
+
+        // Стекло для Immersive-меню (Taskbar ExplorerFrame): explorer рисует такие меню
+        // через shell\lib\immersivecontextmenu классами темы ImmersiveStart::Menu /
+        // LightMode_ / DarkMode_. Раньше они падали в passthrough, и uxtheme залишал
+        // непрозрачный фон (part 14 — пункты, part 10 — весь rect) поверх стекла:
+        // «чёрный/белый фон DTB» в тёмном/светлом режимах соответственно (LogViewer-Dark/
+        // Lite: CreateSolidBrush 0x2B2B2B / 0xEEEEEE от explorerframe). Эти классы
+        // пропускаем только при активной Immersive-сессии меню: фоновые части уходят в
+        // BLACKNESS через HandleDrawThemeBackground (стекло под SWCA-blur), HOT /
+        // разделитель / чекбоксы / рамка-outline — остаются теме. Без immersiveStyle-
+        // корректировок rect'ов (explorer уже передаёт inset-разделители) и без dark-
+        // пробы (dark решён классификацией по данным owner'а).
+        bool immersiveMenuClass = false;
+        if (!plainMenuClass && SUCCEEDED(hrClass)
+            && GlassCore::Menu::MenuHandler::GetContext().type == WndCompat::Menu::MenuType::Immersive)
+        {
+            immersiveMenuClass =
+                _wcsicmp(themeClassName, L"ImmersiveStart::Menu") == 0 ||
+                _wcsicmp(themeClassName, L"LightMode_ImmersiveStart::Menu") == 0 ||
+                _wcsicmp(themeClassName, L"DarkMode_ImmersiveStart::Menu") == 0;
+        }
+
+        if (immersiveMenuClass)
+        {
+            if (GlassCore::Menu::Rendering::HandleDrawThemeBackground(
+                    hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground))
+            {
+                return S_OK;
+            }
+            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        }
+
+        if (FAILED(hrClass) || !plainMenuClass)
         {
             // Диагностика «чёрное меню при светлой теме»: какой палитрой uxtheme
-            // реально рисуется меню (DarkMode_ImmersiveStart::Menu у explorer'а при
-            // его native-решении useDarkTheme=1, либо LightMode_/ImmersiveStart).
-            // Срабатывает только при активном uxhooks (сессия menu), вне её — тихий passthrough.
+            // реально рисуется меню. Срабатывает только при активном uxhooks (сессия
+            // menu), вне её — тихий passthrough.
             if (SUCCEEDED(hrClass))
             {
                 DebugLog(L"[GlassCore][UxTheme] DTB passthrough: class=\"%s\" partId=%d stateId=%d",
