@@ -238,19 +238,25 @@ menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки 
 
 ### Протокол верификации фикса (после LogViewer-Lite-2/Dark-2, 2026-12-05 00:12/00:13)
 
-В каптах после «фикса» — волна DTB байт-в-байт как до (22 вызова part 14/15/10),
+В каптах после «фикса» — волна DTB байт-в-байт как до (part 14/15/10),
 `EnableThemeHooks: 1` перед волной, но **ноль новых строк**: ни
-`DTB passthrough: class=` (диагностика из `716423f`, тег `[GlassCore][UxTheme]` —
-точно видимый, т.к. строки `called:` с того же тега видны), ни `DTB: BLACKNESS`
-(тег `[GlassCore][Menu]` — мог скрываться Filter-полосой LogViewer). Единственное
-согласованное объяснение: **в запущенном explorer'е старая GlassCore.dll** (билд
+`DTB passthrough: class=` (диагностика из `716423f`), ни `DTB: BLACKNESS`
+(тег `[GlassCore][Menu]` — его видимость в каптах не подтверждена). При этом
+`MyDrawThemeBackground called:` с того же тега `[GlassCore][UxTheme]` в каптах
+ПРОИХОДЯТ — значит тег видим, и для билда ≥ `716423f` при несовпадении класса
+обязан была бы появиться строка `passthrough`. Её отсутствие ⇒ наиболее
+правдоподобное объяснение: **в запущенном explorer'е старая GlassCore.dll** (билд
 < `716423f`) — фикс в процесс не загружался (пересборка без перезапуска explorer'а
-не заменяет DLL в памяти; либо не подтянуты коммиты ветки).
+не заменяет DLL в памяти; либо не подтянуты коммиты ветки). Альтернатива (менее
+вероятная): новый билд, ветка immersive отработала, BLACKNESS применилась, но
+explorerframe перекрыл клиент своим brush'ом — тогда в капте были бы строки
+`[GlassCore][Menu] DTB: BLACKNESS` (если тег не скрыт фильтром).
 
-Чтобы следующий капт был одноznaчным: в immersive-ветке добавлен маркер
-`[GlassCore][UxTheme] DTB immersive-glass: class="…" partId=… stateId=…`
-(бюджет 256 на процесс) — под заведомо видимым тегом, независимо от фильтрации
-`[GlassCore][Menu]`.
+Чтобы следующий капт был однозначным, в immersive-ветке добавлен маркер
+`[GlassCore][UxTheme] DTB immersive-glass: class="…" partId=… stateId=… handled=0|1`
+(бюджет 512 на процесс) — под заведомо видимым тегом, независимо от фильтрации
+`[GlassCore][Menu]`; `handled` показывает, заблокировала ли ветка системную
+заливку (1) или отдала вызов оригинальному DTB (0).
 
 Порядок проверки:
 1. `git pull` ветки `arena/56e87dd0-glassplatform` (содержит `f1f6fad` + маркер);
@@ -261,10 +267,13 @@ menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки 
 5. повторный капт меню taskbar.
 
 Чтение капта:
-- нет `DTB immersive-glass:` и нет `DTB passthrough: class=` — процесс всё ещё на
-  старом билде (шаги 1–4);
-- есть `DTB immersive-glass:` и меню стеклянное — фикс работает;
-- есть `DTB immersive-glass:`, но фон непрозрачный — следующий подозреваемый:
-  explorerframe перекрывает клиент своим brush'ом (`CreateSolidBrush 0xEEEEEE /
-  0x2B2B2B`) ПОСЛЕ DTB-волны; тогда перехватывать путь заливки (FillRect/PatBlt
-  сессии immersive-меню), не DTB.
+- нет `DTB immersive-glass:` и нет `DTB passthrough: class=`, но `called:` есть —
+  процесс всё ещё на старом билде (шаги 1–4);
+- есть `DTB immersive-glass: … handled=1` и меню стеклянное — фикс работает;
+- есть `DTB immersive-glass: … handled=1`, но фон непрозрачный — следующий
+  подозреваемый: explorerframe перекрывает клиент своим brush'ом
+  (`CreateSolidBrush 0xEEEEEE / 0x2B2B2B`) ПОСЛЕ DTB-волны; тогда перехватывать
+  путь заливки (FillRect/PatBlt сессии immersive-меню), не DTB;
+- только `handled=0` — `HandleDrawThemeBackground` вернул false: сверить строку
+  `class=` с ожидаемыми `ImmersiveStart::Menu` / `LightMode_…` / `DarkMode_…`
+  (на этой Windows тема может иметь иное имя — расширить список классов).

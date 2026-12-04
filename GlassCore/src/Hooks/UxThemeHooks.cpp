@@ -498,22 +498,24 @@ namespace GlassCore::Hooks::UxThemeHooks
 
         if (immersiveMenuClass)
         {
-            if (GlassCore::Menu::Rendering::HandleDrawThemeBackground(
-                    hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground))
+            // Маркер верификации фикса (f1f6fad): тег [GlassCore][UxTheme] заведомо
+            // ВИДИМ в каптах LogViewer (его же строки «MyDrawThemeBackground called:»
+            // присутствуют в Lite-2/Dark-2), тогда как BLACKNESS из HandleDrawThemeBackground
+            // идёт под [GlassCore][Menu] и мог скрываться фильтром. handled=1/0 различает:
+            // ветка отработала и заблокировала системную заливку (1) vs fallback на
+            // оригинальный DTB (0). Бюджет ограничивает шум волны DTB.
+            const bool handled = GlassCore::Menu::Rendering::HandleDrawThemeBackground(
+                hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground);
+
+            static std::atomic<unsigned> s_immersiveGlassLogBudget{ 512 };
+            if (s_immersiveGlassLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
             {
-                // Маркер под явно ВИДИМЫМ тегом [GlassCore][UxTheme] (лог BLACKNESS из
-                // HandleDrawThemeBackground идёт под [GlassCore][Menu], который Filter-полоса
-                // LogViewer может скрывать): наличие этих строк в капте однозначно
-                // подтверждает, что в процессе загружен билд с фиксом. Бюджет ограничен,
-                // чтобы не удвоить шум волны DTB.
-                static std::atomic<unsigned> s_immersiveGlassLogBudget{ 256 };
-                if (s_immersiveGlassLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
-                {
-                    DebugLog(L"[GlassCore][UxTheme] DTB immersive-glass: class=\"%s\" partId=%d stateId=%d",
-                        themeClassName, iPartId, iStateId);
-                }
-                return S_OK;
+                DebugLog(L"[GlassCore][UxTheme] DTB immersive-glass: class=\"%s\" partId=%d stateId=%d handled=%d",
+                    themeClassName, iPartId, iStateId, handled ? 1 : 0);
             }
+
+            if (handled)
+                return S_OK;
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
         }
 
