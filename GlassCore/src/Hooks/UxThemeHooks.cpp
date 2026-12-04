@@ -184,6 +184,12 @@ namespace GlassCore::Hooks::UxThemeHooks
     static bool   s_enableThemeDtexIatArmed{ false };
     static bool   s_enableThemeDttexDetourArmed{ false };
     thread_local HWND g_etwMenuHwnd = nullptr;
+    // Themed (UAH) menu-bar: ETW-Detour включён, но обрабатываем только ветку
+    // caller==uxtheme && ETO_OPAQUE (LogViewer-9: фоны пунктов part 8 не приходят
+    // в DrawThemeBackground — uxtheme рисует их непрозрачным ExtTextOutW;
+    // классическая user32-логика перечерчивания в UAH-сессии не должна срабатывать).
+    thread_local bool s_etwMenuBarActive = false;
+    thread_local bool s_etwThemedBarUxOnly = false;
     // ------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------
@@ -384,19 +390,48 @@ namespace GlassCore::Hooks::UxThemeHooks
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(true);
         EnableThemeHooks(true);
 
-        // Classic (нет visual styles): user32 рисует текст через ExtTextOutW — как MN_SIZEWINDOW Classic.
-        if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
+        if (menuOwnerHwnd)
         {
-            SetCurrentMenuHwnd(menuOwnerHwnd);
-            EnableExtTextOutHook(true);
+            const bool themed = Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu");
+            if (!themed)
+            {
+                // Classic (нет visual styles): user32 рисует текст через ExtTextOutW — как MN_SIZEWINDOW Classic.
+                SetCurrentMenuHwnd(menuOwnerHwnd);
+                EnableExtTextOutHook(true);
+                s_etwMenuBarActive = true;
+                s_etwThemedBarUxOnly = false;
+            }
+            else
+            {
+                // Themed (UAH), фикс LogViewer-9: фоны пунктов меню-бара не приходят
+                // в DrawThemeBackground (part 8 = 0 вызовов) — uxtheme красит их
+                // ExtTextOutW(ETO_OPAQUE) с непрозрачным фоном. Включаем ETW-детур
+                // строго для uxtheme-ветки MyExtTextOutW: ETO_OPAQUE → BLACKNESS
+                // (под пунктом — стекло); user32 и прочие caller'ы в UAH-сессии —
+                // passthrough (классическая логика перечерчивания не мешает).
+                EnableExtTextOutHook(true);
+                s_etwMenuBarActive = true;
+                s_etwThemedBarUxOnly = true;
+            }
         }
     }
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
-        if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
+        // Симметрично Begin: выключаем ETW-детур, если bracket его включал, —
+        // даже если IsThemed уже изменился (смена темы между Draw и Draw-End
+        // не должна оставлять детур подвешенным).
+        if (s_etwMenuBarActive)
         {
             EnableExtTextOutHook(false);
+            s_etwMenuBarActive = false;
+        }
+        if (s_etwThemedBarUxOnly)
+        {
+            s_etwThemedBarUxOnly = false;
+        }
+        else if (menuOwnerHwnd)
+        {
             SetCurrentMenuHwnd(nullptr);
         }
 
@@ -823,10 +858,27 @@ namespace GlassCore::Hooks::UxThemeHooks
 
         if (callerModule == hUxTheme && options == ETO_OPAQUE && lprect)
         {
+            // Фикс LogViewer-9: непрозрачный фон пункта themed меню-бара
+            // (uxtheme ExtTextOutW + ETO_OPAQUE) → BLACKNESS, под пунктом
+            // проступает стекло (паритет BWM MenuBar). Текст не теряется:
+            // текст пунктов приходит отдельным DrawTextExW → MyDrawTextExW →
+            // DrawTextWithAlpha (LogViewer-9: 13/13 пунктов). Лог — видимость
+            // фикса в следующем капте.
+            DebugLog(
+                L"[GlassCore][UxThemeHooks] MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS "
+                L"rect=[%d,%d,%d,%d] bk=0x%06X c=%u themedBar=%d",
+                lprect->left, lprect->top, lprect->right, lprect->bottom,
+                static_cast<unsigned>(hdc ? GetBkColor(hdc) : 0), c,
+                s_etwThemedBarUxOnly ? 1 : 0);
             PatBlt(hdc, lprect->left, lprect->top,
                 lprect->right - lprect->left, lprect->bottom - lprect->top, BLACKNESS);
             return TRUE;
         }
+
+        // Themed меню-бар: bracket включил детур только под фоны uxtheme —
+        // user32 и прочие caller'ы в UAH-сессии идут в оригинал напрямую.
+        if (s_etwThemedBarUxOnly && callerModule != hUxTheme)
+            return g_actualExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);
 
         if (callerModule != hUser32)
             return g_actualExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);

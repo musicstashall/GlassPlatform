@@ -642,3 +642,49 @@ cls="…" dcSize=%dx%d` (WindowFromDC строго внутри вызова + �
 изменилось (правка — только формат лога); зонд по-прежнему `_DEBUG` +
 опциональное включение; фон бара (part 7) и путь `DrawTextWithAlpha` не
 трогались; ни один API-ховер-гейт не расширялся.
+
+**Фикс — ETW-детур для themed меню-бара (решение round 3, без round-4 капта):**
+
+Симптом от пользователя: «общий фон меню очищен в Glass, фоны кнопок остаются
+в дефолте, текст не просвечивает — рисуется в Glass». С учётом вердикта H2
+(тайлы пунктов не доезжают до экрана BitBlt/StretchBlt'ами) единственный
+непрозрачный путь uxtheme для фонов пунктов, не виденный зонду —
+`ExtTextOutW(ETO_OPAQUE)`: ETO_OPAQUE заполняет lprect текущим BkColor (белый,
+см. белые FillRect text-размера) и рисует текст одним вызовом. ExtTextOut не
+входил в маску `DDH_MenuBarBackgroundProbe`, а BWM-паритетная ветка
+`caller==uxtheme && ETO_OPAQUE → PatBlt(BLACKNESS)` в `MyExtTextOutW` уже
+существовала, но ETW-детур включался **только для classic** меню-баров
+(`BeginMenuBarUxThemeDraw`: `!IsThemed`). Для themed (UAH) баров фон пунктов
+шёл мимо перехвата → «остаются в дефолте».
+
+**Правка (`UxThemeHooks.cpp`, продуктовый код, не `_DEBUG`):**
+
+1. `BeginMenuBarUxThemeDraw`: для themed-баров тоже включает ETW-детур, но с
+   thread_local-флагом `s_etwThemedBarUxOnly` — в `MyExtTextOutW` активна
+   только uxtheme-ветка (ETO_OPAQUE → BLACKNESS + лог), user32 и прочие
+   caller'ы в UAH-сессии — passthrough (классическая логика перечерчивания
+   не должна срабатывать во время UAH-рисования).
+2. `EndMenuBarUxThemeDraw`: симметричное выключение по `s_etwMenuBarActive`
+   (детур не зависнет, даже если `IsThemed` переключился между Begin/End).
+3. Лог в uxtheme-ветке: `MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS
+   rect=[…] bk=0x… c=… themedBar=…` — видимость фикса в следующем капте.
+
+**Почему текст не теряется (return TRUE — swallow как в BWM):** текст пунктов
+меню приходит отдельным `DrawTextExW → MyDrawTextExW → DrawTextWithAlpha`
+(LogViewer-9: 13/13 пунктов; комментарий #126 в этом же файле). `c=%u` в логе
+позволит увидеть, если uxtheme когда-нибудь передаст текст внутри ETO_OPAQUE.
+
+**Границы:** classic-путь не изменён; гейты — Full-инъекция + backdrop allowed
+(`IsMenuBarGlassCustomizationEnabled`) + bracket WM_UAHDRAWMENU* + caller=
+uxtheme + ETO_OPAQUE; ref-count детура как у classic; продуктовое поведение
+вне меню-бара не меняется.
+
+**Ожидания по следующему капту (GUIMenu.exe):**
+
+- Строки `MyExtTextOutW uxtheme ETO_OPAQUE → BLACKNESS rect=[…3,26,46,45…]
+  themedBar=1` на каждый пункт (включая hot-фазы 0x140/0x180) → фон пунктов
+  на экране должен стать стеклянным (как общий фон бара).
+- Строок нет, фон всё ещё «дефолтный» → uxtheme красит пункты другим
+  невиденным API (вероятно DIB-blit тайлов: StretchDIBits/SetDIBitsToDevice/
+  PatBlt вне маски) — следующий шаг: round-4 капт (hdcWin/dcSize текста уже
+  в логе) + расширение маски зонда на DIB-blit'ы.
