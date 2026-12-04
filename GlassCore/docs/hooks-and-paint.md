@@ -1003,3 +1003,36 @@ GUIMenu-only диагностические функции, обходы bracket
 native DT_CALCRECT в MyDrawTextExW. Обычные Begin/End измерения восстановлены
 без условного обхода. Отдельный kMenuBarThemeRouteProbe остаётся выключенным:
 он относится к незакрытому исследованию фонов, не к геометрии.
+
+### API Monitor: LogViewer-Win10-11
+
+Экспорт API Monitor, не лог платформы; 1098 записей (номера #99..1196),
+колонки Module/API/Return/Error/Duration. В Module нет Glass DLL, но по
+этому одному факту нельзя утверждать, что платформа не работала: настройки
+фильтров неизвестны. Снимок содержит COLOR_WINDOW=FFFFFF, BTNFACE=F0F0F0.
+Корень GUIMenu HWND=0xBC04C4, Edit=0x3C0406.
+
+UxTheme caller: 22 DrawTextExW (3 CALCRECT, 19 paint), 11 BitBlt — все
+396×276, 3 ExtTextOutW — ETO_OPAQUE, NULL text/count0, номера 235/332/927.
+Их BkColor=15790320 (F0F0F0); встречаются после проходов трёх текстов.
+Значения x=3,y=45 не доказывают геометрию заливки: ETO_OPAQUE использует
+RECT, а экспорт содержит лишь указатели RECT, не значения. Нельзя считать
+эти вызовы доказательством фона отдельных пунктов. При repaint/hover текстов
+#479/#548/#571 и далее аналогичных ETO_OPAQUE рядом нет.
+
+#159 GetDCEx владельца возвращает DC 0x47010BA5; далее #168/191/214
+рисуют Файл/Правка/Справка с TRANSPARENT. USER32 IntersectClipRect:
+(10,28,39,43), (53,28,93,43), (107,28,153,43), то есть размеры текста
+29/40/46×15. #183 и аналогичные ExtTextOutW ETO_GLYPH_INDEX — вывод глифов,
+а не нечитаемые/повреждённые строки.
+
+11 BitBlt UxTheme относятся к поверхности 396×276, соответствующей Edit;
+например #498 GetDCEx(Edit) → #505 compatible DC → #506 bitmap396×276
+→ #536 BitBlt в этот DC. Не считать их тайлами menu bar.
+В экспорте нет DrawThemeBackground/Ex, AlphaBlend, TransparentBlt,
+PatBlt, StretchDIBits, SetDIBitsToDevice, GdiDrawStream/NtGdiDrawStream.
+Без перечня включённых API отсутствие не доказывает, что путь не используется.
+Следующий полезный материал из API Monitor: покрытие UxTheme exports и
+низкоуровневого GDI draw-stream (если доступно), стек вызова перерисовки
+пункта и раскрытые RECT у #235/332/927; уточнить, была ли платформа включена.
+Код перехватов по этому экспорту не менялся.
