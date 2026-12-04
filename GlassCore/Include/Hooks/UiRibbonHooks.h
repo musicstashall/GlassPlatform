@@ -3,7 +3,7 @@
 
 namespace GlassCore::UiRibbon
 {
-    // NetUIHWND → GlassControlKind::NetUI; оболочка ленты → NetUiToolWindow (маркер в NetUISubclass, attach с NetUIHWND в WinEvent).
+    // NetUIHWND → GlassControlKind::NetUI; оболочка ленты → NetUiToolWindow (маркер в NetUIHost, attach с NetUIHWND в WinEvent).
     // IAT только UIRibbon.dll (имя файла проверяется), одна сессия BeginPaint/EndPaint для обоих kind.
     // Без хука SelectObject в UxTheme.dll (ломал шрифты процесса).
     //

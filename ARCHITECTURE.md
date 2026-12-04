@@ -109,7 +109,7 @@ Install root: каталог exe/DLL.
 - **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*
 - **ComboLBoxSubclassProc** — субкласс ComboLBox: WM_PAINT, WM_MOUSEMOVE, WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN
 - **ComboBoxSubclassProc** — субкласс ComboBox: WM_LBUTTONDOWN → AnimateWindow hook
-- **ControlTracker** — Attach SubclassProc для Button, Edit, Static, ListView, ToolBar, Rebar, DirectUI
+- **Controls** — `*_Attach` из `WinEventHandler`: `*Subclass` (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar) ставят `SetWindowSubclass`, `*Host` (Button, Edit, ListView, ToolBar, DirectUI и др.) — только `GlassMarkWindow` + учёт HWND
 - **UiDispatcher** — thread-local диспетчер, гарантирует выполнение в GUI-потоке
 
 **Именование исходников WndCompat — явное правило (`*Host.cpp` vs `*Subclass.cpp`):**

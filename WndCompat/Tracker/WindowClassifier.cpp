@@ -633,7 +633,7 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
 
     // 4b. Popup ленты Office — WinEvent: WindowRole::Control (как DirectUI).
     //      Top-level не проходит IsControlWindow (нет WS_CHILD); без этого шага попадали бы в Root.
-    //      CREATE на shell не обрабатывается отдельно: NetUiToolWindow_Attach из NetUI_Attach (NetUISubclass).
+    //      CREATE на shell не обрабатывается отдельно: NetUiToolWindow_Attach из NetUI_Attach (NetUIHost).
     {
         const ControlKind ribbonPopupKind = GetControlKind(cls);
         if (ribbonPopupKind == ControlKind::NetUiToolWindow)

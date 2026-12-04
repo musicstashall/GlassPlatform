@@ -1,5 +1,5 @@
 #include "WndPch.h"
-#include "ProgressBarSubclass.h"
+#include "ProgressBarHost.h"
 #include <GlassControlKind.h>
 #include <algorithm>
 #include <mutex>

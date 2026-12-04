@@ -4,10 +4,10 @@
 // Маркер GlassControlKind::Header используется в OnBeginPaintGlobal для определения
 // набора хуков (themed vs unthemed).
 //
-// Образец: ListViewSubclass.cpp
+// Образец: ListViewHost.cpp
 
 #include "WndPch.h"
-#include "HeaderSubclass.h"
+#include "HeaderHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 

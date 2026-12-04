@@ -4,11 +4,16 @@
 #include "KbxLabelSubclass.h"
 #include <GlassMessages.h>
 #include <TooltipEventProvider.h>
+#include <Helpers/SwcaBackdrop.h>
+#include <Helpers/SystemHelper.h>
+#include <dwmapi.h>
 #include <Tracker/WinEventHandler.h>
 
 #include <algorithm>
 #include <mutex>
 #include <vector>
+
+#pragma comment(lib, "dwmapi.lib")
 
 namespace
 {
@@ -29,35 +34,78 @@ namespace
         return std::find(g_kbxWindows.begin(), g_kbxWindows.end(), hWnd) != g_kbxWindows.end();
     }
 
+    // Вызывается строго на потоке-владельце hWnd ПОСЛЕ RemoveWindowSubclass.
+    void RestoreDetachedKbxLabelWindow(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return;
+
+        const WndCompat::Tooltip::TooltipEventProvider* const p = WndCompat::Tooltip::GetTooltipEventProvider();
+        const bool shutdown = WndCompat::IsShuttingDown();
+        bool restoredViaCore = false;
+
+        if (p && p->OnKbxLabelSubclassDetached)
+        {
+            p->OnKbxLabelSubclassDetached(hWnd, static_cast<BOOL>(shutdown));
+            restoredViaCore = true;
+        }
+        else
+        {
+            Shared::SwcaBackdrop::SetImmersiveDarkMode(hWnd, FALSE);
+            Shared::SwcaBackdrop::SetWindowBackdrop(hWnd, FALSE, 0, 0);
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hWnd);
+
+            if (Shared::SystemHelper::g_buildNumber >= 22000)
+            {
+                const DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_DEFAULT;
+                (void)DwmSetWindowAttribute(
+                    hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+                const COLORREF defBorder = DWMWA_COLOR_DEFAULT;
+                (void)DwmSetWindowAttribute(
+                    hWnd, DWMWA_BORDER_COLOR, &defBorder, sizeof(defBorder));
+            }
+
+            SetWindowPos(hWnd, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                SWP_NOOWNERZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);
+
+            InvalidateRect(hWnd, nullptr, TRUE);
+        }
+
+        DebugLog(DBG_IMPORTANT,
+            L"[WndCompat][KbxLabel] RestoreDetachedKbxLabelWindow: hwnd=0x%p viaCore=%d shutdown=%d",
+            hWnd, restoredViaCore ? 1 : 0, shutdown ? 1 : 0);
+    }
+
     LRESULT CALLBACK KbxLabelSubclassProc(
         HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
     {
+        (void)uIdSubclass;
+        (void)dwRefData;
         const WndCompat::Tooltip::TooltipEventProvider* const p = WndCompat::Tooltip::GetTooltipEventProvider();
 
         if (uMsg == WndCompat::WM_GLASS_DETACH_KBXLABEL)
         {
             WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
-            if (p && p->OnKbxLabelSubclassDetached)
-                p->OnKbxLabelSubclassDetached(hWnd, static_cast<BOOL>(wParam != 0));
             KbxLabel_RemoveFromList(hWnd);
             RemoveWindowSubclass(hWnd, KbxLabelSubclassProc, WndCompat::kKbxLabelSubclassId);
-            WndCompat::WinEventHook_SignalDetachComplete();
+            RestoreDetachedKbxLabelWindow(hWnd);
+            if (wParam != 0)
+                WndCompat::WinEventHook_SignalDetachComplete();
             return 0;
         }
-
-        if (WndCompat::IsShuttingDown())
-            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 
         if (uMsg == WM_NCDESTROY)
         {
             WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
-            if (p && p->OnKbxLabelSubclassDetached)
-                p->OnKbxLabelSubclassDetached(hWnd, FALSE);
             KbxLabel_RemoveFromList(hWnd);
             RemoveWindowSubclass(hWnd, KbxLabelSubclassProc, WndCompat::kKbxLabelSubclassId);
             return DefSubclassProc(hWnd, uMsg, wParam, lParam);
         }
+
+        if (WndCompat::IsShuttingDown())
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 
         if (uMsg == WM_PAINT)
         {
@@ -127,35 +175,71 @@ namespace WndCompat
         std::vector<HWND> copy;
         {
             std::lock_guard lock(g_kbxMutex);
-            copy = g_kbxWindows;
+            copy.swap(g_kbxWindows);
         }
 
         const DWORD selfTid = GetCurrentThreadId();
-        DebugLog(DBG_IMPORTANT,
-            L"[WndCompat][KbxLabel] KbxLabel_DetachAll: отслеживалось %zu hwnd, поток=%u",
-            copy.size(), static_cast<unsigned>(selfTid));
+        unsigned sameOk = 0;
+        unsigned crossPosted = 0;
+        unsigned postFailed = 0;
+
         for (HWND h : copy)
         {
-            if (!IsWindow(h))
+            if (!h || !IsWindow(h))
                 continue;
 
             if (GetWindowThreadProcessId(h, nullptr) == selfTid)
-                RemoveWindowSubclass(h, KbxLabelSubclassProc, kKbxLabelSubclassId);
+            {
+                DWORD_PTR refData = 0;
+                const bool hadSubclass =
+                    GetWindowSubclass(h, KbxLabelSubclassProc, kKbxLabelSubclassId, &refData) != FALSE;
+                WndCompat::UnregisterTextGlowClientWithGlassCore(h);
+                if (hadSubclass)
+                    RemoveWindowSubclass(h, KbxLabelSubclassProc, kKbxLabelSubclassId);
+                RestoreDetachedKbxLabelWindow(h);
+                ++sameOk;
+            }
             else
             {
                 WinEventHook_RegisterPendingDetach();
-                BOOL posted = PostMessageW(h, WM_GLASS_DETACH_KBXLABEL, 0, 0);
+                const BOOL posted = PostMessageW(h, WM_GLASS_DETACH_KBXLABEL, 1, 0);
                 if (!posted)
                 {
                     WinEventHook_SignalDetachComplete();
-                    DebugLog(L"[WndCompat][KbxLabel] KbxLabel_DetachAll: PostMessageW FAILED for 0x%p", h);
+                    ++postFailed;
+                    DebugLog(DBG_IMPORTANT,
+                        L"[WndCompat][KbxLabel] KbxLabel_DetachAll: PostMessageW FAILED for 0x%p", h);
+                }
+                else
+                {
+                    ++crossPosted;
                 }
             }
         }
 
-        {
-            std::lock_guard lock(g_kbxMutex);
-            g_kbxWindows.clear();
-        }
+        DebugLog(DBG_IMPORTANT,
+            L"[WndCompat][KbxLabel] KbxLabel_DetachAll: отслеживалось %zu hwnd, поток=%u, "
+            L"sameOk=%u crossPosted=%u postFailed=%u",
+            copy.size(), static_cast<unsigned>(selfTid), sameOk, crossPosted, postFailed);
+    }
+
+    bool KbxLabel_ForceDetachSubclass(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return false;
+        if (GetWindowThreadProcessId(hWnd, nullptr) != GetCurrentThreadId())
+            return false;
+
+        DWORD_PTR refData = 0;
+        if (!GetWindowSubclass(hWnd, KbxLabelSubclassProc, kKbxLabelSubclassId, &refData))
+            return false;
+
+        WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
+        KbxLabel_RemoveFromList(hWnd);
+        if (!RemoveWindowSubclass(hWnd, KbxLabelSubclassProc, kKbxLabelSubclassId))
+            return false;
+
+        RestoreDetachedKbxLabelWindow(hWnd);
+        return true;
     }
 }

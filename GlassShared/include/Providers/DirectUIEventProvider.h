@@ -5,7 +5,7 @@ namespace WndCompat::DirectUI
 {
     // Провайдер событий DirectUIHWND.
     // Заполняется в GlassCore::Engine (через GlassCore_GetProviders),
-    // потребляется в DirectUISubclass.cpp (Attach/Detach) и в субклассе WM_PAINT при наличии.
+    // потребляется в DirectUIHost.cpp (Attach/Detach) и в субклассе WM_PAINT при наличии.
     struct DirectUIEventProvider
     {
         // Устанавливает thread_local g_paintingDUI = hWnd в GlassCore.

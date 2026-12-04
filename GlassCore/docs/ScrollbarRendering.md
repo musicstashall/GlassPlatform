@@ -240,7 +240,7 @@ IAT на comctl32 ставится лениво и **живёт весь про�
 ### 15.1. «Пирог» шапки общего диалога — аттачи в PopupOnly запрещены полностью
 - Новый гейт `WindowClassifier::IsCommonDialogHeaderPieWindow(hWnd)`: true, если цепочка GA_ROOT — это `#32770`/`CabinetWClass`/`ExploreWClass` (диалог/проводник), либо любое окно под `Breadcrumb Parent` (крошки). Flyout-попапы (GA_ROOT == сам попап, например «Настройки вида» 0x771230) НЕ попадают под гейт.
 - `WinEventHandler`: ветка ToolBar/Atl_ToolBar/Wtl_SearchBand — skip + лог `skip (PopupOnly dialog-header π)` до any attach (ранее — attach внутри ViewControlClass в диалоге); ветка ReBar — идентичный skip (раньше была и так Full-only, теперь явно); `TryResolveGlassMarkKind` для catch-up marking — тот же skip.
-- `ToolBar_Attach` (ToolbarSubclass.cpp): та же проверка первой строкой — страховка от обхода через `BackdropPolicyRescan` / synthetic CREATE.
+- `ToolBar_Attach` (ToolbarHost.cpp): та же проверка первой строкой — страховка от обхода через `BackdropPolicyRescan` / synthetic CREATE.
 - `ToolBar_Detach`/TextGlow не менялись: Pie-окна просто никогда не получают маркер `Toolbar`/`TextGlow Register` в PopupOnly, т.е. нет ни сессий провайдеров, ни регистрации glow-клиентов.
 - `Rebar_Attach` — был и остаётся Full-only; в PopupOnly rebar «пирога» этот код не исполнял и раньше.
 - Full-режим не затронут нигде (гейты только в ветках `!isFull` + полная проверка в `ToolBar_Attach` по `WinEventHook_GetMode()`).

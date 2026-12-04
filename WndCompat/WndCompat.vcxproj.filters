@@ -39,37 +39,34 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="Controls\ButtonSubclass.cpp">
-      <Filter>Controls</Filter>
-    </ClCompile>
-    <ClCompile Include="Controls\ControlNameSubclass.cpp">
+    <ClCompile Include="Controls\ButtonHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
     <ClCompile Include="Controls\DateTimePickerSubclass.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\DirectUISubclass.cpp">
+    <ClCompile Include="Controls\DirectUIHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\EditSubclass.cpp">
+    <ClCompile Include="Controls\EditHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\HeaderSubclass.cpp">
+    <ClCompile Include="Controls\HeaderHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\ListBoxSubclass.cpp">
+    <ClCompile Include="Controls\ListBoxHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\ListViewSubclass.cpp">
+    <ClCompile Include="Controls\ListViewHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
     <ClCompile Include="Controls\MonthCalSubclass.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\NetUISubclass.cpp">
+    <ClCompile Include="Controls\NetUIHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\ProgressBarSubclass.cpp">
+    <ClCompile Include="Controls\ProgressBarHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
     <ClCompile Include="Controls\TCoolBarSubclass.cpp">
@@ -84,22 +81,22 @@
     <ClCompile Include="Controls\StaticSubclass.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\StatusBarSubclass.cpp">
+    <ClCompile Include="Controls\StatusBarHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\TabControlSubclass.cpp">
+    <ClCompile Include="Controls\TabControlHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\CustomTabSubclass.cpp">
+    <ClCompile Include="Controls\CustomTabHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\ToolbarSubclass.cpp">
+    <ClCompile Include="Controls\ToolbarHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\TrackBarHost.cpp">
+    <ClCompile Include="Controls\TrackBarSubclass.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
-    <ClCompile Include="Controls\TreeViewSubclass.cpp">
+    <ClCompile Include="Controls\TreeViewHost.cpp">
       <Filter>Controls</Filter>
     </ClCompile>
     <ClCompile Include="Controls\UpDownHost.cpp">
@@ -217,28 +214,25 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Controls\ButtonSubclass.h">
+    <ClInclude Include="Controls\ButtonHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\ControlNameSubclass.h">
+    <ClInclude Include="Controls\DirectUIHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\DirectUISubclass.h">
+    <ClInclude Include="Controls\EditHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\EditSubclass.h">
+    <ClInclude Include="Controls\HeaderHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\HeaderSubclass.h">
-      <Filter>Controls</Filter>
-    </ClInclude>
-    <ClInclude Include="Controls\ListViewSubclass.h">
+    <ClInclude Include="Controls\ListViewHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
     <ClInclude Include="Controls\MonthCalSubclass.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\NetUISubclass.h">
+    <ClInclude Include="Controls\NetUIHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
     <ClInclude Include="Controls\TCoolBarSubclass.h">
@@ -253,19 +247,19 @@
     <ClInclude Include="Controls\StaticSubclass.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\TabControlSubclass.h">
+    <ClInclude Include="Controls\TabControlHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\CustomTabSubclass.h">
+    <ClInclude Include="Controls\CustomTabHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\ToolbarSubclass.h">
+    <ClInclude Include="Controls\ToolbarHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\TrackBarHost.h">
+    <ClInclude Include="Controls\TrackBarSubclass.h">
       <Filter>Controls</Filter>
     </ClInclude>
-    <ClInclude Include="Controls\TreeViewSubclass.h">
+    <ClInclude Include="Controls\TreeViewHost.h">
       <Filter>Controls</Filter>
     </ClInclude>
     <ClInclude Include="Controls\UpDownHost.h">

@@ -1,5 +1,5 @@
 #include "WndPch.h"
-#include "DirectUISubclass.h"
+#include "DirectUIHost.h"
 #include <WndCompat.h>
 #include <DirectUIEventProvider.h>
 #include <RootEventProvider.h>
