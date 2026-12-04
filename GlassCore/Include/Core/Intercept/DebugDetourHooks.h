@@ -105,6 +105,18 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // Только DirectUI (dui70): Element::PaintBackground — для сравнения с GDI-трассировкой.
     inline constexpr uint64_t DDH_Dui70BackgroundProbe = DDH_PaintBackground;
 
+    // Зонд фонов кнопок меню-бара (LogViewer-7, Win10/Regedit): фоны пунктов
+    // (part 8) не вызывают DrawThemeBackground вообще — в bracket'ах
+    // WM_UAHDRAWMENU* (детур attached, лог called: до всех гейтов) видны только
+    // текст (DrawTextExW) и фон бара (part 7). Маска ловит альтернативные пути
+    // отрисовки фона кнопки: DTBEx (продуктовый детур есть только в сессии
+    // DirectUI!), запросы цветов темы и ручные заливки кистью. ВНИМАНИЕ: слот 22
+    // конфликтует с DTBEx-детуром DirectUIHooks при активной сессии DirectUIHWND —
+    // включать только в капте без DirectUI (Regedit).
+    inline constexpr uint64_t DDH_MenuBarBackgroundProbe =
+        DDH_DrawThemeBackgroundEx | DDH_GetThemeColor |
+        DDH_CreateSolidBrush | DDH_GetSysColorBrush | DDH_FillRect;
+
 #if defined(_DEBUG)
     // Включает или выключает перехват для каждого установленного в mask бита.
     // На слот ведётся ref-count: повторный SetEnabled(..., true) требует столько же false.

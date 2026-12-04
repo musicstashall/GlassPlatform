@@ -97,6 +97,20 @@ namespace WndCompat
             DebugLog(L"[WndCompat][MenuOwner] WM_UAH DRAW 0x%04x hwnd=0x%p wParam=0x%p lParam=0x%p",
                 uMsg, hWnd, (void*)wParam, (void*)lParam);
 
+            // LogViewer-7: для сопоставления «ховер → API отрисовки фона» dump'им
+            // rcItem/itemAction/itemState пункта (WM_UAHDRAWMENUITEM:
+            // lParam=DRAWITEMSTRUCT*; флаги ODS_* — в itemState: ODS_SELECTED,
+            // ODS_HOTLIGHT и т.д.). Фон пункта (part 8) через DrawThemeBackground
+            // не приходит — ищем путь в DDH_MenuBarBackgroundProbe; rcItem+состояние
+            // свяжут вызовы отрисовки с конкретным пунктом.
+            if (uMsg == WM_UAHDRAWMENUITEM && lParam)
+            {
+                const auto* dis = reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+                DebugLog(L"[WndCompat][MenuOwner] UAHITEM rcItem=(%d,%d,%d,%d) itemAction=0x%X itemState=0x%08X",
+                    dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom,
+                    dis->itemAction, dis->itemState);
+            }
+
             auto provider = WndCompat::Menu::GetMenuEventProvider();
             bool beginCalled = false;
             if (provider && provider->OnMenuBarUxThemeDrawBegin)

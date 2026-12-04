@@ -1063,7 +1063,11 @@ namespace GlassCore::Root
 #if defined(_DEBUG)
 #endif
         /*using namespace Hooks::DebugDetourHooks;
-        (void)SetEnabled(DDH_All, true);*/
+        (void)SetEnabled(DDH_All, true);
+        // Зонд фонов кнопок меню-бара (LogViewer-7): раскомментировать в Debug-сборке
+        // на время капта «меню-бар Regedit» — см. docs/hooks-and-paint.md,
+        // секция «Меню-бар: фоны кнопок минуют маршрутизацию».
+        (void)SetEnabled(DDH_MenuBarBackgroundProbe, true);*/
         // Предпрогрев IAT точки входа для динамического SETBKCOLOR
         // (BWM window / caller == EntryPoint): холодный скан PE уходит из первого кадра.
         if (void* ep = GlassCore::ModuleHandler::g_entryPointModule)
