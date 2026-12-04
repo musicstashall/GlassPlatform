@@ -16,6 +16,19 @@
 //
 // Иконки без альфа-канала:
 //   ApplyBlackKeyAlpha (аналог BWM GdipCreateBitmapAlpha) + GdiAlphaBlend.
+//
+// Диспетчер устройств (mmc.exe, Win10) — лог LogViewer.txt от 2026-12-04
+// (зонд DebugDetour, слоты DrawTextW/DrawTextExW при создании окна):
+//   весь GDI-текст окна приходит через IAT DrawTextExW модуля uxtheme.dll
+//   (303 из 307 вызовов, caller UxTheme.dll: SysTreeView32, MMCChildFrm,
+//   ToolbarWindow32, msctls_statusbar32, MMCMainFrame, #32769); текст
+//   DirectUI-полосы — через IAT DrawTextW модуля dui70.dll (DirectUIHooks).
+//   Растеризация зафиксирована только через слот uxtheme DrawTextExW;
+//   перехват DTTEx на comctl32 путь MMC не покрывает (симптом: текст не
+//   рисуется), поэтому для themed TreeView слот uxtheme DrawTextExW
+//   включается и в ветке без Glow наряду с DTTEx
+//   (EnableTreeViewHooksForModule); вложенность двух преобразований
+//   исключает g_textInkTransformDepth.
 
 #include "CorePch.h"
 
@@ -60,6 +73,15 @@ namespace GlassCore::TreeViewControl
     thread_local WndCompat::Menu::IconBackgroundColorRemoval g_treeIconRemoval{};
 
     static std::atomic<bool> g_shutdown{ false };
+
+    // Защита от реентрантности ink-преобразований (Overall_MyDrawThemeTextEx /
+    // Overall_MyDrawTextExW): пока внутри хука идёт DrawThemeContent (DTTEx)
+    // или DrawTextWithAlpha (#126), uxtheme может повторно войти в тот же
+    // IAT-слот DrawTextExW (memory DC, послойный рендер). Вложенный вызов
+    // при depth > 0 уходит сразу в orig — без двойного ink и без рекурсии.
+    // Образец — FormsHooksDrawText.cpp (s_inCustomTabDrawTextAlpha),
+    // RenderText.cpp (s_drawTextWithAlphaDepth).
+    thread_local unsigned g_textInkTransformDepth = 0;
 
     // =========================================================================
     //  Helpers
@@ -375,6 +397,13 @@ namespace GlassCore::TreeViewControl
             work.dwSize = sizeof(DTTOPTS);
         work.dwFlags |= DTT_COMPOSITED;
 
+        // Внутри буфера orig DTTEx растеризует текст через IAT DrawTextExW
+        // модуля uxtheme — в ветке без Glow слот занят хуком того же файла;
+        // вложенный Overall_MyDrawTextExW уходит в orig по
+        // g_textInkTransformDepth (без двойного ink).
+        ++g_textInkTransformDepth;
+        const auto popTextInkDepth = wil::scope_exit([]() noexcept { --g_textInkTransformDepth; });
+
         return GlassCore::Text::DrawThemeContent(
             hdc,
             *pRect,
@@ -516,6 +545,22 @@ namespace GlassCore::TreeViewControl
         if (lpdtp)
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
 
+        // Измерения (DT_CALCRECT) и правка строки (DT_MODIFYSTRING) — в orig:
+        // ink-проход результат измерения не меняет, а на потоке измерений
+        // только тратит буферизованный paint (лог LogViewer.txt 2026-12-04:
+        // на перерисовку дерева ~216 измерений format=0xC00 против ~20
+        // отрисовок format=0x800).
+        if ((format & (DT_CALCRECT | DT_MODIFYSTRING)) != 0)
+            return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
+
+        // Вложенный вызов внутри собственного преобразования DTTEx/#126 —
+        // без двойного ink (см. g_textInkTransformDepth).
+        if (g_textInkTransformDepth > 0)
+            return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
+
+        ++g_textInkTransformDepth;
+        const auto popTextInkDepth = wil::scope_exit([]() noexcept { --g_textInkTransformDepth; });
+
         int result = 0;
         if (!FAILED(GlassCore::Text::DrawTextWithAlpha(hdc, lpchText, cchText, lprc, format, result)))
             return result;
@@ -614,6 +659,10 @@ namespace GlassCore::TreeViewControl
     //                     + если IsThemed → DTB и ровно одна текстовая ветка:
     //                       Glow → DrawTextExW (uxtheme); иначе → DrawThemeTextEx (comctl32).
     //   g_comctl32Legacy: ExtTextOutW
+    //   Дополнение Glass (лог 2026-12-04, mmc.exe «Диспетчер устройств»):
+    //   в ветке без Glow дополнительно DrawTextExW на uxtheme — дерево
+    //   диспетчера устройств приходит через этот слот, минуя DrawThemeTextEx
+    //   comctl32 (см. комментарий внутри EnableTreeViewHooksForModule).
 
     static void EnableTreeViewHooksForModule(
         HWND hWnd,
@@ -649,6 +698,18 @@ namespace GlassCore::TreeViewControl
             if (!glow || (!hUx && glow))
             {
                 EnableHooksOnModule(callerMod, OHK_DRAWTHEMETEXTEX, enable);
+
+                // Лог LogViewer.txt 2026-12-04 (mmc.exe «Диспетчер устройств», Win10):
+                // растеризация текста дерева зафиксирована зондом только через
+                // IAT DrawTextExW модуля uxtheme (caller UxTheme.dll — 303 из 307
+                // вызовов); перехват DTTEx на comctl32 этот путь не покрывает.
+                // Фон TreeView уже прозрачный (DTB → BLACKNESS), поэтому без
+                // перехвата слота uxtheme оригинальная растеризация остаётся
+                // на стекле — текст невидим. Слот хукается только на время
+                // paint-сессии дерева; вложенность с преобразованием DTTEx
+                // исключает g_textInkTransformDepth.
+                if (hUx)
+                    EnableHooksOnModule(hUx, OHK_DRAWTEXTEX, enable);
             }
             else
                 EnableHooksOnModule(hUx, OHK_DRAWTEXTEX, enable);

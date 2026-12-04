@@ -4,7 +4,9 @@
 //
 // Ключевые точки:
 //   MN_SIZEWINDOW   — определение типа меню, применение эффектов (CallOnce per HWND)
-//   WM_PAINT/PRINT  — включение ETW-хуков (Classic) вокруг отрисовки (сабкласс живёт до WM_NCDESTROY)
+//   WM_PAINT/PRINT  — включение ETW-хуков (Classic) и uxhooks-bracket'а (Immersive/
+//                     TraverseLog — фоновая DTB-волна попапа) вокруг отрисовки
+//                     (сабкласс живёт до WM_NCDESTROY)
 //   WM_NCPAINT      — отрисовка non-client области только для Immersive/TraverseLog
 //   WM_ERASEBKGND   — залить фон чёрным для всех типов (PatBlt BLACKNESS)
 //
@@ -478,6 +480,34 @@ namespace
 
                 return result;
             }
+
+            // Immersive/TraverseLog (Taskbar ExplorerFrame): фоновая DTB-волна
+            // (part 14/15/10) приходит внутри WM_PAINT попапа, ВНЕ WM_DRAWITEM —
+            // OnOwnerDrawBegin/End (единственный setter uxhooks для Immersive) её
+            // не покрывает. Без bracket'а IsUxHooksEnabled()==false и
+            // MyDrawThemeBackground тихо отпускает волну системному uxtheme, который
+            // красит непрозрачный фон темы (0xEEEEEE / 0x2B2B2B, class="Menu") поверх
+            // BLACKNESS из WM_ERASEBKGND — меню непрозрачно в обеих темах Windows
+            // (LogViewer-Lite-3/Dark-3/probe-Lite: ноль строк BLACKNESS/passthrough).
+            // Bracket пропускает волну через HandleDrawThemeBackground: фоновые части
+            // уходят в BLACKNESS (стекло под SWCA-blur), рамка/разделители — теме.
+            if (g_MenuContext.type == MenuType::Immersive ||
+                g_MenuContext.type == MenuType::TraverseLog)
+            {
+                DebugLog(L"[WndCompat][Menu] Menu (%s): WM_PAINT uxhooks-bracket hwnd=0x%p",
+                    g_MenuContext.type == MenuType::Immersive ? L"Immersive" : L"TraverseLog",
+                    hWnd);
+
+                if (provider && provider->OnUxHooksBegin)
+                    provider->OnUxHooksBegin(hWnd, g_MenuContext);
+
+                auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+                if (provider && provider->OnUxHooksEnd)
+                    provider->OnUxHooksEnd(hWnd, g_MenuContext);
+
+                return result;
+            }
         }
 
         // -----------------------------------------------------------------------
@@ -489,7 +519,17 @@ namespace
             if (g_MenuContext.type == MenuType::Immersive ||
                 g_MenuContext.type == MenuType::TraverseLog)
             {
+                // Bracket uxhooks и здесь: PrintWindow для thumbnail повторяет ту же
+                // DTB-волну (LogViewer: вторая волна после PrimeFlyoutNcBlackBeforeCloak),
+                // и без флага она ушла бы системному uxtheme непрозрачным фоном.
+                if (provider && provider->OnUxHooksBegin)
+                    provider->OnUxHooksBegin(hWnd, g_MenuContext);
+
                 auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+                if (provider && provider->OnUxHooksEnd)
+                    provider->OnUxHooksEnd(hWnd, g_MenuContext);
+
                 if (lParam & PRF_NONCLIENT)
                     PaintMenuNcRingForThumbnailCapture(reinterpret_cast<HDC>(wParam), hWnd);
                 return result;
@@ -652,7 +692,24 @@ namespace
                         g_MenuContext.useDarkMode = Shared::ThemeHelper::IsSystemDarkMode();
                     }
 
-                    DebugLog(L"[WndCompat][Menu] MenuPolicy: Immersive menu hwnd=0x%p", hWnd);
+                    // Диагностика «чёрное меню при светлой теме»: пишем ВСЕ входы решения
+                    // о dark — данные owner'а (useDarkTheme/useSystemPadding из
+                    // ImmersiveContextMenuArray_), приватные ординалы uxtheme (#132/#139
+                    // через IsSystemDarkMode) и фактический системный цвет COLOR_WINDOW.
+                    // Без этого по логу не отличить «owner сам хочет dark» от
+                    // «сработал fallback IsSystemDarkMode()».
+                    const unsigned sysWindow = static_cast<unsigned>(
+                        static_cast<COLORREF>(GetSysColor(COLOR_WINDOW)) & 0xFFFFFFu);
+                    DebugLog(L"[WndCompat][Menu] MenuPolicy: Immersive menu hwnd=0x%p "
+                        L"useDarkTheme=%d useSystemPadding=%d dark=%d sysDark=%d COLOR_WINDOW=0x%06X",
+                        hWnd,
+                        firstMenuDataForImmersive
+                            ? (firstMenuDataForImmersive->useDarkTheme ? 1 : 0) : -1,
+                        firstMenuDataForImmersive
+                            ? (firstMenuDataForImmersive->useSystemPadding ? 1 : 0) : -1,
+                        g_MenuContext.useDarkMode ? 1 : 0,
+                        sysWindow != 0xFFFFFFu ? 1 : 0,
+                        sysWindow);
                 }
                 else if (hasOwnerDraw)
                 {

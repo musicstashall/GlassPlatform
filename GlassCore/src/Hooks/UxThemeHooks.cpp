@@ -1,5 +1,7 @@
 #include "CorePch.h"
 
+#include <atomic>
+
 #include <Hooks/UxThemeHooks.h>
 #include <Hooks/delphi/TBitBtnHooks.h>
 #include <Hooks/delphi/TListBoxDraw.h>
@@ -467,12 +469,82 @@ namespace GlassCore::Hooks::UxThemeHooks
 			pRect ? pRect->left : -1, pRect ? pRect->top : -1, pRect ? pRect->right : -1, pRect ? pRect->bottom : -1);
         if (!uxhooks)
         {
+            // Диагностика (LogViewer-*-3/probe-Lite): DTB классифицированного
+            // Immersive-меню, пришедший ВНЕ bracket'ов uxhooks (не покрытый путь
+            // отрисовки — например WM_PRINTCLIENT). Тег [GlassCore][UxTheme]
+            // подтверждённо видим в каптах; бюджет ограничивает шум. Если строки
+            // появятся после фикса bracket'ом WM_PAINT/WM_PRINT — волна идёт ещё
+            // и из uncovered-пути, и его надо добавить в bracket'ы MenuSubclassProc.
+            if (GlassCore::Menu::MenuHandler::GetContext().type ==
+                WndCompat::Menu::MenuType::Immersive)
+            {
+                static std::atomic<unsigned> s_silentGateLogBudget{ 128 };
+                if (s_silentGateLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+                {
+                    DebugLog(L"[GlassCore][UxTheme] DTB silent-passthrough (uxhooks=0) ctx=Immersive partId=%d stateId=%d",
+                        iPartId, iStateId);
+                }
+            }
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
         }
         WCHAR themeClassName[MAX_PATH + 1]{};
         HRESULT hrClass = Shared::ThemeHelper::GetThemeClass(hTheme, themeClassName, MAX_PATH);
-        if (FAILED(hrClass) || _wcsicmp(themeClassName, L"Menu") != 0)
+        const bool plainMenuClass = SUCCEEDED(hrClass) && _wcsicmp(themeClassName, L"Menu") == 0;
+
+        // Стекло для Immersive-меню (Taskbar ExplorerFrame): explorer рисует такие меню
+        // через shell\lib\immersivecontextmenu классами темы ImmersiveStart::Menu /
+        // LightMode_ / DarkMode_. Раньше они падали в passthrough, и uxtheme залишал
+        // непрозрачный фон (part 14 — пункты, part 10 — весь rect) поверх стекла:
+        // «чёрный/белый фон DTB» в тёмном/светлом режимах соответственно (LogViewer-Dark/
+        // Lite: CreateSolidBrush 0x2B2B2B / 0xEEEEEE от explorerframe). Эти классы
+        // пропускаем только при активной Immersive-сессии меню: фоновые части уходят в
+        // BLACKNESS через HandleDrawThemeBackground (стекло под SWCA-blur), HOT /
+        // разделитель / чекбоксы / рамка-outline — остаются теме. Без immersiveStyle-
+        // корректировок rect'ов (explorer уже передаёт inset-разделители) и без dark-
+        // пробы (dark решён классификацией по данным owner'а).
+        bool immersiveMenuClass = false;
+        if (!plainMenuClass && SUCCEEDED(hrClass)
+            && GlassCore::Menu::MenuHandler::GetContext().type == WndCompat::Menu::MenuType::Immersive)
         {
+            immersiveMenuClass =
+                _wcsicmp(themeClassName, L"ImmersiveStart::Menu") == 0 ||
+                _wcsicmp(themeClassName, L"LightMode_ImmersiveStart::Menu") == 0 ||
+                _wcsicmp(themeClassName, L"DarkMode_ImmersiveStart::Menu") == 0;
+        }
+
+        if (immersiveMenuClass)
+        {
+            // Маркер верификации фикса (f1f6fad): тег [GlassCore][UxTheme] заведомо
+            // ВИДИМ в каптах LogViewer (его же строки «MyDrawThemeBackground called:»
+            // присутствуют в Lite-2/Dark-2), тогда как BLACKNESS из HandleDrawThemeBackground
+            // идёт под [GlassCore][Menu] и мог скрываться фильтром. handled=1/0 различает:
+            // ветка отработала и заблокировала системную заливку (1) vs fallback на
+            // оригинальный DTB (0). Бюджет ограничивает шум волны DTB.
+            const bool handled = GlassCore::Menu::Rendering::HandleDrawThemeBackground(
+                hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground);
+
+            static std::atomic<unsigned> s_immersiveGlassLogBudget{ 512 };
+            if (s_immersiveGlassLogBudget.fetch_sub(1, std::memory_order_relaxed) >= 1)
+            {
+                DebugLog(L"[GlassCore][UxTheme] DTB immersive-glass: class=\"%s\" partId=%d stateId=%d handled=%d",
+                    themeClassName, iPartId, iStateId, handled ? 1 : 0);
+            }
+
+            if (handled)
+                return S_OK;
+            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        }
+
+        if (FAILED(hrClass) || !plainMenuClass)
+        {
+            // Диагностика «чёрное меню при светлой теме»: какой палитрой uxtheme
+            // реально рисуется меню. Срабатывает только при активном uxhooks (сессия
+            // menu), вне её — тихий passthrough.
+            if (SUCCEEDED(hrClass))
+            {
+                DebugLog(L"[GlassCore][UxTheme] DTB passthrough: class=\"%s\" partId=%d stateId=%d",
+                    themeClassName, iPartId, iStateId);
+            }
             return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
         }
         if (!pRect || IsRectEmpty(pRect))
