@@ -566,11 +566,15 @@ namespace GlassCore::Menu
         case MenuType::Immersive:
             Hooks::Immersive::EnableHooks(GetImmersiveTargetModule(), true);
             Hooks::UxThemeHooks::EnableThemeHooks(true);
+            // Маркер «стеклянной» сессии: перерисовка пунктов (ховер) приходит
+            // вне bracket'ов WM_PAINT/WM_PRINT — маршрутизируется по WindowFromDC.
+            MenuHandler::SetGlassMenuPopupHwnd(hWnd);
             break;
 
         case MenuType::TraverseLog:
             Hooks::TraverseLog::EnableHooks(true);
             Hooks::UxThemeHooks::EnableThemeHooks(true);
+            MenuHandler::SetGlassMenuPopupHwnd(hWnd);
             break;
 
         default:
@@ -578,7 +582,7 @@ namespace GlassCore::Menu
         }
     }
 
-    void GlassCore::Menu::OnDetachHooks(HWND /*hWnd*/, const WndCompat::Menu::MenuContext& ctx)
+    void GlassCore::Menu::OnDetachHooks(HWND hWnd, const WndCompat::Menu::MenuContext& ctx)
     {
         using WndCompat::Menu::MenuType;
 
@@ -587,6 +591,11 @@ namespace GlassCore::Menu
 
         // Сбрасываем guard на случай досрочного детача в середине draw
         g_insideOwnerDraw = false;
+
+        // Маркер «стеклянной» сессии снимаем при закрытии попапа — иначе устаревший
+        // hwnd маршрутизировал бы чужие DTB-вызовы (сверка по hwnd в гейте).
+        if (MenuHandler::GetGlassMenuPopupHwnd() == hWnd)
+            MenuHandler::SetGlassMenuPopupHwnd(nullptr);
 
         switch (ctx.type)
         {

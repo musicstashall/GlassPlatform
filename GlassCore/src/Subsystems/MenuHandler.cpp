@@ -6,6 +6,7 @@ namespace GlassCore::Menu
 {
     WndCompat::Menu::MenuContext MenuHandler::s_context{};
     bool MenuHandler::s_uxhooksEnabled = false;
+    HWND MenuHandler::s_glassMenuPopupHwnd = nullptr;
 
     void MenuHandler::Prepare()
     {
@@ -69,5 +70,15 @@ namespace GlassCore::Menu
     bool MenuHandler::IsUxHooksEnabled()
     {
         return s_uxhooksEnabled;
+    }
+
+    void MenuHandler::SetGlassMenuPopupHwnd(HWND hwnd)
+    {
+        s_glassMenuPopupHwnd = hwnd;
+    }
+
+    HWND MenuHandler::GetGlassMenuPopupHwnd()
+    {
+        return s_glassMenuPopupHwnd;
     }
 }
