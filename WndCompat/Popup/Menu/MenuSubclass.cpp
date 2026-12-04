@@ -449,6 +449,9 @@ namespace
         // -----------------------------------------------------------------------
         // WM_PAINT — Classic: ETW + UAH bracket; после DefSubclass — PaintClassicMenuNC
         // на window DC (путь «соседнее меню» часто только WM_PAINT без WM_PRINT).
+        // NativeTheme/ClassicOrNativeTheme: только uxhooks-bracket — uxtheme рисует
+        // меню сам через DrawThemeBackground, а без флага MyDrawThemeBackground
+        // отдаёт вызовы оригиналу (непрозрачный фон темы поверх стекла).
         // -----------------------------------------------------------------------
         if (uMsg == WM_PAINT)
         {
@@ -478,11 +481,34 @@ namespace
 
                 return result;
             }
+            else if (g_MenuContext.type == MenuType::NativeTheme ||
+                g_MenuContext.type == MenuType::ClassicOrNativeTheme)
+            {
+                // LogViewer-2.txt (2026-12-04, контекстное меню панели задач #32768): две волны
+                // DTB — MENU_POPUPITEM(14)/MENU_POPUPSEPARATOR(15)/MENU_POPUPBORDERS(10) —
+                // из WM_PAINT и WM_PRINT (thumbnail), а строк «DTB: BLACKNESS» нет ни одной:
+                // MenuHandler::IsUxHooksEnabled() ложь (bracket'ы WM_UAH* клиентскую отрисовку
+                // не покрывают), MyDrawThemeBackground/MyDrawTextExW отдали вызовы оригиналу —
+                // тема закрасила непрозрачный фон и растеризовала текст мимо стекла.
+                // Поднимаем флаг на время отрисовки — паритет ветки Classic.
+                if (provider && provider->OnUxHooksBegin)
+                    provider->OnUxHooksBegin(hWnd, g_MenuContext);
+
+                auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+                if (provider && provider->OnUxHooksEnd)
+                    provider->OnUxHooksEnd(hWnd, g_MenuContext);
+
+                return result;
+            }
         }
 
         // -----------------------------------------------------------------------
         // WM_PRINT — Immersive/TraverseLog: NC-ring для thumbnail (black fill + outline).
         //            Для Classic и ClassicOrNativeTheme: ETW + uxhooks bracket (усиление пробы).
+        //            Для NativeTheme: чёрный клиент + uxhooks bracket — thumbnail
+        //            MenuPopupIn (Animation::PrimeDeferredFlyoutThumbnailForAnimation);
+        //            без флага захват получал непрозрачный фон темы.
         // -----------------------------------------------------------------------
         if (uMsg == WM_PRINT)
         {
@@ -529,6 +555,34 @@ namespace
 
                 if ((lParam & PRF_NONCLIENT) && !IsFlyoutBorderDeferredForMenu(hWnd, provider))
                     PaintClassicMenuNC(reinterpret_cast<HDC>(wParam), hWnd);
+                return result;
+            }
+            else if (g_MenuContext.type == MenuType::NativeTheme)
+            {
+                // Thumbnail-захват до первого кадра DComp: чёрный клиент (альфа для DWM-blur)
+                // + uxhooks-bracket, чтобы DTB-фон ушёл в BLACKNESS, а не в оригинал темы.
+                // Classic-NC не трогаем — рамка NativeTheme принадлежит FlyoutFrame.
+                DebugLog(L"[WndCompat][Menu] Menu (NativeTheme): WM_PRINT hwnd=0x%p", hWnd);
+
+                if (lParam & PRF_CLIENT)
+                {
+                    HDC hdcPrint = reinterpret_cast<HDC>(wParam);
+                    RECT clipRect{};
+                    GetClipBox(hdcPrint, &clipRect);
+                    PatBlt(hdcPrint,
+                        clipRect.left, clipRect.top,
+                        clipRect.right - clipRect.left, clipRect.bottom - clipRect.top,
+                        BLACKNESS);
+                }
+
+                if (provider && provider->OnUxHooksBegin)
+                    provider->OnUxHooksBegin(hWnd, g_MenuContext);
+
+                auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
+                if (provider && provider->OnUxHooksEnd)
+                    provider->OnUxHooksEnd(hWnd, g_MenuContext);
+
                 return result;
             }
         }
