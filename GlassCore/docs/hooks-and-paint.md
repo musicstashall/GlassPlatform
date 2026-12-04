@@ -248,6 +248,10 @@ menu-bar BLACKNESS (part 7/8, callerModule==uxtheme) и Delphi-проверки 
 
 ### Корень: uxhooks-гейт в MyDrawThemeBackground (подтверждено LogViewer-probe-Lite, 2026-12-05 00:30)
 
+> **СТАТУС: ИСПРАВЛЕНО И ПОДТВЕРЖДЕНО ПОЛЬЗОВАТЕЛЕМ** после теста на билде `a6968bd`
+> (bracket uxhooks на WM_PAINT/WM_PRINT попапа). Меню Taskbar стеклянное в обеих
+> темах Windows; протокол верификации ниже — исторический (для будущих регрессий).
+
 **Механизм (все факты — из кода и каптов probe-Lite/Dark-3/Lite-3):**
 
 1. Класс темы меню Taskbar — обычный **`"Menu"`** (probe-детур `GetThemeColor`:
