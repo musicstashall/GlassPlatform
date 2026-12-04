@@ -401,7 +401,10 @@ bool InstalledBaselineMatches(const std::wstring& path,const wchar_t* code) noex
 {
     return !openGlassProduct && build != 0 && build < 22000 &&
         file.condition == L"GLASS_WINDOWS_BUILD >= 22000" &&
-        (state == INSTALLSTATE_ABSENT || state == INSTALLSTATE_UNKNOWN) &&
+        // On Windows 10 a condition-disabled component reports NOTUSED(-7),
+        // not ABSENT: MsiGetComponentPathW finds no key path record for it.
+        (state == INSTALLSTATE_ABSENT || state == INSTALLSTATE_UNKNOWN ||
+         state == INSTALLSTATE_NOTUSED) &&
         (_wcsicmp(file.fileName.c_str(), L"ExplorerCompat.dll") == 0 ||
          _wcsicmp(file.fileName.c_str(), L"TaskbarCompat.dll") == 0 ||
          _wcsicmp(file.fileName.c_str(), L"UICompat.dll") == 0);
