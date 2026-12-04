@@ -8,4 +8,5 @@ namespace WndCompat
     void KbxLabel_Attach(HWND hWnd);
     void KbxLabel_Detach(HWND hWnd);
     void KbxLabel_DetachAll();
+    bool KbxLabel_ForceDetachSubclass(HWND hWnd) noexcept;
 }

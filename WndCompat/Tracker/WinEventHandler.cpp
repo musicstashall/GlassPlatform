@@ -1,4 +1,4 @@
-﻿#include "WndPch.h"
+#include "WndPch.h"
 #include "WinEventHandler.h"
 #include "Tracker/BackdropPolicyRescan.h"
 #include "Tracker/SubclassDiagPublish.h"
@@ -1621,6 +1621,8 @@ namespace WndCompat
             unsigned child{};
             unsigned removedRoot{};      // RemoveWindowSubclass(RootSubclassProc) == TRUE
             unsigned removedExplorer{};  // RemoveWindowSubclass(ExplorerRootSubclassProc) == TRUE
+            unsigned removedTooltip{};   // Tooltip_ForceDetachSubclass == true
+            unsigned removedKbxLabel{};  // KbxLabel_ForceDetachSubclass == true
         };
 
         void ForceDetachOne(HWND hwnd, ForceDetachCtx& ctx) noexcept
@@ -1629,6 +1631,10 @@ namespace WndCompat
                 ++ctx.removedRoot;
             if (WndCompat::ExplorerRoot::ExplorerRoot_ForceDetachSubclass(hwnd))
                 ++ctx.removedExplorer;
+            if (WndCompat::Tooltip_ForceDetachSubclass(hwnd))
+                ++ctx.removedTooltip;
+            if (WndCompat::KbxLabel_ForceDetachSubclass(hwnd))
+                ++ctx.removedKbxLabel;
             ++ctx.visited;
         }
 
@@ -1687,8 +1693,9 @@ namespace WndCompat
             }
 
             DebugLog(L"[WndCompat][WinEvent] ForceDetachAllSubclasses: visited %u "
-                     L"(top %u, child %u), removed root %u explorer %u",
-                ctx.visited, ctx.topLevel, ctx.child, ctx.removedRoot, ctx.removedExplorer);
+                     L"(top %u, child %u), removed root %u explorer %u tooltip %u kbxlabel %u",
+                ctx.visited, ctx.topLevel, ctx.child, ctx.removedRoot, ctx.removedExplorer,
+                ctx.removedTooltip, ctx.removedKbxLabel);
             return ctx.visited;
         }
     }
