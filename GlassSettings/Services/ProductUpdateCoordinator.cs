@@ -115,7 +115,7 @@ public static class ProductUpdateCoordinator
     public static Task OpenPendingOpenGlassDownloadAsync()
     {
         if (HasPendingOpenGlassUpdate())
-            GlassMaintenanceSetupLaunchService.TryLaunch();
+            return LaunchMaintenanceSetupAsync();
         return Task.CompletedTask;
     }
 
@@ -229,7 +229,7 @@ public static class ProductUpdateCoordinator
     public static Task OpenPendingGlassDownloadAsync()
     {
         if (HasPendingGlassUpdate())
-            GlassMaintenanceSetupLaunchService.TryLaunch();
+            return LaunchMaintenanceSetupAsync();
         return Task.CompletedTask;
     }
 
@@ -244,6 +244,32 @@ public static class ProductUpdateCoordinator
         if (ShouldShowSecureUxThemeNotice)
             return OpenPendingSecureUxThemeDownloadAsync();
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Запуск закэшированного обслуживания с обязательным диалогом причины неудачи.
+    /// Тихий провал (пустый путь кэша, отказ тикета, UAC) выглядит как «кнопка не работает»;
+    /// образец диалога — SystemPage.MaintenanceModify_OnClick. Уведомление при этом остаётся видимым.
+    /// </summary>
+    private static async Task LaunchMaintenanceSetupAsync()
+    {
+        if (string.IsNullOrEmpty(GlassMaintenanceSetupPaths.SetupExecutablePath()))
+        {
+            await ShowMaintenanceFailureAsync("Home_InstallationMaintenanceMissing");
+            return;
+        }
+        if (!GlassMaintenanceSetupLaunchService.TryLaunch())
+            await ShowMaintenanceFailureAsync("Home_InstallationMaintenanceLaunchFailed");
+    }
+
+    private static async Task ShowMaintenanceFailureAsync(string bodyResource)
+    {
+        await HostedConfirmationDialogService.ConfirmAsync(new HostedConfirmationSpec
+        {
+            Title = GlassSettingsResources.Get("System_MaintenanceTitle"),
+            Body = HostedConfirmationDialogService.CreateBody(GlassSettingsResources.Get(bodyResource)),
+            Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close"))
+        });
     }
 
     public static string FormatOpenGlassNotice(OpenGlassReleaseInfo info, string installed)

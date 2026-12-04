@@ -14,8 +14,20 @@ def function(text, token):
     raise ValueError(token)
 for name in ('OpenPendingGlassDownloadAsync()', 'OpenPendingOpenGlassDownloadAsync()'):
     body=function(coordinator,name)
-    assert 'GlassMaintenanceSetupLaunchService.TryLaunch()' in body
+    assert 'LaunchMaintenanceSetupAsync()' in body
     assert 'Launcher' not in body and 'Http' not in body and 'Download' not in body[body.index('{'):]
+# The shared launcher must never fail silently: empty cache path and TryLaunch()==false
+# both surface a dialog (same pattern as SystemPage.MaintenanceModify_OnClick).
+launch=function(coordinator,'static async Task LaunchMaintenanceSetupAsync()')
+assert 'GlassMaintenanceSetupLaunchService.TryLaunch()' in launch
+assert 'GlassMaintenanceSetupPaths.SetupExecutablePath()' in launch
+assert 'Home_InstallationMaintenanceMissing' in launch
+assert 'Home_InstallationMaintenanceLaunchFailed' in launch
+assert 'ShowMaintenanceFailureAsync' in launch
+failure=function(coordinator,'static async Task ShowMaintenanceFailureAsync(')
+assert 'HostedConfirmationDialogService.ConfirmAsync' in failure
+assert 'System_MaintenanceTitle' in failure
+assert 'Dialog_Close' in failure
 assert 'Launcher.LaunchUriAsync' not in coordinator
 assert 'Arguments = "--modify"' in launcher
 assert 'if (!process.WaitForExit(60_000))' in launcher
@@ -24,4 +36,4 @@ assert 'return process is not null;' in launcher
 for lang, expected in [('ru-RU','Открыть обслуживание'),('en-US','Open maintenance')]:
     xml=ET.parse(root/f'GlassSettings/Strings/{lang}/Resources.resw')
     assert xml.find("./data[@name='System_OpenGlassUpdateAction']/value").text == expected
-print('PASS: existing update actions launch maintenance only, timeout/launch result/CWD guards, RU/EN labels (source contracts)')
+print('PASS: update actions launch maintenance only, silent TryLaunch replaced by failure dialogs, timeout/launch result/CWD guards, RU/EN labels (source contracts)')
