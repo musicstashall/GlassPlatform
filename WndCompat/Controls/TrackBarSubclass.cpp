@@ -1,7 +1,7 @@
 // Трекбар: субкласс доаттаченного слайдера только для WM_ERASEBKGND (прозрачный фон),
 // GlassMarkWindow; TBCD_TICS — parent NM_CUSTOMDRAW (ViewControlSubclassProc).
 #include "WndPch.h"
-#include "TrackBarHost.h"
+#include "TrackBarSubclass.h"
 
 #include "WinUiBridge/WinUiContentBridgeHost.h"
 #include <WndCompat.h>
@@ -79,7 +79,7 @@ namespace
         if (uMsg == WndCompat::WM_GLASS_DETACH_TRACKBAR)
         {
             RemoveWindowSubclass(hWnd, TrackBarSubclassProc, kTrackBarSubclassId);
-            DebugLog(L"[WndCompat][TrackBarHost] WM_GLASS_DETACH_TRACKBAR: субкласс снят hwnd=0x%p", hWnd);
+            DebugLog(L"[WndCompat][TrackBarSubclass] WM_GLASS_DETACH_TRACKBAR: субкласс снят hwnd=0x%p", hWnd);
             WndCompat::WinEventHook_SignalDetachComplete();
             return 0;
         }
@@ -123,7 +123,7 @@ namespace
         if (!PostMessageW(hWnd, WndCompat::WM_GLASS_DETACH_TRACKBAR, 0, 0))
         {
             WndCompat::WinEventHook_SignalDetachComplete();
-            DebugLog(L"[WndCompat][TrackBarHost] WM_GLASS_DETACH_TRACKBAR: PostMessageW FAILED hwnd=0x%p", hWnd);
+            DebugLog(L"[WndCompat][TrackBarSubclass] WM_GLASS_DETACH_TRACKBAR: PostMessageW FAILED hwnd=0x%p", hWnd);
         }
     }
 }
@@ -157,12 +157,12 @@ namespace WndCompat
             if (!SetWindowSubclass(hWnd, TrackBarSubclassProc, kTrackBarSubclassId, 0))
             {
                 DebugLog(DBG_IMPORTANT,
-                    L"[WndCompat][TrackBarHost] TrackBar_Attach: FAILED to subclass 0x%p", hWnd);
+                    L"[WndCompat][TrackBarSubclass] TrackBar_Attach: FAILED to subclass 0x%p", hWnd);
             }
         }
 
         DebugLog(DBG_IMPORTANT,
-            L"[WndCompat][TrackBarHost] TrackBar_Attach: hwnd=0x%p glassAllowed=%d viewControlChild=%d",
+            L"[WndCompat][TrackBarSubclass] TrackBar_Attach: hwnd=0x%p glassAllowed=%d viewControlChild=%d",
             hWnd, allowGlass ? 1 : 0, isViewControlChild ? 1 : 0);
 
         if (WndCompat::WinUi_IsUnderShellTrayRoot(hWnd))
@@ -194,7 +194,7 @@ namespace WndCompat
             InvalidateTrackBarChrome(hWnd);
         }
 
-        DebugLog(L"[WndCompat][TrackBarHost] TrackBar_Detach: hwnd=0x%p", hWnd);
+        DebugLog(L"[WndCompat][TrackBarSubclass] TrackBar_Detach: hwnd=0x%p", hWnd);
     }
 
     void TrackBar_DetachAll()
@@ -215,7 +215,7 @@ namespace WndCompat
             GlassShared::GlassUnmarkWindow(hWnd);
             InvalidateTrackBarChrome(hWnd);
 
-            DebugLog(L"[WndCompat][TrackBarHost] TrackBar_DetachAll: detached 0x%p", hWnd);
+            DebugLog(L"[WndCompat][TrackBarSubclass] TrackBar_DetachAll: detached 0x%p", hWnd);
         }
     }
 
@@ -248,7 +248,7 @@ namespace WndCompat
         }
 
         DebugLog(DBG_IMPORTANT,
-            L"[WndCompat][TrackBarHost] TrackBar_ApplyBackdropPolicy: glassPolicy=%d count=%zu",
+            L"[WndCompat][TrackBarSubclass] TrackBar_ApplyBackdropPolicy: glassPolicy=%d count=%zu",
             glassPolicy ? 1 : 0,
             windows.size());
     }

@@ -34,25 +34,25 @@
 #include <Popup/DropDown/ListviewPopupSubclass.h>
 #include <Popup/DropDown/ViewControlSubclass.h>
 #include <Controls/MonthCalSubclass.h>
-#include <Controls/TreeViewSubclass.h>
-#include <Controls/TabControlSubclass.h>
-#include <Controls/CustomTabSubclass.h>
-#include <Controls/TrackBarHost.h>
+#include <Controls/TreeViewHost.h>
+#include <Controls/TabControlHost.h>
+#include <Controls/CustomTabHost.h>
+#include <Controls/TrackBarSubclass.h>
 #include <Controls/UpDownHost.h>
 #include <Popup/DropDown/DropDownSubclass.h>
-#include <Controls/ToolbarSubclass.h>
-#include <Controls/ButtonSubclass.h>
+#include <Controls/ToolbarHost.h>
+#include <Controls/ButtonHost.h>
 #include <GlassControlKind.h>
 #include <SystemHelper.h>
-#include <Controls/ListViewSubclass.h>
-#include <Controls/EditSubclass.h>
+#include <Controls/ListViewHost.h>
+#include <Controls/EditHost.h>
 #include <Controls/StaticSubclass.h>
 #include <Controls/RebarSubclass.h>
 #include <Controls/TCoolBarSubclass.h>
-#include <Controls/HeaderSubclass.h>
-#include <Controls/ListBoxSubclass.h>
-#include <Controls/StatusBarSubclass.h>
-#include <Controls/ProgressBarSubclass.h>
+#include <Controls/HeaderHost.h>
+#include <Controls/ListBoxHost.h>
+#include <Controls/StatusBarHost.h>
+#include <Controls/ProgressBarHost.h>
 #include <Controls/DateTimePickerSubclass.h>
 #include <Mshtml/IeServerHost.h>
 #include <WinUiBridge/WinUiDesktopBridgeHost.h>
@@ -66,8 +66,8 @@
 #include <Popup/Tooltip/KbxLabelSubclass.h>
 #include <DropDownEventProvider.h>
 #include <CommCtrl.h>
-#include <Controls/DirectUISubclass.h>
-#include <Controls/NetUISubclass.h>
+#include <Controls/DirectUIHost.h>
+#include <Controls/NetUIHost.h>
 
 extern HMODULE g_hModule;
 

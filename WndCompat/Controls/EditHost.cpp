@@ -2,7 +2,7 @@
 // Паттерн: Button, Static, ListView, TreeView — только GlassMarkWindow + вектор HWND.
 
 #include "WndPch.h"
-#include "EditSubclass.h"
+#include "EditHost.h"
 #include <GlassControlKind.h>
 #include <GlassDelphiMemoBackground.h>
 #include <GlassDelphiInputBackground.h>

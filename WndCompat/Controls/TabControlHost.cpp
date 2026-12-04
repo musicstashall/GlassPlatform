@@ -1,5 +1,5 @@
 #include "WndPch.h"
-#include "TabControlSubclass.h"
+#include "TabControlHost.h"
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 #include <WinApiUtils.h>
