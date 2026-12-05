@@ -1165,3 +1165,32 @@ GlassCore/Include/Core/Intercept/DebugDetourHooks.h, только _DEBUG.
 перезапустить GUIMenu64.exe, старт → наведения → деактивация. Если CALL=0,
 следующее направление — время получения/кэширования свойств, не расширение
 фильтра цветов. Если входы есть — decision определит конкретную преграду.
+
+### LogViewer-Win10-14: нулевые входы, расширение времени наблюдения
+
+18 BEGIN/END, все depth=1/calls=0/fillCalls=0/capped=0. Все 18 attach и
+18 detach hr=S_OK. GetThemeColor и GetThemeInt оба 0x7FF8358D7A10,
+sameAddress=1; при attach originalOrTrampoline=0x7FF7F9DB0420, после detach
+восстановлен экспорт. Значит, подпись старого prop2403 как GetThemeColor
+объясняется общим адресом; в текущих draw-сессиях не было наблюдаемых входов,
+а не отказа фильтра FILLCOLOR/class. Кэширование вне этих сессий ещё не доказано.
+
+При kMenuBarFillColorProbe=true (_DEBUG, по умолчанию false) существующий
+продуктовый GetThemeColor detour теперь удерживается от Startup до Shutdown.
+EnableThemeHooks не делает второй Attach/Detach этого экспорта, пока удержание
+успешно; остальные детуры работают как прежде. При неудаче lifetime attach
+остаётся обычный сессионный путь. Shutdown снимает удержание либо передаёт
+его оставшемуся ref-владельцу (S_FALSE). Маркеры LIFETIME attach/detachOrTransfer.
+Вне draw-scope тот же MyGetThemeColor только вызывает оригинал и пишет
+наблюдение — глубина 0 по-прежнему запрещает подмену. Успешный FILLCOLOR
+теперь диагностически получает class даже вне draw-scope. id=0 означает
+внесессионный вызов. Лимит подробностей: 4096 вне сессии на поток между
+сбросами счётчиков, 256 в сессии. Другой slot12/GetThemeInt детур не ставить.
+
+Следующий тест: тот же kMenuBarFillColorProbe=true, остальные зонды выключены;
+пересобрать GlassCore Debug x64, новый GUIMenu64.exe, старт → наведение →
+деактивация. Проверить LIFETIME attach held=1, затем CALL/RETURN prop/state/hr.
+События до GlassCore Startup всё ещё вне покрытия; отсутствие FILLCOLOR
+не даёт права расширять подмену на TMT_BORDERSIZE/все цвета.
+Условия продуктовой подмены не изменены. Mock-тесты извлечённого хука с
+диагностикой и без неё прошли; Windows build/runtime не выполнялись.

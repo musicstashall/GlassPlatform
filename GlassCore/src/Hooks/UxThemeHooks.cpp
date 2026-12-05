@@ -70,6 +70,7 @@ namespace GlassCore::Hooks::UxThemeHooks
     static thread_local unsigned s_menuBarColorDepth = 0;
 
 #if defined(_DEBUG)
+    static bool s_fillProbeHeld = false; // guarded by g_lock after Startup
     static thread_local unsigned long long s_fillProbeEvent = 0;
     static thread_local unsigned s_fillProbeCalls = 0;
     static thread_local unsigned s_fillProbeFillCalls = 0;
@@ -87,9 +88,11 @@ namespace GlassCore::Hooks::UxThemeHooks
         ++s_fillProbeCalls;
         if (prop == TMT_FILLCOLOR) ++s_fillProbeFillCalls;
         // Count all observed calls; cap verbose output per outer UAH bracket.
-        if (s_fillProbeCalls > 256) return;
+        if (s_fillProbeCalls > (s_menuBarColorDepth ? 256u : 4096u)) return;
         WCHAR cls[MAX_PATH + 1]{};
         HRESULT classHr = E_PENDING;
+        if (prop == TMT_FILLCOLOR && SUCCEEDED(hr) && color)
+            classHr = Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH);
         const bool ux = GlassCore::Menu::MenuHandler::IsUxHooksEnabled();
         const wchar_t* reason = L"candidate";
         if (!s_menuBarColorDepth) reason = L"outside-menubar";
@@ -99,7 +102,6 @@ namespace GlassCore::Hooks::UxThemeHooks
         else if (!ux) reason = L"ux-disabled";
         else
         {
-            classHr = Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH);
             if (FAILED(classHr)) reason = L"class-query-failed";
             else if (_wcsicmp(cls, L"Menu") != 0) reason = L"other-class";
             else if (!((part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
@@ -107,7 +109,7 @@ namespace GlassCore::Hooks::UxThemeHooks
                 reason = L"part-state-preserved";
         }
         DebugLog(L"[GlassCore][FillColorProbe] RETURN id=%llu depth=%u theme=%p prop=%d part=%d state=%d hr=0x%08X output=%p valueValid=%d rawValue=0x%08X ux=%d class=%s classHr=0x%08X decision=%s",
-            s_fillProbeEvent, s_menuBarColorDepth, theme, prop, part, state,
+            s_menuBarColorDepth ? s_fillProbeEvent : 0, s_menuBarColorDepth, theme, prop, part, state,
             static_cast<unsigned>(hr), color, SUCCEEDED(hr) && color ? 1 : 0,
             SUCCEEDED(hr) && color ? static_cast<unsigned>(*color) : 0,
             ux ? 1 : 0, cls, static_cast<unsigned>(classHr), reason);
@@ -117,12 +119,12 @@ namespace GlassCore::Hooks::UxThemeHooks
     HRESULT WINAPI MyGetThemeColor(HTHEME theme, int part, int state, int prop, COLORREF* color)
     {
 #if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe && !s_fillProbeBusy && s_fillProbeCalls < 256)
+        if (DebugDetourHooks::kMenuBarFillColorProbe && !s_fillProbeBusy && s_fillProbeCalls < (s_menuBarColorDepth ? 256u : 4096u))
         {
             const DWORD error = GetLastError();
             s_fillProbeBusy = true;
             DebugLog(L"[GlassCore][FillColorProbe] CALL id=%llu depth=%u theme=%p prop=%d part=%d state=%d output=%p",
-                s_fillProbeEvent, s_menuBarColorDepth, theme, prop, part, state, color);
+                s_menuBarColorDepth ? s_fillProbeEvent : 0, s_menuBarColorDepth, theme, prop, part, state, color);
             s_fillProbeBusy = false;
             SetLastError(error);
         }
@@ -346,6 +348,21 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
         }
 
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarFillColorProbe)
+        {
+            auto lock = g_lock.lock_exclusive();
+            TryResolveUxThemeDrawExportsIfNeeded();
+            const HRESULT hr = g_actualGetThemeColor ? Hooks::Detours::Write([&] {
+                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&g_actualGetThemeColor), MyGetThemeColor);
+            }) : E_POINTER;
+            s_fillProbeHeld = SUCCEEDED(hr);
+            DebugLog(L"[GlassCore][FillColorProbe] LIFETIME attach hr=0x%08X held=%d originalOrTrampoline=%p",
+                static_cast<unsigned>(hr), s_fillProbeHeld ? 1 : 0,
+                reinterpret_cast<void*>(g_actualGetThemeColor));
+        }
+#endif
+
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);
     }
@@ -357,6 +374,19 @@ namespace GlassCore::Hooks::UxThemeHooks
         
         EnableThemeHooks(false);
         EnableHooks(false);
+#if defined(_DEBUG)
+        if (s_fillProbeHeld)
+        {
+            auto lock = g_lock.lock_exclusive();
+            // If another owner remains, transfer the detour back to normal ref ownership.
+            const HRESULT hr = g_themeRef ? S_FALSE : Hooks::Detours::Write([&] {
+                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&g_actualGetThemeColor), MyGetThemeColor);
+            });
+            if (SUCCEEDED(hr)) s_fillProbeHeld = false;
+            DebugLog(L"[GlassCore][FillColorProbe] LIFETIME detachOrTransfer hr=0x%08X remainingRefs=%zu held=%d",
+                static_cast<unsigned>(hr), g_themeRef, s_fillProbeHeld ? 1 : 0);
+        }
+#endif
 
         g_started = false;
         DebugLog(L"[GlassCore][UxThemeHooks] Shutdown");
@@ -432,6 +462,9 @@ namespace GlassCore::Hooks::UxThemeHooks
             {
                 if (enable)
                 {
+#if defined(_DEBUG)
+                    if (!s_fillProbeHeld)
+#endif
                     Hooks::Detours::Attach(
                         reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
                         MyGetThemeColor);
@@ -450,6 +483,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                     /*Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeText),
                         MyDrawThemeText);*/
+#if defined(_DEBUG)
+                    if (!s_fillProbeHeld)
+#endif
                     Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
                         MyGetThemeColor);
