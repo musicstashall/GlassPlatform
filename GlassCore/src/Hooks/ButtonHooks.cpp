@@ -780,6 +780,58 @@ namespace GlassCore::Button
             0));
     }
 
+#if defined(_DEBUG)
+    // Win10-22: distinguish caller geometry/font from composited text placement.
+    static void TraceButtonTextBuffer(HDC source, HDC bufferDC, const RECT& rect,
+        int state, HRESULT drawHr, RGBQUAD* bits, int stride) noexcept
+    {
+        static thread_local unsigned budget = 0;
+        if (budget >= 128) return;
+        ++budget;
+        const DWORD error = GetLastError();
+        auto restoreError = wil::scope_exit([&] { SetLastError(error); });
+        POINT sourceWindow{}, sourceViewport{}, bufferWindow{}, bufferViewport{};
+        const BOOL sw = GetWindowOrgEx(source, &sourceWindow);
+        const BOOL sv = GetViewportOrgEx(source, &sourceViewport);
+        const BOOL bw = GetWindowOrgEx(bufferDC, &bufferWindow);
+        const BOOL bv = GetViewportOrgEx(bufferDC, &bufferViewport);
+        TEXTMETRICW sourceMetrics{}, bufferMetrics{};
+        const BOOL sm = GetTextMetricsW(source, &sourceMetrics);
+        const BOOL bm = GetTextMetricsW(bufferDC, &bufferMetrics);
+        const int width = rect.right - rect.left, height = rect.bottom - rect.top;
+        RECT ink{ width, height, 0, 0 };
+        unsigned pixels = 0;
+        const bool scan = bits && width > 0 && height > 0 && stride >= width
+            && static_cast<size_t>(stride) * height <= 4000000;
+        if (scan)
+        {
+            GdiFlush();
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    if (bits[static_cast<size_t>(y) * stride + x].rgbReserved)
+                    {
+                        ++pixels;
+                        if (x < ink.left) ink.left = x;
+                        if (y < ink.top) ink.top = y;
+                        if (x + 1 > ink.right) ink.right = x + 1;
+                        if (y + 1 > ink.bottom) ink.bottom = y + 1;
+                    }
+        }
+        if (!pixels) ink = {};
+        DebugLog(DBG_NORMAL,
+            L"[GlassCore][ButtonTextPlacement] hwnd=%p state=%d hr=0x%08X source=%p buffer=%p rect=[%ld,%ld,%ld,%ld] font=%p/%p metricsOk=%d/%d height=%ld/%ld ascent=%ld/%ld map=%d/%d orgOk=%d%d%d%d sourceWO=(%ld,%ld) sourceVO=(%ld,%ld) bufferWO=(%ld,%ld) bufferVO=(%ld,%ld) scan=%d stride=%d alphaPixels=%u inkLocal=[%ld,%ld,%ld,%ld]",
+            g_buttonSessionStack.empty() ? nullptr : g_buttonSessionStack.back().hWnd,
+            state, static_cast<unsigned>(drawHr), source, bufferDC,
+            rect.left, rect.top, rect.right, rect.bottom,
+            GetCurrentObject(source, OBJ_FONT), GetCurrentObject(bufferDC, OBJ_FONT),
+            sm, bm, sourceMetrics.tmHeight, bufferMetrics.tmHeight,
+            sourceMetrics.tmAscent, bufferMetrics.tmAscent, GetMapMode(source), GetMapMode(bufferDC),
+            sw, sv, bw, bv, sourceWindow.x, sourceWindow.y, sourceViewport.x, sourceViewport.y,
+            bufferWindow.x, bufferWindow.y, bufferViewport.x, bufferViewport.y,
+            scan ? 1 : 0, stride, pixels, ink.left, ink.top, ink.right, ink.bottom);
+    }
+#endif
+
     // ── DrawThemeText ────────────────────────────────────────────────────────
     HRESULT WINAPI Overall_MyDrawThemeText(
         HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
@@ -807,10 +859,21 @@ namespace GlassCore::Button
         DTTOPTS opts{ sizeof(DTTOPTS), DTT_COMPOSITED };
         return GlassCore::Text::DrawThemeContent(
             hdc, rc, nullptr, nullptr, 0,
-            [&](HDC memDC, HPAINTBUFFER, RGBQUAD*, int)
+            [&](HDC memDC, HPAINTBUFFER, RGBQUAD* bits, int stride)
             {
+#if defined(_DEBUG)
+                const RECT inputRect = rc;
+                const HRESULT drawHr =
+#endif
                 DrawThemeTextEx(hTheme, memDC, iPartId, iStateId,
                     pszText, cchText, dwTextFlags, &rc, &opts);
+#if defined(_DEBUG)
+                if (iPartId == BP_PUSHBUTTON)
+                    TraceButtonTextBuffer(hdc, memDC, inputRect, iStateId, drawHr, bits, stride);
+#else
+                (void)bits;
+                (void)stride;
+#endif
             });
     }
 
