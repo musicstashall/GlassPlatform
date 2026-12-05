@@ -3,6 +3,9 @@
 #include <atomic>
 
 #include <Hooks/UxThemeHooks.h>
+#if defined(_DEBUG)
+#include <Core/Intercept/DebugDetourHooks.h>
+#endif
 #include <Hooks/delphi/TBitBtnHooks.h>
 #include <Hooks/delphi/TListBoxDraw.h>
 #include <Core/Intercept/HookDispatcher.h>
@@ -127,8 +130,17 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     BOOL WINAPI MyGdiDrawStream(HDC dc, ULONG bytes, void* stream)
     {
+#if defined(_DEBUG)
+        const auto traceId = DebugDetourHooks::BeginGdiDrawStreamTrace(dc, bytes, stream, _ReturnAddress());
+#endif
         if (!s_menuBarColorDepth || s_drawStreamHandling)
-            return s_originalDrawStream(dc, bytes, stream);
+        {
+            const BOOL result = s_originalDrawStream(dc, bytes, stream);
+#if defined(_DEBUG)
+            DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, false);
+#endif
+            return result;
+        }
         const DWORD entryError = GetLastError();
         s_drawStreamHandling = true;
         auto restoreHandling = wil::scope_exit([&] { s_drawStreamHandling = false; });
@@ -136,6 +148,9 @@ namespace GlassCore::Hooks::UxThemeHooks
             DetourGetContainingModule(_ReturnAddress()));
         SetLastError(entryError);
         const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
+#if defined(_DEBUG)
+        DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, replaced);
+#endif
         return result;
     }
 
