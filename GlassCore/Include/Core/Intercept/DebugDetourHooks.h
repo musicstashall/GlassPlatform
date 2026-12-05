@@ -126,6 +126,9 @@ namespace GlassCore::Hooks::DebugDetourHooks
     inline constexpr bool kMenuBarFillColorProbe = false;
     // DC/clip samples plus pass-through GdiDrawStream tracing during menu-bar draws.
     inline constexpr bool kMenuBarSurfaceProbe = false;
+    // Experimental replacement of the observed Win10 18363 bar-background stream.
+    // Requires kMenuBarSurfaceProbe=true; default off, never compiled in Release.
+    inline constexpr bool kMenuBarStreamBackgroundTrial = false;
     void BeginMenuBarThemeProbe(HWND owner) noexcept;
     void EndMenuBarThemeProbe() noexcept;
     void MenuBarThemeProbeHooks(bool enabled) noexcept;

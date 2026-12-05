@@ -1310,3 +1310,44 @@ SurfaceProbe расширен без нового переключателя: д
 Mock wrapper с фиктивным чтением памяти: args/result/однократный вызов/
 LastError/scope/cap прошли; новый GDI geometry helper этим mock не проверен.
 Release после исключения _DEBUG идентичен. Windows build/runtime не выполнены.
+
+### LogViewer-Win10-18: первый stream перерисовывает фон, второй — hot overlay
+
+Прямое наблюдение id2: до call1 TL/C/BR пункта Файл=0/0/0; после call1
+FFFFFF/FFFFFF/F2F2F2, остальные два пункта остаются чёрными. После call2
+эти точки не изменились. То же для Вид/?. В hover id9 call1 восстанавливает
+FFFFFF/FFFFFF/F2F2F2, call2 меняет их на FFE8CC/FFF3E5/F5DEC2; соседние
+пункты не изменены. Это локализация повторной отрисовки фона в GdiDrawStream,
+а не в GetThemeColor/нашем тексте. Отдельные углы/центр не доказывают поведение
+всех пикселей, но переход на фоне конкретного вызова зарегистрирован.
+
+Полные payload96: magic44727753, DWORD по offset12..24 совпадают с item rect;
+call1 offset40..52 совпадают с rect всего бара [3,26,303,45], call2 — пункта.
+В call1 bitmap-подобное поле offset32=0085132D, call2=0085132F; handle не
+хардкодится. Фрагменты source-подобных координат call1 меняются active/inactive,
+поэтому не объявлять все поля структуры расшифрованными. Дампы местами
+неполны: для mock использованы только 22 полных payload из экспорта.
+
+Добавлен эксперимент kMenuBarStreamBackgroundTrial=false, только _DEBUG,
+требует SurfaceProbe=true. Действует только build18363, caller UxTheme,
+активный menu-bar scope+uxhooks, bytes96, точные наблюдавшиеся magic/header/
+параметры background (offset72..88: 1,1,1,9,15), low32 HDC соответствует dc.
+Проверяет WindowFromDC/menu, MM_TEXT и нулевые org, DC origin совпадает с
+window origin. Full destination должен совпасть с GetMenuBarInfo.rcBar,
+clip — с одним реальным GetMenuItemRect, целиком внутри бара. Без совпадения
+или при ошибке чтения/геометрии — оригинал. Совпавшая операция заменяется
+PatBlt(BLACKNESS) только на rect пункта с существующим clip; при неудаче
+PatBlt — fallback original. Это НЕ блокировка «первого вызова по номеру».
+Второй stream не совпадает с этими условиями и остаётся native, включая hover.
+
+Маркер `STREAM TRIAL background item=... BLACKNESS ok=1`, return replaced=1.
+Для теста SurfaceProbe=true, StreamBackgroundTrial=true, прочие зонды false;
+GlassCore Debug x64, новый GUIMenu64.exe, старт/hover/уход с hover/деактивация.
+Оценить стекло normal, сохранность hot и текста. На других сборках/темах
+совпадение не обещается; пока НЕ переносить недокументированный layout в
+продуктовый Release. Механизм alpha эффектом чёрного требует визуального теста.
+
+Mock matcher на 22 полных payload из реального лога распознал background,
+отклонил second pass и неверный magic; геометрия в mock фиксированная как
+в захвате. Release-код после исключения _DEBUG совпадает с предыдущим.
+Windows build/runtime нового эксперимента здесь не выполнялись.

@@ -19,6 +19,9 @@
 #include <Subsystems/GdiHookUtils.h>
 #include <ColorUtils.h>
 #include <vssym32.h>
+#if defined(_DEBUG)
+#include <SystemHelper.h>
+#endif
 
 using namespace std::literals;
 
@@ -107,6 +110,59 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
     }
 
+    bool TryTrialMenuBarStream(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
+    {
+        if (!DebugDetourHooks::kMenuBarStreamBackgroundTrial || !s_menuBarColorDepth
+            || !GlassCore::Menu::MenuHandler::IsUxHooksEnabled()
+            || Shared::SystemHelper::g_buildNumber != 18363
+            || caller != GetModuleHandleW(L"uxtheme.dll") || bytes != 96 || !stream)
+            return false;
+        DWORD words[24]{};
+        SIZE_T copied = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), stream, words, sizeof(words), &copied)
+            || copied != sizeof(words)) return false;
+        // Observed 96-byte stream layout, NOT a general undocumented ABI parser.
+        // +12: item clip; +40: full bar destination; +72..88: observed background parameters.
+        if (words[0] != 0x44727753 || words[1] != 0 || words[7] != 1 || words[9] != 9
+            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc))
+            || words[18] != 1 || words[19] != 1 || words[20] != 1 || words[21] != 9 || words[22] != 15)
+            return false;
+        HWND owner = WindowFromDC(dc);
+        HMENU menu = owner ? GetMenu(owner) : nullptr;
+        MENUBARINFO bar{ sizeof(MENUBARINFO) };
+        POINT origin{}, windowOrg{}, viewportOrg{};
+        RECT window{};
+        if (!menu || !GetMenuBarInfo(owner, OBJID_MENU, 0, &bar)
+            || !GetDCOrgEx(dc, &origin) || !GetWindowRect(owner, &window)
+            || origin.x != window.left || origin.y != window.top || GetMapMode(dc) != MM_TEXT
+            || !GetWindowOrgEx(dc, &windowOrg) || !GetViewportOrgEx(dc, &viewportOrg)
+            || windowOrg.x || windowOrg.y || viewportOrg.x || viewportOrg.y)
+            return false;
+        RECT barRect = bar.rcBar;
+        OffsetRect(&barRect, -origin.x, -origin.y);
+        RECT destination{ static_cast<LONG>(words[10]), static_cast<LONG>(words[11]),
+            static_cast<LONG>(words[12]), static_cast<LONG>(words[13]) };
+        RECT clip{ static_cast<LONG>(words[3]), static_cast<LONG>(words[4]),
+            static_cast<LONG>(words[5]), static_cast<LONG>(words[6]) };
+        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)) return false;
+        const int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count && i < 64; ++i)
+        {
+            RECT item{};
+            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &item)) continue;
+            OffsetRect(&item, -origin.x, -origin.y);
+            if (!EqualRect(&clip, &item)) continue;
+            RECT intersection{};
+            if (!IntersectRect(&intersection, &item, &barRect) || !EqualRect(&intersection, &item)) return false;
+            const BOOL ok = PatBlt(dc, item.left, item.top,
+                item.right - item.left, item.bottom - item.top, BLACKNESS);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM TRIAL background item=%d rect=[%ld,%ld,%ld,%ld] BLACKNESS ok=%d (second stream remains native)",
+                s_surfaceEvent, i, item.left, item.top, item.right, item.bottom, ok);
+            return ok != FALSE;
+        }
+        return false;
+    }
+
     BOOL WINAPI ProbeGdiDrawStream(HDC dc, ULONG bytes, void* stream)
     {
         const bool trace = s_menuBarColorDepth && !s_drawStreamLogging && s_drawStreamCalls < 16;
@@ -149,14 +205,18 @@ namespace GlassCore::Hooks::UxThemeHooks
             s_drawStreamLogging = false;
             SetLastError(error);
         }
-        const BOOL result = s_originalDrawStream(dc, bytes, stream);
+        const DWORD inputError = GetLastError();
+        const bool replaced = TryTrialMenuBarStream(dc, bytes, stream,
+            DetourGetContainingModule(_ReturnAddress()));
+        SetLastError(inputError);
+        const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
         if (trace)
         {
             const DWORD error = GetLastError();
             s_drawStreamLogging = true;
             TraceStreamMenuPixels(dc, L"after");
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM return dc=%p result=%d lastError=%lu",
-                s_surfaceEvent, dc, result, error);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM return dc=%p result=%d lastError=%lu replaced=%d",
+                s_surfaceEvent, dc, result, error, replaced ? 1 : 0);
             s_drawStreamLogging = false;
             SetLastError(error);
         }
