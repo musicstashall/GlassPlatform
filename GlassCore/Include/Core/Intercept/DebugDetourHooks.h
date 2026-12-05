@@ -8,10 +8,12 @@ namespace GlassCore::Hooks::DebugDetourHooks
 {
     // Битовая маска слотов (1ull << N соответствует индексу N в SetEnabled / внутри DebugDetourHooks.cpp).
     // Номера слотов (N) — часть публичного API; сгруппированы ниже по смыслу, не по возрастанию N.
-    // Тип маски — uint64_t (слоты 0..63); фактически используются 0..39.
+    // Тип маски — uint64_t (слоты 0..63); фактически используются 0..40.
 
     // --- Фон: тема и DirectUI ---
     inline constexpr uint64_t DDH_DrawThemeBackground = 1ull << 0;  // uxtheme: DrawThemeBackground
+    // Standalone diagnostic detour. Do not combine with the product hook on the same export.
+    inline constexpr uint64_t DDH_GdiDrawStream = 1ull << 40;
     // dui70.dll: DirectUI::Element::PaintBackground (декорированное имя; ABI: this, HDC, Value*, RECT×4).
     // Включать вручную: SetEnabled(DDH_PaintBackground | …, true).
     inline constexpr uint64_t DDH_PaintBackground = 1ull << 10;
@@ -87,9 +89,9 @@ namespace GlassCore::Hooks::DebugDetourHooks
         DDH_DrawTextW | DDH_DrawTextExW | DDH_ExtTextOutW | DDH_BitBlt |
         DDH_TextOutW | DDH_PatBlt;
 
-    // Все слоты (0..39). Автоматически не включаются.
+    // Все слоты (0..40). Автоматически не включаются.
     inline constexpr uint64_t DDH_All =
-        DDH_DrawThemeBackground | DDH_PaintBackground | DDH_DrawThemeBackgroundEx |
+        DDH_DrawThemeBackground | DDH_GdiDrawStream | DDH_PaintBackground | DDH_DrawThemeBackgroundEx |
         DDH_DrawThemeText | DDH_DrawThemeTextEx | DDH_DrawTextW | DDH_DrawTextExW |
         DDH_ExtTextOutW | DDH_TextOutW | DDH_DrawTextWithGlow |
         DDH_DrawTextA | DDH_DrawTextExA | DDH_ExtTextOutA | DDH_TextOutA |

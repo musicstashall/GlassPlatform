@@ -2,7 +2,7 @@
 // Индекс слота N совпадает с битом DDH_* (1ull<<N) в DebugDetourHooks.h; группы DDH_ по смыслу — только в заголовке.
 //
 // Фон:   N=0  DrawThemeBackground; N=10 dui70::Element::PaintBackground (GetProcAddress; ABI x64: this, HDC, Value*, RECT&×4);
-//        N=22 DrawThemeBackgroundEx
+//        N=22 DrawThemeBackgroundEx; N=40 GdiDrawStream
 // Текст: N=1,2,3,4,5,8,23 — DTT, DTTEx, DrawTextW, DrawTextExW, ExtTextOutW, TextOutW, DrawTextWithGlow (uxtheme #126)
 //        N=34 DrawTextA; N=35 DrawTextExA; N=36 ExtTextOutA; N=37 TextOutA; N=38,39 TabbedTextOutA/W (metadata only)
 // GDI:   N=6 BitBlt; N=9 PatBlt; N=17 SetDIBits; N=15 SetDCBrushColor; N=16 SetBkColor; N=18 CreateSolidBrush;
@@ -29,6 +29,7 @@
 #include <intrin.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <dwmapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -43,7 +44,13 @@ namespace GlassCore::Hooks::DebugDetourHooks
 {
     namespace
     {
-        constexpr size_t kSlotCount = 40;
+        constexpr size_t kSlotCount = 41;
+        using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
+        GdiDrawStreamFn g_trueGdiDrawStream = nullptr;
+        std::atomic<unsigned long long> g_streamSequence{0};
+        thread_local bool g_streamBusy = false;
+        BOOL WINAPI HookGdiDrawStream(HDC dc, ULONG bytes, void* stream);
+
         constexpr size_t kTextPreviewMax = 120;
 
         wil::srwlock g_lock;
@@ -1477,6 +1484,21 @@ namespace GlassCore::Hooks::DebugDetourHooks
                     reinterpret_cast<void**>(&g_trueTabbedTextOutW),
                     reinterpret_cast<void*>(&HookTabbedTextOutW));
                 break;
+            case 40:
+            {
+                HMODULE module = GetModuleHandleW(L"gdi32.dll");
+                FARPROC address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+                if (!address)
+                {
+                    module = GetModuleHandleW(L"gdi32full.dll");
+                    address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+                }
+                THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND), !address);
+                g_trueGdiDrawStream = reinterpret_cast<GdiDrawStreamFn>(address);
+                Hooks::Detours::Attach(reinterpret_cast<void**>(&g_trueGdiDrawStream),
+                    reinterpret_cast<void*>(&HookGdiDrawStream));
+                break;
+            }
             default:
                 THROW_HR(E_INVALIDARG);
             }
@@ -1726,9 +1748,44 @@ namespace GlassCore::Hooks::DebugDetourHooks
                         reinterpret_cast<void**>(&g_trueTabbedTextOutW),
                         reinterpret_cast<void*>(&HookTabbedTextOutW));
                 break;
+            case 40:
+                if (g_trueGdiDrawStream)
+                    Hooks::Detours::Detach(reinterpret_cast<void**>(&g_trueGdiDrawStream),
+                        reinterpret_cast<void*>(&HookGdiDrawStream));
+                break;
             default:
                 break;
             }
+        }
+
+        BOOL WINAPI HookGdiDrawStream(HDC dc, ULONG bytes, void* stream)
+        {
+            if (g_streamBusy) return g_trueGdiDrawStream(dc, bytes, stream);
+            const DWORD entryError = GetLastError();
+            g_streamBusy = true;
+            auto restoreBusy = wil::scope_exit([&] { g_streamBusy = false; });
+            const auto id = ++g_streamSequence;
+            DWORD words[24]{};
+            SIZE_T copied = 0;
+            const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), sizeof(words));
+            const BOOL readOk = stream && requested
+                ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
+            wchar_t module[64]{};
+            GetModuleBaseName(GetCallerModule(_ReturnAddress()), module, std::size(module));
+            DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream ENTER id=%llu caller=%s dc=%p hwnd=%p bytes=%lu stream=%p readOk=%d copied=%zu",
+                id, module, dc, WindowFromDC(dc), bytes, stream, readOk, copied);
+            // Bounded raw data only; no undocumented structure or nested pointer interpretation.
+            if (readOk)
+                for (SIZE_T i = 0; i < copied / sizeof(DWORD); ++i)
+                    DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream RAW id=%llu offset=%zu value=%08X",
+                        id, i * sizeof(DWORD), static_cast<unsigned>(words[i]));
+            SetLastError(entryError);
+            const BOOL result = g_trueGdiDrawStream(dc, bytes, stream);
+            const DWORD error = GetLastError();
+            DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream RETURN id=%llu result=%d lastError=%lu",
+                id, result, error);
+            SetLastError(error);
+            return result;
         }
 
         HRESULT WINAPI HookDrawThemeBackground(
