@@ -2,6 +2,90 @@
 
 **Связанный код:** `GlassCore/src/Subsystems/`, `GlassCore/src/Hooks/`
 
+### Актуальное состояние: фон пунктов меню Win10
+
+**Принято пользователем:** исправление `0a5553a` успешно проверено без зондов.
+Рабочий путь одинаков для Debug и Release. Временные menu-bar зонды удалены:
+Surface/FillColor/ThemeRoute, снимки пикселей и clip, payload/stack dumps,
+диагностический lifetime-перехват GetThemeColor, маска MenuBarBackgroundProbe
+и временный лог StretchBlt. Общая инфраструктура DebugDetourHooks сохранена.
+Исторические записи расследования ниже описывают прошлые этапы: указанные там
+флаги зондов больше не существуют и не являются инструкцией для текущей сборки.
+
+На проверенном Win10 18363 x64 перед текстом пункта UxTheme вызывает
+GdiDrawStream дважды. Первая операция повторно рисует базовый фон в области
+пункта (в тесте — белый), несмотря на предыдущую очистку всего меню-бара.
+Вторая рисует оформление состояния, в частности подсветку наведения.
+Обычные экспортные DrawThemeBackground/GetThemeColor(TMT_FILLCOLOR) не дали
+точки управления этой повторной заливкой в захватах; это не ETO-фон текста.
+
+`MyGdiDrawStream` заменяет только распознанную базовую операцию на
+`PatBlt(BLACKNESS)` в реальном rect пункта с текущим clip. Второй проход и
+отрисовка текста остаются штатными для существующего пути платформы.
+Распознавание не по порядковому номеру: caller UxTheme, menu-bar scope,
+UxHooks enabled, 96-byte payload и его проверенные поля, совпадение clip с
+GetMenuItemRect, destination с GetMenuBarInfo, проверенные DC origin/MM_TEXT.
+Любое несовпадение или ошибка очистки — original. Есть TLS reentry guard,
+сохранение BOOL/LastError оригинала при fallback. Сам payload не изменяется.
+
+Lifetime-detour устанавливается только на **Win10 build18363 x64**. На Win11,
+других сборках и x86 этот новый перехват не устанавливается. Границы не
+расширять без отдельной проверки: layout недокументирован. FILLCOLOR-подмена
+остаётся отдельным узким рабочим hook, но причиной успеха данного исправления
+является stream-путь. Геометрический guard и текстовые hooks не менялись.
+
+После удаления диагностики проверены отсутствие ссылок на удалённые зонды,
+`git diff --check` и эквивалентность предыдущему Release-коду (кроме удаления
+временного StretchBlt-лога/include). Новая Windows-сборка после очистки здесь
+не выполнялась; пользовательская приёмка относится к `0a5553a`.
+
+### Повторно используемый зонд GdiDrawStream (DebugDetourHooks)
+
+Добавлен `DDH_GdiDrawStream = 1ull << 40` рядом с `DDH_DrawThemeBackground`
+в заголовке. Номера 0..39 сохранены, новый бит включён в DDH_All, число слотов 41.
+Это отдельный общий инструмент, а не восстановление удалённых menu-bar зондов.
+Включение/выключение — парные вызовы обычного ref-counted API:
+
+```cpp
+using namespace GlassCore::Hooks::DebugDetourHooks;
+(void)SetEnabled(DDH_GdiDrawStream, true);
+// ... воспроизведение отрисовки ...
+(void)SetEnabled(DDH_GdiDrawStream, false);
+```
+
+По умолчанию выключен. В Release SetEnabled остаётся no-op, вызовы наблюдателя
+из рабочего перехвата отсутствуют. В Debug лог содержит ENTER/RETURN с общим
+id: caller module/address, DC/HWND, bytes/stream, BOOL, LastError, replaced;
+RAW — не более первых 96 байт до вызова в виде полных DWORD с byte-offset.
+ReadProcessMemory используется для безопасного ограниченного чтения;
+пакет и вложенные указатели не интерпретируются/не изменяются. Лог не содержит
+измерений alpha или автоматических выводов о прозрачности. Частая отрисовка
+может давать большой лог — включать на время воспроизведения.
+
+**Владение перехватом:** на Win10 18363 x64 экспорт принадлежит рабочему
+UxThemeHooks; slot40 включает только атомарный флаг наблюдения. Его Begin/End
+вызываются из рабочего detour, включая passthrough вне menu-bar и replaced=1.
+Ни включение, ни выключение зонда не устанавливает/снимает второй экспортный
+hook. Поэтому на этой конфигурации захват доступен только пока успешно
+установлен рабочий hook (между UxThemeHooks Startup/Shutdown); до Startup,
+после Shutdown или при неудаче attach событий нет. Зонд не продлевает его
+lifetime и сам по себе исправление не включает.
+
+На остальных конфигурациях slot40 лениво разрешает экспорт в gdi32.dll,
+затем gdi32full.dll, и ставит собственный passthrough-detour. Нет экспорта —
+ошибка SetEnabled без успешного ref. Диагностический hook вызывает original
+один раз с неизменными аргументами и возвращает его BOOL/LastError; replaced=0.
+Это инструмент для проверки недокументированного API на других сборках, а
+не заявление об их проверенной ABI-совместимости. Не комбинировать со сторонним
+независимым detour этого же экспорта.
+
+TLS guard предотвращает рекурсию логирования; чтение/логирование сохраняет
+LastError. Флаг наблюдения публикуется из успешного состояния ref-count после
+транзакции. Проверены извлечённые helper-функции g++ mock: выключение, null,
+ошибка чтения, лимит96, reentry, LastError; номера битов, обе ветви attach/detach
+и модель повторных enable/disable. Windows-компиляция и реальная транзакция
+Detours в этом окружении не проверялись.
+
 ### Ключевые подсистемы GlassCore
 
 - **IATRegistry** — реестр IAT-слотов с single-occupancy стеком (first-owner-wins). Решает конфликт нескольких диспетчеров на одном слоте без цепочек и трамплинов.
@@ -447,6 +531,8 @@ LogViewer-6 подтверждает: одинаковые `MenuPolicy`/`Menu se
 у `0x80174`, `0x37033A`, `0x38033A`. Расхождение опций между дочерним и
 родительским попапом невозможно в рамках одной сессии меню explorer'а.
 
+> **Уточнение после сравнительных логов Win10/Win11:** ниже сохранена история исследования. Выводы о «выбрасываемых тайлах», отсутствии тематической отрисовки и необходимости перерисовать пункты не доказаны. Отсутствие вызова в выбранном перехвате не означает отсутствия отрисовки. Актуальный план и зонд описаны в конце раздела.
+
 ### Меню-бар: фоны кнопок минуют маршрутизацию (LogViewer-7, 2026-12-04 03:26)
 
 **Симптом (Win10, пользователь):** пропуски обработки кнопок меню-бара —
@@ -515,8 +601,884 @@ rect'ом и классом hdc-окна; вызовы из GlassCore отфил
   uxtheme фон не рисует; «пропуск» = отсутствие хот-визуала, решение отдельное
   (например, подсветка rcItem на стороне MenuOwner после DefSubclassProc).
 
+**Round 2 — результаты зонда (LogViewer-8, 2026-12-04 03:42, GUIMenu.exe —
+тестовое окно «AutoIt v3 GUI» `0x490284`, меню-бар Файл/Правка/Справка,
+Debug x64, зонд включён):**
+
+- `DrawThemeBackgroundEx`: **0 вызовов** — ветка DTBEx мертва.
+- Заполнений в экранном DC меню-бара от uxtheme: **0** — все `FillRect`
+  caller=UxTheme идут в **memory DC** (`hdcWin=-`), rect = размер текста
+  (29×15 / 40×15 / 46×15), кисть белая (0x00FFFFFF), новый DC на каждый
+  пункт → **тайлы «белый фон + текст»**, blit которых зонд round 1 не видел.
+- `GetThemeColor class="Menu" part=8/14/9 prop=2403` — один раз на прогрев
+  (почти чёрные цвета → похоже на текст, не фон).
+- Состояния: initial `itemState=0x100` (ODS_NOACCEL), при смене фазы
+  `0x180` (+0x80 = ODS_HOTLIGHT) — но **отрисовка hot-пункта идентична
+  обычной** (тот же текст + один белый тайл): отдельной подсветки hot uxtheme
+  этого билда не рисует вовсе.
+- Фон бара по-прежнему `DTB partId=7` (stateId=1/2) → BLACKNESS — работает.
+
+**Вывод:** uxtheme в этом билде рендерит пункт меню-бара как тайл
+(белый фон + текст) в memory DC; что с тайлом дальше (blit на экран /
+маска / кэш) — round 1 не показал, т.к. BitBlt не входил в маску. Отсюда
+три ветки: **H1** тайл blit'ится на бар (→ белые пятна поверх стекла —
+«пропуски обработки кнопок»); **H2** тайл — только маска/кэш (визуальных
+пропусков из него нет — симптом в другом); **H3** текст рисуется внутрь
+тайла (Glass-альфа-текст попадает в непрозрачный тайл → белые пятна с
+текстом).
+
+**Round 2 (эта правка):** в маску добавлен `DDH_BitBlt` (лог dst/src/hdcWin/rop,
+вызовы GlassCore отфильтрованы); в продуктовый `MyStretchBlt` добавлен лог
+перехвата (uxtheme blit'ит через StretchBlt-IAT — путь раньше был без log'а);
+в лог `MyDrawTextExW` добавлен `hdc=0x%p` (корреляция «текст ↔ тайл»: если
+hdc текста совпадает с memory-DC FillRect/BitBlt — верна H3). Протокол тот
+же: раскомментировать `SetEnabled(DDH_MenuBarBackgroundProbe, true)` в
+`RootWindowHooks::Startup`, Debug x64, капт того же теста (активация →
+перерисовки → NCACTIVATE), прислать лог.
+
+**Ожидания по round 2:**
+
+- `BitBlt … hdcWin=0x490284` (или cls меню-бара) с src из тех же memory DC,
+  что и белые FillRect, dst-rect ≈ rect'ы пунктов → **H1/H3 подтверждены**;
+  фикс: чёрный фон тайла на входе (интерцепт белого FillRect в bracket'е
+  меню-бара) и/или chroma-key белого на blit'е (механизм уже есть в
+  `MyStretchBlt`/`iconBackgroundColorRemoval` — но строго по гейту
+  «меню-бар + white-brush + text-size rect», не глобально).
+- `StretchBlt uxtheme:` логи есть, BitBlt в DC меню-бара нет → blit через
+  StretchBlt (его продуктовый перехват уже делает alpha-blend — добить
+  chroma-key белого для тайлов).
+- Ни BitBlt, ни StretchBlt в DC меню-бара нет → **H2**: тайлы не попадают на
+  экран; тогда «пропуски» — в другом слое (спросить визуальный симптом:
+  белые пятна / отсутствие hover-подсветки / другое).
+
 **Границы (осознанно не тронуто):** фон бара (part 7) работает — BLACKNESS в
 обеих фазах; текст пунктов работает (DrawTextExW + DrawTextWithAlpha);
 паритетный opaque HOT для part 8 state 2 при `immersiveStyle=0` (BWM) не
 менялся; продуктовое поведение Release-сборки не изменилось (зонд — только
 `_DEBUG`, включение — опциональное).
+
+**Round 3 — результаты зонда (LogViewer-9, 2026-12-04 03:50, GUIMenu.exe —
+окно «AutoIt v3 GUI» `0x40172`, меню-бар Файл/Правка/Справка, Debug x64,
+зонд включён; сценарий: старт окна → ховеры по кнопкам → деактивация):**
+
+- `BitBlt` (маска `DDH_BitBlt`): **13 вызовов** (20 строк лога с 7 `srcPixels`):
+  - 7× `dst=(0,0) 75x23 → hdcWin=0x30164 cls="Button"` — **отрисовка
+    дочернего Button тестового окна**, не меню-бара: 75×23 в точности
+    совпадает с `[GlassCore][Button] InvokeButtonDrawThemeBg rect=[0,0,75,23]`
+    в том же ms; src `8F010FB4`/`91010C87` — кэш-плитка кнопки
+    uxtheme (6 ховер-blit'ов подряд 10.026–10.307).
+  - 6× `dst=(0,0) 396x276 → hdcWin=0x40162 cls="Edit"` — кэш всего client'а
+    Edit-контрола (px00=0xD77800, pxMid=0xFFFFFF).
+  - **0 вызовов в окно меню-бара `0x40172`** (WindowFromDC ни разу не вернул
+    `0x40172` ни в одной строке зонда за весь капт).
+- `StretchBlt uxtheme:` — **0 строк** → ветка round 2 «blit через StretchBlt»
+  мертва.
+- `FillRect`: 23 вызова, из них 18 в memory DC (`hdcWin=-`):
+  - **13 — тайлы пунктов меню-бара**: 29×15 (Файл)×4, 40×15 (Правка)×5,
+    46×15 (Справка)×4 — ровно по одному на каждый DrawTextExW пункта,
+    белая кисть, новый DC на каждый (C9–CD…, EE–F6…);
+  - 5 — тайлы Button/Static (69×17 ×4, 77×15 ×1);
+  - 5 в реальные окна (4× Edit 392×272, 1× Static 77×15), outerCaller=COMCTL32
+    — фоны контролов.
+- **Ни один из 18 тайл-DC не появляется как `hdcSrc` ни одного BitBlt**
+  (источники blit'ов — только 8F/91/D2/45/5A/5C/5D/5E: кэши Button/Edit) →
+  подготовленные тайлы **выбрасываются, не доезжая до экрана**.
+- **Хендлы DC переиспользуются**: `DA01139D` в один ms — paint-DC Button'а
+  (`hdcWin=0x30164`) и DC Static'а (`hdcWin=0x30162`), затем тот же хендл —
+  целевой DC текста меню. Корреляция «hdc → окно» в логе валидна только
+  внутри одного вызова, между вызовами — мусорная.
+- Текст: 13 `MyDrawTextExW` (Файл×4, Правка×5, Справка×4) при сменах
+  `itemState` 0x100 → 0x140 (hot) → 0x180; hot-пункт рисует тот же белый
+  тайл — отдельного hot-визуала нет нигде (подтверждение round 1).
+
+**Вердикт: H2 подтверждён** — uxtheme не композирует тайлы пунктов меню-бара
+ни в один окно-DC. «Тайловая головоломка» rounds 1–2 оказалась смешением двух
+несвязанных вещей: (а) подготовка тайлов пунктов меню, которые выбрасываются
+(белый FillRect text-размера внутри UAHITEM-bracket'а); (б) отрисовка
+дочерних контролов Button/Static/Edit тестового окна (75×23 / 396×276 /
+69×17), похожая по таймстемпам. На экране меню-бар состоит из: фон бара
+(DTB part 7, BLACKNESS — работает) + текст пунктов (MyDrawTextExW →
+DrawTextWithAlpha).
+
+**Открытый вопрос:** какому DC принадлежит текст пунктов. `MyDrawTextExW`
+не логировал окно DC, а хендлы переиспользуются. Если текст уходит в
+memory-DC/тайл — пункты меню-бара невидимы вовсе; если в DC окна меню —
+текст виден, и «пропуски обработки кнопок» = отсутствие фонов/hot-визуала
+пунктов (uxtheme их не рисует — см. вердикт).
+
+**Round 4 (эта правка):** в лог `MyDrawTextExW` добавлены `hdcWin=%p
+cls="…" dcSize=%dx%d` (WindowFromDC строго внутри вызова + размер
+поверхности GetObject/BITMAP). Только лог, поведение не меняется.
+Протокол тот же: `SetEnabled(DDH_MenuBarBackgroundProbe, true)` в
+`RootWindowHooks::Startup`, Debug x64, капт того же теста, прислать лог.
+
+**Ожидания по round 4:**
+
+- `hdcWin=0x40172 dcSize≈404×327` (client меню-окна) → текст виден;
+  «пропуск» = отсутствие фонов/hot-визуала пунктов → чинить на стороне
+  MenuOwner: рисуем фон/hot пункта в bracket'е `WM_UAHDRAWMENUITEM` после
+  `DefSubclassProc` (третья ветка round 1); путь uxtheme — тупик.
+- `hdcWin=-` или `dcSize` = размер текста (29×15 и т.п.) → текст рисуется в
+  выбрасываемый тайл → пункты невидимы; чинить маршрутизацией текста в DC
+  меню-окна (blit'а у uxtheme нет — рисовать надо напрямую).
+- `hdcWin=` дочерний контрол (Button/Edit/Static) → текст меню рисуется в
+  чужой DC — баг маршрутизации на стороне Glass/uxtheme.
+
+**Границы (осознанно не тронуто):** продуктовое поведение Release не
+изменилось (правка — только формат лога); зонд по-прежнему `_DEBUG` +
+опциональное включение; фон бара (part 7) и путь `DrawTextWithAlpha` не
+трогались; ни один API-ховер-гейт не расширялся.
+
+
+### Меню-бар: сравнение Win10/Win11 и узкий ThemeRoute-зонд
+
+`LogViewer-Win10.txt` (build 18363): DTB part 7 — 3, part 8 — 0,
+DrawTextExW — 15. `LogViewer-Win11.txt` (build 26100): part 7 — 26,
+part 8 — 19 (state 1: 12, state 2: 1, state 4: 6), DrawTextExW — 20.
+В обоих логах помощник сообщает dark=0/COLOR_WINDOW=FFFFFF; это не
+устанавливает класс темы конкретного пункта. Пользователь подтверждает
+правильную отрисовку Win11. Причина различия пока не установлена.
+
+Изменение 35d7f23 (включение ETW для themed bar) отменено: ETO-гипотеза
+не была доказана. Classic-путь восстановлен без изменений.
+
+Проверка кода:
+- MenuOwnerSubclass допускает UAH только через Full/backdrop/shutdown gate;
+  Begin → DefSubclassProc → scope_exit End. В логах пункты проходят этот gate.
+- Begin включает DTB/DTTEx detours и DrawTextExW IAT диспетчер UxTheme;
+  DTBEx в этой продуктовой группе не перехватывается.
+- Стандартная строка DTB стоит до uxhooks/class/dark gates, но после
+  Delphi-helper'ов. Новый зонд пишет вход **до этих helper'ов**.
+- Исправление taskbar popup обрабатывает уже пришедшие вызовы DTB для
+  ImmersiveStart/LightMode_/DarkMode_ классов. Оно не объясняет отсутствие
+  входа part 8 в menu bar и не переносится сюда автоматически.
+
+**Включение (только Debug x64):** в
+`GlassCore/Include/Core/Intercept/DebugDetourHooks.h` установить
+`kMenuBarThemeRouteProbe = true` (по умолчанию false).
+Не включать прежний DDH_MenuBarBackgroundProbe или другие зондовые маски.
+Захват — GUIMenu.exe, без активных DirectUIHWND: DTBEx slot 22 имеет
+известный конфликт с детуром DirectUI. Это диагностическое ограничение,
+а не исправленный механизм совместного владения детурами.
+
+Зонд использует существующий ref-counted DTBEx slot только внутри UAH
+bracket; DTB наблюдается в существующем продуктовом перехвате, без второго
+детура на тот же экспорт. Весь новый код/состояние зонда — под `_DEBUG`.
+Тег `[GlassCore][MenuThemeProbe]` должен быть виден без фильтрации:
+- BEGIN/END: id внешнего UAH-события, depth вложенности, owner и COLOR_WINDOW;
+  сопоставлять с соседней UAHITEM того же потока (provider не передаёт msg/rect).
+- attachEx/detachEx: HRESULT транзакции; DTB/DTBEx: адреса экспортов;
+  EnableThemeHooks ok: результат продуктового включения (при ошибке см. его hr-лог).
+- ENTER DTB/DTBEx: HTHEME, class/classHr, DC, part/state/rect до фильтров;
+  16 кадров стека с адресом и module+offset (без загрузки символов).
+- RETURN DTB.original/DTBEx.original: HRESULT прямого вызова оригинала;
+  DTB.handled: результат обработанной Glass ветки, **не** HRESULT оригинала.
+  Вызовы оригинала из делегированных rendering-helper'ов этим маркером
+  не покрываются. Зонд не вызывает отрисовку дополнительно и не меняет заливки.
+
+С одной сборкой снять Win10 Light и Dark: перезапустить GUIMenu.exe после
+смены режима, открыть окно, навести Файл → Правка → Справка, деактивировать.
+Желателен короткий контроль Win11 с этим же зондом. Если part 8 не попадёт
+ни в DTB, ни в DTBEx, нулевой результат не доказывает отсутствие темы:
+следующий шаг — стек системной UAH-отрисовки в отладчике с символами.
+После захвата вернуть переключатель false. Windows-сборка и запуск
+в этой среде не выполнялись; Linux-проверки не заменяют Debug/Release build.
+
+
+### Win10 custom dark: повреждение ширины menu bar (LogViewer-Win10-3)
+
+Пользователь воспроизвёл проблему без зонда, только Win10 + тёмная кастомная
+тема; без платформы меню нормально. В логе build 18363, dark=1,
+COLOR_WINDOW=212121. Первые UAHITEM имеют rect:
+(3,26,1575671545,45), (3,45,1575671556,64), (3,64,1575671562,83).
+Общий фон part 7: (3,26,403,83), class=Menu; part 8/DTBEx не записаны.
+Вызовы текста идут в DC владельца AutoIt v3 GUI, но это не доказывает
+успешную/видимую отрисовку. Геометрия неверна уже до Begin draw-bracket.
+Общая добавка к нормальным ширинам — зацепка, не доказательство источника.
+
+Ревизия:
+- OnOwnerMeasureItem сейчас всегда false: Policy размеры не записывает.
+- OnUxHooksBegin/End для измерения только меняют флаг MenuHandler;
+  сами по себе не устанавливают текстовые детуры. Поэтому отсутствие
+  DrawTextExW CALCRECT-лога не доказывает отсутствие системного измерения.
+- MyDrawTextExW не отделял DT_CALCRECT: при активном перехвате и uxhooks,
+  lpdtp=null мог заменить шрифт и уйти в DrawTextWithAlpha/Glow/buffered paint.
+  Добавлен ранний прямой orig для DT_CALCRECT, до смены шрифта и paint gates.
+  Исходные аргументы, RECT, DRAWTEXTPARAMS и результат сохраняются.
+  Это продуктовая правка контракта измерения (Debug и Release), НЕ заявленный
+  проверенный фикс миллиардной ширины. Путь обычного рисования не менялся.
+
+Для точечной диагностики: `GlassShared/include/MenuMeasureDiagnostics.h`,
+`kEnabled=true`, Debug x64; пересобрать **GlassCore и WndCompat**.
+`kMenuBarThemeRouteProbe` оставить false, старые DDH-маски не включать.
+Новый переключатель только включает логи, никаких дополнительных детуров.
+- [WndCompat][MenuMeasure]: ENTER/EXIT для WM_UAHMEASUREMENUITEM и
+  WM_MEASUREITEM, размеры mis, для UAH также position и обе rgsizeBar;
+  NATIVE — возврат DefSubclassProc. Входные rawSize/метрики могут быть ещё
+  не заполнены системой: интерпретировать их только вместе с выходом.
+- [GlassCore][MenuMeasure]: DT_CALCRECT, flags/count, DC/font,
+  RECT до/после, result и указатель DRAWTEXTPARAMS; сохраняется LastError.
+- Корневой маршрут по-прежнему допускает measure только для CtlType=ODT_MENU;
+  gate не расширен. Если этих сообщений нет, это граница покрытия текущего
+  лога, не подтверждение корректности размеров.
+
+Проверка: GUIMenu.exe после перезапуска с той же тёмной кастомной темой,
+открытие → три наведения. Сначала оценить, вернулась ли одна строка.
+Не ограничивать ширины размером окна и не смешивать этот регресс с исходной
+необработанной заливкой пунктов. После захвата kEnabled=false.
+
+Проверки в Linux: извлечённая из исходника ветка DT_CALCRECT с mock-original
+скомпилирована g++ для _DEBUG и без него; проверены один вызов оригинала,
+возврат результата, выход RECT/params, null RECT/params, сохранение LastError
+при включённом логе, отсутствие перехвата обычного рисования.
+Это не сборка Windows DLL и не визуальная проверка.
+
+### LogViewer-Win10-4: локализация неверной ширины в measure-bracket
+
+Win10 build 18363, dark=1, COLOR_WINDOW=212121; HWND 0x290272.
+Три WM_UAHMEASUREMENUITEM (0x94) на входе: itemWidth=0,
+itemHeight=16, обе rgsizeBar нулевые. В логе `rawSize=0x16` означает
+**0 на 16**, не шестнадцатеричное число (разделитель — буква x).
+После DefSubclassProc и завершения bracket:
+
+| position | mis.itemWidth | mis.itemHeight | rgsizeBar[1] |
+|---|---:|---:|---|
+| 0 | 3995524146 | 19 | 29 × 15 |
+| 1 | 3995524157 | 19 | 40 × 15 |
+| 2 | 3995524163 | 19 | 46 × 15 |
+
+Во всех трёх случаях mis.itemWidth минус ширина bar1 равна 3995524117
+(0xEE26DC15). NATIVE result=0 во всех трёх случаях; это LRESULT сообщения,
+не HRESULT, поэтому само по себе не свидетельство ошибки API.
+При отрисовке правые границы отрицательны: -299443147, -299443136,
+-299443130; они соответствуют width+3 при интерпретации как signed 32-bit.
+Общий фон part 7 уже имеет rect=(3,26,403,83), то есть три строки.
+
+[GlassCore][MenuMeasure] DrawTextExW native отсутствует; [WndCompat][MenuMeasure]
+присутствует (15 строк), MenuThemeProbe отсутствует. Поэтому исправление
+DT_CALCRECT не устранило ошибочную геометрию и его участие в этом измерении
+не подтверждено. Размеры текстовой составляющей bar1 выглядят штатными,
+ошибка локализована в общей добавке к полной ширине при обработке measure.
+Источник добавки (метрика/неинициализированное значение/другой перехват)
+пока не установлен. OnUxHooksEnd только сбрасывает флаг, Policy не меняет
+размеры; DefSubclassProc здесь не равен «чистая система без платформы».
+Следующее различающее испытание: системный measure без флага OnUxHooksBegin
+в диагностическом варианте, затем при необходимости трассировка запросов
+метрик темы внутри measure. Не подменять результат формулой bar1+14.
+
+### A/B: обход UxHooks-bracket только при измерении
+
+Подготовлен диагностический переключатель (по умолчанию false):
+`GlassShared/include/MenuMeasureDiagnostics.h` → `kBypassUxHooksBracket`.
+В Debug при true оба обработчика WM_UAHMEASUREMENUITEM / WM_MEASUREITEM
+пропускают свою пару provider OnUxHooksBegin/End. Пропуск симметричен и
+на обычном выходе, и при раннем возврате из Policy. Policy и DefSubclassProc
+сохраняют прежние пути; размеры и LRESULT не подменяются. Release всегда
+выполняет прежнюю пару независимо от переключателя.
+
+Важно: это пропуск локальной пары, а не принудительное обнуление глобального
+UxHooks-состояния. Вложенный вызов может унаследовать внешний активный флаг;
+другие детуры тоже остаются активны. Поэтому неизменность дефекта в таком
+тесте сама по себе не исключает все зависимости от UxHooks.
+
+Тест: kEnabled=true, kBypassUxHooksBracket=true, Debug x64, пересобрать
+GlassCore/WndCompat. kMenuBarThemeRouteProbe=false, DDH-маски выключены.
+Перезапустить GUIMenu.exe в той же тёмной кастомной теме Win10, открыть
+окно и провести мышью по пунктам. Признак реально активного обхода:
+`[WndCompat][MenuMeasure] ROUTE ... msg=0x94 skipUxBracket=1`.
+Сохранены ENTER/EXIT/NATIVE и UAH bar0/bar1; обход автоматически включает
+эти WndCompat-логи даже если kEnabled=false. Сравнивать с Win10-4.
+После захвата вернуть оба переключателя false.
+
+Проверка: реальные тела обоих case извлечены из исходника и скомпилированы
+с mock-provider/DefSubclassProc в g++: Debug/Release × bypass=0/1.
+Проверены оба сообщения, Policy early return, отсутствующий provider,
+число Begin/End/native вызовов, сохранение LRESULT и выходного itemWidth.
+Все четыре конфигурации прошли. Это не Windows DLL build/runtime test.
+
+### LogViewer-Win10-5: bypass bracket не устранил геометрию
+
+Win10 build 18363, dark=1, COLOR_WINDOW=212121, HWND 0x140082.
+Все три ROUTE msg=0x94 подтверждают skipUxBracket=1. ENTER mis 0×16,
+bar0/bar1 нулевые; EXIT widths=665443466/665443477/665443483, height=19,
+bar1=29×15/40×15/46×15. Общая добавка равна 665443437.
+UAHITEM по-прежнему на трёх строках с правыми границами
+665443469/665443480/665443486. Следовательно, обход локальной пары
+OnUxHooksBegin/End не исправил дефект; не объявляем это исключением всех
+перехватов или внешнего UxHooks-контекста.
+
+Ревизия выявила более раннее изменение тем платформой: TryEnableProcessDarkMode
+вызывает SetPreferredAppMode (AllowDark при dark=1), RefreshImmersiveColorPolicyState
+и FlushMenuThemes; Root_Attach вызывает AllowDarkModeForWindow. Это отдельный
+кандидат взаимодействия с кастомной msstyles, не доказанная причина.
+
+Новый независимый A/B-переключатель в MenuMeasureDiagnostics.h:
+`kBypassWin10GuiMenuDarkModeKick=true` (по умолчанию false, только _DEBUG).
+Действует только на GUIMenu.exe (сравнение имени без учёта регистра),
+build 17763..21999; Win11 и другие процессы не затрагиваются.
+Пропускает платформенные process app-mode/refresh/flush и window allow-dark
+вызовы; не отключает установленную кастомную тему, меню-отрисовку или Glass.
+Не отменяет уже выполненные вызовы: нужен новый процесс после обновления DLL.
+Если разрешение имени процесса/версии не удалось, обход не применяется.
+
+Следующий тест:
+- kEnabled=true;
+- kBypassUxHooksBracket=false (вернуть исходный bracket для независимого A/B);
+- kBypassWin10GuiMenuDarkModeKick=true;
+- kMenuBarThemeRouteProbe=false, остальные DDH-зонды выключены.
+Пересобрать Debug x64 весь комплект из корня solution, включая GlassShared,
+GlassCompat, GlassCore и WndCompat: ThemeHelper статически входит в несколько
+DLL, обход должен действовать с первого TryEnableProcessDarkMode.
+Перезапустить GUIMenu.exe под той же тёмной кастомной темой; открыть окно,
+навести на пункты, деактивировать. В логе должны быть
+`[GlassShared][MenuMeasure] DARKKICK bypass process=GUIMenu.exe ...`
+и `DARKKICK bypass window=...`, а также ROUTE skipUxBracket=0.
+Проверить ширины, число строк, видимость текста, затем фон пунктов отдельно.
+Отсутствие маркеров означает, что новый A/B не подтверждён.
+После проверки вернуть диагностические переключатели false.
+
+Проверки: извлечённая функция gate скомпилирована g++/mock Windows API;
+проверены toggle, границы build, регистр/точность имени, ошибка и усечение
+GetModuleFileNameW. Release-исходник ThemeHelper после удаления _DEBUG
+совпадает с предыдущим (кроме include и whitespace). Windows build/runtime
+в этой среде не выполнялись. Если A/B не поможет, следующий шаг — трассировка
+возвратов theme metrics внутри WM_UAHMEASUREMENUITEM, не подмена размеров.
+
+### LogViewer-Win10-6: совместный dark-kick bypass нормализовал ширины
+
+Пользователь подтвердил отсутствие бага ширины. В логе build 18363:
+два DARKKICK bypass process и четыре window; process TryEnableProcessDarkMode
+отсутствует. Для HWND 0xE0458 все три ROUTE skipUxBracket=0, размеры после
+measure 43×19 / 54×19 / 60×19, bar1=29×15 / 40×15 / 46×15.
+Добавка теперь штатная 14; UAHITEM=(3,26,46,45), (46,26,100,45),
+(100,26,160,45); общий фон (3,26,403,45), одна строка.
+Это положительный A/B для совместного пропуска платформенного process/window
+kick; конкретный API ещё не разделён. Исходный баг фонов отдельно не закрыт:
+в файле пять MyDrawThemeBackground part 7 и ни одного part 8.
+
+Подготовлен более узкий тест без продуктового изменения:
+`kEnabled=true`, `kBypassUxHooksBracket=false`,
+`kBypassWin10GuiMenuDarkModeKick=false`,
+`kBypassWin10GuiMenuWindowDarkModeKick=true`.
+Последний переключатель пропускает только AllowDarkModeForWindow в GUIMenu.exe
+на Win10; process app-mode/refresh/flush выполняются как раньше. Оба обхода
+по умолчанию false, только _DEBUG. Пересобрать весь Debug x64 комплект
+(GlassShared/GlassCompat/GlassCore/WndCompat), затем новый процесс GUIMenu.exe.
+Ожидаемые маркеры: обычный TryEnableProcessDarkMode, DARKKICK bypass window,
+отсутствие DARKKICK bypass process, ROUTE skipUxBracket=0. Та же кастомная тема.
+Если ширины нормальны, process kick без window allow-dark недостаточен для
+воспроизведения; если ошибочны, window-only bypass недостаточен. Не выдавать
+ни один исход за доказательство конкретной неисправной системной функции.
+
+Mock-тест извлечённого gate расширен на все четыре комбинации двух обходов:
+processCall пропускается только combined; windowCall — combined или windowOnly.
+Проверки build/name/failure/truncation также прошли. Windows runtime — у пользователя.
+
+### LogViewer-Win10-7: window-only bypass недостаточен
+
+Пользователь подтвердил повторение бага. Лог: dark=1/build18363, два обычных
+TryEnableProcessDarkMode и четыре DARKKICK bypass window; process-bypass нет.
+ROUTE skipUxBracket=0. EXIT widths=1478187146/1478187157/1478187163,
+bar1=29/40/46, общая неверная добавка 1478187117; три строки UAHITEM.
+Следовательно, пропуск только AllowDarkModeForWindow недостаточен.
+В паре с Win10-6 это указывает на участие process-kick группы, но пока не
+разделяет SetPreferredAppMode и refresh/flush и не устанавливает механизм
+ошибки метрик внутри UxTheme.
+
+Подготовлен обратный A/B: новый _DEBUG opt-in
+`kBypassWin10GuiMenuProcessDarkModeKick=true`, все остальные bypass=false,
+kEnabled=true, ThemeRouteProbe=false. Он пропускает только
+TryEnableProcessDarkMode (app-mode/refresh/flush), сохраняя window allow-dark.
+Те же ограничения GUIMenu.exe + Win10; по умолчанию false, Release не меняется.
+Выполненный оконный вызов отмечается `DARKKICK window-call executed` (это
+подтверждение вызова, не интерпретация возвращаемого BOOL как успеха).
+Ожидаются process bypass + window-call executed, без window bypass,
+ROUTE skipUxBracket=0. Пересобрать весь Debug x64 комплект с GlassShared и
+всеми потребителями, запустить новый GUIMenu.exe в той же кастомной теме.
+Не включать несколько bypass одновременно в этом тесте.
+Mock gate tests проверяют все восемь комбинаций трёх переключателей и
+Win10/name/failure guards; Release после исключения _DEBUG совпадает с
+предыдущим исходником. Полная Windows-сборка здесь не выполнялась.
+
+### LogViewer-Win10-8: process-only bypass достаточен в тестовой конфигурации
+
+Пользователь подтвердил отсутствие бага. Два process-bypass, четыре
+window-call executed (requestedDark=1), обычных TryEnableProcessDarkMode нет.
+Все три ROUTE skipUxBracket=0, mis widths=43/54/60, height=19. Таким образом,
+оконное allow-dark может остаться включённым при обходе process-группы.
+Это ещё не разделяет ApplyPreferredAppMode и RefreshUxThemeAfterAppMode.
+
+Подготовлен следующий независимый opt-in _DEBUG тест:
+kEnabled=true; все прежние bypass=false;
+kBypassWin10GuiMenuPreferredAppMode=true; ThemeRouteProbe=false.
+Пропускается только ApplyPreferredAppMode в GUIMenu.exe/Win10; refresh/flush
+и оконные вызовы сохраняются. Пересобрать весь Debug x64 комплект, новый
+процесс GUIMenu.exe, та же кастомная тема. Маркер:
+`DARKKICK bypass app-mode-only ... refresh/flush retained` и обычный
+TryEnableProcessDarkMode (последний означает прохождение процедуры, а не
+выполнение пропущенного app-mode вызова). Process/window-bypass быть не должно.
+Положительный результат сузит достаточный обход до установки app-mode;
+отрицательный потребует проверить refresh/flush отдельно. Не переносить
+GUIMenu-only диагностический обход в Release как универсальное исправление.
+Общие target/gate mock-проверки после рефакторинга прошли; Windows build/runtime
+в этой среде не выполнялись. Все переключатели в репозитории false.
+
+### LogViewer-Win10-9 и продуктовая защита custom-style app-mode
+
+Пользователь подтвердил отсутствие бага. Два `bypass app-mode-only` при
+build18363/requestedDark=1; refresh/flush оставлены в коде, оконный обход
+отключён. ROUTE skipUxBracket=0; EXIT widths=43/54/60 и height=19,
+bar1=29×15/40×15/46×15. Это локализует достаточный обход до
+ApplyPreferredAppMode; механизм порчи метрик внутри системной темы не доказан.
+
+Добавлена продуктовая защита (Debug И Release): при dark=true, Win10 build
+18362..21999, вне high-contrast, если GetCurrentThemeName успешно вернул путь
+не к штатному `%WINDIR%\Resources\Themes\aero\aero.msstyles`, не вызывать
+SetPreferredAppMode. Сравнение полного пути без учёта регистра. Это явная
+политика совместимости для нестандартных стилей, а не универсальный детектор
+содержимого msstyles: модифицированный файл по штатному пути не распознаётся.
+Не зависит от GUIMenu.exe, не ограничивает размеры, сохраняет текущий режим
+процесса хоста. Refresh/flush и AllowDarkModeForWindow остаются. Win11,
+light intent, high-contrast и штатный Aero сохраняют прежнее поведение.
+Если путь темы/Windows получить не удалось, сохраняется прежнее поведение
+и пишется warning. Обобщение защиты на другие custom styles ещё не проверено.
+
+Маркер продуктовой ветки:
+`[GlassShared][ThemeHelper] AppMode compatibility: preserve host mode ... customStyle="..."; SetPreferredAppMode skipped`.
+Следующая проверка — все kBypass*=false, ThemeRouteProbe=false, kEnabled=true
+только для размеров. Пересобрать весь Debug x64 комплект из корня solution,
+заново запустить GUIMenu.exe в той же теме. Ожидаются продуктовый маркер,
+43/54/60, одна строка; DARKKICK bypass быть не должно. Затем нужна проверка
+штатной темы Win10 и Win11 на отсутствие регрессий. Исходный баг фонов
+пунктов не объявлен исправленным.
+
+Проверки: извлечённая функция политики собрана с g++/mock WinAPI, проверены
+Win10/Win11/legacy границы, light/dark, high-contrast, штатный путь с другим
+регистром, custom path с basename aero.msstyles, ошибки API и пустое имя.
+Полная Windows Debug/Release сборка и проверка защитной ветки ещё не выполнены.
+
+### LogViewer-Win10-10: продуктовая защита подтверждена пользователем
+
+Пользователь: баг ширины не проявился. В логе build18363/dark=1 с темой
+`After Dark CC\After Dark CC3.msstyles` присутствует продуктовый маркер
+`AppMode compatibility: preserve host mode ... SetPreferredAppMode skipped`.
+DARKKICK-маркеров диагностического обхода нет; все три measure ROUTE имеют
+skipUxBracket=0. EXIT sizes=43×19 / 54×19 / 60×19, bar1=29×15 / 40×15 / 46×15.
+UAHITEM возвращены в одну строку: (3,26,46,45), (46,26,100,45),
+(100,26,160,45). Три DTB part7: state1 два раза, state2 один;
+rect общего фона=(3,26,403,45). Part8 не записан.
+
+Статус: фикс геометрии 977ed57 подтверждён на GUIMenu.exe, Win10 18363,
+этой кастомной теме, без диагностических обходов. Не обобщать результат
+на все темы/приложения; проверки штатной Aero и Win11 после продуктовой
+правки ещё не получены. Исходная проблема фонов пунктов остаётся отдельной:
+лог без part8 не определяет их визуальное состояние. Новых изменений
+отрисовки по этому захвату не вносилось. kEnabled можно вернуть false.
+
+
+### Очистка после подтверждения фикса геометрии
+
+Удалены MenuMeasureDiagnostics.h, все его kEnabled/kBypass-переключатели,
+GUIMenu-only диагностические функции, обходы bracket/app-mode/window и
+временные MenuMeasure-логи; удалены include и записи проекта/filters.
+Инструкции выше с MenuMeasureDiagnostics относятся к истории A/B-тестов
+и больше не применимы к текущей версии. Переключать эти флаги не требуется.
+Продуктовая PreserveCustomStyleAppMode и её маркер сохранены, как и прямой
+native DT_CALCRECT в MyDrawTextExW. Обычные Begin/End измерения восстановлены
+без условного обхода. Отдельный kMenuBarThemeRouteProbe остаётся выключенным:
+он относится к незакрытому исследованию фонов, не к геометрии.
+
+### API Monitor: LogViewer-Win10-11
+
+Экспорт API Monitor, не лог платформы; 1098 записей (номера #99..1196),
+колонки Module/API/Return/Error/Duration. В Module нет Glass DLL, но по
+этому одному факту нельзя утверждать, что платформа не работала: настройки
+фильтров неизвестны. Снимок содержит COLOR_WINDOW=FFFFFF, BTNFACE=F0F0F0.
+Корень GUIMenu HWND=0xBC04C4, Edit=0x3C0406.
+
+UxTheme caller: 22 DrawTextExW (3 CALCRECT, 19 paint), 11 BitBlt — все
+396×276, 3 ExtTextOutW — ETO_OPAQUE, NULL text/count0, номера 235/332/927.
+Их BkColor=15790320 (F0F0F0); встречаются после проходов трёх текстов.
+Значения x=3,y=45 не доказывают геометрию заливки: ETO_OPAQUE использует
+RECT, а экспорт содержит лишь указатели RECT, не значения. Нельзя считать
+эти вызовы доказательством фона отдельных пунктов. При repaint/hover текстов
+#479/#548/#571 и далее аналогичных ETO_OPAQUE рядом нет.
+
+#159 GetDCEx владельца возвращает DC 0x47010BA5; далее #168/191/214
+рисуют Файл/Правка/Справка с TRANSPARENT. USER32 IntersectClipRect:
+(10,28,39,43), (53,28,93,43), (107,28,153,43), то есть размеры текста
+29/40/46×15. #183 и аналогичные ExtTextOutW ETO_GLYPH_INDEX — вывод глифов,
+а не нечитаемые/повреждённые строки.
+
+11 BitBlt UxTheme относятся к поверхности 396×276, соответствующей Edit;
+например #498 GetDCEx(Edit) → #505 compatible DC → #506 bitmap396×276
+→ #536 BitBlt в этот DC. Не считать их тайлами menu bar.
+В экспорте нет DrawThemeBackground/Ex, AlphaBlend, TransparentBlt,
+PatBlt, StretchDIBits, SetDIBitsToDevice, GdiDrawStream/NtGdiDrawStream.
+Без перечня включённых API отсутствие не доказывает, что путь не используется.
+Следующий полезный материал из API Monitor: покрытие UxTheme exports и
+низкоуровневого GDI draw-stream (если доступно), стек вызова перерисовки
+пункта и раскрытые RECT у #235/332/927; уточнить, была ли платформа включена.
+Код перехватов по этому экспорту не менялся.
+
+### LogViewer-Win10-12: минимальное GUIMenu64.exe
+
+PID4432/TID2236, owner HWND0x1006E4, AutoIt v3 GUI, Win10 18363,
+dark=0/COLOR_WINDOW=FFFFFF. Пункты &Файл / Вид / ?; widths=43/34/19,
+text sizes по FillRect=29/20/5 ×15. Три прохода: два active, один inactive.
+UAHITEM записей 8, MyDrawTextExW 9; отсутствие девятой UAHITEM — ограничение
+экспорта/логирования, не доказательство пропуска вызова. Состояния
+0x100/0x108/0x180/0x188: 0x8 это ODS_CHECKED; HOT(0x40) в UAHITEM не виден.
+
+DTB part7 три раза [3,26,303,45], part8 и DTBEx отсутствуют. Девять белых
+FillRect (FFFFFF) в memory DC: 29×15,20×15,5×15 по три раза. В первых
+парах вызов MyDrawTextExW непосредственно предшествует соответствующей
+заливке; это точное совпадение текстовых размеров, не полных rect пункта.
+Один реальный BitBlt: USER32.dll, 16×32, оба DC не привязаны к окну назначения
+(hdcWin=-); связи с пунктами не установлено. Ранее заметные 396×276 исчезли
+вместе с Edit. Ни один из девяти FillRect DC не является hdcSrc этого BitBlt.
+
+Вывод: белые поверхности устойчиво связаны с обработкой текста, их нельзя
+объявлять ни полными фонами пунктов, ни выброшенными тайлами. Отсутствие BitBlt
+не исключает перенос через EndBufferedPaint/AlphaBlend/GdiAlphaBlend или иной
+путь, не покрытый маской. MyDrawTextExW вызывает DrawTextWithAlpha, далее
+DrawThemeContent/BeginBufferedPaint и Glow; поэтому caller=UxTheme у FillRect
+может быть следствием нашего текстового конвейера. Это кандидат для
+проверки стеком и состоянием до/после, не установленная причина дефекта.
+MenuThemeProbe-маркеров нет: новый анализ clipping/этапов этим логом не покрыт.
+Следующий приоритет: связать FillRect со стеком и буфером текста и проверить
+возврат буфера на DC владельца, параллельно effective clip при очистке part7.
+Новых изменений отрисовки по этому захвату не внесено.
+
+### Перехват TMT_FILLCOLOR меню-бара по запросу пользователя
+
+UxThemeHooks теперь включает GetThemeColor в ту же ref-counted Detours
+транзакцию, что DTB/DTTEx. Экспорт разрешается до Attach; при ошибке всей
+транзакции сохраняется существующий откат ref. Область подмены — thread-local
+вложенность Begin/EndMenuBarUxThemeDraw (Full/backdrop gate остаётся в
+MenuOwnerSubclass), дополнительно IsUxHooksEnabled. Другие потоки/обычные
+popup-сессии без menu-bar bracket не перекрашиваются.
+
+Оригинал вызывается первым и ровно один раз. Только при успешном HRESULT,
+не-null COLORREF*, prop=TMT_FILLCOLOR, class=Menu:
+- MENU_BARBACKGROUND: state 0/default, MB_ACTIVE, MB_INACTIVE → RGB(0,0,0);
+- MENU_BARITEM: state 0/default, MBI_NORMAL, MBI_DISABLED → RGB(0,0,0).
+Hot/pressed и disabled-hot/pressed сохраняют цвет. Остальные parts/classes
+и все другие свойства (включая TMT_BORDERSIZE=2403) возвращаются без подмены.
+Это важно и при возможном общем адресе GetThemeColor/GetThemeInt.
+Совпадение с COLOR_WINDOW/BTNFACE само по себе не используется как фильтр.
+
+Маркер: `[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=... state=...
+original=... result=... replaced=... hr=...`. Чёрный COLORREF не означает
+автоматически прозрачную поверхность; визуальный эффект ещё не проверен.
+Если UxTheme получает/кэширует цвет до draw-bracket или не запрашивает
+FILLCOLOR, подмены не будет — отсутствие маркера не считать успешным фиксoм.
+
+Из DDH_MenuBarBackgroundProbe убран DDH_GetThemeColor: на этом экспорте
+теперь продуктовый детур. Не включать отдельно DDH_GetThemeColor/DDH_All
+совместно с ним; второй диагностический detour не нужен для этого теста.
+Без новых переключателей. Продуктовый код работает в Debug/Release;
+для захвата маркера использовать Debug x64. Проверка: старт окна,
+наведение и деактивация, отдельно сохранность hot/pressed подсветки.
+
+Mock-тест компилирует извлечённое тело MyGetThemeColor: перебирает глубину,
+UxHooks flag, parts 7/8/14, states 0..6, props 2403/3802/3803; проверяет
+класс Tab/DarkMode::Menu, ошибку оригинала/class lookup, null output,
+однократный original, сохранение HRESULT и LastError. Пройдено.
+Windows Debug/Release build и runtime ещё не выполнены.
+
+### LogViewer-Win10-13: после добавления FILLCOLOR-перехвата
+
+517 строк, PID5496/TID3112, owner0x12050C, Win10 18363, dark=0,
+COLOR_WINDOW=FFFFFF. 19 UAHITEM и 19 MyDrawTextExW (owner DC), 3 DTB
+part7 [3,26,303,45] (два active, один inactive), part8 не записан.
+Есть реальные HOT-состояния 0x140 и 0x148 (checked+hot), а не только
+обычная/неактивная отрисовка. Геометрия пунктов 43/34/19 штатная.
+EnableThemeHooks 22 включения и 22 выключения, ошибок detour/resolution
+в экспорте нет. Но лог не содержит отдельного маркера адреса/версии нового
+GetThemeColor-hook: по этим строкам одним нельзя доказать состав DLL.
+
+MenuBar TMT_FILLCOLOR=0; общий GetThemeColor=0; FillRect=0;
+MenuThemeProbe=0. Это НЕ доказательство отсутствия любого запроса цвета:
+продуктовый маркер стоит после scope/property/HRESULT/output/UxHooks/class
+фильтров. В принятом захвате подмена не зарегистрирована. Не путать отсутствие
+старого DebugDetour GetThemeColor с отсутствием вызовов (slot12 убран из маски).
+Запросы 2403 прежнего лога были при измерении; новый детур ставится только
+в EnableThemeHooks, а measure-bracket сам по себе эти детуры не включает.
+Кэширование до draw-bracket остаётся возможностью, не установленной причиной.
+Следующая полезная диагностика — адрес установки и счётчики/входной лог
+GetThemeColor до ранних выходов, с prop/hr/scope/class и причиной passthrough;
+расширять подмену на все цвета/метрики на основании нулевого маркера нельзя.
+По этому захвату код подмены не менялся, визуальный эффект не подтверждён.
+
+### FILLCOLOR: диагностика до фильтров и нулевых сессий
+
+Добавлен один opt-in `kMenuBarFillColorProbe=false` в
+GlassCore/Include/Core/Intercept/DebugDetourHooks.h, только _DEBUG.
+Не устанавливает новых детуров, наблюдает существующий продуктовый hook.
+Для следующего теста true; ThemeRouteProbe/старые DDH-маски не нужны.
+Тег `[GlassCore][FillColorProbe]`:
+- HOOK: enable, HRESULT транзакции, адреса GetThemeColor/GetThemeInt,
+  sameAddress, указатель оригинала/трамплина. Ненулевой HRESULT ошибки
+  не считается успешной установкой; вложенное владение не переустанавливает.
+- BEGIN/END: id внешней UAH-сессии, depth, HWND, calls и fillCalls;
+  вложенные bracket имеют тот же id и накопленные счётчики. calls=0 при
+  успешном attach означает отсутствие наблюдаемых входов на этом потоке
+  в этой сессии, а не отсутствие запросов вне периода жизни детура.
+- CALL: запись перед оригиналом и до продуктовых фильтров; prop/part/state,
+  depth/theme/output. Не читает ещё не заполненный выход.
+- RETURN: HRESULT оригинала, valueValid/rawValue (не именуем метрику цветом),
+  ux/class/classHr и decision. Причины: outside-menubar, other-property,
+  original-failed, null-output, ux-disabled, class-query-failed, other-class,
+  part-state-preserved, candidate. candidate ещё не подтверждает подмену:
+  окончательное решение остаётся в продуктовом маркере MenuBar TMT_FILLCOLOR.
+Класс диагностически запрашивается только у успешного FILLCOLOR в menu-bar
+контексте с output и включёнными uxhooks; E_PENDING означает «не запрашивался».
+
+Подробные CALL/RETURN ограничены 256 вызовами на внешнюю UAH-сессию;
+счётчики продолжают расти, END сообщает capped. Вспомогательные вызовы,
+вложенные в диагностический lookup/logging, подавлены reentry guard и не
+включены в счётчики. Диагностика сохраняет LastError. Геометрия, условия
+подмены, время установки детуров и Release-код не менялись.
+
+Проверки: Release-код после исключения _DEBUG совпадает с предыдущим.
+Извлечённый MyGetThemeColor с диагностическим helper скомпилирован и исполнен
+в mock-тесте с _DEBUG/probe=true, а также без _DEBUG; фильтры, результат
+оригинала и LastError сохранены. Полная Windows-сборка не выполнялась.
+Следующий захват: обновить GlassCore Debug x64, включить указанный флаг,
+перезапустить GUIMenu64.exe, старт → наведения → деактивация. Если CALL=0,
+следующее направление — время получения/кэширования свойств, не расширение
+фильтра цветов. Если входы есть — decision определит конкретную преграду.
+
+### LogViewer-Win10-14: нулевые входы, расширение времени наблюдения
+
+18 BEGIN/END, все depth=1/calls=0/fillCalls=0/capped=0. Все 18 attach и
+18 detach hr=S_OK. GetThemeColor и GetThemeInt оба 0x7FF8358D7A10,
+sameAddress=1; при attach originalOrTrampoline=0x7FF7F9DB0420, после detach
+восстановлен экспорт. Значит, подпись старого prop2403 как GetThemeColor
+объясняется общим адресом; в текущих draw-сессиях не было наблюдаемых входов,
+а не отказа фильтра FILLCOLOR/class. Кэширование вне этих сессий ещё не доказано.
+
+При kMenuBarFillColorProbe=true (_DEBUG, по умолчанию false) существующий
+продуктовый GetThemeColor detour теперь удерживается от Startup до Shutdown.
+EnableThemeHooks не делает второй Attach/Detach этого экспорта, пока удержание
+успешно; остальные детуры работают как прежде. При неудаче lifetime attach
+остаётся обычный сессионный путь. Shutdown снимает удержание либо передаёт
+его оставшемуся ref-владельцу (S_FALSE). Маркеры LIFETIME attach/detachOrTransfer.
+Вне draw-scope тот же MyGetThemeColor только вызывает оригинал и пишет
+наблюдение — глубина 0 по-прежнему запрещает подмену. Успешный FILLCOLOR
+теперь диагностически получает class даже вне draw-scope. id=0 означает
+внесессионный вызов. Лимит подробностей: 4096 вне сессии на поток между
+сбросами счётчиков, 256 в сессии. Другой slot12/GetThemeInt детур не ставить.
+
+Следующий тест: тот же kMenuBarFillColorProbe=true, остальные зонды выключены;
+пересобрать GlassCore Debug x64, новый GUIMenu64.exe, старт → наведение →
+деактивация. Проверить LIFETIME attach held=1, затем CALL/RETURN prop/state/hr.
+События до GlassCore Startup всё ещё вне покрытия; отсутствие FILLCOLOR
+не даёт права расширять подмену на TMT_BORDERSIZE/все цвета.
+Условия продуктовой подмены не изменены. Mock-тесты извлечённого хука с
+диагностикой и без неё прошли; Windows build/runtime не выполнялись.
+
+### LogViewer-Win10-15: lifetime query probe и следующий surface-зонд
+
+531 строка, PID2584, lifetime attach S_OK/held=1. Ровно три CALL/RETURN
+до draw-сессий, id=0/depth=0, prop=2403 (TMT_BORDERSIZE):
+part8→4, part14→20, part9→4; hr=S_OK, ux=1, decision=outside-menubar.
+classHr=E_PENDING — класс не запрашивался для метрики, это не ошибка темы.
+Все 17 записанных END (id4 отсутствует) имеют calls=0/fillCalls=0;
+TMT_FILLCOLOR и продуктовый маркер подмены отсутствуют. Подтверждён путь
+метрик до рисования, но не кэширование FILLCOLOR. Исследованный экспорт
+не даёт подходящего запроса после Startup в этом захвате. Перекрашивать
+2403 или убирать фильтр контекста нет оснований.
+
+Добавлен opt-in _DEBUG `kMenuBarSurfaceProbe=false` в DebugDetourHooks.h.
+Существующий FillColorProbe для следующего захвата выключить; ThemeRouteProbe
+и старые DDH-маски тоже выключить. Подмена цвета остаётся как есть, новых
+перехватов/заливок surface-зонд не добавляет.
+
+Наблюдения [GlassCore][MenuSurfaceProbe]: BEGIN/END id/depth/owner,
+before/after-BLACKNESS вокруг существующего PatBlt и его BOOL результата,
+before/after-text-hook вокруг MyDrawTextExW (включая fallback original).
+Текстовый snapshot использует копию входного RECT и выполняется после
+восстановления временного шрифта благодаря порядку scope_exit. CALCRECT
+не сэмплируется. Это ещё не четыре этапа полного DefSubclassProc: наблюдение
+начинается в текущих хуках и не покрывает операции после их возврата.
+
+В каждом snapshot: DC/WindowFromDC, rect, GetClipBox type/bounds,
+map mode, window/viewport origins с результатами получения; GetPixel и
+PtVisible в TL/TR/BL/BR углах rect, перед чтением GdiFlush. GetPixel=FFFFFFFF
+означает недоступность, не белый цвет. COLORREF не содержит alpha и не равен
+результату DWM-композиции. Углы текстового RECT не гарантированно свободны
+от глифов; интерпретировать как контрольные точки, не доказательство заливки.
+GetClipRgn/GetRegionData описывают только application clip в device coords,
+до 16 прямоугольников; более сложный регион отмечен размером без дампа.
+GetClipBox/PtVisible относятся к эффективной видимости, один bounding box
+не доказывает отсутствие дырок. Состояние clipping не меняется; LastError
+snapshot сохраняется. До 32 snapshots на внешнюю UAH-сессию.
+
+Следующий тест: kMenuBarSurfaceProbe=true, остальные probe=false,
+GlassCore Debug x64, новый GUIMenu64.exe, старт → hover → деактивация.
+Сопоставить цвета/видимость до очистки, после очистки, до/после текста.
+Если значений получить нельзя, не делать вывода о содержимом поверхности.
+Статические проверки: Release после исключения _DEBUG совпадает с предыдущим,
+diff --check и баланс разделителей прошли. Windows build/runtime здесь
+не выполнялись; прежние mock-тесты цветового hook не проверяют новый GDI-зонд.
+
+### LogViewer-Win10-16: фон уже присутствует до текстового хука
+
+580 строк, 126 MenuSurfaceProbe. В трёх очистках part7 PatBlt ok=1;
+после очистки углы rect=[3,26,303,45] чёрные. appClip=0, эффективный
+GetClipBox=SIMPLE(2), [0,0,306,229], MM_TEXT, origins=(0,0), все четыре
+контрольные точки видимы. Следов исключения пунктов application clip нет.
+Это выборочные RGB-наблюдения: внутренние пиксели после очистки и alpha
+не измерялись, поэтому не объявляем полную поверхность доказанно очищенной.
+
+15 пар before/after-text-hook: 12 белых FFFFFF, 3 hot FFF3E5 (COLORREF,
+RGB=E5F3FF). Во всех 15 парах значения четырёх точек неизменны. В первой
+волне after-BLACKNESS чёрный, before-text белый на том же owner/DC, но
+прямоугольники измерений разные. Уже ДО нашего текста присутствует цвет
+обычного/hot фона. Поэтому версия о появлении этого цвета только внутри
+DrawTextWithAlpha не объясняет наблюдаемые точки. Нужен путь заливки до
+текстового хука; точный API ещё не установлен.
+
+Следующий шаг реализован: kMenuBarSurfaceProbe теперь дополнительно
+наблюдает GdiDrawStream (undocumented BOOL(HDC,ULONG,void*)). Экспорт ищется
+в gdi32, затем gdi32full; при отсутствии логируется ERROR_PROC_NOT_FOUND,
+никакого fallback-патча внутренних адресов. Один Debug-only detour от
+Startup до Shutdown, оригинал вызывается ровно один раз с теми же аргументами.
+Структура stream не читается/не меняется. Вне menu-bar scope passthrough.
+Внутри: до 16 записанных вызовов на внешнюю UAH-сессию, DC/WindowFromDC,
+bytes/pointer, до 12 кадров module/base/address, BOOL и LastError оригинала.
+END сообщает streamLogged; это ограниченный счётчик записей, не полный tally.
+
+Для следующего теста настройки те же: SurfaceProbe=true, FillColorProbe=false,
+ThemeRouteProbe=false, старые DDH-маски выключены. GlassCore Debug x64,
+новый GUIMenu64.exe. Проверить STREAM attach armed=1, затем STREAM enter/
+return в порядке относительно before-text-hook. Отсутствие входов означает
+лишь непопадание в выбранный экспорт; не доказательство отсутствия системной
+рисующей операции. Не подменять stream по этим наблюдениям.
+Mock-компиляция извлечённого wrapper: аргументы, однократный оригинал,
+TRUE/FALSE, LastError, scope/cap прошли. Release после исключения _DEBUG
+совпадает с предыдущим. Windows-сборка/ABI на целевой системе ещё не проверены.
+
+### LogViewer-Win10-17: GdiDrawStream перед текстом каждого пункта
+
+989 строк, 30 STREAM enter и 30 return, все bytes=96/result=1. По два
+вызова в 15 item-сессиях на DC владельца 0x1907E6; общие bar-clear сессии
+id1/5/15 имеют streamLogged=0. В сессии id9 (hover Файл) обе пары stream
+выполнены до TEXT/before-text-hook, где уже FFF3E5. Это конкретный путь,
+согласующийся с появлением фона до текста, но вклад каждого вызова ещё
+не измерен. Stack: UxTheme+0x11D4E → +0x120BD → +0x11315 (первый) или
++0x11597 (второй) → +0xC7A9 → +0xBFF1 → USER32. Адреса без символов
+не дают права присваивать внутренним функциям имена.
+
+SurfaceProbe расширен без нового переключателя: до/после каждого stream
+считывает TL/center/BR первых 8 пунктов реального HMENU. GetMenuItemRect
+возвращает screen rect, GetDCOrgEx переводит в device, DPtoLP — в logical.
+В лог идут rect/origin/item/видимость центра; при недоступности геометрии
+снимок пропускается. Центр может содержать старый текст: интерпретировать
+изменения с учётом этого. COLORREF не измеряет alpha/композицию DWM.
+
+До оригинала снимается до 96 байт payload через ReadProcessMemory своего
+процесса; readOk/copied и DWORD-дамп с offset. Никаких разыменований полей
+как указателей, реконструкции неизвестного ABI структуры или изменения
+данных. Original всё ещё вызывается один раз. Стек теперь только для
+первого вызова ранних сессий (id<=4), чтобы освободить лог для payload и
+пикселей. Лимит 16 stream-записей на сессию остаётся. Назначение: отличить
+изменяющую фон операцию от рамки/второго прохода, затем изучить параметры
+нормального/hot варианта; не блокировать оба вызова вслепую.
+
+Следующий тест без изменения флагов: SurfaceProbe=true, остальные false;
+пересобрать GlassCore Debug x64, перезапустить GUIMenu64.exe, старт → hover
+по трём пунктам → деактивация. Нужны STREAM payload/DWORD/pixels.
+Mock wrapper с фиктивным чтением памяти: args/result/однократный вызов/
+LastError/scope/cap прошли; новый GDI geometry helper этим mock не проверен.
+Release после исключения _DEBUG идентичен. Windows build/runtime не выполнены.
+
+### LogViewer-Win10-18: первый stream перерисовывает фон, второй — hot overlay
+
+Прямое наблюдение id2: до call1 TL/C/BR пункта Файл=0/0/0; после call1
+FFFFFF/FFFFFF/F2F2F2, остальные два пункта остаются чёрными. После call2
+эти точки не изменились. То же для Вид/?. В hover id9 call1 восстанавливает
+FFFFFF/FFFFFF/F2F2F2, call2 меняет их на FFE8CC/FFF3E5/F5DEC2; соседние
+пункты не изменены. Это локализация повторной отрисовки фона в GdiDrawStream,
+а не в GetThemeColor/нашем тексте. Отдельные углы/центр не доказывают поведение
+всех пикселей, но переход на фоне конкретного вызова зарегистрирован.
+
+Полные payload96: magic44727753, DWORD по offset12..24 совпадают с item rect;
+call1 offset40..52 совпадают с rect всего бара [3,26,303,45], call2 — пункта.
+В call1 bitmap-подобное поле offset32=0085132D, call2=0085132F; handle не
+хардкодится. Фрагменты source-подобных координат call1 меняются active/inactive,
+поэтому не объявлять все поля структуры расшифрованными. Дампы местами
+неполны: для mock использованы только 22 полных payload из экспорта.
+
+Добавлен эксперимент kMenuBarStreamBackgroundTrial=false, только _DEBUG,
+требует SurfaceProbe=true. Действует только build18363, caller UxTheme,
+активный menu-bar scope+uxhooks, bytes96, точные наблюдавшиеся magic/header/
+параметры background (offset72..88: 1,1,1,9,15), low32 HDC соответствует dc.
+Проверяет WindowFromDC/menu, MM_TEXT и нулевые org, DC origin совпадает с
+window origin. Full destination должен совпасть с GetMenuBarInfo.rcBar,
+clip — с одним реальным GetMenuItemRect, целиком внутри бара. Без совпадения
+или при ошибке чтения/геометрии — оригинал. Совпавшая операция заменяется
+PatBlt(BLACKNESS) только на rect пункта с существующим clip; при неудаче
+PatBlt — fallback original. Это НЕ блокировка «первого вызова по номеру».
+Второй stream не совпадает с этими условиями и остаётся native, включая hover.
+
+Маркер `STREAM TRIAL background item=... BLACKNESS ok=1`, return replaced=1.
+Для теста SurfaceProbe=true, StreamBackgroundTrial=true, прочие зонды false;
+GlassCore Debug x64, новый GUIMenu64.exe, старт/hover/уход с hover/деактивация.
+Оценить стекло normal, сохранность hot и текста. На других сборках/темах
+совпадение не обещается; пока НЕ переносить недокументированный layout в
+продуктовый Release. Механизм alpha эффектом чёрного требует визуального теста.
+
+Mock matcher на 22 полных payload из реального лога распознал background,
+отклонил second pass и неверный magic; геометрия в mock фиксированная как
+в захвате. Release-код после исключения _DEBUG совпадает с предыдущим.
+Windows build/runtime нового эксперимента здесь не выполнялись.
+
+### LogViewer-Win10-19: эксперимент 06ba126 принят пользователем
+
+Пользователь выполнил тест и подтвердил успех. Экспорт содержит 1117 строк,
+PID964/TID1052. Зарегистрированы 15 `STREAM TRIAL ... BLACKNESS ok=1`
+для item0/1/2 (id2–4,6–14,16–18). Для каждого из этих id имеются два return:
+первый replaced=1, второй replaced=0; все result=1, lastError=0. Таким образом,
+распознанные фоновые операции заменены, второй проход сохранён оригинальным.
+
+В id2 после замены и после второго прохода TL/C/BR всех трёх пунктов равны
+0/0/0 — повторной белой заливки в этих точках нет. При hover id9 после
+замены точки item0 остаются нулевыми; оригинальный второй проход меняет их
+на COLORREF 00331C00/001A0E00/00331C00, соседние пункты остаются нулевыми.
+Это показывает, что overlay продолжает рисоваться поверх очищенного фона;
+его RGB закономерно отличается от наложения на белую базу в Win10-18.
+В id16 после обоих проходов точки всех пунктов нулевые.
+
+Визуальный успех — подтверждение пользователя, не локальная Windows-проверка
+агента. GetPixel всё ещё не измеряет alpha. Приёмка относится к данному
+Debug-эксперименту с ограничением build18363; Release остаётся без stream-fix,
+поддержка других сборок/тем этим тестом не установлена. Геометрический guard
+и текстовые hooks не изменены. Входной лог после сохранения выводов удалён.
+
+### Перенос принятого stream-fix в рабочий путь
+
+После приёмки Win10-19 рабочий matcher и MyGdiDrawStream вынесены из _DEBUG.
+Startup/Shutdown устанавливают/снимают один lifetime-detour независимо от
+диагностических флагов, только для build18363 x64 (проверенная конфигурация).
+На Win11, других сборках и x86 новый detour не устанавливается. Проверки
+payload/caller/реального меню и PatBlt по item rect сохранены. При несовпадении
+или ошибке — оригинал. Перехват не меняет stream, геометрию или текст.
+
+Удалён kMenuBarStreamBackgroundTrial. Для обычной работы все диагностические
+флаги оставлять false: исправление включено как в Debug, так и в Release.
+SurfaceProbe включает только снимки/дампы, не управляет исправлением.
+Добавлен TLS reentry guard; вне menu-bar scope и при рекурсии — прямой original.
+Перед original восстанавливается входной LastError; возвращаются его BOOL и
+LastError. Успешная замена сохраняет входной LastError и возвращает TRUE.
+
+Проверены g++ mocks извлечённых рабочих matcher и Release-wrapper: совпадение,
+second pass, неверные magic/геометрия/размер/caller, null, отсутствие scope,
+другая сборка ОС; original вызывается один раз при fallback, ни разу при
+замене; BOOL/LastError и reentry проходят. Проверен баланс препроцессора и
+`git diff --check`. Это не Windows build: новая интеграция Debug/Release без
+зондов ещё требует Windows-проверки. Поддержка других Win10 builds намеренно
+не расширена на основании одного теста. CLAUDE.md и build SKILL.md в текущем
+checkout отсутствуют; локальная Windows-сборка в этом окружении не выполнялась.

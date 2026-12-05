@@ -3,6 +3,9 @@
 #include <atomic>
 
 #include <Hooks/UxThemeHooks.h>
+#if defined(_DEBUG)
+#include <Core/Intercept/DebugDetourHooks.h>
+#endif
 #include <Hooks/delphi/TBitBtnHooks.h>
 #include <Hooks/delphi/TListBoxDraw.h>
 #include <Core/Intercept/HookDispatcher.h>
@@ -15,10 +18,10 @@
 #include <Helpers/ThemeHelper.h>
 #include <MenuUtils.h>
 #include <WinApiUtils.h>
-#include <Core/Intercept/DebugDetourHooks.h>
 #include <Subsystems/GdiHookUtils.h>
 #include <ColorUtils.h>
 #include <vssym32.h>
+#include <SystemHelper.h>
 
 using namespace std::literals;
 
@@ -31,6 +34,7 @@ namespace GlassCore::Menu
 static decltype(&::DrawThemeBackground) g_actualDrawThemeBackground{ nullptr };
 static decltype(&::DrawThemeText)       g_actualDrawThemeText{ nullptr };
 static decltype(&::DrawThemeTextEx)     g_actualDrawThemeTextEx{ nullptr };
+static decltype(&::GetThemeColor) g_actualGetThemeColor{ nullptr };
 static decltype(&::ExtTextOutW) g_actualExtTextOutW = ExtTextOutW;
 
 namespace
@@ -38,7 +42,7 @@ namespace
     // Повторный резолв экспортов uxtheme (если Startup раньше не увидел модуль) — без изменения g_themeRef.
     void TryResolveUxThemeDrawExportsIfNeeded() noexcept
     {
-        if (g_actualDrawThemeBackground && g_actualDrawThemeTextEx)
+        if (g_actualDrawThemeBackground && g_actualDrawThemeTextEx && g_actualGetThemeColor)
             return;
 
         HMODULE const hUxTheme = GetModuleHandleW(L"uxtheme.dll");
@@ -50,6 +54,11 @@ namespace
             g_actualDrawThemeBackground = reinterpret_cast<decltype(g_actualDrawThemeBackground)>(
                 GetProcAddress(hUxTheme, "DrawThemeBackground"));
         }
+        if (!g_actualGetThemeColor)
+        {
+            g_actualGetThemeColor = reinterpret_cast<decltype(g_actualGetThemeColor)>(
+                GetProcAddress(hUxTheme, "GetThemeColor"));
+        }
         if (!g_actualDrawThemeTextEx)
         {
             g_actualDrawThemeTextEx = reinterpret_cast<decltype(g_actualDrawThemeTextEx)>(
@@ -60,6 +69,119 @@ namespace
 
 namespace GlassCore::Hooks::UxThemeHooks
 {
+    // Thread-local scope: popup/control paints on other threads must not be recolored.
+    static thread_local unsigned s_menuBarColorDepth = 0;
+
+    using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
+    static GdiDrawStreamFn s_originalDrawStream = nullptr;
+    static bool s_drawStreamArmed = false;
+    static thread_local bool s_drawStreamHandling = false;
+
+    bool TryClearMenuBarStreamBackground(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
+    {
+        if (sizeof(void*) != 8 || !s_menuBarColorDepth
+            || !GlassCore::Menu::MenuHandler::IsUxHooksEnabled()
+            || Shared::SystemHelper::g_buildNumber != 18363
+            || caller != GetModuleHandleW(L"uxtheme.dll") || bytes != 96 || !stream)
+            return false;
+        DWORD words[24]{};
+        SIZE_T copied = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), stream, words, sizeof(words), &copied)
+            || copied != sizeof(words)) return false;
+        // Observed 96-byte stream layout, NOT a general undocumented ABI parser.
+        // +12: item clip; +40: full bar destination; +72..88: observed background parameters.
+        if (words[0] != 0x44727753 || words[1] != 0 || words[7] != 1 || words[9] != 9
+            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc))
+            || words[18] != 1 || words[19] != 1 || words[20] != 1 || words[21] != 9 || words[22] != 15)
+            return false;
+        HWND owner = WindowFromDC(dc);
+        HMENU menu = owner ? GetMenu(owner) : nullptr;
+        MENUBARINFO bar{ sizeof(MENUBARINFO) };
+        POINT origin{}, windowOrg{}, viewportOrg{};
+        RECT window{};
+        if (!menu || !GetMenuBarInfo(owner, OBJID_MENU, 0, &bar)
+            || !GetDCOrgEx(dc, &origin) || !GetWindowRect(owner, &window)
+            || origin.x != window.left || origin.y != window.top || GetMapMode(dc) != MM_TEXT
+            || !GetWindowOrgEx(dc, &windowOrg) || !GetViewportOrgEx(dc, &viewportOrg)
+            || windowOrg.x || windowOrg.y || viewportOrg.x || viewportOrg.y)
+            return false;
+        RECT barRect = bar.rcBar;
+        OffsetRect(&barRect, -origin.x, -origin.y);
+        RECT destination{ static_cast<LONG>(words[10]), static_cast<LONG>(words[11]),
+            static_cast<LONG>(words[12]), static_cast<LONG>(words[13]) };
+        RECT clip{ static_cast<LONG>(words[3]), static_cast<LONG>(words[4]),
+            static_cast<LONG>(words[5]), static_cast<LONG>(words[6]) };
+        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)) return false;
+        const int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count && i < 64; ++i)
+        {
+            RECT item{};
+            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &item)) continue;
+            OffsetRect(&item, -origin.x, -origin.y);
+            if (!EqualRect(&clip, &item)) continue;
+            RECT intersection{};
+            if (!IntersectRect(&intersection, &item, &barRect) || !EqualRect(&intersection, &item)) return false;
+            const BOOL ok = PatBlt(dc, item.left, item.top,
+                item.right - item.left, item.bottom - item.top, BLACKNESS);
+            return ok != FALSE;
+        }
+        return false;
+    }
+
+    BOOL WINAPI MyGdiDrawStream(HDC dc, ULONG bytes, void* stream)
+    {
+#if defined(_DEBUG)
+        const auto traceId = DebugDetourHooks::BeginGdiDrawStreamTrace(dc, bytes, stream, _ReturnAddress());
+#endif
+        if (!s_menuBarColorDepth || s_drawStreamHandling)
+        {
+            const BOOL result = s_originalDrawStream(dc, bytes, stream);
+#if defined(_DEBUG)
+            DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, false);
+#endif
+            return result;
+        }
+        const DWORD entryError = GetLastError();
+        s_drawStreamHandling = true;
+        auto restoreHandling = wil::scope_exit([&] { s_drawStreamHandling = false; });
+        const bool replaced = TryClearMenuBarStreamBackground(dc, bytes, stream,
+            DetourGetContainingModule(_ReturnAddress()));
+        SetLastError(entryError);
+        const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
+#if defined(_DEBUG)
+        DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, replaced);
+#endif
+        return result;
+    }
+
+    HRESULT WINAPI MyGetThemeColor(HTHEME theme, int part, int state, int prop, COLORREF* color)
+    {
+        const HRESULT hr = g_actualGetThemeColor(theme, part, state, prop, color);
+        // GetThemeInt may share the export implementation: never touch other properties.
+        if (!s_menuBarColorDepth || prop != TMT_FILLCOLOR || FAILED(hr) || !color)
+            return hr;
+        if (!GlassCore::Menu::MenuHandler::IsUxHooksEnabled())
+            return hr;
+        const DWORD error = GetLastError();
+        auto restoreError = wil::scope_exit([&] { SetLastError(error); });
+        WCHAR cls[MAX_PATH + 1]{};
+        if (FAILED(Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH))
+            || _wcsicmp(cls, L"Menu") != 0)
+            return hr;
+
+        // State 0 is the default property. Keep hot/pressed highlighting native.
+        const bool replace =
+            (part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
+            || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED));
+        const COLORREF before = *color;
+        if (replace)
+            *color = RGB(0, 0, 0);
+        DebugLog(L"[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=%d state=%d original=0x%06X result=0x%06X replaced=%d hr=0x%08X",
+            part, state, static_cast<unsigned>(before), static_cast<unsigned>(*color),
+            replace ? 1 : 0, static_cast<unsigned>(hr));
+        return hr;
+    }
+
     static bool g_prepared = false;
     static bool g_started = false;
 
@@ -250,6 +372,27 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
         }
 
+
+        // Validated layout only on Win10 18363 x64. Do not hook Win11 or x86.
+        if (sizeof(void*) == 8 && Shared::SystemHelper::g_buildNumber == 18363 && !s_drawStreamArmed)
+        {
+            auto lock = g_lock.lock_exclusive();
+            HMODULE module = GetModuleHandleW(L"gdi32.dll");
+            FARPROC address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+            if (!address)
+            {
+                module = GetModuleHandleW(L"gdi32full.dll");
+                address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+            }
+            s_originalDrawStream = reinterpret_cast<GdiDrawStreamFn>(address);
+            const HRESULT hr = address ? Hooks::Detours::Write([&] {
+                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&s_originalDrawStream), MyGdiDrawStream);
+            }) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+            s_drawStreamArmed = SUCCEEDED(hr);
+            DebugLog(L"[GlassCore][MenuStreamBackground] attach export=%p module=%p hr=0x%08X armed=%d",
+                reinterpret_cast<void*>(address), module, static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
+        }
+
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);
     }
@@ -261,6 +404,16 @@ namespace GlassCore::Hooks::UxThemeHooks
         
         EnableThemeHooks(false);
         EnableHooks(false);
+        if (s_drawStreamArmed)
+        {
+            auto lock = g_lock.lock_exclusive();
+            const HRESULT hr = Hooks::Detours::Write([&] {
+                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&s_originalDrawStream), MyGdiDrawStream);
+            });
+            if (SUCCEEDED(hr)) s_drawStreamArmed = false;
+            DebugLog(L"[GlassCore][MenuStreamBackground] detach hr=0x%08X armed=%d",
+                static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
+        }
 
         g_started = false;
         DebugLog(L"[GlassCore][UxThemeHooks] Shutdown");
@@ -295,13 +448,14 @@ namespace GlassCore::Hooks::UxThemeHooks
             TryResolveUxThemeDrawExportsIfNeeded();
 
         if (enable &&
-            (!g_actualDrawThemeBackground /*|| !g_actualDrawThemeText*/ || !g_actualDrawThemeTextEx))
+            (!g_actualDrawThemeBackground /*|| !g_actualDrawThemeText*/ || !g_actualDrawThemeTextEx || !g_actualGetThemeColor))
         {
             DebugLog(DBG_WARNING,
-                L"[GlassCore][UxThemeHooks] EnableThemeHooks(true): DrawThemeBackground=%p DrawThemeTextEx=%p — "
+                L"[GlassCore][UxThemeHooks] EnableThemeHooks(true): DrawThemeBackground=%p DrawThemeTextEx=%p GetThemeColor=%p — "
                 L"пропуск без инкремента ref",
                 reinterpret_cast<void*>(g_actualDrawThemeBackground),
-                reinterpret_cast<void*>(g_actualDrawThemeTextEx));
+                reinterpret_cast<void*>(g_actualDrawThemeTextEx),
+                reinterpret_cast<void*>(g_actualGetThemeColor));
             return false;
         }
 
@@ -336,6 +490,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                 if (enable)
                 {
                     Hooks::Detours::Attach(
+                        reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
+                        MyGetThemeColor);
+                    Hooks::Detours::Attach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeBackground),
                         MyDrawThemeBackground);
                     /*Hooks::Detours::Attach(
@@ -350,6 +507,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                     /*Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeText),
                         MyDrawThemeText);*/
+                    Hooks::Detours::Detach(
+                        reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
+                        MyGetThemeColor);
                     Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeTextEx),
                         MyDrawThemeTextEx);
@@ -380,6 +540,7 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void BeginMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+        ++s_menuBarColorDepth;
         // Порядок как в BWM WinHandler: сначала флаг обработки, затем детуры.
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(true);
         EnableThemeHooks(true);
@@ -394,6 +555,8 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+        if (s_menuBarColorDepth)
+            --s_menuBarColorDepth;
         if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
         {
             EnableExtTextOutHook(false);
@@ -501,7 +664,8 @@ namespace GlassCore::Hooks::UxThemeHooks
                             iPartId, iStateId, hdc ? WindowFromDC(hdc) : nullptr);
                     }
                 }
-                return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                return originalHr;
             }
             // else: fall through — маршрутизация item-части стеклянного попапа
         }
@@ -549,8 +713,11 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
 
             if (handled)
+            {
                 return S_OK;
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            }
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            return originalHr;
         }
 
         if (FAILED(hrClass) || !plainMenuClass)
@@ -563,11 +730,13 @@ namespace GlassCore::Hooks::UxThemeHooks
                 DebugLog(L"[GlassCore][UxTheme] DTB passthrough: class=\"%s\" partId=%d stateId=%d",
                     themeClassName, iPartId, iStateId);
             }
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            return originalHr;
         }
         if (!pRect || IsRectEmpty(pRect))
         {
-            return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            return originalHr;
         }
         RECT clipRect{};
         CopyRect(&clipRect, pRect);
@@ -620,7 +789,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                     clipBoxRect.left + immersiveContextMenuSeparatorPadding - pRect->left, 0);
 
             if (iPartId == MENU_POPUPCHECKBACKGROUND)
+            {
                 return S_OK;
+            }
 
             // Паритет BWM/TF: ImmersiveStart HOT только без EnableCustomRendering;
             // иначе MenuRendering рисует hot_color из Menu\Hot\LightMode_Color / DarkMode_Color.
@@ -633,7 +804,10 @@ namespace GlassCore::Hooks::UxThemeHooks
                     : L"LightMode_ImmersiveStart::Menu";
                 wil::unique_htheme immTheme{ OpenThemeData(nullptr, themeClass) };
                 if (!immTheme)
-                    return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                {
+                    const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+                    return originalHr;
+                }
 
                 DebugLog(L"[GlassCore][UxTheme] DTB: ImmersiveStart HOT partId=%d dark=%d", iPartId, ctx.useDarkMode);
                 g_actualDrawThemeBackground(immTheme.get(), hdc, iPartId, iStateId, pRect, pClipRect);
@@ -648,7 +822,8 @@ namespace GlassCore::Hooks::UxThemeHooks
             return S_OK;
         }
 
-        return g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        return originalHr;
     }
 
     // Не вешается: тело через DrawThemeTextEx затирает Glow. Текст идёт в MyDrawTextExW / MyExtTextOutW.
@@ -998,6 +1173,7 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
 
         auto hBitmap = reinterpret_cast<HBITMAP>(GetCurrentObject(hdcSrc, OBJ_BITMAP));
+
         GlassCore::GdiUtils::BitmapAlphaPrepareOptions opts{};
         const auto& removal = GlassCore::Menu::MenuHandler::GetContext().iconBackgroundColorRemoval;
         if (removal.enable)
@@ -1085,6 +1261,10 @@ namespace GlassCore::Hooks::UxThemeHooks
         auto orig = g_uxThemeDispatcher.GetOrg<UTHK_DRAWTEXTEXW, decltype(&DrawTextExW)>();
         if (!orig)
             return DrawTextExW(hdc, lpchText, cchText, lprc, format, lpdtp);
+        // Measurement must keep the caller's font, RECT and DRAWTEXTPARAMS contract.
+        // Do not allocate a paint buffer or run Glow for DT_CALCRECT.
+        if (format & DT_CALCRECT)
+            return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
         if (!GlassCore::Menu::MenuHandler::IsUxHooksEnabled())
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
         if (lpdtp)
@@ -1104,7 +1284,27 @@ namespace GlassCore::Hooks::UxThemeHooks
             if (oldGdi)
                 SelectObject(hdc, oldGdi);
         });
-        DebugLog(L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s", lpchText);
+        // hdc в логе (LogViewer-8 round 2): коррелировать целевой DC текста с
+        // memory-DC белых тайлов uxtheme (FillRect/BitBlt-логи зонда).
+        // Round 3 (LogViewer-9): хендлы DC переиспользуются между вызовами
+        // (один и тот же hdc успевает быть DC Button'а, потом Static'а, потом
+        // тайла меню), поэтому корреляция только по hdc ненадёжна —
+        // WindowFromDC валидна строго внутри одного вызова, а dcSize отличает
+        // тайл (29×15 и т.п.) от поверхности окна (меню-бар ~404×327).
+        {
+            HWND const hTextWin = WindowFromDC(hdc);
+            wchar_t clsBuf[96] = L"-";
+            if (hTextWin && !GetClassNameW(hTextWin, clsBuf, 95))
+                wcscpy_s(clsBuf, L"?");
+            BITMAP bm{};
+            BOOL const hasSurface = GetObjectW(hdc, sizeof(bm), &bm) != 0;
+            DebugLog(
+                L"[GlassCore][UxThemeHooks] MyDrawTextExW lpchText=%s hdc=0x%p "
+                L"hdcWin=%p cls=\"%s\" dcSize=%dx%d",
+                lpchText, hdc, hTextWin, clsBuf,
+                hasSurface ? bm.bmWidth : -1,
+                hasSurface ? bm.bmHeight : -1);
+        }
         int result = 0;
         if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
                 hdc, lpchText, cchText, lprc, format, result)))
