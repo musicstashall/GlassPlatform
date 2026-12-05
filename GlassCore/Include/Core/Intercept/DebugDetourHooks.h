@@ -8,12 +8,10 @@ namespace GlassCore::Hooks::DebugDetourHooks
 {
     // Битовая маска слотов (1ull << N соответствует индексу N в SetEnabled / внутри DebugDetourHooks.cpp).
     // Номера слотов (N) — часть публичного API; сгруппированы ниже по смыслу, не по возрастанию N.
-    // Тип маски — uint64_t (слоты 0..63); фактически используются 0..40.
+    // Тип маски — uint64_t (слоты 0..63); фактически используются 0..39.
 
     // --- Фон: тема и DirectUI ---
     inline constexpr uint64_t DDH_DrawThemeBackground = 1ull << 0;  // uxtheme: DrawThemeBackground
-    // Undocumented GDI stream; on Win10 18363 x64 observes the product detour (no second export hook).
-    inline constexpr uint64_t DDH_GdiDrawStream = 1ull << 40;
     // dui70.dll: DirectUI::Element::PaintBackground (декорированное имя; ABI: this, HDC, Value*, RECT×4).
     // Включать вручную: SetEnabled(DDH_PaintBackground | …, true).
     inline constexpr uint64_t DDH_PaintBackground = 1ull << 10;
@@ -89,9 +87,9 @@ namespace GlassCore::Hooks::DebugDetourHooks
         DDH_DrawTextW | DDH_DrawTextExW | DDH_ExtTextOutW | DDH_BitBlt |
         DDH_TextOutW | DDH_PatBlt;
 
-    // Все слоты (0..40). Автоматически не включаются.
+    // Все слоты (0..39). Автоматически не включаются.
     inline constexpr uint64_t DDH_All =
-        DDH_DrawThemeBackground | DDH_GdiDrawStream | DDH_PaintBackground | DDH_DrawThemeBackgroundEx |
+        DDH_DrawThemeBackground | DDH_PaintBackground | DDH_DrawThemeBackgroundEx |
         DDH_DrawThemeText | DDH_DrawThemeTextEx | DDH_DrawTextW | DDH_DrawTextExW |
         DDH_ExtTextOutW | DDH_TextOutW | DDH_DrawTextWithGlow |
         DDH_DrawTextA | DDH_DrawTextExA | DDH_ExtTextOutA | DDH_TextOutA |
@@ -108,9 +106,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
     inline constexpr uint64_t DDH_Dui70BackgroundProbe = DDH_PaintBackground;
 
 #if defined(_DEBUG)
-    // Shared observation seam for the product detour; preserves LastError, never modifies payload.
-    unsigned long long BeginGdiDrawStreamTrace(HDC dc, ULONG bytes, void* stream, void* caller) noexcept;
-    void EndGdiDrawStreamTrace(unsigned long long id, BOOL result, bool replaced) noexcept;
     // Включает или выключает перехват для каждого установленного в mask бита.
     // На слот ведётся ref-count: повторный SetEnabled(..., true) требует столько же false.
     [[nodiscard]] HRESULT SetEnabled(uint64_t mask, bool enable) noexcept;

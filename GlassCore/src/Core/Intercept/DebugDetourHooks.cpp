@@ -2,7 +2,7 @@
 // Индекс слота N совпадает с битом DDH_* (1ull<<N) в DebugDetourHooks.h; группы DDH_ по смыслу — только в заголовке.
 //
 // Фон:   N=0  DrawThemeBackground; N=10 dui70::Element::PaintBackground (GetProcAddress; ABI x64: this, HDC, Value*, RECT&×4);
-//        N=22 DrawThemeBackgroundEx; N=40 GdiDrawStream
+//        N=22 DrawThemeBackgroundEx
 // Текст: N=1,2,3,4,5,8,23 — DTT, DTTEx, DrawTextW, DrawTextExW, ExtTextOutW, TextOutW, DrawTextWithGlow (uxtheme #126)
 //        N=34 DrawTextA; N=35 DrawTextExA; N=36 ExtTextOutA; N=37 TextOutA; N=38,39 TabbedTextOutA/W (metadata only)
 // GDI:   N=6 BitBlt; N=9 PatBlt; N=17 SetDIBits; N=15 SetDCBrushColor; N=16 SetBkColor; N=18 CreateSolidBrush;
@@ -29,13 +29,11 @@
 #include <intrin.h>
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <dwmapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
 
 #include <Helpers/ThemeHelper.h>
-#include <SystemHelper.h>
 
 #include <wil/resource.h>
 
@@ -45,26 +43,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
 {
     namespace
     {
-        constexpr size_t kSlotCount = 41;
-        using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
-        GdiDrawStreamFn g_trueGdiDrawStream = nullptr;
-        std::atomic<bool> g_streamTraceEnabled{false};
-        std::atomic<unsigned long long> g_streamTraceSequence{0};
-        thread_local bool g_streamTraceBusy = false;
-
-        bool ProductOwnsDrawStream() noexcept
-        {
-            return sizeof(void*) == 8 && Shared::SystemHelper::g_buildNumber == 18363;
-        }
-
-        BOOL WINAPI HookGdiDrawStream(HDC dc, ULONG bytes, void* stream)
-        {
-            const auto id = BeginGdiDrawStreamTrace(dc, bytes, stream, _ReturnAddress());
-            const BOOL result = g_trueGdiDrawStream(dc, bytes, stream);
-            EndGdiDrawStreamTrace(id, result, false);
-            return result;
-        }
-
+        constexpr size_t kSlotCount = 40;
         constexpr size_t kTextPreviewMax = 120;
 
         wil::srwlock g_lock;
@@ -1498,22 +1477,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
                     reinterpret_cast<void**>(&g_trueTabbedTextOutW),
                     reinterpret_cast<void*>(&HookTabbedTextOutW));
                 break;
-            case 40:
-                if (!ProductOwnsDrawStream())
-                {
-                    HMODULE module = GetModuleHandleW(L"gdi32.dll");
-                    FARPROC address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
-                    if (!address)
-                    {
-                        module = GetModuleHandleW(L"gdi32full.dll");
-                        address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
-                    }
-                    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND), !address);
-                    g_trueGdiDrawStream = reinterpret_cast<GdiDrawStreamFn>(address);
-                    Hooks::Detours::Attach(reinterpret_cast<void**>(&g_trueGdiDrawStream),
-                        reinterpret_cast<void*>(&HookGdiDrawStream));
-                }
-                break;
             default:
                 THROW_HR(E_INVALIDARG);
             }
@@ -1762,11 +1725,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
                     Hooks::Detours::Detach(
                         reinterpret_cast<void**>(&g_trueTabbedTextOutW),
                         reinterpret_cast<void*>(&HookTabbedTextOutW));
-                break;
-            case 40:
-                if (!ProductOwnsDrawStream() && g_trueGdiDrawStream)
-                    Hooks::Detours::Detach(reinterpret_cast<void**>(&g_trueGdiDrawStream),
-                        reinterpret_cast<void*>(&HookGdiDrawStream));
                 break;
             default:
                 break;
@@ -3335,40 +3293,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
         }
     } // namespace
 
-    unsigned long long BeginGdiDrawStreamTrace(HDC dc, ULONG bytes, void* stream, void* caller) noexcept
-    {
-        if (!g_streamTraceEnabled.load(std::memory_order_relaxed) || g_streamTraceBusy) return 0;
-        const DWORD error = GetLastError();
-        g_streamTraceBusy = true;
-        auto restore = wil::scope_exit([&] { g_streamTraceBusy = false; SetLastError(error); });
-        const auto id = ++g_streamTraceSequence;
-        DWORD words[24]{};
-        SIZE_T copied = 0;
-        const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), sizeof(words));
-        const BOOL readOk = stream && requested
-            ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
-        wchar_t module[64]{};
-        GetModuleBaseName(GetCallerModule(caller), module, std::size(module));
-        DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream ENTER id=%llu caller=%s address=%p dc=%p hwnd=%p bytes=%lu stream=%p readOk=%d copied=%zu",
-            id, module, caller, dc, WindowFromDC(dc), bytes, stream, readOk, copied);
-        // Raw DWORDs only: no inferred structure, handles or nested pointer dereferences.
-        if (readOk)
-            for (SIZE_T i = 0; i < copied / sizeof(DWORD); ++i)
-                DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream RAW id=%llu offset=%zu value=%08X",
-                    id, i * sizeof(DWORD), static_cast<unsigned>(words[i]));
-        return id;
-    }
-
-    void EndGdiDrawStreamTrace(unsigned long long id, BOOL result, bool replaced) noexcept
-    {
-        if (!id || g_streamTraceBusy) return;
-        const DWORD error = GetLastError();
-        g_streamTraceBusy = true;
-        auto restore = wil::scope_exit([&] { g_streamTraceBusy = false; SetLastError(error); });
-        DebugLog(L"[GlassCore][DebugDetour] GdiDrawStream RETURN id=%llu result=%d lastError=%lu replaced=%d",
-            id, result, error, replaced ? 1 : 0);
-    }
-
     HRESULT SetEnabled(uint64_t mask, bool enable) noexcept
     {
         auto lock = g_lock.lock_exclusive();
@@ -3401,7 +3325,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
                 }
             });
             if (FAILED(hr)) std::copy(before.begin(), before.end(), g_ref);
-            g_streamTraceEnabled.store(g_ref[40] != 0, std::memory_order_relaxed);
             return hr;
         }
         catch (...)
