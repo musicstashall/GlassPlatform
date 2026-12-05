@@ -73,12 +73,39 @@ namespace GlassCore::Hooks::UxThemeHooks
     static thread_local unsigned long long s_surfaceEvent = 0;
     static std::atomic<unsigned long long> s_surfaceSequence{0};
     static thread_local unsigned s_surfaceSamples = 0;
-    // Undocumented export: observe metadata only; never interpret/modify its stream.
+    // Undocumented export: bounded raw snapshot only; never interpret/modify its stream.
     using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
     static GdiDrawStreamFn s_originalDrawStream = nullptr;
     static bool s_drawStreamArmed = false;
     static thread_local unsigned s_drawStreamCalls = 0;
     static thread_local bool s_drawStreamLogging = false;
+
+    void TraceStreamMenuPixels(HDC dc, const wchar_t* stage) noexcept
+    {
+        HWND owner = WindowFromDC(dc);
+        HMENU menu = owner ? GetMenu(owner) : nullptr;
+        POINT origin{};
+        if (!menu || !GetDCOrgEx(dc, &origin)) return;
+        const int count = GetMenuItemCount(menu);
+        GdiFlush();
+        for (int i = 0; i < count && i < 8; ++i)
+        {
+            RECT screen{};
+            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &screen)) continue;
+            POINT points[2]{ {screen.left - origin.x, screen.top - origin.y},
+                {screen.right - origin.x, screen.bottom - origin.y} };
+            if (!DPtoLP(dc, points, 2) || points[1].x <= points[0].x || points[1].y <= points[0].y) continue;
+            const int x = points[0].x + (points[1].x - points[0].x) / 2;
+            const int y = points[0].y + (points[1].y - points[0].y) / 2;
+            const COLORREF tl = GetPixel(dc, points[0].x, points[0].y);
+            const COLORREF middle = GetPixel(dc, x, y);
+            const COLORREF br = GetPixel(dc, points[1].x - 1, points[1].y - 1);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM pixels stage=%s call=%u item=%d dcOrigin=(%ld,%ld) rect=[%ld,%ld,%ld,%ld] TL/C/BR=%08X/%08X/%08X centerVisible=%d",
+                s_surfaceEvent, stage, s_drawStreamCalls, i, origin.x, origin.y,
+                points[0].x, points[0].y, points[1].x, points[1].y,
+                static_cast<unsigned>(tl), static_cast<unsigned>(middle), static_cast<unsigned>(br), PtVisible(dc, x, y));
+        }
+    }
 
     BOOL WINAPI ProbeGdiDrawStream(HDC dc, ULONG bytes, void* stream)
     {
@@ -90,8 +117,25 @@ namespace GlassCore::Hooks::UxThemeHooks
             ++s_drawStreamCalls;
             DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM enter call=%u dc=%p hwnd=%p bytes=%lu stream=%p",
                 s_surfaceEvent, s_drawStreamCalls, dc, WindowFromDC(dc), bytes, stream);
+            DWORD words[24]{};
+            SIZE_T copied = 0;
+            const SIZE_T requested = bytes < sizeof(words) ? bytes : sizeof(words);
+            const BOOL readOk = stream && requested
+                ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM payload call=%u readOk=%d copied=%zu requested=%zu",
+                s_surfaceEvent, s_drawStreamCalls, readOk, copied, requested);
+            if (readOk)
+            {
+                for (SIZE_T i = 0; i + 4 <= copied / sizeof(DWORD); i += 4)
+                    DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM DWORD call=%u offset=%zu data=%08X %08X %08X %08X",
+                        s_surfaceEvent, s_drawStreamCalls, i * sizeof(DWORD),
+                        static_cast<unsigned>(words[i]), static_cast<unsigned>(words[i + 1]),
+                        static_cast<unsigned>(words[i + 2]), static_cast<unsigned>(words[i + 3]));
+            }
+            TraceStreamMenuPixels(dc, L"before");
             void* frames[12]{};
-            const USHORT count = CaptureStackBackTrace(0, 12, frames, nullptr);
+            const USHORT count = s_drawStreamCalls == 1 && s_surfaceEvent <= 4
+                ? CaptureStackBackTrace(0, 12, frames, nullptr) : 0;
             for (USHORT i = 0; i < count; ++i)
             {
                 HMODULE module = nullptr;
@@ -110,6 +154,7 @@ namespace GlassCore::Hooks::UxThemeHooks
         {
             const DWORD error = GetLastError();
             s_drawStreamLogging = true;
+            TraceStreamMenuPixels(dc, L"after");
             DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM return dc=%p result=%d lastError=%lu",
                 s_surfaceEvent, dc, result, error);
             s_drawStreamLogging = false;
