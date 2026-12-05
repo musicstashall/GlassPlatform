@@ -105,33 +105,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // Только DirectUI (dui70): Element::PaintBackground — для сравнения с GDI-трассировкой.
     inline constexpr uint64_t DDH_Dui70BackgroundProbe = DDH_PaintBackground;
 
-    // Зонд фонов кнопок меню-бара (LogViewer-7/8, Win10): фоны пунктов (part 8)
-    // не вызывают DrawThemeBackground и DrawThemeBackgroundEx вообще (LogViewer-8:
-    // DTBEx=0 вызовов); uxtheme к экранному DC меню-бара ничего не заполняет —
-    // только текст (DrawTextExW) и белые заливки text-размера в memory DC
-    // (тайлы кэша). Round 2: +BitBlt, чтобы увидеть blit тайлов на DC окна
-    // (hdcWin/dst/src/rop) — от него зависит фикс (black tile vs chroma-key vs
-    // ничего). ВНИМАНИЕ: слот 22 конфликтует с DTBEx-детуром DirectUIHooks при
-    // активной сессии DirectUIHWND — включать только в капте без DirectUI.
-    // GetThemeColor is owned by the product UxThemeHooks detour; do not chain slot 12.
-    inline constexpr uint64_t DDH_MenuBarBackgroundProbe =
-        DDH_DrawThemeBackgroundEx | DDH_DrawThemeBackground |
-        DDH_CreateSolidBrush | DDH_GetSysColorBrush | DDH_FillRect |
-        DDH_BitBlt;
-
 #if defined(_DEBUG)
-    // Opt-in: GUIMenu.exe only; do not combine with other DTBEx probes/DirectUI.
-    inline constexpr bool kMenuBarThemeRouteProbe = false;
-    // Hold the existing product GetThemeColor hook from Startup to Shutdown for observation.
-    inline constexpr bool kMenuBarFillColorProbe = false;
-    // DC/clip samples plus pass-through GdiDrawStream tracing during menu-bar draws.
-    inline constexpr bool kMenuBarSurfaceProbe = false;
-    void BeginMenuBarThemeProbe(HWND owner) noexcept;
-    void EndMenuBarThemeProbe() noexcept;
-    void MenuBarThemeProbeHooks(bool enabled) noexcept;
-    void TraceMenuBarThemeCall(const wchar_t* api, HTHEME theme, HDC dc,
-        int part, int state, LPCRECT rect) noexcept;
-    void TraceMenuBarThemeResult(const wchar_t* api, HRESULT result) noexcept;
     // Включает или выключает перехват для каждого установленного в mask бита.
     // На слот ведётся ref-count: повторный SetEnabled(..., true) требует столько же false.
     [[nodiscard]] HRESULT SetEnabled(uint64_t mask, bool enable) noexcept;

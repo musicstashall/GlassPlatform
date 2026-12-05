@@ -1060,10 +1060,6 @@ namespace GlassCore::Root
 
     void Startup() noexcept
     {
-#if defined(_DEBUG)
-#endif
-        /*using namespace Hooks::DebugDetourHooks;
-        (void)SetEnabled(DDH_MenuBarBackgroundProbe, true);*/
         // Предпрогрев IAT точки входа для динамического SETBKCOLOR
         // (BWM window / caller == EntryPoint): холодный скан PE уходит из первого кадра.
         if (void* ep = GlassCore::ModuleHandler::g_entryPointModule)
@@ -1080,8 +1076,6 @@ namespace GlassCore::Root
     // Платформа: очистить кеш, стеки текущего потока, снять все root IAT (DisableAllRootHooks).
     void Shutdown() noexcept
     {
-        /*using namespace Hooks::DebugDetourHooks;
-        (void)SetEnabled(DDH_MenuBarBackgroundProbe, false);*/
         g_shutdown.store(true, std::memory_order_release);
         SetRootGdiShutdown(true);
 

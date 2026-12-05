@@ -15,7 +15,6 @@
 #include <Helpers/ThemeHelper.h>
 #include <MenuUtils.h>
 #include <WinApiUtils.h>
-#include <Core/Intercept/DebugDetourHooks.h>
 #include <Subsystems/GdiHookUtils.h>
 #include <ColorUtils.h>
 #include <vssym32.h>
@@ -126,41 +125,6 @@ namespace GlassCore::Hooks::UxThemeHooks
         return false;
     }
 
-#if defined(_DEBUG)
-    static thread_local unsigned long long s_surfaceEvent = 0;
-    static std::atomic<unsigned long long> s_surfaceSequence{0};
-    static thread_local unsigned s_surfaceSamples = 0;
-    static thread_local unsigned s_drawStreamCalls = 0;
-    static thread_local bool s_drawStreamLogging = false;
-
-    void TraceStreamMenuPixels(HDC dc, const wchar_t* stage) noexcept
-    {
-        HWND owner = WindowFromDC(dc);
-        HMENU menu = owner ? GetMenu(owner) : nullptr;
-        POINT origin{};
-        if (!menu || !GetDCOrgEx(dc, &origin)) return;
-        const int count = GetMenuItemCount(menu);
-        GdiFlush();
-        for (int i = 0; i < count && i < 8; ++i)
-        {
-            RECT screen{};
-            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &screen)) continue;
-            POINT points[2]{ {screen.left - origin.x, screen.top - origin.y},
-                {screen.right - origin.x, screen.bottom - origin.y} };
-            if (!DPtoLP(dc, points, 2) || points[1].x <= points[0].x || points[1].y <= points[0].y) continue;
-            const int x = points[0].x + (points[1].x - points[0].x) / 2;
-            const int y = points[0].y + (points[1].y - points[0].y) / 2;
-            const COLORREF tl = GetPixel(dc, points[0].x, points[0].y);
-            const COLORREF middle = GetPixel(dc, x, y);
-            const COLORREF br = GetPixel(dc, points[1].x - 1, points[1].y - 1);
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM pixels stage=%s call=%u item=%d dcOrigin=(%ld,%ld) rect=[%ld,%ld,%ld,%ld] TL/C/BR=%08X/%08X/%08X centerVisible=%d",
-                s_surfaceEvent, stage, s_drawStreamCalls, i, origin.x, origin.y,
-                points[0].x, points[0].y, points[1].x, points[1].y,
-                static_cast<unsigned>(tl), static_cast<unsigned>(middle), static_cast<unsigned>(br), PtVisible(dc, x, y));
-        }
-    }
-
-#endif
     BOOL WINAPI MyGdiDrawStream(HDC dc, ULONG bytes, void* stream)
     {
         if (!s_menuBarColorDepth || s_drawStreamHandling)
@@ -168,190 +132,16 @@ namespace GlassCore::Hooks::UxThemeHooks
         const DWORD entryError = GetLastError();
         s_drawStreamHandling = true;
         auto restoreHandling = wil::scope_exit([&] { s_drawStreamHandling = false; });
-#if defined(_DEBUG)
-        const bool trace = DebugDetourHooks::kMenuBarSurfaceProbe && s_menuBarColorDepth && !s_drawStreamLogging && s_drawStreamCalls < 16;
-        if (trace)
-        {
-            const DWORD error = GetLastError();
-            s_drawStreamLogging = true;
-            ++s_drawStreamCalls;
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM enter call=%u dc=%p hwnd=%p bytes=%lu stream=%p",
-                s_surfaceEvent, s_drawStreamCalls, dc, WindowFromDC(dc), bytes, stream);
-            DWORD words[24]{};
-            SIZE_T copied = 0;
-            const SIZE_T requested = bytes < sizeof(words) ? bytes : sizeof(words);
-            const BOOL readOk = stream && requested
-                ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM payload call=%u readOk=%d copied=%zu requested=%zu",
-                s_surfaceEvent, s_drawStreamCalls, readOk, copied, requested);
-            if (readOk)
-            {
-                for (SIZE_T i = 0; i + 4 <= copied / sizeof(DWORD); i += 4)
-                    DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM DWORD call=%u offset=%zu data=%08X %08X %08X %08X",
-                        s_surfaceEvent, s_drawStreamCalls, i * sizeof(DWORD),
-                        static_cast<unsigned>(words[i]), static_cast<unsigned>(words[i + 1]),
-                        static_cast<unsigned>(words[i + 2]), static_cast<unsigned>(words[i + 3]));
-            }
-            TraceStreamMenuPixels(dc, L"before");
-            void* frames[12]{};
-            const USHORT count = s_drawStreamCalls == 1 && s_surfaceEvent <= 4
-                ? CaptureStackBackTrace(0, 12, frames, nullptr) : 0;
-            for (USHORT i = 0; i < count; ++i)
-            {
-                HMODULE module = nullptr;
-                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                    reinterpret_cast<LPCWSTR>(frames[i]), &module);
-                wchar_t path[MAX_PATH]{};
-                if (module) GetModuleFileNameW(module, path, MAX_PATH);
-                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM stack[%u]=%p module=%s base=%p",
-                    s_surfaceEvent, static_cast<unsigned>(i), frames[i], path, module);
-            }
-            s_drawStreamLogging = false;
-            SetLastError(error);
-        }
-#endif
         const bool replaced = TryClearMenuBarStreamBackground(dc, bytes, stream,
             DetourGetContainingModule(_ReturnAddress()));
         SetLastError(entryError);
         const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
-#if defined(_DEBUG)
-        if (trace)
-        {
-            const DWORD error = GetLastError();
-            s_drawStreamLogging = true;
-            TraceStreamMenuPixels(dc, L"after");
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM return dc=%p result=%d lastError=%lu replaced=%d",
-                s_surfaceEvent, dc, result, error, replaced ? 1 : 0);
-            s_drawStreamLogging = false;
-            SetLastError(error);
-        }
-#endif
         return result;
     }
 
-#if defined(_DEBUG)
-    void TraceMenuSurface(const wchar_t* stage, HDC dc, LPCRECT rect) noexcept
-    {
-        if (!DebugDetourHooks::kMenuBarSurfaceProbe || !s_menuBarColorDepth || !dc || !rect
-            || s_surfaceSamples >= 32)
-            return;
-        const DWORD error = GetLastError();
-        auto restoreError = wil::scope_exit([&] { SetLastError(error); });
-        ++s_surfaceSamples;
-        RECT clip{};
-        const int clipType = GetClipBox(dc, &clip);
-        POINT windowOrg{}, viewportOrg{};
-        const BOOL windowOk = GetWindowOrgEx(dc, &windowOrg);
-        const BOOL viewportOk = GetViewportOrgEx(dc, &viewportOrg);
-        // Samples are COLORREF only, not alpha and not final DWM composition.
-        COLORREF pixels[4]{ CLR_INVALID, CLR_INVALID, CLR_INVALID, CLR_INVALID };
-        BOOL visible[4]{};
-        if (rect->right > rect->left && rect->bottom > rect->top)
-        {
-            const POINT points[4]{ {rect->left, rect->top}, {rect->right - 1, rect->top},
-                {rect->left, rect->bottom - 1}, {rect->right - 1, rect->bottom - 1} };
-            GdiFlush();
-            for (int i = 0; i < 4; ++i)
-            {
-                visible[i] = PtVisible(dc, points[i].x, points[i].y);
-                pixels[i] = GetPixel(dc, points[i].x, points[i].y);
-            }
-        }
-        DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu depth=%u stage=%s dc=%p hwnd=%p rect=[%ld,%ld,%ld,%ld] clipType=%d clip=[%ld,%ld,%ld,%ld] map=%d windowOrgOk=%d windowOrg=(%ld,%ld) viewportOrgOk=%d viewportOrg=(%ld,%ld) samplesTL/TR/BL/BR=%08X/%08X/%08X/%08X visible=%d/%d/%d/%d",
-            s_surfaceEvent, s_menuBarColorDepth, stage, dc, WindowFromDC(dc),
-            rect->left, rect->top, rect->right, rect->bottom, clipType,
-            clip.left, clip.top, clip.right, clip.bottom, GetMapMode(dc),
-            windowOk, windowOrg.x, windowOrg.y, viewportOk, viewportOrg.x, viewportOrg.y,
-            static_cast<unsigned>(pixels[0]), static_cast<unsigned>(pixels[1]),
-            static_cast<unsigned>(pixels[2]), static_cast<unsigned>(pixels[3]),
-            visible[0], visible[1], visible[2], visible[3]);
-        // Application clipping only: GetClipBox/PtVisible above report effective clipping.
-        HRGN rgn = CreateRectRgn(0, 0, 0, 0);
-        if (!rgn) return;
-        auto releaseRgn = wil::scope_exit([&] { DeleteObject(rgn); });
-        const int hasClip = GetClipRgn(dc, rgn);
-        struct RegionSample { RGNDATAHEADER header; RECT rects[16]; } data{};
-        const DWORD bytes = hasClip == 1 ? GetRegionData(rgn, 0, nullptr) : 0;
-        const DWORD copied = bytes && bytes <= sizeof(data)
-            ? GetRegionData(rgn, sizeof(data), reinterpret_cast<RGNDATA*>(&data)) : 0;
-        DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu stage=%s appClip=%d regionBytes=%lu copied=%lu (region coordinates=device)",
-            s_surfaceEvent, stage, hasClip, bytes, copied);
-        if (copied && data.header.iType == RDH_RECTANGLES && data.header.nCount <= 16)
-        {
-            for (DWORD i = 0; i < data.header.nCount; ++i)
-            {
-                const RECT& r = data.rects[i];
-                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu stage=%s appRect[%lu]=[%ld,%ld,%ld,%ld]",
-                    s_surfaceEvent, stage, i, r.left, r.top, r.right, r.bottom);
-            }
-        }
-    }
-#endif
-
-#if defined(_DEBUG)
-    static bool s_fillProbeHeld = false; // guarded by g_lock after Startup
-    static thread_local unsigned long long s_fillProbeEvent = 0;
-    static thread_local unsigned s_fillProbeCalls = 0;
-    static thread_local unsigned s_fillProbeFillCalls = 0;
-    static thread_local bool s_fillProbeBusy = false;
-    static std::atomic<unsigned long long> s_fillProbeSequence{0};
-
-    void TraceFillColorReturn(HTHEME theme, int part, int state, int prop,
-        COLORREF* color, HRESULT hr) noexcept
-    {
-        if (!DebugDetourHooks::kMenuBarFillColorProbe || s_fillProbeBusy)
-            return;
-        const DWORD error = GetLastError();
-        s_fillProbeBusy = true;
-        auto restore = wil::scope_exit([&] { s_fillProbeBusy = false; SetLastError(error); });
-        ++s_fillProbeCalls;
-        if (prop == TMT_FILLCOLOR) ++s_fillProbeFillCalls;
-        // Count all observed calls; cap verbose output per outer UAH bracket.
-        if (s_fillProbeCalls > (s_menuBarColorDepth ? 256u : 4096u)) return;
-        WCHAR cls[MAX_PATH + 1]{};
-        HRESULT classHr = E_PENDING;
-        if (prop == TMT_FILLCOLOR && SUCCEEDED(hr) && color)
-            classHr = Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH);
-        const bool ux = GlassCore::Menu::MenuHandler::IsUxHooksEnabled();
-        const wchar_t* reason = L"candidate";
-        if (!s_menuBarColorDepth) reason = L"outside-menubar";
-        else if (prop != TMT_FILLCOLOR) reason = L"other-property";
-        else if (FAILED(hr)) reason = L"original-failed";
-        else if (!color) reason = L"null-output";
-        else if (!ux) reason = L"ux-disabled";
-        else
-        {
-            if (FAILED(classHr)) reason = L"class-query-failed";
-            else if (_wcsicmp(cls, L"Menu") != 0) reason = L"other-class";
-            else if (!((part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
-                || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED))))
-                reason = L"part-state-preserved";
-        }
-        DebugLog(L"[GlassCore][FillColorProbe] RETURN id=%llu depth=%u theme=%p prop=%d part=%d state=%d hr=0x%08X output=%p valueValid=%d rawValue=0x%08X ux=%d class=%s classHr=0x%08X decision=%s",
-            s_menuBarColorDepth ? s_fillProbeEvent : 0, s_menuBarColorDepth, theme, prop, part, state,
-            static_cast<unsigned>(hr), color, SUCCEEDED(hr) && color ? 1 : 0,
-            SUCCEEDED(hr) && color ? static_cast<unsigned>(*color) : 0,
-            ux ? 1 : 0, cls, static_cast<unsigned>(classHr), reason);
-    }
-#endif
-
     HRESULT WINAPI MyGetThemeColor(HTHEME theme, int part, int state, int prop, COLORREF* color)
     {
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe && !s_fillProbeBusy && s_fillProbeCalls < (s_menuBarColorDepth ? 256u : 4096u))
-        {
-            const DWORD error = GetLastError();
-            s_fillProbeBusy = true;
-            DebugLog(L"[GlassCore][FillColorProbe] CALL id=%llu depth=%u theme=%p prop=%d part=%d state=%d output=%p",
-                s_menuBarColorDepth ? s_fillProbeEvent : 0, s_menuBarColorDepth, theme, prop, part, state, color);
-            s_fillProbeBusy = false;
-            SetLastError(error);
-        }
-#endif
         const HRESULT hr = g_actualGetThemeColor(theme, part, state, prop, color);
-#if defined(_DEBUG)
-        TraceFillColorReturn(theme, part, state, prop, color, hr);
-#endif
         // GetThemeInt may share the export implementation: never touch other properties.
         if (!s_menuBarColorDepth || prop != TMT_FILLCOLOR || FAILED(hr) || !color)
             return hr;
@@ -567,20 +357,6 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
         }
 
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe)
-        {
-            auto lock = g_lock.lock_exclusive();
-            TryResolveUxThemeDrawExportsIfNeeded();
-            const HRESULT hr = g_actualGetThemeColor ? Hooks::Detours::Write([&] {
-                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&g_actualGetThemeColor), MyGetThemeColor);
-            }) : E_POINTER;
-            s_fillProbeHeld = SUCCEEDED(hr);
-            DebugLog(L"[GlassCore][FillColorProbe] LIFETIME attach hr=0x%08X held=%d originalOrTrampoline=%p",
-                static_cast<unsigned>(hr), s_fillProbeHeld ? 1 : 0,
-                reinterpret_cast<void*>(g_actualGetThemeColor));
-        }
-#endif
 
         // Validated layout only on Win10 18363 x64. Do not hook Win11 or x86.
         if (sizeof(void*) == 8 && Shared::SystemHelper::g_buildNumber == 18363 && !s_drawStreamArmed)
@@ -623,19 +399,6 @@ namespace GlassCore::Hooks::UxThemeHooks
             DebugLog(L"[GlassCore][MenuStreamBackground] detach hr=0x%08X armed=%d",
                 static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
         }
-#if defined(_DEBUG)
-        if (s_fillProbeHeld)
-        {
-            auto lock = g_lock.lock_exclusive();
-            // If another owner remains, transfer the detour back to normal ref ownership.
-            const HRESULT hr = g_themeRef ? S_FALSE : Hooks::Detours::Write([&] {
-                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&g_actualGetThemeColor), MyGetThemeColor);
-            });
-            if (SUCCEEDED(hr)) s_fillProbeHeld = false;
-            DebugLog(L"[GlassCore][FillColorProbe] LIFETIME detachOrTransfer hr=0x%08X remainingRefs=%zu held=%d",
-                static_cast<unsigned>(hr), g_themeRef, s_fillProbeHeld ? 1 : 0);
-        }
-#endif
 
         g_started = false;
         DebugLog(L"[GlassCore][UxThemeHooks] Shutdown");
@@ -711,9 +474,6 @@ namespace GlassCore::Hooks::UxThemeHooks
             {
                 if (enable)
                 {
-#if defined(_DEBUG)
-                    if (!s_fillProbeHeld)
-#endif
                     Hooks::Detours::Attach(
                         reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
                         MyGetThemeColor);
@@ -732,9 +492,6 @@ namespace GlassCore::Hooks::UxThemeHooks
                     /*Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeText),
                         MyDrawThemeText);*/
-#if defined(_DEBUG)
-                    if (!s_fillProbeHeld)
-#endif
                     Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
                         MyGetThemeColor);
@@ -747,21 +504,6 @@ namespace GlassCore::Hooks::UxThemeHooks
                     
                 }
             });
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe)
-        {
-            const DWORD error = GetLastError();
-            const HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
-            const auto colorExport = ux ? GetProcAddress(ux, "GetThemeColor") : nullptr;
-            const auto intExport = ux ? GetProcAddress(ux, "GetThemeInt") : nullptr;
-            DebugLog(L"[GlassCore][FillColorProbe] HOOK enable=%d hr=0x%08X GetThemeColor=%p GetThemeInt=%p sameAddress=%d originalOrTrampoline=%p",
-                enable ? 1 : 0, static_cast<unsigned>(detourHr),
-                reinterpret_cast<void*>(colorExport), reinterpret_cast<void*>(intExport),
-                colorExport && colorExport == intExport ? 1 : 0,
-                reinterpret_cast<void*>(g_actualGetThemeColor));
-            SetLastError(error);
-        }
-#endif
         if (FAILED(detourHr))
         {
             // Транзакция отменена: восстановить ref, не трогая IAT.
@@ -784,43 +526,9 @@ namespace GlassCore::Hooks::UxThemeHooks
     void BeginMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
         ++s_menuBarColorDepth;
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarSurfaceProbe)
-        {
-            if (s_menuBarColorDepth == 1)
-            {
-                s_surfaceEvent = ++s_surfaceSequence;
-                s_surfaceSamples = 0;
-                s_drawStreamCalls = 0;
-            }
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] BEGIN id=%llu depth=%u owner=%p",
-                s_surfaceEvent, s_menuBarColorDepth, menuOwnerHwnd);
-        }
-#endif
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe)
-        {
-            const DWORD error = GetLastError();
-            if (s_menuBarColorDepth == 1)
-            {
-                s_fillProbeEvent = ++s_fillProbeSequence;
-                s_fillProbeCalls = s_fillProbeFillCalls = 0;
-            }
-            DebugLog(L"[GlassCore][FillColorProbe] BEGIN id=%llu depth=%u owner=%p",
-                s_fillProbeEvent, s_menuBarColorDepth, menuOwnerHwnd);
-            SetLastError(error);
-        }
-#endif
         // Порядок как в BWM WinHandler: сначала флаг обработки, затем детуры.
-#if defined(_DEBUG)
-        DebugDetourHooks::BeginMenuBarThemeProbe(menuOwnerHwnd);
-#endif
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(true);
-#if defined(_DEBUG)
-        DebugDetourHooks::MenuBarThemeProbeHooks(EnableThemeHooks(true));
-#else
         EnableThemeHooks(true);
-#endif
 
         // Classic (нет visual styles): user32 рисует текст через ExtTextOutW — как MN_SIZEWINDOW Classic.
         if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
@@ -832,21 +540,6 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarSurfaceProbe)
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] END id=%llu depth=%u samples=%u streamLogged=%u",
-                s_surfaceEvent, s_menuBarColorDepth, s_surfaceSamples, s_drawStreamCalls);
-#endif
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarFillColorProbe)
-        {
-            const DWORD error = GetLastError();
-            DebugLog(L"[GlassCore][FillColorProbe] END id=%llu depth=%u calls=%u fillCalls=%u capped=%d",
-                s_fillProbeEvent, s_menuBarColorDepth, s_fillProbeCalls, s_fillProbeFillCalls,
-                s_fillProbeCalls > 256 ? 1 : 0);
-            SetLastError(error);
-        }
-#endif
         if (s_menuBarColorDepth)
             --s_menuBarColorDepth;
         if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
@@ -857,9 +550,6 @@ namespace GlassCore::Hooks::UxThemeHooks
 
         EnableThemeHooks(false);
         GlassCore::Menu::MenuHandler::SetUxHooksEnabled(false);
-#if defined(_DEBUG)
-        DebugDetourHooks::EndMenuBarThemeProbe();
-#endif
     }
 
     void EnableExtTextOutHook(bool enable)
@@ -912,9 +602,6 @@ namespace GlassCore::Hooks::UxThemeHooks
         LPCRECT pRect,
         LPCRECT pClipRect)
     {
-#if defined(_DEBUG)
-        DebugDetourHooks::TraceMenuBarThemeCall(L"DTB", hTheme, hdc, iPartId, iStateId, pRect);
-#endif
         HRESULT delphiResult = S_OK;
         if (GlassCore::DelphiListBox::TryCheckListThemeBackground(
                 g_actualDrawThemeBackground, hTheme, hdc, iPartId, iStateId,
@@ -963,9 +650,6 @@ namespace GlassCore::Hooks::UxThemeHooks
                     }
                 }
                 const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
                 return originalHr;
             }
             // else: fall through — маршрутизация item-части стеклянного попапа
@@ -1015,15 +699,9 @@ namespace GlassCore::Hooks::UxThemeHooks
 
             if (handled)
             {
-#if defined(_DEBUG)
-                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
-#endif
                 return S_OK;
             }
             const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
             return originalHr;
         }
 
@@ -1038,17 +716,11 @@ namespace GlassCore::Hooks::UxThemeHooks
                     themeClassName, iPartId, iStateId);
             }
             const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
             return originalHr;
         }
         if (!pRect || IsRectEmpty(pRect))
         {
             const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
             return originalHr;
         }
         RECT clipRect{};
@@ -1063,21 +735,8 @@ namespace GlassCore::Hooks::UxThemeHooks
             (iPartId == kMenuBarBackground ||
                 (iPartId == kMenuBarItem && (iStateId == 1 || iStateId == 3 || iStateId == 6))))
         {
-#if defined(_DEBUG)
-            TraceMenuSurface(L"before-BLACKNESS", hdc, &clipRect);
-            const BOOL clearOk =
-#endif
             PatBlt(hdc, clipRect.left, clipRect.top,
                 clipRect.right - clipRect.left, clipRect.bottom - clipRect.top, BLACKNESS);
-#if defined(_DEBUG)
-            if (DebugDetourHooks::kMenuBarSurfaceProbe && s_menuBarColorDepth)
-                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu BLACKNESS part=%d state=%d ok=%d",
-                    s_surfaceEvent, iPartId, iStateId, clearOk);
-            TraceMenuSurface(L"after-BLACKNESS", hdc, &clipRect);
-#endif
-#if defined(_DEBUG)
-            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
-#endif
             return S_OK;
         }
         COLORREF color{ DWMWA_COLOR_NONE }, expectedColor{ 0 };
@@ -1116,9 +775,6 @@ namespace GlassCore::Hooks::UxThemeHooks
 
             if (iPartId == MENU_POPUPCHECKBACKGROUND)
             {
-#if defined(_DEBUG)
-                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
-#endif
                 return S_OK;
             }
 
@@ -1135,17 +791,11 @@ namespace GlassCore::Hooks::UxThemeHooks
                 if (!immTheme)
                 {
                     const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-                    DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
                     return originalHr;
                 }
 
                 DebugLog(L"[GlassCore][UxTheme] DTB: ImmersiveStart HOT partId=%d dark=%d", iPartId, ctx.useDarkMode);
                 g_actualDrawThemeBackground(immTheme.get(), hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-                DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
-#endif
                 return S_OK;
             }
         }
@@ -1154,16 +804,10 @@ namespace GlassCore::Hooks::UxThemeHooks
         if (GlassCore::Menu::Rendering::HandleDrawThemeBackground(
             hTheme, hdc, iPartId, iStateId, pRect, pClipRect, g_actualDrawThemeBackground))
         {
-#if defined(_DEBUG)
-            DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
-#endif
             return S_OK;
         }
 
         const HRESULT originalHr = g_actualDrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
-#if defined(_DEBUG)
-        DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.original", originalHr);
-#endif
         return originalHr;
     }
 
@@ -1515,14 +1159,6 @@ namespace GlassCore::Hooks::UxThemeHooks
 
         auto hBitmap = reinterpret_cast<HBITMAP>(GetCurrentObject(hdcSrc, OBJ_BITMAP));
 
-        // LogViewer-8 round 2: uxtheme blit'ит тайлы пунктов меню-бара (белый фон +
-        // текст в memory DC) — этот лог делает StretchBlt-путь видимым в капте
-        // (BitBlt-путь ловит DDH_MenuBarBackgroundProbe). Печатается только при
-        // прошедших гейтах (uxhooks + caller==uxtheme + ненулевые размеры).
-        DebugLog(L"[GlassCore][UxTheme] StretchBlt uxtheme: dst=0x%p (%d,%d %dx%d) src=0x%p (%d,%d %dx%d) rop=0x%08X",
-            hdcDest, xDest, yDest, wDest, hDest,
-            hdcSrc, xSrc, ySrc, wSrc, hSrc, rop);
-
         GlassCore::GdiUtils::BitmapAlphaPrepareOptions opts{};
         const auto& removal = GlassCore::Menu::MenuHandler::GetContext().iconBackgroundColorRemoval;
         if (removal.enable)
@@ -1607,21 +1243,6 @@ namespace GlassCore::Hooks::UxThemeHooks
         UINT format,
         LPDRAWTEXTPARAMS lpdtp)
     {
-#if defined(_DEBUG)
-        const bool traceSurface = DebugDetourHooks::kMenuBarSurfaceProbe
-            && s_menuBarColorDepth && lprc && !(format & DT_CALCRECT);
-        RECT surfaceRect{};
-        if (traceSurface)
-        {
-            surfaceRect = *lprc;
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu TEXT flags=0x%X count=%d dtp=%p",
-                s_surfaceEvent, format, cchText, lpdtp);
-            TraceMenuSurface(L"before-text-hook", hdc, &surfaceRect);
-        }
-        auto traceSurfaceExit = wil::scope_exit([&] {
-            if (traceSurface) TraceMenuSurface(L"after-text-hook", hdc, &surfaceRect);
-        });
-#endif
         auto orig = g_uxThemeDispatcher.GetOrg<UTHK_DRAWTEXTEXW, decltype(&DrawTextExW)>();
         if (!orig)
             return DrawTextExW(hdc, lpchText, cchText, lprc, format, lpdtp);

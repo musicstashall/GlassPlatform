@@ -44,10 +44,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
 {
     namespace
     {
-        thread_local unsigned g_menuProbeDepth = 0;
-        thread_local unsigned long long g_menuProbeEvent = 0;
-        thread_local bool g_menuProbeExArmed = false;
-        std::atomic<unsigned long long> g_menuProbeSequence{0};
         constexpr size_t kSlotCount = 40;
         constexpr size_t kTextPreviewMax = 120;
 
@@ -1780,13 +1776,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
             LPCRECT pRect,
             const DTBGOPTS* pOptions)
         {
-            if constexpr (kMenuBarThemeRouteProbe)
-            {
-                TraceMenuBarThemeCall(L"DTBEx", hTheme, hdc, iPartId, iStateId, pRect);
-                const HRESULT hr = g_trueDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, pRect, pOptions);
-                TraceMenuBarThemeResult(L"DTBEx.original", hr);
-                return hr;
-            }
             if (CallerModuleIsGlassCore(_ReturnAddress()))
                 return g_trueDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, pRect, pOptions);
             wchar_t outerMod[64]{};
@@ -3304,78 +3293,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
                 winBuf);
         }
     } // namespace
-
-    void BeginMenuBarThemeProbe(HWND owner) noexcept
-    {
-        if (!kMenuBarThemeRouteProbe) return;
-        if (g_menuProbeDepth++ == 0)
-        {
-            g_menuProbeEvent = ++g_menuProbeSequence;
-            const HRESULT hr = SetEnabled(DDH_DrawThemeBackgroundEx, true);
-            g_menuProbeExArmed = SUCCEEDED(hr);
-            const HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
-            DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu attachEx hr=0x%08X DTB=%p DTBEx=%p",
-                g_menuProbeEvent, static_cast<unsigned>(hr),
-                ux ? reinterpret_cast<void*>(GetProcAddress(ux, "DrawThemeBackground")) : nullptr,
-                ux ? reinterpret_cast<void*>(GetProcAddress(ux, "DrawThemeBackgroundEx")) : nullptr);
-        }
-        DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu depth=%u BEGIN owner=%p COLOR_WINDOW=0x%06X",
-            g_menuProbeEvent, g_menuProbeDepth, owner, static_cast<unsigned>(GetSysColor(COLOR_WINDOW)));
-    }
-
-    void MenuBarThemeProbeHooks(bool enabled) noexcept
-    {
-        if (!kMenuBarThemeRouteProbe || !g_menuProbeDepth) return;
-        DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu depth=%u EnableThemeHooks ok=%d",
-            g_menuProbeEvent, g_menuProbeDepth, enabled ? 1 : 0);
-    }
-
-    void EndMenuBarThemeProbe() noexcept
-    {
-        if (!kMenuBarThemeRouteProbe || !g_menuProbeDepth) return;
-        DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu depth=%u END", g_menuProbeEvent, g_menuProbeDepth);
-        if (--g_menuProbeDepth == 0 && g_menuProbeExArmed)
-        {
-            const HRESULT hr = SetEnabled(DDH_DrawThemeBackgroundEx, false);
-            DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu detachEx hr=0x%08X",
-                g_menuProbeEvent, static_cast<unsigned>(hr));
-            g_menuProbeExArmed = false;
-        }
-    }
-
-    void TraceMenuBarThemeCall(const wchar_t* api, HTHEME theme, HDC dc,
-        int part, int state, LPCRECT rect) noexcept
-    {
-        if (!kMenuBarThemeRouteProbe || !g_menuProbeDepth) return;
-        // Theme lookup/logging must not recurse into the probe.
-        static thread_local bool busy = false;
-        if (busy) return;
-        busy = true;
-        auto restore = wil::scope_exit([&] { busy = false; });
-        WCHAR cls[MAX_PATH + 1]{};
-        const HRESULT hr = Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH);
-        DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu depth=%u ENTER %s theme=%p class=%s classHr=0x%08X dc=%p part=%d state=%d rect=[%d,%d,%d,%d]",
-            g_menuProbeEvent, g_menuProbeDepth, api, theme, cls, static_cast<unsigned>(hr), dc, part, state,
-            rect ? rect->left : -1, rect ? rect->top : -1, rect ? rect->right : -1, rect ? rect->bottom : -1);
-        void* stack[16]{};
-        const USHORT count = CaptureStackBackTrace(1, 16, stack, nullptr);
-        for (USHORT i = 0; i < count; ++i)
-        {
-            const HMODULE mod = GetCallerModule(stack[i]);
-            wchar_t name[MAX_PATH]{};
-            GetModuleBaseName(mod, name, std::size(name));
-            DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu %s stack[%u]=%p %s+0x%llX",
-                g_menuProbeEvent, api, static_cast<unsigned>(i), stack[i], name,
-                static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(stack[i]) - reinterpret_cast<uintptr_t>(mod)));
-        }
-    }
-
-    void TraceMenuBarThemeResult(const wchar_t* api, HRESULT result) noexcept
-    {
-        if (!kMenuBarThemeRouteProbe || !g_menuProbeDepth) return;
-        DebugLog(L"[GlassCore][MenuThemeProbe] id=%llu depth=%u RETURN %s hr=0x%08X",
-            g_menuProbeEvent, g_menuProbeDepth, api, static_cast<unsigned>(result));
-    }
 
     HRESULT SetEnabled(uint64_t mask, bool enable) noexcept
     {
