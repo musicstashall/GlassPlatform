@@ -114,7 +114,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // ничего). ВНИМАНИЕ: слот 22 конфликтует с DTBEx-детуром DirectUIHooks при
     // активной сессии DirectUIHWND — включать только в капте без DirectUI.
     inline constexpr uint64_t DDH_MenuBarBackgroundProbe =
-        DDH_DrawThemeBackgroundEx | DDH_GetThemeColor |
+        DDH_DrawThemeBackgroundEx | DDH_DrawThemeBackground | DDH_GetThemeColor |
         DDH_CreateSolidBrush | DDH_GetSysColorBrush | DDH_FillRect |
         DDH_BitBlt;
 
