@@ -70,6 +70,69 @@ namespace GlassCore::Hooks::UxThemeHooks
     static thread_local unsigned s_menuBarColorDepth = 0;
 
 #if defined(_DEBUG)
+    static thread_local unsigned long long s_surfaceEvent = 0;
+    static std::atomic<unsigned long long> s_surfaceSequence{0};
+    static thread_local unsigned s_surfaceSamples = 0;
+
+    void TraceMenuSurface(const wchar_t* stage, HDC dc, LPCRECT rect) noexcept
+    {
+        if (!DebugDetourHooks::kMenuBarSurfaceProbe || !s_menuBarColorDepth || !dc || !rect
+            || s_surfaceSamples >= 32)
+            return;
+        const DWORD error = GetLastError();
+        auto restoreError = wil::scope_exit([&] { SetLastError(error); });
+        ++s_surfaceSamples;
+        RECT clip{};
+        const int clipType = GetClipBox(dc, &clip);
+        POINT windowOrg{}, viewportOrg{};
+        const BOOL windowOk = GetWindowOrgEx(dc, &windowOrg);
+        const BOOL viewportOk = GetViewportOrgEx(dc, &viewportOrg);
+        // Samples are COLORREF only, not alpha and not final DWM composition.
+        COLORREF pixels[4]{ CLR_INVALID, CLR_INVALID, CLR_INVALID, CLR_INVALID };
+        BOOL visible[4]{};
+        if (rect->right > rect->left && rect->bottom > rect->top)
+        {
+            const POINT points[4]{ {rect->left, rect->top}, {rect->right - 1, rect->top},
+                {rect->left, rect->bottom - 1}, {rect->right - 1, rect->bottom - 1} };
+            GdiFlush();
+            for (int i = 0; i < 4; ++i)
+            {
+                visible[i] = PtVisible(dc, points[i].x, points[i].y);
+                pixels[i] = GetPixel(dc, points[i].x, points[i].y);
+            }
+        }
+        DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu depth=%u stage=%s dc=%p hwnd=%p rect=[%ld,%ld,%ld,%ld] clipType=%d clip=[%ld,%ld,%ld,%ld] map=%d windowOrgOk=%d windowOrg=(%ld,%ld) viewportOrgOk=%d viewportOrg=(%ld,%ld) samplesTL/TR/BL/BR=%08X/%08X/%08X/%08X visible=%d/%d/%d/%d",
+            s_surfaceEvent, s_menuBarColorDepth, stage, dc, WindowFromDC(dc),
+            rect->left, rect->top, rect->right, rect->bottom, clipType,
+            clip.left, clip.top, clip.right, clip.bottom, GetMapMode(dc),
+            windowOk, windowOrg.x, windowOrg.y, viewportOk, viewportOrg.x, viewportOrg.y,
+            static_cast<unsigned>(pixels[0]), static_cast<unsigned>(pixels[1]),
+            static_cast<unsigned>(pixels[2]), static_cast<unsigned>(pixels[3]),
+            visible[0], visible[1], visible[2], visible[3]);
+        // Application clipping only: GetClipBox/PtVisible above report effective clipping.
+        HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+        if (!rgn) return;
+        auto releaseRgn = wil::scope_exit([&] { DeleteObject(rgn); });
+        const int hasClip = GetClipRgn(dc, rgn);
+        struct RegionSample { RGNDATAHEADER header; RECT rects[16]; } data{};
+        const DWORD bytes = hasClip == 1 ? GetRegionData(rgn, 0, nullptr) : 0;
+        const DWORD copied = bytes && bytes <= sizeof(data)
+            ? GetRegionData(rgn, sizeof(data), reinterpret_cast<RGNDATA*>(&data)) : 0;
+        DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu stage=%s appClip=%d regionBytes=%lu copied=%lu (region coordinates=device)",
+            s_surfaceEvent, stage, hasClip, bytes, copied);
+        if (copied && data.header.iType == RDH_RECTANGLES && data.header.nCount <= 16)
+        {
+            for (DWORD i = 0; i < data.header.nCount; ++i)
+            {
+                const RECT& r = data.rects[i];
+                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu stage=%s appRect[%lu]=[%ld,%ld,%ld,%ld]",
+                    s_surfaceEvent, stage, i, r.left, r.top, r.right, r.bottom);
+            }
+        }
+    }
+#endif
+
+#if defined(_DEBUG)
     static bool s_fillProbeHeld = false; // guarded by g_lock after Startup
     static thread_local unsigned long long s_fillProbeEvent = 0;
     static thread_local unsigned s_fillProbeCalls = 0;
@@ -536,6 +599,18 @@ namespace GlassCore::Hooks::UxThemeHooks
     {
         ++s_menuBarColorDepth;
 #if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarSurfaceProbe)
+        {
+            if (s_menuBarColorDepth == 1)
+            {
+                s_surfaceEvent = ++s_surfaceSequence;
+                s_surfaceSamples = 0;
+            }
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] BEGIN id=%llu depth=%u owner=%p",
+                s_surfaceEvent, s_menuBarColorDepth, menuOwnerHwnd);
+        }
+#endif
+#if defined(_DEBUG)
         if (DebugDetourHooks::kMenuBarFillColorProbe)
         {
             const DWORD error = GetLastError();
@@ -570,6 +645,11 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarSurfaceProbe)
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] END id=%llu depth=%u samples=%u",
+                s_surfaceEvent, s_menuBarColorDepth, s_surfaceSamples);
+#endif
 #if defined(_DEBUG)
         if (DebugDetourHooks::kMenuBarFillColorProbe)
         {
@@ -796,8 +876,18 @@ namespace GlassCore::Hooks::UxThemeHooks
             (iPartId == kMenuBarBackground ||
                 (iPartId == kMenuBarItem && (iStateId == 1 || iStateId == 3 || iStateId == 6))))
         {
+#if defined(_DEBUG)
+            TraceMenuSurface(L"before-BLACKNESS", hdc, &clipRect);
+            const BOOL clearOk =
+#endif
             PatBlt(hdc, clipRect.left, clipRect.top,
                 clipRect.right - clipRect.left, clipRect.bottom - clipRect.top, BLACKNESS);
+#if defined(_DEBUG)
+            if (DebugDetourHooks::kMenuBarSurfaceProbe && s_menuBarColorDepth)
+                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu BLACKNESS part=%d state=%d ok=%d",
+                    s_surfaceEvent, iPartId, iStateId, clearOk);
+            TraceMenuSurface(L"after-BLACKNESS", hdc, &clipRect);
+#endif
 #if defined(_DEBUG)
             DebugDetourHooks::TraceMenuBarThemeResult(L"DTB.handled", S_OK);
 #endif
@@ -1330,6 +1420,21 @@ namespace GlassCore::Hooks::UxThemeHooks
         UINT format,
         LPDRAWTEXTPARAMS lpdtp)
     {
+#if defined(_DEBUG)
+        const bool traceSurface = DebugDetourHooks::kMenuBarSurfaceProbe
+            && s_menuBarColorDepth && lprc && !(format & DT_CALCRECT);
+        RECT surfaceRect{};
+        if (traceSurface)
+        {
+            surfaceRect = *lprc;
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu TEXT flags=0x%X count=%d dtp=%p",
+                s_surfaceEvent, format, cchText, lpdtp);
+            TraceMenuSurface(L"before-text-hook", hdc, &surfaceRect);
+        }
+        auto traceSurfaceExit = wil::scope_exit([&] {
+            if (traceSurface) TraceMenuSurface(L"after-text-hook", hdc, &surfaceRect);
+        });
+#endif
         auto orig = g_uxThemeDispatcher.GetOrg<UTHK_DRAWTEXTEXW, decltype(&DrawTextExW)>();
         if (!orig)
             return DrawTextExW(hdc, lpchText, cchText, lprc, format, lpdtp);

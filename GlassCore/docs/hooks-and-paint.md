@@ -1194,3 +1194,48 @@ EnableThemeHooks не делает второй Attach/Detach этого экс�
 не даёт права расширять подмену на TMT_BORDERSIZE/все цвета.
 Условия продуктовой подмены не изменены. Mock-тесты извлечённого хука с
 диагностикой и без неё прошли; Windows build/runtime не выполнялись.
+
+### LogViewer-Win10-15: lifetime query probe и следующий surface-зонд
+
+531 строка, PID2584, lifetime attach S_OK/held=1. Ровно три CALL/RETURN
+до draw-сессий, id=0/depth=0, prop=2403 (TMT_BORDERSIZE):
+part8→4, part14→20, part9→4; hr=S_OK, ux=1, decision=outside-menubar.
+classHr=E_PENDING — класс не запрашивался для метрики, это не ошибка темы.
+Все 17 записанных END (id4 отсутствует) имеют calls=0/fillCalls=0;
+TMT_FILLCOLOR и продуктовый маркер подмены отсутствуют. Подтверждён путь
+метрик до рисования, но не кэширование FILLCOLOR. Исследованный экспорт
+не даёт подходящего запроса после Startup в этом захвате. Перекрашивать
+2403 или убирать фильтр контекста нет оснований.
+
+Добавлен opt-in _DEBUG `kMenuBarSurfaceProbe=false` в DebugDetourHooks.h.
+Существующий FillColorProbe для следующего захвата выключить; ThemeRouteProbe
+и старые DDH-маски тоже выключить. Подмена цвета остаётся как есть, новых
+перехватов/заливок surface-зонд не добавляет.
+
+Наблюдения [GlassCore][MenuSurfaceProbe]: BEGIN/END id/depth/owner,
+before/after-BLACKNESS вокруг существующего PatBlt и его BOOL результата,
+before/after-text-hook вокруг MyDrawTextExW (включая fallback original).
+Текстовый snapshot использует копию входного RECT и выполняется после
+восстановления временного шрифта благодаря порядку scope_exit. CALCRECT
+не сэмплируется. Это ещё не четыре этапа полного DefSubclassProc: наблюдение
+начинается в текущих хуках и не покрывает операции после их возврата.
+
+В каждом snapshot: DC/WindowFromDC, rect, GetClipBox type/bounds,
+map mode, window/viewport origins с результатами получения; GetPixel и
+PtVisible в TL/TR/BL/BR углах rect, перед чтением GdiFlush. GetPixel=FFFFFFFF
+означает недоступность, не белый цвет. COLORREF не содержит alpha и не равен
+результату DWM-композиции. Углы текстового RECT не гарантированно свободны
+от глифов; интерпретировать как контрольные точки, не доказательство заливки.
+GetClipRgn/GetRegionData описывают только application clip в device coords,
+до 16 прямоугольников; более сложный регион отмечен размером без дампа.
+GetClipBox/PtVisible относятся к эффективной видимости, один bounding box
+не доказывает отсутствие дырок. Состояние clipping не меняется; LastError
+snapshot сохраняется. До 32 snapshots на внешнюю UAH-сессию.
+
+Следующий тест: kMenuBarSurfaceProbe=true, остальные probe=false,
+GlassCore Debug x64, новый GUIMenu64.exe, старт → hover → деактивация.
+Сопоставить цвета/видимость до очистки, после очистки, до/после текста.
+Если значений получить нельзя, не делать вывода о содержимом поверхности.
+Статические проверки: Release после исключения _DEBUG совпадает с предыдущим,
+diff --check и баланс разделителей прошли. Windows build/runtime здесь
+не выполнялись; прежние mock-тесты цветового hook не проверяют новый GDI-зонд.
