@@ -94,10 +94,10 @@ namespace GlassCore::Hooks::UxThemeHooks
         if (!ReadProcessMemory(GetCurrentProcess(), stream, words, sizeof(words), &copied)
             || copied != sizeof(words)) return false;
         // Observed 96-byte stream layout, NOT a general undocumented ABI parser.
-        // +12: item clip; +40: full bar destination; +72..88: observed background parameters.
+        // +12: item clip; +40: full bar destination. Source dimensions and
+        // +72..88 parameters belong to the theme; never match captured constants there.
         if (words[0] != 0x44727753 || words[1] != 0 || words[7] != 1 || words[9] != 9
-            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc))
-            || words[18] != 1 || words[19] != 1 || words[20] != 1 || words[21] != 9 || words[22] != 15)
+            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc)))
             return false;
         HWND owner = WindowFromDC(dc);
         HMENU menu = owner ? GetMenu(owner) : nullptr;
@@ -116,7 +116,9 @@ namespace GlassCore::Hooks::UxThemeHooks
             static_cast<LONG>(words[12]), static_cast<LONG>(words[13]) };
         RECT clip{ static_cast<LONG>(words[3]), static_cast<LONG>(words[4]),
             static_cast<LONG>(words[5]), static_cast<LONG>(words[6]) };
-        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)) return false;
+        // A full-bar item makes background and item-state passes ambiguous: keep native.
+        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)
+            || EqualRect(&clip, &destination)) return false;
         const int count = GetMenuItemCount(menu);
         for (int i = 0; i < count && i < 64; ++i)
         {
