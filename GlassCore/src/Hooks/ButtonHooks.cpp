@@ -443,6 +443,25 @@ namespace GlassCore::Button
         return false;
     }
 
+    static thread_local bool g_drawingButtonParent = false;
+
+    static bool RestoreButtonParentBackground(HWND hwnd, HDC dc, const RECT& rect) noexcept
+    {
+        if (!hwnd || !dc || g_drawingButtonParent) return false;
+        const int saved = SaveDC(dc);
+        if (!saved) return false;
+        auto restoreDC = wil::scope_exit([&] { RestoreDC(dc, saved); });
+        if (IntersectClipRect(dc, rect.left, rect.top, rect.right, rect.bottom) == ERROR)
+            return false;
+        // Reset stale pixels even when a glass parent deliberately paints nothing.
+        // The parent's actual color/image is then restored over this transparent base.
+        if (!PatBlt(dc, rect.left, rect.top, rect.right - rect.left,
+            rect.bottom - rect.top, BLACKNESS)) return false;
+        g_drawingButtonParent = true;
+        auto restoreGuard = wil::scope_exit([&] { g_drawingButtonParent = false; });
+        return SUCCEEDED(DrawThemeParentBackground(hwnd, dc, &rect));
+    }
+
     [[nodiscard]] static HRESULT InvokeButtonDrawThemeBackgroundImpl(
         Shared::WinApiUtils::DrawThemeBackground_pfn orig,
         HMODULE callerMod,
@@ -457,6 +476,9 @@ namespace GlassCore::Button
     {
         if (!orig)
             return DrawThemeBackground(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+
+        if (g_drawingButtonParent)
+            return orig(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
 
         ButtonPaintSession sess{};
         if (ownerDrawSession)
@@ -590,6 +612,19 @@ namespace GlassCore::Button
             L"[GlassCore][Button] InvokeButtonDrawThemeBg: seq=%u branch=Alpha caller=%p part=%d state=%d rect=[%d,%d,%d,%d] effAlpha=%d",
             seq, callerMod, iPartId, iStateId,
             drawRect.left, drawRect.top, drawRect.right, drawRect.bottom, effAlpha);
+        // Rebuild the parent backdrop for each translucent frame. Blending on
+        // old button/text pixels ghosts; clearing alone loses colored parent backgrounds.
+        if (effAlpha < 255)
+        {
+            if (!RestoreButtonParentBackground(sess.hWnd, hdc, drawRect))
+                return orig(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+            // The generic alpha helper clears at zero; do not erase the restored parent.
+            if (effAlpha == 0)
+            {
+                if (dedupNativePush) g_splitButtonDtbDedupKey = dedupKey;
+                return S_OK;
+            }
+        }
         const bool alphaOk = Shared::WinApiUtils::DrawThemeBackgroundWithConstantAlpha(
             orig, hTheme, hdc, iPartId, iStateId, pRect, pClipRect, effAlpha);
 
@@ -792,7 +827,7 @@ namespace GlassCore::Button
         if (!orig)
             return DrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, 0, pRect);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, 0, pRect);
 
         if (!pRect || IsRectEmpty(pRect) || !pszText || cchText == 0)
@@ -826,7 +861,7 @@ namespace GlassCore::Button
         if (!orig)
             return DrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions);
 
         if (!pRect || IsRectEmpty(pRect))
@@ -877,7 +912,7 @@ namespace GlassCore::Button
         if (!orig)
             return DrawTextW(hdc, lpchText, cchText, lprc, format);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, lpchText, cchText, lprc, format);
 
         if (format & DT_CALCRECT)
@@ -925,7 +960,7 @@ namespace GlassCore::Button
         if (!orig)
             return DrawTextExW(hdc, lpchText, cchText, lprc, format, lpdtp);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
 
         if (format & DT_CALCRECT)
@@ -962,7 +997,7 @@ namespace GlassCore::Button
         if (!orig)
             return ExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, x, y, options, lprect, lpString, c, lpDx);
 
         DebugLog(DBG_NORMAL,
@@ -1003,7 +1038,7 @@ namespace GlassCore::Button
         if (!orig)
             return FillRect(hdc, lprc, hbr);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, lprc, hbr);
 
         if (lprc && hbr)
@@ -1056,7 +1091,7 @@ namespace GlassCore::Button
         if (!orig)
             return CreateSolidBrush(color);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(color);
 
         if (color == 0)
@@ -1072,7 +1107,7 @@ namespace GlassCore::Button
         HMODULE callerMod = GetCallerModule(_ReturnAddress());
         auto orig = GetOverallOrigSafe<OHK_GETSYSCOLOR, decltype(&GetSysColor)>(callerMod);
 
-        if (!g_buttonSessionStack.empty())
+        if (!g_drawingButtonParent && !g_buttonSessionStack.empty())
         {
             if (nIndex == COLOR_BTNFACE || nIndex == COLOR_WINDOW)
                 return 0;
@@ -1089,7 +1124,7 @@ namespace GlassCore::Button
         HMODULE callerMod = GetCallerModule(_ReturnAddress());
         auto orig = GetOverallOrigSafe<OHK_GETSYSCOLORBR, decltype(&GetSysColorBrush)>(callerMod);
 
-        if (!g_buttonSessionStack.empty())
+        if (!g_drawingButtonParent && !g_buttonSessionStack.empty())
         {
             if (nIndex == COLOR_BTNFACE || nIndex == COLOR_WINDOW)
                 return static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
@@ -1119,7 +1154,7 @@ namespace GlassCore::Button
         if (GlassCore::ScrollBarTheme::IsInsideScrollBarDrawThemeOrig())
             return orig(hdc, x, y, cx, cy, hdcSrc, x1, y1, rop);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, x, y, cx, cy, hdcSrc, x1, y1, rop);
 
         const ButtonPaintSession& sess = g_buttonSessionStack.back();
@@ -1169,7 +1204,7 @@ namespace GlassCore::Button
         if (!orig)
             return DrawEdge(hdc, qrc, edge, grfFlags);
 
-        if (g_buttonSessionStack.empty())
+        if (g_drawingButtonParent || g_buttonSessionStack.empty())
             return orig(hdc, qrc, edge, grfFlags);
 
         const ButtonPaintSession& sess = g_buttonSessionStack.back();
