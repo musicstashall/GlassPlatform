@@ -76,10 +76,6 @@ namespace GlassCore::Hooks::UxThemeHooks
     static GdiDrawStreamFn s_originalDrawStream = nullptr;
     static bool s_drawStreamArmed = false;
     static thread_local bool s_drawStreamHandling = false;
-#if defined(_DEBUG)
-    // Temporary Win10-20 capture, restricted to the test host. Own exactly one probe ref.
-    static bool s_streamCaptureHeld = false;
-#endif
 
 
     bool TryClearMenuBarStreamBackground(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
@@ -400,22 +396,6 @@ namespace GlassCore::Hooks::UxThemeHooks
                 reinterpret_cast<void*>(address), module, static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
         }
 
-#if defined(_DEBUG)
-        if (s_drawStreamArmed && !s_streamCaptureHeld)
-        {
-            wchar_t path[MAX_PATH]{};
-            const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-            path[MAX_PATH - 1] = L'\0';
-            const wchar_t* leaf = wcsrchr(path, L'\\');
-            if (length && length < MAX_PATH && _wcsicmp(leaf ? leaf + 1 : path, L"GUIMenu64.exe") == 0)
-            {
-                const HRESULT hr = DebugDetourHooks::SetEnabled(DebugDetourHooks::DDH_GdiDrawStream, true);
-                s_streamCaptureHeld = SUCCEEDED(hr);
-                DebugLog(L"[GlassCore][MenuStreamCapture] enable hr=0x%08X held=%d host=GUIMenu64.exe",
-                    static_cast<unsigned>(hr), s_streamCaptureHeld ? 1 : 0);
-            }
-        }
-#endif
 
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);
@@ -428,15 +408,6 @@ namespace GlassCore::Hooks::UxThemeHooks
         
         EnableThemeHooks(false);
         EnableHooks(false);
-#if defined(_DEBUG)
-        if (s_streamCaptureHeld)
-        {
-            const HRESULT hr = DebugDetourHooks::SetEnabled(DebugDetourHooks::DDH_GdiDrawStream, false);
-            if (SUCCEEDED(hr)) s_streamCaptureHeld = false;
-            DebugLog(L"[GlassCore][MenuStreamCapture] disable hr=0x%08X held=%d",
-                static_cast<unsigned>(hr), s_streamCaptureHeld ? 1 : 0);
-        }
-#endif
         if (s_drawStreamArmed)
         {
             auto lock = g_lock.lock_exclusive();
