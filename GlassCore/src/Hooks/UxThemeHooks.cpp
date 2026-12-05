@@ -69,9 +69,68 @@ namespace GlassCore::Hooks::UxThemeHooks
     // Thread-local scope: popup/control paints on other threads must not be recolored.
     static thread_local unsigned s_menuBarColorDepth = 0;
 
+#if defined(_DEBUG)
+    static thread_local unsigned long long s_fillProbeEvent = 0;
+    static thread_local unsigned s_fillProbeCalls = 0;
+    static thread_local unsigned s_fillProbeFillCalls = 0;
+    static thread_local bool s_fillProbeBusy = false;
+    static std::atomic<unsigned long long> s_fillProbeSequence{0};
+
+    void TraceFillColorReturn(HTHEME theme, int part, int state, int prop,
+        COLORREF* color, HRESULT hr) noexcept
+    {
+        if (!DebugDetourHooks::kMenuBarFillColorProbe || s_fillProbeBusy)
+            return;
+        const DWORD error = GetLastError();
+        s_fillProbeBusy = true;
+        auto restore = wil::scope_exit([&] { s_fillProbeBusy = false; SetLastError(error); });
+        ++s_fillProbeCalls;
+        if (prop == TMT_FILLCOLOR) ++s_fillProbeFillCalls;
+        // Count all observed calls; cap verbose output per outer UAH bracket.
+        if (s_fillProbeCalls > 256) return;
+        WCHAR cls[MAX_PATH + 1]{};
+        HRESULT classHr = E_PENDING;
+        const bool ux = GlassCore::Menu::MenuHandler::IsUxHooksEnabled();
+        const wchar_t* reason = L"candidate";
+        if (!s_menuBarColorDepth) reason = L"outside-menubar";
+        else if (prop != TMT_FILLCOLOR) reason = L"other-property";
+        else if (FAILED(hr)) reason = L"original-failed";
+        else if (!color) reason = L"null-output";
+        else if (!ux) reason = L"ux-disabled";
+        else
+        {
+            classHr = Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH);
+            if (FAILED(classHr)) reason = L"class-query-failed";
+            else if (_wcsicmp(cls, L"Menu") != 0) reason = L"other-class";
+            else if (!((part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
+                || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED))))
+                reason = L"part-state-preserved";
+        }
+        DebugLog(L"[GlassCore][FillColorProbe] RETURN id=%llu depth=%u theme=%p prop=%d part=%d state=%d hr=0x%08X output=%p valueValid=%d rawValue=0x%08X ux=%d class=%s classHr=0x%08X decision=%s",
+            s_fillProbeEvent, s_menuBarColorDepth, theme, prop, part, state,
+            static_cast<unsigned>(hr), color, SUCCEEDED(hr) && color ? 1 : 0,
+            SUCCEEDED(hr) && color ? static_cast<unsigned>(*color) : 0,
+            ux ? 1 : 0, cls, static_cast<unsigned>(classHr), reason);
+    }
+#endif
+
     HRESULT WINAPI MyGetThemeColor(HTHEME theme, int part, int state, int prop, COLORREF* color)
     {
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarFillColorProbe && !s_fillProbeBusy && s_fillProbeCalls < 256)
+        {
+            const DWORD error = GetLastError();
+            s_fillProbeBusy = true;
+            DebugLog(L"[GlassCore][FillColorProbe] CALL id=%llu depth=%u theme=%p prop=%d part=%d state=%d output=%p",
+                s_fillProbeEvent, s_menuBarColorDepth, theme, prop, part, state, color);
+            s_fillProbeBusy = false;
+            SetLastError(error);
+        }
+#endif
         const HRESULT hr = g_actualGetThemeColor(theme, part, state, prop, color);
+#if defined(_DEBUG)
+        TraceFillColorReturn(theme, part, state, prop, color, hr);
+#endif
         // GetThemeInt may share the export implementation: never touch other properties.
         if (!s_menuBarColorDepth || prop != TMT_FILLCOLOR || FAILED(hr) || !color)
             return hr;
@@ -403,6 +462,21 @@ namespace GlassCore::Hooks::UxThemeHooks
                     
                 }
             });
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarFillColorProbe)
+        {
+            const DWORD error = GetLastError();
+            const HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
+            const auto colorExport = ux ? GetProcAddress(ux, "GetThemeColor") : nullptr;
+            const auto intExport = ux ? GetProcAddress(ux, "GetThemeInt") : nullptr;
+            DebugLog(L"[GlassCore][FillColorProbe] HOOK enable=%d hr=0x%08X GetThemeColor=%p GetThemeInt=%p sameAddress=%d originalOrTrampoline=%p",
+                enable ? 1 : 0, static_cast<unsigned>(detourHr),
+                reinterpret_cast<void*>(colorExport), reinterpret_cast<void*>(intExport),
+                colorExport && colorExport == intExport ? 1 : 0,
+                reinterpret_cast<void*>(g_actualGetThemeColor));
+            SetLastError(error);
+        }
+#endif
         if (FAILED(detourHr))
         {
             // Транзакция отменена: восстановить ref, не трогая IAT.
@@ -425,6 +499,20 @@ namespace GlassCore::Hooks::UxThemeHooks
     void BeginMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
         ++s_menuBarColorDepth;
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarFillColorProbe)
+        {
+            const DWORD error = GetLastError();
+            if (s_menuBarColorDepth == 1)
+            {
+                s_fillProbeEvent = ++s_fillProbeSequence;
+                s_fillProbeCalls = s_fillProbeFillCalls = 0;
+            }
+            DebugLog(L"[GlassCore][FillColorProbe] BEGIN id=%llu depth=%u owner=%p",
+                s_fillProbeEvent, s_menuBarColorDepth, menuOwnerHwnd);
+            SetLastError(error);
+        }
+#endif
         // Порядок как в BWM WinHandler: сначала флаг обработки, затем детуры.
 #if defined(_DEBUG)
         DebugDetourHooks::BeginMenuBarThemeProbe(menuOwnerHwnd);
@@ -446,6 +534,16 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarFillColorProbe)
+        {
+            const DWORD error = GetLastError();
+            DebugLog(L"[GlassCore][FillColorProbe] END id=%llu depth=%u calls=%u fillCalls=%u capped=%d",
+                s_fillProbeEvent, s_menuBarColorDepth, s_fillProbeCalls, s_fillProbeFillCalls,
+                s_fillProbeCalls > 256 ? 1 : 0);
+            SetLastError(error);
+        }
+#endif
         if (s_menuBarColorDepth)
             --s_menuBarColorDepth;
         if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))

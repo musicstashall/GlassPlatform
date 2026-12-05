@@ -122,6 +122,8 @@ namespace GlassCore::Hooks::DebugDetourHooks
 #if defined(_DEBUG)
     // Opt-in: GUIMenu.exe only; do not combine with other DTBEx probes/DirectUI.
     inline constexpr bool kMenuBarThemeRouteProbe = false;
+    // Observe the existing product GetThemeColor hook, without extra detours.
+    inline constexpr bool kMenuBarFillColorProbe = false;
     void BeginMenuBarThemeProbe(HWND owner) noexcept;
     void EndMenuBarThemeProbe() noexcept;
     void MenuBarThemeProbeHooks(bool enabled) noexcept;

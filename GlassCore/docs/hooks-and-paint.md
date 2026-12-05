@@ -1126,3 +1126,42 @@ MenuThemeProbe=0. Это НЕ доказательство отсутствия 
 GetThemeColor до ранних выходов, с prop/hr/scope/class и причиной passthrough;
 расширять подмену на все цвета/метрики на основании нулевого маркера нельзя.
 По этому захвату код подмены не менялся, визуальный эффект не подтверждён.
+
+### FILLCOLOR: диагностика до фильтров и нулевых сессий
+
+Добавлен один opt-in `kMenuBarFillColorProbe=false` в
+GlassCore/Include/Core/Intercept/DebugDetourHooks.h, только _DEBUG.
+Не устанавливает новых детуров, наблюдает существующий продуктовый hook.
+Для следующего теста true; ThemeRouteProbe/старые DDH-маски не нужны.
+Тег `[GlassCore][FillColorProbe]`:
+- HOOK: enable, HRESULT транзакции, адреса GetThemeColor/GetThemeInt,
+  sameAddress, указатель оригинала/трамплина. Ненулевой HRESULT ошибки
+  не считается успешной установкой; вложенное владение не переустанавливает.
+- BEGIN/END: id внешней UAH-сессии, depth, HWND, calls и fillCalls;
+  вложенные bracket имеют тот же id и накопленные счётчики. calls=0 при
+  успешном attach означает отсутствие наблюдаемых входов на этом потоке
+  в этой сессии, а не отсутствие запросов вне периода жизни детура.
+- CALL: запись перед оригиналом и до продуктовых фильтров; prop/part/state,
+  depth/theme/output. Не читает ещё не заполненный выход.
+- RETURN: HRESULT оригинала, valueValid/rawValue (не именуем метрику цветом),
+  ux/class/classHr и decision. Причины: outside-menubar, other-property,
+  original-failed, null-output, ux-disabled, class-query-failed, other-class,
+  part-state-preserved, candidate. candidate ещё не подтверждает подмену:
+  окончательное решение остаётся в продуктовом маркере MenuBar TMT_FILLCOLOR.
+Класс диагностически запрашивается только у успешного FILLCOLOR в menu-bar
+контексте с output и включёнными uxhooks; E_PENDING означает «не запрашивался».
+
+Подробные CALL/RETURN ограничены 256 вызовами на внешнюю UAH-сессию;
+счётчики продолжают расти, END сообщает capped. Вспомогательные вызовы,
+вложенные в диагностический lookup/logging, подавлены reentry guard и не
+включены в счётчики. Диагностика сохраняет LastError. Геометрия, условия
+подмены, время установки детуров и Release-код не менялись.
+
+Проверки: Release-код после исключения _DEBUG совпадает с предыдущим.
+Извлечённый MyGetThemeColor с диагностическим helper скомпилирован и исполнен
+в mock-тесте с _DEBUG/probe=true, а также без _DEBUG; фильтры, результат
+оригинала и LastError сохранены. Полная Windows-сборка не выполнялась.
+Следующий захват: обновить GlassCore Debug x64, включить указанный флаг,
+перезапустить GUIMenu64.exe, старт → наведения → деактивация. Если CALL=0,
+следующее направление — время получения/кэширования свойств, не расширение
+фильтра цветов. Если входы есть — decision определит конкретную преграду.
