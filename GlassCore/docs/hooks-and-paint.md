@@ -1662,3 +1662,57 @@ DC/guard, отказ каждого шага, рекурсия; source check alp
 git diff --check пройден. Windows build/runtime здесь не выполнялись.
 Проверить: цветной/рисованный и стеклянный родитель, alpha0/частичная/255,
 активное/неактивное окно, hover/уход/нажатие; отсутствие возврата двоения.
+
+### LogViewer-Win10-24: источники чёрной подложки Button после parent draw
+
+Задача пользователя: сначала найти источники чёрного в кнопках; футер
+рассматривать после этого. Изменений поведения футера/кнопок на данном
+этапе аудита нет. 263 строки, PID2980/TID4948. В captured Alpha-ветке
+20 записей effAlpha35 и 7 effAlpha0; 26 Button DTT. Нет записей Button
+DrawTextExW/ExtTextOutW, PatBltOrig, parent HRESULT или родительских
+WM_ERASEBKGND/WM_PRINTCLIENT. Отсутствие последних не исключает вызов:
+в коде нет активной соответствующей трассировки. button-2.jpg сохранён.
+
+Карта источников:
+1. ButtonHooks::RestoreButtonParentBackground — явный BLACKNESS перед
+   DrawThemeParentBackground, введённый a461f8e. Если родитель ничего не
+   рисует или сам чернит, эта база остаётся. SUCCEEDED(parent API) не
+   гарантирует восстановление видимого цветного фона/альфы.
+2. WndCompat/Root/RootSubclass.cpp, WM_ERASEBKGND: в Full при разрешённом
+   backdrop и не layered (с отдельными исключениями) PatBlt(BLACKNESS) по
+   clip DC и return1 вместо штатного erase родителя.
+3. Там же WM_PRINTCLIENT: lParam==PRF_CLIENT, Full, разрешённый backdrop,
+   подходящий root/WinForms/NetUI/MMC — BLACKNESS по clip и returnTRUE.
+   Это отдельный путь, который может выполняться внутри parent API.
+4. Там же WM_CTLCOLORBTN/WM_CTLCOLORDLG/WM_CTLCOLORMSGBOX: после DefSubclassProc
+   SetBkColor(0) и BLACK_BRUSH вместо возвращённой родителем кисти.
+   TLS g_drawingButtonParent в GlassCore НЕ защищает эти WndCompat-ветки.
+   Именно этот пробел в предыдущей правке необходимо учитывать: подавлены
+   только ButtonHooks, но не обработчики сообщений родительского окна.
+5. ButtonHooks::Overall_MyFillRect — системные BTNFACE/WINDOW/BLACK_BRUSH
+   превращаются в BLACKNESS; GetSysColor/Brush подменяют фон на 0/black.
+   Во время RestoreButtonParentBackground эти Button-hooks уже bypassed
+   через g_drawingButtonParent. Вне parent-вызова они остаются активны.
+6. ButtonHooks::Overall_MyDrawTextExW — BLACKNESS по текстовому rect;
+   Overall_MyExtTextOutW — BLACKNESS для ETO_OPAQUE. Эти маршруты в данном
+   захвате не зарегистрированы; наблюдается DTT → DTTEx, нельзя приписывать
+   этим двум очисткам текущий симптом. В частности, DTT-путь сам не содержит
+   PatBlt по целевому текстовому rect.
+7. ButtonHooks::OnWinFormsButtonAfterBeginPaint — BLACKNESS по rcPaint,
+   только WinForms_Button; InvokeButtonDrawThemeBackgroundImpl вне alpha-пути
+   также чернит WinForms_Button/ListBox. Не подтверждены для native диалога
+   этого захвата. DelphiBitBtnParentBg отдельно заменяет parent background
+   на BLACKNESS, но относится к другому классу контролов.
+8. Shared::DrawThemeBackgroundWithConstantAlpha alpha0 чистит BLACKNESS,
+   но после a461f8e успешная alpha0 parent-ветка возвращается ДО helper.
+   Поэтому это не последующая очистка успешно восстановленного родителя
+   в рассматриваемом push-alpha пути. При 1..254 helper делает AlphaBlend,
+   не содержит последующего BLACKNESS на destination.
+
+Вывод: в коде найден прямой источник и несколько независимых путей
+перехвата фона родителя; точный исполнившийся путь внутри parent API этим
+логом не доказан. Следующая коррекция должна учитывать scoped parent-print
+на границе GlassCore/WndCompat, а не глобально отключать очистку root или
+изменять цвета футера. Нельзя объявлять DrawThemeParentBackground невызванным
+по внешнему виду кнопки. Также RGB без alpha не доказывает непрозрачность.
+Исходный лог удалён после сохранения результатов; изображение не удалялось.
