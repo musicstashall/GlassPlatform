@@ -1239,3 +1239,40 @@ GlassCore Debug x64, новый GUIMenu64.exe, старт → hover → деак
 Статические проверки: Release после исключения _DEBUG совпадает с предыдущим,
 diff --check и баланс разделителей прошли. Windows build/runtime здесь
 не выполнялись; прежние mock-тесты цветового hook не проверяют новый GDI-зонд.
+
+### LogViewer-Win10-16: фон уже присутствует до текстового хука
+
+580 строк, 126 MenuSurfaceProbe. В трёх очистках part7 PatBlt ok=1;
+после очистки углы rect=[3,26,303,45] чёрные. appClip=0, эффективный
+GetClipBox=SIMPLE(2), [0,0,306,229], MM_TEXT, origins=(0,0), все четыре
+контрольные точки видимы. Следов исключения пунктов application clip нет.
+Это выборочные RGB-наблюдения: внутренние пиксели после очистки и alpha
+не измерялись, поэтому не объявляем полную поверхность доказанно очищенной.
+
+15 пар before/after-text-hook: 12 белых FFFFFF, 3 hot FFF3E5 (COLORREF,
+RGB=E5F3FF). Во всех 15 парах значения четырёх точек неизменны. В первой
+волне after-BLACKNESS чёрный, before-text белый на том же owner/DC, но
+прямоугольники измерений разные. Уже ДО нашего текста присутствует цвет
+обычного/hot фона. Поэтому версия о появлении этого цвета только внутри
+DrawTextWithAlpha не объясняет наблюдаемые точки. Нужен путь заливки до
+текстового хука; точный API ещё не установлен.
+
+Следующий шаг реализован: kMenuBarSurfaceProbe теперь дополнительно
+наблюдает GdiDrawStream (undocumented BOOL(HDC,ULONG,void*)). Экспорт ищется
+в gdi32, затем gdi32full; при отсутствии логируется ERROR_PROC_NOT_FOUND,
+никакого fallback-патча внутренних адресов. Один Debug-only detour от
+Startup до Shutdown, оригинал вызывается ровно один раз с теми же аргументами.
+Структура stream не читается/не меняется. Вне menu-bar scope passthrough.
+Внутри: до 16 записанных вызовов на внешнюю UAH-сессию, DC/WindowFromDC,
+bytes/pointer, до 12 кадров module/base/address, BOOL и LastError оригинала.
+END сообщает streamLogged; это ограниченный счётчик записей, не полный tally.
+
+Для следующего теста настройки те же: SurfaceProbe=true, FillColorProbe=false,
+ThemeRouteProbe=false, старые DDH-маски выключены. GlassCore Debug x64,
+новый GUIMenu64.exe. Проверить STREAM attach armed=1, затем STREAM enter/
+return в порядке относительно before-text-hook. Отсутствие входов означает
+лишь непопадание в выбранный экспорт; не доказательство отсутствия системной
+рисующей операции. Не подменять stream по этим наблюдениям.
+Mock-компиляция извлечённого wrapper: аргументы, однократный оригинал,
+TRUE/FALSE, LastError, scope/cap прошли. Release после исключения _DEBUG
+совпадает с предыдущим. Windows-сборка/ABI на целевой системе ещё не проверены.

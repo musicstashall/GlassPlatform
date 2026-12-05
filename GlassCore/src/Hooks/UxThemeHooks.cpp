@@ -73,6 +73,51 @@ namespace GlassCore::Hooks::UxThemeHooks
     static thread_local unsigned long long s_surfaceEvent = 0;
     static std::atomic<unsigned long long> s_surfaceSequence{0};
     static thread_local unsigned s_surfaceSamples = 0;
+    // Undocumented export: observe metadata only; never interpret/modify its stream.
+    using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
+    static GdiDrawStreamFn s_originalDrawStream = nullptr;
+    static bool s_drawStreamArmed = false;
+    static thread_local unsigned s_drawStreamCalls = 0;
+    static thread_local bool s_drawStreamLogging = false;
+
+    BOOL WINAPI ProbeGdiDrawStream(HDC dc, ULONG bytes, void* stream)
+    {
+        const bool trace = s_menuBarColorDepth && !s_drawStreamLogging && s_drawStreamCalls < 16;
+        if (trace)
+        {
+            const DWORD error = GetLastError();
+            s_drawStreamLogging = true;
+            ++s_drawStreamCalls;
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM enter call=%u dc=%p hwnd=%p bytes=%lu stream=%p",
+                s_surfaceEvent, s_drawStreamCalls, dc, WindowFromDC(dc), bytes, stream);
+            void* frames[12]{};
+            const USHORT count = CaptureStackBackTrace(0, 12, frames, nullptr);
+            for (USHORT i = 0; i < count; ++i)
+            {
+                HMODULE module = nullptr;
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(frames[i]), &module);
+                wchar_t path[MAX_PATH]{};
+                if (module) GetModuleFileNameW(module, path, MAX_PATH);
+                DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM stack[%u]=%p module=%s base=%p",
+                    s_surfaceEvent, static_cast<unsigned>(i), frames[i], path, module);
+            }
+            s_drawStreamLogging = false;
+            SetLastError(error);
+        }
+        const BOOL result = s_originalDrawStream(dc, bytes, stream);
+        if (trace)
+        {
+            const DWORD error = GetLastError();
+            s_drawStreamLogging = true;
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM return dc=%p result=%d lastError=%lu",
+                s_surfaceEvent, dc, result, error);
+            s_drawStreamLogging = false;
+            SetLastError(error);
+        }
+        return result;
+    }
+
 
     void TraceMenuSurface(const wchar_t* stage, HDC dc, LPCRECT rect) noexcept
     {
@@ -426,6 +471,27 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
 #endif
 
+#if defined(_DEBUG)
+        if (DebugDetourHooks::kMenuBarSurfaceProbe)
+        {
+            auto lock = g_lock.lock_exclusive();
+            HMODULE module = GetModuleHandleW(L"gdi32.dll");
+            FARPROC address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+            if (!address)
+            {
+                module = GetModuleHandleW(L"gdi32full.dll");
+                address = module ? GetProcAddress(module, "GdiDrawStream") : nullptr;
+            }
+            s_originalDrawStream = reinterpret_cast<GdiDrawStreamFn>(address);
+            const HRESULT hr = address ? Hooks::Detours::Write([&] {
+                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&s_originalDrawStream), ProbeGdiDrawStream);
+            }) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+            s_drawStreamArmed = SUCCEEDED(hr);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] STREAM attach export=%p module=%p hr=0x%08X armed=%d",
+                reinterpret_cast<void*>(address), module, static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
+        }
+#endif
+
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);
     }
@@ -437,6 +503,18 @@ namespace GlassCore::Hooks::UxThemeHooks
         
         EnableThemeHooks(false);
         EnableHooks(false);
+#if defined(_DEBUG)
+        if (s_drawStreamArmed)
+        {
+            auto lock = g_lock.lock_exclusive();
+            const HRESULT hr = Hooks::Detours::Write([&] {
+                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&s_originalDrawStream), ProbeGdiDrawStream);
+            });
+            if (SUCCEEDED(hr)) s_drawStreamArmed = false;
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] STREAM detach hr=0x%08X armed=%d",
+                static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
+        }
+#endif
 #if defined(_DEBUG)
         if (s_fillProbeHeld)
         {
@@ -605,6 +683,7 @@ namespace GlassCore::Hooks::UxThemeHooks
             {
                 s_surfaceEvent = ++s_surfaceSequence;
                 s_surfaceSamples = 0;
+                s_drawStreamCalls = 0;
             }
             DebugLog(L"[GlassCore][MenuSurfaceProbe] BEGIN id=%llu depth=%u owner=%p",
                 s_surfaceEvent, s_menuBarColorDepth, menuOwnerHwnd);
@@ -647,8 +726,8 @@ namespace GlassCore::Hooks::UxThemeHooks
     {
 #if defined(_DEBUG)
         if (DebugDetourHooks::kMenuBarSurfaceProbe)
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] END id=%llu depth=%u samples=%u",
-                s_surfaceEvent, s_menuBarColorDepth, s_surfaceSamples);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] END id=%llu depth=%u samples=%u streamLogged=%u",
+                s_surfaceEvent, s_menuBarColorDepth, s_surfaceSamples, s_drawStreamCalls);
 #endif
 #if defined(_DEBUG)
         if (DebugDetourHooks::kMenuBarFillColorProbe)

@@ -124,7 +124,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
     inline constexpr bool kMenuBarThemeRouteProbe = false;
     // Hold the existing product GetThemeColor hook from Startup to Shutdown for observation.
     inline constexpr bool kMenuBarFillColorProbe = false;
-    // Read-only DC/clip samples around the bar clear and text hook (no extra detours).
+    // DC/clip samples plus pass-through GdiDrawStream tracing during menu-bar draws.
     inline constexpr bool kMenuBarSurfaceProbe = false;
     void BeginMenuBarThemeProbe(HWND owner) noexcept;
     void EndMenuBarThemeProbe() noexcept;
