@@ -1065,3 +1065,40 @@ MenuThemeProbe-маркеров нет: новый анализ clipping/эта�
 Следующий приоритет: связать FillRect со стеком и буфером текста и проверить
 возврат буфера на DC владельца, параллельно effective clip при очистке part7.
 Новых изменений отрисовки по этому захвату не внесено.
+
+### Перехват TMT_FILLCOLOR меню-бара по запросу пользователя
+
+UxThemeHooks теперь включает GetThemeColor в ту же ref-counted Detours
+транзакцию, что DTB/DTTEx. Экспорт разрешается до Attach; при ошибке всей
+транзакции сохраняется существующий откат ref. Область подмены — thread-local
+вложенность Begin/EndMenuBarUxThemeDraw (Full/backdrop gate остаётся в
+MenuOwnerSubclass), дополнительно IsUxHooksEnabled. Другие потоки/обычные
+popup-сессии без menu-bar bracket не перекрашиваются.
+
+Оригинал вызывается первым и ровно один раз. Только при успешном HRESULT,
+не-null COLORREF*, prop=TMT_FILLCOLOR, class=Menu:
+- MENU_BARBACKGROUND: state 0/default, MB_ACTIVE, MB_INACTIVE → RGB(0,0,0);
+- MENU_BARITEM: state 0/default, MBI_NORMAL, MBI_DISABLED → RGB(0,0,0).
+Hot/pressed и disabled-hot/pressed сохраняют цвет. Остальные parts/classes
+и все другие свойства (включая TMT_BORDERSIZE=2403) возвращаются без подмены.
+Это важно и при возможном общем адресе GetThemeColor/GetThemeInt.
+Совпадение с COLOR_WINDOW/BTNFACE само по себе не используется как фильтр.
+
+Маркер: `[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=... state=...
+original=... result=... replaced=... hr=...`. Чёрный COLORREF не означает
+автоматически прозрачную поверхность; визуальный эффект ещё не проверен.
+Если UxTheme получает/кэширует цвет до draw-bracket или не запрашивает
+FILLCOLOR, подмены не будет — отсутствие маркера не считать успешным фиксoм.
+
+Из DDH_MenuBarBackgroundProbe убран DDH_GetThemeColor: на этом экспорте
+теперь продуктовый детур. Не включать отдельно DDH_GetThemeColor/DDH_All
+совместно с ним; второй диагностический detour не нужен для этого теста.
+Без новых переключателей. Продуктовый код работает в Debug/Release;
+для захвата маркера использовать Debug x64. Проверка: старт окна,
+наведение и деактивация, отдельно сохранность hot/pressed подсветки.
+
+Mock-тест компилирует извлечённое тело MyGetThemeColor: перебирает глубину,
+UxHooks flag, parts 7/8/14, states 0..6, props 2403/3802/3803; проверяет
+класс Tab/DarkMode::Menu, ошибку оригинала/class lookup, null output,
+однократный original, сохранение HRESULT и LastError. Пройдено.
+Windows Debug/Release build и runtime ещё не выполнены.

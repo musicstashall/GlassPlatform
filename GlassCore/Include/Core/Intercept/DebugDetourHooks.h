@@ -113,8 +113,9 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // (hdcWin/dst/src/rop) — от него зависит фикс (black tile vs chroma-key vs
     // ничего). ВНИМАНИЕ: слот 22 конфликтует с DTBEx-детуром DirectUIHooks при
     // активной сессии DirectUIHWND — включать только в капте без DirectUI.
+    // GetThemeColor is owned by the product UxThemeHooks detour; do not chain slot 12.
     inline constexpr uint64_t DDH_MenuBarBackgroundProbe =
-        DDH_DrawThemeBackgroundEx | DDH_DrawThemeBackground | DDH_GetThemeColor |
+        DDH_DrawThemeBackgroundEx | DDH_DrawThemeBackground |
         DDH_CreateSolidBrush | DDH_GetSysColorBrush | DDH_FillRect |
         DDH_BitBlt;
 

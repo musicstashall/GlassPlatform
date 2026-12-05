@@ -31,6 +31,7 @@ namespace GlassCore::Menu
 static decltype(&::DrawThemeBackground) g_actualDrawThemeBackground{ nullptr };
 static decltype(&::DrawThemeText)       g_actualDrawThemeText{ nullptr };
 static decltype(&::DrawThemeTextEx)     g_actualDrawThemeTextEx{ nullptr };
+static decltype(&::GetThemeColor) g_actualGetThemeColor{ nullptr };
 static decltype(&::ExtTextOutW) g_actualExtTextOutW = ExtTextOutW;
 
 namespace
@@ -38,7 +39,7 @@ namespace
     // Повторный резолв экспортов uxtheme (если Startup раньше не увидел модуль) — без изменения g_themeRef.
     void TryResolveUxThemeDrawExportsIfNeeded() noexcept
     {
-        if (g_actualDrawThemeBackground && g_actualDrawThemeTextEx)
+        if (g_actualDrawThemeBackground && g_actualDrawThemeTextEx && g_actualGetThemeColor)
             return;
 
         HMODULE const hUxTheme = GetModuleHandleW(L"uxtheme.dll");
@@ -50,6 +51,11 @@ namespace
             g_actualDrawThemeBackground = reinterpret_cast<decltype(g_actualDrawThemeBackground)>(
                 GetProcAddress(hUxTheme, "DrawThemeBackground"));
         }
+        if (!g_actualGetThemeColor)
+        {
+            g_actualGetThemeColor = reinterpret_cast<decltype(g_actualGetThemeColor)>(
+                GetProcAddress(hUxTheme, "GetThemeColor"));
+        }
         if (!g_actualDrawThemeTextEx)
         {
             g_actualDrawThemeTextEx = reinterpret_cast<decltype(g_actualDrawThemeTextEx)>(
@@ -60,6 +66,37 @@ namespace
 
 namespace GlassCore::Hooks::UxThemeHooks
 {
+    // Thread-local scope: popup/control paints on other threads must not be recolored.
+    static thread_local unsigned s_menuBarColorDepth = 0;
+
+    HRESULT WINAPI MyGetThemeColor(HTHEME theme, int part, int state, int prop, COLORREF* color)
+    {
+        const HRESULT hr = g_actualGetThemeColor(theme, part, state, prop, color);
+        // GetThemeInt may share the export implementation: never touch other properties.
+        if (!s_menuBarColorDepth || prop != TMT_FILLCOLOR || FAILED(hr) || !color)
+            return hr;
+        if (!GlassCore::Menu::MenuHandler::IsUxHooksEnabled())
+            return hr;
+        const DWORD error = GetLastError();
+        auto restoreError = wil::scope_exit([&] { SetLastError(error); });
+        WCHAR cls[MAX_PATH + 1]{};
+        if (FAILED(Shared::ThemeHelper::GetThemeClass(theme, cls, MAX_PATH))
+            || _wcsicmp(cls, L"Menu") != 0)
+            return hr;
+
+        // State 0 is the default property. Keep hot/pressed highlighting native.
+        const bool replace =
+            (part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
+            || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED));
+        const COLORREF before = *color;
+        if (replace)
+            *color = RGB(0, 0, 0);
+        DebugLog(L"[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=%d state=%d original=0x%06X result=0x%06X replaced=%d hr=0x%08X",
+            part, state, static_cast<unsigned>(before), static_cast<unsigned>(*color),
+            replace ? 1 : 0, static_cast<unsigned>(hr));
+        return hr;
+    }
+
     static bool g_prepared = false;
     static bool g_started = false;
 
@@ -295,13 +332,14 @@ namespace GlassCore::Hooks::UxThemeHooks
             TryResolveUxThemeDrawExportsIfNeeded();
 
         if (enable &&
-            (!g_actualDrawThemeBackground /*|| !g_actualDrawThemeText*/ || !g_actualDrawThemeTextEx))
+            (!g_actualDrawThemeBackground /*|| !g_actualDrawThemeText*/ || !g_actualDrawThemeTextEx || !g_actualGetThemeColor))
         {
             DebugLog(DBG_WARNING,
-                L"[GlassCore][UxThemeHooks] EnableThemeHooks(true): DrawThemeBackground=%p DrawThemeTextEx=%p — "
+                L"[GlassCore][UxThemeHooks] EnableThemeHooks(true): DrawThemeBackground=%p DrawThemeTextEx=%p GetThemeColor=%p — "
                 L"пропуск без инкремента ref",
                 reinterpret_cast<void*>(g_actualDrawThemeBackground),
-                reinterpret_cast<void*>(g_actualDrawThemeTextEx));
+                reinterpret_cast<void*>(g_actualDrawThemeTextEx),
+                reinterpret_cast<void*>(g_actualGetThemeColor));
             return false;
         }
 
@@ -336,6 +374,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                 if (enable)
                 {
                     Hooks::Detours::Attach(
+                        reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
+                        MyGetThemeColor);
+                    Hooks::Detours::Attach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeBackground),
                         MyDrawThemeBackground);
                     /*Hooks::Detours::Attach(
@@ -350,6 +391,9 @@ namespace GlassCore::Hooks::UxThemeHooks
                     /*Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeText),
                         MyDrawThemeText);*/
+                    Hooks::Detours::Detach(
+                        reinterpret_cast<PVOID*>(&g_actualGetThemeColor),
+                        MyGetThemeColor);
                     Hooks::Detours::Detach(
                         reinterpret_cast<PVOID*>(&g_actualDrawThemeTextEx),
                         MyDrawThemeTextEx);
@@ -380,6 +424,7 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void BeginMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+        ++s_menuBarColorDepth;
         // Порядок как в BWM WinHandler: сначала флаг обработки, затем детуры.
 #if defined(_DEBUG)
         DebugDetourHooks::BeginMenuBarThemeProbe(menuOwnerHwnd);
@@ -401,6 +446,8 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     void EndMenuBarUxThemeDraw(HWND menuOwnerHwnd) noexcept
     {
+        if (s_menuBarColorDepth)
+            --s_menuBarColorDepth;
         if (menuOwnerHwnd && !Shared::WinApiUtils::IsThemed(menuOwnerHwnd, L"Menu"))
         {
             EnableExtTextOutHook(false);
