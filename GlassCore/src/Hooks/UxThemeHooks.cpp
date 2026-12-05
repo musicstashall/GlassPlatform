@@ -19,9 +19,7 @@
 #include <Subsystems/GdiHookUtils.h>
 #include <ColorUtils.h>
 #include <vssym32.h>
-#if defined(_DEBUG)
 #include <SystemHelper.h>
-#endif
 
 using namespace std::literals;
 
@@ -72,47 +70,14 @@ namespace GlassCore::Hooks::UxThemeHooks
     // Thread-local scope: popup/control paints on other threads must not be recolored.
     static thread_local unsigned s_menuBarColorDepth = 0;
 
-#if defined(_DEBUG)
-    static thread_local unsigned long long s_surfaceEvent = 0;
-    static std::atomic<unsigned long long> s_surfaceSequence{0};
-    static thread_local unsigned s_surfaceSamples = 0;
-    // Undocumented export: bounded raw snapshot only; never interpret/modify its stream.
     using GdiDrawStreamFn = BOOL(WINAPI*)(HDC, ULONG, void*);
     static GdiDrawStreamFn s_originalDrawStream = nullptr;
     static bool s_drawStreamArmed = false;
-    static thread_local unsigned s_drawStreamCalls = 0;
-    static thread_local bool s_drawStreamLogging = false;
+    static thread_local bool s_drawStreamHandling = false;
 
-    void TraceStreamMenuPixels(HDC dc, const wchar_t* stage) noexcept
+    bool TryClearMenuBarStreamBackground(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
     {
-        HWND owner = WindowFromDC(dc);
-        HMENU menu = owner ? GetMenu(owner) : nullptr;
-        POINT origin{};
-        if (!menu || !GetDCOrgEx(dc, &origin)) return;
-        const int count = GetMenuItemCount(menu);
-        GdiFlush();
-        for (int i = 0; i < count && i < 8; ++i)
-        {
-            RECT screen{};
-            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &screen)) continue;
-            POINT points[2]{ {screen.left - origin.x, screen.top - origin.y},
-                {screen.right - origin.x, screen.bottom - origin.y} };
-            if (!DPtoLP(dc, points, 2) || points[1].x <= points[0].x || points[1].y <= points[0].y) continue;
-            const int x = points[0].x + (points[1].x - points[0].x) / 2;
-            const int y = points[0].y + (points[1].y - points[0].y) / 2;
-            const COLORREF tl = GetPixel(dc, points[0].x, points[0].y);
-            const COLORREF middle = GetPixel(dc, x, y);
-            const COLORREF br = GetPixel(dc, points[1].x - 1, points[1].y - 1);
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM pixels stage=%s call=%u item=%d dcOrigin=(%ld,%ld) rect=[%ld,%ld,%ld,%ld] TL/C/BR=%08X/%08X/%08X centerVisible=%d",
-                s_surfaceEvent, stage, s_drawStreamCalls, i, origin.x, origin.y,
-                points[0].x, points[0].y, points[1].x, points[1].y,
-                static_cast<unsigned>(tl), static_cast<unsigned>(middle), static_cast<unsigned>(br), PtVisible(dc, x, y));
-        }
-    }
-
-    bool TryTrialMenuBarStream(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
-    {
-        if (!DebugDetourHooks::kMenuBarStreamBackgroundTrial || !s_menuBarColorDepth
+        if (sizeof(void*) != 8 || !s_menuBarColorDepth
             || !GlassCore::Menu::MenuHandler::IsUxHooksEnabled()
             || Shared::SystemHelper::g_buildNumber != 18363
             || caller != GetModuleHandleW(L"uxtheme.dll") || bytes != 96 || !stream)
@@ -156,16 +121,55 @@ namespace GlassCore::Hooks::UxThemeHooks
             if (!IntersectRect(&intersection, &item, &barRect) || !EqualRect(&intersection, &item)) return false;
             const BOOL ok = PatBlt(dc, item.left, item.top,
                 item.right - item.left, item.bottom - item.top, BLACKNESS);
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM TRIAL background item=%d rect=[%ld,%ld,%ld,%ld] BLACKNESS ok=%d (second stream remains native)",
-                s_surfaceEvent, i, item.left, item.top, item.right, item.bottom, ok);
             return ok != FALSE;
         }
         return false;
     }
 
-    BOOL WINAPI ProbeGdiDrawStream(HDC dc, ULONG bytes, void* stream)
+#if defined(_DEBUG)
+    static thread_local unsigned long long s_surfaceEvent = 0;
+    static std::atomic<unsigned long long> s_surfaceSequence{0};
+    static thread_local unsigned s_surfaceSamples = 0;
+    static thread_local unsigned s_drawStreamCalls = 0;
+    static thread_local bool s_drawStreamLogging = false;
+
+    void TraceStreamMenuPixels(HDC dc, const wchar_t* stage) noexcept
     {
-        const bool trace = s_menuBarColorDepth && !s_drawStreamLogging && s_drawStreamCalls < 16;
+        HWND owner = WindowFromDC(dc);
+        HMENU menu = owner ? GetMenu(owner) : nullptr;
+        POINT origin{};
+        if (!menu || !GetDCOrgEx(dc, &origin)) return;
+        const int count = GetMenuItemCount(menu);
+        GdiFlush();
+        for (int i = 0; i < count && i < 8; ++i)
+        {
+            RECT screen{};
+            if (!GetMenuItemRect(owner, menu, static_cast<UINT>(i), &screen)) continue;
+            POINT points[2]{ {screen.left - origin.x, screen.top - origin.y},
+                {screen.right - origin.x, screen.bottom - origin.y} };
+            if (!DPtoLP(dc, points, 2) || points[1].x <= points[0].x || points[1].y <= points[0].y) continue;
+            const int x = points[0].x + (points[1].x - points[0].x) / 2;
+            const int y = points[0].y + (points[1].y - points[0].y) / 2;
+            const COLORREF tl = GetPixel(dc, points[0].x, points[0].y);
+            const COLORREF middle = GetPixel(dc, x, y);
+            const COLORREF br = GetPixel(dc, points[1].x - 1, points[1].y - 1);
+            DebugLog(L"[GlassCore][MenuSurfaceProbe] id=%llu STREAM pixels stage=%s call=%u item=%d dcOrigin=(%ld,%ld) rect=[%ld,%ld,%ld,%ld] TL/C/BR=%08X/%08X/%08X centerVisible=%d",
+                s_surfaceEvent, stage, s_drawStreamCalls, i, origin.x, origin.y,
+                points[0].x, points[0].y, points[1].x, points[1].y,
+                static_cast<unsigned>(tl), static_cast<unsigned>(middle), static_cast<unsigned>(br), PtVisible(dc, x, y));
+        }
+    }
+
+#endif
+    BOOL WINAPI MyGdiDrawStream(HDC dc, ULONG bytes, void* stream)
+    {
+        if (!s_menuBarColorDepth || s_drawStreamHandling)
+            return s_originalDrawStream(dc, bytes, stream);
+        const DWORD entryError = GetLastError();
+        s_drawStreamHandling = true;
+        auto restoreHandling = wil::scope_exit([&] { s_drawStreamHandling = false; });
+#if defined(_DEBUG)
+        const bool trace = DebugDetourHooks::kMenuBarSurfaceProbe && s_menuBarColorDepth && !s_drawStreamLogging && s_drawStreamCalls < 16;
         if (trace)
         {
             const DWORD error = GetLastError();
@@ -205,11 +209,12 @@ namespace GlassCore::Hooks::UxThemeHooks
             s_drawStreamLogging = false;
             SetLastError(error);
         }
-        const DWORD inputError = GetLastError();
-        const bool replaced = TryTrialMenuBarStream(dc, bytes, stream,
+#endif
+        const bool replaced = TryClearMenuBarStreamBackground(dc, bytes, stream,
             DetourGetContainingModule(_ReturnAddress()));
-        SetLastError(inputError);
+        SetLastError(entryError);
         const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
+#if defined(_DEBUG)
         if (trace)
         {
             const DWORD error = GetLastError();
@@ -220,10 +225,11 @@ namespace GlassCore::Hooks::UxThemeHooks
             s_drawStreamLogging = false;
             SetLastError(error);
         }
+#endif
         return result;
     }
 
-
+#if defined(_DEBUG)
     void TraceMenuSurface(const wchar_t* stage, HDC dc, LPCRECT rect) noexcept
     {
         if (!DebugDetourHooks::kMenuBarSurfaceProbe || !s_menuBarColorDepth || !dc || !rect
@@ -576,8 +582,8 @@ namespace GlassCore::Hooks::UxThemeHooks
         }
 #endif
 
-#if defined(_DEBUG)
-        if (DebugDetourHooks::kMenuBarSurfaceProbe)
+        // Validated layout only on Win10 18363 x64. Do not hook Win11 or x86.
+        if (sizeof(void*) == 8 && Shared::SystemHelper::g_buildNumber == 18363 && !s_drawStreamArmed)
         {
             auto lock = g_lock.lock_exclusive();
             HMODULE module = GetModuleHandleW(L"gdi32.dll");
@@ -589,13 +595,12 @@ namespace GlassCore::Hooks::UxThemeHooks
             }
             s_originalDrawStream = reinterpret_cast<GdiDrawStreamFn>(address);
             const HRESULT hr = address ? Hooks::Detours::Write([&] {
-                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&s_originalDrawStream), ProbeGdiDrawStream);
+                Hooks::Detours::Attach(reinterpret_cast<PVOID*>(&s_originalDrawStream), MyGdiDrawStream);
             }) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
             s_drawStreamArmed = SUCCEEDED(hr);
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] STREAM attach export=%p module=%p hr=0x%08X armed=%d",
+            DebugLog(L"[GlassCore][MenuStreamBackground] attach export=%p module=%p hr=0x%08X armed=%d",
                 reinterpret_cast<void*>(address), module, static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
         }
-#endif
 
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);
@@ -608,18 +613,16 @@ namespace GlassCore::Hooks::UxThemeHooks
         
         EnableThemeHooks(false);
         EnableHooks(false);
-#if defined(_DEBUG)
         if (s_drawStreamArmed)
         {
             auto lock = g_lock.lock_exclusive();
             const HRESULT hr = Hooks::Detours::Write([&] {
-                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&s_originalDrawStream), ProbeGdiDrawStream);
+                Hooks::Detours::Detach(reinterpret_cast<PVOID*>(&s_originalDrawStream), MyGdiDrawStream);
             });
             if (SUCCEEDED(hr)) s_drawStreamArmed = false;
-            DebugLog(L"[GlassCore][MenuSurfaceProbe] STREAM detach hr=0x%08X armed=%d",
+            DebugLog(L"[GlassCore][MenuStreamBackground] detach hr=0x%08X armed=%d",
                 static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
         }
-#endif
 #if defined(_DEBUG)
         if (s_fillProbeHeld)
         {
