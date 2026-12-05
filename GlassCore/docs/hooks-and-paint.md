@@ -1102,3 +1102,27 @@ UxHooks flag, parts 7/8/14, states 0..6, props 2403/3802/3803; проверяе�
 класс Tab/DarkMode::Menu, ошибку оригинала/class lookup, null output,
 однократный original, сохранение HRESULT и LastError. Пройдено.
 Windows Debug/Release build и runtime ещё не выполнены.
+
+### LogViewer-Win10-13: после добавления FILLCOLOR-перехвата
+
+517 строк, PID5496/TID3112, owner0x12050C, Win10 18363, dark=0,
+COLOR_WINDOW=FFFFFF. 19 UAHITEM и 19 MyDrawTextExW (owner DC), 3 DTB
+part7 [3,26,303,45] (два active, один inactive), part8 не записан.
+Есть реальные HOT-состояния 0x140 и 0x148 (checked+hot), а не только
+обычная/неактивная отрисовка. Геометрия пунктов 43/34/19 штатная.
+EnableThemeHooks 22 включения и 22 выключения, ошибок detour/resolution
+в экспорте нет. Но лог не содержит отдельного маркера адреса/версии нового
+GetThemeColor-hook: по этим строкам одним нельзя доказать состав DLL.
+
+MenuBar TMT_FILLCOLOR=0; общий GetThemeColor=0; FillRect=0;
+MenuThemeProbe=0. Это НЕ доказательство отсутствия любого запроса цвета:
+продуктовый маркер стоит после scope/property/HRESULT/output/UxHooks/class
+фильтров. В принятом захвате подмена не зарегистрирована. Не путать отсутствие
+старого DebugDetour GetThemeColor с отсутствием вызовов (slot12 убран из маски).
+Запросы 2403 прежнего лога были при измерении; новый детур ставится только
+в EnableThemeHooks, а measure-bracket сам по себе эти детуры не включает.
+Кэширование до draw-bracket остаётся возможностью, не установленной причиной.
+Следующая полезная диагностика — адрес установки и счётчики/входной лог
+GetThemeColor до ранних выходов, с prop/hr/scope/class и причиной passthrough;
+расширять подмену на все цвета/метрики на основании нулевого маркера нельзя.
+По этому захвату код подмены не менялся, визуальный эффект не подтверждён.
