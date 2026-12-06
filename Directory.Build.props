@@ -1,0 +1,40 @@
+<Project>
+  <!--
+    Источник версии продуктов платформы Glass, включая GlassSettings.
+    Меняется ТОЛЬКО здесь (Major.Minor.Patch). FileVersion (4-е поле) —
+    автоинкремент per-project через BuildNumber.txt и Directory.Build.targets.
+    Номер комплекта задаёт ProductVersion MSI и InformationalVersion приложения.
+  -->
+  <PropertyGroup>
+    <GlassProductVersion>2.0.0.0</GlassProductVersion>
+    <!-- Первый локальный номер комплекта (Release x64→x86), если Build\GlassBundleBuildNumber.txt ещё не создан. -->
+    <GlassBundleBuildNumberSeed>42</GlassBundleBuildNumberSeed>
+    <GlassProductName>Glass Platform</GlassProductName>
+    <GlassCompanyName>Glass</GlassCompanyName>
+    <!-- Корень репо для MSI staging, Build\, GlassSettings и т.д. (не только .csproj). -->
+    <SolutionRoot Condition="'$(SolutionRoot)' == ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))))</SolutionRoot>
+    <GlassProductVersionBase>$([System.Text.RegularExpressions.Regex]::Match('$(GlassProductVersion)', '^\d+\.\d+\.\d+').Value)</GlassProductVersionBase>
+  </PropertyGroup>
+
+  <!-- Версия комплекта подхватывается в GlassBundleImportSessionProps (JSON), не через Import .props — иначе GlassBundleBuildNumber ломает Override сессии. -->
+
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <Version>$(GlassProductVersion)</Version>
+    <AssemblyVersion>$(GlassProductVersion)</AssemblyVersion>
+    <InformationalVersion Condition="'$(GlassBundleVersion)' != ''">$(GlassBundleVersion)</InformationalVersion>
+    <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(GlassProductVersion)</InformationalVersion>
+    <Product>$(GlassProductName)</Product>
+    <Company>$(GlassCompanyName)</Company>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'GlassSettings'">
+    <GlassSettingsUnpackagedDir>$(SolutionRoot)Build\$(Platform)\$(Configuration)\GlassSettingsUnpackaged\</GlassSettingsUnpackagedDir>
+    <BaseOutputPath>$(SolutionRoot)Build\</BaseOutputPath>
+    <OutputPath>$(GlassSettingsUnpackagedDir)</OutputPath>
+    <BaseIntermediateOutputPath>$(SolutionRoot)Cache\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Platform)\$(Configuration)\</IntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+</Project>

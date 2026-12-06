@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GlassSetup</title><style>
+:root { color-scheme: dark; font-family: 'Segoe UI', Arial, sans-serif; background: #0c0e1a; color: #f5f4fc; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 26px 24px 38px; }
+.preview { width: min(100%, 1000px); margin: 0 auto; }
+.preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 0 0 14px; }
+.preview-bar h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+.preview-bar p { color: #9ea3bc; font-size: 12px; margin: 0; }
+.reset { border: 1px solid #c1b4ff42; border-radius: 7px; padding: 8px 12px; color: #ddd8f2; background: #22243b; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.window { border: 1px solid #ffffff25; border-radius: 9px; overflow: hidden; background: #101225; box-shadow: 0 22px 70px #0008; }
+.titlebar { height: 34px; display: flex; align-items: center; padding-left: 13px; color: #d8d9e7; background: #191b2a; font-size: 12px; }
+.titlebar img { width: 16px; height: 16px; margin-right: 8px; }
+.title { flex: 1; }
+.caption-button { height: 34px; width: 44px; display: grid; place-items: center; color: #d0d0dd; font-size: 15px; }
+.caption-button.close { font-size: 18px; }
+.stage { position: relative; height: 540px; display: grid; place-items: center; overflow: hidden; container-type: inline-size; }
+.stage::before { content: ''; position: absolute; width: 620px; height: 400px; left: 50%; top: 49%; transform: translate(-50%, -50%); background: radial-gradient(ellipse, #41386c35, transparent 69%); pointer-events: none; }
+.brand { z-index: 2; position: absolute; left: 46px; top: 32px; display: flex; align-items: center; gap: 12px; color: #f5f4fc; font-weight: 600; font-size: 16px; }
+.mark { width: 27px; height: 29px; position: relative; }
+.mark::before, .mark::after { content: ''; position: absolute; width: 18px; height: 22px; border-radius: 5px; background: linear-gradient(140deg,#b1e8ff75,#8d6eff35); border: 1px solid #d2e9ff99; transform: skewY(-13deg); }
+.mark::after { left: 8px; top: 5px; background: linear-gradient(140deg,#e8c1ff70,#759cff30); }
+.brand small { display: block; margin-top: 3px; font-size: 10px; color: #a2a6bf; font-weight: 400; letter-spacing: 2px; }
+.language-page, .loading-page { z-index: 2; width: min(380px, calc(100% - 48px)); text-align: center; }
+.eyebrow { margin: 0 0 13px; color: #c1b4ff; font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+h2 { margin: 0; font-size: 30px; line-height: 1.2; font-weight: 350; letter-spacing: -.6px; }
+.subtitle { margin: 12px 0 27px; color: #a2a6bf; font-size: 14px; line-height: 1.5; }
+.language-combo { position: relative; margin-top: 26px; text-align: left; }
+.combo-trigger { width: 100%; height: 46px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border: 1px solid #c3b9e87a; border-radius: 8px; color: #f5f4fc; background: #25263eeb; font: 14px 'Segoe UI', Arial, sans-serif; cursor: pointer; }
+.combo-trigger:hover, .combo-trigger[aria-expanded="true"] { border-color: #d0c3ff; background: #30304ae8; }
+.combo-trigger svg { width: 13px; height: 13px; fill: none; stroke: #e8e2f8; stroke-width: 1.7; transition: transform .16s ease; }
+.combo-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.combo-list { position: absolute; z-index: 5; top: calc(100% + 5px); left: 0; right: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid #ffffff48; border-radius: 12px; background: rgba(35, 37, 57, .74); backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%); box-shadow: inset 0 1px #ffffff38, inset 0 0 0 1px #ffffff14, 0 18px 40px #04050e80; }
+.combo-option { position: relative; display: flex; align-items: center; min-height: 40px; margin: 0; border-radius: 0; padding: 0 14px 0 19px; color: #f5f4fc; font-size: 14px; cursor: pointer; }
+.combo-option:hover, .combo-option.active { background: #ffffff1a; }
+.combo-option[aria-selected="true"]::before { content: ''; position: absolute; left: 5px; width: 3px; height: 19px; background: #c1b4ff; border-radius: 4px; }
+.combo-trigger:focus-visible, button:focus-visible { outline: 2px solid #d3c7ff; outline-offset: 3px; }
+.hint { position: relative; left: 50%; transform: translateX(-50%); width: min(max(200px, calc(66.667cqw - 100px)), calc(100cqw - 32px)); text-align: center; font-size: 12px; color: #c0c2d5; margin: 16px 0 0; line-height: 1.55; }
+.loading-page .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #ffffff24; border-top-color: #c1b4ff; margin: 0 auto 20px; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none !important; } }
+.footer { height: 60px; border-top: 1px solid #ffffff18; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 24px; background: #101225; }
+.footer button { min-width: 104px; height: 34px; font: 13px 'Segoe UI', Arial, sans-serif; border-radius: 6px; cursor: pointer; }
+.cancel { border: 1px solid #ffffff30; color: #dfddec; background: #ffffff0b; }
+.next { color: #16132a; background: #c1b4ff; border: 1px solid #d5cbff; font-weight: 600 !important; }
+.next:hover { background: #d0c5ff; }
+button:disabled { opacity: .5; cursor: default; }
+.notice { font-size: 12px; line-height: 1.6; color: #9297b1; margin: 14px 0 0; }
+.notice a { color: #c1b4ff; }
+[hidden] { display: none !important; }
+@media (max-width: 600px) { body { padding: 14px 10px; } .preview-bar { align-items: flex-start; } .stage { height: 480px; } .brand { left: 24px; top: 24px; } }
+
+body { padding: 0; overflow: hidden; }
+.stage { width: 100vw; height: 100vh; }
+body:not(.initialized) .stage { visibility: hidden; }
+</style></head><body>
+    <main class="stage">
+      <div class="brand"><span class="mark" aria-hidden="true"></span><div>GlassPlatform<small id="brand-caption">МАСТЕР УСТАНОВКИ</small></div></div>
+      <form class="language-page" id="language-page">
+        <p class="eyebrow" id="eyebrow">ЯЗЫК ИНТЕРФЕЙСА</p>
+        <h2 id="heading">Выберите язык</h2>
+        <div class="language-combo" id="language-combo">
+          <button type="button" class="combo-trigger" id="language" role="combobox" aria-labelledby="heading language-value" aria-expanded="false" aria-controls="language-options" aria-haspopup="listbox">
+            <span id="language-value">Русский</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg>
+          </button>
+          <ul class="combo-list" id="language-options" role="listbox" aria-labelledby="heading" hidden>
+            <li class="combo-option active" id="option-ru" role="option" aria-selected="true" data-value="ru">Русский</li>
+            <li class="combo-option" id="option-en" role="option" aria-selected="false" data-value="en">English</li>
+          </ul>
+        </div>
+        <p class="hint" id="hint">Выбор сохранится для всех последующих запусков установщика, а также при обслуживании установки, до получения новой версии установщика.</p>
+      </form>
+
+    </main>
+<script>
+'use strict';
+const strings={
+  ru:{title:'GlassPlatform — Установка',brand:'МАСТЕР УСТАНОВКИ',eyebrow:'ЯЗЫК ИНТЕРФЕЙСА',heading:'Выберите язык',hint:'Выбор сохранится для всех последующих запусков установщика, а также при обслуживании установки, до получения новой версии установщика.',next:'Далее',cancel:'Отмена',loading:'Подготовка установщика…',detail:'Демонстрация. Настоящий установщик не запускается.'},
+  en:{title:'GlassPlatform — Setup',brand:'SETUP WIZARD',eyebrow:'INTERFACE LANGUAGE',heading:'Choose a language',hint:'Your choice will be saved for all future setup launches and installation maintenance until a new version of the installer is available.',next:'Next',cancel:'Cancel',loading:'Preparing setup…',detail:'Preview only. The real installer is not started.'}
+};
+const $=id=>document.getElementById(id), combo=$('language'), list=$('language-options');
+const options=[...document.querySelectorAll('.combo-option')];
+let language='ru', active=0, preview=false;
+function render(){const s=strings[language];document.documentElement.lang=language;for(const [id,key] of [['brand-caption','brand'],['eyebrow','eyebrow'],['heading','heading'],['hint','hint']])$(id).textContent=s[key];if(preview)$('hint').textContent+=language==='ru'?' В режиме просмотра выбор не сохраняется.':' In preview mode, the choice is not saved.';$('language-value').textContent=language==='ru'?'Русский':'English';options.forEach((option,i)=>{option.setAttribute('aria-selected',String(option.dataset.value===language));option.classList.toggle('active',i===active);});}
+function setOpen(open){list.hidden=!open;combo.setAttribute('aria-expanded',String(open));if(open){active=language==='ru'?0:1;combo.setAttribute('aria-activedescendant',options[active].id);}else combo.removeAttribute('aria-activedescendant');render();}
+function choose(index){active=index;language=options[index].dataset.value;setOpen(false);window.chrome.webview.postMessage('language:'+language);combo.focus();}
+combo.addEventListener('click',()=>setOpen(list.hidden));
+combo.addEventListener('keydown',event=>{if(event.key==='Escape'&&!list.hidden){event.preventDefault();setOpen(false);return;}if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();if(list.hidden)setOpen(true);else {active=(active+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;combo.setAttribute('aria-activedescendant',options[active].id);render();}return;}if((event.key==='Enter'||event.key===' ')&&!list.hidden){event.preventDefault();choose(active);}});
+options.forEach((option,index)=>{option.addEventListener('click',()=>choose(index));option.addEventListener('mousemove',()=>{active=index;combo.setAttribute('aria-activedescendant',option.id);render();});});
+document.addEventListener('pointerdown',event=>{if(!$('language-combo').contains(event.target))setOpen(false);});
+$('language-page').addEventListener('submit',event=>event.preventDefault());
+window.chrome.webview.addEventListener('message',event=>{const m=event.data;if(!m)return;if(m.type==='language-init'&&(m.language==='ru'||m.language==='en')){language=m.language;preview=m.preview===true;active=language==='ru'?0:1;render();document.body.classList.add('initialized');combo.focus();}else if(m.type==='language-submit'){setOpen(false);window.chrome.webview.postMessage('language-confirm:'+language);}});
+</script></body></html>

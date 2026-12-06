@@ -1,0 +1,265 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- WinUI cold-start на x86: default 1MB стека мало для PostNav+Ensure; 4MB для обеих arch. -->
+    <StackReserveSize>4194304</StackReserveSize>
+    <TargetFramework>net9.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>GlassSettings</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;x86</Platforms>
+    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Unpackaged: кладёт WASDK в Build\…, иначе Bootstrap требует Appx WAR той же версии/arch (x86 2.1.3 часто нет → AV). -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- WASDK MUI: только en-US (десятки af-ZA/… раздувают output; UI-строки GS — в PRI). -->
+    <SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>
+    <!-- RID по Platform (не по архитектуре MSBuild-процесса): иначе x86-сборка на OS x64 уходит в win-x64.
+         IDE грузит проект как AnyCPU; win-AnyCPU нет в RuntimeIdentifiers (NETSDK1083). -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' != 'x86'">win-x64</RuntimeIdentifier>
+    <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefaultLanguage>ru-RU</DefaultLanguage>
+    <SupportedLanguages>ru-RU;en-US</SupportedLanguages>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Core\obj\**" />
+    <Compile Remove="Core\bin\**" />
+    <None Remove="Core\obj\**" />
+    <None Remove="Core\bin\**" />
+    <None Remove="Native\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\app.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Assets\folder.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!--
+    Defining the "Msix" ProjectCapability here allows the Single-project MSIX Packaging
+    Tools extension to be activated for this project even if the Windows App SDK Nuget
+    package has not yet been restored.
+  -->
+  <ItemGroup Condition="'$(DisableMsixProjectCapabilityAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
+    <ProjectCapability Include="Msix" />
+  </ItemGroup>
+
+  <!--
+    Microsoft.Windows.SDK.BuildTools.WinApp adds first-class support for
+    `dotnet run` on packaged WinUI apps: it hooks the .NET CLI Run target to
+    register a debug identity via the winapp CLI and launch the app with
+    package identity (AUMID).
+    Set <EnableWinAppRunSupport>false</EnableWinAppRunSupport> in a
+    <PropertyGroup> above to opt out.
+  -->
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.1.240916" />
+    <PackageReference Include="System.Drawing.Common" Version="9.0.6" />
+    <PackageReference Include="Svg" Version="3.4.7" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.1839" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.1.3" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinApp" Version="0.3.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!--
+    Defining the "HasPackageAndPublishMenuAddedByProject" property here allows the Solution
+    Explorer "Package and Publish" context menu entry to be enabled for this project even if
+    the Windows App SDK Nuget package has not yet been restored.
+  -->
+  <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
+    <HasPackageAndPublishMenu>true</HasPackageAndPublishMenu>
+  </PropertyGroup>
+
+  <!-- Publish Properties -->
+  <PropertyGroup>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
+    <!-- Single-file + R2R иначе включает composite и выкидывает нативные DLL WASDK из каталога публикации. -->
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
+    <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
+    <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">True</PublishTrimmed>
+    <UiLanguageCatalogGeneratedFile>$(IntermediateOutputPath)UiLanguageCatalog.g.cs</UiLanguageCatalogGeneratedFile>
+    <!-- Отключить валидацию WASDK single-file: требует IncludeAllContentForSelfExtract -->
+    <WindowsAppSDKSingleFileVerifyConfiguration>false</WindowsAppSDKSingleFileVerifyConfiguration>
+    <!-- Только managed assemblies в single-file; native/content отдельно -->
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+  </PropertyGroup>
+
+  <!-- Single-file: исключить Native.dll и content (.xbf, .pri, подпапки) из встраивания -->
+  <ItemGroup>
+    <Content Update="GlassSettings.Native.dll">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+    <Content Update="@(Content)" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- Список BCP-47 из Strings/*/Resources.resw → UiLanguageCatalog.EmbeddedLanguageTags -->
+  <PropertyGroup>
+    <CoreCompileDependsOn>GenerateUiLanguageCatalog;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <!--
+    GlassSettings.Native.dll — рядом с exe; без этого остаётся устаревшая DLL после правок PartRegistryNative.
+    Сборка Native — первая зависимость GlassWriteCSharpFileVersion: BeforeTargets=Build
+    выполняется после CoreCompile, и C# успевает запечь старый номер комплекта.
+  -->
+  <PropertyGroup>
+    <GlassSettingsNativeProject>$(MSBuildProjectDirectory)\Native\GlassSettings.Native.vcxproj</GlassSettingsNativeProject>
+    <!-- C# Platform=x86 → VC Platform=Win32 (как у остальных native-проектов solution). -->
+    <GlassSettingsNativePlatform Condition="'$(Platform)' == 'x86'">Win32</GlassSettingsNativePlatform>
+    <GlassSettingsNativePlatform Condition="'$(GlassSettingsNativePlatform)' == ''">$(Platform)</GlassSettingsNativePlatform>
+    <GlassBeforeCSharpVersionTargets>BuildGlassSettingsNative</GlassBeforeCSharpVersionTargets>
+  </PropertyGroup>
+  <Target Name="BuildGlassSettingsNative" Condition="'$(GlassSettingsSkipNativeBuild)' != 'true'">
+    <MSBuild Projects="$(GlassSettingsNativeProject)"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(GlassSettingsNativePlatform);SolutionDir=$(SolutionRoot)" />
+  </Target>
+
+  <!--
+    Копировать GlassSettings.Native.dll рядом с exe.
+    VC Platform=Win32, но OutDir = Build\$(PlatformShortName)\…, а у Win32 PlatformShortName=x86.
+    Источник — Build\x86|x64, не Build\Win32: иначе Exists=false и рядом с exe остаётся старая DLL.
+  -->
+  <Target Name="CopyNativeDllToOutput" AfterTargets="Build">
+    <PropertyGroup>
+      <_NativeDllFrom>$([System.IO.Path]::GetFullPath('$(BaseOutputPath)$(Platform)\$(Configuration)\GlassSettings.Native.dll'))</_NativeDllFrom>
+    </PropertyGroup>
+    <Error Text="GlassSettings.Native.dll не найдена: $(_NativeDllFrom). Сборка VC Platform=$(GlassSettingsNativePlatform) пишет DLL в Build\$(Platform)\$(Configuration)\."
+           Condition="!Exists('$(_NativeDllFrom)')" />
+    <Copy SourceFiles="$(_NativeDllFrom)"
+          DestinationFolder="$(OutputPath)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <!-- Self-contained WASDK копирует все *.mui-культуры — оставляем только en-US / en-us. -->
+  <Target Name="TrimWasdkLanguageFolders" AfterTargets="CopyFilesToOutputDirectory">
+    <PropertyGroup>
+      <_OutDirFull>$([System.IO.Path]::GetFullPath('$(OutputPath)'))</_OutDirFull>
+    </PropertyGroup>
+    <Exec Condition="Exists('$(_OutDirFull)')"
+          IgnoreExitCode="true"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$keep=@('en-US','en-us'); Get-ChildItem -LiteralPath '$(_OutDirFull.TrimEnd('\'))' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[a-z]{2,3}([_-][A-Za-z0-9]+)+$' -and $keep -notcontains $_.Name } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue&quot;" />
+  </Target>
+
+  <!-- Удалить onnxruntime.dll и DirectML.dll — не используются в GlassSettings (автозависимость WASDK AI/ML). -->
+  <Target Name="RemoveUnusedWasdkBinaries" AfterTargets="CopyFilesToOutputDirectory">
+    <Delete Files="$(OutputPath)onnxruntime.dll;$(OutputPath)DirectML.dll"
+           Condition="Exists('$(OutputPath)onnxruntime.dll') or Exists('$(OutputPath)DirectML.dll')" />
+  </Target>
+
+  <!-- Publish: копировать .xbf и Native.dll из Build output в publish directory -->
+  <PropertyGroup>
+    <_BuildOutputDir>$([System.IO.Path]::GetFullPath('$(OutputPath)'))</_BuildOutputDir>
+  </PropertyGroup>
+  <Target Name="CopyXbfAndNativeToPublish" AfterTargets="Publish" Condition="'$(PublishSingleFile)'=='true'">
+    <PropertyGroup>
+      <_PublishDir>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</_PublishDir>
+    </PropertyGroup>
+    <!-- Копировать .xbf файлы из Build output в publish -->
+    <ItemGroup>
+      <_XbfFiles Include="$(_BuildOutputDir)\**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_XbfFiles)"
+          DestinationFiles="@(_XbfFiles->'$(_PublishDir)\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <!-- Копировать GlassSettings.Native.dll -->
+    <Copy SourceFiles="$(_BuildOutputDir)\GlassSettings.Native.dll"
+          DestinationFolder="$(_PublishDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(_BuildOutputDir)\GlassSettings.Native.dll')" />
+  </Target>
+
+  <!-- Publish: обрезать WASDK language folders (оставить en-US/en-us) + удалить onnxruntime/DirectML -->
+  <Target Name="TrimPublishLanguageFolders" AfterTargets="CopyXbfAndNativeToPublish" Condition="'$(PublishSingleFile)'=='true'">
+    <PropertyGroup>
+      <_PublishDir>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</_PublishDir>
+    </PropertyGroup>
+    <Exec Condition="Exists('$(_PublishDir)')"
+          IgnoreExitCode="true"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$keep=@('en-US','en-us'); Get-ChildItem -LiteralPath '$(_PublishDir.TrimEnd('\'))' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^[a-z]{2,3}([_-][A-Za-z0-9]+)+$' -and $keep -notcontains $_.Name } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue&quot;" />
+    <!-- Удалить неиспользуемые WASDK компоненты: AI/ML, Widgets, Workloads, NPU -->
+    <Delete Files="$(_PublishDir)\onnxruntime.dll;$(_PublishDir)\DirectML.dll;
+                   $(_PublishDir)\Microsoft.Windows.AI.AICapabilities.dll;
+                   $(_PublishDir)\Microsoft.Windows.AI.ContentSafety.dll;
+                   $(_PublishDir)\Microsoft.Windows.AI.Imaging.dll;
+                   $(_PublishDir)\Microsoft.Windows.AI.MachineLearning.dll;
+                   $(_PublishDir)\Microsoft.Windows.AI.Text.dll;
+                   $(_PublishDir)\Microsoft.Windows.Widgets.dll;
+                   $(_PublishDir)\Microsoft.Windows.Workloads.dll;
+                   $(_PublishDir)\Microsoft.Windows.Workloads.Resources.dll;
+                   $(_PublishDir)\Microsoft.Windows.Workloads.Resources_ec.dll;
+                   $(_PublishDir)\NPUDetect.dll;
+                   $(_PublishDir)\RestartAgent.exe;
+                   $(_PublishDir)\SessionHandleIPCProxyStub.dll;
+                   $(_PublishDir)\PushNotificationsLongRunningTask.ProxyStub.dll;
+                   $(_PublishDir)\workloads.json;$(_PublishDir)\workloads.365.json;
+                   $(_PublishDir)\workloads.j32.json;$(_PublishDir)\workloads.lnl.json;
+                   $(_PublishDir)\workloads.qnn.json;$(_PublishDir)\workloads.stx.json"
+           Condition="true" />
+    <!-- Удалить папку Native целиком (исходники .cpp/.h/.vcxproj не нужны в publish) -->
+    <Exec Condition="Exists('$(_PublishDir)\Native')"
+          IgnoreExitCode="true"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;Remove-Item -LiteralPath '$(_PublishDir)\Native' -Recurse -Force -ErrorAction SilentlyContinue&quot;" />
+    <Delete Files="$(_PublishDir)\.gitignore;$(_PublishDir)\BuildNumber.txt" />
+  </Target>
+
+  <!-- SDK StackReserveSize на apphost не всегда применяется; editbin после копирования exe. -->
+  <Target Name="SetGlassSettingsStackReserve" AfterTargets="CopyFilesToOutputDirectory">
+    <PropertyGroup>
+      <_EditBinExe Condition="'$(_EditBinExe)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\editbin.exe')">$(MSBuildProgramFiles32)\Microsoft Visual Studio\2022\Professional\VC\Tools\MSVC\14.44.35207\bin\HostX64\x64\editbin.exe</_EditBinExe>
+      <_EditBinExe Condition="'$(_EditBinExe)' == '' and Exists('C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Tools\MSVC\14.35.32215\bin\HostX64\x64\editbin.exe')">C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Tools\MSVC\14.35.32215\bin\HostX64\x64\editbin.exe</_EditBinExe>
+    </PropertyGroup>
+    <Exec Condition="'$(_EditBinExe)' != '' and Exists('$(TargetPath)')"
+          Command="&quot;$(_EditBinExe)&quot; /STACK:4194304 &quot;$(TargetPath)&quot;"
+          IgnoreExitCode="true" />
+  </Target>
+
+  <!-- Release: publish в Build\$(Platform)\Release\GlassSettings для MSI (после обычного Build).
+       Явный /t:Publish обязан передать GlassSettingsSkipPublishForMsi=true.
+       Иначе Build внутри Publish публикует каталог, а второй проход считает
+       single-file свежим и incremental clean удаляет нативные DLL WASDK.
+       Внутренний проход не собирает Native повторно и не сдвигает FileVersion. -->
+  <Target Name="GlassSettingsPublishForMsi"
+          AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(GlassSettingsSkipPublishForMsi)' != 'true' and Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">
+    <MSBuild Projects="$(MSBuildProjectFile)"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);GlassSettingsSkipPublishForMsi=true;GlassSettingsSkipNativeBuild=true;GlassSkipBuildNumberWrite=true" />
+  </Target>
+
+  <Target Name="GenerateUiLanguageCatalog"
+          Inputs="$(MSBuildProjectDirectory)\Strings\*\Resources.resw"
+          Outputs="$(UiLanguageCatalogGeneratedFile)">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)"
+          IgnoreExitCode="False"
+          Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;$tags = @(Get-ChildItem -Path 'Strings' -Directory | Sort-Object Name | ForEach-Object { [char]34 + $_.Name + [char]34 }); if (-not $tags) { $tags = @([char]34 + 'en-US' + [char]34, [char]34 + 'ru-RU' + [char]34) }; $body = 'namespace GlassSettings.Strings;' + [Environment]::NewLine + 'public static partial class UiLanguageCatalog' + [Environment]::NewLine + '{' + [Environment]::NewLine + '    public static readonly IReadOnlyList&lt;string&gt; EmbeddedLanguageTags = new[] { ' + ($tags -join ', ') + ' };' + [Environment]::NewLine + '}'; [System.IO.File]::WriteAllText('$(UiLanguageCatalogGeneratedFile)', $body, [System.Text.UTF8Encoding]::new($false))&quot;" />
+    <ItemGroup>
+      <Compile Include="$(UiLanguageCatalogGeneratedFile)" />
+      <FileWrites Include="$(UiLanguageCatalogGeneratedFile)" />
+    </ItemGroup>
+  </Target>
+</Project>

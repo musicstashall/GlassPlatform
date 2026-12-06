@@ -1,0 +1,33 @@
+<Project>
+  <!-- WiX: SolutionRoot и версия продукта из корня репо + активная сессия комплекта. -->
+  <PropertyGroup>
+    <SolutionRoot Condition="'$(SolutionRoot)' == ''">$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))))</SolutionRoot>
+  </PropertyGroup>
+  <Import Project="$([System.IO.Path]::Combine('$(SolutionRoot)', 'Directory.Build.props'))" Condition="'$(GlassProductVersion)' == ''" />
+
+  <!-- Одна MSI-архитектура на .wixproj; без явных ProjectConfiguration VS/HeatWave показывает x64 и x86. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Glass-x86' or '$(MSBuildProjectName)' == 'GlassSettings-x86'">
+    <GlassWixLockedPlatform>x86</GlassWixLockedPlatform>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Glass-x64' or '$(MSBuildProjectName)' == 'OpenGlassResources-x64' or '$(MSBuildProjectName)' == 'GlassSettings-x64'">
+    <GlassWixLockedPlatform>x64</GlassWixLockedPlatform>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GlassWixLockedPlatform)' != ''">
+    <BaseOutputPath>$([System.IO.Path]::Combine('$(SolutionRoot)', 'Cache', '$(MSBuildProjectName)', 'Output'))\</BaseOutputPath>
+    <OutputPath>$([System.IO.Path]::Combine('$(SolutionRoot)', 'Build', 'GlassSetup', '$(Configuration)'))\</OutputPath>
+    <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
+    <BaseIntermediateOutputPath>$([System.IO.Path]::Combine('$(SolutionRoot)', 'Cache', '$(MSBuildProjectName)'))\</BaseIntermediateOutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Platform)\$(Configuration)\</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GlassWixLockedPlatform)' != ''">
+    <Platforms>$(GlassWixLockedPlatform)</Platforms>
+    <InstallerPlatform>$(GlassWixLockedPlatform)</InstallerPlatform>
+    <Platform Condition="'$(Platform)' == '' or '$(Platform)' == 'Any CPU'">$(GlassWixLockedPlatform)</Platform>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(GlassWixLockedPlatform)' != '' and '$(Platform)' != '$(GlassWixLockedPlatform)'">
+    <BuildProject>false</BuildProject>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,273 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Window
+    x:Class="GlassSettings.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctrl="using:GlassSettings.Controls"
+    xmlns:nav="using:GlassSettings.Navigation">
+    <Grid x:Name="RootGrid">
+        <!--
+            RootGrid — отдельный composition root. На Win10 он Dark только при ET3/ET4, чтобы
+            WinUI не представлял opaque-white Light redirection surface поверх SWCA. В System
+            (без эффекта) RootGrid использует реальную UI-тему и обычную opaque surface.
+            ThemeSceneRoot всегда хранит пользовательскую Light/Dark тему для controls.
+        -->
+        <Grid x:Name="ThemeSceneRoot">
+        <Grid
+            x:Name="WindowBlurSourceHost"
+            IsHitTestVisible="False"
+            Opacity="0"
+            Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TitleBar
+                x:Name="AppTitleBar"
+                Grid.Row="0"
+                Title=""
+                IsEnabled="False"
+                IsBackButtonVisible="False"
+                IsPaneToggleButtonVisible="False"
+                PaneToggleRequested="AppTitleBar_OnPaneToggleRequested">
+                <TitleBar.LeftHeader>
+                    <HyperlinkButton
+                        x:Name="TitleBarBackButton"
+                        MinWidth="44"
+                        MinHeight="32"
+                        Margin="4,0,0,0"
+                        Padding="12,0,8,0"
+                        VerticalAlignment="Center"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                        Click="TitleBarBackButton_OnClick">
+                        <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                    </HyperlinkButton>
+                </TitleBar.LeftHeader>
+                <TitleBar.Content>
+                    <AutoSuggestBox
+                        x:Name="SearchBox"
+                        Width="360"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        PlaceholderText=""
+                        QueryIcon="Find"
+                        TitleBar.IsDragRegion="False"
+                        UpdateTextOnSelect="False"
+                        TextMemberPath="DisplayText"
+                        TextChanged="SearchBox_OnTextChanged"
+                        QuerySubmitted="SearchBox_OnQuerySubmitted">
+                        <AutoSuggestBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock
+                                    Text="{Binding DisplayText}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </AutoSuggestBox.ItemTemplate>
+                    </AutoSuggestBox>
+                </TitleBar.Content>
+                <TitleBar.RightHeader>
+                    <Button
+                        x:Name="HelpButton"
+                        MinWidth="44"
+                        MinHeight="32"
+                        Margin="0,0,8,0"
+                        Padding="10,0"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        TitleBar.IsDragRegion="False"
+                        Click="HelpButton_OnClick">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE897;" FontSize="14" />
+                            <TextBlock x:Name="HelpButtonLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </TitleBar.RightHeader>
+            </TitleBar>
+            <NavigationView
+                x:Name="NavView"
+                Grid.Row="1"
+                Background="Transparent"
+                IsEnabled="False"
+                IsBackButtonVisible="Collapsed"
+                IsPaneToggleButtonVisible="False"
+                IsSettingsVisible="False"
+                IsTitleBarAutoPaddingEnabled="False"
+                PaneDisplayMode="Left"
+                OpenPaneLength="320"
+                PaneClosed="NavView_OnPaneClosed">
+                <NavigationView.PaneFooter>
+                    <Button
+                        x:Name="AppSettingsPaneButton"
+                        MinWidth="44"
+                        MinHeight="40"
+                        Margin="4,0,0,4"
+                        Padding="12,0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="AppSettingsPaneButton_OnClick">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE713;" FontSize="16" />
+                            <TextBlock x:Name="AppSettingsPaneLabel" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </NavigationView.PaneFooter>
+                <NavigationView.PaneHeader>
+                    <StackPanel x:Name="NavigationPaneHeaderStack">
+                        <Grid x:Name="NavigationUserCardHost">
+                            <ctrl:NavigationUserCard />
+                        </Grid>
+                        <Grid
+                            x:Name="NavigationPaneSearchHost"
+                            Margin="12,0,12,8"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </NavigationView.PaneHeader>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid
+                        x:Name="PageContentHost"
+                        Grid.Row="0"
+                        Background="Transparent"
+                        HorizontalAlignment="Stretch">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border
+                            x:Name="TrailColumn"
+                            Grid.Row="0"
+                            Padding="{StaticResource SettingsBreadcrumbHostPadding}"
+                            Style="{StaticResource SettingsPageContentBorderStyle}">
+                            <BreadcrumbBar
+                                x:Name="TrailBreadcrumb"
+                                ItemClicked="TrailBreadcrumb_OnItemClicked">
+                                <BreadcrumbBar.ItemTemplate>
+                                    <DataTemplate x:DataType="nav:SettingsBreadcrumbItem">
+                                        <TextBlock
+                                            Style="{StaticResource GlassSettingsBreadcrumbTrailTextStyle}"
+                                            Text="{x:Bind Name}" />
+                                    </DataTemplate>
+                                </BreadcrumbBar.ItemTemplate>
+                            </BreadcrumbBar>
+                        </Border>
+                        <Grid Grid.Row="1">
+                            <Frame
+                                x:Name="NavFrame"
+                                Background="Transparent"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch" />
+                            <Grid
+                                x:Name="WindowTopNoticeShadowCastGrid"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch" />
+                            <Grid
+                                x:Name="WindowTopNoticeColumn"
+                                Margin="36,16,36,0"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Top"
+                                IsHitTestVisible="True"
+                                RenderTransformOrigin="0.5,0"
+                                Translation="0,0,12"
+                                Visibility="Collapsed">
+                                <Grid.RenderTransform>
+                                    <TranslateTransform x:Name="WindowTopNoticeTransform" />
+                                </Grid.RenderTransform>
+                                <Grid.Shadow>
+                                    <ThemeShadow x:Name="WindowTopNoticeShadow" />
+                                </Grid.Shadow>
+                                <StackPanel
+                                    x:Name="WindowTopNoticeMirrorStack"
+                                    HorizontalAlignment="Stretch"
+                                    Spacing="8" />
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </NavigationView>
+        </Grid>
+        <!-- Без полнооконной Background-кисти: splash не создаёт отдельную surface поверх window backdrop. -->
+        <Grid x:Name="StartupSplash">
+            <Image
+                x:Name="StartupSplashIcon"
+                Width="108"
+                Height="108"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsHitTestVisible="False"
+                Stretch="Uniform" />
+            <FontIcon
+                x:Name="StartupSplashIconFallback"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                FontSize="72"
+                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                Glyph="&#xE713;"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
+        </Grid>
+        <Grid
+            x:Name="WindowBusyOverlay"
+            Background="Transparent"
+            IsHitTestVisible="True"
+            Visibility="Collapsed">
+            <Rectangle x:Name="WindowBusyOverlayFill" />
+            <ProgressRing
+                x:Name="WindowBusyProgressRing"
+                Width="48"
+                Height="48"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsActive="True" />
+        </Grid>
+        <Grid
+            x:Name="HostedDialogHost"
+            Background="Transparent"
+            Visibility="Collapsed">
+            <Grid
+                x:Name="DialogShadowCastGrid"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch" />
+            <Grid
+                x:Name="DialogBoundsHost"
+                Margin="20"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch">
+                <Border
+                    x:Name="DialogShadowRect"
+                    MinWidth="480"
+                    MaxWidth="560"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="Transparent"
+                    CornerRadius="{ThemeResource OverlayCornerRadius}"
+                    Translation="0,0,64">
+                    <Border.Shadow>
+                        <ThemeShadow x:Name="DialogShadow" />
+                    </Border.Shadow>
+                    <Border
+                        x:Name="HostedDialogSurface"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource OverlayCornerRadius}"
+                        Padding="{ThemeResource ContentDialogPadding}">
+                        <ContentControl
+                            x:Name="HostedDialogContent"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" />
+                    </Border>
+                </Border>
+            </Grid>
+        </Grid>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+#include <winres.h>
+#include "resource.h"
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+1 RT_MANIFEST "app.manifest"
+IDI_APP ICON "app.ico"
+IDR_HTML RCDATA "slideshow.html"
+IDR_LANGUAGE_PAGE RCDATA "language-selection.html"
+IDR_WELCOME RCDATA "welcome_banner.png"
+IDR_GPL RCDATA "GPL-3.0.txt"
+IDR_FONT_HANDWRITTEN RCDATA "assets\\handwritten.ttf"
+IDR_SLIDE_START RCDATA "assets\\slide_start.jpg"
+IDR_SLIDE_TASKBAR RCDATA "assets\\slide_taskbar.jpg"
+IDR_SLIDE_NOTIFICATION RCDATA "assets\\slide_notification.png"
+IDR_SLIDE_CONTEXT_MENU RCDATA "assets\\slide_context_menu.jpg"
+IDR_SLIDE_EXPLORER RCDATA "assets\\slide_explorer.jpg"
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+IDR_EULA RCDATA "Eula.ru.txt"
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+IDR_EULA RCDATA "Eula.en.txt"
+#ifdef GLASS_EMBED_MAINTENANCE
+IDR_MAINTENANCE_UNINS RCDATA "..\\..\\Build\\GlassUnins\\Release\\GlassUnins.exe"
+#endif
+
+#include "strings/Common.rcinc"
+#include "strings/Setup.rcinc"
+
+// Controller handoff v3: startup ACK and protected per-chain catalog snapshot.
+IDR_CONTROLLER_PROTOCOL RCDATA BEGIN 3 END
