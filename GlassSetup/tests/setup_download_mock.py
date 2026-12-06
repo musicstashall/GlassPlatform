@@ -27,6 +27,8 @@ prefix=r'''
 #include <cstdint>
 #include "GlassSetup/src/InstallSupport/GlassPackageCatalog.h"
 using HANDLE=int; using LONG=long;
+constexpr unsigned CERT_E_UNTRUSTEDROOT=0x800B0109u;
+LONG signatureStatus=0;
 constexpr int INVALID_HANDLE_VALUE=-1,GENERIC_READ=1,FILE_SHARE_READ=2,OPEN_EXISTING=3,FILE_FLAG_OPEN_REPARSE_POINT=4,MOVEFILE_WRITE_THROUGH=5;
 constexpr int WTD_UI_NONE=1,WTD_CHOICE_FILE=2,WTD_STATEACTION_VERIFY=3,WTD_STATEACTION_CLOSE=4,WTD_CACHE_ONLY_URL_RETRIEVAL=8,WTD_REVOCATION_CHECK_NONE=16,ERROR_SUCCESS=0;
 struct GUID{};const GUID WINTRUST_ACTION_GENERIC_VERIFY_V2{};
@@ -41,9 +43,9 @@ HANDLE CreateFileW(const wchar_t*,int,int,void*,int,int,void*){if(!opened)return
 bool FlushFileBuffers(HANDLE){return flush;}
 bool DeleteFileW(const wchar_t*){++deletes;return true;}
 bool MoveFileExW(const wchar_t*,const wchar_t*,int){++moves;return moved;}
-LONG WinVerifyTrust(void*,GUID*,WINTRUST_DATA* data){++trustCalls;return data->dwStateAction==WTD_STATEACTION_CLOSE||signature?0:1;}
+LONG WinVerifyTrust(void*,GUID*,WINTRUST_DATA* data){++trustCalls;return data->dwStateAction==WTD_STATEACTION_CLOSE?0:(signature?signatureStatus:1);}
 namespace GlassMaintenanceCache{std::wstring CurrentFile(const wchar_t*){return cached;}bool TrustedDirectory(const std::wstring&){return trusted;}}
-namespace InstallLog{void Line(const wchar_t*){}}
+namespace InstallLog{void Line(const wchar_t*){} template<class... T>void LineFormat(const wchar_t*,T...) {}}
 bool CopyLocked(HANDLE,const std::wstring&,const std::atomic<bool>&){return copy;}
 namespace GlassProductInspect{bool FileHasSameSignerAsSetup(const std::wstring&){return publisher;}}
 namespace GlassReleaseClient{
@@ -78,6 +80,16 @@ int main(){
   if(i==2)assert(gets==8&&deletes==2);
   if(i==5||i==6||i==7)assert(moves==0&&deletes==2);
  }
+ // Only success or untrusted root with the exact publisher is accepted.
+ for(const auto status:{0u,0x800B0109u,0x80096010u,0x800B0100u,0x800B010Au,0x800B0101u,0x800B010Cu}){
+  signatureStatus=static_cast<LONG>(status);
+  for(bool match:{false,true}){
+   publisher=match;moves=trustCalls=0;
+   assert(PrepareSetup(asset,L"private-workspace",cancel,prepared,error,nullptr)==(match&&(status==0||status==CERT_E_UNTRUSTEDROOT)));
+   assert(moves==int(match&&(status==0||status==CERT_E_UNTRUSTEDROOT))&&trustCalls==2&&handles==0);
+  }
+ }
+ signatureStatus=0;publisher=true;
  failGets=1;gets=deletes=handles=0;prepared.clear();error.clear();
  assert(PrepareSetup(asset,L"private-workspace",cancel,prepared,error,nullptr));
  assert(gets==2&&deletes==1&&handles==0&&prepared==L"private-workspace\\GlassSetup.exe"&&error.empty());
