@@ -48,7 +48,7 @@ GlassSettings пишет часть этих значений в `HKCU\Software\
 
 | Параметр | Описание |
 |----------|----------|
-| `EffectType` | Вид фона. `0` отключить, `1` прозрачный (SWCA), `2` сплошная, `3` размытие, `4` классический акрил, `5` современный акрил, `6` акрил (DWM), `7` Mica, `8` Mica Alt. На Windows 10 поддерживаются только `0`–`4` (`5`–`8` только Windows 11). Отсутствие ключа — это не «отключить». На Windows 11 пункт `3` «Размытие (SWCA)» виден в UI, но заблокирован; уже записанное значение применяется движком как раньше |
+| `EffectType` | Вид фона. `0` отключить, `1` прозрачный (SWCA), `2` сплошная, `3` размытие, `4` классический акрил, `5` современный акрил, `6` акрил (DWM), `7` Mica, `8` Mica Alt. Windows 10 UI предлагает `0`–`4`, default root — `4`; Windows 11 UI предлагает `0`–`8`, default root — `6`. Popup default — `4` на Windows 10 и `5` на Windows 11. Явно записанные `5`–`8` в SWCA-пути Windows 10 отображаются legacy Acrylic, а не системными DWM-материалами. Отсутствие ключа — это не «отключить». На Windows 11 пункт `3` «Размытие (SWCA)» виден в UI, но заблокирован; уже записанное значение применяется движком как раньше |
 | `DarkMode_GradientColor` | Цвет фона в тёмной теме. Не применяется при `EffectType` 6–8 |
 | `LightMode_GradientColor` | То же для светлой темы |
 | `DarkMode_BorderColor` | Цвет обводки в тёмной теме. На Windows 11 при скруглённых углах альфа может игнорироваться |
@@ -121,6 +121,8 @@ Live-reload после правки цвета применяется к каж�
 | `SeparateActiveInactive` | `0` — один набор для активного и неактивного окна, `1` — раздельно (`Root\Active` и `Root\Inactive`). Нет ключа — раздельный режим, если в `Root\Active` или `Root\Inactive` уже есть параметры оформления |
 | `CornerType` | Углы окна на Windows 11. Шкала как в таблице оформления |
 | `GlassDrawThemeConstantAlpha` | В `Root\Active` и `Root\Inactive`: непрозрачность DrawTheme, 0–255. Нет ключа — 255 |
+
+`RootBackdropMode` не хранится в реестре: runtime-политика выбирает `0` (Off) при `NoBackdrop=1`, `1` (DWM/OpenGlass) при активном DWM/OpenGlass pipeline или `2` (SWCA) в остальных разрешённых случаях. При активном OpenGlass на Win10 Explorer Glass сохраняет его NC-рамку, продолжая применять настроенный DWM root backdrop; при Stop снимается только помеченный Glass DWM blur, без сброса margins/NC-атрибутов OpenGlass.
 
 Удаление фона иконок — `Root\Control\Ribbon`, `ListView`, `TreeView`, `Toolbar`, `Button`, `Static`. В каждом разделе два значения, как у иконок меню: `ColorTreatAsTransparent` и `ColorTreatAsTransparentThreshold` (по умолчанию цвет `0xFFFFFFFF`, порог 50).
 

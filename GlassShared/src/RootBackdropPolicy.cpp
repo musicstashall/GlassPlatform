@@ -1,5 +1,8 @@
 #include "SharedPch.h"
 #include <RootBackdropPolicy.h>
+#include <OpenGlassDwmPolicy.h>
+#include <RootPolicyQuery.h>
+#include <Helpers/SystemHelper.h>
 
 #include <array>
 #include <mutex>
@@ -208,6 +211,19 @@ namespace Shared::RootBackdropPolicy
         if (GetClassNameW(hWnd, cls, static_cast<int>(std::size(cls))) <= 0)
             return false;
         return _wcsicmp(cls, L"CabinetWClass") == 0 || _wcsicmp(cls, L"ExploreWClass") == 0;
+    }
+
+    bool ShouldPreserveWin10ExplorerChromeForOpenGlass(HWND hWnd) noexcept
+    {
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !IsFileExplorerShellRootHwnd(hWnd))
+            return false;
+
+        if (Shared::RootPolicyQuery::ReadRootBackdropMode() == 1u)
+            return true;
+
+        // Используем ту же проверку активного DWM pipeline, что и RootPolicyQuery:
+        // внедрённый OpenGlass.dll либо notification window вместе с работающей оркестрацией.
+        return Shared::OpenGlassDwmPolicy::IsOpenGlassBackdropPipelineActive();
     }
 
     namespace

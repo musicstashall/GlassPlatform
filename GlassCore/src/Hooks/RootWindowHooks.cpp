@@ -46,7 +46,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <Core/Intercept/DebugDetourHooks.h>
 
 using namespace std::literals;
 
@@ -358,9 +357,14 @@ namespace GlassCore::Root
             cache.bomeMemo = instMod == GlassCore::ModuleHandler::g_entryPointModule
                 && GlassCore::BomeMemo::IsWindow(hWnd);
 
-            // USER32.dll + класс диалога #32770 — BWM Paint
+            // USER32.dll + класс диалога #32770 — BWM Paint / footer-Rectangle.
             if (StrEqI(wndBase.c_str(), L"USER32.dll") && StrEqI(cls, L"#32770"))
-                PushPaint(GetModuleHandleW(L"USER32.dll"), OHK_CREATESOLIDBRUSH, cache);
+            {
+                const HMODULE user32 = GetModuleHandleW(L"USER32.dll");
+                PushPaint(user32, OHK_CREATESOLIDBRUSH, cache);
+                PushPaint(user32, OHK_RECTANGLE, cache);
+                PushDc(user32, OHK_RECTANGLE, cache);
+            }
 
             // DirectUIHWND + DUser + wdc — см. DirectUI::OnDirectUIRootHooksAttach (WndCompat).
 

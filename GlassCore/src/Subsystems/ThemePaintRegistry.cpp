@@ -10,6 +10,7 @@
 #include <DebugLog.h>
 #include <GlassControlKind.h>
 #include <GlassMessages.h>
+#include <RootBackdropPolicy.h>
 #include <algorithm>
 #include <atomic>
 #include <shared_mutex>
@@ -33,12 +34,14 @@ namespace
         if (pid != ctx->pid)
             return TRUE;
 
-        constexpr DWORD kRedrawFlags =
-            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_INTERNALPAINT;
+        const UINT redrawFlags =
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_INTERNALPAINT
+            | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd)
+                ? 0u : RDW_FRAME);
 
         if (wtid == GetCurrentThreadId())
         {
-            RedrawWindow(hwnd, nullptr, nullptr, kRedrawFlags);
+            RedrawWindow(hwnd, nullptr, nullptr, redrawFlags);
             return TRUE;
         }
 

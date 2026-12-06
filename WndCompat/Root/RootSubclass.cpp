@@ -220,8 +220,11 @@ namespace
         if (WndCompat::IsShuttingDown())
             return;
 
-        RedrawWindow(hRoot, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
+        const UINT redrawFlags =
+            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN
+            | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot)
+                ? 0u : RDW_FRAME);
+        RedrawWindow(hRoot, nullptr, nullptr, redrawFlags);
 
         if (IsWin11FileExplorerShellRoot(hRoot))
             WndCompat::ExplorerRoot::PostExplorerChromeRedrawIfShellRoot(hRoot);
@@ -249,6 +252,9 @@ namespace
 
 static void RestoreRootNcAfterDetachImpl(HWND hWnd)
 {
+    if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+        return;
+
     if (Shared::SystemHelper::g_buildNumber >= 22000
         && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hWnd))
     {
@@ -364,8 +370,13 @@ static LRESULT RootHandleDetachRootMessage(
     DebugLog(L"[WndCompat][Root] WM_GLASS_DETACH_ROOT: субкласс снят hwnd=0x%p", hWnd);
 
     if (GetAncestor(hWnd, GA_ROOT) == hWnd)
-        RedrawWindow(hWnd, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
+    {
+        const UINT redrawFlags =
+            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN
+            | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd)
+                ? 0u : RDW_FRAME);
+        RedrawWindow(hWnd, nullptr, nullptr, redrawFlags);
+    }
 
     return 0;
 }
@@ -603,35 +614,6 @@ namespace
             pfn(enable ? TRUE : FALSE);
     }
 
-#if defined(_DEBUG)
-    // Диагностика только существующего CTLCOLOR-пути: без Detours/IAT и текста из окна.
-    void LogDelphiMemoCtlColor(HWND parent, UINT msg, HWND child, HDC dc,
-        LRESULT originalBrush, LRESULT resultBrush, COLORREF originalBk, int originalMode) noexcept
-    {
-        if (!child || !WndCompat::IsWindowClass(child, L"TMemo"))
-            return;
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000)
-        {
-            epoch = now;
-            budget = 16;
-        }
-        if (!budget) return;
-        --budget;
-        LOGBRUSH brush{};
-        const bool valid = GetObject(reinterpret_cast<HGDIOBJ>(originalBrush), sizeof(brush), &brush) == sizeof(brush);
-        DebugLog(DBG_NORMAL,
-            L"[WndCompat][DelphiMemo] CTLCOLOR parent=0x%p hwnd=0x%p msg=0x%X focused=%d "
-            L"bk=0x%08X mode=%d brush=0x%p valid=%d style=%u color=0x%08X result=0x%p finalBk=0x%08X",
-            parent, child, msg, GetFocus() == child ? 1 : 0,
-            static_cast<unsigned>(originalBk), originalMode, reinterpret_cast<void*>(originalBrush),
-            valid ? 1 : 0, static_cast<unsigned>(brush.lbStyle), static_cast<unsigned>(brush.lbColor),
-            reinterpret_cast<void*>(resultBrush), static_cast<unsigned>(GetBkColor(dc)));
-    }
-#endif
-
     static void CaptureNumberBoxDefaultBackground(HWND child, HDC dc, LRESULT brush) noexcept
     {
         if (!child || !dc || !WndCompat::IsWindowClass(child, L"TNumberBox")) return;
@@ -644,30 +626,6 @@ namespace
                 || color == (GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu));
         GlassShared::SetDelphiInputDefaultBackground(child, isDefault);
     }
-
-#if defined(_DEBUG)
-    static void LogDelphiInputCtlColor(HWND parent, UINT msg, HWND child, HDC dc, LRESULT brush) noexcept
-    {
-        if (!child || !dc || !(WndCompat::IsWindowClass(child, L"TNumberBox")
-            || WndCompat::IsWindowClass(child, L"THotKey")
-            || WndCompat::IsWindowClass(child, L"TSpinEdit"))) return;
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000) { epoch = now; budget = 24; }
-        if (!budget) return;
-        --budget;
-        WCHAR cls[64]{};
-        GetClassNameW(child, cls, _countof(cls));
-        LOGBRUSH lb{};
-        const bool valid = GetObjectW(reinterpret_cast<HGDIOBJ>(brush), sizeof(lb), &lb) == sizeof(lb);
-        DebugLog(DBG_NORMAL, L"[WndCompat][DelphiInputColor] parent=0x%p hwnd=0x%p class=%s msg=0x%X dc=0x%p dcWnd=0x%p focus=%d style=0x%08X brush=0x%p brushValid=%d brushStyle=%u brushColor=0x%08X bk=0x%08X mode=%d",
-            parent, child, cls, msg, dc, WindowFromDC(dc), GetFocus() == child ? 1 : 0,
-            static_cast<unsigned>(GetWindowLongW(child, GWL_STYLE)), reinterpret_cast<void*>(brush),
-            valid ? 1 : 0, static_cast<unsigned>(lb.lbStyle), static_cast<unsigned>(lb.lbColor),
-            static_cast<unsigned>(GetBkColor(dc)), GetBkMode(dc));
-    }
-#endif
 
     // BWM WinHandler WM_CTLCOLORSTATIC/LISTBOX — probe кисти через DefSubclassProc + SetBkColor hook.
     [[nodiscard]] bool TryResolveCtlColorStaticBrush(
@@ -694,13 +652,6 @@ namespace
         SetCtlColorBkColorProbeAttach(false);
         if (uMsg == WM_CTLCOLORSTATIC)
             CaptureNumberBoxDefaultBackground(reinterpret_cast<HWND>(lParam), hdc, defResult);
-#if defined(_DEBUG)
-        LogDelphiInputCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc, defResult);
-        const HWND memoChild = reinterpret_cast<HWND>(lParam);
-        const bool isMemo = memoChild && WndCompat::IsWindowClass(memoChild, L"TMemo");
-        const COLORREF memoOriginalBk = isMemo ? GetBkColor(hdc) : CLR_INVALID;
-        const int memoOriginalMode = isMemo ? GetBkMode(hdc) : 0;
-#endif
 
         LOGBRUSH lb{};
         const bool validBrush = GetObject(reinterpret_cast<HGDIOBJ>(defResult), sizeof(lb), &lb) == sizeof(lb);
@@ -735,20 +686,12 @@ namespace
                 else
                 {
                     outResult = defResult;
-#if defined(_DEBUG)
-                    LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                        defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
                     return true;
                 }
             }
             else if (lb.lbStyle == BS_NULL && GetBkMode(hdc) == TRANSPARENT)
             {
                 outResult = defResult;
-#if defined(_DEBUG)
-                LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                    defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
                 return true;
             }
         }
@@ -756,10 +699,6 @@ namespace
         // Keep COLOR_WINDOW distinguishable from a genuinely black TMemo.
         if (!memoBackground) SetBkColor(hdc, 0);
         outResult = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-        LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-            defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
         return true;
     }
 
@@ -1015,8 +954,11 @@ namespace
 
         if (uMsg == WndCompat::WM_GLASS_INVALIDATE_TOPLEVEL_VISUAL)
         {
-            RedrawWindow(hWnd, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_INTERNALPAINT);
+            const UINT redrawFlags =
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_INTERNALPAINT
+                | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd)
+                    ? 0u : RDW_FRAME);
+            RedrawWindow(hWnd, nullptr, nullptr, redrawFlags);
             return 0;
         }
 
@@ -1253,26 +1195,10 @@ namespace
             HDC hdc = reinterpret_cast<HDC>(wParam);
             if (uMsg == WM_CTLCOLOREDIT)
                 CaptureNumberBoxDefaultBackground(reinterpret_cast<HWND>(lParam), hdc, originalBrush);
-#if defined(_DEBUG)
-            if (uMsg == WM_CTLCOLOREDIT)
-                LogDelphiInputCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc, originalBrush);
-            const HWND memoChild = reinterpret_cast<HWND>(lParam);
-            const bool isMemo = uMsg == WM_CTLCOLOREDIT && memoChild
-                && WndCompat::IsWindowClass(memoChild, L"TMemo");
-            const COLORREF memoOriginalBk = isMemo ? GetBkColor(hdc) : CLR_INVALID;
-            const int memoOriginalMode = isMemo ? GetBkMode(hdc) : 0;
-#else
-            (void)originalBrush;
-#endif
             // EditHooks needs the original TMemo RGB for the alpha-100 policy.
             if (uMsg != WM_CTLCOLOREDIT || !WndCompat::IsWindowClass(reinterpret_cast<HWND>(lParam), L"TMemo"))
                 SetBkColor(hdc, 0);
             const LRESULT resultBrush = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-            if (isMemo)
-                LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                    originalBrush, resultBrush, memoOriginalBk, memoOriginalMode);
-#endif
             return resultBrush;
         }
 
@@ -1895,13 +1821,14 @@ namespace WndCompat
         }();
 
         const bool isWin11ExplorerShellRoot = IsWin11FileExplorerShellRoot(hRoot);
-        const bool skipWin10SwcaNcFrameRedraw =
-            Shared::SystemHelper::g_buildNumber < 22000
-            && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+        const bool skipNcFrameRedraw =
+            (Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop())
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
 
         if (!isWin11ExplorerShellRoot)
         {
-            const UINT preRdwFlags = skipWin10SwcaNcFrameRedraw
+            const UINT preRdwFlags = skipNcFrameRedraw
                 ? (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN)
                 : (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
             RedrawWindow(hRoot, nullptr, nullptr, preRdwFlags);
@@ -1940,7 +1867,7 @@ namespace WndCompat
             return;
         }
 
-        const UINT postRdwFlags = skipWin10SwcaNcFrameRedraw
+        const UINT postRdwFlags = skipNcFrameRedraw
             ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
             : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
         RedrawWindow(hRoot, nullptr, nullptr, postRdwFlags);
@@ -2052,6 +1979,8 @@ namespace WndCompat
 
         // Обновляем локальный кэш RootBackdropMode в WndCompat.dll до маркировки и выбора DWM/SWCA.
         Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+        const bool preserveWin10ExplorerChrome =
+            Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
 
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
@@ -2077,8 +2006,11 @@ namespace WndCompat
         if (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
             || GetAncestor(hRoot, GA_ROOT) == hRoot)
         {
-            Shared::ThemeHelper::EnableWindowDarkModeUxTheme(
-                hRoot, Shared::ThemeHelper::ResolveEffectiveDarkMode());
+            if (!preserveWin10ExplorerChrome)
+            {
+                Shared::ThemeHelper::EnableWindowDarkModeUxTheme(
+                    hRoot, Shared::ThemeHelper::ResolveEffectiveDarkMode());
+            }
         }
         else
         {
@@ -2148,8 +2080,10 @@ namespace WndCompat
                     }
                 }
 
-                RedrawWindow(hRoot, nullptr, nullptr,
-                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+                const UINT redrawFlags =
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
+                    | (preserveWin10ExplorerChrome ? 0u : RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, redrawFlags);
             }
         }
 

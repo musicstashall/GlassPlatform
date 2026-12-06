@@ -12,7 +12,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
 
     // --- Фон: тема и DirectUI ---
     inline constexpr uint64_t DDH_DrawThemeBackground = 1ull << 0;  // uxtheme: DrawThemeBackground
-    // Undocumented GDI stream; on Win10 18363 x64 observes the product detour (no second export hook).
+    // Standalone diagnostic detour. Do not combine with the product hook on the same export.
     inline constexpr uint64_t DDH_GdiDrawStream = 1ull << 40;
     // dui70.dll: DirectUI::Element::PaintBackground (декорированное имя; ABI: this, HDC, Value*, RECT×4).
     // Включать вручную: SetEnabled(DDH_PaintBackground | …, true).
@@ -40,7 +40,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // --- Пиксельные копии и заливки (GDI / user32) ---
     inline constexpr uint64_t DDH_BitBlt = 1ull << 6;
     inline constexpr uint64_t DDH_PatBlt = 1ull << 9;
-    inline constexpr uint64_t DDH_Rectangle = 1ull << 27; // gdi32: Rectangle (тест UpDown buddy chrome)
+    inline constexpr uint64_t DDH_Rectangle = 1ull << 27; // gdi32: Rectangle
     inline constexpr uint64_t DDH_FillRect = 1ull << 28;  // user32: FillRect
     inline constexpr uint64_t DDH_StretchBlt = 1ull << 29; // gdi32: StretchBlt
 
@@ -108,9 +108,6 @@ namespace GlassCore::Hooks::DebugDetourHooks
     inline constexpr uint64_t DDH_Dui70BackgroundProbe = DDH_PaintBackground;
 
 #if defined(_DEBUG)
-    // Shared observation seam for the product detour; preserves LastError, never modifies payload.
-    unsigned long long BeginGdiDrawStreamTrace(HDC dc, ULONG bytes, void* stream, void* caller) noexcept;
-    void EndGdiDrawStreamTrace(unsigned long long id, BOOL result, bool replaced) noexcept;
     // Включает или выключает перехват для каждого установленного в mask бита.
     // На слот ведётся ref-count: повторный SetEnabled(..., true) требует столько же false.
     [[nodiscard]] HRESULT SetEnabled(uint64_t mask, bool enable) noexcept;

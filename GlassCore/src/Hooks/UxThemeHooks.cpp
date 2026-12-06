@@ -3,9 +3,6 @@
 #include <atomic>
 
 #include <Hooks/UxThemeHooks.h>
-#if defined(_DEBUG)
-#include <Core/Intercept/DebugDetourHooks.h>
-#endif
 #include <Hooks/delphi/TBitBtnHooks.h>
 #include <Hooks/delphi/TListBoxDraw.h>
 #include <Core/Intercept/HookDispatcher.h>
@@ -77,6 +74,7 @@ namespace GlassCore::Hooks::UxThemeHooks
     static bool s_drawStreamArmed = false;
     static thread_local bool s_drawStreamHandling = false;
 
+
     bool TryClearMenuBarStreamBackground(HDC dc, ULONG bytes, void* stream, HMODULE caller) noexcept
     {
         if (sizeof(void*) != 8 || !s_menuBarColorDepth
@@ -89,10 +87,10 @@ namespace GlassCore::Hooks::UxThemeHooks
         if (!ReadProcessMemory(GetCurrentProcess(), stream, words, sizeof(words), &copied)
             || copied != sizeof(words)) return false;
         // Observed 96-byte stream layout, NOT a general undocumented ABI parser.
-        // +12: item clip; +40: full bar destination; +72..88: observed background parameters.
+        // +12: item clip; +40: full bar destination. Source dimensions and
+        // +72..88 parameters belong to the theme; never match captured constants there.
         if (words[0] != 0x44727753 || words[1] != 0 || words[7] != 1 || words[9] != 9
-            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc))
-            || words[18] != 1 || words[19] != 1 || words[20] != 1 || words[21] != 9 || words[22] != 15)
+            || words[2] != static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(dc)))
             return false;
         HWND owner = WindowFromDC(dc);
         HMENU menu = owner ? GetMenu(owner) : nullptr;
@@ -111,7 +109,9 @@ namespace GlassCore::Hooks::UxThemeHooks
             static_cast<LONG>(words[12]), static_cast<LONG>(words[13]) };
         RECT clip{ static_cast<LONG>(words[3]), static_cast<LONG>(words[4]),
             static_cast<LONG>(words[5]), static_cast<LONG>(words[6]) };
-        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)) return false;
+        // A full-bar item makes background and item-state passes ambiguous: keep native.
+        if (!EqualRect(&barRect, &destination) || IsRectEmpty(&clip)
+            || EqualRect(&clip, &destination)) return false;
         const int count = GetMenuItemCount(menu);
         for (int i = 0; i < count && i < 64; ++i)
         {
@@ -130,15 +130,9 @@ namespace GlassCore::Hooks::UxThemeHooks
 
     BOOL WINAPI MyGdiDrawStream(HDC dc, ULONG bytes, void* stream)
     {
-#if defined(_DEBUG)
-        const auto traceId = DebugDetourHooks::BeginGdiDrawStreamTrace(dc, bytes, stream, _ReturnAddress());
-#endif
         if (!s_menuBarColorDepth || s_drawStreamHandling)
         {
             const BOOL result = s_originalDrawStream(dc, bytes, stream);
-#if defined(_DEBUG)
-            DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, false);
-#endif
             return result;
         }
         const DWORD entryError = GetLastError();
@@ -148,9 +142,6 @@ namespace GlassCore::Hooks::UxThemeHooks
             DetourGetContainingModule(_ReturnAddress()));
         SetLastError(entryError);
         const BOOL result = replaced ? TRUE : s_originalDrawStream(dc, bytes, stream);
-#if defined(_DEBUG)
-        DebugDetourHooks::EndGdiDrawStreamTrace(traceId, result, replaced);
-#endif
         return result;
     }
 
@@ -173,12 +164,8 @@ namespace GlassCore::Hooks::UxThemeHooks
         const bool replace =
             (part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
             || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED));
-        const COLORREF before = *color;
         if (replace)
             *color = RGB(0, 0, 0);
-        DebugLog(L"[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=%d state=%d original=0x%06X result=0x%06X replaced=%d hr=0x%08X",
-            part, state, static_cast<unsigned>(before), static_cast<unsigned>(*color),
-            replace ? 1 : 0, static_cast<unsigned>(hr));
         return hr;
     }
 
@@ -392,6 +379,7 @@ namespace GlassCore::Hooks::UxThemeHooks
             DebugLog(L"[GlassCore][MenuStreamBackground] attach export=%p module=%p hr=0x%08X armed=%d",
                 reinterpret_cast<void*>(address), module, static_cast<unsigned>(hr), s_drawStreamArmed ? 1 : 0);
         }
+
 
         DebugLog(L"[GlassCore][UxThemeHooks] Startup: DTB=%p DTT=%p DTTEx=%p ETW=%p",
             g_actualDrawThemeBackground, g_actualDrawThemeText, g_actualDrawThemeTextEx, g_actualExtTextOutW);

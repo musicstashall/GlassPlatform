@@ -7,6 +7,7 @@
 #include "CorePch.h"
 #include "Subsystems/EffectHelper.h"
 #include <Helpers/SwcaBackdrop.h>
+#include <RootBackdropPolicy.h>
 
 #pragma comment(lib, "dwmapi.lib")
 
@@ -42,6 +43,9 @@ namespace GlassCore::EffectHelper
 
     void DwmMakeWindowTransparent(HWND hwnd, BOOL enable)
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return;
+
         DWM_BLURBEHIND bb{};
         bb.dwFlags = DWM_BB_ENABLE | (enable ? (DWM_BB_BLURREGION | DWM_BB_TRANSITIONONMAXIMIZED) : 0);
         bb.fEnable = enable;
@@ -52,6 +56,9 @@ namespace GlassCore::EffectHelper
 
     void TriggerWindowNCRendering(HWND hwnd)
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return;
+
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
             SWP_NOOWNERZORDER | SWP_DRAWFRAME | SWP_NOACTIVATE);

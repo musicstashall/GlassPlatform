@@ -136,8 +136,11 @@ namespace GlassCore::ExplorerFrameControl
 
                 if (restoreClassBrush)
                 {
-                    RedrawWindow(h, nullptr, nullptr,
-                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW);
+                    const UINT redrawFlags =
+                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW
+                        | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(h)
+                            ? 0u : RDW_FRAME);
+                    RedrawWindow(h, nullptr, nullptr, redrawFlags);
                 }
             }
 

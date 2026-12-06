@@ -465,6 +465,9 @@ namespace GlassCore::DirectUI
                 return true;
             };
 
+        const bool taskDialogClass = classOk && _wcsicmp(cls, L"TaskDialog") == 0;
+        const bool taskDialogBlackout = taskDialogClass
+            && (iPartId == 1 || iPartId == 8) && iStateId == 0;
         if (classOk)
         {
             //DebugLog(L"[GlassCore][DirectUI] DrawThemeBackgroundEx: class=\"%s\" part=%d state=%d",
@@ -493,8 +496,7 @@ namespace GlassCore::DirectUI
                 && (iPartId == 0 || iPartId == 1)) {
                 if (blackout()) return S_OK;
             }
-            else if (_wcsicmp(cls, L"TaskDialog") == 0
-                && ((iPartId == 1 || iPartId == 8) && iStateId == 0)) {
+            else if (taskDialogBlackout) {
                 if (blackout()) return S_OK;
             }
             else if (_wcsicmp(cls, L"Tab") == 0

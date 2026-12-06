@@ -34,6 +34,7 @@
 #include <Helpers/ThemeHelper.h>
 #include <Subsystems/PaintDispatcher.h>
 #include <GlassControlKind.h>
+#include <GlassBackdropMark.h>
 #include <Subsystems/RootSwcaGradient.h>
 #include <Subsystems/GdiHookUtils.h>
 #include <WinApiUtils.h>
@@ -2115,6 +2116,29 @@ namespace GlassCore::Root
                 return o(hdc, left, top, right, bottom);
 
             HWND hWnd = HwndFromDcOrMmcSession(hdc, caller);
+            if (CallerBaseIs(caller, L"USER32.dll") && hWnd
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && static_cast<ATOM>(GetClassLongPtrW(hWnd, GCW_ATOM)) == static_cast<ATOM>(32770)
+                && GlassShared::GlassIsBackdropAllowedForHwnd(hWnd)
+                && GetMapMode(hdc) == MM_TEXT)
+            {
+                RECT client{};
+                HGDIOBJ brush = GetCurrentObject(hdc, OBJ_BRUSH);
+                HGDIOBJ pen = GetCurrentObject(hdc, OBJ_PEN);
+                LOGBRUSH lb{};
+                LOGPEN lp{};
+                if (GetClientRect(hWnd, &client)
+                    && left <= client.left && top > client.top && top < client.bottom
+                    && right >= client.right && bottom >= client.bottom
+                    && brush && pen
+                    && GetObjectW(brush, static_cast<int>(sizeof(lb)), &lb) == static_cast<int>(sizeof(lb))
+                    && GetObjectW(pen, static_cast<int>(sizeof(lp)), &lp) == static_cast<int>(sizeof(lp))
+                    && lb.lbStyle == BS_PATTERN && lp.lopnStyle == PS_NULL)
+                {
+                    return TRUE;
+                }
+            }
+
             if (CallerBaseIs(caller, L"COMDLG32.dll") && hWnd
                 && static_cast<ATOM>(GetClassLongPtrW(hWnd, GCW_ATOM)) == static_cast<ATOM>(32770))
             {

@@ -590,6 +590,15 @@ namespace GlassCore::Button
             L"[GlassCore][Button] InvokeButtonDrawThemeBg: seq=%u branch=Alpha caller=%p part=%d state=%d rect=[%d,%d,%d,%d] effAlpha=%d",
             seq, callerMod, iPartId, iStateId,
             drawRect.left, drawRect.top, drawRect.right, drawRect.bottom, effAlpha);
+        // Black is the Glass base. Replace the previous frame before source-over so
+        // stale glyph pixels cannot survive a translucent hover animation step.
+        if (sess.kind == GK::Button && !ownerDrawSession && iPartId == BP_PUSHBUTTON
+            && effAlpha > 0 && effAlpha < 255)
+        {
+            if (!PatBlt(hdc, drawRect.left, drawRect.top,
+                drawRect.right - drawRect.left, drawRect.bottom - drawRect.top, BLACKNESS))
+                return orig(hTheme, hdc, iPartId, iStateId, pRect, pClipRect);
+        }
         const bool alphaOk = Shared::WinApiUtils::DrawThemeBackgroundWithConstantAlpha(
             orig, hTheme, hdc, iPartId, iStateId, pRect, pClipRect, effAlpha);
 

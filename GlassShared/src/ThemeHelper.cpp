@@ -4,6 +4,7 @@
 #include <WinApiUtils.h>
 #include <Helpers/ColorUtils.h>
 #include <SystemHelper.h>
+#include <RootBackdropPolicy.h>
 #include <DebugLog.h>
 
 #include <dwmapi.h>
@@ -660,7 +661,8 @@ namespace Shared::ThemeHelper
 
     void EnableWindowDarkModeUxTheme(HWND hwnd, bool dark) noexcept
     {
-        if (!hwnd || !IsWindow(hwnd) || !IsWin32DarkModeKickEnabled())
+        if (!hwnd || !IsWindow(hwnd) || !IsWin32DarkModeKickEnabled()
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
             return;
 
         HMODULE const hUx = GetUxThemeModule();

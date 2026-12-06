@@ -37,6 +37,10 @@ namespace Shared::RootBackdropPolicy
     // Только для подавления root SWCA/DWM в GlassCore — НЕ для IsHwndBackdropExempt (иначе ломается GlassAttachGate).
     [[nodiscard]] bool IsFileExplorerShellRootHwnd(HWND hWnd) noexcept;
 
+    /// Win10 Explorer при активном OpenGlass: не менять shell-owned nonclient frame;
+    /// настроенный root backdrop Glass всё ещё может применяться по DWM-пути.
+    [[nodiscard]] bool ShouldPreserveWin10ExplorerChromeForOpenGlass(HWND hWnd) noexcept;
+
     /// Win11: в поддереве Cabinet/Explore — класс ShellTabWindowClass (типичный проводник с вкладками;
     /// без него чаще классическая Панель управления на том же CabinetWClass).
     [[nodiscard]] bool ExplorerShellRootHasShellTabDescendant(HWND hRoot) noexcept;
