@@ -44,6 +44,11 @@ namespace GlassCore::Hooks::DebugDetourHooks
     inline constexpr uint64_t DDH_FillRect = 1ull << 28;  // user32: FillRect
     inline constexpr uint64_t DDH_StretchBlt = 1ull << 29; // gdi32: StretchBlt
 
+    // Raster-only tracing for dialog/root surface painting. Deliberately excludes
+    // theme exports and GdiDrawStream, which can overlap product detours.
+    inline constexpr uint64_t DDH_DialogSurfaceProbe =
+        DDH_BitBlt | DDH_PatBlt | DDH_Rectangle | DDH_FillRect | DDH_StretchBlt;
+
     // --- Buffered paint (uxtheme) — зонд compose / places-bar ---
     inline constexpr uint64_t DDH_BeginBufferedPaint = 1ull << 30;
     inline constexpr uint64_t DDH_EndBufferedPaint = 1ull << 31;
