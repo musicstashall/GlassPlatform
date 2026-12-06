@@ -164,12 +164,8 @@ namespace GlassCore::Hooks::UxThemeHooks
         const bool replace =
             (part == MENU_BARBACKGROUND && (state == 0 || state == MB_ACTIVE || state == MB_INACTIVE))
             || (part == MENU_BARITEM && (state == 0 || state == MBI_NORMAL || state == MBI_DISABLED));
-        const COLORREF before = *color;
         if (replace)
             *color = RGB(0, 0, 0);
-        DebugLog(L"[GlassCore][UxTheme] MenuBar TMT_FILLCOLOR part=%d state=%d original=0x%06X result=0x%06X replaced=%d hr=0x%08X",
-            part, state, static_cast<unsigned>(before), static_cast<unsigned>(*color),
-            replace ? 1 : 0, static_cast<unsigned>(hr));
         return hr;
     }
 

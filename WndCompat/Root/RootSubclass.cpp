@@ -127,78 +127,6 @@ namespace
             && WndCompat::IsWindowClass(hWnd, kTextVisualTuningDlgClass);
     }
 
-#if defined(_DEBUG)
-    [[nodiscard]] const wchar_t* DialogPaintMessageName(UINT msg) noexcept
-    {
-        switch (msg)
-        {
-        case WM_PAINT: return L"WM_PAINT";
-        case WM_ERASEBKGND: return L"WM_ERASEBKGND";
-        case WM_PRINTCLIENT: return L"WM_PRINTCLIENT";
-        case WM_CTLCOLORBTN: return L"WM_CTLCOLORBTN";
-        case WM_CTLCOLORDLG: return L"WM_CTLCOLORDLG";
-        case WM_CTLCOLORMSGBOX: return L"WM_CTLCOLORMSGBOX";
-        case WM_CTLCOLORSTATIC: return L"WM_CTLCOLORSTATIC";
-        case WM_CTLCOLORSCROLLBAR: return L"WM_CTLCOLORSCROLLBAR";
-        default: return nullptr;
-        }
-    }
-
-    [[nodiscard]] bool IsDialogPaintTraceWindow(HWND hWnd) noexcept
-    {
-        return WndCompat::IsWindowClass(hWnd, L"#32770")
-            || WndCompat::IsWindowClass(hWnd, L"TaskDialog");
-    }
-
-    void TraceDialogPaintMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam,
-        const wchar_t* stage, HBRUSH originalBrush = nullptr, HBRUSH resultBrush = nullptr) noexcept
-    {
-        const wchar_t* msgName = DialogPaintMessageName(msg);
-        if (!msgName || !IsDialogPaintTraceWindow(hWnd))
-            return;
-
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000)
-        {
-            epoch = now;
-            budget = 128;
-        }
-        if (!budget)
-            return;
-        --budget;
-
-        HDC dc = reinterpret_cast<HDC>(wParam);
-        RECT clip{};
-        const int clipType = dc ? GetClipBox(dc, &clip) : ERROR;
-        const HWND child = (msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC)
-            ? reinterpret_cast<HWND>(lParam) : nullptr;
-        wchar_t childClass[96]{};
-        if (child)
-            GetClassNameW(child, childClass, _countof(childClass));
-        const HWND dcWindow = dc ? WindowFromDC(dc) : nullptr;
-        const HWND gaRoot = GetAncestor(hWnd, GA_ROOT);
-        LOGBRUSH originalInfo{};
-        const bool originalInfoOk = originalBrush
-            && GetObjectW(originalBrush, sizeof(originalInfo), &originalInfo) == sizeof(originalInfo);
-
-        DebugLog(DBG_NORMAL,
-            L"[WndCompat][DialogPaint] stage=%s msg=%s hwnd=0x%p gaRoot=0x%p dc=0x%p dcWnd=0x%p "
-            L"clipType=%d clip=[%ld,%ld,%ld,%ld] child=0x%p childClass=\"%s\" flags=0x%llX "
-            L"mode=%d glassAllowed=%d exStyle=0x%08X bk=0x%08X origBrush=0x%p origBrushOk=%d origStyle=%u origColor=0x%08X resultBrush=0x%p",
-            stage, msgName, hWnd, gaRoot, dc, dcWindow, clipType,
-            clip.left, clip.top, clip.right, clip.bottom, child, childClass,
-            static_cast<unsigned long long>(static_cast<ULONG_PTR>(lParam)),
-            static_cast<int>(WndCompat::WinEventHook_GetMode()),
-            GlassShared::GlassIsBackdropAllowedForHwnd(hWnd) ? 1 : 0,
-            static_cast<unsigned>(GetWindowLongPtrW(hWnd, GWL_EXSTYLE)),
-            static_cast<unsigned>(dc ? GetBkColor(dc) : CLR_INVALID), originalBrush,
-            originalInfoOk ? 1 : 0, static_cast<unsigned>(originalInfo.lbStyle),
-            static_cast<unsigned>(originalInfo.lbColor), resultBrush);
-    }
-#endif
-
     void PaintTextVisualTuningFooterBar(HWND hWnd, HDC hdc) noexcept
     {
         if (!hWnd || !hdc)
@@ -325,13 +253,7 @@ namespace
 static void RestoreRootNcAfterDetachImpl(HWND hWnd)
 {
     if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
-    {
-        DebugLog(
-            DBG_IMPORTANT,
-            L"[WndCompat][Root] RestoreRootNcAfterDetach: skip frame restore while OpenGlass owns Win10 Explorer hwnd=0x%p",
-            hWnd);
         return;
-    }
 
     if (Shared::SystemHelper::g_buildNumber >= 22000
         && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hWnd))
@@ -692,35 +614,6 @@ namespace
             pfn(enable ? TRUE : FALSE);
     }
 
-#if defined(_DEBUG)
-    // Диагностика только существующего CTLCOLOR-пути: без Detours/IAT и текста из окна.
-    void LogDelphiMemoCtlColor(HWND parent, UINT msg, HWND child, HDC dc,
-        LRESULT originalBrush, LRESULT resultBrush, COLORREF originalBk, int originalMode) noexcept
-    {
-        if (!child || !WndCompat::IsWindowClass(child, L"TMemo"))
-            return;
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000)
-        {
-            epoch = now;
-            budget = 16;
-        }
-        if (!budget) return;
-        --budget;
-        LOGBRUSH brush{};
-        const bool valid = GetObject(reinterpret_cast<HGDIOBJ>(originalBrush), sizeof(brush), &brush) == sizeof(brush);
-        DebugLog(DBG_NORMAL,
-            L"[WndCompat][DelphiMemo] CTLCOLOR parent=0x%p hwnd=0x%p msg=0x%X focused=%d "
-            L"bk=0x%08X mode=%d brush=0x%p valid=%d style=%u color=0x%08X result=0x%p finalBk=0x%08X",
-            parent, child, msg, GetFocus() == child ? 1 : 0,
-            static_cast<unsigned>(originalBk), originalMode, reinterpret_cast<void*>(originalBrush),
-            valid ? 1 : 0, static_cast<unsigned>(brush.lbStyle), static_cast<unsigned>(brush.lbColor),
-            reinterpret_cast<void*>(resultBrush), static_cast<unsigned>(GetBkColor(dc)));
-    }
-#endif
-
     static void CaptureNumberBoxDefaultBackground(HWND child, HDC dc, LRESULT brush) noexcept
     {
         if (!child || !dc || !WndCompat::IsWindowClass(child, L"TNumberBox")) return;
@@ -733,30 +626,6 @@ namespace
                 || color == (GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu));
         GlassShared::SetDelphiInputDefaultBackground(child, isDefault);
     }
-
-#if defined(_DEBUG)
-    static void LogDelphiInputCtlColor(HWND parent, UINT msg, HWND child, HDC dc, LRESULT brush) noexcept
-    {
-        if (!child || !dc || !(WndCompat::IsWindowClass(child, L"TNumberBox")
-            || WndCompat::IsWindowClass(child, L"THotKey")
-            || WndCompat::IsWindowClass(child, L"TSpinEdit"))) return;
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000) { epoch = now; budget = 24; }
-        if (!budget) return;
-        --budget;
-        WCHAR cls[64]{};
-        GetClassNameW(child, cls, _countof(cls));
-        LOGBRUSH lb{};
-        const bool valid = GetObjectW(reinterpret_cast<HGDIOBJ>(brush), sizeof(lb), &lb) == sizeof(lb);
-        DebugLog(DBG_NORMAL, L"[WndCompat][DelphiInputColor] parent=0x%p hwnd=0x%p class=%s msg=0x%X dc=0x%p dcWnd=0x%p focus=%d style=0x%08X brush=0x%p brushValid=%d brushStyle=%u brushColor=0x%08X bk=0x%08X mode=%d",
-            parent, child, cls, msg, dc, WindowFromDC(dc), GetFocus() == child ? 1 : 0,
-            static_cast<unsigned>(GetWindowLongW(child, GWL_STYLE)), reinterpret_cast<void*>(brush),
-            valid ? 1 : 0, static_cast<unsigned>(lb.lbStyle), static_cast<unsigned>(lb.lbColor),
-            static_cast<unsigned>(GetBkColor(dc)), GetBkMode(dc));
-    }
-#endif
 
     // BWM WinHandler WM_CTLCOLORSTATIC/LISTBOX — probe кисти через DefSubclassProc + SetBkColor hook.
     [[nodiscard]] bool TryResolveCtlColorStaticBrush(
@@ -783,13 +652,6 @@ namespace
         SetCtlColorBkColorProbeAttach(false);
         if (uMsg == WM_CTLCOLORSTATIC)
             CaptureNumberBoxDefaultBackground(reinterpret_cast<HWND>(lParam), hdc, defResult);
-#if defined(_DEBUG)
-        LogDelphiInputCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc, defResult);
-        const HWND memoChild = reinterpret_cast<HWND>(lParam);
-        const bool isMemo = memoChild && WndCompat::IsWindowClass(memoChild, L"TMemo");
-        const COLORREF memoOriginalBk = isMemo ? GetBkColor(hdc) : CLR_INVALID;
-        const int memoOriginalMode = isMemo ? GetBkMode(hdc) : 0;
-#endif
 
         LOGBRUSH lb{};
         const bool validBrush = GetObject(reinterpret_cast<HGDIOBJ>(defResult), sizeof(lb), &lb) == sizeof(lb);
@@ -824,20 +686,12 @@ namespace
                 else
                 {
                     outResult = defResult;
-#if defined(_DEBUG)
-                    LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                        defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
                     return true;
                 }
             }
             else if (lb.lbStyle == BS_NULL && GetBkMode(hdc) == TRANSPARENT)
             {
                 outResult = defResult;
-#if defined(_DEBUG)
-                LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                    defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
                 return true;
             }
         }
@@ -845,10 +699,6 @@ namespace
         // Keep COLOR_WINDOW distinguishable from a genuinely black TMemo.
         if (!memoBackground) SetBkColor(hdc, 0);
         outResult = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-        LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-            defResult, outResult, memoOriginalBk, memoOriginalMode);
-#endif
         return true;
     }
 
@@ -1045,10 +895,6 @@ namespace
             WndCompat::WinEventHook_SignalDetachComplete();
             return 0;
         }
-
-#if defined(_DEBUG)
-        TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"dispatch");
-#endif
 
         // CtrlNotifySink (DirectUI-контейнеры проводника, в т.ч. top-level с Root_Attach):
         // root-обработка не нужна, пропускаем только WM_COMMAND (CBN_DROPDOWN → ComboLBox_Attach)
@@ -1309,9 +1155,6 @@ namespace
                         clipRect.right - clipRect.left,
                         clipRect.bottom - clipRect.top,
                         BLACKNESS);
-#if defined(_DEBUG)
-                    TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=glass-black-erase");
-#endif
                     if (savedDc != 0)
                         RestoreDC(hdc, savedDc);
                     return 1;
@@ -1352,28 +1195,10 @@ namespace
             HDC hdc = reinterpret_cast<HDC>(wParam);
             if (uMsg == WM_CTLCOLOREDIT)
                 CaptureNumberBoxDefaultBackground(reinterpret_cast<HWND>(lParam), hdc, originalBrush);
-#if defined(_DEBUG)
-            if (uMsg == WM_CTLCOLOREDIT)
-                LogDelphiInputCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc, originalBrush);
-            const HWND memoChild = reinterpret_cast<HWND>(lParam);
-            const bool isMemo = uMsg == WM_CTLCOLOREDIT && memoChild
-                && WndCompat::IsWindowClass(memoChild, L"TMemo");
-            const COLORREF memoOriginalBk = isMemo ? GetBkColor(hdc) : CLR_INVALID;
-            const int memoOriginalMode = isMemo ? GetBkMode(hdc) : 0;
-#else
-            (void)originalBrush;
-#endif
             // EditHooks needs the original TMemo RGB for the alpha-100 policy.
             if (uMsg != WM_CTLCOLOREDIT || !WndCompat::IsWindowClass(reinterpret_cast<HWND>(lParam), L"TMemo"))
                 SetBkColor(hdc, 0);
             const LRESULT resultBrush = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-            TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=black-brush",
-                reinterpret_cast<HBRUSH>(originalBrush), reinterpret_cast<HBRUSH>(resultBrush));
-            if (isMemo)
-                LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
-                    originalBrush, resultBrush, memoOriginalBk, memoOriginalMode);
-#endif
             return resultBrush;
         }
 
@@ -1446,9 +1271,6 @@ namespace
                 clipRect.right - clipRect.left,
                 clipRect.bottom - clipRect.top,
                 BLACKNESS);
-#if defined(_DEBUG)
-            TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=glass-black-printclient");
-#endif
             return TRUE;
         }
 
@@ -2184,14 +2006,7 @@ namespace WndCompat
         if (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
             || GetAncestor(hRoot, GA_ROOT) == hRoot)
         {
-            if (preserveWin10ExplorerChrome)
-            {
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[WndCompat][Root] Root_Attach: preserve Win10 Explorer chrome under OpenGlass hwnd=0x%p",
-                    hRoot);
-            }
-            else
+            if (!preserveWin10ExplorerChrome)
             {
                 Shared::ThemeHelper::EnableWindowDarkModeUxTheme(
                     hRoot, Shared::ThemeHelper::ResolveEffectiveDarkMode());

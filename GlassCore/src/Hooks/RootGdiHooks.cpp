@@ -2135,23 +2135,6 @@ namespace GlassCore::Root
                     && GetObjectW(pen, static_cast<int>(sizeof(lp)), &lp) == static_cast<int>(sizeof(lp))
                     && lb.lbStyle == BS_PATTERN && lp.lopnStyle == PS_NULL)
                 {
-                    RECT clip{};
-                    const int clipType = GetClipBox(hdc, &clip);
-                    DebugLog(
-                        DBG_NORMAL,
-                        L"[GlassCore][Root][DialogFooter] USER32 Rectangle skipped "
-                        L"hwnd=%p hdc=%p rect=[%d,%d,%d,%d] clipType=%d clip=[%ld,%ld,%ld,%ld] result=1",
-                        hWnd,
-                        hdc,
-                        left,
-                        top,
-                        right,
-                        bottom,
-                        clipType,
-                        clip.left,
-                        clip.top,
-                        clip.right,
-                        clip.bottom);
                     return TRUE;
                 }
             }

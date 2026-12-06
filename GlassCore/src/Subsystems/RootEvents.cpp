@@ -681,13 +681,6 @@ namespace GlassCore::Root
                     nullptr,
                     RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
-
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCore][Root] DwmBlurBehind teardown hwnd=0x%p hr=0x%08X markerCleared=%u",
-                hRoot,
-                hr,
-                cleared ? 1u : 0u);
             return cleared;
         }
 
@@ -703,10 +696,6 @@ namespace GlassCore::Root
 
             // Сбрасываем только tracking Glass; эта функция не меняет состояние DWM/SWCA.
             Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCore][Root] relinquish Win10 Explorer root to OpenGlass; cleared Glass tracking hwnd=0x%p",
-                hRoot);
         }
 
         [[nodiscard]] bool IsShellTrayWindowClass(HWND hRoot) noexcept
@@ -841,11 +830,6 @@ namespace GlassCore::Root
             if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
             {
                 RelinquishGlassRootToOpenGlass(hRoot);
-                DebugLog(
-                    DBG_IMPORTANT,
-                    L"[GlassCore][Root] SWCA skip: OpenGlass owns Win10 Explorer chrome hwnd=0x%p reason=%s",
-                    hRoot,
-                    applyReason);
                 return false;
             }
 
@@ -1192,13 +1176,7 @@ namespace GlassCore::Root
         const bool preserveOpenGlassChrome =
             Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
         if (preserveOpenGlassChrome)
-        {
             RelinquishGlassRootToOpenGlass(hRoot);
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCore][Root] preserve OpenGlass chrome; continue DWM root backdrop apply hwnd=0x%p",
-                hRoot);
-        }
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
 

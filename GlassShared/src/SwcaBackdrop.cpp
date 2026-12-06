@@ -1381,12 +1381,7 @@ namespace Shared::SwcaBackdrop
         {
             (void)KillTimer(hwnd, kSwcaTintTimerId);
             ClearSwcaTintAnimationProps(hwnd);
-            const bool restoredHeight = RestoreWin10AcrylicAnimHeight(hwnd);
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] cancel Glass tint animation without DWM/SWCA writes hwnd=0x%p restoredH=%d",
-                hwnd,
-                restoredHeight ? 1 : 0);
+            (void)RestoreWin10AcrylicAnimHeight(hwnd);
             return;
         }
         const bool wasActive = (GetPropW(hwnd, kSwcaTintActiveProp) != nullptr);
@@ -1431,14 +1426,7 @@ namespace Shared::SwcaBackdrop
         }
 
         if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
-        {
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassShared][SwcaBackdrop] skip Glass backdrop change for OpenGlass-owned Win10 Explorer hwnd=0x%p eff=%d",
-                hwnd,
-                effectTypeReg);
             return;
-        }
 
         const FnSWCA swcaFn = ResolveSWCA();
         if (result && !swcaFn)

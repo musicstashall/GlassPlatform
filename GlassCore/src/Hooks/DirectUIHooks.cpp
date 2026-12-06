@@ -468,37 +468,6 @@ namespace GlassCore::DirectUI
         const bool taskDialogClass = classOk && _wcsicmp(cls, L"TaskDialog") == 0;
         const bool taskDialogBlackout = taskDialogClass
             && (iPartId == 1 || iPartId == 8) && iStateId == 0;
-#if defined(_DEBUG)
-        if (taskDialogClass)
-        {
-            static thread_local ULONGLONG epoch = 0;
-            static thread_local unsigned budget = 0;
-            const ULONGLONG now = GetTickCount64();
-            if (!epoch || now - epoch >= 1000)
-            {
-                epoch = now;
-                budget = 128;
-            }
-            if (budget)
-            {
-                --budget;
-                wchar_t callerPath[MAX_PATH]{};
-                const HMODULE caller = DetourGetContainingModule(_ReturnAddress());
-                if (caller)
-                    GetModuleFileNameW(caller, callerPath, _countof(callerPath));
-                const wchar_t* callerBase = wcsrchr(callerPath, L'\\');
-                callerBase = callerBase ? callerBase + 1 : callerPath;
-                DebugLog(DBG_NORMAL,
-                    L"[GlassCore][DirectUI][DialogPaint] DTBEx class=TaskDialog caller=%s hdc=0x%p dcWnd=0x%p "
-                    L"part=%d state=%d rect=[%d,%d,%d,%d] options=0x%X glassBlackout=%d",
-                    callerBase, hdc, hdc ? WindowFromDC(hdc) : nullptr, iPartId, iStateId,
-                    pRect ? pRect->left : -1, pRect ? pRect->top : -1,
-                    pRect ? pRect->right : -1, pRect ? pRect->bottom : -1,
-                    pOptions ? static_cast<unsigned>(pOptions->dwFlags) : 0u,
-                    taskDialogBlackout ? 1 : 0);
-            }
-        }
-#endif
         if (classOk)
         {
             //DebugLog(L"[GlassCore][DirectUI] DrawThemeBackgroundEx: class=\"%s\" part=%d state=%d",
