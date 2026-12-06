@@ -344,9 +344,6 @@ namespace GlassCore::Settings
 
     void ApplyRootWindowGlassEffect(HWND hWnd, bool darkMode)
     {
-        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
-            return;
-
         WindowBackdropEffectContext backdrop{};
         BorderContext border{};
         const bool visuallyActive = [&]() noexcept -> bool {

@@ -1154,14 +1154,15 @@ namespace GlassCore::Root
             return;
         if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
             return;
-        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        const bool preserveOpenGlassChrome =
+            Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
+        if (preserveOpenGlassChrome)
         {
             RelinquishGlassRootToOpenGlass(hRoot);
             DebugLog(
                 DBG_IMPORTANT,
-                L"[GlassCore][Root] DWM skip: OpenGlass owns Win10 Explorer chrome hwnd=0x%p",
+                L"[GlassCore][Root] preserve OpenGlass chrome; continue DWM root backdrop apply hwnd=0x%p",
                 hRoot);
-            return;
         }
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();

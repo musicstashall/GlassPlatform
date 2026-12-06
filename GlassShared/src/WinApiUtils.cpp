@@ -120,7 +120,9 @@ namespace Shared::WinApiUtils
 
     HRESULT EnableBlurBehindWindow(HWND hWnd, bool bEnable, bool bTransition, HRGN hRgn)
     {
-        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+        // OpenGlass owns the Win10 nonclient frame. Keep its DWM blur state intact on
+        // cleanup, but allow the root backdrop path to enable DWM blur for Explorer.
+        if (!bEnable && Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
             return E_ABORT;
 
         DWM_BLURBEHIND pBlurBehind{};
