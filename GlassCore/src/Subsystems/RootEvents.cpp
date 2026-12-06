@@ -655,6 +655,24 @@ namespace GlassCore::Root
 
     namespace
     {
+        void RelinquishGlassRootToOpenGlass(HWND hRoot) noexcept
+        {
+            // Останавливаем Glass-таймер и убираем только локальные SWCA animation/blur-rect
+            // props/cache. Эти cleanup-функции не сбрасывают DWM/SWCA состояние OpenGlass.
+            Shared::SwcaBackdrop::CancelSwcaTintAnimation(hRoot);
+            Shared::SwcaBackdrop::ClearWin10AccentBlurRectCache(hRoot);
+            RemoveRootSwcaApplyCacheEntry(hRoot);
+            if (!Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
+                return;
+
+            // Маркер DWM blur сохраняем для следующего применения Glass; сбрасываем лишь
+            // Glass tracking и сигнатуру SWCA, оставляя OpenGlass без изменений.
+            Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCore][Root] relinquish Win10 Explorer root to OpenGlass without DWM/SWCA reset hwnd=0x%p",
+                hRoot);
+        }
 
         [[nodiscard]] bool IsShellTrayWindowClass(HWND hRoot) noexcept
         {
@@ -784,6 +802,17 @@ namespace GlassCore::Root
                 return false;
 
             const wchar_t* const applyReason = ConsumeSwcaApplyReason();
+
+            if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+            {
+                RelinquishGlassRootToOpenGlass(hRoot);
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[GlassCore][Root] SWCA skip: OpenGlass owns Win10 Explorer chrome hwnd=0x%p reason=%s",
+                    hRoot,
+                    applyReason);
+                return false;
+            }
 
             // ── Панель задач: отдельная ветка реестра \Tray ──────────────────────
             if (IsShellTrayWindowClass(hRoot))
@@ -1125,6 +1154,15 @@ namespace GlassCore::Root
             return;
         if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
             return;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        {
+            RelinquishGlassRootToOpenGlass(hRoot);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCore][Root] DWM skip: OpenGlass owns Win10 Explorer chrome hwnd=0x%p",
+                hRoot);
+            return;
+        }
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
 
@@ -1213,6 +1251,11 @@ namespace GlassCore::Root
             return;
         if (!Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             return;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        {
+            RelinquishGlassRootToOpenGlass(hRoot);
+            return;
+        }
 
         const bool darkMode = Shared::ThemeHelper::ResolveEffectiveDarkMode();
 
@@ -1287,6 +1330,11 @@ namespace GlassCore::Root
             return;
         if (!Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
             return;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        {
+            RelinquishGlassRootToOpenGlass(hRoot);
+            return;
+        }
         if (!Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
             return;
 
@@ -1652,6 +1700,11 @@ namespace GlassCore::Root
                 && !Shared::RootPolicyQuery::IsRootGlassRenderingEnabled())
                 return;
 
+            const bool preserveWin10ExplorerChrome =
+                Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
+            if (preserveWin10ExplorerChrome)
+                RelinquishGlassRootToOpenGlass(hRoot);
+
             // lParam несёт kGlassLiveRootScope* только в нашем PostMessage(..., wParam=0, lParam=scope).
             // В системном WM_DWMCOLORIZATIONCOLORCHANGED (смена обоев/акцента Windows) wParam = ARGB (!= 0),
             // а lParam = fColorBlend (0 или 1) — НЕ kGlassLiveRootScopeActive (1).
@@ -1711,7 +1764,8 @@ namespace GlassCore::Root
                 backdropApplied = ApplyRootBackdropPolicyForHwnd(hRoot, isActive);
             }
 
-            if (!repaintOnly
+            if (!preserveWin10ExplorerChrome
+                && !repaintOnly
                 && backdropApplied
                 && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             {
@@ -1723,14 +1777,18 @@ namespace GlassCore::Root
                 // На Win10 (<22000) в режиме SWCA RDW_FRAME запускает WM_NCPAINT через DefWindowProc,
                 // из-за чего DWM перерисовывает заголовок окна в непрозрачный белый дефолт.
                 const bool skipWin10SwcaNcFrameRedraw =
-                    Shared::SystemHelper::g_buildNumber < 22000
-                    && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+                    (Shared::SystemHelper::g_buildNumber < 22000
+                        && Shared::RootPolicyQuery::UsesSwcaBackdrop())
+                    || preserveWin10ExplorerChrome;
                 const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
                     ? RDW_INVALIDATE
                     : (RDW_INVALIDATE | RDW_FRAME);
                 RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
-                if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+                if (!preserveWin10ExplorerChrome
+                    && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
+                {
                     (void)DwmFlush();
+                }
             }
 
             DebugLog(DBG_IMPORTANT,
@@ -1792,6 +1850,12 @@ namespace GlassCore::Root
         if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
         {
             Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
+            return;
+        }
+
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        {
+            RelinquishGlassRootToOpenGlass(hRoot);
             return;
         }
 
@@ -1877,6 +1941,11 @@ namespace GlassCore::Root
             return;
         if (Shared::RootBackdropPolicy::IsHwndBackdropExempt(hRoot))
             return;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        {
+            RelinquishGlassRootToOpenGlass(hRoot);
+            return;
+        }
 
         if (IsShellTrayWindowClass(hRoot))
         {
@@ -1973,6 +2042,11 @@ namespace GlassCore::Root
             return;
 
         const bool isTray = IsShellTrayWindowClass(hRoot);
+        const bool preserveWin10ExplorerChrome =
+            Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
+        if (preserveWin10ExplorerChrome)
+            RelinquishGlassRootToOpenGlass(hRoot);
+
         // Tray игнорирует NoBackdrop, но не InjectionMode; root — Full + NoBackdrop.
         const bool allowed = isTray
             ? IsFullInjectionMode()
@@ -1994,8 +2068,10 @@ namespace GlassCore::Root
                 OnRootDetach(hRoot);
             if (!IsWin11FileExplorerShellRoot(hRoot))
             {
-                RedrawWindow(hRoot, nullptr, nullptr,
-                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+                const UINT rdwFlags =
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
+                    | (preserveWin10ExplorerChrome ? 0u : RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);
             }
             return;
         }
@@ -2010,7 +2086,7 @@ namespace GlassCore::Root
             const bool skipWin10SwcaNcFrameRedraw =
                 Shared::SystemHelper::g_buildNumber < 22000
                 && Shared::RootPolicyQuery::UsesSwcaBackdrop();
-            const UINT rdwFlags = skipWin10SwcaNcFrameRedraw
+            const UINT rdwFlags = (skipWin10SwcaNcFrameRedraw || preserveWin10ExplorerChrome)
                 ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
                 : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
             RedrawWindow(hRoot, nullptr, nullptr, rdwFlags);

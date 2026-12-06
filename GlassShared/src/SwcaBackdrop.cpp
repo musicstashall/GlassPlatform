@@ -516,6 +516,8 @@ namespace Shared::SwcaBackdrop
         // - работает даже на неизменяемых окнах (без WS_THICKFRAME).
         bool KickWin10AcrylicWindowSize(HWND hwnd, bool flush = true, bool log = true) noexcept
         {
+            if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+                return false;
             if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsZoomed(hwnd) || IsIconic(hwnd))
             {
                 // Развёрнутое/скрытое окно не толкаем: SetWindowPos по maximized-окну
@@ -791,6 +793,9 @@ namespace Shared::SwcaBackdrop
 
         [[nodiscard]] bool ApplyRawSwcaAccent(HWND hwnd, DWORD state, DWORD flags, DWORD abgr) noexcept
         {
+            if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+                return false;
+
             // Win10 ET3: SetWindowBackdrop снимает gradient-бит при alpha==0 — повторяем,
             // чтобы кадры анимации и финальный тинт совпадали с обычным применением.
             if (state == static_cast<DWORD>(ACCENT_STATE::ACCENT_ENABLE_BLURBEHIND)
@@ -930,6 +935,9 @@ namespace Shared::SwcaBackdrop
 
     void SetImmersiveDarkMode(HWND hwnd, BOOL dark) noexcept
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return;
+
         DWORD build = GetWindowsBuildNumber();
         DWORD attr = (build < 22000) ? 19u : 20u;
         DwmSetWindowAttribute(hwnd, attr, &dark, sizeof(dark));
@@ -1060,7 +1068,8 @@ namespace Shared::SwcaBackdrop
             bool requireRegistryToggle,
             bool skipMaximizedWin10Acrylic) noexcept
         {
-            if (!hwnd || !IsWindow(hwnd))
+            if (!hwnd || !IsWindow(hwnd)
+                || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
                 return false;
 
             DWORD state = 0;
@@ -1185,7 +1194,8 @@ namespace Shared::SwcaBackdrop
     bool StartHostSwcaTintAnimation(
         HWND hwnd, DWORD toAbgr, int effectTypeReg, UINT durationMs) noexcept
     {
-        if (!hwnd || !IsWindow(hwnd))
+        if (!hwnd || !IsWindow(hwnd)
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
             return false;
 
         DWORD expectedState = 0;
@@ -1226,7 +1236,8 @@ namespace Shared::SwcaBackdrop
 
     void StartSwcaTintAnimation(HWND hwnd) noexcept
     {
-        if (!hwnd || !IsWindow(hwnd))
+        if (!hwnd || !IsWindow(hwnd)
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
             return;
 
         const bool hasActiveProp = GetPropW(hwnd, kSwcaTintActiveProp) != nullptr;
@@ -1270,6 +1281,13 @@ namespace Shared::SwcaBackdrop
     {
         if (!hwnd || !IsWindow(hwnd))
             return false;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+        {
+            (void)KillTimer(hwnd, kSwcaTintTimerId);
+            ClearSwcaTintAnimationProps(hwnd);
+            (void)RestoreWin10AcrylicAnimHeight(hwnd);
+            return false;
+        }
         if (GetPropW(hwnd, kSwcaTintActiveProp) == nullptr)
             return false;
 
@@ -1359,6 +1377,18 @@ namespace Shared::SwcaBackdrop
     {
         if (!hwnd || !IsWindow(hwnd))
             return;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+        {
+            (void)KillTimer(hwnd, kSwcaTintTimerId);
+            ClearSwcaTintAnimationProps(hwnd);
+            const bool restoredHeight = RestoreWin10AcrylicAnimHeight(hwnd);
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] cancel Glass tint animation without DWM/SWCA writes hwnd=0x%p restoredH=%d",
+                hwnd,
+                restoredHeight ? 1 : 0);
+            return;
+        }
         const bool wasActive = (GetPropW(hwnd, kSwcaTintActiveProp) != nullptr);
         const bool restoredHeight = RestoreWin10AcrylicAnimHeight(hwnd);
         if (!wasActive)
@@ -1397,6 +1427,16 @@ namespace Shared::SwcaBackdrop
         {
             if (result)
                 result->SetError = ERROR_INVALID_WINDOW_HANDLE;
+            return;
+        }
+
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+        {
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassShared][SwcaBackdrop] skip Glass backdrop change for OpenGlass-owned Win10 Explorer hwnd=0x%p eff=%d",
+                hwnd,
+                effectTypeReg);
             return;
         }
 
@@ -1942,6 +1982,9 @@ namespace Shared::SwcaBackdrop
     {
         if (!hwnd || !IsWindow(hwnd))
             return;
+        if (part == L"Root"
+            && Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return;
 
         constexpr DWORD kLightGradient = RootSwcaRegistryQuery::kDefaultLightGradientArgb;
         constexpr DWORD kDarkGradient = RootSwcaRegistryQuery::kDefaultDarkGradientArgb;
@@ -2114,6 +2157,8 @@ namespace Shared::SwcaBackdrop
 
     void SyncWin10AccentBlurRect(HWND hwnd, bool reset, bool force, bool log) noexcept
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return;
         (void)UpdateWin10AccentBlurRect(hwnd, reset, force, log);
     }
 
@@ -2122,6 +2167,8 @@ namespace Shared::SwcaBackdrop
     {
         if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
             return E_INVALIDARG;
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            return E_ABORT;
 
         const bool hasProp = (GetPropW(hwnd, kWin10BlurRectActiveProp) != nullptr);
 
@@ -2213,7 +2260,8 @@ namespace Shared::SwcaBackdrop
 
     void SetWin10SizeMoveActive(HWND hwnd, bool active) noexcept
     {
-        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd))
+        if (Shared::SystemHelper::g_buildNumber >= 22000 || !hwnd || !IsWindow(hwnd)
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
             return;
 
         if (active)
@@ -2245,7 +2293,16 @@ namespace Shared::SwcaBackdrop
             return;
 
         if (IsWindow(hwnd))
+        {
+            if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hwnd))
+            {
+                (void)KillTimer(hwnd, kSwcaTintTimerId);
+                ClearSwcaTintAnimationProps(hwnd);
+            }
+            // Высоту восстанавливаем только при уборке 1px-шага; все вызовы SetWindowPos
+            // этого kick используют SWP_NOREDRAW и не просят перерисовать NC-рамку.
             (void)RestoreWin10AcrylicAnimHeight(hwnd);
+        }
 
         RemovePropW(hwnd, kWin10BlurRectActiveProp);
         RemovePropW(hwnd, kWin10FrameInsetsProp);

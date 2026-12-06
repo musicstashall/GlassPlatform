@@ -78,6 +78,9 @@ namespace GlassCore::Settings
     // -------------------------------------------------------------------------
     void ApplyBackdropEffect(HWND hWnd, bool darkMode, const WindowBackdropEffectContext& backdropContext, bool skipNcRendering, bool flyoutBackdrop)
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+            return;
+
         // Применяем dark mode перед установкой backdrop (как в BWM ApiEx.cpp:45)
         EffectHelper::EnableWindowDarkMode(hWnd, darkMode);
 
@@ -172,6 +175,10 @@ namespace GlassCore::Settings
 
     void ApplyBorderEffect(HWND hWnd, bool darkMode, const BorderContext& border)
     {
+        // Win10 Explorer под OpenGlass: titlebar/nonclient принадлежит DWM pipeline.
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+            return;
+
         // Паритет TranslucentFlyouts ApiEx::ApplyBorderEffect — без TriggerWindowNCRendering (NC только из backdrop ET 6–8).
         EffectHelper::EnableWindowDarkMode(hWnd, darkMode);
 
@@ -337,6 +344,9 @@ namespace GlassCore::Settings
 
     void ApplyRootWindowGlassEffect(HWND hWnd, bool darkMode)
     {
+        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+            return;
+
         WindowBackdropEffectContext backdrop{};
         BorderContext border{};
         const bool visuallyActive = [&]() noexcept -> bool {
@@ -416,6 +426,14 @@ namespace GlassCore::Settings
 
     void DropEffect(std::wstring_view part, HWND hWnd)
     {
+        if (part == kRootRegistryPart
+            && Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+        {
+            // Композицией и nonclient-рамкой Explorer Win10 владеет OpenGlass.
+            // Путь Glass teardown не должен сбрасывать или повторно задавать состояние DWM/SWCA.
+            return;
+        }
+
         const bool trayShellHwnd = IsShellTrayWindowForDropEffect(hWnd);
         const bool trayPart = (part == kTrayRegistryPart) && trayShellHwnd;
         // Win11 Shell_*TrayWnd: ACCENT_DISABLED → чёрная панель.

@@ -292,8 +292,11 @@ namespace
         if (WndCompat::IsShuttingDown())
             return;
 
-        RedrawWindow(hRoot, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
+        const UINT redrawFlags =
+            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN
+            | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot)
+                ? 0u : RDW_FRAME);
+        RedrawWindow(hRoot, nullptr, nullptr, redrawFlags);
 
         if (IsWin11FileExplorerShellRoot(hRoot))
             WndCompat::ExplorerRoot::PostExplorerChromeRedrawIfShellRoot(hRoot);
@@ -321,6 +324,15 @@ namespace
 
 static void RestoreRootNcAfterDetachImpl(HWND hWnd)
 {
+    if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd))
+    {
+        DebugLog(
+            DBG_IMPORTANT,
+            L"[WndCompat][Root] RestoreRootNcAfterDetach: skip frame restore while OpenGlass owns Win10 Explorer hwnd=0x%p",
+            hWnd);
+        return;
+    }
+
     if (Shared::SystemHelper::g_buildNumber >= 22000
         && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hWnd))
     {
@@ -436,8 +448,13 @@ static LRESULT RootHandleDetachRootMessage(
     DebugLog(L"[WndCompat][Root] WM_GLASS_DETACH_ROOT: субкласс снят hwnd=0x%p", hWnd);
 
     if (GetAncestor(hWnd, GA_ROOT) == hWnd)
-        RedrawWindow(hWnd, nullptr, nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_FRAME);
+    {
+        const UINT redrawFlags =
+            RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_UPDATENOW | RDW_ALLCHILDREN
+            | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd)
+                ? 0u : RDW_FRAME);
+        RedrawWindow(hWnd, nullptr, nullptr, redrawFlags);
+    }
 
     return 0;
 }
@@ -1091,8 +1108,11 @@ namespace
 
         if (uMsg == WndCompat::WM_GLASS_INVALIDATE_TOPLEVEL_VISUAL)
         {
-            RedrawWindow(hWnd, nullptr, nullptr,
-                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME | RDW_INTERNALPAINT);
+            const UINT redrawFlags =
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_INTERNALPAINT
+                | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd)
+                    ? 0u : RDW_FRAME);
+            RedrawWindow(hWnd, nullptr, nullptr, redrawFlags);
             return 0;
         }
 
@@ -1979,13 +1999,14 @@ namespace WndCompat
         }();
 
         const bool isWin11ExplorerShellRoot = IsWin11FileExplorerShellRoot(hRoot);
-        const bool skipWin10SwcaNcFrameRedraw =
-            Shared::SystemHelper::g_buildNumber < 22000
-            && Shared::RootPolicyQuery::UsesSwcaBackdrop();
+        const bool skipNcFrameRedraw =
+            (Shared::SystemHelper::g_buildNumber < 22000
+                && Shared::RootPolicyQuery::UsesSwcaBackdrop())
+            || Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
 
         if (!isWin11ExplorerShellRoot)
         {
-            const UINT preRdwFlags = skipWin10SwcaNcFrameRedraw
+            const UINT preRdwFlags = skipNcFrameRedraw
                 ? (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN)
                 : (RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW | RDW_ALLCHILDREN | RDW_FRAME);
             RedrawWindow(hRoot, nullptr, nullptr, preRdwFlags);
@@ -2024,7 +2045,7 @@ namespace WndCompat
             return;
         }
 
-        const UINT postRdwFlags = skipWin10SwcaNcFrameRedraw
+        const UINT postRdwFlags = skipNcFrameRedraw
             ? (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN)
             : (RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
         RedrawWindow(hRoot, nullptr, nullptr, postRdwFlags);
@@ -2136,6 +2157,8 @@ namespace WndCompat
 
         // Обновляем локальный кэш RootBackdropMode в WndCompat.dll до маркировки и выбора DWM/SWCA.
         Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();
+        const bool preserveWin10ExplorerChrome =
+            Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
 
         GlassShared::GlassMarkRootBackdropAllowed(
             hRoot, Shared::RootPolicyQuery::IsRootGlassRenderingEnabled());
@@ -2161,8 +2184,18 @@ namespace WndCompat
         if (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
             || GetAncestor(hRoot, GA_ROOT) == hRoot)
         {
-            Shared::ThemeHelper::EnableWindowDarkModeUxTheme(
-                hRoot, Shared::ThemeHelper::ResolveEffectiveDarkMode());
+            if (preserveWin10ExplorerChrome)
+            {
+                DebugLog(
+                    DBG_IMPORTANT,
+                    L"[WndCompat][Root] Root_Attach: preserve Win10 Explorer chrome under OpenGlass hwnd=0x%p",
+                    hRoot);
+            }
+            else
+            {
+                Shared::ThemeHelper::EnableWindowDarkModeUxTheme(
+                    hRoot, Shared::ThemeHelper::ResolveEffectiveDarkMode());
+            }
         }
         else
         {
@@ -2232,8 +2265,10 @@ namespace WndCompat
                     }
                 }
 
-                RedrawWindow(hRoot, nullptr, nullptr,
-                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+                const UINT redrawFlags =
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN
+                    | (preserveWin10ExplorerChrome ? 0u : RDW_FRAME);
+                RedrawWindow(hRoot, nullptr, nullptr, redrawFlags);
             }
         }
 
