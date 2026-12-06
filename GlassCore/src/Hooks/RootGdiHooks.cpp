@@ -34,6 +34,7 @@
 #include <Helpers/ThemeHelper.h>
 #include <Subsystems/PaintDispatcher.h>
 #include <GlassControlKind.h>
+#include <GlassBackdropMark.h>
 #include <Subsystems/RootSwcaGradient.h>
 #include <Subsystems/GdiHookUtils.h>
 #include <WinApiUtils.h>
@@ -2115,6 +2116,57 @@ namespace GlassCore::Root
                 return o(hdc, left, top, right, bottom);
 
             HWND hWnd = HwndFromDcOrMmcSession(hdc, caller);
+            if (CallerBaseIs(caller, L"USER32.dll") && hWnd
+                && GetAncestor(hWnd, GA_ROOT) == hWnd
+                && static_cast<ATOM>(GetClassLongPtrW(hWnd, GCW_ATOM)) == static_cast<ATOM>(32770)
+                && GlassShared::GlassIsBackdropAllowedForHwnd(hWnd)
+                && GetMapMode(hdc) == MM_TEXT)
+            {
+                RECT client{};
+                HGDIOBJ brush = GetCurrentObject(hdc, OBJ_BRUSH);
+                HGDIOBJ pen = GetCurrentObject(hdc, OBJ_PEN);
+                LOGBRUSH lb{};
+                LOGPEN lp{};
+                if (GetClientRect(hWnd, &client)
+                    && left <= client.left && top > client.top && top < client.bottom
+                    && right >= client.right && bottom >= client.bottom
+                    && brush && pen
+                    && GetObjectW(brush, static_cast<int>(sizeof(lb)), &lb) == static_cast<int>(sizeof(lb))
+                    && GetObjectW(pen, static_cast<int>(sizeof(lp)), &lp) == static_cast<int>(sizeof(lp))
+                    && lb.lbStyle == BS_PATTERN && lp.lopnStyle == PS_NULL)
+                {
+                    RECT clip{};
+                    const int clipType = GetClipBox(hdc, &clip);
+                    if (clipType > NULLREGION)
+                    {
+                        HGDIOBJ blackBrush = GetStockObject(BLACK_BRUSH);
+                        const HGDIOBJ oldBrush = blackBrush ? SelectObject(hdc, blackBrush) : nullptr;
+                        if (oldBrush && oldBrush != HGDI_ERROR)
+                        {
+                            const auto restoreBrush = wil::scope_exit([&] { SelectObject(hdc, oldBrush); });
+                            const BOOL result = o(hdc, left, top, right, bottom);
+                            DebugLog(
+                                DBG_NORMAL,
+                                L"[GlassCore][Root][DialogFooter] USER32 Rectangle black fill "
+                                L"hwnd=%p hdc=%p rect=[%d,%d,%d,%d] clipType=%d clip=[%ld,%ld,%ld,%ld] result=%d",
+                                hWnd,
+                                hdc,
+                                left,
+                                top,
+                                right,
+                                bottom,
+                                clipType,
+                                clip.left,
+                                clip.top,
+                                clip.right,
+                                clip.bottom,
+                                result);
+                            return result;
+                        }
+                    }
+                }
+            }
+
             if (CallerBaseIs(caller, L"COMDLG32.dll") && hWnd
                 && static_cast<ATOM>(GetClassLongPtrW(hWnd, GCW_ATOM)) == static_cast<ATOM>(32770))
             {

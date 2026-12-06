@@ -46,7 +46,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <Core/Intercept/DebugDetourHooks.h>
 
 using namespace std::literals;
 
@@ -358,9 +357,14 @@ namespace GlassCore::Root
             cache.bomeMemo = instMod == GlassCore::ModuleHandler::g_entryPointModule
                 && GlassCore::BomeMemo::IsWindow(hWnd);
 
-            // USER32.dll + класс диалога #32770 — BWM Paint
+            // USER32.dll + класс диалога #32770 — BWM Paint / footer-Rectangle.
             if (StrEqI(wndBase.c_str(), L"USER32.dll") && StrEqI(cls, L"#32770"))
-                PushPaint(GetModuleHandleW(L"USER32.dll"), OHK_CREATESOLIDBRUSH, cache);
+            {
+                const HMODULE user32 = GetModuleHandleW(L"USER32.dll");
+                PushPaint(user32, OHK_CREATESOLIDBRUSH, cache);
+                PushPaint(user32, OHK_RECTANGLE, cache);
+                PushDc(user32, OHK_RECTANGLE, cache);
+            }
 
             // DirectUIHWND + DUser + wdc — см. DirectUI::OnDirectUIRootHooksAttach (WndCompat).
 
@@ -1070,12 +1074,6 @@ namespace GlassCore::Root
         GlassCore::Root::RegisterDelphiGridPaintProvider();
         GlassCore::PaintDispatcher::RegisterGetDCProvider({ Root_OnGetDC, Root_OnReleaseDC });
         GlassCore::PaintDispatcher::RegisterCompatDCProvider({ Root_OnCreateCompatDC, Root_OnDeleteDC });
-#if defined(_DEBUG)
-        // Win10-26: следующий capture точечно проверяет brush/pen/clip вызова USER32 Rectangle.
-        // Остальные raster-слоты и GdiDrawStream оставляем выключенными.
-        (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-            GlassCore::Hooks::DebugDetourHooks::DDH_Rectangle, true);
-#endif
         DebugLog(DBG_IMPORTANT, L"[GlassCore][Root] Startup: провайдеры PaintDispatcher зарегистрированы");
     }
 
@@ -1096,11 +1094,6 @@ namespace GlassCore::Root
         g_rootCompatDcStack.clear();
         GlassCore::BomeMemo::ClearSessions();
 
-#if defined(_DEBUG)
-        // Парное отключение точечного Rectangle probe из Startup.
-        (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-            GlassCore::Hooks::DebugDetourHooks::DDH_Rectangle, false);
-#endif
         DisableAllRootHooks();
         SetRootGdiShutdown(false);
         

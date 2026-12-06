@@ -1843,14 +1843,36 @@ brush/pen и clip на момент Rectangle; поэтому цвет и фак
 child controls и не объясняют всю root-полосу. Кнопочный `effAlpha=35` —
 отдельный native push-button путь, не доказательство alpha-renderer footer.
 
-Для следующего теста включён только слот `DDH_Rectangle` (парно выключается
-в Shutdown); широкая маска `DDH_DialogSurfaceProbe` целиком и
-`DDH_GdiDrawStream` не включаются. Новая точечная `RectangleState` строка для
-USER32/root `#32770` снимает до
-вызова выбранные brush/pen (handle, стиль, цвет; ширина pen), hatch metadata,
-DC brush/pen color, `GetClipBox` type/bounds и четыре `PtVisible` точки внутри
-прямоугольника.
-Так можно проверить цвет заливки и clipping без лишнего raster-трафика.
-Пока не подтверждены сплошной цвет и footer clip, black footer clear не
-добавлять. После получения захвата probe отключить в исходнике до следующего
-теста; Windows build/runtime агентом не выполнялись.
+Для Win10-27 был включён только слот `DDH_Rectangle`, без полной
+`DDH_DialogSurfaceProbe` и без `DDH_GdiDrawStream`. Точечная `RectangleState`
+строка снимала выбранные brush/pen, DC brush/pen color, `GetClipBox` и
+`PtVisible`. После этого захвата debug probe отключён в исходнике; его код
+остаётся доступен, но автоматически не включается.
+
+#### LogViewer-Win10-27: pattern Rectangle заполняет нижнюю полосу
+
+275 строк, PID7492/TID5424. Root HWND `0x2802C2`, класс `#32770`, клиент
+`[0,0,335,120]`, mode 2, Glass allowed. В `12:23:19.032` RootSubclass
+очищает весь клиент `BLACKNESS`; затем USER32 вызывает `Rectangle` на том же
+HDC `0x8011030` с rect `[0,78,340,131]`.
+
+`RectangleState` подтверждает: brush `style=3` (`BS_PATTERN`), `lbHatch` —
+bitmap handle; `lbColor=0` не означает чёрную заливку. Pen `style=5`
+(`PS_NULL`), то есть рамки нет — `Rectangle` заполняет область pattern brush.
+Clip `SIMPLEREGION` `[0,0,335,120]` даёт видимое пересечение
+`[0,78,335,120]`; выборки `PtVisible=1,0,0,0` соответствуют верхнему левому
+внутреннему пикселю и трём точкам за правой/нижней границей клиента. Это уже
+подтверждает USER32 как последующего painter’а нижней полосы. Цвет/содержимое
+pattern bitmap не извлекались и не считаются чёрным по `lbColor`.
+
+Реализована точечная Glass-подмена: только для Glass-allowed root `#32770`,
+вызова из USER32, `MM_TEXT`, full-width rect до низа клиента с pattern brush и
+`PS_NULL` временно выбирается stock `BLACK_BRUSH`, затем вызывается исходный
+`Rectangle` и кисть восстанавливается. Clip и порядок рисования сохраняются;
+alpha-footer renderer не добавлен. Хук Rectangle включён в Paint и DC каналы
+USER32-класса `#32770`; остальные вызовы проходят как прежде. Следующий Debug
+лог должен показать `[GlassCore][Root][DialogFooter]` при срабатывании.
+
+Debug probe после Win10-27 отключён по умолчанию. Source assertions и
+`git diff --check` проходят. Изменения отправляются в PR перед следующим
+Windows-тестом; Windows build/runtime агентом не выполнялись.
