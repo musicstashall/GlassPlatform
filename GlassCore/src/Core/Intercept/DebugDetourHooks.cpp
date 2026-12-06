@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <dwmapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -2432,6 +2433,111 @@ namespace GlassCore::Hooks::DebugDetourHooks
             return g_truePatBlt(hdc, x, y, w, h, rop);
         }
 
+        // Snapshot the selected drawing objects and effective DC clip before USER32 paints a root dialog.
+        void LogRootDialogRectangleState(
+            HDC hdc,
+            int left,
+            int top,
+            int right,
+            int bottom,
+            const wchar_t* retAddrMod) noexcept
+        {
+            if (!hdc || !retAddrMod || _wcsicmp(retAddrMod, L"USER32.dll") != 0)
+                return;
+
+            const HWND hwnd = WindowFromDC(hdc);
+            if (!hwnd || GetAncestor(hwnd, GA_ROOT) != hwnd)
+                return;
+
+            wchar_t cls[96]{};
+            if (!GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls)))
+                || _wcsicmp(cls, L"#32770") != 0)
+                return;
+
+            RECT clip{};
+            const int clipType = GetClipBox(hdc, &clip);
+            const HGDIOBJ brush = GetCurrentObject(hdc, OBJ_BRUSH);
+            const HGDIOBJ pen = GetCurrentObject(hdc, OBJ_PEN);
+            const DWORD penType = pen ? GetObjectType(pen) : 0;
+            LOGBRUSH lb{};
+            LOGPEN lp{};
+            alignas(EXTLOGPEN) std::array<BYTE, 512> extPenData{};
+            const int brushBytes = brush ? GetObjectW(brush, sizeof(lb), &lb) : 0;
+            const int penBytes = penType == OBJ_EXTPEN
+                ? GetObjectW(pen, static_cast<int>(extPenData.size()), extPenData.data())
+                : penType == OBJ_PEN ? GetObjectW(pen, sizeof(lp), &lp) : 0;
+            const auto* extPen = penType == OBJ_EXTPEN
+                    && penBytes >= static_cast<int>(offsetof(EXTLOGPEN, elpStyleEntry))
+                ? reinterpret_cast<const EXTLOGPEN*>(extPenData.data())
+                : nullptr;
+            const unsigned penStyle = extPen
+                ? static_cast<unsigned>(extPen->elpPenStyle)
+                : static_cast<unsigned>(lp.lopnStyle);
+            const long penWidthX = extPen
+                ? static_cast<long>(extPen->elpWidth)
+                : lp.lopnWidth.x;
+            const long penWidthY = extPen ? 0 : lp.lopnWidth.y;
+            const COLORREF penColor = extPen ? extPen->elpColor : lp.lopnColor;
+            const unsigned penBrushStyle = extPen
+                ? static_cast<unsigned>(extPen->elpBrushStyle)
+                : 0u;
+            const unsigned long long penHatch = extPen
+                ? static_cast<unsigned long long>(extPen->elpHatch)
+                : 0ull;
+            const unsigned penStyleEntries = extPen
+                ? static_cast<unsigned>(extPen->elpNumEntries)
+                : 0u;
+            const COLORREF dcBrushColor = GetDCBrushColor(hdc);
+            const COLORREF dcPenColor = GetDCPenColor(hdc);
+            const BOOL visible[4] = {
+                PtVisible(hdc, left + 1, top + 1),
+                PtVisible(hdc, right - 2, top + 1),
+                PtVisible(hdc, left + 1, bottom - 2),
+                PtVisible(hdc, right - 2, bottom - 2),
+            };
+
+            DebugLog(
+                DBG_NORMAL,
+                L"[GlassCore][DebugDetour] RectangleState hwnd=%p hdc=%p rect=[%d,%d,%d,%d] "
+                L"brush=%p brushBytes=%d brushStyle=%u brushColor=0x%08X brushHatch=0x%llX "
+                L"pen=%p penType=%u penBytes=%d penStyle=%u penWidth=(%ld,%ld) penColor=0x%08X "
+                L"penBrushStyle=%u penHatch=0x%llX penStyleEntries=%u "
+                L"dcBrushColor=0x%08X dcPenColor=0x%08X clipType=%d clip=[%ld,%ld,%ld,%ld] "
+                L"PtVisible(TL,TR,BL,BR)=%d,%d,%d,%d",
+                hwnd,
+                hdc,
+                left,
+                top,
+                right,
+                bottom,
+                brush,
+                brushBytes,
+                static_cast<unsigned>(lb.lbStyle),
+                static_cast<unsigned>(lb.lbColor),
+                static_cast<unsigned long long>(lb.lbHatch),
+                pen,
+                static_cast<unsigned>(penType),
+                penBytes,
+                penStyle,
+                penWidthX,
+                penWidthY,
+                static_cast<unsigned>(penColor),
+                penBrushStyle,
+                penHatch,
+                penStyleEntries,
+                static_cast<unsigned>(dcBrushColor),
+                static_cast<unsigned>(dcPenColor),
+                clipType,
+                clip.left,
+                clip.top,
+                clip.right,
+                clip.bottom,
+                visible[0],
+                visible[1],
+                visible[2],
+                visible[3]);
+        }
+
         BOOL WINAPI HookRectangle(HDC hdc, int left, int top, int right, int bottom)
         {
             if (CallerModuleIsGlassCore(_ReturnAddress()))
@@ -2456,8 +2562,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
                 bottom,
                 winBuf);
 
-            
-
+            LogRootDialogRectangleState(hdc, left, top, right, bottom, retAddrMod);
             return g_trueRectangle(hdc, left, top, right, bottom);
         }
 

@@ -1819,16 +1819,38 @@ native child class `Button`, по 75x23, и два `Static`; отдельног�
   наносит видимую dark footer-полосу поверх root erase**. Нельзя пока
   приписывать её USER32, приложению или теме.
 
-Добавлена `DDH_DialogSurfaceProbe` — только raster calls с rect/caller/HDC
+Добавлена `DDH_DialogSurfaceProbe` — raster calls с rect/caller/HDC
 (FillRect, PatBlt, BitBlt, StretchBlt, Rectangle), без theme exports и без
 GdiDrawStream, чтобы не включать заведомо конфликтующие theme/stream detours.
-В RootWindowHooks Startup/Shutdown оставлены ручные парные комментарии для
-этого зонда и отдельно для DDH_GdiDrawStream. Для следующего Debug x64 capture
-раскомментировать только пару `DDH_DialogSurfaceProbe`, открыть тот же dialog,
-вызвать полную перерисовку и сопоставить вызовы по времени и rect с footer.
-Если painter использует DTT/DTB вместо raster calls, существующие
-`[GlassCore][UxTheme]`/TaskDialog traces покажут theme class/part; не включать
-`DDH_All` вслепую из-за возможного конфликта с product hooks.
+Именно этот raster probe использован в следующем Win10-26 capture; его результат
+описан ниже. `DDH_GdiDrawStream` не включался. Не включать `DDH_All` вслепую:
+в процессе уже есть product hooks на часть экспортов.
 
 Source checks и `git diff --check` проходят. Windows build/runtime не выполнены.
 Исходный LogViewer-Win10-25 сохранён здесь и удалён из входящих вложений.
+
+#### LogViewer-Win10-26: USER32 Rectangle — кандидат на footer painter
+
+128 строк, PID7492/TID5424. Тот же корневой `#32770`, client `[0,0,335,120]`,
+mode 2, Glass allowed; следов TaskDialog/DirectUI нет. В `WM_ERASEBKGND`
+RootSubclass очищает полный клиент `BLACKNESS` через `PatBlt` на root HDC
+`0x1D011054`. Сразу после этого тот же HDC получает
+`USER32.dll!Rectangle([0,78,340,131])`: прямоугольник пересекает нижнюю часть
+клиента и выходит за правую/нижнюю границы. Это сильный кандидат на painter
+видимой полосы стандартного dialog path, но захват не записал выбранные
+brush/pen и clip на момент Rectangle; поэтому цвет и фактическая заливка не
+установлены. Кнопочные UxTheme blits и COMCTL32 FillRect направлены на
+child controls и не объясняют всю root-полосу. Кнопочный `effAlpha=35` —
+отдельный native push-button путь, не доказательство alpha-renderer footer.
+
+Для следующего теста включён только слот `DDH_Rectangle` (парно выключается
+в Shutdown); широкая маска `DDH_DialogSurfaceProbe` целиком и
+`DDH_GdiDrawStream` не включаются. Новая точечная `RectangleState` строка для
+USER32/root `#32770` снимает до
+вызова выбранные brush/pen (handle, стиль, цвет; ширина pen), hatch metadata,
+DC brush/pen color, `GetClipBox` type/bounds и четыре `PtVisible` точки внутри
+прямоугольника.
+Так можно проверить цвет заливки и clipping без лишнего raster-трафика.
+Пока не подтверждены сплошной цвет и footer clip, black footer clear не
+добавлять. После получения захвата probe отключить в исходнике до следующего
+теста; Windows build/runtime агентом не выполнялись.
