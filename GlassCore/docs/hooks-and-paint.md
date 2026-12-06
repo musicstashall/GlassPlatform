@@ -1770,3 +1770,65 @@ part/rect с областью footer на скриншоте. Не включа�
 продукт уже перехватывает некоторые те же exports. Windows build/runtime здесь
 не выполнялись; точный владелец конкретного footer ещё не доказан без нового
 теста и корреляции HWND/rect.
+
+### Изменение цели: чёрная Glass-база, не DrawThemeParentBackground/footer alpha
+
+Решение пользователя 2026-12-04: убрать DrawThemeParentBackground из native
+push-button пути; не вводить alpha-renderer футера; на Win10 найти реальный
+последующий painter футера и для Glass очищать его чёрным. Предыдущий раздел
+«Push-button backdrop: родитель вместо пустой чёрной подложки» описывает
+историческую правку a461f8e и больше не является целевой реализацией.
+
+В ButtonHooks DrawThemeParentBackground и его TLS-рекурсионная обвязка удалены.
+Для native `GK::Button`/`BP_PUSHBUTTON`, effAlpha 1..254, область текущего
+кадра заново очищается BLACKNESS по live drawRect с сохранением clip DC, затем
+используется прежний constant-alpha helper. Это сохраняет исправление ghosting
+из 7f499b3, но чёрный теперь намеренно служит Glass-базой. Alpha0 helper сам
+очищает чёрным; alpha255 остаётся native DTB. WinForms/ownerdraw и остальные
+parts не расширялись. `g_drawingButtonParent` gating удалён: parent pass больше
+не вызывается. Отдельный alpha-footer renderer не вводился; специальный
+GlassSettings wizard `PaintTextVisualTuningFooterBar` не является общим footer
+и не менялся.
+
+#### LogViewer-Win10-25: установлено, что именно происходит
+
+256 строк, GUIMenu64 PID3388/TID1568. Диалог: HWND `0x1B03C0`, class `#32770`,
+mode Full, Glass allowed, client clip `[0,0,335,120]`. В дереве этого кадра три
+native child class `Button`, по 75x23, и два `Static`; отдельного footer HWND
+не видно. Это стандартный dialog-root путь, а не наблюдённый `TaskDialog`:
+нет `[GlassCore][DirectUI][DialogPaint]`.
+
+- RootSubclass получает полный `WM_ERASEBKGND` clip `[0,0,335,120]` и сам
+  выполняет `BLACKNESS` (`handled=glass-black-erase`). Значит базовая очистка
+  уже покрывает footer/client целиком; пропуска root erase в этом конкретном
+  кадре нет.
+- На кнопочные rects `[78,88,153,111]`, `[161,88,236,111]`,
+  `[245,88,320,111]` дополнительно приходятся 10 пар `WM_ERASEBKGND` +
+  `WM_PRINTCLIENT(PRF_CLIENT)`, обе с `handled=glass-black-*`. Они совпадают
+  с rects push-buttons и являются parent-paint reentry из прежнего
+  `DrawThemeParentBackground` пути; после его удаления этот лишний цикл
+  должен исчезнуть.
+- Для кнопок `WM_CTLCOLORBTN` получает исходную кисть RGB `0x212121`, затем
+  RootSubclass меняет DC background на 0 и возвращает stock `BLACK_BRUSH`.
+  Это отдельная кнопочная политика, не доказательство того, кто рисует footer.
+- Есть `WM_PAINT` root, но лог не содержит вызовов `FillRect`/`PatBlt`/
+  `BitBlt`/`StretchBlt` или прямых theme-paint деталей для этого HWND.
+  Ручной DDH raster/stream зонд в этом capture не включён (строк
+  `[GlassCore][DebugDetour]` нет). Поэтому текущий лог доказывает нашу
+  сплошную root-очистку и старый parent-reentry, но **не показывает, кто
+  наносит видимую dark footer-полосу поверх root erase**. Нельзя пока
+  приписывать её USER32, приложению или теме.
+
+Добавлена `DDH_DialogSurfaceProbe` — только raster calls с rect/caller/HDC
+(FillRect, PatBlt, BitBlt, StretchBlt, Rectangle), без theme exports и без
+GdiDrawStream, чтобы не включать заведомо конфликтующие theme/stream detours.
+В RootWindowHooks Startup/Shutdown оставлены ручные парные комментарии для
+этого зонда и отдельно для DDH_GdiDrawStream. Для следующего Debug x64 capture
+раскомментировать только пару `DDH_DialogSurfaceProbe`, открыть тот же dialog,
+вызвать полную перерисовку и сопоставить вызовы по времени и rect с footer.
+Если painter использует DTT/DTB вместо raster calls, существующие
+`[GlassCore][UxTheme]`/TaskDialog traces покажут theme class/part; не включать
+`DDH_All` вслепую из-за возможного конфликта с product hooks.
+
+Source checks и `git diff --check` проходят. Windows build/runtime не выполнены.
+Исходный LogViewer-Win10-25 сохранён здесь и удалён из входящих вложений.
