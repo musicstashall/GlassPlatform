@@ -2,7 +2,7 @@
 
 Готовые страницы для вики репозитория. Вики **опубликована** 2026-11-27
 (<https://github.com/musicstashall/GlassPlatform/wiki>, коммит вики `786fa7c`):
-16 страниц, 10 блоков Mermaid, `_Sidebar` и `_Footer` подставляются на всех страницах.
+16 страниц, 12 блоков Mermaid на 11 страницах, `_Sidebar` и `_Footer` подставляются на всех страницах.
 
 Правки вносятся здесь, в `docs/wiki/`, и затем переливаются в вики-репозиторий
 командами ниже — сама вики отдельным git-репозиторием, файлы в `master` не попадают.
@@ -14,7 +14,7 @@
 | `Home.md` | главная: сводка, оглавление 01–15, ссылки на интерактив |
 | `_Sidebar.md` | навигация слева на всех страницах |
 | `_Footer.md` | подпись снизу на всех страницах |
-| `01-overview.md` … `15-set-window-backdrop.md` | разделы документации, 10 из них с Mermaid-диаграммами |
+| `01-overview.md` … `15-set-window-backdrop.md` | разделы документации, 11 из них с Mermaid-диаграммами |
 
 ## Как опубликовать
 
@@ -32,8 +32,8 @@ cd GlassPlatform.wiki
 git add . && git commit -m "wiki: разделы 01–15 и диаграммы Mermaid" && git push
 ```
 
-3. Проверить на GitHub, что все восемь диаграмм отрисовались (`03`, `04`, `05`, `06`,
-   `07`, `09`, `10`, `13`, плюс `01`).
+3. Проверить на GitHub, что отрисовались все 12 блоков Mermaid: страницы `01`–`07`,
+   `09` (2 блока), `10`, `13` и `15`.
 
 Ссылки между страницами — относительные, без `.md`: `[05](05-window-classifier)`.
 Альтернатива, которую тоже понимает вики, — `[[05-window-classifier]]`.
@@ -69,18 +69,18 @@ git add . && git commit -m "wiki: разделы 01–15 и диаграммы M
 |---|---|---|
 | Архитектура 13 модулей (плоскости A/B/C1/C2) | ✅ 4 `subgraph` вместо тумблера | [01](01-overview) |
 | `GlassCompat::DoInitialize` FLOWCHART | ✅, фильтры ветвей → цвет узла | [02](02-init) |
-| IAT / PaintDispatcher PIPELINE | ✅ + таблица 4 слотов `IATRegistry` | [03](03-hooks-pipeline) |
+| IAT / PaintDispatcher PIPELINE | ✅ цепочка detour на IAT-слот через трамплины | [03](03-hooks-pipeline) |
 | GVT1 / 32bpp DATA FLOW | ✅ один в один | [04](04-gdi-32bpp) |
 | `WindowClassifier` CLASSIFICATION | ✅ схема + таблица шагов 0..7 | [05](05-window-classifier) |
 | LAYER STACK 3D (Explorer + Taskbar) | ⚠️ вместо изометрии — `flowchart BT` + таблицы | [06](06-win11-xaml) |
 | UICompat / AppContainer COREWINDOW | ✅ граница песочницы = `subgraph` | [07](07-appcontainer) |
 | `InjectProcessMap` MEMORY MAP | ✅ таблица смещений 176 B | [08](08-ipc) |
 | RESOLVER & SPECTRUM (`EffectType 0..8`) + Root Win10/Win11 SWCA/DWM & анимация | ✅ каскад + пайплайн Root + таблица ET | [09](09-registry) |
-| `SetWindowBackdrop` (конвейер, Win10 «уши», 1px Acrylic, Win11 titlebar, анимация) | ✅ 5 диаграмм (`flowchart` + `sequenceDiagram`) + геометрия `rcBlur` | [15](15-set-window-backdrop) |
+| `SetWindowBackdrop` (конвейер, Win10 «уши», 1px Acrylic, Win11 titlebar, анимация) | ✅ flowchart + таблица ET и заметки о геометрии `rcBlur` | [15](15-set-window-backdrop) |
 | `ExecuteShutdown` SEQUENCE (S0 + 1–6) | ✅ `sequenceDiagram` + таблица фаз | [10](10-unload) |
 | OPENGLASS STACK 3D | ⚠️ `flowchart LR` конвейера полотна | [13](13-openglass-textures) |
 | SIMULATOR: `IATRegistry`, Taskbar corners, Texture Lab | ❌ только сайт | — |
 
-Все блоки Mermaid прогнаны через парсер `mermaid@11` (`parse()`): синтаксис валиден.
+Все 12 блоков Mermaid в исходниках `docs/wiki/` прогнаны через `mermaid@11` (`parse()`): синтаксис валиден.
 Итоговая схема публикации — структурные диаграммы в вики, интерактив и симуляторы
 только на сайте со ссылкой «интерактивная версия».

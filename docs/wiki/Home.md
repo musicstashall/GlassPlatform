@@ -8,7 +8,7 @@
 | | |
 |---|---|
 | Модулей решения | **13** |
-| Файлов `*Hooks.cpp` в `GlassCore` | **33** |
+| Файлов `*Hooks.cpp` в `GlassCore/src/Hooks` | **37** (32 + 5 в подкаталогах) |
 | Контролы / popup-семейства `WndCompat` | **21 / 4** |
 | Списки attach / block / built-in | **64 / 21 / 55** |
 | `InjectProcessMap::Slot` / `TrayXamlPolicy.v4` | **176 B / 108 B** |
@@ -20,7 +20,7 @@
 |---|---|---|
 | 01 | [Обзор 13 модулей и граф границ доверия](01-overview) | Mermaid · зоны A / B / C1 / C2 |
 | 02 | [Вход в процесс, Gate R7 и CoreWindow-ветвление](02-init) | Mermaid · `flowchart` |
-| 03 | [33 модуля перехвата, IATRegistry и PaintDispatcher](03-hooks-pipeline) | Mermaid · `flowchart` |
+| 03 | [37 файлов реализации хуков, IATRegistry и PaintDispatcher](03-hooks-pipeline) | Mermaid · `flowchart` |
 | 04 | [Конвейер 32bpp, свечение текста и капсула GVT1](04-gdi-32bpp) | Mermaid · `flowchart` |
 | 05 | [`GlassAttachGate`, 6 ролей `WindowClassifier`, 21 + 4 обработчика](05-window-classifier) | Mermaid · `flowchart` |
 | 06 | [Explorer WinUI 3 IXDE (Zone 3/4) и 6 поверхностей TaskbarCompat](06-win11-xaml) | Mermaid · стек слоёв |
@@ -31,8 +31,8 @@
 | 11 | [GlassShellExt, LogViewer и GlassSettings · режимы служб и задач](11-tools) | — |
 | 12 | [Сборка, 5 MSI-пакетов установщика и подпись](12-build-signing) | — |
 | 13 | [Текстуры стекла OpenGlass и ReflectionTextureService](13-openglass-textures) | Mermaid · `flowchart` |
-| 14 | [UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators) | — |
-| 15 | [`SetWindowBackdrop`: эффекты, обрезка «ушей» (Win10) и анимация переходов](15-set-window-backdrop) | Mermaid · 5 диаграмм (`flowchart`, `sequenceDiagram`) + схема геометрии |
+| 14 | [UI-индикатор TaskbarCompat и смысл `DiagTaskbar` (GlassSettings)](14-glasssettings-ui-indicators) | — |
+| 15 | [`SetWindowBackdrop`: эффекты, обрезка «ушей» (Win10) и анимация переходов](15-set-window-backdrop) | Mermaid · flowchart; геометрия `rcBlur` описана в тексте |
 
 ## Где что лежит: сайт и GitHub
 

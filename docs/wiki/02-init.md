@@ -17,7 +17,7 @@ flowchart TD
   F --> W["WaitExit"]
   E -->|"Нет → обычное HWND"| G{"explorer 11?<br/>IXDE trigger"}
   G -->|"Да (11)"| H["ExplorerCompat + TaskbarCompat<br/>Win11 IXDE Lazy"]
-  G -->|"Нет"| I["GlassCore 33 Hooks<br/>+ WndCompat 21 Controls"]
+  G -->|"Нет"| I["GlassCore 37 `*Hooks.cpp`<br/>+ WndCompat 21 Controls"]
   I --> J["Paint + Subclassing"]
   H --> W
 

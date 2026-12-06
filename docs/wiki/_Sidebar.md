@@ -13,7 +13,7 @@
 - [15 · `SetWindowBackdrop` (эффекты, Win10, анимация)](15-set-window-backdrop)
 - [10 · Чистая выгрузка](10-unload)
 - [11 · Инструменты и оболочка](11-tools)
-- [14 · UI-индикаторы неудачи патчинга панели (GlassSettings)](14-glasssettings-ui-indicators)
+- [14 · TaskbarCompat: смысл `DiagTaskbar`](14-glasssettings-ui-indicators)
 - [12 · Сборка и подпись](12-build-signing)
 - [13 · OpenGlass · текстуры](13-openglass-textures)
 

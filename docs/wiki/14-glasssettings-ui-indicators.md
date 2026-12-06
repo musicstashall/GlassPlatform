@@ -1,47 +1,41 @@
-# 14 · UI-индикаторы неудачи патчинга панели задач (GlassSettings)
+# 14 · UI-индикатор TaskbarCompat и пределы `DiagTaskbar`
 
-На странице «Процессы» (`InjectRuntimeModuleTable`) таблица процесс × модуль показывает
-точки по `ModuleBits` (модуль загружен) и цвет beacon'а процесса (Active / Rejected /
-Residual). До fix'а PR #39 колонка «Task» (TaskbarCompat) показывала зелёную точку,
-когда модуль загружен, даже если IXDE / XAML VisualTree не активировался и патчи
-панели задач не применялись. Все подсистемы считались «запущенными», хотя панель
-терпела неудачу.
+В таблице «Процессы» (`InjectRuntimeModuleTable`) ячейка «Task» использует два поля
+`InjectProcessMap`: `ModuleBits.Taskbar` и `DiagFlags.Taskbar`. Если модуль загружен,
+а диагностический флаг не установлен, UI окрашивает точку в предупреждающий цвет и
+показывает tooltip `Runtime_TaskbarIxdeNotActive`.
 
-## Сигнатура бага в данных
+## Что именно показывает флаг
 
-| Поле | Значение | Смысл |
-|------|----------|-------|
-| `ModuleBits.Taskbar` | `1` | TaskbarCompat DLL загружена в процессе |
-| `DiagFlags.Taskbar` | `0` | IXDE / XAML VisualTree не активирован — патчи не применены |
+| Поле | Значение | Подтверждённый смысл |
+|---|---:|---|
+| `ModuleBits.Taskbar` | `1` | DLL `TaskbarCompat` загружена в процессе |
+| `DiagFlags.Taskbar` | `1` | Флаг опубликован при завершении `TaskbarCompat_Initialize` или повторно выставлен `GlassCompat` по факту загруженного модуля |
+| `DiagFlags.Taskbar` | `0` | Флаг сейчас не опубликован; само по себе это не устанавливает, успешен ли TAP/`Advise` |
 
-Итого: зелёная точка в таблице, но панель без патчей. Было невидимо в главной таблице;
-виделось только в детальном диалоге подсистем (строка «XAML VisualTree» без точки).
+`DiagLifecycleTaskbar` — alias того же `DiagTaskbar`, а не независимый `IXDE_OK`.
+`TaskbarCompat_Initialize` выставляет флаг после setup, а
+`GlassCompat::RepublishDiagFlagsFromLoadedModules` выставляет его, если `TaskbarCompat`
+загружен. Поэтому `DiagFlags.Taskbar == 1` **не доказывает**, что `AdviseVisualTreeChange`
+успешен или что XAML-патчи применены; `0` также не является однозначной сигнатурой сбоя TAP.
+В `InjectProcessMap` для этого UI-пути нет отдельного бита успешного IXDE/TAP.
 
-## Индикатор
-
-Если `ModuleBits.Taskbar == 1` и `DiagFlags.Taskbar == 0`, точка в колонке «Task»
-окрашивается в `ProcessStatusColors.Starting` (#E6BE00 — жёлто-оранжевый) с
-tooltip'ом `Runtime_TaskbarIxdeNotActive`:
+Условие warning в `InjectRuntimeModuleTable` — `ModuleBits.Taskbar == 1` и
+`DiagFlags.Taskbar == 0`. При нём используется `ProcessStatusColors.Starting` (`#E6BE00`)
+и tooltip:
 
 - en: *"TaskbarCompat module loaded, but XAML VisualTree (IXDE) subsystem is not active — taskbar patches were not applied"*
 - ru: *"Модуль TaskbarCompat загружен, но подсистема XAML VisualTree (IXDE) не активирована — патчи панели задач не применены"*
 
-`RowVisual.AppliedDiagFlags` добавлен в отслеживание изменений строки, так что
-перерисовка точки происходит автоматически при смене `DiagFlags` (например, после
-повторного запуска платформы, когда IXDE стартует).
+Текст tooltip описывает предполагаемую причину, а не проверенное состояние TAP. Успешный
+`RetryPendingSession` публикует watcher и возобновляет таймеры патчей, но не меняет
+`DiagTaskbar`; точка не зеленеет только из-за успешного retry. `RowVisual.AppliedDiagFlags`
+обеспечивает перерисовку при фактическом изменении флага.
 
 ## Связанные правки
 
-- `TaskbarCompat/xaml/XamlDiagInit.cpp` — убран `g_tapPathReady`-guard в
-  `NotifyTrayTrackBarHwnd` / `NotifyContentBridgeWindow`, убран сброс
-  `g_ixdeSurfaceInterestOrKick` в `PrepareXamlDiagnostics`, добавлен
-  `ScheduleIxdeThreadIfPossible()` в конце `PrepareXamlDiagnostics`.
-- `TaskbarCompat/xaml/TaskbarTapSite.cpp` — `SetSiteImpl(nullptr)` вызывает
-  `ShutdownActiveWatcher()` до выпуска `m_site`, чтобы `objectCount` обнулялся и
-  `TaskbarCompat` выгружался после стопа.
-- `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` — `EndProcess` теперь
-  `CloseMainWindow()` → `WaitForExit(3000 мс)` → `Kill(entireProcessTree: false)`;
-  добавлен `RestartExplorerIfNeeded()` (явный запуск `explorer.exe` после завершения,
-  как в Диспетчере задач).
+- `TaskbarCompat/xaml/XamlDiagInit.cpp` — настройка IXDE scheduling и жизненного цикла.
+- `TaskbarCompat/xaml/TaskbarTapSite.cpp` — активная/pending TAP-сессия, retry `Advise` и cleanup; см. [раздел 06](06-win11-xaml).
+- `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` — условие warning для ячейки Task.
 
-Источник: PR #39, ветка `arena/388a24d9-glassplatform` · ← [10](10-unload) · → [11](11-tools)
+Исторический контекст: PR #39 · ← [10](10-unload) · → [11](11-tools)

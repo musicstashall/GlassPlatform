@@ -48,4 +48,18 @@ flowchart BT
 `kIncreasedCornerRadiusDip = 16`, `MaxRound = h/2`, `kZonePadXMaxRound = 12`.
 Симулятор панели задач с живым переключением этих трёх параметров есть только на сайте.
 
+## Повтор установки TAP после ошибки `Advise`
+
+Если `AdviseVisualTreeChange` не проходит после коротких повторов, `TaskbarTapSite` сохраняет
+watcher и `IVisualTreeService3` в `g_pendingWatcher` / `g_pendingVts` и ставит повтор. Таймер
+`kTrayIxdeRetryTimerId` и `WM_GLASS_TASKBAR_IXDE_RETRY` (`WM_APP + 0x907`) вызывают
+`RetryPendingSession` на marshal-окне; backoff — `2 → 4 → 8 → 16 → 20` секунд. Успешный
+`Advise` публикует активную TAP-сессию и возобновляет таймеры патчей. Если stash отсутствует,
+retry запускает прежний IXDE-install burst.
+
+При остановке активная и pending-сессии проходят cleanup: `RestoreAllFills`, defensive
+`UnadviseVisualTreeChange` и `Release`. Если stash в этот момент занят `SetSite`/retry,
+его убирает владеющий поток через stop-check. Диагностический `DiagTaskbar` этот retry не
+обновляет; его смысл и ограничение описаны в [разделе 14](14-glasssettings-ui-indicators).
+
 Источник: [docs.html · раздел 06](https://glass-platform.ru/docs.html) · ← [05](05-window-classifier) · → [07](07-appcontainer)

@@ -35,9 +35,9 @@ flowchart TB
 | 7 | Mica | legacy Mica attribute на build 22001–22620; `DWMSBT_MAINWINDOW` на build 22621+ |
 | 8 | Mica Alt | `DWMSBT_TABBEDWINDOW` на Windows 11 build 22621+ |
 
-UI предлагает ET 0–8 на Windows 11 и ограничивает диапазон 0–4 на Windows 10. Default root — ET 6 на Windows 11 и ET 4 на Windows 10; popup default — ET 5 и ET 4 соответственно. В SWCA-движке явно записанные ET 5–8 на более старой ОС сводятся к legacy Acrylic; это не включает недоступные системные материалы DWM. Для ET 6–8 `GradientColor` не используется, когда выбран системный backdrop. Для ET 7 текущие guards записывают legacy Mica attribute на build 22001–22620 и `DWMSBT_MAINWINDOW` с build 22621; build 22000 находится вне обеих веток записи атрибутов.
+UI предлагает ET 0–8 на Windows 11 и ограничивает диапазон 0–4 на Windows 10. Default root — ET 6 на Windows 11 и ET 4 на Windows 10; popup default — ET 5 и ET 4 соответственно. На Win10 явно записанные ET 5–8 сводятся к legacy Acrylic. На Win11 ET 6/8 переходят на Acrylic до build 22621; для ET 7 legacy Mica attribute записывается на build 22001–22620, а `DWMSBT_MAINWINDOW` — с build 22621. Build 22000 не попадает ни в одну ветку записи Mica-атрибута и не переводится кодом в Acrylic fallback. Для ET 6–8 `GradientColor` не используется, когда выбран системный backdrop.
 
-`GradientColor` хранится в реестре как `AARRGGBB`; перед передачей в SWCA цвет преобразуется в формат `ACCENT_POLICY`. Для root цвета и эффект могут различаться между визуально активным и неактивным окном. Значение в `Root\Active` / `Root\Inactive` имеет приоритет, отсутствующее — читается из `Root\`.
+`GradientColor` хранится в реестре как `AARRGGBB`; перед передачей в SWCA цвет преобразуется в формат `ACCENT_POLICY`. Для root цвета и эффект могут различаться между визуально активным и неактивным окном. `SeparateActiveInactive=1` включает раздельное чтение, `0` — только `Root\`; если значение отсутствует, наличие state-specific параметров включает автоопределение. В раздельном режиме `Root\Active` / `Root\Inactive` имеет приоритет, отсутствующее значение читается из `Root\`.
 
 ## Root backdrop и OpenGlass
 
@@ -49,9 +49,9 @@ UI предлагает ET 0–8 на Windows 11 и ограничивает д�
 | 1 | активный DWM/OpenGlass pipeline | DWM-путь backdrop и оформление рамки |
 | 2 | backdrop разрешён, DWM/OpenGlass pipeline не активен | SWCA-путь и root-параметры `Active` / `Inactive` |
 
-При включённом OpenGlass Win10 Explorer сохраняет принадлежащую ему non-client рамку. Это не запрещает Glass применить настроенный DWM root-backdrop: сброс DWM blur/frame, который мог бы затронуть OpenGlass, пропускается, а Glass включает только свой требуемый эффект. При Stop Glass снимает только DWM blur, помеченный `GlassPlatform.Win10DwmBlurApplied`; margins и NC-атрибуты OpenGlass не сбрасываются.
+Для Win10 Explorer shell root `ShouldPreserveWin10ExplorerChromeForOpenGlass` возвращает true при `RootBackdropMode=1` либо активном OpenGlass backdrop pipeline; тогда SWCA setters и связанные пути обрезки завершаются, а `RelinquishGlassRootToOpenGlass` очищает локальные Glass timer/cache/tracking. Это не означает, что DWM apply path пропускает reset: в Win10 DWM-ветке `OnRootDwmBackdropApplyImpl` продолжает выполнять blur/frame calls и помечает успешно включённый Glass blur свойством `GlassPlatform.Win10DwmBlurApplied`. `OnRootDetach` отключает только DWM blur с этим маркером; margins и NC-атрибуты OpenGlass этим cleanup-путём не сбрасываются.
 
-Root-параметры оформляются по состоянию окна (`Root\Active`, `Root\Inactive` с fallback в `Root\`). `SeparateActiveInactive` задаёт режим явно; если ключ отсутствует, наличие параметров в этих подразделах включает чтение по состояниям. `CornerType` хранится в `Root\` и относится к Windows 11.
+Root-параметры оформляются по визуальному состоянию окна (`Root\Active`, `Root\Inactive`) только при раздельном режиме: `SeparateActiveInactive=1` включает его, `0` оставляет чтение из `Root\`, а при отсутствии флага режим определяется по наличию state-specific параметров. В раздельном режиме отсутствующие значения наследуются из `Root\`. `CornerType` хранится в `Root\` и относится к Windows 11.
 
 ```mermaid
 flowchart TD
@@ -60,9 +60,14 @@ flowchart TD
   M -->|"1 · DWM / OpenGlass"| DWM["Применить DWM root backdrop; сохранить chrome OpenGlass"]
   M -->|"2 · SWCA"| R["RootSwcaRegistryQuery: Active/Inactive → Root"]
   R --> E{"EffectType и build ОС"}
-  E -->|"SWCA-эффект"| S["SetWindowBackdrop · SWCA ACCENT_POLICY"]
-  E -->|"ET 6–8, поддерживается ОС"| W["DWM system backdrop attribute"]
-  E -->|"Win10 acrylic"| W10["Blur-rect для framed root; acrylic kick при необходимости"]
+  E -->|"Win10 · ET 1..4; Win11 · ET 1..5"| S["SetWindowBackdrop · SWCA ACCENT_POLICY"]
+  E -->|"Win11 · ET 6/8 · build 22621+"| W["DWM system backdrop attribute<br/>TRANSIENT / TABBED"]
+  E -->|"Win11 · ET 7 · build 22621+"| W7["DWM system backdrop attribute<br/>MAINWINDOW"]
+  E -->|"Win11 · ET 7 · 22001..22620"| MICA["Legacy Mica attribute 1029"]
+  E -->|"Win11 · ET 6/8 до 22621"| F["SWCA Acrylic fallback"]
+  E -->|"Win11 · ET 7 · build 22000"| N["Ни backdrop attribute не записывается;<br/>Acrylic fallback не выбирается"]
+  E -->|"Win10 · явно задан ET 5..8"| F10["Legacy Acrylic fallback"]
+  E -->|"Win10 · ET 1..4"| W10["Blur-rect для eligible framed root;<br/>Acrylic kick при необходимости"]
 ```
 
 `RootBackdropLiveReload` обновляет runtime policy и запускает sweep в injected-процессах. Live OFF не снимает hooks/subclass: они остаются установленными, но backdrop-scoped визуальные хуки и состояние контролов обновляются. Stop — отдельное полное снятие.
@@ -73,11 +78,11 @@ flowchart TD
 
 ### Win11 SWCA и системные материалы
 
-Для подходящих окон ET 4/5 добавляется acrylic NC-titlebar с отложенным reassert после активации. ET 6–8 используют системный DWM backdrop там, где он поддерживается; при недоступной комбинации движок выбирает fallback из `SwcaBackdrop`. Полный алгоритм: [15 · `SetWindowBackdrop`](15-set-window-backdrop).
+Для eligible root окон SWCA ET 4/5 добавляется acrylic NC-titlebar с отложенным reassert. ET 6/8 используют системный DWM backdrop с build 22621, а ET 7 — legacy Mica attribute на 22001–22620 и `DWMSBT_MAINWINDOW` с 22621; build 22000 остаётся без записи backdrop-атрибута и без Acrylic fallback. Полный алгоритм: [15 · `SetWindowBackdrop`](15-set-window-backdrop).
 
 ## Другие разделы
 
-- Popup-эффекты (`Menu`, `DropDown`, `ToolTip`) используют локальные параметры и fallback к корню. Их default: ET 5 на Windows 11, ET 4 на Windows 10.
+- Popup-эффекты (`Menu`, `DropDown`, `ToolTip`) используют локальные параметры и fallback к корню. Их default: ET 5 на Windows 11, ET 4 на Windows 10. На Windows 11 build 22621+ системный ET 6–8 для popup вне flyout-пути заменяется SWCA Acrylic, если root policy не SWCA; ET 7/8 без tint может использоваться без modern recipe bit.
 - Для XAML-панели задач действует отдельная шкала `Tray\Xaml\EffectType`: 0 — выключено, 1 — прозрачный, 2 — сплошной, 3 — blur, 4 — acrylic, 5 — системный.
 - `Root\StateTintAnimation` включает плавный переход тинта между активным и неактивным состояниями; длительность задаёт `Root\StateTintAnimationDuration`. Учитываются поддерживаемый для эффекта/ОС путь и системная настройка анимации клиентской области.
 

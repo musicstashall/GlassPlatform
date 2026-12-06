@@ -15,7 +15,7 @@ flowchart TB
 
   subgraph B["ZONE B · Win32 Process Gateway + Hook Engine"]
     COMPAT["GlassCompat.dll<br/>Gate R7 · ExecuteShutdown"]
-    CORE["GlassCore.dll<br/>33 Hooks · PaintDispatcher · GVT1"]
+    CORE["GlassCore.dll<br/>37 *Hooks.cpp · PaintDispatcher · GVT1"]
     WND["WndCompat.dll<br/>21 Controls · 4 Popups"]
   end
 
@@ -56,7 +56,7 @@ flowchart TB
 |---|---|---|
 | `GlassHost` | `Rundll32.exe` (x64 + x86) | Двухархитектурный хост: `WH_CBT`/`WH_CALLWNDPROC`, `HostAlive`, `InjectProcessMap.v2` |
 | `GlassCompat` | `GlassCompat.dll` | Gate R7, CoreWindow-ветвление, ленивая загрузка Win11 DLL, `ExecuteShutdown` |
-| `GlassCore` | `GlassCore.dll` | 33 `*Hooks.cpp`, `IATRegistry`, `PaintDispatcher` (4 канала), `GlobalTextGlow`, `GVT1` |
+| `GlassCore` | `GlassCore.dll` | 37 файлов `*Hooks.cpp` в `src/Hooks` (32 + 5 в подкаталогах), `IATRegistry`, `PaintDispatcher` (4 канала), `GlobalTextGlow`, `GVT1` |
 | `WndCompat` | `WndCompat.dll` | `WindowClassifier`, `GlassAttachGate`, 21 контрол и 4 перехватчика popup/меню |
 | `ExplorerCompat` | `ExplorerCompat.dll` | Win11 WinUI 3 IXDE (Zone 3/4 Explorer), `RestoreExplorerChrome` при выгрузке |
 | `TaskbarCompat` | `TaskbarCompat.dll` | Панель и смежные XAML-поверхности, `BorderDrawMode` 0/1, `SeparateZones`, `CornerType 0..5` |
