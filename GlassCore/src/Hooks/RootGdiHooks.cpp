@@ -2137,33 +2137,22 @@ namespace GlassCore::Root
                 {
                     RECT clip{};
                     const int clipType = GetClipBox(hdc, &clip);
-                    if (clipType > NULLREGION)
-                    {
-                        HGDIOBJ blackBrush = GetStockObject(BLACK_BRUSH);
-                        const HGDIOBJ oldBrush = blackBrush ? SelectObject(hdc, blackBrush) : nullptr;
-                        if (oldBrush && oldBrush != HGDI_ERROR)
-                        {
-                            const auto restoreBrush = wil::scope_exit([&] { SelectObject(hdc, oldBrush); });
-                            const BOOL result = o(hdc, left, top, right, bottom);
-                            DebugLog(
-                                DBG_NORMAL,
-                                L"[GlassCore][Root][DialogFooter] USER32 Rectangle black fill "
-                                L"hwnd=%p hdc=%p rect=[%d,%d,%d,%d] clipType=%d clip=[%ld,%ld,%ld,%ld] result=%d",
-                                hWnd,
-                                hdc,
-                                left,
-                                top,
-                                right,
-                                bottom,
-                                clipType,
-                                clip.left,
-                                clip.top,
-                                clip.right,
-                                clip.bottom,
-                                result);
-                            return result;
-                        }
-                    }
+                    DebugLog(
+                        DBG_NORMAL,
+                        L"[GlassCore][Root][DialogFooter] USER32 Rectangle skipped "
+                        L"hwnd=%p hdc=%p rect=[%d,%d,%d,%d] clipType=%d clip=[%ld,%ld,%ld,%ld] result=1",
+                        hWnd,
+                        hdc,
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        clipType,
+                        clip.left,
+                        clip.top,
+                        clip.right,
+                        clip.bottom);
+                    return TRUE;
                 }
             }
 

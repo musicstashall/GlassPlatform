@@ -1867,12 +1867,13 @@ pattern bitmap не извлекались и не считаются чёрны
 
 Реализована точечная Glass-подмена: только для Glass-allowed root `#32770`,
 вызова из USER32, `MM_TEXT`, full-width rect до низа клиента с pattern brush и
-`PS_NULL` временно выбирается stock `BLACK_BRUSH`, затем вызывается исходный
-`Rectangle` и кисть восстанавливается. Clip и порядок рисования сохраняются;
-alpha-footer renderer не добавлен. Хук Rectangle включён в Paint и DC каналы
-USER32-класса `#32770`; остальные вызовы проходят как прежде. Следующий Debug
-лог должен показать `[GlassCore][Root][DialogFooter]` при срабатывании.
+`PS_NULL` исходный `Rectangle` пропускается, возвращается `TRUE`. Кисть не
+меняется; чёрная база уже установлена root `WM_ERASEBKGND`. Alpha-footer
+renderer не добавлен. Хук Rectangle включён в Paint и DC каналы USER32-класса
+`#32770`; остальные вызовы проходят как прежде. При срабатывании логирует
+`[GlassCore][Root][DialogFooter] USER32 Rectangle skipped`.
 
-Debug probe после Win10-27 отключён по умолчанию. Source assertions и
+Debug probe после Win10-27 отключён по умолчанию. По подтверждению пользователя
+пропускаем сам `Rectangle`, не подменяем кисть. Source assertions и
 `git diff --check` проходят. Изменения отправляются в PR перед следующим
 Windows-тестом; Windows build/runtime агентом не выполнялись.
