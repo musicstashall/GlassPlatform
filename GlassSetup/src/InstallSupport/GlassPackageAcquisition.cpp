@@ -211,7 +211,13 @@ bool PrepareSetup(const GlassPackageCatalog::Asset& asset,const std::wstring& wo
                 GUID policy=WINTRUST_ACTION_GENERIC_VERIFY_V2;
                 const LONG status=WinVerifyTrust(nullptr,&policy,&trust);
                 trust.dwStateAction=WTD_STATEACTION_CLOSE;WinVerifyTrust(nullptr,&policy,&trust);
-                ok=status==ERROR_SUCCESS&&GlassProductInspect::FileHasSameSignerAsSetup(part);
+                // Like the installed controller, accept the self-signed release
+                // certificate only when it exactly matches the running Setup.
+                // No other trust failure is relaxed and no store is modified.
+                const bool publisherMatch=GlassProductInspect::FileHasSameSignerAsSetup(part);
+                ok=publisherMatch&&(status==ERROR_SUCCESS||status==static_cast<LONG>(CERT_E_UNTRUSTEDROOT));
+                InstallLog::LineFormat(L"Downloaded Setup Authenticode: status=0x%08lX, Setup publisher match=%u",
+                    static_cast<unsigned long>(status),publisherMatch?1u:0u);
                 if(!ok)error=L"Downloaded Setup failed Authenticode/expected publisher verification";
             }
         }
