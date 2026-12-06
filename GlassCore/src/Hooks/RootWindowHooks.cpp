@@ -1070,6 +1070,12 @@ namespace GlassCore::Root
         GlassCore::Root::RegisterDelphiGridPaintProvider();
         GlassCore::PaintDispatcher::RegisterGetDCProvider({ Root_OnGetDC, Root_OnReleaseDC });
         GlassCore::PaintDispatcher::RegisterCompatDCProvider({ Root_OnCreateCompatDC, Root_OnDeleteDC });
+#if defined(_DEBUG)
+        // Ручная диагностика GdiDrawStream. Включать только в тестовом процессе;
+        // не совмещать с product-detour того же экспорта (на Win10 build 18363 он используется продуктом).
+        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, true);
+#endif
         DebugLog(DBG_IMPORTANT, L"[GlassCore][Root] Startup: провайдеры PaintDispatcher зарегистрированы");
     }
 
@@ -1090,6 +1096,11 @@ namespace GlassCore::Root
         g_rootCompatDcStack.clear();
         GlassCore::BomeMemo::ClearSessions();
 
+#if defined(_DEBUG)
+        // Парный вызов к ручному включению выше; раскомментировать вместе с ним.
+        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, false);
+#endif
         DisableAllRootHooks();
         SetRootGdiShutdown(false);
         

@@ -127,6 +127,78 @@ namespace
             && WndCompat::IsWindowClass(hWnd, kTextVisualTuningDlgClass);
     }
 
+#if defined(_DEBUG)
+    [[nodiscard]] const wchar_t* DialogPaintMessageName(UINT msg) noexcept
+    {
+        switch (msg)
+        {
+        case WM_PAINT: return L"WM_PAINT";
+        case WM_ERASEBKGND: return L"WM_ERASEBKGND";
+        case WM_PRINTCLIENT: return L"WM_PRINTCLIENT";
+        case WM_CTLCOLORBTN: return L"WM_CTLCOLORBTN";
+        case WM_CTLCOLORDLG: return L"WM_CTLCOLORDLG";
+        case WM_CTLCOLORMSGBOX: return L"WM_CTLCOLORMSGBOX";
+        case WM_CTLCOLORSTATIC: return L"WM_CTLCOLORSTATIC";
+        case WM_CTLCOLORSCROLLBAR: return L"WM_CTLCOLORSCROLLBAR";
+        default: return nullptr;
+        }
+    }
+
+    [[nodiscard]] bool IsDialogPaintTraceWindow(HWND hWnd) noexcept
+    {
+        return WndCompat::IsWindowClass(hWnd, L"#32770")
+            || WndCompat::IsWindowClass(hWnd, L"TaskDialog");
+    }
+
+    void TraceDialogPaintMessage(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam,
+        const wchar_t* stage, HBRUSH originalBrush = nullptr, HBRUSH resultBrush = nullptr) noexcept
+    {
+        const wchar_t* msgName = DialogPaintMessageName(msg);
+        if (!msgName || !IsDialogPaintTraceWindow(hWnd))
+            return;
+
+        static thread_local ULONGLONG epoch = 0;
+        static thread_local unsigned budget = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (!epoch || now - epoch >= 1000)
+        {
+            epoch = now;
+            budget = 128;
+        }
+        if (!budget)
+            return;
+        --budget;
+
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        RECT clip{};
+        const int clipType = dc ? GetClipBox(dc, &clip) : ERROR;
+        const HWND child = (msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC)
+            ? reinterpret_cast<HWND>(lParam) : nullptr;
+        wchar_t childClass[96]{};
+        if (child)
+            GetClassNameW(child, childClass, _countof(childClass));
+        const HWND dcWindow = dc ? WindowFromDC(dc) : nullptr;
+        const HWND gaRoot = GetAncestor(hWnd, GA_ROOT);
+        LOGBRUSH originalInfo{};
+        const bool originalInfoOk = originalBrush
+            && GetObjectW(originalBrush, sizeof(originalInfo), &originalInfo) == sizeof(originalInfo);
+
+        DebugLog(DBG_NORMAL,
+            L"[WndCompat][DialogPaint] stage=%s msg=%s hwnd=0x%p gaRoot=0x%p dc=0x%p dcWnd=0x%p "
+            L"clipType=%d clip=[%ld,%ld,%ld,%ld] child=0x%p childClass=\"%s\" flags=0x%llX "
+            L"mode=%d glassAllowed=%d exStyle=0x%08X bk=0x%08X origBrush=0x%p origBrushOk=%d origStyle=%u origColor=0x%08X resultBrush=0x%p",
+            stage, msgName, hWnd, gaRoot, dc, dcWindow, clipType,
+            clip.left, clip.top, clip.right, clip.bottom, child, childClass,
+            static_cast<unsigned long long>(static_cast<ULONG_PTR>(lParam)),
+            static_cast<int>(WndCompat::WinEventHook_GetMode()),
+            GlassShared::GlassIsBackdropAllowedForHwnd(hWnd) ? 1 : 0,
+            static_cast<unsigned>(GetWindowLongPtrW(hWnd, GWL_EXSTYLE)),
+            static_cast<unsigned>(dc ? GetBkColor(dc) : CLR_INVALID), originalBrush,
+            originalInfoOk ? 1 : 0, static_cast<unsigned>(originalInfo.lbStyle),
+            static_cast<unsigned>(originalInfo.lbColor), resultBrush);
+    }
+#endif
+
     void PaintTextVisualTuningFooterBar(HWND hWnd, HDC hdc) noexcept
     {
         if (!hWnd || !hdc)
@@ -957,6 +1029,10 @@ namespace
             return 0;
         }
 
+#if defined(_DEBUG)
+        TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"dispatch");
+#endif
+
         // CtrlNotifySink (DirectUI-контейнеры проводника, в т.ч. top-level с Root_Attach):
         // root-обработка не нужна, пропускаем только WM_COMMAND (CBN_DROPDOWN → ComboLBox_Attach)
         // и WM_NCDESTROY (снятие с реестра g_rootWindows). Фильтр обязан стоять НИЖЕ
@@ -1213,6 +1289,9 @@ namespace
                         clipRect.right - clipRect.left,
                         clipRect.bottom - clipRect.top,
                         BLACKNESS);
+#if defined(_DEBUG)
+                    TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=glass-black-erase");
+#endif
                     if (savedDc != 0)
                         RestoreDC(hdc, savedDc);
                     return 1;
@@ -1269,6 +1348,8 @@ namespace
                 SetBkColor(hdc, 0);
             const LRESULT resultBrush = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
 #if defined(_DEBUG)
+            TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=black-brush",
+                reinterpret_cast<HBRUSH>(originalBrush), reinterpret_cast<HBRUSH>(resultBrush));
             if (isMemo)
                 LogDelphiMemoCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc,
                     originalBrush, resultBrush, memoOriginalBk, memoOriginalMode);
@@ -1345,6 +1426,9 @@ namespace
                 clipRect.right - clipRect.left,
                 clipRect.bottom - clipRect.top,
                 BLACKNESS);
+#if defined(_DEBUG)
+            TraceDialogPaintMessage(hWnd, uMsg, wParam, lParam, L"handled=glass-black-printclient");
+#endif
             return TRUE;
         }
 

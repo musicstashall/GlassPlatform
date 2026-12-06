@@ -1716,3 +1716,57 @@ WM_ERASEBKGND/WM_PRINTCLIENT. Отсутствие последних не ис�
 изменять цвета футера. Нельзя объявлять DrawThemeParentBackground невызванным
 по внешнему виду кнопки. Также RGB без alpha не доказывает непрозрачность.
 Исходный лог удалён после сохранения результатов; изображение не удалялось.
+
+### Dialog footer ownership probe (Win10)
+
+Кадр `button-2.jpg` показывает кнопки с локализованными подписями «Прервать»,
+«Повтор», «Пропустить». Это похоже на стандартный Abort/Retry/Ignore dialog
+(`MessageBox`/`#32770`), но crop не позволяет отличить его от TaskDialog или
+самописного диалога. Поиск исходников не нашёл универсального renderer/footer
+для диалогов. Единственный явный footer painter в WndCompat —
+`PaintTextVisualTuningFooterBar` (`RootSubclass.cpp`): только внутреннее окно
+GlassSettings `GlassSettingsTextVisualTuningDlg`, `WM_ERASEBKGND`, тема
+`Explorer::ControlPanel`, part 12, нижние 45 px. Это не следует переносить на
+обычные диалоги.
+
+Другие потенциальные владельцы/подложки:
+- `RootSubclassProcShared` чёрнит клиентский DC подходящего root на
+  `WM_ERASEBKGND`; для `WM_CTLCOLORDLG`/`WM_CTLCOLORBTN` возвращает
+  `BLACK_BRUSH`; подходящий `WM_PRINTCLIENT(PRF_CLIENT)` также заливает clip
+  чёрным. Все три — общая политика окна, не выделенный footer painter.
+- `RootWindowHooks::ClassifyRootWindow` назначает `USER32.dll!CreateSolidBrush`
+  для USER32/#32770; при paint root включает IAT hooks точки входа процесса.
+  `RootGdiHooks.cpp` меняет системные цвета/кисти под Glass. Значит стандартный
+  dialog manager/EXE остаётся возможным владельцем заливки.
+- `DirectUIHooks::My_DrawThemeBackgroundEx` для theme class `TaskDialog`
+  возвращает `BLACKNESS` вместо темы на `(part 1 или 8, state 0)`. Если окно
+  окажется TaskDialog, это конкретный перехваченный theme path, который надо
+  сопоставить с фактическим rect/WindowFromDC; сам crop этого не доказывает.
+
+Восстановлены ручные парные комментарии `SetEnabled(DDH_GdiDrawStream, true/false)`
+в `RootWindowHooks::Startup/Shutdown`. По умолчанию probe остаётся отключён.
+Не включать его одновременно с product-detour того же экспорта; проверить
+ограничение для тестовой ОС/build перед раскомментированием.
+
+Добавлена только Debug-диагностика, без изменения поведения:
+- `[WndCompat][DialogPaint]` записывает `#32770`/`TaskDialog` и сообщения
+  `WM_PAINT`, `WM_ERASEBKGND`, `WM_PRINTCLIENT`, `WM_CTLCOLOR*`; включает HWND,
+  DC/WindowFromDC, clip, режим/Glass backdrop и исходную/возвращённую кисть.
+  Маркеры `handled=glass-black-erase`, `handled=glass-black-printclient` и
+  `handled=black-brush` точно отмечают наши короткие чёрные пути.
+- `[GlassCore][DirectUI][DialogPaint] DTBEx` для TaskDialog добавляет caller,
+  DC/window, part/state/rect и флаг `glassBlackout`.
+- существующий `[GlassCore][UxTheme]` лог `DrawThemeBackground` уже показывает
+  тему/part/state на passthrough; stream probe — caller и HWND для внутренних
+  GDI stream вызовов.
+
+Дальнейший захват: Debug x64, на тестовой машине открыть тот же диалог,
+дождаться начального кадра, затем отдельно вызвать repaint футера (например,
+перекрыть/открыть окно) и навести pointer на кнопку. Сопоставить строки по
+HWND и времени. Если `#32770` + `WM_ERASEBKGND` имеет маркер black-erase,
+подложку для root создаёт политика RootSubclass; если его нет, проверить
+`WM_CTLCOLORDLG` и USER32 brush/GDI stream; если `TaskDialog` — сравнить DTBEx
+part/rect с областью footer на скриншоте. Не включать все DDH слоты сразу:
+продукт уже перехватывает некоторые те же exports. Windows build/runtime здесь
+не выполнялись; точный владелец конкретного footer ещё не доказан без нового
+теста и корреляции HWND/rect.
