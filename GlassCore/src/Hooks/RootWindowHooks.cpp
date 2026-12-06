@@ -1071,14 +1071,10 @@ namespace GlassCore::Root
         GlassCore::PaintDispatcher::RegisterGetDCProvider({ Root_OnGetDC, Root_OnReleaseDC });
         GlassCore::PaintDispatcher::RegisterCompatDCProvider({ Root_OnCreateCompatDC, Root_OnDeleteDC });
 #if defined(_DEBUG)
-        // Трассировка GDI-заливок/копий для поиска владельца фона диалога:
-        // раскомментировать этот SetEnabled и парный false в Shutdown.
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_DialogSurfaceProbe, true);
-        // Отдельный raw GdiDrawStream probe (не включать при product-detour того же экспорта;
-        // в частности, проверить build на Win10 18363 перед включением).
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, true);
+        // Win10-26: следующий capture точечно проверяет brush/pen/clip вызова USER32 Rectangle.
+        // Остальные raster-слоты и GdiDrawStream оставляем выключенными.
+        (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+            GlassCore::Hooks::DebugDetourHooks::DDH_Rectangle, true);
 #endif
         DebugLog(DBG_IMPORTANT, L"[GlassCore][Root] Startup: провайдеры PaintDispatcher зарегистрированы");
     }
@@ -1101,11 +1097,9 @@ namespace GlassCore::Root
         GlassCore::BomeMemo::ClearSessions();
 
 #if defined(_DEBUG)
-        // Парный выключатель для выбранного выше ручного зонда; включать только ту же маску.
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_DialogSurfaceProbe, false);
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, false);
+        // Парное отключение точечного Rectangle probe из Startup.
+        (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+            GlassCore::Hooks::DebugDetourHooks::DDH_Rectangle, false);
 #endif
         DisableAllRootHooks();
         SetRootGdiShutdown(false);

@@ -40,7 +40,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
     // --- Пиксельные копии и заливки (GDI / user32) ---
     inline constexpr uint64_t DDH_BitBlt = 1ull << 6;
     inline constexpr uint64_t DDH_PatBlt = 1ull << 9;
-    inline constexpr uint64_t DDH_Rectangle = 1ull << 27; // gdi32: Rectangle (тест UpDown buddy chrome)
+    inline constexpr uint64_t DDH_Rectangle = 1ull << 27; // gdi32: Rectangle (UpDown / dialog-surface diagnostics)
     inline constexpr uint64_t DDH_FillRect = 1ull << 28;  // user32: FillRect
     inline constexpr uint64_t DDH_StretchBlt = 1ull << 29; // gdi32: StretchBlt
 
