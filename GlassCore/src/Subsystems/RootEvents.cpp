@@ -655,6 +655,42 @@ namespace GlassCore::Root
 
     namespace
     {
+        [[nodiscard]] bool ClearGlassOwnedWin10DwmBlur(HWND hRoot) noexcept
+        {
+            if (Shared::SystemHelper::g_buildNumber >= 22000
+                || !hRoot
+                || !IsWindow(hRoot)
+                || GetPropW(hRoot, kWin10DwmBlurAppliedProp) == nullptr)
+            {
+                return false;
+            }
+
+            // При применении root backdrop Glass включил DWM_BB_ENABLE. На detach снимаем только
+            // этот отслеживаемый эффект, не сбрасывая margins и NC-атрибуты OpenGlass.
+            DWM_BLURBEHIND blur{};
+            blur.dwFlags = DWM_BB_ENABLE;
+            blur.fEnable = FALSE;
+            const HRESULT hr = DwmEnableBlurBehindWindow(hRoot, &blur);
+            const bool cleared = SUCCEEDED(hr);
+            if (cleared)
+            {
+                RemovePropW(hRoot, kWin10DwmBlurAppliedProp);
+                (void)RedrawWindow(
+                    hRoot,
+                    nullptr,
+                    nullptr,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            }
+
+            DebugLog(
+                DBG_IMPORTANT,
+                L"[GlassCore][Root] DwmBlurBehind teardown hwnd=0x%p hr=0x%08X markerCleared=%u",
+                hRoot,
+                hr,
+                cleared ? 1u : 0u);
+            return cleared;
+        }
+
         void RelinquishGlassRootToOpenGlass(HWND hRoot) noexcept
         {
             // Останавливаем Glass-таймер и убираем только локальные SWCA animation/blur-rect
@@ -665,12 +701,11 @@ namespace GlassCore::Root
             if (!Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
                 return;
 
-            // Маркер DWM blur сохраняем для следующего применения Glass; сбрасываем лишь
-            // Glass tracking и сигнатуру SWCA, оставляя OpenGlass без изменений.
+            // Сбрасываем только tracking Glass; эта функция не меняет состояние DWM/SWCA.
             Shared::RootBackdropPolicy::NotifyGlassClearedRootBackdrop(hRoot);
             DebugLog(
                 DBG_IMPORTANT,
-                L"[GlassCore][Root] relinquish Win10 Explorer root to OpenGlass without DWM/SWCA reset hwnd=0x%p",
+                L"[GlassCore][Root] relinquish Win10 Explorer root to OpenGlass; cleared Glass tracking hwnd=0x%p",
                 hRoot);
         }
 
@@ -1854,7 +1889,18 @@ namespace GlassCore::Root
             return;
         }
 
-        if (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot))
+        const bool preserveWin10ExplorerChrome =
+            Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
+        const bool win10ExplorerRoot =
+            Shared::SystemHelper::g_buildNumber < 22000
+            && Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot);
+        if (win10ExplorerRoot)
+        {
+            // Glass включил Win10 DWM blur для root backdrop. На detach снимаем этот эффект,
+            // не трогая настройки nonclient frame, которыми владеет OpenGlass.
+            (void)ClearGlassOwnedWin10DwmBlur(hRoot);
+        }
+        if (preserveWin10ExplorerChrome)
         {
             RelinquishGlassRootToOpenGlass(hRoot);
             return;
@@ -2045,8 +2091,6 @@ namespace GlassCore::Root
         const bool isTray = IsShellTrayWindowClass(hRoot);
         const bool preserveWin10ExplorerChrome =
             Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hRoot);
-        if (preserveWin10ExplorerChrome)
-            RelinquishGlassRootToOpenGlass(hRoot);
 
         // Tray игнорирует NoBackdrop, но не InjectionMode; root — Full + NoBackdrop.
         const bool allowed = isTray
@@ -2065,8 +2109,14 @@ namespace GlassCore::Root
 
         if (!allowed)
         {
-            if (Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot))
+            // Сначала teardown: нельзя снимать Glass applied-state marker до очистки DWM blur,
+            // даже если nonclient chrome Explorer остаётся под управлением OpenGlass.
+            if (preserveWin10ExplorerChrome
+                || Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hRoot)
+                || GetPropW(hRoot, kWin10DwmBlurAppliedProp) != nullptr)
+            {
                 OnRootDetach(hRoot);
+            }
             if (!IsWin11FileExplorerShellRoot(hRoot))
             {
                 const UINT rdwFlags =
@@ -2076,6 +2126,9 @@ namespace GlassCore::Root
             }
             return;
         }
+
+        if (preserveWin10ExplorerChrome)
+            RelinquishGlassRootToOpenGlass(hRoot);
 
         // Apply-path: Full + layered guard.
         if (ShouldSkipRoot(hRoot))
