@@ -1073,8 +1073,8 @@ namespace GlassCore::Root
 #if defined(_DEBUG)
         // Ручная диагностика GdiDrawStream. Включать только в тестовом процессе;
         // не совмещать с product-detour того же экспорта (на Win10 build 18363 он используется продуктом).
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, true);
+         (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+             GlassCore::Hooks::DebugDetourHooks::DDH_DrawThemeBackgroundEx, true);
 #endif
         DebugLog(DBG_IMPORTANT, L"[GlassCore][Root] Startup: провайдеры PaintDispatcher зарегистрированы");
     }
@@ -1098,8 +1098,8 @@ namespace GlassCore::Root
 
 #if defined(_DEBUG)
         // Парный вызов к ручному включению выше; раскомментировать вместе с ним.
-        // (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
-        //     GlassCore::Hooks::DebugDetourHooks::DDH_GdiDrawStream, false);
+         (void)GlassCore::Hooks::DebugDetourHooks::SetEnabled(
+             GlassCore::Hooks::DebugDetourHooks::DDH_DrawThemeBackgroundEx, false);
 #endif
         DisableAllRootHooks();
         SetRootGdiShutdown(false);
