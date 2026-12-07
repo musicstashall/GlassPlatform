@@ -52,6 +52,9 @@
   <ItemGroup>
     <Compile Remove="Core\obj\**" />
     <Compile Remove="Core\bin\**" />
+    <!-- docs/GlassFeedbackBot — отдельный проект сервера (свой csproj); в GlassSettings не компилируется. -->
+    <Compile Remove="docs\**" />
+    <None Remove="docs\**" />
     <None Remove="Core\obj\**" />
     <None Remove="Core\bin\**" />
     <None Remove="Native\**" />

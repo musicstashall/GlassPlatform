@@ -13,11 +13,15 @@
             Style="{StaticResource BodyStrongTextBlockStyle}" />
 
         <ctrl:SettingsSupportExpander x:Name="TopicExpander">
-            <StackPanel x:Name="GroupsHost" Spacing="16" />
+            <ctrl:SettingsSupportExpander.BodyContent>
+                <StackPanel x:Name="GroupsHost" Spacing="16" />
+            </ctrl:SettingsSupportExpander.BodyContent>
         </ctrl:SettingsSupportExpander>
 
         <ctrl:SettingsSupportExpander x:Name="SiteExpander">
-            <StackPanel x:Name="SiteHost" Spacing="0" />
+            <ctrl:SettingsSupportExpander.BodyContent>
+                <StackPanel x:Name="SiteHost" Spacing="0" />
+            </ctrl:SettingsSupportExpander.BodyContent>
         </ctrl:SettingsSupportExpander>
 
         <StackPanel x:Name="ActionsHost" Spacing="0" Margin="0,4,0,8" />

@@ -98,7 +98,7 @@ internal static class FeedbackClient
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(90) };
             using var content = BuildMultipart(report, dumpPath, out var dumpStream);
-            using var descriptor = dumpStream;
+            using var dumpDescriptor = dumpStream;
 
             using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
             request.Headers.TryAddWithoutValidation(VersionHeader, "1");
@@ -121,7 +121,7 @@ internal static class FeedbackClient
         {
             return new FeedbackSendResult(FeedbackSendStatus.Timeout, null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine($"GlassSettings feedback send failed: {ex}");
             return new FeedbackSendResult(FeedbackSendStatus.Unavailable, null);
