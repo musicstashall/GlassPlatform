@@ -67,6 +67,7 @@
 
             <TextBlock
                 x:Name="DescriptionText"
+                Visibility="Collapsed"
                 Style="{StaticResource GlassSettingsSpoilerSecondaryTextStyle}"
                 TextWrapping="WrapWholeWords" />
             <TextBlock

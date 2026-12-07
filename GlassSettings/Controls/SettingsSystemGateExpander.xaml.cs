@@ -207,13 +207,6 @@ public sealed partial class SettingsSystemGateExpander : UserControl, ISettingsG
         set => SetValue(IconGlyphProperty, value);
     }
 
-    /// <summary>Небольшая вертикальная поправка для оптического выравнивания заголовка.</summary>
-    public void SetTitleVerticalOffset(double offset)
-    {
-        var title = HeaderChrome.TitleTextBlock;
-        title.Margin = new Thickness(title.Margin.Left, offset, title.Margin.Right, title.Margin.Bottom);
-    }
-
     public SettingsCommitScope? UnsavedScope
     {
         get => (SettingsCommitScope?)GetValue(UnsavedScopeProperty);
