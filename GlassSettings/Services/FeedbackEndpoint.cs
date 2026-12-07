@@ -15,9 +15,13 @@ internal static class FeedbackEndpoint
 
     private static readonly Lazy<Uri?> LazyBase = new(ResolveBaseUri);
 
-    /// <summary>Полный адрес приёмника или null, если сборка собрана без адреса.</summary>
-    public static Uri? ReportsUri => LazyBase.Value is { } baseUri
-        ? new Uri(baseUri, Route.TrimStart('/'))
+    /// <summary>
+    /// Полный адрес приёмника или null, если сборка собрана без адреса. Метаданные принимают
+    /// и корень с завершающим «/» (<c>https://host/</c> → <c>https://host/v1/reports</c>),
+    /// и полный адрес маршрута.
+    /// </summary>
+    public static Uri? ReportsUri => LazyBase.Value is { } configured
+        ? configured.AbsolutePath.EndsWith('/') ? new Uri(configured, Route.TrimStart('/')) : configured
         : null;
 
     public static bool IsConfigured => ReportsUri is not null;
