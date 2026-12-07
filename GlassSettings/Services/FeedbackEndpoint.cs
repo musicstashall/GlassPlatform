@@ -5,8 +5,6 @@ namespace GlassSettings.Services;
 /// <summary>
 /// Адрес приёмника заявок GlassFeedbackBot из <c>AssemblyMetadata("GlassFeedbackEndpoint")</c>.
 /// Адрес — часть доверенной конфигурации сборки (HTTPS), токен бота в клиент не попадает.
-/// Если адрес не задан, автоматическая отправка отключается: обращение уходит вручную
-/// (буфер обмена + Telegram-группа), сторонний сервис не подставляется.
 /// </summary>
 internal static class FeedbackEndpoint
 {

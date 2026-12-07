@@ -1314,17 +1314,15 @@
   <data name="Support_Adjacent_How1" xml:space="preserve"><value>How adjacent windows inherit the taskbar style</value></data>
   <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Keep Start and flyouts in the taskbar style</value></data>
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>A separate style for Popup, Preview, Menu and Tooltip</value></data>
-  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the bug, unexpected UI behaviour or a suggestion. The report goes to the developer; attach a minidump if needed.</value></data>
-  <data name="Feedback_Intro" xml:space="preserve"><value>Describe the bug, unexpected UI behaviour or a suggestion. The text is copied to the clipboard and the project Telegram group opens.</value></data>
+  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the problem or suggestion. The report goes to the team's private Telegram chat. A minidump is optional.</value></data>
   <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
   <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got.</value></data>
   <data name="Feedback_SystemPreview" xml:space="preserve"><value>Sent with the report</value></data>
-  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows and product versions</value></data>
-  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Version numbers only: Windows build, GlassSettings, platform, OpenGlass, SecureUxTheme. No paths or device names.</value></data>
-  <data name="Feedback_HintServer" xml:space="preserve"><value>The report is sent with the button. A retry is never automatic, so the form stays open on failure.</value></data>
-  <data name="Feedback_Hint" xml:space="preserve"><value>The text is copied to the clipboard and the Telegram group opens. Paste it into the chat (Ctrl+V) and send.</value></data>
+  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows version, architecture, and product versions</value></data>
+  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Versions and architecture only. File paths and device names are not sent.</value></data>
+  <data name="Feedback_HintServer" xml:space="preserve"><value>If sending fails, the form stays open with your entries.</value></data>
   <data name="Feedback_Submit" xml:space="preserve"><value>Send report</value></data>
-  <data name="Feedback_SubmitTelegram" xml:space="preserve"><value>Open Telegram</value></data>
+  <data name="Feedback_Sending" xml:space="preserve"><value>Sending…</value></data>
   <data name="Feedback_DumpHeader" xml:space="preserve"><value>Minidump</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
@@ -1339,19 +1337,16 @@
   <data name="Feedback_SentTitle" xml:space="preserve"><value>Report sent</value></data>
   <data name="Feedback_Sent" xml:space="preserve"><value>Ticket number:</value></data>
   <data name="Feedback_FailedTitle" xml:space="preserve"><value>Sending failed</value></data>
-  <data name="Feedback_KeepForm" xml:space="preserve"><value>You can send the report to the Telegram group — the text will be copied to the clipboard.</value></data>
-  <data name="Feedback_SendToTelegram" xml:space="preserve"><value>Send via Telegram</value></data>
   <data name="Feedback_Error_InvalidData" xml:space="preserve"><value>The server rejected the report: check the description and versions.</value></data>
+  <data name="Feedback_Error_InvalidDump" xml:space="preserve"><value>The selected minidump could not be read. Choose it again or remove the attachment.</value></data>
   <data name="Feedback_Error_TooLarge" xml:space="preserve"><value>The report or dump exceeds the allowed size.</value></data>
   <data name="Feedback_Error_UnsupportedMediaType" xml:space="preserve"><value>The server refused the request format.</value></data>
   <data name="Feedback_Error_RateLimited" xml:space="preserve"><value>Too many reports. Try again later.</value></data>
   <data name="Feedback_Error_Insecure" xml:space="preserve"><value>The request was rejected: the connection must be secure.</value></data>
-  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>The server took too long to answer.</value></data>
-  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>The server could not deliver the report.</value></data>
+  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>No response arrived in time. The report may have been delivered.</value></data>
+  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>The server did not confirm delivery.</value></data>
   <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>The report server is unavailable.</value></data>
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>The report server address is not configured.</value></data>
-  <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Report from GlassSettings</value></data>
-  <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>System information:</value></data>
   <data name="Home_QrCaption" xml:space="preserve"><value>Quick donation by QR code</value></data>
   <data name="Home_QrHint" xml:space="preserve"><value>Enter any amount from 10 RUB: Sber — in-app scanning only, Ozon — SBP, YouMoney — QR or payment link on the site.</value></data>
   <data name="Home_QrOpenSite" xml:space="preserve"><value>Support options on the website</value></data>

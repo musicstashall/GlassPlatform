@@ -74,23 +74,6 @@ public static class PlatformModuleVersions
         return list;
     }
 
-    /// <summary>
-    /// Строки диагностики для обращения в поддержку: версия комплекта и версии найденных модулей.
-    /// Список пуст, если модули не установлены (обращение всё равно уходит).
-    /// </summary>
-    public static IReadOnlyList<string> DescribeForFeedback()
-    {
-        var lines = new List<string>
-        {
-            $"{GlassSettingsResources.Get("Home_CardComponents")}: {GetProductVersion()}"
-        };
-
-        foreach (var (name, fileVersion, productVersion) in GetAllDetailed())
-            lines.Add($"{name}: {fileVersion} (product {productVersion})");
-
-        return lines;
-    }
-
     /// <summary>Версия продукта (единый источник истины) — берётся из любого присутствующего модуля.</summary>
     public static string GetProductVersion()
     {

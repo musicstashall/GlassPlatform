@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using GlassSettings.Controls.Processes;
 using GlassSettings.Strings;
 using Microsoft.UI.Dispatching;
@@ -7,19 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace GlassSettings.Services;
 
-/// <summary>Категории обращения в диалоге «Сообщить о проблеме».</summary>
-internal enum FeedbackCategory
-{
-    Bug = 0,
-    Suggestion = 1,
-    Other = 2
-}
-
-/// <summary>
-/// Диалог «Сообщить о проблеме»: описание, версии Windows/продуктов, необязательный минидамп
-/// и явное согласие. Отправка — в приёмник GlassFeedbackBot (<c>docs/GlassFeedbackBot</c>);
-/// если адрес в сборке не задан, текст копируется в буфер обмена и открывается Telegram-группа.
-/// </summary>
 internal static class FeedbackDialogService
 {
     /// <summary>Лимит сервера: описание до 600 символов UTF-16.</summary>
@@ -30,33 +16,36 @@ internal static class FeedbackDialogService
 
     public static async Task ShowAsync(XamlRoot? xamlRoot)
     {
-        _ = xamlRoot;
-
-        if (_isShowing)
+        if (_isShowing || xamlRoot is null)
             return;
 
         _isShowing = true;
         try
         {
+            if (!FeedbackEndpoint.IsConfigured)
+            {
+                GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
+                return;
+            }
+
             var dispatcher = DispatcherQueue.GetForCurrentThread();
-            var isServerConfigured = FeedbackEndpoint.IsConfigured;
-
+            var windowsVersion = FeedbackSystemInfo.GetWindowsVersion();
+            var architecture = FeedbackSystemInfo.GetArchitecture();
+            var products = FeedbackSystemInfo.GetProducts();
             var body = new StackPanel { Spacing = 12 };
+            body.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_IntroServer"), "BodyTextBlockStyle"));
 
-            body.Children.Add(CreateText(
-                GlassSettingsResources.Get(isServerConfigured ? "Feedback_IntroServer" : "Feedback_Intro"),
-                "BodyTextBlockStyle"));
-
+            var categoryLabels = new[]
+            {
+                GlassSettingsResources.Get("Feedback_CategoryBug"),
+                GlassSettingsResources.Get("Feedback_CategorySuggestion"),
+                GlassSettingsResources.Get("Feedback_CategoryOther")
+            };
             var category = new ComboBox
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Header = GlassSettingsResources.Get("Feedback_Category"),
-                ItemsSource = new[]
-                {
-                    GlassSettingsResources.Get("Feedback_CategoryBug"),
-                    GlassSettingsResources.Get("Feedback_CategorySuggestion"),
-                    GlassSettingsResources.Get("Feedback_CategoryOther")
-                },
+                ItemsSource = categoryLabels,
                 SelectedIndex = 0
             };
             body.Children.Add(category);
@@ -68,69 +57,155 @@ internal static class FeedbackDialogService
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 Height = 132,
-                MaxLength = MaxDescriptionLength,
+                MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             body.Children.Add(text);
 
-            // Контекст хост-диалога появляется в configure; строке дампа он нужен лениво.
+            using var lifetime = new CancellationTokenSource();
+            var cancellationToken = lifetime.Token;
             HostedDialogHostContext? hostContext = null;
+            var sending = false;
+            var ticketId = string.Empty;
 
-            DumpSelection dump = new();
-            if (isServerConfigured)
-            {
-                body.Children.Add(CreateVersionsPreview());
-                body.Children.Add(BuildDumpRow(dispatcher, dump, () => hostContext));
-            }
-
+            var preview = CreateVersionsPreview(windowsVersion, architecture, products);
             var diagnosticsToggle = new CheckBox
             {
                 Content = GlassSettingsResources.Get("Feedback_AttachDiagnostics"),
                 IsChecked = true
             };
             ToolTipService.SetToolTip(diagnosticsToggle, GlassSettingsResources.Get("Feedback_AttachDiagnosticsTip"));
+            diagnosticsToggle.Checked += (_, _) => preview.Visibility = Visibility.Visible;
+            diagnosticsToggle.Unchecked += (_, _) => preview.Visibility = Visibility.Collapsed;
             body.Children.Add(diagnosticsToggle);
+            body.Children.Add(preview);
 
-            body.Children.Add(CreateText(
-                GlassSettingsResources.Get(isServerConfigured ? "Feedback_HintServer" : "Feedback_Hint"),
-                "CaptionTextBlockStyle",
-                secondary: true));
+            var feedback = new InfoBar { IsClosable = false, Severity = InfoBarSeverity.Error, Visibility = Visibility.Collapsed };
+            var progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+            body.Children.Insert(0, feedback);
+            body.Children.Insert(1, progress);
 
-            var footer = new HostedDialogFooterSpec
+            var dump = new DumpSelection();
+            var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled);
+            body.Children.Add(dumpRow);
+            body.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_HintServer"), "CaptionTextBlockStyle", secondary: true));
+
+            bool CanSubmit() => !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
+                && (dump.Path is null || dump.Consent);
+
+            void RefreshPrimary() => hostContext?.SetPrimaryEnabled(CanSubmit());
+
+            void ShowError(string title, string message)
             {
-                PrimaryButtonText = GlassSettingsResources.Get(isServerConfigured ? "Feedback_Submit" : "Feedback_SubmitTelegram"),
-                PrimaryButtonWidth = 148,
-                SecondaryButtonText = GlassSettingsResources.Get("Dialog_Cancel"),
-                SecondaryButtonWidth = 108,
-                IsPrimaryEnabled = false
-            };
+                feedback.Title = title;
+                feedback.Message = message;
+                feedback.Visibility = Visibility.Visible;
+                feedback.IsOpen = true;
+                dispatcher.TryEnqueue(() =>
+                {
+                    if (!cancellationToken.IsCancellationRequested && feedback.IsOpen)
+                        feedback.StartBringIntoView();
+                });
+            }
+
+            void SetSending(bool value)
+            {
+                sending = value;
+                category.IsEnabled = text.IsEnabled = diagnosticsToggle.IsEnabled = !value;
+                setDumpEnabled(!value);
+                progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                if (hostContext is not null)
+                {
+                    hostContext.PrimaryButton.Content = GlassSettingsResources.Get(value ? "Feedback_Sending" : "Feedback_Submit");
+                    RefreshPrimary();
+                }
+            }
 
             var spec = new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Feedback_Title"),
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(body),
-                Footer = footer,
+                Footer = new HostedDialogFooterSpec
+                {
+                    PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
+                    PrimaryButtonWidth = 148,
+                    SecondaryButtonText = GlassSettingsResources.Get("Dialog_Cancel"),
+                    SecondaryButtonWidth = 108,
+                    IsPrimaryEnabled = false
+                },
+                DeferPrimaryCloseToHost = true,
                 MinWidth = CompactDialogMinWidth,
                 MaxWidth = 680,
                 MaxHeight = 620
             };
 
-            var result = await HostedDialogService.ShowAsync(spec, context =>
+            HostedDialogResult result;
+            try
             {
-                hostContext = context;
-                text.TextChanged += (_, _) =>
-                    context.SetPrimaryEnabled(!string.IsNullOrWhiteSpace(text.Text));
-            }).ConfigureAwait(true);
+                result = await HostedDialogService.ShowAsync(spec, context =>
+                {
+                    hostContext = context;
+                    text.TextChanged += (_, _) => RefreshPrimary();
+                    context.PrimaryButton.Click += async (_, _) =>
+                    {
+                        if (!CanSubmit() || cancellationToken.IsCancellationRequested)
+                            return;
 
-            if (result != HostedDialogResult.Primary)
-                return;
+                        var includeDiagnostics = diagnosticsToggle.IsChecked == true;
+                        var attachment = dump.Consent ? dump.Path : null;
+                        var label = category.SelectedItem as string ?? categoryLabels[0];
+                        var payload = new FeedbackReportPayload(
+                            $"{label}: {text.Text.Trim()}",
+                            includeDiagnostics ? windowsVersion : "unknown",
+                            includeDiagnostics ? architecture : "unknown",
+                            includeDiagnostics ? new Dictionary<string, string>(products, StringComparer.Ordinal) : [],
+                            DumpConsent: attachment is not null);
 
-            await SubmitAsync(
-                (FeedbackCategory)Math.Max(category.SelectedIndex, 0),
-                text.Text,
-                diagnosticsToggle.IsChecked == true,
-                dump.Path,
-                dump.Consent).ConfigureAwait(true);
+                        feedback.IsOpen = false;
+                        feedback.Visibility = Visibility.Collapsed;
+                        SetSending(true);
+                        FeedbackSendResult sent;
+                        try
+                        {
+                            sent = await FeedbackClient.SendAsync(payload, attachment, cancellationToken).ConfigureAwait(true);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        finally
+                        {
+                            if (!cancellationToken.IsCancellationRequested)
+                                SetSending(false);
+                        }
+
+                        if (cancellationToken.IsCancellationRequested)
+                            return;
+
+                        if (sent.IsDelivered)
+                        {
+                            ticketId = sent.TicketId!;
+                            context.ClosePrimary();
+                        }
+                        else
+                        {
+                            ShowError(
+                                GlassSettingsResources.Get("Feedback_FailedTitle"),
+                                GlassSettingsResources.Get($"Feedback_Error_{sent.Status}"));
+                        }
+                    };
+                    RefreshPrimary();
+                }).ConfigureAwait(true);
+            }
+            finally
+            {
+                lifetime.Cancel();
+            }
+
+            if (result == HostedDialogResult.Primary && ticketId.Length != 0)
+                await ShowMessageAsync(
+                    GlassSettingsResources.Get("Feedback_SentTitle"),
+                    string.Concat(GlassSettingsResources.Get("Feedback_Sent"), " ", ticketId)).ConfigureAwait(true);
         }
         finally
         {
@@ -143,24 +218,21 @@ internal static class FeedbackDialogService
     {
         public string? Path { get; set; }
 
-        public CheckBox? ConsentToggle { get; set; }
+        public bool IsPicking { get; set; }
 
-        /// <summary>Файл уходит только при явном согласии.</summary>
-        public bool Consent => ConsentToggle?.IsChecked == true;
+        public bool Consent { get; set; }
     }
 
     /// <summary>Предпросмотр того, что уйдёт вместе с описанием: версии, без путей.</summary>
-    private static Border CreateVersionsPreview()
+    private static Border CreateVersionsPreview(
+        string windowsVersion,
+        string architecture,
+        IReadOnlyDictionary<string, string> products)
     {
-        var products = FeedbackSystemInfo.GetProducts();
         var lines = new List<string>
         {
-            string.Concat(
-                GlassSettingsResources.Get("Feedback_SystemPreview"),
-                ": ",
-                FeedbackSystemInfo.GetWindowsVersion(),
-                " · ",
-                FeedbackSystemInfo.GetArchitecture())
+            GlassSettingsResources.Get("Feedback_SystemPreview"),
+            $"Windows: {windowsVersion} · {architecture}"
         };
         foreach (var (id, version) in products)
             lines.Add($"{id}: {version}");
@@ -181,9 +253,12 @@ internal static class FeedbackDialogService
     private static StackPanel BuildDumpRow(
         DispatcherQueue dispatcher,
         DumpSelection state,
-        Func<HostedDialogHostContext?> getHost)
+        Func<HostedDialogHostContext?> getHost,
+        Action refreshPrimary,
+        Action<string, string> showError,
+        CancellationToken cancellationToken,
+        out Action<bool> setEnabled)
     {
-
         var status = CreateText(GlassSettingsResources.Get("Feedback_DumpNone"), "CaptionTextBlockStyle");
         status.TextWrapping = TextWrapping.Wrap;
 
@@ -200,44 +275,69 @@ internal static class FeedbackDialogService
             Visibility = Visibility.Collapsed
         };
         ToolTipService.SetToolTip(consent, GlassSettingsResources.Get("Feedback_DumpConsentTip"));
-        state.ConsentToggle = consent;
+        setEnabled = enabled => pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = enabled;
 
         void Refresh()
         {
-            var hasDump = !string.IsNullOrEmpty(state.Path);
+            var hasDump = state.Path is not null;
             clear.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             consent.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
-            if (!hasDump)
-                consent.IsChecked = false;
+            state.Consent = hasDump && consent.IsChecked == true;
+            refreshPrimary();
         }
 
+        consent.Checked += (_, _) => Refresh();
+        consent.Unchecked += (_, _) => Refresh();
         Refresh();
 
         pick.Click += async (_, _) =>
         {
-            var path = await PickDumpAsync(dispatcher, getHost()).ConfigureAwait(true);
-            if (string.IsNullOrWhiteSpace(path))
+            if (state.IsPicking || !pick.IsEnabled || cancellationToken.IsCancellationRequested || getHost() is not { } host)
                 return;
 
-            if (!FeedbackClient.TryValidateDump(path, out var sizeBytes))
+            state.IsPicking = true;
+            pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = false;
+            refreshPrimary();
+            try
             {
-                await ShowMessageAsync(
-                    GlassSettingsResources.Get("Feedback_DumpInvalidTitle"),
-                    GlassSettingsResources.Get("Feedback_DumpInvalid")).ConfigureAwait(true);
-                return;
-            }
+                var path = await PickDumpAsync(dispatcher, host).ConfigureAwait(true);
+                if (string.IsNullOrWhiteSpace(path) || cancellationToken.IsCancellationRequested)
+                    return;
 
-            state.Path = path;
-            status.Text = string.Concat(
-                Path.GetFileName(path),
-                " · ",
-                CrashDumpCatalog.FormatSize(sizeBytes));
-            Refresh();
+                var sizeBytes = await Task.Run(() => FeedbackClient.GetValidDumpSize(path)).ConfigureAwait(true);
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                if (sizeBytes is null)
+                {
+                    showError(
+                        GlassSettingsResources.Get("Feedback_DumpInvalidTitle"),
+                        GlassSettingsResources.Get("Feedback_DumpInvalid"));
+                    return;
+                }
+
+                consent.IsChecked = false;
+                state.Path = path;
+                status.Text = string.Concat(Path.GetFileName(path), " · ", CrashDumpCatalog.FormatSize(sizeBytes.Value));
+                Refresh();
+            }
+            finally
+            {
+                state.IsPicking = false;
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = true;
+                    refreshPrimary();
+                }
+            }
         };
 
         clear.Click += (_, _) =>
         {
+            if (!clear.IsEnabled || cancellationToken.IsCancellationRequested)
+                return;
+
             state.Path = null;
+            consent.IsChecked = false;
             status.Text = GlassSettingsResources.Get("Feedback_DumpNone");
             Refresh();
         };
@@ -266,7 +366,7 @@ internal static class FeedbackDialogService
     /// </summary>
     private static async Task<string?> PickDumpAsync(
         DispatcherQueue dispatcher,
-        HostedDialogHostContext? host)
+        HostedDialogHostContext host)
     {
         var panel = new ExecutableFilePickerPanel(
             dispatcher,
@@ -297,10 +397,7 @@ internal static class FeedbackDialogService
 
         try
         {
-            // Дочерний диалог поверх формы: контекст (primary, combo фильтра) подключает хост.
-            var result = host is not null
-                ? await host.ShowChildDialogAsync(spec, panel.AttachDialogContext).ConfigureAwait(true)
-                : await HostedDialogService.ShowAsync(spec, panel.AttachDialogContext).ConfigureAwait(true);
+            var result = await host.ShowChildDialogAsync(spec, panel.AttachDialogContext).ConfigureAwait(true);
 
             return result == HostedDialogResult.Primary ? panel.GetSelectedFilePath() : null;
         }
@@ -317,139 +414,6 @@ internal static class FeedbackDialogService
             Body = HostedConfirmationDialogService.CreateBody(message),
             Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close"))
         });
-
-    private static async Task SubmitAsync(
-        FeedbackCategory category,
-        string userText,
-        bool includeDiagnostics,
-        string? dumpPath,
-        bool dumpConsent)
-    {
-        if (!FeedbackEndpoint.IsConfigured)
-        {
-            OpenTelegram(BuildTelegramPayload(category, userText, includeDiagnostics));
-            return;
-        }
-
-        // Только известные серверу ключи: IReadOnlyDictionary → новый словарь (копия безопасна).
-        var products = includeDiagnostics
-            ? FeedbackSystemInfo.GetProducts().ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
-            : new Dictionary<string, string>(StringComparer.Ordinal);
-
-        var report = new FeedbackReportPayload(
-            ComposeDescription(category, userText),
-            includeDiagnostics ? FeedbackSystemInfo.GetWindowsVersion() : "unknown",
-            FeedbackSystemInfo.GetArchitecture(),
-            products,
-            DumpConsent: dumpConsent && !string.IsNullOrWhiteSpace(dumpPath));
-
-        WindowBusyOverlayService.Push(showProgress: true);
-        FeedbackSendResult result;
-        try
-        {
-            var dumpToSend = dumpConsent ? dumpPath : null;
-            result = await FeedbackClient.SendAsync(report, dumpToSend, CancellationToken.None).ConfigureAwait(true);
-        }
-        finally
-        {
-            WindowBusyOverlayService.Pop();
-        }
-
-        if (result.IsDelivered)
-        {
-            await ShowMessageAsync(
-                GlassSettingsResources.Get("Feedback_SentTitle"),
-                string.Concat(GlassSettingsResources.Get("Feedback_Sent"), " ", result.TicketId)).ConfigureAwait(true);
-            return;
-        }
-
-        var failure = GlassSettingsResources.Get($"Feedback_Error_{result.Status}");
-
-        if (result.Status is FeedbackSendStatus.NotConfigured)
-        {
-            OpenTelegram(BuildTelegramPayload(category, userText, includeDiagnostics));
-            return;
-        }
-
-        var retry = await HostedConfirmationDialogService.ConfirmAsync(new HostedConfirmationSpec
-        {
-            Title = GlassSettingsResources.Get("Feedback_FailedTitle"),
-            Body = HostedConfirmationDialogService.CreateBody(
-                string.Concat(failure, Environment.NewLine, Environment.NewLine, GlassSettingsResources.Get("Feedback_KeepForm"))),
-            Footer = HostedConfirmationDialogService.CreateCancelConfirmFooter(
-                GlassSettingsResources.Get("Feedback_SendToTelegram"),
-                148)
-        }).ConfigureAwait(true);
-
-        // Автоматически не повторяем: заявка могла дойти до потери ответа.
-        if (retry)
-            OpenTelegram(BuildTelegramPayload(category, userText, includeDiagnostics));
-    }
-
-    private static string ComposeDescription(FeedbackCategory category, string userText)
-    {
-        var header = string.Concat(CategoryLabel(category), ": ");
-        var trimmed = userText.Trim();
-        var room = MaxDescriptionLength - header.Length;
-        if (trimmed.Length > room)
-            trimmed = trimmed[..room].TrimEnd();
-        return string.Concat(header, trimmed);
-    }
-
-    /// <summary>Резервный путь без сервера: текст в буфер обмена + Telegram-группа проекта.</summary>
-    internal static string BuildTelegramPayload(FeedbackCategory category, string userText, bool includeDiagnostics)
-    {
-        var lines = new List<string>
-        {
-            GlassSettingsResources.Get("Feedback_TelegramHeader"),
-            string.Concat(GlassSettingsResources.Get("Feedback_Category"), ": ", CategoryLabel(category)),
-            string.Empty,
-            userText.Trim()
-        };
-
-        if (includeDiagnostics)
-        {
-            lines.Add(string.Empty);
-            lines.Add(GlassSettingsResources.Get("Feedback_TelegramDiagnostics"));
-            lines.Add(string.Concat(
-                FeedbackSystemInfo.GetWindowsVersion(),
-                " · ",
-                FeedbackSystemInfo.GetArchitecture()));
-            foreach (var (id, version) in FeedbackSystemInfo.GetProducts())
-                lines.Add($"{id}: {version}");
-            foreach (var line in PlatformModuleVersions.DescribeForFeedback())
-                lines.Add(line);
-        }
-
-        return string.Join(Environment.NewLine, lines);
-    }
-
-    private static string CategoryLabel(FeedbackCategory category) => category switch
-    {
-        FeedbackCategory.Bug => GlassSettingsResources.Get("Feedback_CategoryBug"),
-        FeedbackCategory.Suggestion => GlassSettingsResources.Get("Feedback_CategorySuggestion"),
-        _ => GlassSettingsResources.Get("Feedback_CategoryOther")
-    };
-
-    /// <summary>
-    /// Предзаполнить текст в группе Telegram нельзя, поэтому копируем его в буфер обмена
-    /// и открываем группу — пользователь вставляет текст (Ctrl+V) и отправляет.
-    /// </summary>
-    private static void OpenTelegram(string payload)
-    {
-        try
-        {
-            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            package.SetText(payload);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"GlassSettings feedback clipboard failed: {ex}");
-        }
-
-        GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
-    }
 
     private static TextBlock CreateText(string text, string styleKey, bool secondary = false)
     {

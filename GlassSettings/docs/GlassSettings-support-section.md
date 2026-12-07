@@ -304,5 +304,4 @@
 1. Сборка x64/x86 и визуальная проверка спойлеров на detail-страницах.
 2. Имена PNG для Ozon и ЮMoney на сайте (`assets/donation-ozon.png`, `assets/donation-yoomoney.png`) —
    при других именах плитки просто не покажутся.
-3. Адрес приёмника `GlassFeedbackBot` для параметра `-p:GlassFeedbackEndpoint` и проверка по
-   разделу 4 `docs/GlassFeedbackBot/AGENT_HANDOFF.md`.
+3. Сборка с HTTPS-адресом приёмника `GlassFeedbackBot` (`-p:GlassFeedbackEndpoint`) и проверка отправки по [инструкции](GlassFeedbackBot/AGENT_HANDOFF.md).

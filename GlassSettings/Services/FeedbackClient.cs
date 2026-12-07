@@ -26,6 +26,7 @@ internal enum FeedbackSendStatus
 {
     Delivered,
     InvalidData,
+    InvalidDump,
     TooLarge,
     UnsupportedMediaType,
     RateLimited,
@@ -52,30 +53,42 @@ internal static class FeedbackClient
     private const string DumpPartName = "dump";
     private const int MaxDumpBytes = 32 * 1024 * 1024;
     private const int MinimumDumpBytes = 32;
+    private const int MaxResponseBytes = 4 * 1024;
 
-    /// <summary>Дамп принят к отправке: MDMP и размер в допустимых границах.</summary>
-    public static bool TryValidateDump(string path, out long sizeBytes)
+    public static long? GetValidDumpSize(string path)
     {
-        sizeBytes = 0;
+        using var dump = OpenValidatedDump(path);
+        return dump?.Length;
+    }
+
+    private static FileStream? OpenValidatedDump(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !string.Equals(Path.GetExtension(path), ".dmp", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        FileStream? stream = null;
         try
         {
-            var info = new FileInfo(path);
-            if (!info.Exists)
-                return false;
+            stream = File.OpenRead(path);
+            if (stream.Length is < MinimumDumpBytes or > MaxDumpBytes)
+                return null;
 
-            sizeBytes = info.Length;
-            if (sizeBytes < MinimumDumpBytes || sizeBytes > MaxDumpBytes)
-                return false;
-
-            using var stream = File.OpenRead(path);
             Span<byte> signature = stackalloc byte[4];
-            return stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false) == signature.Length
-                   && signature.SequenceEqual("MDMP"u8);
+            if (stream.ReadAtLeast(signature, signature.Length, false) != signature.Length || !signature.SequenceEqual("MDMP"u8))
+                return null;
+
+            stream.Position = 0;
+            var validated = stream;
+            stream = null;
+            return validated;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings feedback dump check failed: {ex}");
-            return false;
+            return null;
+        }
+        finally
+        {
+            stream?.Dispose();
         }
     }
 
@@ -88,17 +101,29 @@ internal static class FeedbackClient
         if (uri is null)
             return new FeedbackSendResult(FeedbackSendStatus.NotConfigured, null);
 
+        if (report.DumpConsent != !string.IsNullOrWhiteSpace(dumpPath))
+            return new FeedbackSendResult(FeedbackSendStatus.InvalidDump, null);
+
         try
         {
+            using var dump = report.DumpConsent
+                ? await Task.Run(() => OpenValidatedDump(dumpPath), cancellationToken).ConfigureAwait(false)
+                : null;
+            if (report.DumpConsent && dump is null)
+                return new FeedbackSendResult(FeedbackSendStatus.InvalidDump, null);
+
             using var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 UseCookies = false,
                 ConnectTimeout = TimeSpan.FromSeconds(15)
             };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(90) };
-            using var content = BuildMultipart(report, dumpPath, out var dumpStream);
-            using var dumpDescriptor = dumpStream;
+            using var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(90),
+                MaxResponseContentBufferSize = MaxResponseBytes
+            };
+            using var content = BuildMultipart(report, dump);
 
             using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
             request.Headers.TryAddWithoutValidation(VersionHeader, "1");
@@ -110,9 +135,11 @@ internal static class FeedbackClient
                 var receipt = await JsonSerializer
                     .DeserializeAsync(body, FeedbackJsonContext.Default.FeedbackReceipt, cancellationToken)
                     .ConfigureAwait(false);
-                return string.IsNullOrWhiteSpace(receipt?.TicketId)
-                    ? new FeedbackSendResult(FeedbackSendStatus.DeliveryFailed, null)
-                    : new FeedbackSendResult(FeedbackSendStatus.Delivered, receipt!.TicketId);
+                return receipt?.TicketId is { Length: 19 } ticketId
+                       && ticketId.StartsWith("GP-", StringComparison.Ordinal)
+                       && ticketId.AsSpan(3).IndexOfAnyExcept("0123456789ABCDEF") < 0
+                    ? new FeedbackSendResult(FeedbackSendStatus.Delivered, ticketId)
+                    : new FeedbackSendResult(FeedbackSendStatus.DeliveryFailed, null);
             }
 
             return new FeedbackSendResult(MapStatus(response.StatusCode), null);
@@ -121,46 +148,29 @@ internal static class FeedbackClient
         {
             return new FeedbackSendResult(FeedbackSendStatus.Timeout, null);
         }
+        catch (JsonException)
+        {
+            return new FeedbackSendResult(FeedbackSendStatus.DeliveryFailed, null);
+        }
         catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings feedback send failed: {ex}");
             return new FeedbackSendResult(FeedbackSendStatus.Unavailable, null);
         }
     }
 
-    private static HttpContent BuildMultipart(
-        FeedbackReportPayload report,
-        string? dumpPath,
-        out FileStream? dumpStream)
+    private static HttpContent BuildMultipart(FeedbackReportPayload report, Stream? dump)
     {
-        dumpStream = null;
-        var content = new MultipartFormDataContent();
-
         var json = JsonSerializer.SerializeToUtf8Bytes(report, FeedbackJsonContext.Default.FeedbackReportPayload);
+        var content = new MultipartFormDataContent();
         var reportPart = new ByteArrayContent(json);
         reportPart.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-        // Часть report — строго без filename: сервер отклоняет вложение в метаданных.
-        // HttpContent с одним именем не пишет filename= (в отличие от Add(content, name, fileName)).
         content.Add(reportPart, ReportPartName);
 
-        if (string.IsNullOrWhiteSpace(dumpPath) || !report.DumpConsent)
-            return content;
-
-        try
+        if (dump is not null)
         {
-            dumpStream = File.OpenRead(dumpPath);
-            var dumpPart = new StreamContent(dumpStream);
+            var dumpPart = new StreamContent(dump);
             dumpPart.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
             content.Add(dumpPart, DumpPartName, "dump.dmp");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Файл перестал читаться: заявку без вложения не отправляем — DumpConsent уже true,
-            // сервер отклонил бы её как несогласованную.
-            content.Dispose();
-            dumpStream?.Dispose();
-            dumpStream = null;
-            throw;
         }
 
         return content;
@@ -174,6 +184,7 @@ internal static class FeedbackClient
         429 => FeedbackSendStatus.RateLimited,
         403 => FeedbackSendStatus.Insecure,
         408 => FeedbackSendStatus.Timeout,
+        503 => FeedbackSendStatus.Unavailable,
         _ => FeedbackSendStatus.DeliveryFailed
     };
 }

@@ -1319,17 +1319,15 @@
   <data name="Support_Adjacent_How1" xml:space="preserve"><value>Как смежные окна наследуют стиль панели задач</value></data>
   <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Держать «Пуск» и панели в стиле панели задач</value></data>
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>Отдельный стиль для Popup, Preview, Menu и Tooltip</value></data>
-  <data name="Feedback_IntroServer" xml:space="preserve"><value>Опишите ошибку, странное поведение интерфейса или предложение. Заявка уходит разработчику; при необходимости приложите минидамп.</value></data>
-  <data name="Feedback_Intro" xml:space="preserve"><value>Опишите ошибку, странное поведение интерфейса или предложение. Текст обращения копируется в буфер обмена, после чего открывается Telegram-группа проекта.</value></data>
+  <data name="Feedback_IntroServer" xml:space="preserve"><value>Опишите проблему или предложение. Заявка поступит в закрытый Telegram-чат команды. Минидамп прикладывать необязательно.</value></data>
   <data name="Feedback_Message" xml:space="preserve"><value>Что случилось</value></data>
   <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Что вы делали, что ожидали и что получили.</value></data>
   <data name="Feedback_SystemPreview" xml:space="preserve"><value>Уходит вместе с заявкой</value></data>
-  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Передать версии Windows и продуктов</value></data>
-  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Только номера версий: сборка Windows, GlassSettings, платформа, OpenGlass, SecureUxTheme. Пути и имена устройства не передаются.</value></data>
-  <data name="Feedback_HintServer" xml:space="preserve"><value>Заявка отправляется по кнопке. Запрос нельзя повторить автоматически: при ошибке форма останется открытой.</value></data>
-  <data name="Feedback_Hint" xml:space="preserve"><value>Текст обращения копируется в буфер обмена, после чего открывается Telegram-группа. Вставьте его в чат (Ctrl+V) и отправьте.</value></data>
+  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Передать версию и архитектуру Windows, версии продуктов</value></data>
+  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Только версии и архитектура. Пути и имя устройства не передаются.</value></data>
+  <data name="Feedback_HintServer" xml:space="preserve"><value>При ошибке отправки форма останется открытой, а введённые данные сохранятся.</value></data>
   <data name="Feedback_Submit" xml:space="preserve"><value>Отправить заявку</value></data>
-  <data name="Feedback_SubmitTelegram" xml:space="preserve"><value>Открыть Telegram</value></data>
+  <data name="Feedback_Sending" xml:space="preserve"><value>Отправка…</value></data>
   <data name="Feedback_DumpHeader" xml:space="preserve"><value>Минидамп</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>Файл не выбран — заявка уйдёт без вложения.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Выбрать файл…</value></data>
@@ -1344,19 +1342,16 @@
   <data name="Feedback_SentTitle" xml:space="preserve"><value>Заявка отправлена</value></data>
   <data name="Feedback_Sent" xml:space="preserve"><value>Номер заявки:</value></data>
   <data name="Feedback_FailedTitle" xml:space="preserve"><value>Отправка не удалась</value></data>
-  <data name="Feedback_KeepForm" xml:space="preserve"><value>Заявку можно отправить в Telegram-группу — текст скопируется в буфер обмена.</value></data>
-  <data name="Feedback_SendToTelegram" xml:space="preserve"><value>Отправить в Telegram</value></data>
   <data name="Feedback_Error_InvalidData" xml:space="preserve"><value>Сервер отклонил заявку: проверьте описание и версии.</value></data>
+  <data name="Feedback_Error_InvalidDump" xml:space="preserve"><value>Не удалось прочитать выбранный минидамп. Выберите файл заново или уберите вложение.</value></data>
   <data name="Feedback_Error_TooLarge" xml:space="preserve"><value>Размер заявки или дампа превышает допустимый.</value></data>
   <data name="Feedback_Error_UnsupportedMediaType" xml:space="preserve"><value>Сервер не принял формат запроса.</value></data>
   <data name="Feedback_Error_RateLimited" xml:space="preserve"><value>Слишком много обращений. Повторите позже.</value></data>
   <data name="Feedback_Error_Insecure" xml:space="preserve"><value>Запрос отклонён: соединение должно быть защищённым.</value></data>
-  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>Истекло время ожидания ответа сервера.</value></data>
-  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>Сервер не смог доставить заявку.</value></data>
+  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>Ответ не получен вовремя. Заявка могла быть доставлена.</value></data>
+  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>Сервер не подтвердил доставку заявки.</value></data>
   <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>Сервер обращений недоступен.</value></data>
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>Адрес сервера обращений не настроен.</value></data>
-  <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Обращение из GlassSettings</value></data>
-  <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>Сведения о системе:</value></data>
   <data name="Home_QrCaption" xml:space="preserve"><value>Быстрый донат по QR-коду</value></data>
   <data name="Home_QrHint" xml:space="preserve"><value>Введите сумму от 10 ₽: Сбер — только сканирование в приложении, Ozon — СБП, ЮMoney — QR или платёжная ссылка на сайте.</value></data>
   <data name="Home_QrOpenSite" xml:space="preserve"><value>Способы поддержки на сайте</value></data>
