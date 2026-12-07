@@ -217,15 +217,19 @@ public sealed partial class SettingsSupportSection : UserControl
             Style = Application.Current.Resources["BodyTextBlockStyle"] as Style
         });
 
+        // Строки-карточки как в системных «Параметрах»: заливка слоя + тонкая обводка.
         var button = new Button
         {
             Content = content,
             MinHeight = 44,
-            Padding = new Thickness(12, 6, 12, 6),
+            Padding = new Thickness(16, 6, 16, 6),
+            Margin = new Thickness(0, 0, 0, 2),
+            CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0)
+            Background = AppThemeVisualResolver.ResolveThemeBrush("LayerFillColorDefaultBrush"),
+            BorderBrush = AppThemeVisualResolver.ResolveThemeBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1)
         };
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => invoke();
