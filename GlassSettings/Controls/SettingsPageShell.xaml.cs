@@ -97,6 +97,8 @@ public sealed partial class SettingsPageShell : UserControl
         PageSessionNoticeState.SuppressAnimateForNavigation();
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
+        // Тема справки — по фактической странице (hub/detail кэшируются, Loaded может не прийти).
+        SupportSection.ApplyPageContext(page.GetType());
         NoticeStack.RefreshForNavigation();
         SettingsUnsavedIndicatorRefresh.Refresh(this);
 
@@ -149,6 +151,7 @@ public sealed partial class SettingsPageShell : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        SupportSection.ApplyPageContext(FindParentPage()?.GetType());
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
         SettingsUnsavedIndicatorRefresh.Refresh(this);

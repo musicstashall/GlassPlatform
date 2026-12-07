@@ -1,7 +1,9 @@
 # GlassSettings — раздел «Связанная поддержка» (план)
 
-Статус: **план на согласование** (ревизия 2 — списки ссылок уточнены по анализу сайта
-`glass-platform.ru`, иконки и поведение строк заданы пользователем), код не начат.
+Статус: **реализовано** (ревизия 3). Telegram заменён на группу пользователей, «Отправить отзыв»
+и «Сделать донат» получили фактические URL, на «Обзоре» остались только две строки.
+Фактическая реализация: `Controls/SettingsSupportSection.xaml(.cs)`, `Controls/SettingsSupportExpander`,
+`Services/GlassSupportCatalog.cs`, `Services/GlassSupportLinks.cs`.
 
 Задача: убрать кнопку «Справка» из титлбара и перенести справку вниз каждой страницы — блоком
 «Связанная поддержка» по образцу системных «Параметров Windows». На «Обзоре» — сокращённый
@@ -14,7 +16,7 @@
 | Вопрос | Решение |
 |--------|---------|
 | Иконка спойлера «Помощь с …» | `&#xF6FA;` |
-| «Получить помощь» | `&#xE95B;` → `https://t.me/staspal` (позже группа/канал) |
+| «Получить помощь» | `&#xE95B;` → `https://t.me/+PPe6dQ864SEwMTRi` (позже группа/канал) |
 | «Отправить отзыв» | `&#xE939;` → `https://glass-platform.ru/index.html#reviews` |
 | «Сделать донат» | → `https://glass-platform.ru/#support` |
 | Набор строк на «Обзоре» | только «Отправить отзыв» и «Получить помощь» — доната в блоке нет |
@@ -86,7 +88,7 @@
 | Справочник реестра | `https://glass-platform.ru/registry.html` |
 | Отзывы | `https://glass-platform.ru/index.html#reviews` |
 | Донат | `https://glass-platform.ru/#support` |
-| Telegram | `https://t.me/staspal` |
+| Telegram | `https://t.me/+PPe6dQ864SEwMTRi` |
 | GitHub · репозиторий | `https://github.com/musicstashall/GlassPlatform` |
 | GitHub · Wiki | `https://github.com/musicstashall/GlassPlatform/wiki` |
 | GitHub · релизы | `https://github.com/musicstashall/GlassPlatform/releases` |
@@ -240,7 +242,7 @@
 
 | Строка | Иконка | URL | Где |
 |---|---|---|---|
-| Получить помощь | `E95B` | `https://t.me/staspal` | все страницы + «Обзор» |
+| Получить помощь | `E95B` | `https://t.me/+PPe6dQ864SEwMTRi` | все страницы + «Обзор» |
 | Отправить отзыв | `E939` | `https://glass-platform.ru/index.html#reviews` | все страницы + «Обзор» |
 | Сделать донат | `EB51` (сердце) | `https://glass-platform.ru/#support` | все страницы, **кроме «Обзора»** |
 

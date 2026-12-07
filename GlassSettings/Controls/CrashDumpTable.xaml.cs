@@ -14,7 +14,7 @@ namespace GlassSettings.Controls;
 /// <summary>
 /// Таблица минидампов CrashGuard: имя / дата-время / PID / размер.
 /// Клик по заголовку — сортировка как в файловом диалоге (повтор — направление).
-/// Клик по строке — select; двойной клик — открыть; ПКМ — Открыть / Удалить.
+/// Клик по строке — select; двойной клик — открыть; ПКМ — Открыть / Показать в папке / Удалить.
 /// </summary>
 public sealed partial class CrashDumpTable : UserControl
 {
@@ -61,6 +61,7 @@ public sealed partial class CrashDumpTable : UserControl
     private bool _sortAscending;
 
     public event EventHandler<CrashDumpEntry>? OpenRequested;
+    public event EventHandler<CrashDumpEntry>? ShowInFolderRequested;
     public event EventHandler<CrashDumpEntry>? DeleteRequested;
 
     public CrashDumpTable()
@@ -544,6 +545,14 @@ public sealed partial class CrashDumpTable : UserControl
         };
         openItem.Click += (_, _) => OpenRequested?.Invoke(this, entry);
 
+        // Проводник с выделенным файлом: select в папке + прокрутка к нему.
+        var showInFolderItem = new MenuFlyoutItem
+        {
+            Text = GlassSettingsResources.Get("Crashes_ShowInFolder"),
+            Icon = new FontIcon { Glyph = "\uE838" },
+        };
+        showInFolderItem.Click += (_, _) => ShowInFolderRequested?.Invoke(this, entry);
+
         var deleteItem = new MenuFlyoutItem
         {
             Text = GlassSettingsResources.Get("Crashes_Delete"),
@@ -552,6 +561,8 @@ public sealed partial class CrashDumpTable : UserControl
         deleteItem.Click += (_, _) => DeleteRequested?.Invoke(this, entry);
 
         flyout.Items.Add(openItem);
+        flyout.Items.Add(showInFolderItem);
+        flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(deleteItem);
 
         flyout.ShowAt(anchor, new FlyoutShowOptions

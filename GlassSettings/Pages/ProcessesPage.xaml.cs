@@ -315,8 +315,10 @@ public sealed partial class ProcessesPage : Page
         CrashesExpander.IconGlyph = "\uE7BA";
         CrashesExpander.IsExpanded = false;
         PlatformCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         PlatformCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
         SystemCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         SystemCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
     }
 
@@ -600,6 +602,28 @@ public sealed partial class ProcessesPage : Page
         catch (Exception)
         {
             // ассоциированное приложение недоступно
+        }
+    }
+
+    /// <summary>
+    /// Открыть папку дампа в Проводнике с выделенным файлом: explorer /select,"путь"
+    /// прокручивает список к файлу и выделяет его.
+    /// </summary>
+    private void ShowCrashDumpInFolder(CrashDumpEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.FullPath) || !File.Exists(entry.FullPath))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.FullPath}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"GlassSettings show dump in folder failed: {ex}");
         }
     }
 

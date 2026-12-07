@@ -13,7 +13,10 @@
             x:Name="ContentColumn"
             Margin="0,0,0,32"
             Style="{StaticResource SettingsPageContentBorderStyle}">
-            <ctrl:PageHeader x:Name="Header" />
+            <StackPanel Spacing="8">
+                <ctrl:PageHeader x:Name="Header" />
+                <ctrl:SettingsSupportSection x:Name="SupportSection" />
+            </StackPanel>
         </Border>
     </ScrollViewer>
 </Page>

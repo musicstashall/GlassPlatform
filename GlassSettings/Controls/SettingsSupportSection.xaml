@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="GlassSettings.Controls.SettingsSupportSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ctrl="using:GlassSettings.Controls"
+    HorizontalAlignment="Stretch"
+    HorizontalContentAlignment="Stretch">
+    <StackPanel x:Name="RootStack" Spacing="0">
+        <TextBlock
+            x:Name="SectionTitle"
+            Margin="0,32,0,8"
+            Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+        <ctrl:SettingsSupportExpander x:Name="TopicExpander">
+            <StackPanel x:Name="GroupsHost" Spacing="16" />
+        </ctrl:SettingsSupportExpander>
+
+        <ctrl:SettingsSupportExpander x:Name="SiteExpander">
+            <StackPanel x:Name="SiteHost" Spacing="0" />
+        </ctrl:SettingsSupportExpander>
+
+        <StackPanel x:Name="ActionsHost" Spacing="0" Margin="0,4,0,8" />
+    </StackPanel>
+</UserControl>

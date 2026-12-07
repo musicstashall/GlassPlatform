@@ -2235,6 +2235,8 @@ public sealed partial class MainWindow : Window
         SettingsPageShell.NotifyPageNavigatedTo(page);
         _pages[tag] = page;
         SyncBreadcrumb();
+        // Карточка «Рекомендуемые параметры» на Обзоре: история посещений разделов.
+        SettingsRecentSectionsService.RecordVisit(page.GetType());
     }
 
     private void OnTrailChanged(object? sender, EventArgs e)
@@ -2283,6 +2285,22 @@ public sealed partial class MainWindow : Window
 
     }
 
+    /// <summary>
+    /// Доступность пункта для карточки «Рекомендуемые параметры»: те же правила,
+    /// что у поиска (DWM — при наличии OpenGlass, Glass-разделы — при установленной платформе).
+    /// </summary>
+    internal bool IsRecentDestinationAvailable(string destination)
+    {
+        try
+        {
+            return IsSearchDestinationAvailable(destination);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal bool IsCurrentHomePage(HomePage page) =>
         ReferenceEquals(NavFrame.Content, page);
 
@@ -2290,6 +2308,12 @@ public sealed partial class MainWindow : Window
     {
         if (NavFrame.Content is HomePage hp)
             hp.TryScheduleStartupNotice();
+    }
+
+    /// <summary>Диалог «Сообщить о проблеме» (карточка/строка поддержки на Обзоре).</summary>
+    internal void ShowFeedbackDialog()
+    {
+        _ = FeedbackDialogService.ShowAsync(WindowXamlRoot);
     }
 
     private void Home_OnNavigateRequested(object? sender, HomeNavTarget target)
@@ -2328,6 +2352,13 @@ public sealed partial class MainWindow : Window
             case HomeNavKind.RootWindows:
                 _nav.RememberForBack("home");
                 NavigateHomeRootWindows();
+                return;
+
+            case HomeNavKind.SearchDestination:
+                if (target.SectionTag is not { } destination)
+                    return;
+                _nav.RememberForBack("home");
+                NavigateToSearchDestination(destination);
                 return;
         }
     }
@@ -2658,33 +2689,6 @@ public sealed partial class MainWindow : Window
         "themes" => typeof(VisualStylesPage),
         "text" => typeof(TextAndFontsPage),
         _ => typeof(PlaceholderPage)
-    };
-
-    private void HelpButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        var topic = HelpTopicFor(NavFrame.Content);
-        Process.Start(new ProcessStartInfo("https://glass-platform.ru/help.html#" + topic) { UseShellExecute = true });
-    }
-
-    private static string HelpTopicFor(object? page) => page switch
-    {
-        HomePage => "overview",
-        SystemPage => "system",
-        DwmSettingsHubPage => "dwm",
-        DwmColorizationDetailPage => "dwm-color",
-        DwmGlassDetailPage => "dwm-look",
-        DwmThemeDetailPage => "dwm-style",
-        GlassSettingsHubPage => "glass",
-        RootWindowsPage => "root",
-        PopupHubPage => "popup",
-        TaskbarFlyoutPage => "taskbar",
-        TaskbarAdjacentWindowsPage => "adjacent",
-        VisualStylesPage => "themes",
-        ThemesColorsPage => "colors",
-        ThemesDesktopBackgroundPage => "wallpaper",
-        TextAndFontsPage => "text",
-        ProcessesPage => "processes",
-        _ => "overview"
     };
 
     private void SearchBox_OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -3085,8 +3089,6 @@ public sealed partial class MainWindow : Window
         GlassSettingsToolTipService.SetToolTip(TitleBarBackButton, GlassSettingsResources.Get("Main_BackToolTip"));
         AppSettingsPaneLabel.Text = GlassSettingsResources.Get("Main_AppSettingsToolTip");
         GlassSettingsToolTipService.SetToolTip(AppSettingsPaneButton, GlassSettingsResources.Get("Main_AppSettingsToolTip"));
-        HelpButtonLabel.Text = GlassSettingsResources.Get("Main_Help");
-        GlassSettingsToolTipService.SetToolTip(HelpButton, GlassSettingsResources.Get("Main_HelpToolTip"));
         SearchBox.PlaceholderText = GlassSettingsResources.Get("Main_SearchPlaceholder");
     }
 

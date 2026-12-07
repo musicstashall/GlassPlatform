@@ -728,8 +728,6 @@
   <data name="Home_WindowsBuildCaption" xml:space="preserve"><value>Windows, сборка {0}</value></data>
   <data name="Main_BackToolTip" xml:space="preserve"><value>Назад</value></data>
   <data name="Main_AppSettingsToolTip" xml:space="preserve"><value>Настройки приложения</value></data>
-  <data name="Main_Help" xml:space="preserve"><value>Справка</value></data>
-  <data name="Main_HelpToolTip" xml:space="preserve"><value>Открыть инструкцию к этой странице</value></data>
   <data name="Main_SearchPlaceholder" xml:space="preserve"><value>Поиск…</value></data>
   <data name="Modules_NotFound" xml:space="preserve"><value>не найден</value></data>
   <data name="Modules_Unavailable" xml:space="preserve"><value>—</value></data>
@@ -1216,4 +1214,128 @@
   <data name="WindowsUpgrade_ListsReview" xml:space="preserve"><value>Системные процессы SearchHost.exe, ShellExperienceHost.exe, ShellHost.exe или StartMenuExperienceHost.exe присутствуют в списке запрещённых. Для функций Windows 11 можно проверить и вручную изменить списки процессов. </value></data>
   <data name="WindowsUpgrade_ListsReviewAction" xml:space="preserve"><value>Открыть списки процессов</value></data>
   <data name="WindowsUpgrade_CacheUnavailable" xml:space="preserve"><value>Установщик в кэше обслуживания отсутствует, недоступен или не прошёл проверку. Запустите полный установщик Glass из доверенного источника.</value></data>
+  <data name="Crashes_ShowInFolder" xml:space="preserve"><value>Показать в папке</value></data>
+  <data name="Home_CardRecommended" xml:space="preserve"><value>Рекомендуемые параметры</value></data>
+  <data name="Home_CardRecommendedDesc" xml:space="preserve"><value>Последние и часто используемые параметры</value></data>
+  <data name="Feedback_Title" xml:space="preserve"><value>Сообщить о проблеме</value></data>
+  <data name="Feedback_Intro" xml:space="preserve"><value>Опишите ошибку, странное поведение интерфейса или предложение. Обращение уходит в Telegram-группу проекта — там его увидят автор и другие пользователи.</value></data>
+  <data name="Feedback_Category" xml:space="preserve"><value>Тип обращения</value></data>
+  <data name="Feedback_CategoryBug" xml:space="preserve"><value>Ошибка или сбой</value></data>
+  <data name="Feedback_CategorySuggestion" xml:space="preserve"><value>Предложение</value></data>
+  <data name="Feedback_CategoryOther" xml:space="preserve"><value>Другое</value></data>
+  <data name="Feedback_Message" xml:space="preserve"><value>Что случилось</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Что вы делали, что ожидали и что получили. Если приложение упало — приложите имя файла дампа из раздела «Процессы → Дампы сбоев».</value></data>
+  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Приложить сведения о системе</value></data>
+  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Версия комплекта, версии модулей и сборка Windows. Личные данные и пути не собираются.</value></data>
+  <data name="Feedback_Hint" xml:space="preserve"><value>Текст обращения копируется в буфер обмена, после чего открывается Telegram-группа. Вставьте его в чат (Ctrl+V) и отправьте.</value></data>
+  <data name="Feedback_Submit" xml:space="preserve"><value>Открыть Telegram</value></data>
+  <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Обращение из GlassSettings</value></data>
+  <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>Сведения о системе:</value></data>
+  <data name="Support_SectionTitle" xml:space="preserve"><value>Связанная поддержка</value></data>
+  <data name="Support_SiteExpander" xml:space="preserve"><value>Помощь с сайтом</value></data>
+  <data name="Support_GroupHowItWorks" xml:space="preserve"><value>Как это работает</value></data>
+  <data name="Support_GroupHowToConfigure" xml:space="preserve"><value>Как это настроить</value></data>
+  <data name="Support_GetHelp" xml:space="preserve"><value>Получить помощь</value></data>
+  <data name="Support_SendFeedback" xml:space="preserve"><value>Отправить отзыв</value></data>
+  <data name="Support_Donate" xml:space="preserve"><value>Сделать донат</value></data>
+  <data name="Support_SiteHelp" xml:space="preserve"><value>Инструкции — пошагово по каждой странице</value></data>
+  <data name="Support_SiteDocs" xml:space="preserve"><value>Документация — архитектура и внутреннее устройство</value></data>
+  <data name="Support_SiteRegistry" xml:space="preserve"><value>Справочник параметров реестра</value></data>
+  <data name="Support_SiteArchitecture" xml:space="preserve"><value>Архитектура конфигурации и переопределения</value></data>
+  <data name="Support_SiteWiki" xml:space="preserve"><value>Wiki репозитория</value></data>
+  <data name="Support_SiteReleases" xml:space="preserve"><value>Релизы и история версий на GitHub</value></data>
+  <data name="Support_TopicOverview" xml:space="preserve"><value>Помощь с обзором</value></data>
+  <data name="Support_TopicSystem" xml:space="preserve"><value>Помощь с системами</value></data>
+  <data name="Support_TopicProcesses" xml:space="preserve"><value>Помощь с процессами</value></data>
+  <data name="Support_TopicThemes" xml:space="preserve"><value>Помощь с визуальными стилями</value></data>
+  <data name="Support_TopicColors" xml:space="preserve"><value>Помощь с цветами</value></data>
+  <data name="Support_TopicWallpaper" xml:space="preserve"><value>Помощь с фоном рабочего стола</value></data>
+  <data name="Support_TopicText" xml:space="preserve"><value>Помощь с текстом и шрифтами</value></data>
+  <data name="Support_TopicDwm" xml:space="preserve"><value>Помощь с настройками DWM</value></data>
+  <data name="Support_TopicDwmColor" xml:space="preserve"><value>Помощь с композицией</value></data>
+  <data name="Support_TopicDwmLook" xml:space="preserve"><value>Помощь с внешним видом стекла</value></data>
+  <data name="Support_TopicDwmStyle" xml:space="preserve"><value>Помощь со стилизацией</value></data>
+  <data name="Support_TopicGlass" xml:space="preserve"><value>Помощь с оформлением Glass</value></data>
+  <data name="Support_TopicRoot" xml:space="preserve"><value>Помощь с Root-окнами</value></data>
+  <data name="Support_TopicPopup" xml:space="preserve"><value>Помощь с меню и списками</value></data>
+  <data name="Support_TopicTaskbar" xml:space="preserve"><value>Помощь с панелью задач</value></data>
+  <data name="Support_TopicAdjacent" xml:space="preserve"><value>Помощь со смежными окнами</value></data>
+  <data name="Support_Home_How1" xml:space="preserve"><value>Как разделены роли OpenGlass и Платформы Glass</value></data>
+  <data name="Support_Home_How2" xml:space="preserve"><value>Что делают Root-окна, Popup и панель задач</value></data>
+  <data name="Support_Home_How3" xml:space="preserve"><value>Где смотреть версии модулей и состояние систем</value></data>
+  <data name="Support_Home_Set1" xml:space="preserve"><value>Проверить, что стекло запущено</value></data>
+  <data name="Support_Home_Set2" xml:space="preserve"><value>Если параметр не применился — частые причины</value></data>
+  <data name="Support_Home_Set3" xml:space="preserve"><value>Готовые сквозные сценарии настройки</value></data>
+  <data name="Support_System_How1" xml:space="preserve"><value>Сторож падений DWM и карантин автозапуска</value></data>
+  <data name="Support_System_How2" xml:space="preserve"><value>Режимы «Авто», «Вручную» и «Отключена»</value></data>
+  <data name="Support_System_How3" xml:space="preserve"><value>Что попадает в архив .glassbackup</value></data>
+  <data name="Support_System_Set1" xml:space="preserve"><value>Остановить систему или снять автозапуск</value></data>
+  <data name="Support_System_Set2" xml:space="preserve"><value>Показать пункт в компактном меню Windows 11</value></data>
+  <data name="Support_System_Set3" xml:space="preserve"><value>Обновить, восстановить или удалить компоненты</value></data>
+  <data name="Support_Processes_How1" xml:space="preserve"><value>Списки AttachList и BlockList в реестре</value></data>
+  <data name="Support_Processes_How2" xml:space="preserve"><value>Индикаторы модулей и подсистем в таблице процессов</value></data>
+  <data name="Support_Processes_Set1" xml:space="preserve"><value>Дать программе полное стекло окна</value></data>
+  <data name="Support_Processes_Set2" xml:space="preserve"><value>Выгрузить модули и запретить процесс</value></data>
+  <data name="Support_Processes_Set3" xml:space="preserve"><value>Куда отправить минидамп падения</value></data>
+  <data name="Support_Themes_How1" xml:space="preserve"><value>Как SecureUxTheme связан с цифровой подписью</value></data>
+  <data name="Support_Themes_How2" xml:space="preserve"><value>Почему встроенная тёмная тема Windows не подходит</value></data>
+  <data name="Support_Themes_Set1" xml:space="preserve"><value>Включить и применить стороннюю тему</value></data>
+  <data name="Support_Themes_Set2" xml:space="preserve"><value>Сохранить свою тему вместе с параметрами OpenGlass</value></data>
+  <data name="Support_Themes_Set3" xml:space="preserve"><value>Сценарий: тёмная тема и чёткий текст</value></data>
+  <data name="Support_Colors_How1" xml:space="preserve"><value>Эти параметры совпадают с «Персонализация → Цвета» Windows</value></data>
+  <data name="Support_Colors_How2" xml:space="preserve"><value>Как акцент попадает в DWM при источнике «Авто»</value></data>
+  <data name="Support_Colors_Set1" xml:space="preserve"><value>Включить «Эффекты прозрачности» и выбрать тему</value></data>
+  <data name="Support_Colors_Set2" xml:space="preserve"><value>Задать акцент по обоям или вручную</value></data>
+  <data name="Support_Colors_Set3" xml:space="preserve"><value>Переключение на тёмную тему прямо сейчас</value></data>
+  <data name="Support_Wallpaper_How1" xml:space="preserve"><value>Как обои влияют на читаемость стекла</value></data>
+  <data name="Support_Wallpaper_How2" xml:space="preserve"><value>Параметры фона в реестре Windows</value></data>
+  <data name="Support_Wallpaper_Set1" xml:space="preserve"><value>Поставить фото и подобрать кадрирование</value></data>
+  <data name="Support_Wallpaper_Set2" xml:space="preserve"><value>Настроить слайд-шоу или «Windows: интересное»</value></data>
+  <data name="Support_Text_How1" xml:space="preserve"><value>Почему на стекле буквы кажутся тоньше</value></data>
+  <data name="Support_Text_How2" xml:space="preserve"><value>Свечение текста и профиль чернил в реестре</value></data>
+  <data name="Support_Text_Set1" xml:space="preserve"><value>Откалибровать текст мастером за минуту</value></data>
+  <data name="Support_Text_Set2" xml:space="preserve"><value>Ручная доводка гаммы, контура и свечения</value></data>
+  <data name="Support_Text_Set3" xml:space="preserve"><value>Мастер неактивен — что проверить</value></data>
+  <data name="Support_Dwm_How1" xml:space="preserve"><value>Что формирует OpenGlass, а что Платформа Glass</value></data>
+  <data name="Support_Dwm_How2" xml:space="preserve"><value>Вкладки «Пользовательские (U)» и «Локальные (L)»</value></data>
+  <data name="Support_Dwm_How3" xml:space="preserve"><value>Хуки и защитная зона применяются при запуске</value></data>
+  <data name="Support_Dwm_Set1" xml:space="preserve"><value>Порядок настройки: композиция → вид → стилизация</value></data>
+  <data name="Support_Dwm_Set2" xml:space="preserve"><value>Скачать символы DWM после обновления Windows</value></data>
+  <data name="Support_DwmColor_How1" xml:space="preserve"><value>Слои композиции: обои → размытие → свечение → оттенок</value></data>
+  <data name="Support_DwmColor_How2" xml:space="preserve"><value>Режимы Windows 7 Aero и Windows Vista Aero</value></data>
+  <data name="Support_DwmColor_Set1" xml:space="preserve"><value>Чистое читаемое стекло за четыре шага</value></data>
+  <data name="Support_DwmColor_Set2" xml:space="preserve"><value>Свечение после стекла и перекрытие акцента</value></data>
+  <data name="Support_DwmColor_Set3" xml:space="preserve"><value>Почему «Радиус размытия» неактивен при Direct3D</value></data>
+  <data name="Support_DwmLook_How1" xml:space="preserve"><value>Профили оптимизации размытия и рендер Direct3D 11</value></data>
+  <data name="Support_DwmLook_How2" xml:space="preserve"><value>Прозрачный заголовок и анимация активного окна</value></data>
+  <data name="Support_DwmLook_Set1" xml:space="preserve"><value>Выбрать профиль размытия или Direct3D 11</value></data>
+  <data name="Support_DwmLook_Set2" xml:space="preserve"><value>Углы, кнопки заголовка и классическая рамка</value></data>
+  <data name="Support_DwmLook_Set3" xml:space="preserve"><value>Текст заголовка сливается с обоями</value></data>
+  <data name="Support_DwmStyle_How1" xml:space="preserve"><value>Как формируется полотно отражения и профили экранов</value></data>
+  <data name="Support_DwmStyle_How2" xml:space="preserve"><value>Типы зерна и векторные рисунки отражений</value></data>
+  <data name="Support_DwmStyle_Set1" xml:space="preserve"><value>Наложить отражение и микрофактуру материала</value></data>
+  <data name="Support_DwmStyle_Set2" xml:space="preserve"><value>Цвет, масштаб, размытие и шум в диалоге «Настроить»</value></data>
+  <data name="Support_DwmStyle_Set3" xml:space="preserve"><value>Отражение после смены конфигурации мониторов</value></data>
+  <data name="Support_Glass_How1" xml:space="preserve"><value>Границы разделов Glass и DWM</value></data>
+  <data name="Support_Glass_How2" xml:space="preserve"><value>Как режимы окон зависят от OpenGlass</value></data>
+  <data name="Support_Glass_Set1" xml:space="preserve"><value>Куда переходить под каждую задачу</value></data>
+  <data name="Support_Glass_Set2" xml:space="preserve"><value>Три правила блокировки параметров</value></data>
+  <data name="Support_Root_How1" xml:space="preserve"><value>«Сплошное стекло» и параметр NoBackdrop</value></data>
+  <data name="Support_Root_How2" xml:space="preserve"><value>Конвейер эффектов окна от прозрачного до Mica</value></data>
+  <data name="Support_Root_Set1" xml:space="preserve"><value>Сделать окна полностью стеклянными</value></data>
+  <data name="Support_Root_Set2" xml:space="preserve"><value>Акрил или Mica без OpenGlass</value></data>
+  <data name="Support_Root_Set3" xml:space="preserve"><value>Квадраты за значками внутри окон</value></data>
+  <data name="Support_Popup_How1" xml:space="preserve"><value>Общие параметры оформления меню и списков</value></data>
+  <data name="Support_Popup_How2" xml:space="preserve"><value>Анимация появления и её тайминги</value></data>
+  <data name="Support_Popup_Set1" xml:space="preserve"><value>Матовые меню с плавной анимацией</value></data>
+  <data name="Support_Popup_Set2" xml:space="preserve"><value>Перекрасить подсветку пунктов меню</value></data>
+  <data name="Support_Popup_Set3" xml:space="preserve"><value>Убрать фон у значков в меню</value></data>
+  <data name="Support_Taskbar_How1" xml:space="preserve"><value>Режимы обводки, отдельные зоны и углы панели</value></data>
+  <data name="Support_Taskbar_How2" xml:space="preserve"><value>Поверхности панели задач на Windows 11</value></data>
+  <data name="Support_Taskbar_Set1" xml:space="preserve"><value>Стеклянная панель задач островками</value></data>
+  <data name="Support_Taskbar_Set2" xml:space="preserve"><value>Почему цвет обводки не виден при OpenGlass</value></data>
+  <data name="Support_Taskbar_Set3" xml:space="preserve"><value>Сегментирование панели не включается</value></data>
+  <data name="Support_Adjacent_How1" xml:space="preserve"><value>Как смежные окна наследуют стиль панели задач</value></data>
+  <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Держать «Пуск» и панели в стиле панели задач</value></data>
+  <data name="Support_Adjacent_Set2" xml:space="preserve"><value>Отдельный стиль для Popup, Preview, Menu и Tooltip</value></data>
 </root>

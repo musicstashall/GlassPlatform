@@ -26,6 +26,8 @@
                     </StackPanel.ChildrenTransitions>
                     <ctrl:SettingsPageNoticeStack x:Name="NoticeStack" />
                     <ContentPresenter x:Name="BodyHost" />
+                    <!-- «Связанная поддержка»: конец каждой страницы (замена кнопки «Справка»). -->
+                    <ctrl:SettingsSupportSection x:Name="SupportSection" />
                 </StackPanel>
             </Border>
         </ScrollViewer>
