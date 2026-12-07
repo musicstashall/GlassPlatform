@@ -1236,7 +1236,6 @@
   <data name="Support_SiteArchitecture" xml:space="preserve"><value>Архитектура конфигурации и переопределения</value></data>
   <data name="Support_SiteWiki" xml:space="preserve"><value>Wiki репозитория</value></data>
   <data name="Support_SiteReleases" xml:space="preserve"><value>Релизы и история версий на GitHub</value></data>
-  <data name="Support_TopicOverview" xml:space="preserve"><value>Помощь с обзором</value></data>
   <data name="Support_TopicSystem" xml:space="preserve"><value>Помощь с системами</value></data>
   <data name="Support_TopicProcesses" xml:space="preserve"><value>Помощь с процессами</value></data>
   <data name="Support_TopicThemes" xml:space="preserve"><value>Помощь с визуальными стилями</value></data>
@@ -1252,12 +1251,9 @@
   <data name="Support_TopicPopup" xml:space="preserve"><value>Помощь с меню и списками</value></data>
   <data name="Support_TopicTaskbar" xml:space="preserve"><value>Помощь с панелью задач</value></data>
   <data name="Support_TopicAdjacent" xml:space="preserve"><value>Помощь со смежными окнами</value></data>
-  <data name="Support_Home_How1" xml:space="preserve"><value>Как разделены роли OpenGlass и Платформы Glass</value></data>
-  <data name="Support_Home_How2" xml:space="preserve"><value>Что делают Root-окна, Popup и панель задач</value></data>
-  <data name="Support_Home_How3" xml:space="preserve"><value>Где смотреть версии модулей и состояние систем</value></data>
-  <data name="Support_Home_Set1" xml:space="preserve"><value>Проверить, что стекло запущено</value></data>
-  <data name="Support_Home_Set2" xml:space="preserve"><value>Если параметр не применился — частые причины</value></data>
-  <data name="Support_Home_Set3" xml:space="preserve"><value>Готовые сквозные сценарии настройки</value></data>
+  <data name="Support_TopicGeneral" xml:space="preserve"><value>Помощь с настройками</value></data>
+  <data name="Support_General_How" xml:space="preserve"><value>Общие сведения о возможностях Glass</value></data>
+  <data name="Support_General_Set" xml:space="preserve"><value>Диагностика и устранение неполадок</value></data>
   <data name="Support_System_How1" xml:space="preserve"><value>Сторож падений DWM и карантин автозапуска</value></data>
   <data name="Support_System_How2" xml:space="preserve"><value>Режимы «Авто», «Вручную» и «Отключена»</value></data>
   <data name="Support_System_How3" xml:space="preserve"><value>Что попадает в архив .glassbackup</value></data>

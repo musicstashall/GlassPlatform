@@ -245,7 +245,7 @@
 `Support_SiteExpander`, `Support_GroupHowItWorks`, `Support_GroupHowToConfigure`,
 `Support_GetHelp`, `Support_SendFeedback`, `Support_Donate`, `Support_OpenFailed`,
 `Support_Site_*` (6 ключей), плюс подписи ссылок по страницам
-(`Support_Home_*` … `Support_Processes_*`, ≈ 95 ключей на язык).
+(`Support_General_*`, `Support_System_*` … `Support_Adjacent_*`; строки Home-спойлера удалены как неиспользуемые).
 Ключи `Main_Help`, `Main_HelpToolTip` удаляются.
 
 ---

@@ -35,9 +35,14 @@ public sealed partial class SettingsSupportSection : UserControl
     /// <summary>Построить содержимое по типу страницы.</summary>
     public void ApplyPageContext(Type? pageType)
     {
-        var topic = GlassSupportCatalog.ForPage(pageType);
-
         SectionTitle.Text = GlassSettingsResources.Get("Support_SectionTitle");
+        if (TopicExpander.Visibility == Visibility.Collapsed)
+        {
+            BuildActions();
+            return;
+        }
+
+        var topic = GlassSupportCatalog.ForPage(pageType);
         TopicExpander.Title = GlassSettingsResources.Get(topic.Title);
         TopicExpander.IconGlyph = "\uF6FA";
         TopicExpander.IsExpanded = true;

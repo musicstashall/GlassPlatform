@@ -26,19 +26,6 @@ internal static class GlassSupportCatalog
 
     private static readonly IReadOnlyDictionary<Type, SupportTopic> Topics = new Dictionary<Type, SupportTopic>
     {
-        [typeof(Pages.HomePage)] = new(
-            "Support_TopicOverview", SettingsSectionGlyphs.General,
-            [
-                new("Support_Home_How1", GlassSupportLinks.Help + "#anatomy"),
-                new("Support_Home_How2", GlassSupportLinks.Help + "#glass"),
-                new("Support_Home_How3", GlassSupportLinks.Help + "#overview"),
-            ],
-            [
-                new("Support_Home_Set1", GlassSupportLinks.Help + "#overview"),
-                new("Support_Home_Set2", GlassSupportLinks.Help + "#troubleshooting"),
-                new("Support_Home_Set3", GlassSupportLinks.Help + "#playbooks"),
-            ]),
-
         [typeof(Pages.SystemPage)] = new(
             "Support_TopicSystem", SettingsSectionGlyphs.General,
             [
@@ -218,9 +205,9 @@ internal static class GlassSupportCatalog
     };
 
     private static readonly SupportTopic Fallback = new(
-        "Support_TopicOverview", SettingsSectionGlyphs.General,
-        [new("Support_Home_How1", GlassSupportLinks.Help + "#overview")],
-        [new("Support_Home_Set2", GlassSupportLinks.Help + "#troubleshooting")]);
+        "Support_TopicGeneral", SettingsSectionGlyphs.General,
+        [new("Support_General_How", GlassSupportLinks.Help + "#anatomy")],
+        [new("Support_General_Set", GlassSupportLinks.Help + "#troubleshooting")]);
 
     /// <summary>Тема страницы по её типу; неизвестные страницы получают обзорную справку.</summary>
     public static SupportTopic ForPage(Type? pageType) =>
