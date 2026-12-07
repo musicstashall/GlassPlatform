@@ -73,14 +73,15 @@ internal static class FeedbackDialogService
             };
             body.Children.Add(text);
 
+            // Контекст хост-диалога появляется в configure; строке дампа он нужен лениво.
+            HostedDialogHostContext? hostContext = null;
+
             DumpSelection dump = new();
             if (isServerConfigured)
             {
                 body.Children.Add(CreateVersionsPreview());
                 body.Children.Add(BuildDumpRow(dispatcher, dump, () => hostContext));
             }
-
-            HostedDialogHostContext? hostContext = null;
 
             var diagnosticsToggle = new CheckBox
             {

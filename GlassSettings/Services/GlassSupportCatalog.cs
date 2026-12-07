@@ -65,7 +65,7 @@ internal static class GlassSupportCatalog
             ]),
 
         [typeof(Pages.VisualStylesPage)] = new(
-            "Support_TopicThemes", SettingsSectionGlyphs.Styling,
+            "Support_TopicThemes", SettingsSectionGlyphs.Theme,
             [
                 new("Support_Themes_How1", GlassSupportLinks.Help + "#themes"),
                 new("Support_Themes_How2", GlassSupportLinks.Help + "#themes"),

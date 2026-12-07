@@ -46,7 +46,7 @@ internal static class SettingsRecentSectionsService
         ["attach"] = Controls.SettingsSectionGlyphs.Processes,
         ["glass"] = Controls.SettingsSectionGlyphs.Glass,
         ["dwm"] = Controls.SettingsSectionGlyphs.Dwm,
-        ["themes"] = Controls.SettingsSectionGlyphs.Styling,
+        ["themes"] = Controls.SettingsSectionGlyphs.Theme,
         ["text"] = Controls.SettingsSectionGlyphs.Text,
         ["root-windows"] = Controls.SettingsSectionGlyphs.Root,
         ["popup"] = Controls.SettingsSectionGlyphs.Popup,
@@ -92,7 +92,7 @@ internal static class SettingsRecentSectionsService
 
             state[destination] = count.ToString(CultureInfo.InvariantCulture)
                                  + "="
-                                 + DateTime.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+                                 + DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
 
             WriteState(state);
         }
@@ -149,23 +149,27 @@ internal static class SettingsRecentSectionsService
     /// <summary>Для тестов и сброса профиля.</summary>
     public static void Clear() => GlassRegistry.DeleteValue("GlassSettings", ValueName);
 
+    /// <summary>
+    /// Раздел по типу страницы. Сравнение — <c>typeof</c> в <c>_ when</c>:
+    /// шаблон типа от переменной <see cref="Type"/> компилятор не принимает (CS8121).
+    /// </summary>
     private static string? DestinationForPage(Type? pageType) => pageType switch
     {
-        Pages.SystemPage => "system",
-        Pages.ProcessesPage => "attach",
-        Pages.Glass.GlassSettingsHubPage => "glass",
-        Pages.Dwm.DwmSettingsHubPage => "dwm",
-        Pages.VisualStylesPage => "themes",
-        Pages.Text.TextAndFontsPage => "text",
-        Pages.Glass.RootWindowsPage => "root-windows",
-        Pages.Glass.PopupHubPage => "popup",
-        Pages.Glass.TaskbarFlyoutPage => "taskbar",
-        Pages.Glass.TaskbarAdjacentWindowsPage => "adjacent",
-        Pages.Dwm.DwmColorizationDetailPage => "dwm-colorization",
-        Pages.Dwm.DwmGlassDetailPage => "dwm-glass",
-        Pages.Dwm.DwmThemeDetailPage => "dwm-theme",
-        Pages.ThemesColorsPage => "themes-colors",
-        Pages.ThemesDesktopBackgroundPage => "themes-background",
+        _ when pageType == typeof(Pages.SystemPage) => "system",
+        _ when pageType == typeof(Pages.ProcessesPage) => "attach",
+        _ when pageType == typeof(Pages.Glass.GlassSettingsHubPage) => "glass",
+        _ when pageType == typeof(Pages.Dwm.DwmSettingsHubPage) => "dwm",
+        _ when pageType == typeof(Pages.VisualStylesPage) => "themes",
+        _ when pageType == typeof(Pages.Text.TextAndFontsPage) => "text",
+        _ when pageType == typeof(Pages.Glass.RootWindowsPage) => "root-windows",
+        _ when pageType == typeof(Pages.Glass.PopupHubPage) => "popup",
+        _ when pageType == typeof(Pages.Glass.TaskbarFlyoutPage) => "taskbar",
+        _ when pageType == typeof(Pages.Glass.TaskbarAdjacentWindowsPage) => "adjacent",
+        _ when pageType == typeof(Pages.Dwm.DwmColorizationDetailPage) => "dwm-colorization",
+        _ when pageType == typeof(Pages.Dwm.DwmGlassDetailPage) => "dwm-glass",
+        _ when pageType == typeof(Pages.Dwm.DwmThemeDetailPage) => "dwm-theme",
+        _ when pageType == typeof(Pages.ThemesColorsPage) => "themes-colors",
+        _ when pageType == typeof(Pages.ThemesDesktopBackgroundPage) => "themes-background",
         _ => null
     };
 
