@@ -703,6 +703,7 @@ public sealed partial class VisualStylesPage : Page
 
             if (result.Success)
             {
+                SettingsRecentSectionsService.RecordChangedPage(typeof(VisualStylesPage));
                 // Host пишет DWM defaults с debounce — не settle и не wallpaper-heal до этого.
                 if (ThemeDwmBaselineSync.IsGlassCompatHostWritingPolicy())
                 {
@@ -796,6 +797,7 @@ public sealed partial class VisualStylesPage : Page
             return;
 
         GlassSettingsRegistry.WriteEnableSystemFont(_applyFontsCheck.IsChecked == true);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(VisualStylesPage));
     }
 
     private void SyncSignatureToggleFromSystem()
@@ -928,6 +930,8 @@ public sealed partial class VisualStylesPage : Page
                 return;
             }
 
+            SettingsRecentSectionsService.RecordChangedPage(typeof(VisualStylesPage));
+
             var deactivateBase = GlassSettingsResources.Get("Themes_SignatureDeactivated");
             var restartSuffix = result.RebootRequired
                 ? GlassSettingsResources.Get("Themes_RestartRequired")
@@ -992,6 +996,7 @@ public sealed partial class VisualStylesPage : Page
                 return;
             }
 
+            SettingsRecentSectionsService.RecordChangedPage(typeof(VisualStylesPage));
             if (requiresRestart && restartMessageKey is not null && restartButtonTextKey is not null)
             {
                 await ShowRebootNoticeAsync(

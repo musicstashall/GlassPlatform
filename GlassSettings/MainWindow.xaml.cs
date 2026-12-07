@@ -2249,8 +2249,6 @@ public sealed partial class MainWindow : Window
         SettingsPageShell.NotifyPageNavigatedTo(page);
         _pages[tag] = page;
         SyncBreadcrumb();
-        // Карточка «Рекомендуемые параметры» на Обзоре: история посещений разделов.
-        SettingsRecentSectionsService.RecordVisit(page.GetType());
     }
 
     private void OnTrailChanged(object? sender, EventArgs e)

@@ -460,9 +460,9 @@ public sealed partial class HomePage : Page
 
         LeftColumn.Children.Add(_systemCard!);
         LeftColumn.Children.Add(_processesCard!);
+        LeftColumn.Children.Add(_donationCard!);
         LeftColumn.Children.Add(_componentsCard!);
         LeftColumn.Children.Add(_subsystemsCard!);
-        LeftColumn.Children.Add(_donationCard!);
         // «Рекомендуемые параметры» — перед карточкой «Платформа Glass» в правой колонке;
         // при узком окне HomePageColumnsLayout переносит её в левую на то же место.
         if (_recommendedCard is not null)
@@ -785,7 +785,7 @@ public sealed partial class HomePage : Page
     }
 
     /// <summary>
-    /// Карточка «Рекомендуемые параметры»: до трёх последних и часто используемых разделов.
+    /// Карточка «Рекомендуемые параметры»: до трёх недавно изменённых разделов, по частоте и свежести.
     /// Пустая история — карточка скрыта (по образцу «Дополнительно» в системных Параметрах).
     /// </summary>
     private void BuildRecommendedCard()
@@ -850,12 +850,7 @@ public sealed partial class HomePage : Page
         row.Title = GlassSettingsResources.Get("Home_RowDonate");
         row.Subtitle = GlassSettingsResources.Get("Home_RowDonateSub");
         row.IconGlyphChar = "\uEB52";
-        row.NavigateRequested += async (_, _) =>
-        {
-            if (XamlRoot is null)
-                return;
-            await DonationDialogService.ShowAsync(XamlRoot);
-        };
+        row.NavigateRequested += async (_, _) => await DonationDialogService.ShowAsync();
 
         // В карточке остаётся только строка-переход; QR открываются в отдельном окне доната.
         _donationCard.UpdateLastDivider();

@@ -1,30 +1,31 @@
 using GlassSettings.Controls;
 using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace GlassSettings.Services;
 
-/// <summary>Показывает окно с QR-кодами способов поддержки проекта.</summary>
+/// <summary>Hosted-диалог QR-кодов способов поддержки проекта.</summary>
 public static class DonationDialogService
 {
-    public static async Task ShowAsync(XamlRoot xamlRoot)
+    public static async Task ShowAsync()
     {
         var content = new DonationQrTiles
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(8)
         };
-
-        var dialog = new ContentDialog
+        var spec = new HostedDialogSpec
         {
             Title = GlassSettingsResources.Get("Dialog_DonationTitle"),
-            Content = content,
-            CloseButtonText = GlassSettingsResources.Get("Dialog_Close"),
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = xamlRoot
+            Body = HostedDialogLayout.WrapBodyWithContentPadding(content),
+            Footer = HostedConfirmationDialogService.CreateFooter(
+                GlassSettingsResources.Get("Dialog_Close"),
+                primaryButtonWidth: 88),
+            MinWidth = 500,
+            MaxWidth = 560,
+            MaxHeight = 360
         };
 
-        _ = await dialog.ShowAsync();
+        _ = await HostedDialogService.ShowAsync(spec).ConfigureAwait(true);
     }
 }

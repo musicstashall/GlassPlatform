@@ -174,10 +174,10 @@ public sealed partial class SettingsSupportSection : UserControl
             GlassSupportLinks.Open(GlassSupportLinks.Reviews);
             return Task.CompletedTask;
         }, 1);
-        AddAction(GlassSettingsResources.Get("Support_Donate"), "\uEB51", async () =>
+        AddAction(GlassSettingsResources.Get("Support_Donate"), "\uEB51", () =>
         {
-            if (XamlRoot is not null)
-                await DonationDialogService.ShowAsync(XamlRoot);
+            GlassSupportLinks.Open(GlassSupportLinks.Support);
+            return Task.CompletedTask;
         }, 2);
         AddAction(GlassSettingsResources.Get("Support_ReportProblem"), "\uEA63", () =>
         {

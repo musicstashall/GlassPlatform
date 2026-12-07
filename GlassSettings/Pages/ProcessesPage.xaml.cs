@@ -1621,6 +1621,7 @@ public sealed partial class ProcessesPage : Page
     private void SetProcessMode(ProcessEntryModel entry, AttachProcessMode mode)
     {
         SettingsSession.Current.WriteGlassDword("AttachList", entry.ExeName, (uint)mode);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         entry.SetMode(mode);
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
@@ -1630,6 +1631,7 @@ public sealed partial class ProcessesPage : Page
     private void RemoveProcess(ProcessEntryModel entry)
     {
         SettingsSession.Current.DeleteGlassValue("AttachList", entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         _allEntries.Remove(entry);
         AttachListLiveReload.NotifyAttachListChanged();
@@ -1642,6 +1644,7 @@ public sealed partial class ProcessesPage : Page
     {
         SettingsSession.Current.DeleteGlassValue("AttachList", entry.ExeName);
         BlockListRegistry.Add(entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         _allEntries.Remove(entry);
         AttachListLiveReload.NotifyAttachListChanged();
@@ -1657,6 +1660,7 @@ public sealed partial class ProcessesPage : Page
             return;
 
         BlockListRegistry.Remove(entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
@@ -1936,6 +1940,7 @@ public sealed partial class ProcessesPage : Page
         }
 
         SettingsSession.Current.WriteGlassDword("AttachList", exeName, (uint)AttachProcessMode.Full);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         AttachListLiveReload.NotifyAttachListChanged();
         EnsureAddedEntryVisible();
         ReloadFromRegistry();
@@ -1985,6 +1990,7 @@ public sealed partial class ProcessesPage : Page
         }
 
         BlockListRegistry.Add(exeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
         BlockListExpander.IsExpanded = true;

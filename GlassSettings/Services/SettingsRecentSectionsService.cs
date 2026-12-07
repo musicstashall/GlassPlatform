@@ -4,21 +4,28 @@ using Microsoft.UI.Xaml.Controls;
 
 namespace GlassSettings.Services;
 
-/// <summary>Последние и часто используемые разделы GlassSettings для карточки «Рекомендуемые параметры».</summary>
+/// <summary>Недавно изменённые разделы GlassSettings для карточки «Рекомендуемые параметры».</summary>
 internal sealed record RecentSectionUsage(string Destination, int Count, DateTime LastUsedUtc);
 
 /// <summary>
-/// Учёт посещений разделов: HKCU\Software\StanislavKa\GlassPlatform\GlassSettings\RecentSections.
+/// Учёт изменённых разделов: HKCU\Software\StanislavKa\GlassPlatform\GlassSettings\RecentChangedSections.
 /// Хранится строка «destination=count=lastUsedUtcUnix;...» — без снимков, dirty и revert
 /// (подключ GlassSettings исключён из snapshot в <see cref="RegistryPaths"/>).
 /// </summary>
 internal static class SettingsRecentSectionsService
 {
-    private const string ValueName = "RecentSections";
+    private const string ValueName = "RecentChangedSections";
+    private const string LegacyValueName = "RecentSections";
     private const int MaxEntries = 8;
     private const int ShownCount = 3;
 
     private static readonly object Gate = new();
+
+    static SettingsRecentSectionsService()
+    {
+        // Старое значение отражало простую навигацию; оно не соответствует новой семантике.
+        GlassRegistry.DeleteValue("GlassSettings", LegacyValueName);
+    }
 
     private static readonly Dictionary<string, string> EmptyState = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, string> LabelKeys = new(StringComparer.Ordinal)
@@ -72,8 +79,8 @@ internal static class SettingsRecentSectionsService
     public static string GlyphFor(string destination) =>
         Glyphs.TryGetValue(destination, out var glyph) ? glyph : Controls.SettingsSectionGlyphs.General;
 
-    /// <summary>Зафиксировать посещение раздела (вызывается после успешной навигации).</summary>
-    public static void RecordVisit(Type? pageType)
+    /// <summary>Зафиксировать раздел после перехода из чистого в изменённое состояние.</summary>
+    public static void RecordChangedPage(Type? pageType)
     {
         var destination = DestinationForPage(pageType);
         if (destination is null)

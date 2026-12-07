@@ -36,7 +36,7 @@
 |-------|------|
 | Кнопка «Справка» | `MainWindow.xaml` → `TitleBar.RightHeader` → `HelpButton`; `MainWindow.xaml.cs::HelpButton_OnClick`, тема страницы — `HelpTopicFor(page)` (switch по 16 типам) |
 | Единственная внешняя ссылка | `https://glass-platform.ru/help.html#<topic>` (`MainWindow.xaml.cs:2666`) |
-| Карточка донатов | `HomePage.BuildDonationCard()` → строка «Сделать донат» → `DonationDialogService.ShowAsync` (модальный `ContentDialog`, **без QR и ссылок**) |
+| Карточка донатов | `HomePage.BuildDonationCard()` → строка «Сделать донат» → hosted-диалог QR-кодов (`DonationDialogService`); закрывается крестиком, Esc и кликом по фону |
 | Контейнер страниц | `Controls/SettingsPageShell.xaml` — `ScrollViewer → Border(ContentColumn) → StackPanel{NoticeStack, BodyHost}`; через него проходят **16 страниц** |
 | Вне контейнера | `PlaceholderPage` — свой `ScrollViewer` + `PageHeader` |
 | Строки UI | только `Strings/{ru-RU,en-US}/Resources.resw` |

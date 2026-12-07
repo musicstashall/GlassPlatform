@@ -1,6 +1,7 @@
 using GlassSettings.Core.Layout;
 using GlassSettings.Core.Snapshot;
 using GlassSettings.Pages;
+using GlassSettings.Pages.Glass;
 using GlassSettings.Services;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
@@ -16,6 +17,7 @@ namespace GlassSettings.Controls;
 public sealed partial class SettingsPageShell : UserControl
 {
     private SettingsPageOperationGate? _operations;
+    private bool _recentSectionScopeWasDirty;
 
     public static readonly DependencyProperty CommitScopeProperty =
         DependencyProperty.Register(nameof(CommitScope), typeof(SettingsCommitScope?), typeof(SettingsPageShell),
@@ -80,6 +82,7 @@ public sealed partial class SettingsPageShell : UserControl
     public void UpdateCommitScope(SettingsCommitScope scope)
     {
         CommitScope = scope;
+        RefreshRecentSectionDirtyBaseline();
         NoticeStack.Refresh();
     }
 
@@ -99,6 +102,7 @@ public sealed partial class SettingsPageShell : UserControl
         PageSessionNoticeState.SuppressAnimateForNavigation();
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
+        RefreshRecentSectionDirtyBaseline();
         // Тема справки — по фактической странице (hub/detail кэшируются, Loaded может не прийти).
         SupportSection.Visibility = Visibility.Visible;
         SupportSection.ApplyPageContext(page.GetType());
@@ -159,6 +163,7 @@ public sealed partial class SettingsPageShell : UserControl
         SupportSection.ApplyPageContext(parentPage?.GetType());
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
+        RefreshRecentSectionDirtyBaseline();
         SettingsUnsavedIndicatorRefresh.Refresh(this);
     }
 
@@ -175,6 +180,7 @@ public sealed partial class SettingsPageShell : UserControl
         if (SettingsSession.Current.IsShuttingDown)
             return;
 
+        TrackRecentSectionChanges();
         SettingsUnsavedIndicatorRefresh.Refresh(this);
         NoticeStack.OnDirtyChanged();
 
@@ -202,6 +208,34 @@ public sealed partial class SettingsPageShell : UserControl
             animate: PageExternalSyncNoticeState.ConsumeAnimateNextOpen());
 
         SettingsSession.Current.ResetDirtyChangedSource();
+    }
+
+    private void RefreshRecentSectionDirtyBaseline() =>
+        _recentSectionScopeWasDirty = HasRecentSectionScopedChanges();
+
+    private bool HasRecentSectionScopedChanges()
+    {
+        if (CommitScope is { } scope)
+            return SettingsSession.Current.HasUnsavedInScope(scope);
+
+        var page = FindParentPage();
+        if (page is null or SystemPage or ProcessesPage or GlassSettingsHubPage)
+            return false;
+
+        return SettingsSession.Current.HasUnsavedChanges;
+    }
+
+    private void TrackRecentSectionChanges()
+    {
+        var isDirty = HasRecentSectionScopedChanges();
+        if (!_recentSectionScopeWasDirty
+            && isDirty
+            && SettingsSession.Current.LastDirtyChangedSource != SettingsSession.DirtyChangedSource.RegistryWatchSynced)
+        {
+            SettingsRecentSectionsService.RecordChangedPage(FindParentPage()?.GetType());
+        }
+
+        _recentSectionScopeWasDirty = isDirty;
     }
 
     private void OnInteractionCompleted(object sender, PointerRoutedEventArgs e) =>
