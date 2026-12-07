@@ -1060,7 +1060,7 @@ public sealed partial class MainWindow : Window
         var dialogPad = GetHostedDialogPadding();
         HostedDialogSurface.Padding = new Thickness(0, dialogPad.Top, 0, spec.Footer is null ? dialogPad.Bottom : 0);
 
-        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure, showChildDialog: null);
+        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure, showChildDialog: null, showChildDialogWithContext: null);
         _hostedDialogHeader = build.Header;
         _hostedDialogScrollViewer = build.ScrollViewer;
         HostedDialogContent.Content = build.Chrome;
@@ -1099,7 +1099,8 @@ public sealed partial class MainWindow : Window
         HostedDialogSpec spec,
         bool deferPrimaryClose,
         Action<HostedDialogHostContext>? configure,
-        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog)
+        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog,
+        Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? showChildDialogWithContext = null)
     {
         var dialogPad = GetHostedDialogPadding();
         var header = new HostedDialogHeader { Title = spec.Title };
@@ -1250,7 +1251,8 @@ public sealed partial class MainWindow : Window
                 () => ApplyHostedDialogBounds(liveResize: true),
                 width => { if (_hostedDialogRequestedSpec is not null) _hostedDialogRequestedSpec.MaxWidth = width; },
                 CloseHostedDialog,
-                showChildDialog);
+                showChildDialog,
+                showChildDialogWithContext);
         }
         else if (configure is not null)
         {
@@ -1262,7 +1264,8 @@ public sealed partial class MainWindow : Window
                 () => ApplyHostedDialogBounds(liveResize: true),
                 width => { if (_hostedDialogRequestedSpec is not null) _hostedDialogRequestedSpec.MaxWidth = width; },
                 CloseHostedDialog,
-                showChildDialog);
+                showChildDialog,
+                showChildDialogWithContext);
         }
 
         if (configure is not null && context is not null)
