@@ -56,6 +56,15 @@ composition commit и синхронизацией client clip, что и у г�
   host-кисть в Light, ~88% итоговой плотности), сохраняя лёгкое размытие.
 - При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
   устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
+- **Windows 11, смена темы окна.** `GlassWindowBackdrop` всегда задаёт `FallbackColor`, а по
+  документации Windows App SDK контроллер с любым изменённым appearance-property перестаёт
+  применять системные Light/Dark-значения при смене `SystemBackdropConfiguration.Theme`.
+  Поэтому `ApplyThemeColors` при фактической смене темы (`_appliedDarkTheme`), вместе с
+  `SynchronizeConfigurationTheme`, вызывает `ResetProperties()` и повторно
+  `SetSystemBackdropConfiguration(_configuration)`, после чего снова ставит `FallbackColor`.
+  Без этого активное окно оставалось на тоне материала темы, при которой контроллер создан
+  (тёмное после перехода Dark → Light), а неактивное рисовалось по свежему `FallbackColor`
+  и выглядело правильным.
 - Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
 - Hosted-диалог на Windows 10 использует почти непрозрачный solid chrome с альфой `#F5` в Light
   и `#F0` в Dark; на Windows 11 используется in-app Acrylic.

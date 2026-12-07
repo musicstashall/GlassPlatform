@@ -24,6 +24,8 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private SystemBackdropConfiguration? _configuration;
     private Windows.UI.Composition.CompositionColorBrush? _win10HostBrush;
     private AppWindowBackdropMode _mode;
+    /// <summary>Тема, под которую последний раз настроены appearance-properties контроллера Win11.</summary>
+    private bool? _appliedDarkTheme;
 
     // ICompositionSupportsSystemBackdrop принимает кисть системного compositor, а не
     // Microsoft.UI.Composition. WinUI DispatcherQueue для него недостаточно: на Win10
@@ -306,16 +308,68 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
             ? Color.FromArgb(255, 0x20, 0x20, 0x20)
             : Color.FromArgb(255, 0xF3, 0xF3, 0xF3);
 
-        try
+        // Win11: контроллер, у которого изменён хотя бы один appearance-property
+        // (FallbackColor выставляется всегда), перестаёт применять системные Light/Dark-значения
+        // при смене SystemBackdropConfiguration.Theme. Активное окно оставалось на тоне материала
+        // темы, при которой контроллер создан (тёмное при переходе Dark → Light), а неактивное
+        // рисуется по свежему FallbackColor и поэтому выглядело правильным.
+        // ResetProperties возвращает автоматический Light/Dark для Tint/Luminosity по уже
+        // обновлённой конфигурации — после него FallbackColor задаётся заново.
+        if (_configuration is not null)
+            SynchronizeConfigurationTheme();
+
+        // Reset нужен только на фактической смене темы: OnDefaultSystemBackdropConfigurationChanged
+        // приходит и на активацию окна, а лишний сброс свойств даёт заметный перерисовочный кадр.
+        // Первый проход после создания контроллера пропускается — там ещё действуют системные
+        // значения по умолчанию.
+        var themeChanged = _appliedDarkTheme is not null && _appliedDarkTheme != dark;
+        _appliedDarkTheme = dark;
+
+        if (_mica is not null)
         {
-            if (_mica is not null)
-                _mica.FallbackColor = fallback;
-            if (_acrylic is not null)
-                _acrylic.FallbackColor = fallback;
+            if (themeChanged)
+            {
+                try
+                {
+                    _mica.ResetProperties();
+                    // Kind не входит в appearance-properties, но после reset выставляем его явно,
+                    // чтобы MicaAlt не потерялся на смене темы.
+                    _mica.Kind = _mode == AppWindowBackdropMode.MicaAlt
+                        ? MicaKind.BaseAlt
+                        : MicaKind.Base;
+                    // Повторная установка конфигурации гарантирует, что после сброса контроллер
+                    // пересчитал Tint/Luminosity по уже новому Theme, а не по значению создания.
+                    if (_configuration is not null)
+                        _mica.SetSystemBackdropConfiguration(_configuration);
+                }
+                catch
+                {
+                    // SDK без ResetProperties / уже закрытый контроллер — остаётся явный fallback.
+                }
+            }
+
+            try { _mica.FallbackColor = fallback; }
+            catch { /* Кастомизация fallback не должна ронять окно. */ }
         }
-        catch
+
+        if (_acrylic is not null)
         {
-            // Кастомизация fallback не должна ронять окно.
+            if (themeChanged)
+            {
+                try
+                {
+                    _acrylic.ResetProperties();
+                    if (_configuration is not null)
+                        _acrylic.SetSystemBackdropConfiguration(_configuration);
+                }
+                catch
+                {
+                    // SDK без ResetProperties / уже закрытый контроллер — остаётся явный fallback.
+                }
+            }
+
+            try { _acrylic.FallbackColor = fallback; }
+            catch { /* Кастомизация fallback не должна ронять окно. */ }
         }
     }
 
@@ -325,6 +379,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         _mica = null;
         DisposeController(_acrylic);
         _acrylic = null;
+        // Следующий контроллер создаётся заново: его appearance-properties ещё не настроены,
+        // поэтому ResetProperties на первом же применении темы не нужен.
+        _appliedDarkTheme = null;
     }
 
     private static void DisposeController(object? controller)
