@@ -179,7 +179,7 @@ public sealed partial class SettingsSupportSection : UserControl
             if (XamlRoot is not null)
                 await DonationDialogService.ShowAsync(XamlRoot);
         }, 2);
-        AddAction(GlassSettingsResources.Get("Support_ReportProblem"), "\uE939", () =>
+        AddAction(GlassSettingsResources.Get("Support_ReportProblem"), "\uEA63", () =>
         {
             App.ShellWindow?.ShowFeedbackDialog();
             return Task.CompletedTask;
