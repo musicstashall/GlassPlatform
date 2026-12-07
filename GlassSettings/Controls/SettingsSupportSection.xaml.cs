@@ -38,6 +38,8 @@ public sealed partial class SettingsSupportSection : UserControl
 
         SectionTitle.Text = GlassSettingsResources.Get("Support_SectionTitle");
         TopicExpander.Title = GlassSettingsResources.Get(topic.Title);
+        TopicExpander.IconGlyph = "\uF6FA";
+        TopicExpander.IsExpanded = true;
         BuildGroups(topic);
         BuildActions();
     }
@@ -108,7 +110,9 @@ public sealed partial class SettingsSupportSection : UserControl
         var button = new HyperlinkButton
         {
             Content = new TextBlock { Text = text, TextWrapping = TextWrapping.WrapWholeWords },
-            Padding = new Thickness(0, 4, 0, 4),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            MinWidth = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Tag = url
@@ -182,37 +186,41 @@ public sealed partial class SettingsSupportSection : UserControl
 
     private void AddAction(string text, string glyph, Func<Task> invoke, int index)
     {
-        var content = new StackPanel
+        var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            VerticalAlignment = VerticalAlignment.Center
+            Spacing = 16,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left
         };
-        content.Children.Add(new FontIcon
+        row.Children.Add(new FontIcon
         {
             Glyph = glyph,
             FontSize = 16,
             VerticalAlignment = VerticalAlignment.Center
         });
-        content.Children.Add(new TextBlock
-        {
-            Text = text,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.WrapWholeWords,
-            Style = Application.Current.Resources["BodyTextBlockStyle"] as Style
-        });
 
         var link = new HyperlinkButton
         {
-            Content = content,
-            Padding = new Thickness(0, 6, 0, 6),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.WrapWholeWords,
+                Style = Application.Current.Resources["BodyTextBlockStyle"] as Style
+            },
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Left
         };
         AutomationProperties.SetName(link, text);
         link.Click += async (_, _) => await invoke();
-        Grid.SetColumn(link, index % 2);
-        Grid.SetRow(link, index / 2);
-        ActionsHost.Children.Add(link);
+        row.Children.Add(link);
+
+        Grid.SetColumn(row, index % 2);
+        Grid.SetRow(row, index / 2);
+        ActionsHost.Children.Add(row);
     }
 }
