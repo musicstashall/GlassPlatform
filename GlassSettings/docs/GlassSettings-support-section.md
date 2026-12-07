@@ -310,33 +310,19 @@
 
 ## 8. Что осталось подтвердить
 
-1. Списки ссылок (раздел 4) — принимаются как есть или правим отдельные пункты?
-2. Якоря `docs.html`: `#reflection-textures`, `#explorer-taskbar`, `#glasssettings-indicators`,
-   `#registry-effects` — верны? (Выведены из заголовков секций.)
-3. Карточка донатов: вариант **B**? Если да — подтвердите имена PNG для Ozon и ЮMoney.
-4. На «Обзоре» блок тоже с двумя спойлерами (тема + сайт) и только двумя строками — так?
-5. «Сделать донат» на страницах (не на «Обзоре») — обычная строка-ссылка на `#support`, верно?
+Закрыто (реализовано по решениям пользователя):
 
----
+1. Списки ссылок по всем 16 страницам — приняты и лежат в `Services/GlassSupportCatalog`.
+2. Ссылки на сайт: `index.html#reviews` (отзыв), `/#support` (донат), `help.html#…`, `docs.html`,
+   `registry.html`, Wiki и Releases GitHub — в `Services/GlassSupportLinks`.
+3. Карточка донатов — вариант B с деградацией в C (`DonationQrCache` + `DonationQrTiles`).
+4. На «Обзоре» — компактный блок: только «Получить помощь» и «Отправить отзыв».
+5. «Сделать донат» на прочих страницах — строка-ссылка на `#support`.
 
-## Дополнение: клиент GlassFeedbackBot (по `docs/GlassFeedbackBot/AGENT_HANDOFF.md`)
+Открыто (нужно на машине с Windows):
 
-Диалог «Сообщить о проблеме» на «Обзоре» использует HTTP-приёмник бота, если адрес задан
-при сборке. Токен бота в клиент не попадает.
-
-| Компонент | Путь | Назначение |
-|-----------|------|------------|
-| Адрес | [`Services/FeedbackEndpoint.cs`](../Services/FeedbackEndpoint.cs) | `AssemblyMetadata("GlassFeedbackEndpoint")`; только HTTPS, без учётных данных и редиректов |
-| Сведения о системе | [`Services/FeedbackSystemInfo.cs`](../Services/FeedbackSystemInfo.cs) | `DisplayVersion` + сборка + `UBR`, `RuntimeInformation.OSArchitecture`, версии продуктов без путей |
-| Передача | [`Services/FeedbackClient.cs`](../Services/FeedbackClient.cs) | `POST /v1/reports`, `X-Glass-Feedback-Version: 1`, multipart `report` + необязательный `dump` (`MDMP`, 32 Б…32 МиБ) |
-| Диалог | [`Services/FeedbackDialogService.cs`](../Services/FeedbackDialogService.cs) | описание ≤600 символов, предпросмотр версий, выбор `.dmp`, явное согласие, номер заявки |
-
-Сборка с приёмником:
-
-```
-dotnet build GlassSettings/GlassSettings.csproj -c Release -p:GlassFeedbackEndpoint=https://<host>/
-```
-
-Без параметра `FeedbackEndpoint.IsConfigured == false`: диалог остаётся в резервном режиме
-(буфер обмена + Telegram-группа), автоматическая отправка не выполняется, сторонний сервер не
-подставляется. Повтор после ошибки — только по явной кнопке: заявка могла дойти до потери ответа.
+1. Сборка x64/x86 и визуальная проверка спойлеров на detail-страницах.
+2. Имена PNG для Ozon и ЮMoney на сайте (`assets/donation-ozon.png`, `assets/donation-yoomoney.png`) —
+   при других именах плитки просто не покажутся.
+3. Адрес приёмника `GlassFeedbackBot` для параметра `-p:GlassFeedbackEndpoint` и проверка по
+   разделу 4 `docs/GlassFeedbackBot/AGENT_HANDOFF.md`.
