@@ -1,6 +1,7 @@
 using GlassSettings.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
 
 namespace GlassSettings.Controls;
 
@@ -8,6 +9,7 @@ namespace GlassSettings.Controls;
 /// Спойлер «Помощь с …» / «Помощь с сайтом» раздела «Связанная поддержка»:
 /// карточка с иконкой, заголовком и телом (ссылки или две колонки групп).
 /// </summary>
+[ContentProperty(Name = nameof(BodyContent))]
 public sealed partial class SettingsSupportExpander : UserControl
 {
     public static readonly DependencyProperty TitleProperty =

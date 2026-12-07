@@ -150,8 +150,9 @@ public sealed partial class SettingsSupportSection : UserControl
             return;
 
         _twoColumns = twoColumns;
-        GroupsHost.Orientation = Orientation.Horizontal;
-        GroupsHost.Spacing = twoColumns ? 32 : 0;
+        // Две колонки — группы рядом; узкая панель — друг под другом.
+        GroupsHost.Orientation = twoColumns ? Orientation.Horizontal : Orientation.Vertical;
+        GroupsHost.Spacing = twoColumns ? 32 : 16;
 
         foreach (var panel in _groupPanels)
         {

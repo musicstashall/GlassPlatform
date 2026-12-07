@@ -66,11 +66,13 @@ public sealed partial class SettingsPageShell : UserControl
         // остаётся с Center после выгрузки предыдущей страницы.
         if (page is HomePage)
         {
+            // «Обзор» рисует свой компактный блок поддержки внутри тела страницы.
+            shell.SupportSection.Visibility = Visibility.Collapsed;
             shell.EnsurePageScrollRegistration();
             return;
         }
 
-        shell.OnPageNavigatedTo();
+        shell.OnPageNavigatedTo(page);
     }
 
     public SettingsPageNoticeStack PageNoticeStack => NoticeStack;
@@ -90,7 +92,7 @@ public sealed partial class SettingsPageShell : UserControl
 
     public void NotifyInteractionCompleted() => NoticeStack.OnInteractionCompleted();
 
-    private void OnPageNavigatedTo()
+    private void OnPageNavigatedTo(Page page)
     {
         PageSessionNoticeState.ResetForNavigation();
         PageExternalSyncNoticeState.ClearPending();
@@ -98,6 +100,7 @@ public sealed partial class SettingsPageShell : UserControl
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
         // Тема справки — по фактической странице (hub/detail кэшируются, Loaded может не прийти).
+        SupportSection.Visibility = Visibility.Visible;
         SupportSection.ApplyPageContext(page.GetType());
         NoticeStack.RefreshForNavigation();
         SettingsUnsavedIndicatorRefresh.Refresh(this);
@@ -151,7 +154,9 @@ public sealed partial class SettingsPageShell : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        SupportSection.ApplyPageContext(FindParentPage()?.GetType());
+        var parentPage = FindParentPage();
+        SupportSection.Visibility = parentPage is HomePage ? Visibility.Collapsed : Visibility.Visible;
+        SupportSection.ApplyPageContext(parentPage?.GetType());
         EnsurePageScrollRegistration();
         ResolveCommitScopeFromPage();
         SettingsUnsavedIndicatorRefresh.Refresh(this);

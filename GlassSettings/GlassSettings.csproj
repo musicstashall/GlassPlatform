@@ -29,9 +29,25 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!--
+    Приёмник заявок GlassFeedbackBot (docs/GlassFeedbackBot). Пусто — автоматическая отправка
+    отключена и диалог работает через буфер обмена + Telegram-группа. Задаётся оператором при
+    сборке: -p:GlassFeedbackEndpoint=https://support.example/ (только HTTPS). Токен бота сюда не попадает.
+  -->
+  <PropertyGroup>
+    <GlassFeedbackEndpoint Condition="'$(GlassFeedbackEndpoint)' == ''"></GlassFeedbackEndpoint>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(GlassFeedbackEndpoint)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>GlassFeedbackEndpoint</_Parameter1>
+      <_Parameter2>$(GlassFeedbackEndpoint)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Remove="Core\obj\**" />

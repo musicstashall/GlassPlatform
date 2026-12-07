@@ -1213,19 +1213,10 @@
   <data name="Home_CardRecommended" xml:space="preserve"><value>Recommended settings</value></data>
   <data name="Home_CardRecommendedDesc" xml:space="preserve"><value>Recently and frequently used settings</value></data>
   <data name="Feedback_Title" xml:space="preserve"><value>Report a problem</value></data>
-  <data name="Feedback_Intro" xml:space="preserve"><value>Describe a bug, unexpected interface behaviour or an idea. The report goes to the project's Telegram group where the author and other users will see it.</value></data>
   <data name="Feedback_Category" xml:space="preserve"><value>Report type</value></data>
   <data name="Feedback_CategoryBug" xml:space="preserve"><value>Bug or crash</value></data>
   <data name="Feedback_CategorySuggestion" xml:space="preserve"><value>Suggestion</value></data>
   <data name="Feedback_CategoryOther" xml:space="preserve"><value>Other</value></data>
-  <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
-  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got. If the app crashed, include the dump file name from "Processes → Crash dumps".</value></data>
-  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Attach system details</value></data>
-  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Bundle version, module versions and the Windows build. No personal data or paths are collected.</value></data>
-  <data name="Feedback_Hint" xml:space="preserve"><value>The report text is copied to the clipboard and the Telegram group opens. Paste it into the chat (Ctrl+V) and send.</value></data>
-  <data name="Feedback_Submit" xml:space="preserve"><value>Open Telegram</value></data>
-  <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Report from GlassSettings</value></data>
-  <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>System details:</value></data>
   <data name="Support_SectionTitle" xml:space="preserve"><value>Related support</value></data>
   <data name="Support_SiteExpander" xml:space="preserve"><value>Help on the website</value></data>
   <data name="Support_GroupHowItWorks" xml:space="preserve"><value>How it works</value></data>
@@ -1333,4 +1324,42 @@
   <data name="Support_Adjacent_How1" xml:space="preserve"><value>How adjacent windows inherit the taskbar style</value></data>
   <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Keep Start and flyouts in the taskbar style</value></data>
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>A separate style for Popup, Preview, Menu and Tooltip</value></data>
+  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the bug, unexpected UI behaviour or a suggestion. The report goes to the developer; attach a minidump if needed.</value></data>
+  <data name="Feedback_Intro" xml:space="preserve"><value>Describe the bug, unexpected UI behaviour or a suggestion. The text is copied to the clipboard and the project Telegram group opens.</value></data>
+  <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got.</value></data>
+  <data name="Feedback_SystemPreview" xml:space="preserve"><value>Sent with the report</value></data>
+  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows and product versions</value></data>
+  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Version numbers only: Windows build, GlassSettings, platform, OpenGlass, SecureUxTheme. No paths or device names.</value></data>
+  <data name="Feedback_HintServer" xml:space="preserve"><value>The report is sent with the button. A retry is never automatic, so the form stays open on failure.</value></data>
+  <data name="Feedback_Hint" xml:space="preserve"><value>The text is copied to the clipboard and the Telegram group opens. Paste it into the chat (Ctrl+V) and send.</value></data>
+  <data name="Feedback_Submit" xml:space="preserve"><value>Send report</value></data>
+  <data name="Feedback_SubmitTelegram" xml:space="preserve"><value>Open Telegram</value></data>
+  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Minidump</value></data>
+  <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
+  <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
+  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Choose a minidump</value></data>
+  <data name="Feedback_DumpFilter" xml:space="preserve"><value>Crash dumps (*.dmp)</value></data>
+  <data name="Feedback_DumpClear" xml:space="preserve"><value>Remove</value></data>
+  <data name="Feedback_DumpConsent" xml:space="preserve"><value>I agree to send this dump</value></data>
+  <data name="Feedback_DumpConsentTip" xml:space="preserve"><value>A dump may contain memory fragments. The server does not analyse it; the file stays in the team's private chat.</value></data>
+  <data name="Feedback_DumpWarning" xml:space="preserve"><value>A dump may contain application memory data. Send it only if that is acceptable; the local copy is kept.</value></data>
+  <data name="Feedback_DumpInvalidTitle" xml:space="preserve"><value>Unsupported file</value></data>
+  <data name="Feedback_DumpInvalid" xml:space="preserve"><value>Choose a Windows minidump (.dmp with the MDMP signature) between 32 bytes and 32 MiB.</value></data>
+  <data name="Feedback_SentTitle" xml:space="preserve"><value>Report sent</value></data>
+  <data name="Feedback_Sent" xml:space="preserve"><value>Ticket number:</value></data>
+  <data name="Feedback_FailedTitle" xml:space="preserve"><value>Sending failed</value></data>
+  <data name="Feedback_KeepForm" xml:space="preserve"><value>You can send the report to the Telegram group — the text will be copied to the clipboard.</value></data>
+  <data name="Feedback_SendToTelegram" xml:space="preserve"><value>Send via Telegram</value></data>
+  <data name="Feedback_Error_InvalidData" xml:space="preserve"><value>The server rejected the report: check the description and versions.</value></data>
+  <data name="Feedback_Error_TooLarge" xml:space="preserve"><value>The report or dump exceeds the allowed size.</value></data>
+  <data name="Feedback_Error_UnsupportedMediaType" xml:space="preserve"><value>The server refused the request format.</value></data>
+  <data name="Feedback_Error_RateLimited" xml:space="preserve"><value>Too many reports. Try again later.</value></data>
+  <data name="Feedback_Error_Insecure" xml:space="preserve"><value>The request was rejected: the connection must be secure.</value></data>
+  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>The server took too long to answer.</value></data>
+  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>The server could not deliver the report.</value></data>
+  <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>The report server is unavailable.</value></data>
+  <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>The report server address is not configured.</value></data>
+  <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Report from GlassSettings</value></data>
+  <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>System information:</value></data>
 </root>

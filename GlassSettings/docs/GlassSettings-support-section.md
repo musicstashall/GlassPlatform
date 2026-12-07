@@ -309,3 +309,27 @@
 3. Карточка донатов: вариант **B**? Если да — подтвердите имена PNG для Ozon и ЮMoney.
 4. На «Обзоре» блок тоже с двумя спойлерами (тема + сайт) и только двумя строками — так?
 5. «Сделать донат» на страницах (не на «Обзоре») — обычная строка-ссылка на `#support`, верно?
+
+---
+
+## Дополнение: клиент GlassFeedbackBot (по `docs/GlassFeedbackBot/AGENT_HANDOFF.md`)
+
+Диалог «Сообщить о проблеме» на «Обзоре» использует HTTP-приёмник бота, если адрес задан
+при сборке. Токен бота в клиент не попадает.
+
+| Компонент | Путь | Назначение |
+|-----------|------|------------|
+| Адрес | [`Services/FeedbackEndpoint.cs`](../Services/FeedbackEndpoint.cs) | `AssemblyMetadata("GlassFeedbackEndpoint")`; только HTTPS, без учётных данных и редиректов |
+| Сведения о системе | [`Services/FeedbackSystemInfo.cs`](../Services/FeedbackSystemInfo.cs) | `DisplayVersion` + сборка + `UBR`, `RuntimeInformation.OSArchitecture`, версии продуктов без путей |
+| Передача | [`Services/FeedbackClient.cs`](../Services/FeedbackClient.cs) | `POST /v1/reports`, `X-Glass-Feedback-Version: 1`, multipart `report` + необязательный `dump` (`MDMP`, 32 Б…32 МиБ) |
+| Диалог | [`Services/FeedbackDialogService.cs`](../Services/FeedbackDialogService.cs) | описание ≤600 символов, предпросмотр версий, выбор `.dmp`, явное согласие, номер заявки |
+
+Сборка с приёмником:
+
+```
+dotnet build GlassSettings/GlassSettings.csproj -c Release -p:GlassFeedbackEndpoint=https://<host>/
+```
+
+Без параметра `FeedbackEndpoint.IsConfigured == false`: диалог остаётся в резервном режиме
+(буфер обмена + Telegram-группа), автоматическая отправка не выполняется, сторонний сервер не
+подставляется. Повтор после ошибки — только по явной кнопке: заявка могла дойти до потери ответа.
