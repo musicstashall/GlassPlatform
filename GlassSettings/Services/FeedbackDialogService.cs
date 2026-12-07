@@ -77,8 +77,10 @@ internal static class FeedbackDialogService
             if (isServerConfigured)
             {
                 body.Children.Add(CreateVersionsPreview());
-                body.Children.Add(BuildDumpRow(dispatcher, dump));
+                body.Children.Add(BuildDumpRow(dispatcher, dump, () => hostContext));
             }
+
+            HostedDialogHostContext? hostContext = null;
 
             var diagnosticsToggle = new CheckBox
             {
@@ -114,6 +116,7 @@ internal static class FeedbackDialogService
 
             var result = await HostedDialogService.ShowAsync(spec, context =>
             {
+                hostContext = context;
                 text.TextChanged += (_, _) =>
                     context.SetPrimaryEnabled(!string.IsNullOrWhiteSpace(text.Text));
             }).ConfigureAwait(true);
@@ -174,7 +177,10 @@ internal static class FeedbackDialogService
         };
     }
 
-    private static StackPanel BuildDumpRow(DispatcherQueue dispatcher, DumpSelection state)
+    private static StackPanel BuildDumpRow(
+        DispatcherQueue dispatcher,
+        DumpSelection state,
+        Func<HostedDialogHostContext?> getHost)
     {
 
         var status = CreateText(GlassSettingsResources.Get("Feedback_DumpNone"), "CaptionTextBlockStyle");
@@ -208,7 +214,7 @@ internal static class FeedbackDialogService
 
         pick.Click += async (_, _) =>
         {
-            var path = await PickDumpAsync(dispatcher).ConfigureAwait(true);
+            var path = await PickDumpAsync(dispatcher, getHost()).ConfigureAwait(true);
             if (string.IsNullOrWhiteSpace(path))
                 return;
 
@@ -253,46 +259,53 @@ internal static class FeedbackDialogService
         return panel;
     }
 
-    private static async Task<string?> PickDumpAsync(DispatcherQueue dispatcher)
+    /// <summary>
+    /// Выбор .dmp дочерним диалогом поверх формы обращения (штору держит форма —
+    /// новый Push не нужен, иначе стопка шторы разрастётся).
+    /// </summary>
+    private static async Task<string?> PickDumpAsync(
+        DispatcherQueue dispatcher,
+        HostedDialogHostContext? host)
     {
-        WindowBusyOverlayService.Push(showProgress: true);
+        var panel = new ExecutableFilePickerPanel(
+            dispatcher,
+            [
+                new ExecutableFilePickerExtensionFilterItem
+                {
+                    Extensions = [".dmp"],
+                    DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
+                }
+            ]);
+
+        var spec = new HostedDialogSpec
+        {
+            Title = GlassSettingsResources.Get("Feedback_DumpPickTitle"),
+            Body = panel,
+            MinWidth = ExecutableFilePickerLayoutMetrics.CompactDialogMinWidth,
+            MaxWidth = 900,
+            MaxHeight = 560,
+            BodyHandlesScroll = true,
+            DeferPrimaryCloseToHost = true,
+            Footer = new HostedDialogFooterSpec
+            {
+                PrimaryButtonText = GlassSettingsResources.Get("Attach_FilePickerSelect"),
+                PrimaryButtonWidth = 108,
+                IsPrimaryEnabled = false
+            }
+        };
+
         try
         {
-            var panel = new ExecutableFilePickerPanel(
-                dispatcher,
-                [
-                    new ExecutableFilePickerExtensionFilterItem
-                    {
-                        Extensions = [".dmp"],
-                        DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
-                    }
-                ]);
-
-            var result = await HostedDialogService.ShowAsync(
-                new HostedDialogSpec
-                {
-                    Title = GlassSettingsResources.Get("Feedback_DumpPickTitle"),
-                    Body = panel,
-                    MinWidth = ExecutableFilePickerLayoutMetrics.CompactDialogMinWidth,
-                    MaxWidth = 900,
-                    MaxHeight = 560,
-                    ManageOverlay = false,
-                    BodyHandlesScroll = true,
-                    DeferPrimaryCloseToHost = true,
-                    Footer = new HostedDialogFooterSpec
-                    {
-                        PrimaryButtonText = GlassSettingsResources.Get("Attach_FilePickerSelect"),
-                        PrimaryButtonWidth = 108,
-                        IsPrimaryEnabled = false
-                    }
-                },
-                panel.AttachDialogContext).ConfigureAwait(true);
+            // Дочерний диалог поверх формы: контекст (primary, combo фильтра) подключает хост.
+            var result = host is not null
+                ? await host.ShowChildDialogAsync(spec, panel.AttachDialogContext).ConfigureAwait(true)
+                : await HostedDialogService.ShowAsync(spec, panel.AttachDialogContext).ConfigureAwait(true);
 
             return result == HostedDialogResult.Primary ? panel.GetSelectedFilePath() : null;
         }
         finally
         {
-            WindowBusyOverlayService.Pop();
+            panel.PersistLastDirectory();
         }
     }
 

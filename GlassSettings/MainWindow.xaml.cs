@@ -959,7 +959,8 @@ public sealed partial class MainWindow : Window
             spec,
             deferPrimaryClose,
             configure,
-            ShowChildHostedDialogAsync);
+            ShowChildHostedDialogAsync,
+            ShowChildHostedDialogWithContextAsync);
 
         _hostedDialogHeader = build.Header;
         _hostedDialogScrollViewer = build.ScrollViewer;
@@ -1025,7 +1026,17 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
-    private async Task<HostedDialogResult> ShowChildHostedDialogAsync(HostedDialogSpec spec)
+    private Task<HostedDialogResult> ShowChildHostedDialogAsync(HostedDialogSpec spec) =>
+        ShowChildHostedDialogCoreAsync(spec, configure: null);
+
+    private Task<HostedDialogResult> ShowChildHostedDialogWithContextAsync(
+        HostedDialogSpec spec,
+        Action<HostedDialogHostContext>? configure) =>
+        ShowChildHostedDialogCoreAsync(spec, configure);
+
+    private async Task<HostedDialogResult> ShowChildHostedDialogCoreAsync(
+        HostedDialogSpec spec,
+        Action<HostedDialogHostContext>? configure)
     {
         if (_hostedDialogTcs is null || _hostedDialogParentSnapshot is not null)
             return HostedDialogResult.Dismissed;
@@ -1049,7 +1060,7 @@ public sealed partial class MainWindow : Window
         var dialogPad = GetHostedDialogPadding();
         HostedDialogSurface.Padding = new Thickness(0, dialogPad.Top, 0, spec.Footer is null ? dialogPad.Bottom : 0);
 
-        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure: null, showChildDialog: null);
+        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure, showChildDialog: null);
         _hostedDialogHeader = build.Header;
         _hostedDialogScrollViewer = build.ScrollViewer;
         HostedDialogContent.Content = build.Chrome;
