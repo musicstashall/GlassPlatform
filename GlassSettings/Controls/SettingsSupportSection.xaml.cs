@@ -125,9 +125,14 @@ public sealed partial class SettingsSupportSection : UserControl
 
     private HyperlinkButton CreateLinkButton(string text, string url)
     {
+        // Длинные подписи в колонке переносятся, а не обрезаются многоточием.
         var button = new HyperlinkButton
         {
-            Content = text,
+            Content = new TextBlock
+            {
+                Text = text,
+                TextWrapping = TextWrapping.WrapWholeWords
+            },
             Padding = new Thickness(0, 4, 0, 4),
             HorizontalAlignment = HorizontalAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -223,6 +228,7 @@ public sealed partial class SettingsSupportSection : UserControl
         {
             Text = text,
             VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.WrapWholeWords,
             Style = Application.Current.Resources["BodyTextBlockStyle"] as Style
         });
 
