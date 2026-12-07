@@ -330,8 +330,9 @@ internal static class FeedbackDialogService
             return;
         }
 
+        // Только известные серверу ключи: IReadOnlyDictionary → новый словарь (копия безопасна).
         var products = includeDiagnostics
-            ? new Dictionary<string, string>(FeedbackSystemInfo.GetProducts(), StringComparer.Ordinal)
+            ? FeedbackSystemInfo.GetProducts().ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
             : new Dictionary<string, string>(StringComparer.Ordinal);
 
         var report = new FeedbackReportPayload(
