@@ -1,299 +1,309 @@
 # GlassSettings — раздел «Связанная поддержка» (план)
 
-Статус: **план на согласование**, код не начат.
+Статус: **план на согласование** (ревизия 2 — списки ссылок уточнены по анализу сайта
+`glass-platform.ru`, иконки и поведение строк заданы пользователем), код не начат.
 
-Задача: убрать кнопку «Справка» из титлбара и перенести справку вниз каждой страницы —
-блоком «Связанная поддержка» по образцу системных «Параметров Windows»; доделать карточку
-донатов на «Обзоре».
+Задача: убрать кнопку «Справка» из титлбара и перенести справку вниз каждой страницы — блоком
+«Связанная поддержка» по образцу системных «Параметров Windows». На «Обзоре» — сокращённый
+вариант (только «Отправить отзыв» и «Получить помощь»), донат остаётся карточкой страницы.
 
 ---
 
-## 1. Что уже есть
+## 0. Решения пользователя (приняты, не пересматриваются)
+
+| Вопрос | Решение |
+|--------|---------|
+| Иконка спойлера «Помощь с …» | `&#xF6FA;` |
+| «Получить помощь» | `&#xE95B;` → `https://t.me/staspal` (позже группа/канал) |
+| «Отправить отзыв» | `&#xE939;` → `https://glass-platform.ru/index.html#reviews` |
+| «Сделать донат» | → `https://glass-platform.ru/#support` |
+| Набор строк на «Обзоре» | только «Отправить отзыв» и «Получить помощь» — доната в блоке нет |
+| Ссылки — источник истины | сайт `musicstashall/glass-platform-website` (публикация `glass-platform.ru`) |
+
+Замечание по иконке `&#xE95B;`: в Segoe MDL2 Assets и Fluent Icons глиф `E95B` — «Headset»
+(наушники с микрофоном), что соответствует «Получить помощь» из скриншота. `E939` —
+«Feedback» (планшет с карандашом), совпадает со скриншотом. `F6FA` — глобус с очками
+(«Помощь с …»), тоже как на скриншоте. Расхождений нет, беру как указано.
+
+---
+
+## 1. Что уже есть в коде
 
 | Место | Факт |
 |-------|------|
-| Кнопка «Справка» | `MainWindow.xaml` → `TitleBar.RightHeader` → `HelpButton`; обработчик `MainWindow.xaml.cs::HelpButton_OnClick`, тема страницы — `HelpTopicFor(page)` (switch по 16 типам страниц) |
-| Единственная внешняя ссылка в коде | `https://glass-platform.ru/help.html#<topic>` (`MainWindow.xaml.cs:2666`) |
-| Карточка донатов | `HomePage.BuildDonationCard()` → одна строка «Сделать донат» → `DonationDialogService.ShowAsync` (модальный `ContentDialog` с текстом, **без QR и без ссылок**) |
-| Контейнер страниц | `Controls/SettingsPageShell.xaml` — `ScrollViewer → Border(ContentColumn) → StackPanel{NoticeStack, BodyHost}`. Через него проходят **18 страниц** |
-| Вне контейнера | `PlaceholderPage` (свой `ScrollViewer` + `PageHeader`) — заглушка для неизвестного тега |
+| Кнопка «Справка» | `MainWindow.xaml` → `TitleBar.RightHeader` → `HelpButton`; `MainWindow.xaml.cs::HelpButton_OnClick`, тема страницы — `HelpTopicFor(page)` (switch по 16 типам) |
+| Единственная внешняя ссылка | `https://glass-platform.ru/help.html#<topic>` (`MainWindow.xaml.cs:2666`) |
+| Карточка донатов | `HomePage.BuildDonationCard()` → строка «Сделать донат» → `DonationDialogService.ShowAsync` (модальный `ContentDialog`, **без QR и ссылок**) |
+| Контейнер страниц | `Controls/SettingsPageShell.xaml` — `ScrollViewer → Border(ContentColumn) → StackPanel{NoticeStack, BodyHost}`; через него проходят **16 страниц** |
+| Вне контейнера | `PlaceholderPage` — свой `ScrollViewer` + `PageHeader` |
 | Строки UI | только `Strings/{ru-RU,en-US}/Resources.resw` |
 
-Страницы, которые получат блок автоматически (через `SettingsPageShell`):
-`HomePage`, `SystemPage`, `ProcessesPage`, `VisualStylesPage`, `ThemesColorsPage`,
-`ThemesDesktopBackgroundPage`, `DwmSettingsHubPage`, `DwmColorizationDetailPage`,
-`DwmGlassDetailPage`, `DwmThemeDetailPage`, `GlassSettingsHubPage`, `PopupHubPage`,
-`RootWindowsPage`, `TaskbarFlyoutPage`, `TaskbarAdjacentWindowsPage`, `TextAndFontsPage`.
-Плюс `PlaceholderPage` — вручную тем же контролом.
-
 ---
 
-## 2. Структура блока (по образцу скриншотов)
+## 2. Структура блока
 
-Блок стоит **последним элементом** `ContentColumn` в `SettingsPageShell` — ниже тела страницы,
-внутри прокрутки, с отступом сверху `32` (как у системных «Дополнительных параметров»).
+Последний элемент `ContentColumn` в `SettingsPageShell` (ниже тела, внутри прокрутки, отступ сверху 32).
 
 ```
-Связанная поддержка                      ← заголовок раздела (Caption, вторичный цвет)
-┌──────────────────────────────────────────────────────────────────┐
-│ 🌐 Помощь с <темой страницы>                                  ˅  │  ← Expander 1 (раскрыт по клику)
-│   Как это работает                │  Как это настроить            │  ← два заголовка-группы
-│   • <ссылка>                      │  • <ссылка>                   │
-│   • <ссылка>                      │  • <ссылка>                   │
-│   • <ссылка>                      │  • <ссылка>                   │
-└──────────────────────────────────────────────────────────────────┘
-┌──────────────────────────────────────────────────────────────────┐
-│ 🌐 Помощь с сайтом                                            ˅  │  ← Expander 2: ссылки на сайт
-│   • Инструкции   • Документация   • Справочник реестра   • Wiki   │
-└──────────────────────────────────────────────────────────────────┘
- 💬 Получить помощь                                                   ← строки-действия (всегда видны)
- ✎  Отправить отзыв                                                   ←
- ♡  Сделать донат                                                     ←
+Связанная поддержка                       ← заголовок раздела (Caption, вторичный цвет)
+┌────────────────────────────────────────────────────────────────────┐
+│ 🌐 Помощь с <темой страницы>                                    ˅ │  раскрытый спойлер
+│   Как это работает              │  Как это настроить               │
+│   • …                           │  • …                             │
+└────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────┐
+│ 🌐 Помощь с сайтом                                              ˅ │  второй спойлер
+│   • Инструкции   • Документация   • Справочник реестра             │
+│   • Архитектура и переопределения  • Отзывы   • GitHub             │
+└────────────────────────────────────────────────────────────────────┘
+ 🎧 Получить помощь
+ ✎  Отправить отзыв
+ ♡  Сделать донат            ← на всех страницах, кроме «Обзора»
 ```
 
-Поведение:
+- карточки с фоном `LayerFillColorDefaultBrush`, `CornerRadius 8`, как у системного спойлера
+  на скриншоте; шеврон свой (250 ms), системный скрывается `SpoilerExpanderChrome`;
+- колонки: две при ширине ≥ 720 px, одна ниже (сначала «Как это работает»);
+- строки-действия — плоские кликабельные строки с иконкой слева (`MinHeight 44`,
+  hover `SubtleFillColorSecondaryBrush`);
+- «Обзор»: те же два спойлера, но внизу только «Отправить отзыв» и «Получить помощь»;
+- состояние разворота запоминается на страницу в памяти процесса.
 
-- два спойлера — на существующем `SettingsDividerExpander` (прозрачный заголовок, линия-разделитель,
-  свой шеврон 250 ms) либо на новом лёгком `SettingsSupportExpander` с карточным фоном
-  (`LayerFillColorDefaultBrush`, radius 8) — как у системного спойлера на скриншоте. **Предлагаю второй
-  вариант:** карточка с рамкой ближе к скриншоту, чем divider-строка;
-- ссылки — `HyperlinkButton` (клавиатура + акцентная подсветка), открытие во внешнем браузере
-  через `Process.Start(UseShellExecute: true)`; никаких WebView;
-- две колонки при ширине `≥ 720 px`, одна колонка (сначала «Как это работает», затем
-  «Как это настроить») при меньшей ширине — как в системных параметрах;
-- строки-действия — плоские кликабельные строки с иконкой слева (эталон — `HomeSettingsRow`
-  без шеврона и без разделителя у последней): `MinHeight 44`, hover `SubtleFillColorSecondaryBrush`;
-- состояние «развёрнут» запоминается в памяти процесса на страницу (без реестра), чтобы при
-  возврате «Назад» спойлер оставался раскрытым;
-- при смене языка (`UiLanguageRefreshService`) тексты обновляются вместе со страницей.
-
-Новые файлы:
-
-| Файл | Назначение |
-|------|-----------|
-| `Controls/SettingsSupportSection.xaml(.cs)` | сам блок: заголовок, 2 спойлера, 3 строки-действия, автоподстановка контекста страницы |
-| `Services/GlassSupportLinks.cs` | **единственное место** с URL сайта и Telegram + `Open(url)` + `Anchor`-константы |
-| `Services/GlassSupportCatalog.cs` | `page type → SupportContext{ TopicTitle, IconGlyph, HowItWorks[], HowToConfigure[] }` (перенос `HelpTopicFor`) |
-| `Controls/SupportLinkRow.xaml(.cs)` *(опционально)* | одна ссылка-строка, если не хватит `HyperlinkButton` |
-
-Правки: `SettingsPageShell.xaml` (+`<ctrl:SettingsSupportSection x:Name="SupportSection"/>` после
-`BodyHost`), `PlaceholderPage.xaml`, `MainWindow.xaml` (удалить `HelpButton`),
-`MainWindow.xaml.cs` (удалить `HelpButton_OnClick`, `HelpTopicFor`, строки 3088–3089),
-`Strings/ru-RU` + `Strings/en-US` (новые ключи), `docs/GlassSettings-development.md` (ссылка на этот документ).
+Новые файлы: `Controls/SettingsSupportSection.xaml(.cs)`, `Services/GlassSupportLinks.cs`
+(единственное место с URL и Telegram), `Services/GlassSupportCatalog.cs`
+(`page type → { TopicTitle, IconGlyph, HowItWorks[], HowToConfigure[] }`, перенос `HelpTopicFor`).
+Правки: `SettingsPageShell.xaml`, `PlaceholderPage.xaml`, `MainWindow.xaml(.cs)` (удаление кнопки),
+оба `.resw`, `docs/GlassSettings-development.md`.
 
 ---
 
-## 3. Ссылки: база URL (предлагаю закрепить)
+## 3. База URL (сверено с сайтом)
 
-| Назначение | URL | Примечание |
-|------------|-----|-----------|
-| Инструкции | `https://glass-platform.ru/help.html` | уже используется сейчас |
-| Документация | `https://glass-platform.ru/docs.html` | из README |
-| Справочник реестра | `https://glass-platform.ru/registry.html` | из README |
-| Wiki | `https://github.com/musicstashall/GlassPlatform/wiki` | из README |
-| Релизы | `https://github.com/musicstashall/GlassPlatform/releases` | |
-| Telegram «Получить помощь» | `https://t.me/staspal` | личный аккаунт автора (позже — группа/канал); меняется одной константой |
-| «Отправить отзыв» | `https://glass-platform.ru/#feedback` | **якорь нужно подтвердить** |
-| «Сделать донат» | `https://glass-platform.ru/#donate` | **якорь нужно подтвердить** |
+| Назначение | URL |
+|---|---|
+| Инструкции | `https://glass-platform.ru/help.html` |
+| Документация (техспек) | `https://glass-platform.ru/docs.html` |
+| Справочник реестра | `https://glass-platform.ru/registry.html` |
+| Отзывы | `https://glass-platform.ru/index.html#reviews` |
+| Донат | `https://glass-platform.ru/#support` |
+| Telegram | `https://t.me/staspal` |
+| GitHub · репозиторий | `https://github.com/musicstashall/GlassPlatform` |
+| GitHub · Wiki | `https://github.com/musicstashall/GlassPlatform/wiki` |
+| GitHub · релизы | `https://github.com/musicstashall/GlassPlatform/releases` |
+| Справочник OpenGlass | `https://github.com/ALTaleX531/OpenGlass/wiki/Configuration-and-registry-reference` |
 
-Точные `id` секций сайта со стороны песочницы получить не удалось (HTML не отдаётся
-без TLS-сессии, доступны только текстовые срезы). Поэтому якоря вынесены в константы и
-помечены как «подтвердить».
+Имена якорей `#reviews` и `#support` — по вашему указанию. Замечание: на корне сейчас стоят
+секции `04 / ПОДДЕРЖКА ПРОЕКТА` и `05 / ОТЗЫВЫ`; если `#reviews`/`#support` будут переименованы,
+правится одна константа в `GlassSupportLinks`.
 
 ---
 
-## 4. Содержимое страниц: предлагаемые списки ссылок
+## 4. Списки ссылок по страницам (по анализу сайта)
 
-Обозначение: **Р** — «Как это работает», **Н** — «Как это настроить».
-Все ссылки — на `help.html#<anchor>`; якоря взяты из реальных секций инструкции
-(`quickstart, anatomy, overview, system, dwm, dwm-color, dwm-look, dwm-style, root, popup,
-taskbar, adjacent, themes, colors, wallpaper, text, processes, playbooks, troubleshooting`).
+Якоря `help.html` взяты из фактических разделов инструкции (проверено по её содержанию):
+`#quickstart`, `#anatomy`, `#overview`, `#system`, `#dwm`, `#dwm-color`, `#dwm-look`, `#dwm-style`,
+`#glass`, `#root`, `#popup`, `#taskbar`, `#adjacent`, `#themes`, `#colors`, `#wallpaper`, `#text`,
+`#processes`, `#playbooks`, `#troubleshooting`.
+Якоря `docs.html` — из разделов техспеки: `#registry-effects`, `#win10-swca-fix`, `#reflection-textures`,
+`#explorer-taskbar`, `#glasssettings-indicators`. **Эти три последних нужно подтвердить** — они
+подписаны по заголовкам секций и в текущем срезе не видны как id.
 
-### Обзор (HomePage) — «Помощь с обзором»
+Формат: **Р** — «Как это работает», **Н** — «Как это настроить».
+
+### Обзор (`HomePage`) — «Помощь с обзором»
 | Р | Н |
 |---|---|
-| Как устроены OpenGlass и GlassPlatform (`#anatomy`) | Как проверить, что стекло работает (`#overview`) |
-| Что такое Root, Popup и Taskbar (`#glass`) | Как сохранить и отменить изменения (`#quickstart`) |
-| Какие разделы за что отвечают (`#overview`) | Готовые сценарии: 6 плейбуков (`#playbooks`) |
-| — | Если что-то не применилось (`#troubleshooting`) |
+| Как разделены роли OpenGlass и Платформы Glass (`help#anatomy`) | Проверить, что стекло запущено (`help#overview`) |
+| Что делают Root-окна, Popup и панель задач (`help#glass`) | Быстро найти параметр и закрепить изменения (`help#overview`) |
+| Точные версии модулей — в карточке «Компоненты» (`help#overview`) | Точные действия для частых ситуаций (`help#troubleshooting`) |
+| — | Шесть готовых сквозных сценариев (`help#playbooks`) |
 
-### Системы (SystemPage) — «Помощь с системами»
+### Системы (`SystemPage`) — «Помощь с системами»
 | Р | Н |
 |---|---|
-| Режимы «Авто / Вручную / Отключена» (`#system`) | Как включить и остановить системы (`#system`) |
-| Чем служба отличается от задачи планировщика (`#system`) | Пункт в контекстном меню рабочего стола (`#system`) |
-| Зачем нужны резервные копии (`#system`) | Создать и восстановить `.glassbackup` (`#system`) |
-| Что делает сторож падений DWM (`#system`) | Обновить, восстановить или удалить компоненты (`#system`) |
+| Что делает сторож падений DWM и когда включается карантин (`docs#glasssettings-indicators`) | Временно остановить систему или снять автозапуск (`help#system`) |
+| Режимы «Авто / Вручную / Отключена» — отдельная ось от «работает» (`docs`) | Показать «Платформа Glass» в компактном меню Win11 (`help#system`) |
+| Что такое архив `.glassbackup` (`help#system`) | Создать и восстановить `.glassbackup` (`help#system`) |
+| Аварийная выгрузка OpenGlass `Ctrl+Win+Shift+Q` (`help#dwm`) | Обновить, починить или удалить компоненты (`help#system`) |
+| — | Полностью и безопасно удалить GlassPlatform (`help#troubleshooting`) |
 
-### DWM (DwmSettingsHubPage) — «Помощь с DWM»
+### Настройки DWM (`DwmSettingsHubPage`) — «Помощь с DWM»
 | Р | Н |
 |---|---|
-| Что такое OpenGlass и DWM (`#anatomy`) | Порядок настройки: композиция → вид → стилизация (`#dwm`) |
-| Вкладки «Пользователь (U)» и «Локальная (L)» (`#dwm`) | Символы DWM после обновления Windows (`#dwm`) |
-| Почему стекло зависит от батареи (`#dwm`) | Аварийный выход `Ctrl+Win+Shift+Q` (`#dwm`) |
+| Что формирует OpenGlass, а что — Платформа Glass (`help#anatomy`) | Порядок настройки: композиция → вид → стилизация (`help#dwm`) |
+| Почему (U) и (L) различаются и что такое «Переопределено HKCU» (`help#dwm`) | Скачать символы DWM после обновления Windows (`help#dwm`) |
+| Safe-battery: почему на батарее стекло непрозрачное (`help#dwm`) | Хуки OpenGlass применяются только при запуске (`help#dwm`) |
 
-### DWM → Композиция (DwmColorizationDetailPage) — «Помощь с композицией»
+### DWM → Композиция (`DwmColorizationDetailPage`) — «Помощь с композицией»
 | Р | Н |
 |---|---|
-| Слои: обои → размытие → свечение → оттенок (`#dwm-color`) | Настроить цвет, радиус и баланс размытия (`#dwm-color`) |
-| Режимы Vista и Windows 7 Aero (`#dwm-color`) | Настроить послесвечение и переопределение акцента (`#dwm-color`) |
-| — | Почему ползунок «Радиус размытия» заблокирован (`#dwm-look`) |
+| Слои композиции: обои → размытие → свечение → оттенок (`help#dwm-color`) | Чистое читаемое стекло за 4 шага (`help#dwm-color`) |
+| Режимы Windows 7 Aero и Vista Aero (`help#dwm-color`) | Свечение (Afterglow) и перекрытие акцента (`help#dwm-color`) |
+| Как работает обрезка «ушей» SWCA на Windows 10 (`docs#win10-swca-fix`) | Почему «Радиус размытия» неактивен при Direct3D (`help#dwm-look`) |
 
-### DWM → Внешний вид (DwmGlassDetailPage) — «Помощь со внешним видом»
+### DWM → Внешний вид (`DwmGlassDetailPage`) — «Помощь с внешним видом»
 | Р | Н |
 |---|---|
-| Профили размытия и Direct3D 11 (`#dwm-look`) | Выбрать профиль размытия (`#dwm-look`) |
-| Скругления, кнопки заголовка, рамка (`#dwm-look`) | Настроить заголовок окна и свечение текста (`#dwm-look`) |
-| — | Текст заголовка сливается с обоями (`#troubleshooting`) |
+| Профили `BlurOptimization` и рендер Direct3D 11 (`help#dwm-look`) | Выбрать профиль размытия или Direct3D 11 (`help#dwm-look`) |
+| Прозрачный NC-заголовок и анимация тинта Active↔Inactive (`docs#win10-swca-fix`) | Углы, кнопки заголовка и классическая рамка (`help#dwm-look`) |
+| — | Если текст заголовка сливается с обоями (`help#troubleshooting`) |
 
-### DWM → Стилизация (DwmThemeDetailPage) — «Помощь со стилизацией»
+### DWM → Стилизация (`DwmThemeDetailPage`) — «Помощь со стилизацией»
 | Р | Н |
 |---|---|
-| Отражения, материал, атлас (`#dwm-style`) | Применить отражение и микротекстуру (`#dwm-style`) |
-| Как формируется PNG-канва отражений (`#dwm-style`) | Настроить цвет, масштаб, шум в редакторе (`#dwm-style`) |
-| — | Несколько мониторов и смена конфигурации (`#dwm-style`) |
+| Как формируется PNG-полотно отражения и профили экранов (`docs#reflection-textures`) | Наложить отражение и микрофактуру материала (`help#dwm-style`) |
+| Типы зерна и векторные `Pattern/*.svg` (`docs#reflection-textures`) | Цвет, масштаб, размытие и шум в «Настроить» (`help#dwm-style`) |
+| — | Отражение после смены конфигурации мониторов (`help#dwm-style`) |
 
-### Glass (GlassSettingsHubPage) — «Помощь с оформлением Glass»
+### Настройки Glass (`GlassSettingsHubPage`) — «Помощь с оформлением Glass»
 | Р | Н |
 |---|---|
-| Что покрывает Glass, а что DWM (`#glass`) | Куда идти за каждой задачей (`#glass`) |
-| Почему элементы бывают заблокированы (`#glass`) | Три правила блокировок (`#glass`) |
-| — | Меню, панель задач, текст (`#popup`) |
+| Границы: Glass-разделы и DWM-разделы (`help#glass`) | Куда переходить под каждую задачу (`help#glass`) |
+| Как режимы окон зависят от OpenGlass (`help#glass`) | Три правила блокировки параметров (`help#glass`) |
 
-### Root-окна (RootWindowsPage) — «Помощь с окнами»
+### Root-окна (`RootWindowsPage`) — «Помощь с окнами»
 | Р | Н |
 |---|---|
-| Full glass: рамка на всё окно (`#root`) | Включить Full glass, прозрачность элементов (`#root`) |
-| SWCA / Acrylic / Mica без OpenGlass (`#root`) | Выбрать эффект и градиент (`#root`) |
-| — | Квадраты за значками в окнах (`#troubleshooting`) |
+| `NoBackdrop` и «Сплошное стекло» (`registry#registry-effects`) | Сделать окна полностью стеклянными (`help#root`) |
+| Конвейер эффектов `EffectType` 0..8 (`docs`) | SWCA / Акрил / Mica без OpenGlass (`help#root`) |
+| — | Убрать квадраты за иконками в окнах (`help#troubleshooting`) |
 
-### Popup-окна (PopupHubPage) — «Помощь с меню и списками»
+### Popup-окна (`PopupHubPage`) — «Помощь с меню и списками»
 | Р | Н |
 |---|---|
-| Shared и Separate settings (`#popup`) | Сделать матовые меню с анимацией (`#popup`) |
-| Наследование параметров (оранжевая рамка) (`#popup`) | Перекрасить подсветку пунктов (`#popup`) |
-| — | Убрать фон у значков в меню (`#troubleshooting`) |
+| Общие параметры оформления Popup: `EffectType`, цвета, `CornerType` (`registry#registry-effects`) | Сделать матовые меню с анимацией (`help#popup`) |
+| Анимация: `PopInStyle`, времена, `StartRatio` (`registry#registry-effects`) | Перекрасить подсветку пунктов в «Раздельных настройках» (`help#popup`) |
+| — | Убрать фон у значков в меню (`help#troubleshooting`) |
 
-### Панель задач (TaskbarFlyoutPage) — «Помощь с панелью задач»
+### Панель задач (`TaskbarFlyoutPage`) — «Помощь с панелью задач»
 | Р | Н |
 |---|---|
-| Режимы XAML и DWM/SWCA (`#taskbar`) | Стеклянная панель островами (`#taskbar`) |
-| Почему границы зависят от OpenGlass (`#taskbar`) | Цвет границы и скругления (`#taskbar`) |
-| — | Сегментация не включается (`#troubleshooting`) |
+| `BorderDrawMode`, `SeparateZones`, шкала `CornerType 0..5` (`registry#registry-effects`) | Стеклянная панель островками с обводкой (`help#taskbar`) |
+| 6 поверхностей TaskbarCompat и каскад XAML (`docs#explorer-taskbar`) | Почему обводка не видна при OpenGlass (`help#taskbar`) |
+| — | Сегментирование не включается (`help#troubleshooting`) |
 
-### Смежные окна (TaskbarAdjacentWindowsPage) — «Помощь со смежными окнами»
+### Смежные окна (`TaskbarAdjacentWindowsPage`) — «Помощь со смежными окнами»
 | Р | Н |
 |---|---|
-| Что такое смежные поверхности (`#adjacent`) | Синхронизировать «Пуск» и вылетающие панели (`#adjacent`) |
-| Наследование от панели задач (`#adjacent`) | Переопределить отдельную поверхность (`#adjacent`) |
+| Наследование от `Tray\Xaml` при выключенном тумблере (`registry#registry-effects`) | Держать «Пуск» и панели в стиле панели задач (`help#adjacent`) |
+| — | Отдельный стиль для Popup / Preview / Menu / Tooltip (`help#adjacent`) |
 
-### Стили оформления (VisualStylesPage) — «Помощь с темами»
+### Визуальные стили (`VisualStylesPage`) — «Помощь с темами»
 | Р | Н |
 |---|---|
-| Сторонние темы и SecureUxTheme (`#themes`) | Включить и применить тему (`#themes`) |
-| Почему тёмные темы Windows не подходят (`#themes`) | Сохранить свою тему и отключить подпись (`#themes`) |
-| — | Не запускается после смены темы (`#troubleshooting`) |
+| Как SecureUxTheme связан с «Цифровой подписью» (`help#themes`) | Включить и применить стороннюю тему (`help#themes`) |
+| Почему встроенная тёмная тема Windows не подходит (`help#themes`) | Сохранить свою тему вместе с `[Glass.OpenGlass]` (`help#themes`) |
+| — | Отключить обход подписи перед удалением (`help#themes`) |
 
-### Цвета (ThemesColorsPage) — «Помощь с цветами»
-*(заголовок и состав — по образцу второго скриншота)*
+### Цвета (`ThemesColorsPage`) — «Помощь с цветами»
 | Р | Н |
 |---|---|
-| Влияние прозрачности и режима темы (`#colors`) | Включить «Эффекты прозрачности» и выбрать тему (`#colors`) |
-| Как акцент связан с DWM (`#colors`) | Задать акцент из обоев или вручную (`#colors`) |
-| — | Переключение на тёмную тему прямо сейчас (`#colors`) |
+| Эти параметры = «Персонализация → Цвета» Windows (`help#colors`) | Включить «Эффекты прозрачности» и режим темы (`help#colors`) |
+| Как акцент из этого раздела подхватывает DWM при источнике «Авто» (`help#colors`) | Задать акцент по обоям или вручную (`help#colors`) |
+| — | `AppsUseLightTheme` / `ColorPrevalence` в реестре (`registry`) |
 
-### Фон рабочего стола (ThemesDesktopBackgroundPage) — «Помощь с фоном»
+### Фон рабочего стола (`ThemesDesktopBackgroundPage`) — «Помощь с фоном»
 | Р | Н |
 |---|---|
-| Как обои влияют на читаемость стекла (`#wallpaper`) | Выбрать фото и режим заполнения (`#wallpaper`) |
-| — | Слайд-шоу и Spotlight (`#wallpaper`) |
-| — | Ярлыки и корзина на рабочем столе (`#wallpaper`) |
+| Как обои влияют на читаемость стекла (`help#wallpaper`) | Поставить фото и подобрать кадрирование (`help#wallpaper`) |
+| `BackgroundType` 0..3: фото, цвет, слайд-шоу, Spotlight (`registry`) | Настроить слайд-шоу или Spotlight (`help#wallpaper`) |
+| — | `WallpaperStyle` / `TileWallpaper`: таблица кадрирования (`registry`) |
 
-### Текст и шрифты (TextAndFontsPage) — «Помощь с текстом»
+### Текст и шрифты (`TextAndFontsPage`) — «Помощь с текстом»
 | Р | Н |
 |---|---|
-| Почему текст на стекле «худеет» (`#text`) | Мастер визуальной подстройки за минуту (`#text`) |
-| Гамма, контур, свечение (`#text`) | Ручная доводка и выбор шрифта (`#text`) |
-| — | Мастер недоступен (`#troubleshooting`) |
+| Почему на стекле буквы «худеют»: 32bpp альфа и GVT1 (`docs`) | Мастер визуальной настройки за минуту (`help#text`) |
+| Раскладка `GlobalTextGlow` (16 байт) и `GlassInkAlphaCapsule` (`registry`) | Ручная доводка гаммы, контура, свечения (`help#text`) |
+| — | Сменить системный шрифт: глобально или выборочно (`help#text`) |
+| — | Мастер неактивен — платформа не запущена (`help#troubleshooting`) |
 
-### Процессы (ProcessesPage) — «Помощь с процессами»
+### Процессы (`ProcessesPage`) — «Помощь с процессами»
 | Р | Н |
 |---|---|
-| Список разрешений и блокировок (`#processes`) | Сделать окно приложения полностью стеклянным (`#processes`) |
-| Что означает «Отвергнут» (`#processes`) | Выгрузить модули и заблокировать (`#processes`) |
-| — | Куда отправить дамп падения (`#troubleshooting`) |
+| `AttachList` (0/1/2) и `BlockList` (`registry#registry-effects`) | Дать программе полное стекло окна (`help#processes`) |
+| Точки модулей и жёлтая «Task» при неактивном IXDE (`docs#glasssettings-indicators`) | Выгрузить модули и запретить процесс (`help#processes`) |
+| — | Передать минидамп `.dmp` разработчику (`help#troubleshooting`) |
 
-Строки в каждом спойлере — не более 4 на колонку (по скриншоту), переносятся без обрезки.
+### Спойлер «Помощь с сайтом» (на всех страницах, одинаковый)
+| Ссылка | URL |
+|---|---|
+| Инструкции — пошаговые разделы GlassSettings | `help.html` |
+| Документация — архитектура, перехваты, контракты | `docs.html` |
+| Справочник реестра — все параметры HKCU | `registry.html` |
+| Архитектура конфигурации и переопределения | `docs.html#registry-effects` |
+| Отзывы и предложения на сайте | `index.html#reviews` |
+| Репозиторий и релизы на GitHub | `github.com/musicstashall/GlassPlatform/releases` |
 
 ---
 
-## 5. Строки действия (внизу, всегда видны)
+## 5. Строки действия
 
-| Строка | Иконка (Segoe MDL2) | URL |
-|---|---|---|
-| Получить помощь | `E8F2` (диалог) | `https://t.me/staspal` |
-| Отправить отзыв | `E939` (отзыв) | `https://glass-platform.ru/#feedback` |
-| Сделать донат | `EB51` (сердце) | `https://glass-platform.ru/#donate` |
+| Строка | Иконка | URL | Где |
+|---|---|---|---|
+| Получить помощь | `E95B` | `https://t.me/staspal` | все страницы + «Обзор» |
+| Отправить отзыв | `E939` | `https://glass-platform.ru/index.html#reviews` | все страницы + «Обзор» |
+| Сделать донат | `EB51` (сердце) | `https://glass-platform.ru/#support` | все страницы, **кроме «Обзора»** |
+
+На «Обзоре» третий строки нет: донат представлен карточкой страницы (раздел 6).
 
 Новые ключи `.resw` (ru + en): `Support_SectionTitle`, `Support_TopicsExpander`,
 `Support_SiteExpander`, `Support_GroupHowItWorks`, `Support_GroupHowToConfigure`,
 `Support_GetHelp`, `Support_SendFeedback`, `Support_Donate`, `Support_OpenFailed`,
-плюс подписи ссылок (по 2 общих шаблона на страницу не годятся — ключи вида
-`Support_Home_How1…`, `Support_System_How1…`: ≈ 90 ключей на язык).
+`Support_Site_*` (6 ключей), плюс подписи ссылок по страницам
+(`Support_Home_*` … `Support_Processes_*`, ≈ 95 ключей на язык).
 Ключи `Main_Help`, `Main_HelpToolTip` удаляются.
 
 ---
 
-## 6. Карточка донатов на «Обзор» — предлагаемый вариант
+## 6. Карточка донатов на «Обзоре» — три варианта
 
-Сейчас: одна строка → модальный диалог с текстом. Предлагаю **вариант B** (QR с сайта + кэш,
-fallback — ссылка), чтобы карточка была самодостаточной и не требовала правок при смене реквизитов:
+Сейчас: строка → модальный диалог с текстом, без QR и ссылок.
 
+**A. Локальные PNG в `GlassSettings/Assets/`.** QR-плитки Сбер / Ozon / ЮMoney зашиты в сборку.
+Плюс: офлайн, ноль запросов. Минус: смена реквизитов = новый релиз (а QR у вас меняются).
+
+**B. QR с сайта + кэш (рекомендую).**
 ```
-Поддержать проект
-Добровольный донат автору Glass
-┌─────────┬─────────┬─────────┐
-│  QR     │  QR     │  QR     │   ← 3 плитки 96×96: Сбер / Ozon / ЮMoney
-│ Сбер    │ Ozon    │ ЮMoney  │
-└─────────┴─────────┴─────────┘
-• Открыть страницу донатов            →  glass-platform.ru/#donate
+Поддержать проект · Добровольный донат автору Glass
+┌──────────┬──────────┬──────────┐
+│   QR     │   QR     │   QR     │   3 плитки 96×96: Сбер / Ozon / ЮMoney
+│  Сбер    │  Ozon    │  ЮMoney  │   подпись + «Открыть сайт»
+└──────────┴──────────┴──────────┘
 ```
+- источник: `glass-platform.ru/assets/donation-sber.png`, `…-ozon.png`, `…-yoomoney.png`
+  (имена подтвердить — на странице виден только `donation-sber.png`; `sbp.png` — логотип СБП);
+- `HttpClient`, timeout 8 с; кэш `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`, свежесть 7 суток,
+  офлайн — показываем кэш;
+- нет ни сети, ни кэша → плитки скрываются, остаётся строка «Способы поддержки на сайте» →
+  `#support` (деградация до варианта C); пустых рамок не бывает;
+- клик по плитке = переход на `#support` (крупный просмотр QR не делаем), подпись «Введите сумму
+  от 10 ₽; Сбер — только сканирование в приложении» — из FAQ сайта.
 
-- источник QR — сайт: `https://glass-platform.ru/assets/donation-sber.png`,
-  `…/donation-ozon.png`, `…/donation-yoomoney.png` (**имена файлов подтвердить**);
-- `HttpClient`, timeout 8 с, без телеметрии; кэш — `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`
-  (единственная разрешённая папка платформы), свежесть 7 суток, показываем кэш при отсутствии сети;
-- не удалось ни скачать, ни найти кэш → плитки скрываются, остаются подписи-ссылки на сайт
-  (никаких «пустых» рамок), т.е. деградация до варианта C автоматически;
-- клик по плитке — тот же URL якоря донатов (крупный просмотр QR не делаем);
-- модальный `DonationDialogService` остаётся как fallback-кнопка «Подробнее о донате»
-  (текст уже локализован) — либо удаляется, если не нужен.
+**C. Только ссылка** на `https://glass-platform.ru/#support` вместо диалога. Минимум кода,
+но карточка почти пустая.
 
-Альтернативы для выбора: **A** — только локальные PNG в `GlassSettings/Assets/` (без сети, но
-реквизиты устаревают вместе с релизом); **C** — только строка-ссылка на якорь (минимум кода).
-Мой выбор — **B**.
+Мой выбор — **B**: карточка самодостаточна, реквизиты обновляются на сайте без релиза.
 
 ---
 
-## 7. Порядок работ (после согласования)
+## 7. Порядок работ
 
-1. `GlassSupportLinks` + `GlassSupportCatalog` (перенос `HelpTopicFor`), новые ключи `.resw` ru/en.
+1. `GlassSupportLinks` + `GlassSupportCatalog` (перенос `HelpTopicFor`), ключи `.resw` ru/en.
 2. `SettingsSupportSection` + вставка в `SettingsPageShell` и `PlaceholderPage`; проверка на
    detail-страницах с собственными футерами (DWM Stylization, TextAndFonts, VisualStyles).
-3. Удаление `HelpButton` из титлбара и мёртвых ключей/обработчиков.
+3. Удаление `HelpButton` из титлбара, мёртвых обработчиков и ключей.
 4. Карточка донатов на «Обзоре» (вариант по согласованию).
-5. Документация: этот файл → статус «реализовано», ссылка из `GlassSettings/README.md`
-   и `docs/GlassSettings-development.md`; строка в `CHANGELOG.md`.
-6. Сборка x64 Debug, затем коммит + push в `arena/4d54eda8-glassplatform`.
+5. Документация: этот файл → «реализовано», ссылки из `GlassSettings/README.md` и
+   `docs/GlassSettings-development.md`, строка в `CHANGELOG.md`.
+6. Сборка x64 Debug, коммит + push в `arena/4d54eda8-glassplatform`.
 
 ---
 
-## 8. Что нужно подтвердить
+## 8. Что осталось подтвердить
 
-1. Структура: один спойлер «Помощь с <темой>» с двумя группами + второй спойлер «Помощь с сайтом»
-   (Инструкции, Документация, Справочник реестра, Wiki) — ок?
-2. Списки ссылок по страницам (раздел 4) — принимаются как есть или правки?
-3. Якоря сайта для «Отправить отзыв» и «Сделать донат» — какие `id` реально стоят в разметке?
-4. Telegram: `https://t.me/staspal` сейчас, с заменой на группу/канал позже?
-5. Донат-карточка: вариант **B** (QR с сайта + кэш + fallback на ссылку)?
-   Если B — подтвердить имена PNG на сайте.
+1. Списки ссылок (раздел 4) — принимаются как есть или правим отдельные пункты?
+2. Якоря `docs.html`: `#reflection-textures`, `#explorer-taskbar`, `#glasssettings-indicators`,
+   `#registry-effects` — верны? (Выведены из заголовков секций.)
+3. Карточка донатов: вариант **B**? Если да — подтвердите имена PNG для Ozon и ЮMoney.
+4. На «Обзоре» блок тоже с двумя спойлерами (тема + сайт) и только двумя строками — так?
+5. «Сделать донат» на страницах (не на «Обзоре») — обычная строка-ссылка на `#support`, верно?
