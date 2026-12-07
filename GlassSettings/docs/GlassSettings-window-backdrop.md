@@ -58,13 +58,21 @@ composition commit и синхронизацией client clip, что и у г�
   устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
 - **Windows 11, смена темы окна.** `GlassWindowBackdrop` всегда задаёт `FallbackColor`, а по
   документации Windows App SDK контроллер с любым изменённым appearance-property перестаёт
-  применять системные Light/Dark-значения при смене `SystemBackdropConfiguration.Theme`.
-  Поэтому `ApplyThemeColors` при фактической смене темы (`_appliedDarkTheme`), вместе с
-  `SynchronizeConfigurationTheme`, вызывает `ResetProperties()` и повторно
-  `SetSystemBackdropConfiguration(_configuration)`, после чего снова ставит `FallbackColor`.
-  Без этого активное окно оставалось на тоне материала темы, при которой контроллер создан
-  (тёмное после перехода Dark → Light), а неактивное рисовалось по свежему `FallbackColor`
-  и выглядело правильным.
+  применять системные Light/Dark-значения при смене `SystemBackdropConfiguration.Theme`:
+  `TintOpacity`/`LuminosityOpacity` вычисляются при создании контроллера и затем не
+  пересчитываются — ни `ResetProperties()` по обновлённой конфигурации, ни повторный
+  `SetSystemBackdropConfiguration` этого не меняют. Материал расходился с карточками (окно
+  отставало ровно на один шаг темы) и «лечился» только перезапуском GlassSettings.
+
+  Поэтому при фактической смене темы `ApplyThemeColors` пересобирает контроллер заново —
+  как при старте приложения (`ReleaseController()` → `CreateMicaController` /
+  `CreateAcrylicController` с новой конфигурацией и `FallbackColor`). Тема материала читается
+  из того же источника, что и тема контролов, — `ActualTheme` корня окна, который передаётся
+  через `GlassWindowBackdrop.AttachThemeRoot` из `WindowBackdropService.AttachStartupBackdrop`.
+  Пересборка откладывается на проход диспетчера `Low` (`QueueControllerRebuild`), потому что
+  снимать и ставить `SystemBackdrop` внутри `ActualThemeChanged` нельзя. Учёт фактической темы
+  живого контроллера (`_themeOfLiveController`) не даёт пересобирать его на срабатываниях
+  вроде активации окна и отменяет пересборку, если тему успели вернуть назад.
 - Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
 - Hosted-диалог на Windows 10 использует почти непрозрачный solid chrome с альфой `#F5` в Light
   и `#F0` в Dark; на Windows 11 используется in-app Acrylic.

@@ -24,8 +24,18 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private SystemBackdropConfiguration? _configuration;
     private Windows.UI.Composition.CompositionColorBrush? _win10HostBrush;
     private AppWindowBackdropMode _mode;
-    /// <summary>Тема, под которую последний раз настроены appearance-properties контроллера Win11.</summary>
+    /// <summary>Тема, под которую последний раз настраивался материал окна.</summary>
     private bool? _appliedDarkTheme;
+    /// <summary>Тема, под которую фактически создан действующий контроллер Win11.</summary>
+    private bool? _themeOfLiveController;
+    /// <summary>UI-очередь окна: пересоздание контроллера откладывается за пределы тематического прохода.</summary>
+    private Microsoft.UI.Dispatching.DispatcherQueue? _dispatcherQueue;
+    /// <summary>
+    /// Корень окна — источник темы. Тот же элемент, которым владеет MainWindow (RootGrid /
+    /// ThemeSceneRoot), поэтому ActualTheme совпадает с темой карточек.
+    /// </summary>
+    private FrameworkElement? _rootElement;
+    private bool _controllerRebuildQueued;
 
     // ICompositionSupportsSystemBackdrop принимает кисть системного compositor, а не
     // Microsoft.UI.Composition. WinUI DispatcherQueue для него недостаточно: на Win10
@@ -35,6 +45,19 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
     private static IntPtr _windowsDispatcherQueueController;
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
+
+    /// <summary>
+    /// Корень окна для чтения ActualTheme и очередь пересборки контроллера. Вызывается
+    /// <see cref="WindowBackdropService.AttachStartupBackdrop"/> до назначения SystemBackdrop.
+    /// </summary>
+    internal void AttachThemeRoot(FrameworkElement root)
+    {
+        if (_win10 || root is null)
+            return;
+
+        _rootElement = root;
+        _dispatcherQueue ??= root.DispatcherQueue;
+    }
 
     internal event EventHandler? TargetConnectionChanged;
 
@@ -234,7 +257,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         try
         {
-            var theme = AppThemeVisualResolver.ResolveIsDarkMode()
+            var theme = ResolveMaterialDarkTheme()
                 ? SystemBackdropTheme.Dark
                 : SystemBackdropTheme.Light;
             if (_configuration.Theme != theme)
@@ -273,24 +296,9 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
                 or AppWindowBackdropMode.MicaAlt;
 
             if (wantMica && SafeMicaSupported())
-            {
-                _mica = new MicaController
-                {
-                    Kind = _mode == AppWindowBackdropMode.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base
-                };
-                if (_mica.AddSystemBackdropTarget(_target))
-                    _mica.SetSystemBackdropConfiguration(_configuration);
-                else
-                    ReleaseController();
-            }
+                CreateMicaController();
             else if (SafeAcrylicSupported())
-            {
-                _acrylic = new DesktopAcrylicController();
-                if (_acrylic.AddSystemBackdropTarget(_target))
-                    _acrylic.SetSystemBackdropConfiguration(_configuration);
-                else
-                    ReleaseController();
-            }
+                CreateAcrylicController();
         }
         catch
         {
@@ -301,75 +309,201 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         ApplyThemeColors();
     }
 
+    /// <summary>Создать MicaController нужного Kind и подключить его к действующему target.</summary>
+    private void CreateMicaController()
+    {
+        if (_target is null || _configuration is null)
+            return;
+
+        _mica = new MicaController
+        {
+            Kind = _mode == AppWindowBackdropMode.MicaAlt ? MicaKind.BaseAlt : MicaKind.Base
+        };
+        if (_mica.AddSystemBackdropTarget(_target))
+        {
+            _mica.SetSystemBackdropConfiguration(_configuration);
+            // Контроллер собран под актуальную тему: appearance-свойства зафиксированы сейчас.
+            _themeOfLiveController = ResolveMaterialDarkTheme();
+        }
+        else
+        {
+            ReleaseController();
+        }
+    }
+
+    /// <summary>Создать DesktopAcrylicController и подключить его к действующему target.</summary>
+    private void CreateAcrylicController()
+    {
+        if (_target is null || _configuration is null)
+            return;
+
+        _acrylic = new DesktopAcrylicController();
+        if (_acrylic.AddSystemBackdropTarget(_target))
+        {
+            _acrylic.SetSystemBackdropConfiguration(_configuration);
+            _themeOfLiveController = ResolveMaterialDarkTheme();
+        }
+        else
+        {
+            ReleaseController();
+        }
+    }
+
     private void ApplyThemeColors()
     {
-        var dark = AppThemeVisualResolver.ResolveIsDarkMode();
+        // Тема материала берётся из того же источника, что и тема контролов (карточек):
+        // ActualTheme корня окна. AppThemeVisualResolver читает реестр и на смене темы из
+        // системных «Параметров» может опережать уже перестроенный XAML — тогда материал
+        // получал тему следующей смены, и на любом переключении окно отставало на шаг.
+        var dark = ResolveMaterialDarkTheme();
         var fallback = dark
             ? Color.FromArgb(255, 0x20, 0x20, 0x20)
             : Color.FromArgb(255, 0xF3, 0xF3, 0xF3);
 
-        // Win11: контроллер, у которого изменён хотя бы один appearance-property
-        // (FallbackColor выставляется всегда), перестаёт применять системные Light/Dark-значения
-        // при смене SystemBackdropConfiguration.Theme. Активное окно оставалось на тоне материала
-        // темы, при которой контроллер создан (тёмное при переходе Dark → Light), а неактивное
-        // рисуется по свежему FallbackColor и поэтому выглядело правильным.
-        // ResetProperties возвращает автоматический Light/Dark для Tint/Luminosity по уже
-        // обновлённой конфигурации — после него FallbackColor задаётся заново.
         if (_configuration is not null)
             SynchronizeConfigurationTheme();
 
-        // Reset нужен только на фактической смене темы: OnDefaultSystemBackdropConfigurationChanged
-        // приходит и на активацию окна, а лишний сброс свойств даёт заметный перерисовочный кадр.
-        // Первый проход после создания контроллера пропускается — там ещё действуют системные
-        // значения по умолчанию.
-        var themeChanged = _appliedDarkTheme is not null && _appliedDarkTheme != dark;
-        _appliedDarkTheme = dark;
-
-        if (_mica is not null)
+        // Актуальная тема уже учтена действующим контроллером — трогать нечего.
+        if (_themeOfLiveController == dark)
         {
-            if (themeChanged)
-            {
-                try
-                {
-                    _mica.ResetProperties();
-                    // Kind не входит в appearance-properties, но после reset выставляем его явно,
-                    // чтобы MicaAlt не потерялся на смене темы.
-                    _mica.Kind = _mode == AppWindowBackdropMode.MicaAlt
-                        ? MicaKind.BaseAlt
-                        : MicaKind.Base;
-                    // Повторная установка конфигурации гарантирует, что после сброса контроллер
-                    // пересчитал Tint/Luminosity по уже новому Theme, а не по значению создания.
-                    if (_configuration is not null)
-                        _mica.SetSystemBackdropConfiguration(_configuration);
-                }
-                catch
-                {
-                    // SDK без ResetProperties / уже закрытый контроллер — остаётся явный fallback.
-                }
-            }
-
-            try { _mica.FallbackColor = fallback; }
-            catch { /* Кастомизация fallback не должна ронять окно. */ }
+            _appliedDarkTheme = dark;
+            return;
         }
 
-        if (_acrylic is not null)
+        // Тема не менялась (в т.ч. срабатывание на активацию окна) — только FallbackColor.
+        if (_appliedDarkTheme == dark)
         {
-            if (themeChanged)
+            try
             {
-                try
-                {
-                    _acrylic.ResetProperties();
-                    if (_configuration is not null)
-                        _acrylic.SetSystemBackdropConfiguration(_configuration);
-                }
-                catch
-                {
-                    // SDK без ResetProperties / уже закрытый контроллер — остаётся явный fallback.
-                }
+                if (_mica is not null)
+                    _mica.FallbackColor = fallback;
+                if (_acrylic is not null)
+                    _acrylic.FallbackColor = fallback;
+            }
+            catch
+            {
+                // Кастомизация fallback не должна ронять окно.
             }
 
-            try { _acrylic.FallbackColor = fallback; }
-            catch { /* Кастомизация fallback не должна ронять окно. */ }
+            return;
+        }
+
+        // Win11: контроллер, у которого задан FallbackColor (это делается всегда), перестаёт
+        // применять системные Light/Dark-значения при смене SystemBackdropConfiguration.Theme —
+        // TintOpacity/LuminosityOpacity, вычисленные при создании, остаются от прежней темы.
+        // Ни ResetProperties по уже обновлённой конфигурации, ни повторная передача конфигурации
+        // их не пересчитывают, поэтому материал расходится с карточками и «лечится» только
+        // перезапуском приложения. Надёжный путь — пересобрать контроллер, как при старте,
+        // ровно один раз на фактическую смену темы.
+        _appliedDarkTheme = dark;
+
+        // Пересоздание снимает и ставит SystemBackdrop у окна. Внутри ActualThemeChanged
+        // (тематический проход XAML) этого делать нельзя — откладываем на следующий проход
+        // диспетчера, где перерисовка контролов уже зафиксирована.
+        if (QueueControllerRebuild())
+            return;
+
+        RebuildControllerForThemeChange();
+    }
+
+    /// <summary>Тема материала: ActualTheme корня окна, затем реестр (до подключения target).</summary>
+    private bool ResolveMaterialDarkTheme()
+    {
+        try
+        {
+            if (_rootElement?.ActualTheme is ElementTheme actual
+                && actual != ElementTheme.Default)
+            {
+                return actual == ElementTheme.Dark;
+            }
+        }
+        catch
+        {
+            // ActualTheme может быть недоступен до подключения target.
+        }
+
+        return AppThemeVisualResolver.ResolveIsDarkMode();
+    }
+
+    /// <summary>
+    /// Отложенная пересборка контроллера под текущую тему. Возвращает false, если элемент
+    /// ещё не привязан или очередь недоступна — тогда вызывающий пересобирает синхронно.
+    /// </summary>
+    private bool QueueControllerRebuild()
+    {
+        if (_dispatcherQueue is null || _rootElement is null)
+            return false;
+
+        // Задача уже в очереди — она сама перечитает актуальную тему, второй не нужно.
+        if (_controllerRebuildQueued)
+            return true;
+
+        _controllerRebuildQueued = true;
+        if (!_dispatcherQueue.TryEnqueue(
+                Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () =>
+                {
+                    _controllerRebuildQueued = false;
+                    // Пока задача ждала очередь, тему могли вернуть назад: пересборка не нужна,
+                    // если действующий контроллер уже собран под актуальную тему.
+                    if (_themeOfLiveController == ResolveMaterialDarkTheme())
+                        return;
+
+                    RebuildControllerForThemeChange();
+                }))
+        {
+            _controllerRebuildQueued = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Пересобрать Mica/DesktopAcrylic под новую тему. Контроллер создаётся заново — ровно то,
+    /// что даёт перезапуск GlassSettings: appearance-свойства (Tint/Opacity) вычисляются
+    /// при создании и у существующего контроллера под новую тему не пересчитываются.
+    /// </summary>
+    private void RebuildControllerForThemeChange()
+    {
+        if (_target is null || _configuration is null)
+            return;
+
+        SynchronizeConfigurationTheme();
+        ReleaseController();
+
+        try
+        {
+            var wantMica = _mode is AppWindowBackdropMode.System
+                or AppWindowBackdropMode.Mica
+                or AppWindowBackdropMode.MicaAlt;
+
+            if (wantMica && SafeMicaSupported())
+                CreateMicaController();
+            else if (SafeAcrylicSupported())
+                CreateAcrylicController();
+        }
+        catch
+        {
+            ReleaseController();
+        }
+
+        var themedDark = ResolveMaterialDarkTheme();
+        _appliedDarkTheme = themedDark;
+
+        try
+        {
+            var fallback = themedDark
+                ? Color.FromArgb(255, 0x20, 0x20, 0x20)
+                : Color.FromArgb(255, 0xF3, 0xF3, 0xF3);
+            if (_mica is not null)
+                _mica.FallbackColor = fallback;
+            if (_acrylic is not null)
+                _acrylic.FallbackColor = fallback;
+        }
+        catch
+        {
+            // Кастомизация fallback не должна ронять окно.
         }
     }
 
@@ -379,9 +513,10 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         _mica = null;
         DisposeController(_acrylic);
         _acrylic = null;
-        // Следующий контроллер создаётся заново: его appearance-properties ещё не настроены,
-        // поэтому ResetProperties на первом же применении темы не нужен.
+        // Следующий контроллер создаётся заново под ту тему, которая будет актуальна
+        // на момент создания; прежние отметки о теме сбрасываем.
         _appliedDarkTheme = null;
+        _themeOfLiveController = null;
     }
 
     private static void DisposeController(object? controller)

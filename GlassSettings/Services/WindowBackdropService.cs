@@ -38,6 +38,8 @@ public static class WindowBackdropService
             {
                 var backdrop = new GlassWindowBackdrop(
                     win10 ? startupMode : AppWindowBackdropMode.Acrylic);
+                // Тема материала должна читаться из того же корня, что и тема контролов.
+                backdrop.AttachThemeRoot(rootGrid);
                 window.SystemBackdrop = backdrop;
                 if (win10
                     ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
