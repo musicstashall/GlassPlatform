@@ -1223,19 +1223,12 @@
   <data name="Feedback_CategorySuggestion" xml:space="preserve"><value>Предложение</value></data>
   <data name="Feedback_CategoryOther" xml:space="preserve"><value>Другое</value></data>
   <data name="Support_SectionTitle" xml:space="preserve"><value>Связанная поддержка</value></data>
-  <data name="Support_SiteExpander" xml:space="preserve"><value>Помощь с сайтом</value></data>
   <data name="Support_GroupHowItWorks" xml:space="preserve"><value>Как это работает</value></data>
   <data name="Support_GroupHowToConfigure" xml:space="preserve"><value>Как это настроить</value></data>
   <data name="Support_GetHelp" xml:space="preserve"><value>Получить помощь</value></data>
   <data name="Support_SendFeedback" xml:space="preserve"><value>Отправить отзыв</value></data>
   <data name="Support_Donate" xml:space="preserve"><value>Сделать донат</value></data>
   <data name="Support_ReportProblem" xml:space="preserve"><value>Сообщить о проблеме</value></data>
-  <data name="Support_SiteHelp" xml:space="preserve"><value>Инструкции — пошагово по каждой странице</value></data>
-  <data name="Support_SiteDocs" xml:space="preserve"><value>Документация — архитектура и внутреннее устройство</value></data>
-  <data name="Support_SiteRegistry" xml:space="preserve"><value>Справочник параметров реестра</value></data>
-  <data name="Support_SiteArchitecture" xml:space="preserve"><value>Архитектура конфигурации и переопределения</value></data>
-  <data name="Support_SiteWiki" xml:space="preserve"><value>Wiki репозитория</value></data>
-  <data name="Support_SiteReleases" xml:space="preserve"><value>Релизы и история версий на GitHub</value></data>
   <data name="Support_TopicSystem" xml:space="preserve"><value>Помощь с системами</value></data>
   <data name="Support_TopicProcesses" xml:space="preserve"><value>Помощь с процессами</value></data>
   <data name="Support_TopicThemes" xml:space="preserve"><value>Помощь с визуальными стилями</value></data>

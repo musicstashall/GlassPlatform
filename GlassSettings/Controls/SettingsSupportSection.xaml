@@ -21,7 +21,7 @@
             <Grid x:Name="GroupsHost" RowSpacing="16" />
         </ctrl:SettingsSystemGateExpander>
 
-        <Grid x:Name="ActionsHost" Margin="0,4,0,8" ColumnSpacing="32" RowSpacing="8">
+        <Grid x:Name="ActionsHost" Margin="0,30,0,8" ColumnSpacing="32" RowSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />

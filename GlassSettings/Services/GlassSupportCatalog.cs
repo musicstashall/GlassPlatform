@@ -14,16 +14,6 @@ internal sealed record SupportTopic(string Title, string IconGlyph, IReadOnlyLis
 /// </summary>
 internal static class GlassSupportCatalog
 {
-    private static readonly SupportLink[] SiteLinks =
-    [
-        new("Support_SiteHelp", GlassSupportLinks.Help),
-        new("Support_SiteDocs", GlassSupportLinks.Docs),
-        new("Support_SiteRegistry", GlassSupportLinks.Registry),
-        new("Support_SiteArchitecture", GlassSupportLinks.Docs + "#registry-effects"),
-        new("Support_SiteWiki", GlassSupportLinks.Wiki),
-        new("Support_SiteReleases", GlassSupportLinks.Releases),
-    ];
-
     private static readonly IReadOnlyDictionary<Type, SupportTopic> Topics = new Dictionary<Type, SupportTopic>
     {
         [typeof(Pages.SystemPage)] = new(
@@ -213,5 +203,4 @@ internal static class GlassSupportCatalog
     public static SupportTopic ForPage(Type? pageType) =>
         pageType is not null && Topics.TryGetValue(pageType, out var topic) ? topic : Fallback;
 
-    public static IReadOnlyList<SupportLink> Site => SiteLinks;
 }

@@ -1218,19 +1218,12 @@
   <data name="Feedback_CategorySuggestion" xml:space="preserve"><value>Suggestion</value></data>
   <data name="Feedback_CategoryOther" xml:space="preserve"><value>Other</value></data>
   <data name="Support_SectionTitle" xml:space="preserve"><value>Related support</value></data>
-  <data name="Support_SiteExpander" xml:space="preserve"><value>Help on the website</value></data>
   <data name="Support_GroupHowItWorks" xml:space="preserve"><value>How it works</value></data>
   <data name="Support_GroupHowToConfigure" xml:space="preserve"><value>How to set it up</value></data>
   <data name="Support_GetHelp" xml:space="preserve"><value>Get help</value></data>
   <data name="Support_SendFeedback" xml:space="preserve"><value>Send feedback</value></data>
   <data name="Support_Donate" xml:space="preserve"><value>Make a donation</value></data>
   <data name="Support_ReportProblem" xml:space="preserve"><value>Report a problem</value></data>
-  <data name="Support_SiteHelp" xml:space="preserve"><value>Instructions — step by step for every page</value></data>
-  <data name="Support_SiteDocs" xml:space="preserve"><value>Documentation — architecture and internals</value></data>
-  <data name="Support_SiteRegistry" xml:space="preserve"><value>Registry parameter reference</value></data>
-  <data name="Support_SiteArchitecture" xml:space="preserve"><value>Configuration architecture and overrides</value></data>
-  <data name="Support_SiteWiki" xml:space="preserve"><value>Repository wiki</value></data>
-  <data name="Support_SiteReleases" xml:space="preserve"><value>Releases and version history on GitHub</value></data>
   <data name="Support_TopicSystem" xml:space="preserve"><value>Help with systems</value></data>
   <data name="Support_TopicProcesses" xml:space="preserve"><value>Help with processes</value></data>
   <data name="Support_TopicThemes" xml:space="preserve"><value>Help with visual styles</value></data>

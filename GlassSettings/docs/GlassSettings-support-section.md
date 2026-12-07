@@ -50,7 +50,7 @@
 ```
 Связанная поддержка
 Помощь с <темой страницы>  ─────────────────────────── ˅
-  Как это работает / ссылки сайта       │ Как это настроить
+  Как это работает                      │ Как это настроить
   • …                                  │ • …
 
 🎧 Получить помощь          ✎ Отправить отзыв
@@ -218,18 +218,6 @@
 | Точки модулей и жёлтая «Task» при неактивном IXDE (`docs#glasssettings-indicators`) | Выгрузить модули и запретить процесс (`help#processes`) |
 | — | Передать минидамп `.dmp` разработчику (`help#troubleshooting`) |
 
-### Спойлер «Помощь с сайтом» (на всех страницах, одинаковый)
-| Ссылка | URL |
-|---|---|
-| Инструкции — пошаговые разделы GlassSettings | `help.html` |
-| Документация — архитектура, перехваты, контракты | `docs.html` |
-| Справочник реестра — все параметры HKCU | `registry.html` |
-| Архитектура конфигурации и переопределения | `docs.html#registry-effects` |
-| Отзывы и предложения на сайте | `index.html#reviews` |
-| Репозиторий и релизы на GitHub | `github.com/musicstashall/GlassPlatform/releases` |
-
----
-
 ## 5. Строки действия
 
 | Строка | Иконка | Действие | Где |
@@ -242,9 +230,9 @@
 Строки размещены без карточных фонов в сетке 2×2.
 
 Новые ключи `.resw` (ru + en): `Support_SectionTitle`, `Support_TopicsExpander`,
-`Support_SiteExpander`, `Support_GroupHowItWorks`, `Support_GroupHowToConfigure`,
-`Support_GetHelp`, `Support_SendFeedback`, `Support_Donate`, `Support_OpenFailed`,
-`Support_Site_*` (6 ключей), плюс подписи ссылок по страницам
+`Support_GroupHowItWorks`, `Support_GroupHowToConfigure`,
+`Support_GetHelp`, `Support_SendFeedback`, `Support_Donate`, `Support_ReportProblem`,
+плюс подписи ссылок по страницам
 (`Support_General_*`, `Support_System_*` … `Support_Adjacent_*`; строки Home-спойлера удалены как неиспользуемые).
 Ключи `Main_Help`, `Main_HelpToolTip` удаляются.
 

@@ -45,6 +45,7 @@ public sealed partial class SettingsSupportSection : UserControl
         var topic = GlassSupportCatalog.ForPage(pageType);
         TopicExpander.Title = GlassSettingsResources.Get(topic.Title);
         TopicExpander.IconGlyph = "\uF6FA";
+        TopicExpander.SetTitleVerticalOffset(6);
         TopicExpander.IsExpanded = true;
         BuildGroups(topic);
         BuildActions();
@@ -76,10 +77,6 @@ public sealed partial class SettingsSupportSection : UserControl
         _groupPanels.Clear();
 
         var topicLinks = CreateGroup("Support_GroupHowItWorks", topic.HowItWorks);
-        var websiteLinks = CreateGroup("Support_SiteExpander", GlassSupportCatalog.Site);
-        topicLinks.Children.Add(websiteLinks);
-        websiteLinks.Margin = new Thickness(0, 16, 0, 0);
-
         var configureLinks = CreateGroup("Support_GroupHowToConfigure", topic.HowToConfigure);
         _groupPanels.Add(topicLinks);
         _groupPanels.Add(configureLinks);
