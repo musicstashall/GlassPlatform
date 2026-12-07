@@ -14,7 +14,7 @@
 
         <!-- ContentProperty = BodyContent: дочерний элемент уходит в тело спойлера. -->
         <ctrl:SettingsSupportExpander x:Name="TopicExpander">
-            <StackPanel x:Name="GroupsHost" Spacing="16" />
+            <Grid x:Name="GroupsHost" RowSpacing="16" />
         </ctrl:SettingsSupportExpander>
 
         <ctrl:SettingsSupportExpander x:Name="SiteExpander">

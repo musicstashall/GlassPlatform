@@ -80,6 +80,7 @@ public sealed partial class SettingsSupportSection : UserControl
     private void BuildGroups(SupportTopic topic)
     {
         GroupsHost.Children.Clear();
+        GroupsHost.RowDefinitions.Clear();
         _groupPanels.Clear();
 
         var works = CreateGroup("Support_GroupHowItWorks", topic.HowItWorks);
@@ -89,6 +90,9 @@ public sealed partial class SettingsSupportSection : UserControl
 
         foreach (var panel in _groupPanels)
             GroupsHost.Children.Add(panel);
+
+        for (var i = 0; i < _groupPanels.Count; i++)
+            GroupsHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // Ширина ещё неизвестна при первом построении — раскладку досчитает SizeChanged/Loaded.
         DispatcherQueue.TryEnqueue(() => ApplyGroupColumns(force: true));
@@ -140,6 +144,10 @@ public sealed partial class SettingsSupportSection : UserControl
 
     private void ApplyGroupColumns() => ApplyGroupColumns(force: false);
 
+    /// <summary>
+    /// Две колонки при достаточной ширине. Раскладка — Grid: в StackPanel cтроки идут по ширине
+    /// содержимого, и половины ширины панели не получают.
+    /// </summary>
     private void ApplyGroupColumns(bool force)
     {
         if (_groupPanels.Count == 0)
@@ -150,26 +158,27 @@ public sealed partial class SettingsSupportSection : UserControl
             return;
 
         _twoColumns = twoColumns;
-        // Две колонки — группы рядом; узкая панель — друг под другом.
-        GroupsHost.Orientation = twoColumns ? Orientation.Horizontal : Orientation.Vertical;
-        GroupsHost.Spacing = twoColumns ? 32 : 16;
+        GroupsHost.ColumnDefinitions.Clear();
+        GroupsHost.ColumnSpacing = twoColumns ? 32 : 0;
 
-        foreach (var panel in _groupPanels)
+        if (twoColumns)
         {
-            panel.HorizontalAlignment = HorizontalAlignment.Stretch;
-            if (twoColumns)
-            {
-                panel.Width = double.NaN;
-                // Каждая колонка забирает половину доступной ширины минус промежуток.
-                panel.MaxWidth = Math.Max(240, (ActualWidth - 32 - 32) / 2);
-            }
-            else
-            {
-                panel.ClearValue(FrameworkElement.WidthProperty);
-                panel.ClearValue(FrameworkElement.MaxWidthProperty);
-            }
+            GroupsHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            GroupsHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+        else
+        {
+            GroupsHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
 
-            panel.VerticalAlignment = VerticalAlignment.Top;
+        for (var i = 0; i < _groupPanels.Count; i++)
+        {
+            var panel = _groupPanels[i];
+            var column = twoColumns ? i : 0;
+            var row = twoColumns ? 0 : i;
+            Grid.SetColumn(panel, Math.Min(column, GroupsHost.ColumnDefinitions.Count - 1));
+            Grid.SetRow(panel, row);
+            panel.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
     }
 
