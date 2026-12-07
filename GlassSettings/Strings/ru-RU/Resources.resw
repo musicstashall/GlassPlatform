@@ -1229,6 +1229,7 @@
   <data name="Support_GetHelp" xml:space="preserve"><value>Получить помощь</value></data>
   <data name="Support_SendFeedback" xml:space="preserve"><value>Отправить отзыв</value></data>
   <data name="Support_Donate" xml:space="preserve"><value>Сделать донат</value></data>
+  <data name="Support_ReportProblem" xml:space="preserve"><value>Сообщить о проблеме</value></data>
   <data name="Support_SiteHelp" xml:space="preserve"><value>Инструкции — пошагово по каждой странице</value></data>
   <data name="Support_SiteDocs" xml:space="preserve"><value>Документация — архитектура и внутреннее устройство</value></data>
   <data name="Support_SiteRegistry" xml:space="preserve"><value>Справочник параметров реестра</value></data>

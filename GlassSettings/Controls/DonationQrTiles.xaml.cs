@@ -8,12 +8,12 @@ using Microsoft.UI.Xaml.Media.Imaging;
 namespace GlassSettings.Controls;
 
 /// <summary>
-/// QR-плитки донатов в карточке «Обзора»: картинки грузятся с сайта проекта и кэшируются,
-/// клик по плитке и ссылка ведут на <c>#support</c>. Нет ни сети, ни кэша — остаётся ссылка.
+/// QR-коды способов поддержки для диалога: картинки загружаются с сайта и кэшируются;
+/// если картинки недоступны, остаётся прямая ссылка на раздел поддержки.
 /// </summary>
 public sealed partial class DonationQrTiles : UserControl
 {
-    private const double TileSize = 96;
+    private const double TileSize = 120;
     private bool _loadStarted;
 
     public DonationQrTiles()
@@ -30,7 +30,7 @@ public sealed partial class DonationQrTiles : UserControl
         _loadStarted = true;
         ApplyTexts();
 
-        IReadOnlyList<BitmapImage> images;
+        IReadOnlyList<DonationQrImage> images;
         try
         {
             images = await DonationQrCache.LoadAsync(DispatcherQueue).ConfigureAwait(true);
@@ -43,22 +43,18 @@ public sealed partial class DonationQrTiles : UserControl
 
         if (images.Count == 0)
         {
-            // Деградация до варианта «только ссылка»: пустых рамок не показываем.
+            // Если QR недоступны, остаётся прямая ссылка на страницу с актуальными способами.
             TilesHost.Visibility = Visibility.Collapsed;
-            CaptionText.Visibility = Visibility.Collapsed;
-            HintText.Visibility = Visibility.Collapsed;
             return;
         }
 
         TilesHost.Children.Clear();
-        for (var i = 0; i < images.Count && i < DonationQrCache.Tiles.Count; i++)
-            TilesHost.Children.Add(CreateTile(images[i], DonationQrCache.Tiles[i]));
+        foreach (var item in images)
+            TilesHost.Children.Add(CreateTile(item.Image, item.Tile));
     }
 
     private void ApplyTexts()
     {
-        CaptionText.Text = GlassSettingsResources.Get("Home_QrCaption");
-        HintText.Text = GlassSettingsResources.Get("Home_QrHint");
         SiteLink.Content = GlassSettingsResources.Get("Home_QrOpenSite");
     }
 

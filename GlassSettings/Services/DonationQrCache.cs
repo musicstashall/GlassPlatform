@@ -8,6 +8,7 @@ namespace GlassSettings.Services;
 
 /// <summary>Один способ поддержки: QR с сайта и подпись.</summary>
 internal sealed record DonationQrTile(string ResourceKey, string Url);
+internal sealed record DonationQrImage(DonationQrTile Tile, BitmapImage Image);
 
 /// <summary>
 /// QR-коды донатов с сайта проекта + кэш в <c>%LOCALAPPDATA%\GlassPlatform\Cache\Donation</c>.
@@ -30,9 +31,9 @@ internal static class DonationQrCache
         "GlassPlatform", "Cache", "Donation");
 
     /// <summary>Готовые к показу QR (порядок совпадает с <see cref="Tiles"/>); пусто — только ссылка.</summary>
-    public static async Task<IReadOnlyList<BitmapImage>> LoadAsync(DispatcherQueue dispatcherQueue)
+    public static async Task<IReadOnlyList<DonationQrImage>> LoadAsync(DispatcherQueue dispatcherQueue)
     {
-        var images = new List<BitmapImage>(Tiles.Count);
+        var images = new List<DonationQrImage>(Tiles.Count);
         foreach (var tile in Tiles)
         {
             var bytes = ReadCached(tile.Url) ?? await DownloadAsync(tile.Url).ConfigureAwait(false);
@@ -41,7 +42,7 @@ internal static class DonationQrCache
 
             var image = await DecodeAsync(dispatcherQueue, bytes).ConfigureAwait(false);
             if (image is not null)
-                images.Add(image);
+                images.Add(new DonationQrImage(tile, image));
         }
 
         return images;

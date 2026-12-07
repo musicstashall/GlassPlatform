@@ -5,19 +5,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     HorizontalAlignment="Stretch"
     HorizontalContentAlignment="Stretch">
-    <StackPanel x:Name="RootPanel" Spacing="8">
-        <TextBlock
-            x:Name="CaptionText"
-            Style="{StaticResource CaptionTextBlockStyle}"
-            TextWrapping="WrapWholeWords" />
+    <StackPanel x:Name="RootPanel" Spacing="12" HorizontalAlignment="Center">
         <StackPanel
             x:Name="TilesHost"
             Orientation="Horizontal"
+            HorizontalAlignment="Center"
             Spacing="12" />
-        <TextBlock
-            x:Name="HintText"
-            Style="{StaticResource CaptionTextBlockStyle}"
-            TextWrapping="WrapWholeWords" />
-        <HyperlinkButton x:Name="SiteLink" Padding="0" Click="SiteLink_OnClick" />
+        <HyperlinkButton x:Name="SiteLink" Padding="0" Click="SiteLink_OnClick" HorizontalAlignment="Center" />
     </StackPanel>
 </UserControl>

@@ -1224,6 +1224,7 @@
   <data name="Support_GetHelp" xml:space="preserve"><value>Get help</value></data>
   <data name="Support_SendFeedback" xml:space="preserve"><value>Send feedback</value></data>
   <data name="Support_Donate" xml:space="preserve"><value>Make a donation</value></data>
+  <data name="Support_ReportProblem" xml:space="preserve"><value>Report a problem</value></data>
   <data name="Support_SiteHelp" xml:space="preserve"><value>Instructions — step by step for every page</value></data>
   <data name="Support_SiteDocs" xml:space="preserve"><value>Documentation — architecture and internals</value></data>
   <data name="Support_SiteRegistry" xml:space="preserve"><value>Registry parameter reference</value></data>

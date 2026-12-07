@@ -834,8 +834,6 @@ public sealed partial class HomePage : Page
     /// <summary>Блок поддержки внизу Обзора: без заголовка раздела и без строки доната.</summary>
     private void BuildSupportSection()
     {
-        // Компактный режим — дочерний контрол применяет его при Loaded, поэтому передаём через Tag.
-        HomeSupportSection.Tag = "compact-feedback-only";
         HomeSupportSection.SetCompactMode();
         HomeSupportSection.ApplyPageContext(typeof(HomePage));
     }
@@ -859,12 +857,7 @@ public sealed partial class HomePage : Page
             await DonationDialogService.ShowAsync(XamlRoot);
         };
 
-        // QR донатов: локальный кэш, загрузка с сайта проекта, деградация до ссылки на #support.
-        _donationCard.AddCustomRow(new DonationQrTiles
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(12, 4, 12, 12)
-        });
+        // В карточке остаётся только строка-переход; QR открываются в отдельном окне доната.
         _donationCard.UpdateLastDivider();
     }
 
