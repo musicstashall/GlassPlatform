@@ -12,16 +12,13 @@
             Margin="0,32,0,8"
             Style="{StaticResource BodyStrongTextBlockStyle}" />
 
+        <!-- ContentProperty = BodyContent: дочерний элемент уходит в тело спойлера. -->
         <ctrl:SettingsSupportExpander x:Name="TopicExpander">
-            <ctrl:SettingsSupportExpander.BodyContent>
-                <StackPanel x:Name="GroupsHost" Spacing="16" />
-            </ctrl:SettingsSupportExpander.BodyContent>
+            <StackPanel x:Name="GroupsHost" Spacing="16" />
         </ctrl:SettingsSupportExpander>
 
         <ctrl:SettingsSupportExpander x:Name="SiteExpander">
-            <ctrl:SettingsSupportExpander.BodyContent>
-                <StackPanel x:Name="SiteHost" Spacing="0" />
-            </ctrl:SettingsSupportExpander.BodyContent>
+            <StackPanel x:Name="SiteHost" Spacing="0" />
         </ctrl:SettingsSupportExpander>
 
         <StackPanel x:Name="ActionsHost" Spacing="0" Margin="0,4,0,8" />
