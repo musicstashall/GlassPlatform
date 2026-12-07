@@ -7,7 +7,7 @@ namespace GlassSettings.Services;
 /// <summary>Hosted-диалог выбора картинок альбома слайдшоу (Save / отмена со снимком).</summary>
 public static class SlideshowAlbumPickerDialogService
 {
-    public static async Task ShowAsync(
+    public static async Task<bool> ShowAsync(
         DispatcherQueue dispatcherQueue,
         SlideshowAlbumKind albumKind,
         string albumRoot,
@@ -17,7 +17,7 @@ public static class SlideshowAlbumPickerDialogService
             || albumKind == SlideshowAlbumKind.None
             || string.IsNullOrWhiteSpace(albumRoot))
         {
-            return;
+            return false;
         }
 
         var hasSnapshot = DesktopBackgroundService.TryCaptureSlideshowEditSnapshot(out var snapshot);
@@ -54,6 +54,8 @@ public static class SlideshowAlbumPickerDialogService
                         DesktopBackgroundService.TryRestoreSlideshowEditSnapshot(snapshot))
                     .ConfigureAwait(true);
             }
+
+            return result == HostedDialogResult.Primary;
         }
         finally
         {

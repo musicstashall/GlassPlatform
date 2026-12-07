@@ -40,6 +40,7 @@ public sealed partial class HomePage : Page
     private HomeSettingsCard? _subsystemsCard;
     private HomeSettingsCard? _placeholdersCard;
     private HomeSettingsCard? _donationCard;
+    private HomeSettingsCard? _recommendedCard;
     private HomeSettingsRow? _themesRow;
     private HomeSettingsRow? _openGlassRow;
     private HomeSettingsRow? _glassPlatformRow;
@@ -454,12 +455,18 @@ public sealed partial class HomePage : Page
         BuildSubsystemsCard();
         BuildPlaceholdersCard();
         BuildDonationCard();
+        BuildRecommendedCard();
+        BuildSupportSection();
 
         LeftColumn.Children.Add(_systemCard!);
         LeftColumn.Children.Add(_processesCard!);
+        LeftColumn.Children.Add(_donationCard!);
         LeftColumn.Children.Add(_componentsCard!);
         LeftColumn.Children.Add(_subsystemsCard!);
-        LeftColumn.Children.Add(_donationCard!);
+        // «Рекомендуемые параметры» — перед карточкой «Платформа Glass» в правой колонке;
+        // при узком окне HomePageColumnsLayout переносит её в левую на то же место.
+        if (_recommendedCard is not null)
+            RightColumn.Children.Add(_recommendedCard);
         RightColumn.Children.Add(_glassCard!);
         RightColumn.Children.Add(_dwmCard!);
         RightColumn.Children.Add(_dwmLocalCard!);
@@ -777,6 +784,60 @@ public sealed partial class HomePage : Page
         _subsystemsCard.UpdateLastDivider();
     }
 
+    /// <summary>
+    /// Карточка «Рекомендуемые параметры»: до трёх недавно изменённых разделов, по частоте и свежести.
+    /// Пустая история — карточка скрыта (по образцу «Дополнительно» в системных Параметрах).
+    /// </summary>
+    private void BuildRecommendedCard()
+    {
+        _recommendedCard = new HomeSettingsCard
+        {
+            CardTitle = GlassSettingsResources.Get("Home_CardRecommended"),
+            CardDescription = GlassSettingsResources.Get("Home_CardRecommendedDesc")
+        };
+
+        SettingsRecentSectionsService.IsDestinationAvailable = IsRecentDestinationAvailable;
+        RefreshRecommendedCard();
+    }
+
+    private void RefreshRecommendedCard()
+    {
+        if (_recommendedCard is null)
+            return;
+
+        var top = SettingsRecentSectionsService.QueryTop();
+        _recommendedCard.ClearRows();
+        // При узкой колонке подпись заголовка переносится, а не обрезается.
+        _recommendedCard.Visibility = top.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        // Заголовок обновляется при каждой синхронизации — смена языка не требует пересборки карточки.
+        _recommendedCard.CardTitle = GlassSettingsResources.Get("Home_CardRecommended");
+        _recommendedCard.CardDescription = GlassSettingsResources.Get("Home_CardRecommendedDesc");
+
+        foreach (var usage in top)
+        {
+            var destination = usage.Destination;
+            var row = _recommendedCard.AddRow();
+            row.Title = SettingsRecentSectionsService.LocalizedLabel(destination);
+            row.Subtitle = string.Empty;
+            row.IconGlyphChar = SettingsRecentSectionsService.GlyphFor(destination);
+            row.ShowChevron = true;
+            row.NavigateRequested += (_, _) => RaiseNav(HomeNavTarget.SearchDestination(destination));
+        }
+
+        _recommendedCard.UpdateLastDivider();
+    }
+
+    private static bool IsRecentDestinationAvailable(string destination) =>
+        App.ShellWindow?.IsRecentDestinationAvailable(destination) ?? false;
+
+    /// <summary>Блок поддержки внизу Обзора: без заголовка раздела и без строки доната.</summary>
+    private void BuildSupportSection()
+    {
+        HomeSupportSection.SetCompactMode();
+        HomeSupportSection.ApplyPageContext(typeof(HomePage));
+    }
+
     private void BuildDonationCard()
     {
         _donationCard = new HomeSettingsCard
@@ -789,12 +850,9 @@ public sealed partial class HomePage : Page
         row.Title = GlassSettingsResources.Get("Home_RowDonate");
         row.Subtitle = GlassSettingsResources.Get("Home_RowDonateSub");
         row.IconGlyphChar = "\uEB52";
-        row.NavigateRequested += async (_, _) =>
-        {
-            if (XamlRoot is null)
-                return;
-            await DonationDialogService.ShowAsync(XamlRoot);
-        };
+        row.NavigateRequested += async (_, _) => await DonationDialogService.ShowAsync();
+
+        // В карточке остаётся только строка-переход; QR открываются в отдельном окне доната.
         _donationCard.UpdateLastDivider();
     }
 
@@ -890,6 +948,7 @@ public sealed partial class HomePage : Page
         RefreshComponentsCard();
         RefreshSubsystemsCard();
         RefreshPlaceholdersCard();
+        RefreshRecommendedCard();
         ApplyOpenGlassUiVisibility();
     }
 

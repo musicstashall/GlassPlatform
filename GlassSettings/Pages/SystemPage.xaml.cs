@@ -245,6 +245,7 @@ public sealed partial class SystemPage : Page
 
         Core.Registry.GlassSettingsRegistry.WriteUpdateCheckInterval(
             (Core.Registry.UpdateCheckInterval)UpdateIntervalCombo.SelectedIndex);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
 
         _ = ProductUpdateCoordinator.RefreshGlassFromNetworkAsync();
         _ = ProductUpdateCoordinator.RefreshSecureUxThemeFromNetworkAsync();

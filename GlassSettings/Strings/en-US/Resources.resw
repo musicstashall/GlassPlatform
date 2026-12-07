@@ -722,8 +722,6 @@
   <data name="Home_WindowsBuildCaption" xml:space="preserve"><value>Windows, build {0}</value></data>
   <data name="Main_BackToolTip" xml:space="preserve"><value>Back</value></data>
   <data name="Main_AppSettingsToolTip" xml:space="preserve"><value>App settings</value></data>
-  <data name="Main_Help" xml:space="preserve"><value>Help</value></data>
-  <data name="Main_HelpToolTip" xml:space="preserve"><value>Open the instructions for this page</value></data>
   <data name="Main_SearchPlaceholder" xml:space="preserve"><value>Search…</value></data>
   <data name="Modules_NotFound" xml:space="preserve"><value>not found</value></data>
   <data name="Modules_Unavailable" xml:space="preserve"><value>—</value></data>
@@ -1211,4 +1209,149 @@
   <data name="WindowsUpgrade_ListsReview" xml:space="preserve"><value>SearchHost.exe, ShellExperienceHost.exe, ShellHost.exe or StartMenuExperienceHost.exe is in the blocked list. To use Windows 11 features, review and change your process lists manually. </value></data>
   <data name="WindowsUpgrade_ListsReviewAction" xml:space="preserve"><value>Open process lists</value></data>
   <data name="WindowsUpgrade_CacheUnavailable" xml:space="preserve"><value>The cached maintenance installer is missing, inaccessible or failed verification. Run the full Glass installer from a trusted source.</value></data>
+  <data name="Crashes_ShowInFolder" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="Home_CardRecommended" xml:space="preserve"><value>Recommended settings</value></data>
+  <data name="Home_CardRecommendedDesc" xml:space="preserve"><value>Recently and frequently used settings</value></data>
+  <data name="Feedback_Title" xml:space="preserve"><value>Report a problem</value></data>
+  <data name="Feedback_Category" xml:space="preserve"><value>Report type</value></data>
+  <data name="Feedback_CategoryBug" xml:space="preserve"><value>Bug or crash</value></data>
+  <data name="Feedback_CategorySuggestion" xml:space="preserve"><value>Suggestion</value></data>
+  <data name="Feedback_CategoryOther" xml:space="preserve"><value>Other</value></data>
+  <data name="Support_SectionTitle" xml:space="preserve"><value>Related support</value></data>
+  <data name="Support_GroupHowItWorks" xml:space="preserve"><value>How it works</value></data>
+  <data name="Support_GroupHowToConfigure" xml:space="preserve"><value>How to set it up</value></data>
+  <data name="Support_GetHelp" xml:space="preserve"><value>Get help</value></data>
+  <data name="Support_SendFeedback" xml:space="preserve"><value>Send feedback</value></data>
+  <data name="Support_Donate" xml:space="preserve"><value>Make a donation</value></data>
+  <data name="Support_ReportProblem" xml:space="preserve"><value>Report a problem</value></data>
+  <data name="Support_TopicSystem" xml:space="preserve"><value>Help with systems</value></data>
+  <data name="Support_TopicProcesses" xml:space="preserve"><value>Help with processes</value></data>
+  <data name="Support_TopicThemes" xml:space="preserve"><value>Help with visual styles</value></data>
+  <data name="Support_TopicColors" xml:space="preserve"><value>Help with colours</value></data>
+  <data name="Support_TopicWallpaper" xml:space="preserve"><value>Help with the desktop background</value></data>
+  <data name="Support_TopicText" xml:space="preserve"><value>Help with text and fonts</value></data>
+  <data name="Support_TopicDwm" xml:space="preserve"><value>Help with DWM settings</value></data>
+  <data name="Support_TopicDwmColor" xml:space="preserve"><value>Help with composition</value></data>
+  <data name="Support_TopicDwmLook" xml:space="preserve"><value>Help with glass appearance</value></data>
+  <data name="Support_TopicDwmStyle" xml:space="preserve"><value>Help with styling</value></data>
+  <data name="Support_TopicGlass" xml:space="preserve"><value>Help with Glass appearance</value></data>
+  <data name="Support_TopicRoot" xml:space="preserve"><value>Help with root windows</value></data>
+  <data name="Support_TopicPopup" xml:space="preserve"><value>Help with menus and lists</value></data>
+  <data name="Support_TopicTaskbar" xml:space="preserve"><value>Help with the taskbar</value></data>
+  <data name="Support_TopicAdjacent" xml:space="preserve"><value>Help with adjacent windows</value></data>
+  <data name="Support_TopicGeneral" xml:space="preserve"><value>Help with settings</value></data>
+  <data name="Support_General_How" xml:space="preserve"><value>Overview of Glass features</value></data>
+  <data name="Support_General_Set" xml:space="preserve"><value>Troubleshooting and diagnostics</value></data>
+  <data name="Support_System_How1" xml:space="preserve"><value>The DWM crash watchdog and autostart quarantine</value></data>
+  <data name="Support_System_How2" xml:space="preserve"><value>The Auto, Manual and Disabled modes</value></data>
+  <data name="Support_System_How3" xml:space="preserve"><value>What a .glassbackup archive contains</value></data>
+  <data name="Support_System_Set1" xml:space="preserve"><value>Stop a system or remove its autostart</value></data>
+  <data name="Support_System_Set2" xml:space="preserve"><value>Show the entry in the compact Windows 11 menu</value></data>
+  <data name="Support_System_Set3" xml:space="preserve"><value>Update, repair or remove components</value></data>
+  <data name="Support_Processes_How1" xml:space="preserve"><value>AttachList and BlockList in the registry</value></data>
+  <data name="Support_Processes_How2" xml:space="preserve"><value>Module and subsystem indicators in the process table</value></data>
+  <data name="Support_Processes_Set1" xml:space="preserve"><value>Give an application full window glass</value></data>
+  <data name="Support_Processes_Set2" xml:space="preserve"><value>Unload modules and block a process</value></data>
+  <data name="Support_Processes_Set3" xml:space="preserve"><value>Where to send a crash minidump</value></data>
+  <data name="Support_Themes_How1" xml:space="preserve"><value>How SecureUxTheme relates to the digital signature switch</value></data>
+  <data name="Support_Themes_How2" xml:space="preserve"><value>Why the built-in Windows dark theme is not enough</value></data>
+  <data name="Support_Themes_Set1" xml:space="preserve"><value>Enable and apply a third-party theme</value></data>
+  <data name="Support_Themes_Set2" xml:space="preserve"><value>Save your own theme together with OpenGlass settings</value></data>
+  <data name="Support_Themes_Set3" xml:space="preserve"><value>Playbook: dark theme and razor-sharp text</value></data>
+  <data name="Support_Colors_How1" xml:space="preserve"><value>These options mirror Personalisation → Colours in Windows</value></data>
+  <data name="Support_Colors_How2" xml:space="preserve"><value>How the accent reaches DWM when the source is Auto</value></data>
+  <data name="Support_Colors_Set1" xml:space="preserve"><value>Turn on transparency effects and pick a theme mode</value></data>
+  <data name="Support_Colors_Set2" xml:space="preserve"><value>Set the accent from the wallpaper or manually</value></data>
+  <data name="Support_Colors_Set3" xml:space="preserve"><value>Switch to a dark theme right now</value></data>
+  <data name="Support_Wallpaper_How1" xml:space="preserve"><value>How the wallpaper affects glass readability</value></data>
+  <data name="Support_Wallpaper_How2" xml:space="preserve"><value>Background parameters in the Windows registry</value></data>
+  <data name="Support_Wallpaper_Set1" xml:space="preserve"><value>Pick a picture and its fit mode</value></data>
+  <data name="Support_Wallpaper_Set2" xml:space="preserve"><value>Set up a slideshow or Windows Spotlight</value></data>
+  <data name="Support_Text_How1" xml:space="preserve"><value>Why glyphs look thinner on glass</value></data>
+  <data name="Support_Text_How2" xml:space="preserve"><value>Text glow and the ink profile in the registry</value></data>
+  <data name="Support_Text_Set1" xml:space="preserve"><value>Calibrate text with the wizard in a minute</value></data>
+  <data name="Support_Text_Set2" xml:space="preserve"><value>Fine-tune gamma, contour and glow manually</value></data>
+  <data name="Support_Text_Set3" xml:space="preserve"><value>The wizard is unavailable — what to check</value></data>
+  <data name="Support_Dwm_How1" xml:space="preserve"><value>What OpenGlass creates and what Glass Platform does</value></data>
+  <data name="Support_Dwm_How2" xml:space="preserve"><value>The User (U) and Local (L) tabs</value></data>
+  <data name="Support_Dwm_How3" xml:space="preserve"><value>Hooks and the safety zone apply at startup only</value></data>
+  <data name="Support_Dwm_Set1" xml:space="preserve"><value>Setup order: composition → appearance → styling</value></data>
+  <data name="Support_Dwm_Set2" xml:space="preserve"><value>Download DWM symbols after a Windows update</value></data>
+  <data name="Support_DwmColor_How1" xml:space="preserve"><value>Composition layers: wallpaper → blur → glow → tint</value></data>
+  <data name="Support_DwmColor_How2" xml:space="preserve"><value>Windows 7 Aero and Windows Vista Aero modes</value></data>
+  <data name="Support_DwmColor_Set1" xml:space="preserve"><value>Clean readable glass in four steps</value></data>
+  <data name="Support_DwmColor_Set2" xml:space="preserve"><value>Afterglow and accent override</value></data>
+  <data name="Support_DwmColor_Set3" xml:space="preserve"><value>Why blur radius is disabled with Direct3D</value></data>
+  <data name="Support_DwmLook_How1" xml:space="preserve"><value>Blur optimisation profiles and Direct3D 11 rendering</value></data>
+  <data name="Support_DwmLook_How2" xml:space="preserve"><value>Transparent caption and active window transitions</value></data>
+  <data name="Support_DwmLook_Set1" xml:space="preserve"><value>Pick a blur profile or Direct3D 11</value></data>
+  <data name="Support_DwmLook_Set2" xml:space="preserve"><value>Corners, caption buttons and the classic frame</value></data>
+  <data name="Support_DwmLook_Set3" xml:space="preserve"><value>Caption text blends into the wallpaper</value></data>
+  <data name="Support_DwmStyle_How1" xml:space="preserve"><value>How the reflection canvas and display profiles are built</value></data>
+  <data name="Support_DwmStyle_How2" xml:space="preserve"><value>Grain types and vector reflection patterns</value></data>
+  <data name="Support_DwmStyle_Set1" xml:space="preserve"><value>Apply reflections and material micro-texture</value></data>
+  <data name="Support_DwmStyle_Set2" xml:space="preserve"><value>Colour, scale, blur and noise in the Configure dialog</value></data>
+  <data name="Support_DwmStyle_Set3" xml:space="preserve"><value>Reflections after a display configuration change</value></data>
+  <data name="Support_Glass_How1" xml:space="preserve"><value>The boundary between the Glass and DWM sections</value></data>
+  <data name="Support_Glass_How2" xml:space="preserve"><value>How window modes depend on OpenGlass</value></data>
+  <data name="Support_Glass_Set1" xml:space="preserve"><value>Where to go for each task</value></data>
+  <data name="Support_Glass_Set2" xml:space="preserve"><value>The three rules behind locked controls</value></data>
+  <data name="Support_Root_How1" xml:space="preserve"><value>Full glass and the NoBackdrop parameter</value></data>
+  <data name="Support_Root_How2" xml:space="preserve"><value>The window effect pipeline from transparent to Mica</value></data>
+  <data name="Support_Root_Set1" xml:space="preserve"><value>Make windows fully glass</value></data>
+  <data name="Support_Root_Set2" xml:space="preserve"><value>Acrylic or Mica without OpenGlass</value></data>
+  <data name="Support_Root_Set3" xml:space="preserve"><value>Coloured squares behind icons inside windows</value></data>
+  <data name="Support_Popup_How1" xml:space="preserve"><value>Shared appearance parameters for menus and lists</value></data>
+  <data name="Support_Popup_How2" xml:space="preserve"><value>Pop-in animation and its timings</value></data>
+  <data name="Support_Popup_Set1" xml:space="preserve"><value>Frosted menus with smooth animation</value></data>
+  <data name="Support_Popup_Set2" xml:space="preserve"><value>Recolour item highlights in menus</value></data>
+  <data name="Support_Popup_Set3" xml:space="preserve"><value>Strip the icon background in menus</value></data>
+  <data name="Support_Taskbar_How1" xml:space="preserve"><value>Border modes, separate zones and taskbar corners</value></data>
+  <data name="Support_Taskbar_How2" xml:space="preserve"><value>Taskbar surfaces on Windows 11</value></data>
+  <data name="Support_Taskbar_Set1" xml:space="preserve"><value>A glass taskbar split into islands</value></data>
+  <data name="Support_Taskbar_Set2" xml:space="preserve"><value>Why the border colour is ignored with OpenGlass</value></data>
+  <data name="Support_Taskbar_Set3" xml:space="preserve"><value>Taskbar segmentation will not turn on</value></data>
+  <data name="Support_Adjacent_How1" xml:space="preserve"><value>How adjacent windows inherit the taskbar style</value></data>
+  <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Keep Start and flyouts in the taskbar style</value></data>
+  <data name="Support_Adjacent_Set2" xml:space="preserve"><value>A separate style for Popup, Preview, Menu and Tooltip</value></data>
+  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the problem or suggestion. The report goes to the team's private Telegram chat. A minidump is optional.</value></data>
+  <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got.</value></data>
+  <data name="Feedback_SystemPreview" xml:space="preserve"><value>Sent with the report</value></data>
+  <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows version, architecture, and product versions</value></data>
+  <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Versions and architecture only. File paths and device names are not sent.</value></data>
+  <data name="Feedback_HintServer" xml:space="preserve"><value>If sending fails, the form stays open with your entries.</value></data>
+  <data name="Feedback_Submit" xml:space="preserve"><value>Send report</value></data>
+  <data name="Feedback_Sending" xml:space="preserve"><value>Sending…</value></data>
+  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Minidump</value></data>
+  <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
+  <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
+  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Choose a minidump</value></data>
+  <data name="Feedback_DumpFilter" xml:space="preserve"><value>Crash dumps (*.dmp)</value></data>
+  <data name="Feedback_DumpClear" xml:space="preserve"><value>Remove</value></data>
+  <data name="Feedback_DumpConsent" xml:space="preserve"><value>I agree to send this dump</value></data>
+  <data name="Feedback_DumpConsentTip" xml:space="preserve"><value>A dump may contain memory fragments. The server does not analyse it; the file stays in the team's private chat.</value></data>
+  <data name="Feedback_DumpWarning" xml:space="preserve"><value>A dump may contain application memory data. Send it only if that is acceptable; the local copy is kept.</value></data>
+  <data name="Feedback_DumpInvalidTitle" xml:space="preserve"><value>Unsupported file</value></data>
+  <data name="Feedback_DumpInvalid" xml:space="preserve"><value>Choose a Windows minidump (.dmp with the MDMP signature) between 32 bytes and 32 MiB.</value></data>
+  <data name="Feedback_SentTitle" xml:space="preserve"><value>Report sent</value></data>
+  <data name="Feedback_Sent" xml:space="preserve"><value>Ticket number:</value></data>
+  <data name="Feedback_FailedTitle" xml:space="preserve"><value>Sending failed</value></data>
+  <data name="Feedback_Error_InvalidData" xml:space="preserve"><value>The server rejected the report: check the description and versions.</value></data>
+  <data name="Feedback_Error_InvalidDump" xml:space="preserve"><value>The selected minidump could not be read. Choose it again or remove the attachment.</value></data>
+  <data name="Feedback_Error_TooLarge" xml:space="preserve"><value>The report or dump exceeds the allowed size.</value></data>
+  <data name="Feedback_Error_UnsupportedMediaType" xml:space="preserve"><value>The server refused the request format.</value></data>
+  <data name="Feedback_Error_RateLimited" xml:space="preserve"><value>Too many reports. Try again later.</value></data>
+  <data name="Feedback_Error_Insecure" xml:space="preserve"><value>The request was rejected: the connection must be secure.</value></data>
+  <data name="Feedback_Error_Timeout" xml:space="preserve"><value>No response arrived in time. The report may have been delivered.</value></data>
+  <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>The server did not confirm delivery.</value></data>
+  <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>The report server is unavailable.</value></data>
+  <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>The report server address is not configured.</value></data>
+  <data name="Home_QrCaption" xml:space="preserve"><value>Quick donation by QR code</value></data>
+  <data name="Home_QrHint" xml:space="preserve"><value>Enter any amount from 10 RUB: Sber — in-app scanning only, Ozon — SBP, YouMoney — QR or payment link on the site.</value></data>
+  <data name="Home_QrOpenSite" xml:space="preserve"><value>Support options on the website</value></data>
+  <data name="Home_QrToolTip" xml:space="preserve"><value>Open the support section on the website for payment instructions.</value></data>
+  <data name="Home_QrSber" xml:space="preserve"><value>Sber</value></data>
+  <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
+  <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
 </root>

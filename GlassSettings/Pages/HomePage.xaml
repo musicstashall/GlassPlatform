@@ -57,6 +57,11 @@
                     IsHitTestVisible="False"
                     Background="Transparent" />
             </Grid>
+            <!--
+              «Связанная поддержка» на Обзоре: только «Получить помощь» и «Отправить отзыв»
+              (донат уже представлен отдельной карточкой страницы).
+            -->
+            <ctrl:SettingsSupportSection x:Name="HomeSupportSection" />
         </StackPanel>
     </ctrl:SettingsPageShell>
 </Page>

@@ -1646,12 +1646,14 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
             return;
         }
 
-        await SlideshowAlbumPickerDialogService.ShowAsync(
+        var saved = await SlideshowAlbumPickerDialogService.ShowAsync(
                 DispatcherQueue,
                 kind,
                 path,
                 displayName)
             .ConfigureAwait(true);
+        if (saved)
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
 
         _loading = true;
         try
@@ -1680,6 +1682,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
             if (ok != true)
                 return;
 
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
             _loading = true;
             try
             {
@@ -1718,6 +1721,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
             if (ok != true)
                 return;
 
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
             _loading = true;
             try
             {
@@ -1755,6 +1759,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
             if (ok != true)
                 return;
 
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
             _loading = true;
             try
             {
@@ -1870,6 +1875,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
         try
         {
             await applyTask.ConfigureAwait(true);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
 
             // Без анимации Sync ещё не вызывался; с анимацией — идемпотентно.
             if (mode == DesktopBackgroundService.ModeChoice.Slideshow)
@@ -1916,6 +1922,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
         try
         {
             DesktopBackgroundService.SetWallpaperFit((DesktopBackgroundService.WallpaperFit)index);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
             SetComboIndex(PhotoFitCombo, index);
             SetComboIndex(SlideshowFitCombo, index);
             await RefreshWallpaperPreviewAsync().ConfigureAwait(true);
@@ -1941,6 +1948,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
         {
             DesktopBackgroundService.SetSlideshowIntervalMs(
                 DesktopBackgroundService.SlideshowIntervalMs[index]);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
         }
         finally
         {
@@ -1957,6 +1965,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
         try
         {
             DesktopBackgroundService.SetSlideshowShuffle(SlideshowShuffleToggle.IsOn);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
         }
         finally
         {
@@ -1973,6 +1982,7 @@ public sealed partial class ThemesDesktopBackgroundPage : Page
         try
         {
             DesktopBackgroundService.SetAllowSlideshowOnBattery(SlideshowBatteryToggle.IsOn);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesDesktopBackgroundPage));
         }
         finally
         {

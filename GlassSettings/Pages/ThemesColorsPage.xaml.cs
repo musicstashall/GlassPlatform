@@ -570,12 +570,14 @@ public sealed partial class ThemesColorsPage : Page
             WindowsPersonalizationService.SetCustomModes(
                 systemLight: _windowsModeCombo?.SelectedIndex == 0,
                 appsLight: _appsModeCombo?.SelectedIndex == 0);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
             RefreshStartTaskbarPrevalenceEnabled();
             return;
         }
 
         ApplyCustomModeBodyVisibility(false);
         WindowsPersonalizationService.SetLightDarkMode(light: choice == WindowsPersonalizationService.AppModeChoice.Light);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
         if (_windowsModeCombo is not null)
             _windowsModeCombo.SelectedIndex = choice == WindowsPersonalizationService.AppModeChoice.Light ? 0 : 1;
         if (_appsModeCombo is not null)
@@ -607,6 +609,7 @@ public sealed partial class ThemesColorsPage : Page
         WindowsPersonalizationService.SetCustomModes(
             systemLight: _windowsModeCombo?.SelectedIndex == 0,
             appsLight: _appsModeCombo?.SelectedIndex == 0);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
         RefreshStartTaskbarPrevalenceEnabled();
     }
 
@@ -616,6 +619,7 @@ public sealed partial class ThemesColorsPage : Page
             return;
 
         WindowsPersonalizationService.SetStartTaskbarColorPrevalence(_startTaskbarPrevalenceToggle.IsOn);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
     }
 
     private void TitleBarsPrevalenceToggle_OnToggled(object sender, RoutedEventArgs e)
@@ -624,6 +628,7 @@ public sealed partial class ThemesColorsPage : Page
             return;
 
         WindowsPersonalizationService.SetTitleBarsColorPrevalence(_titleBarsPrevalenceToggle.IsOn);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
     }
 
     private void TransparencyRow_OnGateToggled(object sender, RoutedEventArgs e)
@@ -632,6 +637,7 @@ public sealed partial class ThemesColorsPage : Page
             return;
 
         WindowsPersonalizationService.SetTransparencyEffects(TransparencyRow.IsGateOn);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
     }
 
     private void AccentModeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -652,6 +658,7 @@ public sealed partial class ThemesColorsPage : Page
         }
 
         WindowsPersonalizationService.SetAccentMode(mode);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
         RefreshAccentDefaultActionState();
         // После Авто система может сменить accent — подтянуть пикер/Default при возврате на Вручную.
         ScheduleAccentUiRefresh(delayedMs: 450);
@@ -714,6 +721,7 @@ public sealed partial class ThemesColorsPage : Page
         try
         {
             await WindowsPersonalizationService.ApplyAccentColorAsync(color).ConfigureAwait(true);
+            SettingsRecentSectionsService.RecordChangedPage(typeof(ThemesColorsPage));
             _loading = true;
             try
             {

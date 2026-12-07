@@ -20,6 +20,8 @@ public sealed partial class GlassSettingsHubPage : Page
         InitializeComponent();
 
         _fullGlassRow = new RootFullGlassRow();
+        _fullGlassRow.FullGlassChanged += (_, _) =>
+            SettingsRecentSectionsService.RecordChangedPage(typeof(GlassSettingsHubPage));
         _rootRow = NavHost.AddNavigateSection(
             "root",
             GlassSettingsResources.Get("Glass_HubRoot"),

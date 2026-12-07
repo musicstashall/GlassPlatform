@@ -24,5 +24,6 @@ public sealed partial class PlaceholderPage : Page
     {
         Header.Title = title;
         Header.Subtitle = subtitle;
+        SupportSection.ApplyPageContext(GetType());
     }
 }

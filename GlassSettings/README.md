@@ -42,6 +42,7 @@ GlassSettings (сборка Native выполняется его target) → Gla
 | Слайдеры (deferred-commit) | [docs/GlassSettings-slider-commit.md](docs/GlassSettings-slider-commit.md) |
 | NumberBox (commit по Enter) | [docs/GlassSettings-numberbox-commit.md](docs/GlassSettings-numberbox-commit.md) |
 | Локализация | [docs/GlassSettings-localization.md](docs/GlassSettings-localization.md) |
+| Раздел «Связанная поддержка» | [docs/GlassSettings-support-section.md](docs/GlassSettings-support-section.md) |
 | Detail-карточки | [docs/GlassSettings-detail-cards.md](docs/GlassSettings-detail-cards.md) |
 | Customization / baseline | [docs/GlassSettings-customization-tracking.md](docs/GlassSettings-customization-tracking.md) |
 | Тултипы (acrylic) | [docs/GlassSettings-tooltips.md](docs/GlassSettings-tooltips.md) |

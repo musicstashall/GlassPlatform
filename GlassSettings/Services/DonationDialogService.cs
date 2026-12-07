@@ -1,44 +1,31 @@
+using GlassSettings.Controls;
 using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace GlassSettings.Services;
 
-/// <summary>Диалог с информацией о поддержке проекта Glass.</summary>
+/// <summary>Hosted-диалог QR-кодов способов поддержки проекта.</summary>
 public static class DonationDialogService
 {
-    public static async Task ShowAsync(XamlRoot xamlRoot)
+    public static async Task ShowAsync()
     {
-        var body = new StackPanel { Spacing = 12 };
-
-        body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationBody1")));
-        body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationBody2")));
-        body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationBody3")));
-        body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationThanks")));
-
-        var scroll = new ScrollViewer
+        var content = new DonationQrTiles
         {
-            MaxHeight = 360,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = body
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(8)
         };
-
-        var dialog = new ContentDialog
+        var spec = new HostedDialogSpec
         {
             Title = GlassSettingsResources.Get("Dialog_DonationTitle"),
-            Content = scroll,
-            PrimaryButtonText = GlassSettingsResources.Get("Dialog_Understood"),
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = xamlRoot
+            Body = HostedDialogLayout.WrapBodyWithContentPadding(content),
+            Footer = HostedConfirmationDialogService.CreateFooter(
+                GlassSettingsResources.Get("Dialog_Close"),
+                primaryButtonWidth: 88),
+            MinWidth = 500,
+            MaxWidth = 560,
+            MaxHeight = 360
         };
 
-        _ = await dialog.ShowAsync();
+        _ = await HostedDialogService.ShowAsync(spec).ConfigureAwait(true);
     }
-
-    private static TextBlock MakeParagraph(string text) => new()
-    {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Style = Application.Current.Resources["BodyTextBlockStyle"] as Style
-    };
 }

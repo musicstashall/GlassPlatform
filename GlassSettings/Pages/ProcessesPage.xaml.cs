@@ -315,8 +315,10 @@ public sealed partial class ProcessesPage : Page
         CrashesExpander.IconGlyph = "\uE7BA";
         CrashesExpander.IsExpanded = false;
         PlatformCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         PlatformCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
         SystemCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         SystemCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
     }
 
@@ -600,6 +602,28 @@ public sealed partial class ProcessesPage : Page
         catch (Exception)
         {
             // ассоциированное приложение недоступно
+        }
+    }
+
+    /// <summary>
+    /// Открыть папку дампа в Проводнике с выделенным файлом: explorer /select,"путь"
+    /// прокручивает список к файлу и выделяет его.
+    /// </summary>
+    private void ShowCrashDumpInFolder(CrashDumpEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.FullPath) || !File.Exists(entry.FullPath))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.FullPath}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"GlassSettings show dump in folder failed: {ex}");
         }
     }
 
@@ -1597,6 +1621,7 @@ public sealed partial class ProcessesPage : Page
     private void SetProcessMode(ProcessEntryModel entry, AttachProcessMode mode)
     {
         SettingsSession.Current.WriteGlassDword("AttachList", entry.ExeName, (uint)mode);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         entry.SetMode(mode);
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
@@ -1606,6 +1631,7 @@ public sealed partial class ProcessesPage : Page
     private void RemoveProcess(ProcessEntryModel entry)
     {
         SettingsSession.Current.DeleteGlassValue("AttachList", entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         _allEntries.Remove(entry);
         AttachListLiveReload.NotifyAttachListChanged();
@@ -1618,6 +1644,7 @@ public sealed partial class ProcessesPage : Page
     {
         SettingsSession.Current.DeleteGlassValue("AttachList", entry.ExeName);
         BlockListRegistry.Add(entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         _allEntries.Remove(entry);
         AttachListLiveReload.NotifyAttachListChanged();
@@ -1633,6 +1660,7 @@ public sealed partial class ProcessesPage : Page
             return;
 
         BlockListRegistry.Remove(entry.ExeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         ProcessIconResolver.Invalidate(entry.ExeName);
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
@@ -1912,6 +1940,7 @@ public sealed partial class ProcessesPage : Page
         }
 
         SettingsSession.Current.WriteGlassDword("AttachList", exeName, (uint)AttachProcessMode.Full);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         AttachListLiveReload.NotifyAttachListChanged();
         EnsureAddedEntryVisible();
         ReloadFromRegistry();
@@ -1961,6 +1990,7 @@ public sealed partial class ProcessesPage : Page
         }
 
         BlockListRegistry.Add(exeName);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(ProcessesPage));
         AttachListLiveReload.NotifyAttachListChanged();
         ShowActionSuccess();
         BlockListExpander.IsExpanded = true;

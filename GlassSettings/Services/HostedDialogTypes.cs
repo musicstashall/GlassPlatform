@@ -82,7 +82,8 @@ public sealed class HostedDialogHostContext
         Action refreshBounds,
         Action<double> updateMaxWidth,
         Action<HostedDialogResult> close,
-        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog = null)
+        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog = null,
+        Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? showChildDialogWithContext = null)
     {
         PrimaryButton = primaryButton;
         FooterRow = footerRow;
@@ -90,6 +91,7 @@ public sealed class HostedDialogHostContext
         _updateMaxWidth = updateMaxWidth;
         _close = close;
         _showChildDialog = showChildDialog;
+        _showChildDialogWithContext = showChildDialogWithContext;
     }
 
     public Button PrimaryButton { get; }
@@ -101,6 +103,8 @@ public sealed class HostedDialogHostContext
     private readonly Action<double> _updateMaxWidth;
     private readonly Action<HostedDialogResult> _close;
     private readonly Func<HostedDialogSpec, Task<HostedDialogResult>>? _showChildDialog;
+
+    private readonly Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? _showChildDialogWithContext;
 
     public void SetPrimaryEnabled(bool enabled) => PrimaryButton.IsEnabled = enabled;
 
@@ -114,7 +118,15 @@ public sealed class HostedDialogHostContext
     }
 
     public Task<HostedDialogResult> ShowChildDialogAsync(HostedDialogSpec spec) =>
-        _showChildDialog?.Invoke(spec) ?? Task.FromResult(HostedDialogResult.Dismissed);
+        ShowChildDialogAsync(spec, configure: null);
+
+    /// <summary>Дочерний диалог поверх текущего с настройкой его UI (footer, кнопки, фильтры).</summary>
+    public Task<HostedDialogResult> ShowChildDialogAsync(
+        HostedDialogSpec spec,
+        Action<HostedDialogHostContext>? configure) =>
+        _showChildDialogWithContext?.Invoke(spec, configure)
+        ?? _showChildDialog?.Invoke(spec)
+        ?? Task.FromResult(HostedDialogResult.Dismissed);
 
     public void ClosePrimary() => _close(HostedDialogResult.Primary);
 

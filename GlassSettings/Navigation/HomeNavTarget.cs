@@ -8,7 +8,10 @@ public enum HomeNavKind
     SectionRoot,
     GlassDrill,
     DwmDrill,
-    RootWindows
+    RootWindows,
+
+    /// <summary>Пункт назначения поиска («system», «popup», «dwm-theme», …) — маршрут уже есть в MainWindow.</summary>
+    SearchDestination
 }
 
 public sealed class HomeNavTarget
@@ -62,5 +65,12 @@ public sealed class HomeNavTarget
     {
         Kind = HomeNavKind.RootWindows,
         SidebarTag = "glass"
+    };
+
+    /// <summary>Переход по идентификатору из <c>SettingsSearchCatalog</c> (карточка «Рекомендуемые параметры»).</summary>
+    public static HomeNavTarget SearchDestination(string destination) => new()
+    {
+        Kind = HomeNavKind.SearchDestination,
+        SectionTag = destination
     };
 }

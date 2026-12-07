@@ -959,7 +959,8 @@ public sealed partial class MainWindow : Window
             spec,
             deferPrimaryClose,
             configure,
-            ShowChildHostedDialogAsync);
+            ShowChildHostedDialogAsync,
+            ShowChildHostedDialogWithContextAsync);
 
         _hostedDialogHeader = build.Header;
         _hostedDialogScrollViewer = build.ScrollViewer;
@@ -1025,7 +1026,17 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
-    private async Task<HostedDialogResult> ShowChildHostedDialogAsync(HostedDialogSpec spec)
+    private Task<HostedDialogResult> ShowChildHostedDialogAsync(HostedDialogSpec spec) =>
+        ShowChildHostedDialogCoreAsync(spec, configure: null);
+
+    private Task<HostedDialogResult> ShowChildHostedDialogWithContextAsync(
+        HostedDialogSpec spec,
+        Action<HostedDialogHostContext>? configure) =>
+        ShowChildHostedDialogCoreAsync(spec, configure);
+
+    private async Task<HostedDialogResult> ShowChildHostedDialogCoreAsync(
+        HostedDialogSpec spec,
+        Action<HostedDialogHostContext>? configure)
     {
         if (_hostedDialogTcs is null || _hostedDialogParentSnapshot is not null)
             return HostedDialogResult.Dismissed;
@@ -1049,7 +1060,7 @@ public sealed partial class MainWindow : Window
         var dialogPad = GetHostedDialogPadding();
         HostedDialogSurface.Padding = new Thickness(0, dialogPad.Top, 0, spec.Footer is null ? dialogPad.Bottom : 0);
 
-        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure: null, showChildDialog: null);
+        var build = BuildHostedDialogChrome(spec, deferPrimaryClose: false, configure, showChildDialog: null, showChildDialogWithContext: null);
         _hostedDialogHeader = build.Header;
         _hostedDialogScrollViewer = build.ScrollViewer;
         HostedDialogContent.Content = build.Chrome;
@@ -1088,7 +1099,8 @@ public sealed partial class MainWindow : Window
         HostedDialogSpec spec,
         bool deferPrimaryClose,
         Action<HostedDialogHostContext>? configure,
-        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog)
+        Func<HostedDialogSpec, Task<HostedDialogResult>>? showChildDialog,
+        Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? showChildDialogWithContext = null)
     {
         var dialogPad = GetHostedDialogPadding();
         var header = new HostedDialogHeader { Title = spec.Title };
@@ -1239,7 +1251,8 @@ public sealed partial class MainWindow : Window
                 () => ApplyHostedDialogBounds(liveResize: true),
                 width => { if (_hostedDialogRequestedSpec is not null) _hostedDialogRequestedSpec.MaxWidth = width; },
                 CloseHostedDialog,
-                showChildDialog);
+                showChildDialog,
+                showChildDialogWithContext);
         }
         else if (configure is not null)
         {
@@ -1251,7 +1264,8 @@ public sealed partial class MainWindow : Window
                 () => ApplyHostedDialogBounds(liveResize: true),
                 width => { if (_hostedDialogRequestedSpec is not null) _hostedDialogRequestedSpec.MaxWidth = width; },
                 CloseHostedDialog,
-                showChildDialog);
+                showChildDialog,
+                showChildDialogWithContext);
         }
 
         if (configure is not null && context is not null)
@@ -2283,6 +2297,22 @@ public sealed partial class MainWindow : Window
 
     }
 
+    /// <summary>
+    /// Доступность пункта для карточки «Рекомендуемые параметры»: те же правила,
+    /// что у поиска (DWM — при наличии OpenGlass, Glass-разделы — при установленной платформе).
+    /// </summary>
+    internal bool IsRecentDestinationAvailable(string destination)
+    {
+        try
+        {
+            return IsSearchDestinationAvailable(destination);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal bool IsCurrentHomePage(HomePage page) =>
         ReferenceEquals(NavFrame.Content, page);
 
@@ -2290,6 +2320,12 @@ public sealed partial class MainWindow : Window
     {
         if (NavFrame.Content is HomePage hp)
             hp.TryScheduleStartupNotice();
+    }
+
+    /// <summary>Диалог «Сообщить о проблеме» (карточка/строка поддержки на Обзоре).</summary>
+    internal void ShowFeedbackDialog()
+    {
+        _ = FeedbackDialogService.ShowAsync(WindowXamlRoot);
     }
 
     private void Home_OnNavigateRequested(object? sender, HomeNavTarget target)
@@ -2328,6 +2364,13 @@ public sealed partial class MainWindow : Window
             case HomeNavKind.RootWindows:
                 _nav.RememberForBack("home");
                 NavigateHomeRootWindows();
+                return;
+
+            case HomeNavKind.SearchDestination:
+                if (target.SectionTag is not { } destination)
+                    return;
+                _nav.RememberForBack("home");
+                NavigateToSearchDestination(destination);
                 return;
         }
     }
@@ -2658,33 +2701,6 @@ public sealed partial class MainWindow : Window
         "themes" => typeof(VisualStylesPage),
         "text" => typeof(TextAndFontsPage),
         _ => typeof(PlaceholderPage)
-    };
-
-    private void HelpButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        var topic = HelpTopicFor(NavFrame.Content);
-        Process.Start(new ProcessStartInfo("https://glass-platform.ru/help.html#" + topic) { UseShellExecute = true });
-    }
-
-    private static string HelpTopicFor(object? page) => page switch
-    {
-        HomePage => "overview",
-        SystemPage => "system",
-        DwmSettingsHubPage => "dwm",
-        DwmColorizationDetailPage => "dwm-color",
-        DwmGlassDetailPage => "dwm-look",
-        DwmThemeDetailPage => "dwm-style",
-        GlassSettingsHubPage => "glass",
-        RootWindowsPage => "root",
-        PopupHubPage => "popup",
-        TaskbarFlyoutPage => "taskbar",
-        TaskbarAdjacentWindowsPage => "adjacent",
-        VisualStylesPage => "themes",
-        ThemesColorsPage => "colors",
-        ThemesDesktopBackgroundPage => "wallpaper",
-        TextAndFontsPage => "text",
-        ProcessesPage => "processes",
-        _ => "overview"
     };
 
     private void SearchBox_OnTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -3085,8 +3101,6 @@ public sealed partial class MainWindow : Window
         GlassSettingsToolTipService.SetToolTip(TitleBarBackButton, GlassSettingsResources.Get("Main_BackToolTip"));
         AppSettingsPaneLabel.Text = GlassSettingsResources.Get("Main_AppSettingsToolTip");
         GlassSettingsToolTipService.SetToolTip(AppSettingsPaneButton, GlassSettingsResources.Get("Main_AppSettingsToolTip"));
-        HelpButtonLabel.Text = GlassSettingsResources.Get("Main_Help");
-        GlassSettingsToolTipService.SetToolTip(HelpButton, GlassSettingsResources.Get("Main_HelpToolTip"));
         SearchBox.PlaceholderText = GlassSettingsResources.Get("Main_SearchPlaceholder");
     }
 

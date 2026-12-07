@@ -33,9 +33,18 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
+  <ItemGroup Condition="'$(GlassFeedbackEndpoint)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>GlassFeedbackEndpoint</_Parameter1>
+      <_Parameter2>$(GlassFeedbackEndpoint)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
     <Compile Remove="Core\obj\**" />
     <Compile Remove="Core\bin\**" />
+    <Compile Remove="docs\**" />
+    <None Remove="docs\**" />
     <None Remove="Core\obj\**" />
     <None Remove="Core\bin\**" />
     <None Remove="Native\**" />
