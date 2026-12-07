@@ -858,6 +858,13 @@ public sealed partial class HomePage : Page
                 return;
             await DonationDialogService.ShowAsync(XamlRoot);
         };
+
+        // QR донатов: локальный кэш, загрузка с сайта проекта, деградация до ссылки на #support.
+        _donationCard.AddCustomRow(new DonationQrTiles
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(12, 4, 12, 12)
+        });
         _donationCard.UpdateLastDivider();
     }
 

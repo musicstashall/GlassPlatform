@@ -16,6 +16,15 @@ public static class DonationDialogService
         body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationBody3")));
         body.Children.Add(MakeParagraph(GlassSettingsResources.Get("Dialog_DonationThanks")));
 
+        // Способы поддержки и актуальные QR — на сайте проекта.
+        var openSite = new HyperlinkButton
+        {
+            Content = GlassSettingsResources.Get("Home_QrOpenSite"),
+            Padding = new Thickness(0)
+        };
+        openSite.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.Support);
+        body.Children.Add(openSite);
+
         var scroll = new ScrollViewer
         {
             MaxHeight = 360,

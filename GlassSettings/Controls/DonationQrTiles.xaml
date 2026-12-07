@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="GlassSettings.Controls.DonationQrTiles"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Stretch"
+    HorizontalContentAlignment="Stretch">
+    <StackPanel x:Name="RootPanel" Spacing="8">
+        <TextBlock
+            x:Name="CaptionText"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            TextWrapping="WrapWholeWords" />
+        <StackPanel
+            x:Name="TilesHost"
+            Orientation="Horizontal"
+            Spacing="12" />
+        <TextBlock
+            x:Name="HintText"
+            Style="{StaticResource CaptionTextBlockStyle}"
+            TextWrapping="WrapWholeWords" />
+        <HyperlinkButton x:Name="SiteLink" Padding="0" Click="SiteLink_OnClick" />
+    </StackPanel>
+</UserControl>

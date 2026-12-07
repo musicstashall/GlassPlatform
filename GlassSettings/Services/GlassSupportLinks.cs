@@ -20,6 +20,9 @@ internal static class GlassSupportLinks
     /// <summary>Справочник параметров реестра.</summary>
     public const string Registry = "https://glass-platform.ru/registry.html";
 
+    /// <summary>Корень сайта проекта (QR донатов лежат в <c>assets/</c>).</summary>
+    public const string Site = "https://glass-platform.ru/";
+
     /// <summary>Якорь раздела отзывов на главной странице сайта.</summary>
     public const string Reviews = "https://glass-platform.ru/index.html#reviews";
 

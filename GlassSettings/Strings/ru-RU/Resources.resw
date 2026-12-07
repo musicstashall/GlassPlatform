@@ -1367,4 +1367,11 @@
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>Адрес сервера обращений не настроен.</value></data>
   <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Обращение из GlassSettings</value></data>
   <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>Сведения о системе:</value></data>
+  <data name="Home_QrCaption" xml:space="preserve"><value>Быстрый донат по QR-коду</value></data>
+  <data name="Home_QrHint" xml:space="preserve"><value>Введите сумму от 10 ₽: Сбер — только сканирование в приложении, Ozon — СБП, ЮMoney — QR или платёжная ссылка на сайте.</value></data>
+  <data name="Home_QrOpenSite" xml:space="preserve"><value>Способы поддержки на сайте</value></data>
+  <data name="Home_QrToolTip" xml:space="preserve"><value>Открыть раздел поддержки на сайте — там же инструкция по оплате.</value></data>
+  <data name="Home_QrSber" xml:space="preserve"><value>Сбер</value></data>
+  <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
+  <data name="Home_QrYouMoney" xml:space="preserve"><value>ЮMoney</value></data>
 </root>

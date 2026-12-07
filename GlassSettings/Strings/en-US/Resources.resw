@@ -1362,4 +1362,11 @@
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>The report server address is not configured.</value></data>
   <data name="Feedback_TelegramHeader" xml:space="preserve"><value>Report from GlassSettings</value></data>
   <data name="Feedback_TelegramDiagnostics" xml:space="preserve"><value>System information:</value></data>
+  <data name="Home_QrCaption" xml:space="preserve"><value>Quick donation by QR code</value></data>
+  <data name="Home_QrHint" xml:space="preserve"><value>Enter any amount from 10 RUB: Sber — in-app scanning only, Ozon — SBP, YouMoney — QR or payment link on the site.</value></data>
+  <data name="Home_QrOpenSite" xml:space="preserve"><value>Support options on the website</value></data>
+  <data name="Home_QrToolTip" xml:space="preserve"><value>Open the support section on the website for payment instructions.</value></data>
+  <data name="Home_QrSber" xml:space="preserve"><value>Sber</value></data>
+  <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
+  <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
 </root>

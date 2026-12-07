@@ -284,7 +284,14 @@
 **C. Только ссылка** на `https://glass-platform.ru/#support` вместо диалога. Минимум кода,
 но карточка почти пустая.
 
-Мой выбор — **B**: карточка самодостаточна, реквизиты обновляются на сайте без релиза.
+**Реализовано — B с явной деградацией в C:** [`Controls/DonationQrTiles`](../Controls/DonationQrTiles.xaml)
+вставляет плитки в карточку донатов на «Обзоре». Источник —
+[`Services/DonationQrCache`](../Services/DonationQrCache.cs): `assets/donation-sber.png`,
+`assets/donation-ozon.png`, `assets/donation-yoomoney.png` с `https://glass-platform.ru/`,
+кэш `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`, свежесть 7 суток, `AllowAutoRedirect = false`.
+Нет ни сети, ни кэша — плитки, подпись и подсказка скрыты, остаётся ссылка «Способы поддержки
+на сайте» (вариант C). Диалог донатов тоже получил эту ссылку. Имена PNG для Ozon и ЮMoney
+выведены из логотипов СБП/ЮMoney на сайте — при смене файлов плитки просто исчезнут, ошибки в UI нет.
 
 ---
 
