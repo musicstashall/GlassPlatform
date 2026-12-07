@@ -27,6 +27,7 @@ public sealed partial class SettingsSupportSection : UserControl
     {
         SectionTitle.Text = GlassSettingsResources.Get("Support_SectionTitle");
         SectionTitle.Visibility = Visibility.Collapsed;
+        TopicExpander.Visibility = Visibility.Collapsed;
         RootStack.Spacing = 8;
         BuildActions();
     }
