@@ -63,6 +63,16 @@ class PlatformSymbolsContract(unittest.TestCase):
             self.assertIn(call, main)
         self.assertNotRegex(main, r'SetWindowTextW\([^,]+,\s*Text\([^)]*\)\s*\)')
 
+    def test_no_offer_card_is_explicitly_unavailable(self):
+        main = (ROOT / 'GlassSetup/src/main.cpp').read_text()
+        self.assertIn('const bool packageUnavailable=catalogProduct&&!hidden&&!disabled&&!applySupported&&targetVersion.empty();', main)
+        self.assertIn('packageUnavailable?L"true":L"false"', main)
+        retry = main[main.index('    void RetryProductCatalog()'):main.index('    void RetryVendorMetadata(')]
+        self.assertIn('GlassPackageAcquisition::PrepareCatalogRetry();', retry)
+        self.assertIn('inspectIn.inspectSources=true;', retry)
+        self.assertIn('GlassProductInspect::Run(inspectIn)', retry)
+        self.assertNotIn('selection_.', retry)
+
     def test_content_and_identity_gates(self):
         source = (MSI / 'scripts/Stage-PlatformSymbols.ps1').read_text()
         source.encode('ascii')

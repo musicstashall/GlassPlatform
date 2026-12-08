@@ -2555,6 +2555,9 @@ private:
             const bool applySupported=(!openGlass||!ogMetadataBlocked_||ogMetadataLocal_)&&(openGlass?
                 GlassOpenGlassRelease::CanPlanApply(rep&&rep->installed?rep->installedPayloadVersion:L"",targetVersion):
                 ((resources&&os64&&targetVersion.empty())||packageApplyable));
+            // Missing offers are distinct from a failed catalog request or an installed product.
+            // Do not label downgrade/dependency refusals as missing packages.
+            const bool packageUnavailable=catalogProduct&&!hidden&&!disabled&&!applySupported&&targetVersion.empty();
             const bool russianUi=PRIMARYLANGID(gLanguage)==LANG_RUSSIAN;
             const bool compatibilityRisk=openGlass&&(checked||!rep||!rep->installed)&&!removing&&GlassOpenGlassRelease::ApplyRisk(windowsBuild,targetVersion);
             const bool legacyWindows=openGlass&&GlassOpenGlassRelease::OlderThan23H2(windowsBuild);
@@ -2626,6 +2629,7 @@ private:
                 L",\"metadataRetrying\":"+(openGlass&&vendorMetadataRetry_==L"openglass"?L"true":L"false")+
                 L",\"metadataError\":"+JsStringLiteral(openGlass?inspect_.openGlassDiscoveryError:L"")+
                 L",\"catalogBlocked\":"+(catalogFailed?L"true":L"false")+
+                L",\"packageUnavailable\":"+(packageUnavailable?L"true":L"false")+
                 L",\"catalogError\":"+JsStringLiteral(catalogFailed?inspect_.catalogError:L"")+
                 L",\"catalogHint\":"+JsStringLiteral(catalogFailed?Text(IDS_COMP_CATALOG_CHECK):L"")+
                 L",\"catalogRetryLabel\":"+JsStringLiteral(catalogFailed?Text(IDS_COMP_CATALOG_RETRY):L"")+

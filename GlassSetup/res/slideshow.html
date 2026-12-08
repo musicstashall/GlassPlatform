@@ -784,6 +784,10 @@ html[data-glass-app="setup"] #error-copy-command{width:100%;margin:0;border-radi
 #components-panel .c-card.download-local{border:1px solid #83d9a685;background:var(--component-green-surface)}
 #components-panel .c-card.download-failed{border-color:#e57a7a;border-style:dashed}
 #components-panel .c-card.catalog-check-failed{border-color:#e0b15a;border-style:dashed}
+#components-panel .c-card.package-unavailable{opacity:1;border-color:#ffffff25;border-style:solid;background:linear-gradient(130deg,#1c1f31,#161929)}
+#components-panel .c-card.package-unavailable .c-foot{visibility:hidden}
+#components-panel .c-card.package-unavailable .catalog-check-note{top:auto;bottom:8px;left:12px;right:12px;transform:none;text-align:left;color:#aeb3ca}
+
 #stage[data-mode="full-cleanup"] .error-copy{top:var(--page-heading-top);left:var(--page-heading-left);right:48px;bottom:30px;width:auto;overflow:auto;justify-content:flex-start;pointer-events:auto;opacity:1;transform:none;animation:none}
 #stage[data-mode="full-cleanup"] .complete-visual,#stage[data-mode="full-cleanup"] .confirm-ambient{display:none}
 /* Same offline banner and readability treatment as the maintenance page. */
@@ -1808,8 +1812,10 @@ function syncDownloadVisuals(){
   const catalogCard=!!card.closest('#components-grid');
   // Release-catalog check failure is host-classified. It marks the Available card
   // and offers ↻, without hiding a verified local offer or changing its trust.
-  if(catalogCard&&item?.catalogBlocked&&hostState.appMode!=='unins'){
-   card.classList.add('catalog-check-failed');
+  const packageUnavailable=!!item?.packageUnavailable;
+  card.classList.toggle('package-unavailable',catalogCard&&packageUnavailable&&!item?.catalogBlocked&&hostState.appMode!=='unins');
+  if(catalogCard&&(item?.catalogBlocked||packageUnavailable)&&hostState.appMode!=='unins'){
+   card.classList.toggle('catalog-check-failed',!!item.catalogBlocked);
    card.classList.remove('download-failed','download-planned','download-progress');
    if(bar){bar.remove();bar=null;}
    if(errorLabel){errorLabel.remove();errorLabel=null;}
@@ -1819,13 +1825,14 @@ function syncDownloadVisuals(){
     setCardCheckDonut(card,false);
     if(!retry){retry=createCardRetryButton();card.append(retry);}
     retry.disabled=false;
-    const retryLabel=ru?'Повторить':'Retry';
+    const retryLabel=packageUnavailable?(ru?'Проверить снова':'Check again'):(ru?'Повторить':'Retry');
     retry.dataset.tooltip=retryLabel;retry.setAttribute('aria-label',retryLabel);
     retry.onclick=e=>{e.stopPropagation();if(!item.catalogRetrying)window.chrome?.webview?.postMessage('catalog-retry');};
    }
    if(!catalogNote){catalogNote=document.createElement('span');catalogNote.className='metadata-error-label catalog-check-note';card.append(catalogNote);}
    else catalogNote.classList.add('metadata-error-label');
-   catalogNote.textContent=catalogCheckLine(item);
+   catalogNote.textContent=item.catalogBlocked?catalogCheckLine(item):(ru?'Пакет недоступен':'Package unavailable');
+   if(packageUnavailable&&!item.catalogBlocked)card.setAttribute('aria-label',item.title+': '+catalogNote.textContent);
    continue;
   }
   card.classList.remove('catalog-check-failed');
