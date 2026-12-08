@@ -16,9 +16,9 @@ internal sealed class FeedbackFileDropTarget : IDisposable
     private readonly FrameworkElement _surface;
     private readonly Func<bool> _canAccept;
     private readonly Func<IReadOnlyList<string>, Task> _addFiles;
-    private readonly Win32WindowSubclass.Proc _proc;
-    private readonly List<uint> _changedFilters = [];
-    private IntPtr _function;
+    private sealed record WindowHook(IntPtr Hwnd, IntPtr Function, Win32WindowSubclass.Proc Callback,
+        bool AcceptedFiles, List<uint> ChangedFilters);
+    private readonly List<WindowHook> _hooks = [];
     private bool _disposed;
 
     public FeedbackFileDropTarget(FrameworkElement surface, Func<bool> canAccept,
@@ -27,31 +27,71 @@ internal sealed class FeedbackFileDropTarget : IDisposable
         _surface = surface;
         _canAccept = canAccept;
         _addFiles = addFiles;
-        _proc = OnMessage;
         _hwnd = App.ShellWindow is { } window ? WindowNative.GetWindowHandle(window) : IntPtr.Zero;
-        if (_hwnd == IntPtr.Zero || !Win32WindowSubclass.Install(_hwnd, _proc, SubclassId, out var function))
-            return;
-        _function = function;
+        AttachWindows();
+        // XAML может создать дочерний input HWND после открытия hosted-диалога.
+        _surface.Loaded += OnSurfaceLoaded;
+    }
 
+    private void OnSurfaceLoaded(object sender, RoutedEventArgs e) => AttachWindows();
+
+    private void AttachWindows()
+    {
+        if (_disposed || _hwnd == IntPtr.Zero)
+            return;
+        AttachWindow(_hwnd);
+        EnumWindowsProc enumerate = (hwnd, _) =>
+        {
+            AttachWindow(hwnd);
+            return true;
+        };
+        _ = EnumChildWindows(_hwnd, enumerate, IntPtr.Zero);
+    }
+
+    private void AttachWindow(IntPtr hwnd)
+    {
+        if (_hooks.Any(hook => hook.Hwnd == hwnd))
+            return;
+        // Отдельный delegate на HWND: Win32WindowSubclass хранит pin по function pointer.
+        Win32WindowSubclass.Proc callback = (window, message, wParam, lParam, id, data) =>
+            OnMessage(hwnd, message, wParam, lParam, id, data);
+        if (!Win32WindowSubclass.Install(hwnd, callback, SubclassId, out var function))
+            return;
+
+        var wasAccepting = (GetWindowLong(hwnd, -20) & 0x10) != 0; // GWL_EXSTYLE / WS_EX_ACCEPTFILES
+        var changed = new List<uint>();
         // Не разрешаем WM_COPYDATA: он используется другими командами приложения.
         foreach (var message in new[] { WmDropFiles, WmCopyGlobalData })
         {
             var change = new ChangeFilter { Size = (uint)Marshal.SizeOf<ChangeFilter>() };
-            if (ChangeWindowMessageFilterEx(_hwnd, message, 1, ref change)
-                && change.Status is not (1 or 3)) // не менять уже разрешённые фильтры при очистке
-                _changedFilters.Add(message);
+            if (ChangeWindowMessageFilterEx(hwnd, message, 1, ref change)
+                && change.Status is not (1 or 3))
+                changed.Add(message);
         }
-        DragAcceptFiles(_hwnd, true);
+        _hooks.Add(new WindowHook(hwnd, function, callback, wasAccepting, changed));
+        DragAcceptFiles(hwnd, true);
     }
 
     private IntPtr OnMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data)
     {
+        if (message == 0x0082) // WM_NCDESTROY: дочерний input HWND может исчезнуть раньше формы.
+        {
+            var hook = _hooks.FirstOrDefault(entry => entry.Hwnd == hwnd);
+            if (hook is not null)
+            {
+                _hooks.Remove(hook);
+                Win32WindowSubclass.Remove(hwnd, hook.Function, SubclassId);
+            }
+        }
         if (message != WmDropFiles)
             return Win32WindowSubclass.CallDef(hwnd, message, wParam, lParam);
         try
         {
             if (_disposed || !_canAccept() || _surface.XamlRoot is not { } root
                 || !DragQueryPoint(wParam, out var point))
+                return IntPtr.Zero;
+            // DragQueryPoint возвращает координаты HWND-получателя, не обязательно окна Settings.
+            if (!ClientToScreen(hwnd, ref point) || !ScreenToClient(_hwnd, ref point))
                 return IntPtr.Zero;
             var scale = root.RasterizationScale;
             var bounds = _surface.TransformToVisual(root.Content).TransformBounds(
@@ -88,17 +128,34 @@ internal sealed class FeedbackFileDropTarget : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        if (_function == IntPtr.Zero)
-            return;
-        DragAcceptFiles(_hwnd, false);
-        foreach (var message in _changedFilters)
+        _surface.Loaded -= OnSurfaceLoaded;
+        foreach (var hook in _hooks)
         {
-            var change = new ChangeFilter { Size = (uint)Marshal.SizeOf<ChangeFilter>() };
-            _ = ChangeWindowMessageFilterEx(_hwnd, message, 0, ref change);
+            DragAcceptFiles(hook.Hwnd, hook.AcceptedFiles);
+            foreach (var message in hook.ChangedFilters)
+            {
+                var change = new ChangeFilter { Size = (uint)Marshal.SizeOf<ChangeFilter>() };
+                _ = ChangeWindowMessageFilterEx(hook.Hwnd, message, 0, ref change);
+            }
+            Win32WindowSubclass.Remove(hook.Hwnd, hook.Function, SubclassId);
         }
-        Win32WindowSubclass.Remove(_hwnd, _function, SubclassId);
-        _function = IntPtr.Zero;
+        _hooks.Clear();
     }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumChildWindows(IntPtr hwnd, EnumWindowsProc callback, IntPtr data);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClientToScreen(IntPtr hwnd, ref NativePoint point);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref NativePoint point);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint { public int X; public int Y; }

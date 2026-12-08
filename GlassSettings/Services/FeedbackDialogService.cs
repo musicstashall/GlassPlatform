@@ -508,8 +508,11 @@ internal static class FeedbackDialogService
         dropFiles = data => ImportFilesAsync(async () =>
         {
             var items = await data.GetStorageItemsAsync();
-            return items.OfType<StorageFile>().Select(file => file.Path)
-                .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            var files = items.Where(item => item.IsOfType(StorageItemTypes.File)).ToArray();
+            var paths = files.Select(file => file.Path).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            if (files.Length > 0 && paths.Length == 0)
+                throw new IOException("Dropped files have no local paths.");
+            return paths;
         });
         dropPaths = paths => ImportFilesAsync(() => Task.FromResult(paths));
 
