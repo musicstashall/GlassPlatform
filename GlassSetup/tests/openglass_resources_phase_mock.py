@@ -20,7 +20,7 @@ h=r'''
 constexpr int LANG_RUSSIAN=25,ERROR_INSTALL_FAILURE=1603,ERROR_INSTALL_PACKAGE_REJECTED=1625;
 int GetUserDefaultUILanguage(){return 0;}int GetLastError(){return 5;}
 bool protocolOk=true,rootOk=true,prepareOk=true,snapshotOk=true,planOk=true,installOk=true,rollbackOk=true,present=false,wasPresent=false,throwInstall=false;
-unsigned prepares=0,snapshots=0,installs=0,rollbacks=0,publishes=0;bool upstream=false;
+unsigned prepares=0,snapshots=0,installs=0,rollbacks=0,publishes=0,hostLaunches=0;bool upstream=false;
 namespace InstallLog {void Line(const wchar_t*){}}
 namespace GlassInstallUtil {bool ResolveOpenGlassResourcesRoot(std::wstring& r){r=L"fixed-resources";return rootOk;}}
 namespace GlassPackageCatalog {enum class Product{OpenGlassResources};struct Catalog{};}
@@ -47,6 +47,7 @@ struct InstallEngine {
  GlassProductPlan::Plan executionPlan_;
  GlassInstallRollback::SessionState rollbackSession_,officialResourcesRollback_;
  bool executionPlanReady_=false,scanNativeX64_=false,preparingOfficialResources_=false,preserveOfficialResourcesSnapshot_=false;
+ bool suppressHostLaunch_=false;
  unsigned procedureMask_=7;std::atomic_bool cancelRequested_{false};
  std::wstring x64Dir_,x86Dir_,openGlassDir_,tempDir_=L"staged",error;
  bool EnsureTempWorkspace(){return true;}
@@ -59,12 +60,12 @@ struct InstallEngine {
   assert(path==L"staged\\OpenGlassResources-x64.msi"&&root==L"fixed-resources"&&preparingOfficialResources_);
   ++installs;if(throwInstall)throw std::runtime_error("allocation seam");
   if(wasPresent){rollbackSession_.modifiedProducts={L"resources"};}present=true;error=L"MSI failed";return installOk;}
- void LaunchSelectedProducts(){++publishes;assert(selection_.openGlassResources&&!selection_.openGlass);}
+ void LaunchSelectedProducts(){++publishes;assert(selection_.openGlassResources&&!selection_.openGlass);if(!suppressHostLaunch_)++hostLaunches;}
  bool OfficialResourcesPhase(bool preparing) noexcept;
  bool FinishOfficialResources(bool commit) noexcept;
 };
 // METHOD
-void reset(){protocolOk=true;rootOk=prepareOk=snapshotOk=planOk=installOk=rollbackOk=true;present=wasPresent=throwInstall=upstream=false;prepares=snapshots=installs=rollbacks=publishes=0;}
+void reset(){protocolOk=true;rootOk=prepareOk=snapshotOk=planOk=installOk=rollbackOk=true;present=wasPresent=throwInstall=upstream=false;prepares=snapshots=installs=rollbacks=publishes=hostLaunches=0;}
 int main(){
  reset();protocolOk=false;InstallEngine outdated;assert(!outdated.OfficialResourcesPhase(true));assert(snapshots==0&&installs==0&&rollbacks==0&&publishes==0);assert(outdated.error.find(L"outdated")!=std::wstring::npos);
  for(unsigned failure=0;failure<5;++failure){
@@ -81,7 +82,7 @@ int main(){
   assert(e.OfficialResourcesPhase(false)==(failure==0));
   assert(e.rollbackSession_.workspaceDir==L"managed"&&e.selection_.openGlass&&e.selection_.platform64&&e.selection_.openGlassResources);
   assert(!e.preparingOfficialResources_&&!e.executionPlanReady_&&e.procedureMask_==7);
-  if(failure==0){assert(publishes==0&&rollbacks==0&&!e.officialResourcesRollback_.workspaceDir.empty());assert(e.FinishOfficialResources(true));assert(publishes==1&&e.officialResourcesRollback_.workspaceDir.empty());}
+  if(failure==0){assert(publishes==0&&rollbacks==0&&!e.officialResourcesRollback_.workspaceDir.empty());assert(e.FinishOfficialResources(true));assert(publishes==1&&hostLaunches==0&&!e.suppressHostLaunch_&&e.officialResourcesRollback_.workspaceDir.empty());}
   if(failure==1||failure==2){assert(rollbacks==1&&publishes==0);assert(e.officialResourcesRollback_.installedThisSession==std::vector<std::wstring>{L"resources"});}
   assert(e.preserveOfficialResourcesSnapshot_==(failure==2||failure==3));
  }

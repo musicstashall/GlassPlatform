@@ -713,7 +713,14 @@ bool InstallEngine::FinishOfficialResources(bool commit) noexcept {
         const auto saved=selection_;
         selection_={};selection_.platform64=selection_.platform32=selection_.glassSettings=selection_.openGlass=false;
         selection_.independentSettings=true;selection_.openGlassResources=true;
+        // Reuse the maintenance publication code, but do not let this
+        // resources-only view restore hosts that the normal mixed launch has
+        // already started. Without this guard a second pass waits for the
+        // running platform mutex to disappear for 30 seconds per architecture.
+        const bool savedHostLaunchSuppression=suppressHostLaunch_;
+        suppressHostLaunch_=true;
         LaunchSelectedProducts(); // Publish only installed, confirmed package baselines.
+        suppressHostLaunch_=savedHostLaunchSuppression;
         selection_=saved;
         return true;
     }
@@ -2786,6 +2793,11 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
         AddFinishWarning(ru?L"Записи обслуживания обновлены не полностью":L"Maintenance entries were not fully refreshed",
             ru?L"Не удалось обновить команды или ограничения удаления оставшихся продуктов. Подробности в журнале.":
                L"Commands or removal policy for remaining products could not be refreshed. See the log.");
+
+    if (suppressHostLaunch_) {
+        InstallLog::Line(L"Autostart: host launch skipped for auxiliary maintenance publication");
+        return;
+    }
 
     // Policy: a selected platform is always started, whether or not it was
     // running (or its task was enabled) when Setup began. Setup enables a
