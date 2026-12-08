@@ -12,6 +12,8 @@ Glass Platform is experimental theming for Windows 10 and 11. It hooks GUI proce
 
 **Где читать документацию:** [Wiki репозитория](https://github.com/musicstashall/GlassPlatform/wiki) · [техническая документация на сайте](https://glass-platform.ru/docs.html) · [справочник реестра](https://glass-platform.ru/registry.html).
 
+**История изменений:** [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog) — выпущенные версии и предрелизный раздел Unreleased.
+
 ## Что меняется
 
 - **Окна и диалоги** — рамки и фоны в цвете рабочего стола. На Windows 10 в режиме SWCA преодолён известный системный баг с выступающими за рамку краями бэкдропа: подложка точно обрезается по видимым границам окна (`DWMWA_EXTENDED_FRAME_BOUNDS`) для всех эффектов (`Transparent`, `Solid`, `Blur`, `AcrylicBlur`) — как на изменяемых, так и на неизменяемых окнах, включая живой ресайз и переключение эффектов без ручного изменения размера ([подробнее](GlassShared/docs/win10-swca-backdrop.md)).

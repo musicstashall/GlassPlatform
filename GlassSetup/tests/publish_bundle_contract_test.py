@@ -18,23 +18,36 @@ class PublishBundleContract(unittest.TestCase):
                 self.assertLess(source.index("$ErrorActionPreference = 'Stop'"),
                                 source.index('$PackageDirectory = Join-Path'))
 
-    def test_wiki_version_sections(self):
+    def test_unreleased_contract(self):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
-        parts = re.search(r"\$pattern = '([^']*)' \+ \[regex\]::Escape\(\$BuildNumber\) \+ '([^']*)'", helper)
-        self.assertIsNotNone(parts)
-        pattern = (parts[1] + re.escape('2.0.0.0134') + parts[2]).replace(r'\z', r'\Z')
+        pattern = re.search(r"\$pattern = '([^']*)'", helper)[1].replace(r'\z', r'\Z')
         for newline in ('\n', '\r\n'):
-            for title in ('## 2.0.0.0134', '## 2.0.0.0134 - 2026-12-08'):
-                text = newline.join([title, '', 'Detailed changes', '## 2.0.0.0133', 'Older'])
-                self.assertEqual(re.search(pattern, text)[1].strip(), 'Detailed changes')
-        for text in ('## 2.0.0.01340\nWrong', '### 2.0.0.0134\nWrong', '## 2.0.0.0134-other\nWrong'):
+            text = newline.join(['## Unreleased', '', 'Details', '## 2.0.0.0133', 'Older'])
+            self.assertEqual(re.search(pattern, text)[1].strip(), 'Details')
+        for text in ('## Unreleased-other\nWrong', '### Unreleased\nWrong'):
             self.assertIsNone(re.search(pattern, text))
         self.assertIn('$sections.Count -ne 1', helper)
         self.assertIn('if (-not $body)', helper)
         self.assertIn('$points.Count -lt 2 -or $points.Count -gt 5', helper)
-        redirect = (ROOT / 'CHANGELOG.md').read_text()
-        self.assertIn('/wiki/Changelog', redirect)
-        self.assertNotRegex(redirect, r'(?m)^## .*2\.0\.0')
+        self.assertFalse((ROOT / 'CHANGELOG.md').exists())
+        self.assertIn('/wiki/Changelog', (ROOT / 'README.md').read_text())
+
+    def test_finalize_only_after_publication_and_no_force(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertLess(source.index("'--draft=false'"), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
+        finalizer = (ROOT / 'GlassSetup/scripts/Complete-GlassChangelog.ps1').read_text()
+        finalizer.encode('ascii')
+        self.assertIn('$release.draft -or -not $release.published_at', finalizer)
+        self.assertIn('$head -ne $ExpectedWikiRevision', finalizer)
+        self.assertIn('${ExpectedWikiRevision}:Changelog.md', finalizer)
+        self.assertIn('Wiki already finalized', finalizer)
+        self.assertNotIn('--force', finalizer)
+        self.assertIn('No force, pull/rebase or retry', finalizer)
+        self.assertIn('if ($published)', source)
+        self.assertIn('do NOT republish', source)
+        self.assertLess(source.index('if ($CheckOnly)'), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
+        self.assertIn("'push','origin','HEAD'", finalizer)
+        self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index("'commit','-m'"))
 
     def test_wiki_and_summary_before_remote_mutation(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()

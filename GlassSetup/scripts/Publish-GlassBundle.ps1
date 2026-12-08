@@ -116,9 +116,10 @@ New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 $work = Join-Path $tempRoot ('publish-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $created = $false
+$published = $false
 try {
     # Read the canonical Wiki via Git, including private-repository authentication.
-    # Never edit/push Wiki from the publishing script; CheckOnly is read-only remotely.
+    # Validation is read-only; Wiki finalization runs only after public release.
     $wikiDirectory = Join-Path $work 'wiki'
     Invoke-Git @('clone','--quiet','--depth','1','https://github.com/musicstashall/GlassPlatform.wiki.git',$wikiDirectory) | Out-Host
     $wikiPath = Join-Path $wikiDirectory 'Changelog.md'
@@ -126,7 +127,8 @@ try {
     $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
     $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -Summary $summary -WikiText $wikiText -PreviousTag $previousTag
     $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
-    Write-Host "Wiki Changelog checked at revision $wikiRevision"
+    Write-Host "Wiki Unreleased checked at revision $wikiRevision"
+    Write-Host "Recovery after publication: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
     # Snapshot artifacts so a concurrent local rebuild cannot change uploaded bytes.
     foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $work }
     $snapshotPaths = @($files | ForEach-Object { Join-Path $work $_ })
@@ -177,9 +179,13 @@ try {
         if ($actual -ne $hashes[$file]) { throw "Uploaded SHA-256 mismatch: $file" }
     }
     Invoke-Gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--latest') | Out-Host
+    $published = $true
     Write-Host "Published: https://github.com/$repo/releases/tag/$tag"
+    & (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1') -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision
+
 } catch {
-    if ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
+    if ($published) { Write-Warning "Release is published. Wiki finalization failed; do NOT republish. Run Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision after inspecting Wiki." }
+    elseif ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
     throw
 } finally {
     try {

@@ -1,0 +1,54 @@
+#Requires -Version 5.1
+# Finalize Wiki only after a public release. Safe to retry with the SAME revision.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$BuildNumber,
+    [Parameter(Mandatory = $true)][string]$ExpectedWikiRevision
+)
+$ErrorActionPreference = 'Stop'
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Invalid version.' }
+if ($ExpectedWikiRevision -notmatch '^[a-f0-9]{40}$') { throw 'Expected full Wiki commit SHA.' }
+. (Join-Path $PSScriptRoot 'ReleaseNotes.ps1')
+function Git-Wiki([string[]]$Arguments) {
+    $result = & git @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Wiki git failed: $($Arguments -join ' ')" }
+    return $result
+}
+$release = & gh api "repos/musicstashall/GlassPlatform/releases/tags/v$BuildNumber"
+if ($LASTEXITCODE -ne 0) { throw 'Cannot verify published release.' }
+$release = ($release -join "`n") | ConvertFrom-Json
+if ($release.draft -or -not $release.published_at) { throw 'Release is not published; Wiki unchanged.' }
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$work = Join-Path $root ('.claude\tmp\wiki-finalize-' + [guid]::NewGuid().ToString('N'))
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+try {
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    Git-Wiki @('clone','--quiet','https://github.com/musicstashall/GlassPlatform.wiki.git',$work) | Out-Host
+    $head = (Git-Wiki @('-C',$work,'rev-parse','HEAD')).Trim()
+    # Read the exact page checked before publication, not a possibly newer Unreleased.
+    $old = (Git-Wiki @('-C',$work,'show',"${ExpectedWikiRevision}:Changelog.md")) -join "`n"
+    $proposed = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $old
+    $path = Join-Path $work 'Changelog.md'
+    $current = [IO.File]::ReadAllText($path, $utf8)
+    if ($current.Replace("`r`n", "`n").TrimEnd() -ceq $proposed.Replace("`r`n", "`n").TrimEnd()) {
+        Write-Host 'Wiki already finalized with the checked changes.'
+        return
+    }
+    if ($head -ne $ExpectedWikiRevision) {
+        throw 'Wiki changed since validation. No changes pushed. Reconcile the checked revision manually; do not substitute a newer SHA blindly.'
+    }
+    [IO.File]::WriteAllText($path, $proposed, [Text.UTF8Encoding]::new($false))
+    Git-Wiki @('-C',$work,'add','Changelog.md') | Out-Host
+    $name = (Git-Wiki @('-C',$root,'var','GIT_AUTHOR_IDENT')).Trim()
+    if ($name -notmatch '^(.+) <([^>]+)> ') { throw 'Cannot resolve Git author identity.' }
+    Git-Wiki @('-C',$work,'-c',"user.name=$($Matches[1])",'-c',"user.email=$($Matches[2])",'commit','-m',"docs: publish changelog for $BuildNumber") | Out-Host
+    # No force, pull/rebase or retry: a concurrent edit must reject the push.
+    Git-Wiki @('-C',$work,'push','origin','HEAD') | Out-Host
+    Write-Host "Wiki finalized for $BuildNumber."
+} finally {
+    if (Test-Path -LiteralPath $work) {
+        try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop }
+        catch { Write-Warning "Cannot remove temporary Wiki clone: $work" }
+    }
+}

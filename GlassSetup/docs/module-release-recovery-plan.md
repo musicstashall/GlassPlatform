@@ -383,7 +383,7 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
 | `GlassSetup/README.md:391–392` | согласовать с восстановленным поведением (этап 1 = «Повторить», этап 2 = «Разблокировать») |
 | `GlassShared/docs/stop-unification.md:238` | строку «`/forceUnload`… не вызывается» заменить на «вызывается только по явному действию и только после согласия» + ссылка на `module-release.md` |
 | `GlassSetup/docs/installer-servicing-policy.md:122` | уточнить, что cooperative wake — не единственный механизм |
-| `CHANGELOG.md` | запись о восстановлении |
+| Wiki → Changelog / Unreleased | запись о восстановлении до публикации |
 
 ### 7.7. Шаг 6 — приёмка на Windows VM (в этом окружении невозможна)
 
