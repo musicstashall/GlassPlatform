@@ -4,12 +4,16 @@
 [CmdletBinding()]
 param(
     [string]$BuildNumber,
-    [string]$PackageDirectory = (Join-Path $PSScriptRoot '..\..\Build\GlassSetup\Release'),
+    [string]$PackageDirectory = '',
     [string]$TargetCommit = 'HEAD',
     [switch]$CheckOnly
 )
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+# Resolve defaults at execution time, not during parameter binding.
+if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
+    $PackageDirectory = Join-Path $PSScriptRoot '..\..\Build\GlassSetup\Release'
+}
 # Git and gh emit UTF-8; preserve Cyrillic release notes in Windows PowerShell.
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $repo = 'musicstashall/GlassPlatform'

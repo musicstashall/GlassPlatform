@@ -1,6 +1,6 @@
 # Read-only artifact inspection. Does not install MSI, change registry or publish a release.
 param(
-    [string]$PackageDirectory = (Join-Path $PSScriptRoot '..\..\Build\GlassSetup\Release'),
+    [string]$PackageDirectory = '',
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_.-]{1,128}$')][string]$ReleaseTag,
     [ValidateSet('platform64','platform32','settings64','settings32','openglassResources')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
     [string]$BaseManifest,
@@ -8,6 +8,10 @@ param(
     [string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
+# Resolve defaults at execution time, not during parameter binding.
+if ([string]::IsNullOrWhiteSpace($PackageDirectory)) {
+    $PackageDirectory = Join-Path $PSScriptRoot '..\..\Build\GlassSetup\Release'
+}
 if ($ReleaseTag.Contains('..')) { throw 'Release tag cannot contain ..' }
 if (@($Products | Select-Object -Unique).Count -ne $Products.Count) { throw 'Duplicate product selection' }
 $required = @('platform64','platform32','settings64','settings32')
