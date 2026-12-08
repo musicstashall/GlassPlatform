@@ -72,7 +72,7 @@ internal static class FeedbackDialogService
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            body.Children.Add(isDisabled ? CreateUnavailableMessageField(text) : text);
+            FrameworkElement messageField = isDisabled ? CreateUnavailableMessageField(text) : text;
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -87,11 +87,12 @@ internal static class FeedbackDialogService
 
             var attachments = new AttachmentSelection();
             var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
-                cancellationToken, out var setAttachmentsEnabled, out var attachmentCards);
+                cancellationToken, out var setAttachmentsEnabled);
             setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
-            // Карточка относится к сообщению и располагается сразу под полем ввода.
-            body.Children.Add(attachmentCards);
-            body.Children.Add(attachmentsRow);
+            var lowerContent = new StackPanel { Spacing = 12 };
+            lowerContent.Children.Add(attachmentsRow);
+            lowerContent.Children.Add(CreateAttachmentNotice());
+            var responsiveBody = new FeedbackDialogBodyPanel(body, messageField, lowerContent);
 
             bool CanSubmit() => !isDisabled && !sending && !attachments.IsPicking && !string.IsNullOrWhiteSpace(text.Text);
 
@@ -126,9 +127,8 @@ internal static class FeedbackDialogService
             var spec = new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Feedback_Title"),
-                Body = HostedDialogLayout.WrapBodyWithContentPadding(body),
-                FooterNotice = HostedDialogLayout.WrapBodyWithContentPadding(
-                    CreateAttachmentNotice()),
+                Body = HostedDialogLayout.WrapBodyWithContentPadding(responsiveBody),
+                BodyHandlesScroll = true,
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
@@ -278,8 +278,7 @@ internal static class FeedbackDialogService
         Func<HostedDialogHostContext?> getHost,
         Action refreshPrimary,
         CancellationToken cancellationToken,
-        out Action<bool> setEnabled,
-        out FeedbackAttachmentPanel attachmentCards)
+        out Action<bool> setEnabled)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var cards = new FeedbackAttachmentPanel
@@ -287,7 +286,6 @@ internal static class FeedbackDialogService
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Visibility = Visibility.Collapsed
         };
-        attachmentCards = cards;
         var removeButtons = new List<Button>();
         var attachmentsEnabled = false;
         void UpdateEnabled()
@@ -361,7 +359,16 @@ internal static class FeedbackDialogService
 
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
-        panel.Children.Add(pick);
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cards.VerticalAlignment = VerticalAlignment.Top;
+        row.Children.Add(cards);
+        pick.HorizontalAlignment = HorizontalAlignment.Right;
+        pick.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetColumn(pick, 1);
+        row.Children.Add(pick);
+        panel.Children.Add(row);
         return panel;
     }
 

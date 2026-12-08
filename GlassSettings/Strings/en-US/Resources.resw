@@ -1325,7 +1325,7 @@
   <data name="Feedback_HintServer" xml:space="preserve"><value>If sending fails, the form stays open with your entries.</value></data>
   <data name="Feedback_Submit" xml:space="preserve"><value>Send report</value></data>
   <data name="Feedback_Sending" xml:space="preserve"><value>Sending…</value></data>
-  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Attachments</value></data>
+  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Attachments:</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
   <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Select attachment</value></data>

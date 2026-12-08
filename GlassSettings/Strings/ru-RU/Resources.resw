@@ -1330,7 +1330,7 @@
   <data name="Feedback_HintServer" xml:space="preserve"><value>При ошибке отправки форма останется открытой, а введённые данные сохранятся.</value></data>
   <data name="Feedback_Submit" xml:space="preserve"><value>Отправить заявку</value></data>
   <data name="Feedback_Sending" xml:space="preserve"><value>Отправка…</value></data>
-  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Вложения</value></data>
+  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Вложения:</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>Файл не выбран — заявка уйдёт без вложения.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Выбрать файл…</value></data>
   <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Выбор вложения</value></data>
