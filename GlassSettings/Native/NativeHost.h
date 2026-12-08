@@ -123,6 +123,14 @@ extern "C"
     __declspec(dllexport) BOOL WINAPI GlassSettings_RequestProcessUnload(DWORD pid) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_ForceUnloadProcess(DWORD pid) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_IsX86ForceUnloadAgentAvailable() noexcept;
+    /// Штатная остановка держателя: WM_CLOSE + ожидание, затем TerminateProcess.
+    /// explorer.exe не завершается (мягкий запрос + окна ФП). Общая политика
+    /// Shared::GlassModuleRelease — та же, что применяет установщик.
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StopProcessHolder(DWORD pid, const wchar_t* exeName) noexcept;
+    /// StageResult Shared::GlassModuleRelease (0..4); *started==FALSE — цель пропущена
+    /// как защищённая/чужая, ничего не выполнялось.
+    __declspec(dllexport) int WINAPI GlassSettings_ReleaseHolderStage(
+        DWORD pid, const wchar_t* exeName, BOOL* started) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_TryGetAutorunGlassCompatInstallRootForArch(
         int arch,
         wchar_t* buf,

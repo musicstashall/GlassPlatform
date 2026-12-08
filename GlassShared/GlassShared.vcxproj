@@ -198,6 +198,7 @@
     <ClInclude Include="include\InjectModuleScan.h" />
     <ClInclude Include="include\ForceUnloadGlassModules.h" />
     <ClInclude Include="include\ForceUnloadAgent.h" />
+    <ClInclude Include="include\GlassModuleRelease.h" />
     <ClInclude Include="include\RootPolicyQuery.h" />
     <ClInclude Include="include\RootSwcaRegistryQuery.h" />
     <ClInclude Include="include\EffectTypeQuery.h" />
@@ -250,6 +251,7 @@
     <ClCompile Include="src\InjectModuleScan.cpp" />
     <ClCompile Include="src\ForceUnloadGlassModules.cpp" />
     <ClCompile Include="src\ForceUnloadAgent.cpp" />
+    <ClCompile Include="src\GlassModuleRelease.cpp" />
     <ClCompile Include="src\RootPolicyQuery.cpp" />
     <ClCompile Include="src\RootSwcaRegistryQuery.cpp" />
     <ClCompile Include="src\EffectTypeQuery.cpp" />

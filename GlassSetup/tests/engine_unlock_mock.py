@@ -56,7 +56,11 @@ ULONGLONG GetTickCount64(){return fakeTime.load();}
 void Sleep(int n){fakeTime.fetch_add(n);}
 namespace InstallLog { void Line(const wchar_t*){} template<class... A>void LineFormat(const wchar_t*,A...){} }
 struct Harness {
- std::atomic_bool retrySucceeds{true},released{false},forceEntered{false},processEntered{false};
+ std::atomic_bool released{false},forceEntered{false},processEntered{false};
+ std::atomic_int forceCalls{0},processCalls{0};
+ // Which stages actually free the holders (false = nothing can free them).
+ std::atomic_bool retrySucceeds{true}; // reused: stage 1 succeeds
+ std::atomic_bool processSucceeds{true}; // stage 2 succeeds
  std::atomic_bool failAfterProcess{false};
  bool emptyInitially=false,failWatch=false,failNativeLoad=false,expectedLocal=true,expected64=true; int failAt=0;
  Event forceGate,processGate; std::atomic_int scans{0},loads{0},unloads{0};
@@ -67,10 +71,18 @@ namespace GlassInstallUnlock {
  std::wstring FormatHolders(const std::vector<ModuleHolder>&){return L"holder";}
  void CloseMatchingProcessWindows(DWORD,const wchar_t*){}
  bool TargetIsWow64(DWORD){return false;}
+ unsigned ForceUnloadHolders(const std::vector<ModuleHolder>& rows,const std::wstring&,const std::wstring&,
+     const std::atomic_bool*){harness->forceEntered.store(true,std::memory_order_release);++harness->forceCalls;
+   if(harness->retrySucceeds.load()&&!rows.empty())harness->released.store(true,std::memory_order_release);
+   return rows.size();}
+ bool UnlockProcesses(const std::vector<ModuleHolder>& rows,const std::atomic_bool*){
+   harness->processEntered.store(true,std::memory_order_release);++harness->processCalls;
+   if(harness->processSucceeds.load()&&!rows.empty())harness->released.store(true,std::memory_order_release);
+   return !rows.empty();}
  std::vector<ModuleHolder> CollectHolders(const std::wstring&,const std::wstring&,bool,bool& failed,const std::atomic_bool*){
    const int n=++harness->scans;
    failed=(harness->failAt==n || (harness->failAfterProcess.load() && harness->processEntered.load()));
-   if(failed || harness->emptyInitially || harness->released.load() || (harness->retrySucceeds.load() && n>1)) return {};
+   if(failed || harness->emptyInitially || harness->released.load()) return {};
    return {ModuleHolder{}};
  }
  bool ForceUnloadHolder(const ModuleHolder&,const std::wstring&,const std::wstring&){
@@ -100,9 +112,15 @@ public:
  struct Labels {std::wstring unload=L"scan",forceUnload=L"force",unlockProcesses=L"process",nativeScanFailed=L"error";} labels_;
  SRWLOCK statusLock_; std::atomic_bool cancelRequested_{false},quietClose_{false},failed_{false};
  HoldKind holdKind_=HoldKind::None; std::atomic<HoldAction> holdAction_{HoldAction::None};
+ std::atomic_bool holdRiskOnly_{false};
+ bool HoldRiskOnly() const noexcept { return holdRiskOnly_.load(std::memory_order_acquire); }
  WizardUnlock::Activity unlockActivity_; Event gate; HANDLE holdGate_=&gate;
  std::wstring holdReport_,x64Dir_=L"x64",x86Dir_=L"x86"; bool scanNativeX64_=true,forceClean_=false;
  bool IsCancelRequested()const{return cancelRequested_.load(std::memory_order_acquire);}
+ // Same observable the production engine exposes to the UI.
+ HoldKind Current(){AcquireSRWLockExclusive(&statusLock_);auto k=holdKind_;ReleaseSRWLockExclusive(&statusLock_);return k;}
+ bool UnlockAnimationVisible()const{return true;}
+ void SyncUnlockAnimation(){}
  void SetFailure(const std::wstring&,unsigned){failed_.store(true);}
  int warnings=0;
  void AddFinishWarning(const std::wstring&,const std::wstring&){++warnings;}
@@ -118,21 +136,65 @@ template<class F>void until(F predicate){
  while(!predicate()){assert(std::chrono::steady_clock::now()<deadline);std::this_thread::yield();}
 }
 int main(){
- for(int scenario=0;scenario<4;++scenario) for(auto action:{InstallEngine::HoldAction::Retry,InstallEngine::HoldAction::ContinueRisk,InstallEngine::HoldAction::Cancel}) {
-   Harness h;h.retrySucceeds=false;h.failNativeLoad=scenario==0;h.failWatch=scenario==1;h.emptyInitially=scenario==3;
-   harness=&h;InstallEngine e;bool result=false;
+ // Retry on the modules page = stage 1 only (force unload). The process stage
+ // must NOT run from the same click: it belongs to the next page.
+ for(auto action:{InstallEngine::HoldAction::Retry,InstallEngine::HoldAction::ContinueRisk,InstallEngine::HoldAction::Cancel}) {
+   Harness h;h.retrySucceeds=true;h.failNativeLoad=false;harness=&h;InstallEngine e;bool result=false;
    std::thread worker([&]{result=e.ReleaseLockedModules();});
-   if(scenario==3){worker.join();assert(result && e.warnings==0);continue;}
-   const auto kind=scenario<2?InstallEngine::HoldKind::MissingHelper:InstallEngine::HoldKind::Modules;
-   until([&]{return e.CurrentHold()==kind;});
-   assert(e.unlockActivity_.Current()==WizardUnlock::Phase::None);
-   if(action==InstallEngine::HoldAction::Retry) {h.failNativeLoad=false;h.failWatch=false;h.emptyInitially=true;}
+   until([&]{return e.Current()==InstallEngine::HoldKind::Modules;});
    e.SignalHold(action);worker.join();
    assert(result==(action!=InstallEngine::HoldAction::Cancel));
    assert(e.warnings==(action==InstallEngine::HoldAction::ContinueRisk?1:0));
-   assert(!e.failed_ && !h.forceEntered && !h.processEntered);
-   assert(e.unlockActivity_.Current()==WizardUnlock::Phase::None);
-   if(action==InstallEngine::HoldAction::Retry)assert(h.loads==2);
+   if(action==InstallEngine::HoldAction::Retry) {
+     assert(h.forceCalls==1 && h.forceEntered);       // stage 1 ran exactly once
+     assert(h.processCalls==0 && !h.processEntered);  // stage 2 only after its own page
+   } else {
+     assert(h.forceCalls==0 && h.processCalls==0);    // consent/decline touches nothing
+   }
+ }
+ // The processes page runs stage 2 only, then rescans and finishes.
+ {
+   Harness h;h.retrySucceeds=false;harness=&h;InstallEngine e;bool result=false;
+   std::thread worker([&]{result=e.ReleaseLockedModules();});
+   until([&]{return e.Current()==InstallEngine::HoldKind::Modules;});
+   assert(!e.HoldRiskOnly());                                   // stage 1 still on offer
+   e.SignalHold(InstallEngine::HoldAction::Retry);              // stage 1
+   until([&]{return e.Current()==InstallEngine::HoldKind::Processes;});
+   assert(h.forceCalls==1 && h.processCalls==0);
+   e.SignalHold(InstallEngine::HoldAction::Unlock);             // stage 2
+   worker.join();
+   assert(result && h.processCalls==1 && e.warnings==0);
+ }
+ // Scanner unavailable: neither stage may run; Retry only observes.
+ for(int scenario:{0,1}) {
+   Harness h;h.failNativeLoad=scenario==0;h.failWatch=scenario==1;harness=&h;InstallEngine e;bool result=false;
+   std::thread worker([&]{result=e.ReleaseLockedModules();});
+   until([&]{return e.Current()==InstallEngine::HoldKind::MissingHelper;});
+   assert(!e.HoldRiskOnly()); // observing again stays the meaningful action
+   e.SignalHold(InstallEngine::HoldAction::Retry);
+   e.SignalHold(InstallEngine::HoldAction::ContinueRisk);worker.join();
+   assert(result && !h.forceEntered && !h.processEntered && e.warnings==1);
+ }
+ // Already clean: nothing is touched.
+ {
+   Harness h;h.emptyInitially=true;harness=&h;InstallEngine e;
+   assert(e.ReleaseLockedModules());assert(!h.forceEntered&&!h.processEntered);
+ }
+ // A held process that never frees up: the process page is offered twice, then
+ // the modules page returns with "continue at risk" instead of looping.
+ {
+   Harness h;h.retrySucceeds.store(false);h.processSucceeds.store(false);harness=&h;InstallEngine e;bool result=false;
+   std::thread worker([&]{result=e.ReleaseLockedModules();});
+   until([&]{return e.Current()==InstallEngine::HoldKind::Modules;});
+   e.SignalHold(InstallEngine::HoldAction::Retry);
+   for(int round=0;round<2;++round){
+     until([&]{return e.Current()==InstallEngine::HoldKind::Processes;});
+     e.SignalHold(InstallEngine::HoldAction::Unlock);
+   }
+   until([&]{return e.Current()==InstallEngine::HoldKind::Modules;});
+   assert(e.HoldRiskOnly()); // another "Retry" would change nothing
+   e.SignalHold(InstallEngine::HoldAction::ContinueRisk);worker.join();
+   assert(result && h.processCalls==2 && e.warnings==1);
  }
  for(unsigned mask:{1u,2u,4u,32u}) {
   Harness h;h.emptyInitially=true;harness=&h;
@@ -140,7 +202,7 @@ int main(){
   InstallEngine e;e.procedureMask_=mask;assert(e.ReleaseLockedModules());
   assert(h.loads==(h.expectedLocal?1:0));
  }
- std::cout<<"PASS: actual module gate: known empty, holders, unavailable helper, failed scan; Retry / explicit risk / Cancel; no hidden unload or kill\n";
+ std::cout<<"PASS: stage 1 = force unload on the modules page; stage 2 = stop/terminate on the processes page; both only after explicit consent; no hidden unload or kill\n";
 }
 '''
 

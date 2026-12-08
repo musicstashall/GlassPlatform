@@ -19,6 +19,10 @@ struct ModuleHolder {
 bool BeginLocalNativeMonitor() noexcept;
 void EndLocalNativeMonitor() noexcept;
 bool ForceUnloadInLocalNative(DWORD pid) noexcept;
+/// Этап 2 через тот же доверенный Native: GlassSettings_ReleaseHolderStage ->
+/// Shared::GlassModuleRelease::ReleaseHolder (одинаково с GlassSettings).
+/// Возвращает StageResult как int; -1 — экспорт недоступен.
+int ReleaseHolderInLocalNative(DWORD pid, const wchar_t* exe) noexcept;
 #endif
 
 // Local scan plus the GlassSettings process list; false means the result is incomplete.

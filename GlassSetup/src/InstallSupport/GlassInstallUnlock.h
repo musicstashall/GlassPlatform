@@ -24,7 +24,25 @@ bool ForceUnloadHolder(
     const std::wstring& x64Dir,
     const std::wstring& x86Dir) noexcept;
 
-void CloseMatchingProcessWindows(DWORD pid, const wchar_t* exe) noexcept;
-void UnlockProcess(DWORD pid, const wchar_t* exe) noexcept;
+/// Этап 2 по одному держателю: штатная остановка (WM_CLOSE + ожидание, при
+/// зависании — TerminateProcess). explorer.exe не завершается: мягкий запрос
+/// выгрузки и закрытие окон проводника. Реализация — общая с GlassSettings
+/// (Shared::GlassModuleRelease через Native-экспорт
+/// GlassSettings_ReleaseHolderStage), не дублируется в Setup.
+bool UnlockProcess(DWORD, const wchar_t*, const std::atomic_bool* = nullptr) noexcept;
+
+/// Этап 2 по списку: по каждому держателю UnlockProcess, затем следующий.
+/// true — хотя бы для одного держателя действие выполнено.
+bool UnlockProcesses(
+    const std::vector<ModuleHolder>& holders,
+    const std::atomic_bool* cancelRequested = nullptr) noexcept;
+
+/// Этап 1: принудительная выгрузка по списку. Возвращает число держателей,
+/// у которых выгрузка отчиталась успехом (0 — ни одного).
+unsigned ForceUnloadHolders(
+    const std::vector<ModuleHolder>& holders,
+    const std::wstring& x64Dir,
+    const std::wstring& x86Dir,
+    const std::atomic_bool* cancelRequested = nullptr) noexcept;
 
 } // namespace GlassInstallUnlock

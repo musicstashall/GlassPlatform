@@ -86,6 +86,9 @@
     <ClCompile Include="src\ForceUnloadAgent.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\GlassModuleRelease.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="src\RootSwcaRegistryQuery.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -272,6 +275,9 @@
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\ForceUnloadAgent.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\GlassModuleRelease.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="include\RootSwcaRegistryQuery.h">

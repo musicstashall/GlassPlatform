@@ -1432,6 +1432,16 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
 #ifdef GLASS_SETUP_NATIVE_MONITOR
     struct MonitorScope { ~MonitorScope(){GlassInstallWatch::EndLocalNativeMonitor();} } monitor;
 #endif
+    // Two explicit stages, per the approved contract:
+    //   1) force-unload modules  — "Retry" on the modules page (HoldKind::Modules);
+    //   2) stop, then terminate if hung — "Unlock" on the processes page
+    //      (HoldKind::Processes) for every listed holder, then rescan.
+    // No stage ever runs as a hidden side effect of waiting: a prompt always
+    // comes first and the prompt carries the user's consent. Once stage 2 has
+    // been taken twice without a clean scan, repeating it cannot help (another
+    // session, protected holder) and Setup offers the restart instead.
+    bool forceStageDone = false;
+    unsigned processRounds = 0;
     for(;;) {
         if(IsCancelRequested())return false;
         bool failed=false;
@@ -1446,14 +1456,34 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
                 InstallLog::Line(L"Module scan verified: all Glass modules unloaded");return true;
             }
         }
+        const bool processStageExhausted = processRounds >= 2;
+        // Modules page first (force stage), processes page only after it, and
+        // back to the modules page — now with "continue at risk" — once the
+        // process stage cannot change anything anymore. An unavailable scanner
+        // keeps the plain modules page: "Retry" then just observes again.
+        const HoldKind kind = failed ? HoldKind::MissingHelper
+            : !forceStageDone ? HoldKind::Modules
+            : !processStageExhausted ? HoldKind::Processes
+            : HoldKind::Modules;
         AcquireSRWLockExclusive(&statusLock_);
         unlockActivity_.End();
         if(holdGate_)ResetEvent(holdGate_);
-        holdKind_=failed?HoldKind::MissingHelper:HoldKind::Modules;
+        holdKind_=kind;
+        // Only an exhausted process stage makes the modules page risk-only; an
+        // unavailable scanner keeps "Retry" (observe again) plus the way out.
+        holdRiskOnly_.store(!failed && processStageExhausted,std::memory_order_release);
         holdReport_=failed?L"":GlassInstallUnlock::FormatHolders(holders);
         holdAction_=HoldAction::None;
         ReleaseSRWLockExclusive(&statusLock_);
-        InstallLog::Line(failed?L"Module scan unavailable: explicit risk consent required":L"Modules remain loaded: Retry / Continue at risk / Cancel");
+        if(failed) {
+            InstallLog::Line(L"Module scan unavailable: explicit risk consent required");
+        } else if(kind==HoldKind::Processes) {
+            InstallLog::Line(L"Modules remain loaded: processes page (stop/terminate) / Cancel");
+        } else if(processStageExhausted) {
+            InstallLog::Line(L"Modules remain loaded after the process stage: continue at risk / Cancel");
+        } else {
+            InstallLog::Line(L"Modules remain loaded: modules page (force unload) / at risk / Cancel");
+        }
         if(IsCancelRequested())return false;
         WaitForSingleObject(holdGate_,INFINITE);
         AcquireSRWLockShared(&statusLock_);const auto action=holdAction_.load(std::memory_order_acquire);ReleaseSRWLockShared(&statusLock_);
@@ -1468,8 +1498,30 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
 #ifdef GLASS_SETUP_NATIVE_MONITOR
         GlassInstallWatch::EndLocalNativeMonitor();
 #endif
-        // Retry only observes again. Never inject/unload/terminate a holder as
-        // a hidden side effect of retrying an unavailable or nonempty scan.
+        // Stage 1 — forced unload only. Explorer and the platform host are
+        // excluded by policy inside GlassInstallUnlock; a partial result is
+        // expected and is not an error: the rescan decides.
+        if(action==HoldAction::Retry && !failed && !forceStageDone) {
+            SetStatus(labels_.forceUnload,-1);
+            (void)GlassInstallUnlock::ForceUnloadHolders(holders,x64Dir_,x86Dir_,&cancelRequested_);
+            forceStageDone=true;
+            InstallLog::Line(L"Forced module unload stage finished; rescanning");
+            continue;
+        }
+        // Stage 2 — graceful stop first, terminate only hung processes, for
+        // every listed holder (explorer: cooperative request + its file
+        // windows, never termination). Shared policy object with GlassSettings.
+        if((action==HoldAction::Unlock || action==HoldAction::Retry) && !failed &&
+            forceStageDone && !processStageExhausted) {
+            ++processRounds;
+            SetStatus(labels_.unlockProcesses,-1);
+            (void)GlassInstallUnlock::UnlockProcesses(holders,&cancelRequested_);
+            InstallLog::Line(L"Process stop stage finished; rescanning");
+            continue;
+        }
+        // Unavailable scanner, exhausted process stage or the "Retry" of an
+        // exhausted page: observe again without touching any process.
+        InstallLog::Line(L"Module release: observation only, no process was touched");
     }
 }
 

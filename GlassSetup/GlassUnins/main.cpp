@@ -331,6 +331,9 @@ private:
     UINT dpi_=96;
     bool registered_=false, alreadyRunning_=false, closing_=false;
     bool webReady_=false, bridgeReady_=false, webFailed_=false;
+    // Модули остались занятыми после обоих этапов: страница занятых модулей
+    // больше не предлагает «Повторить» (он ничего не сделает), только риск.
+    std::atomic_bool modulesRiskOnly_{false};
     HWND back_=nullptr,next_=nullptr,cancel_=nullptr,webHost_=nullptr;
     std::array<HWND,7> check_{};
     HFONT font_=nullptr, heading_=nullptr;
@@ -702,11 +705,15 @@ private:
         WizardTheme::SetSystemCloseEnabled(window,!(page==Page::Removing));
         const std::wstring backText=page==Page::UnlockModules?Text(IDS_CONTINUE_RISK):page==Page::Cleanup?Text(IDS_BACK):Text(IDS_UNINS_SELECT_ALL);
         const std::wstring nextText=(select || page==Page::Cleanup)?Text(IDS_UNINS_REMOVE):
-            page==Page::UnlockModules?Text(IDS_HOLD_RETRY):
+            page==Page::UnlockModules?(modulesRiskOnly_.load(std::memory_order_acquire)?
+                Text(IDS_CONTINUE_RISK):Text(IDS_HOLD_RETRY)):
             page==Page::UnlockProcesses?Text(IDS_UNLOCK):Text(IDS_UNINS_CLOSE);
         SetWindowTextW(back_,backText.c_str());
         SetWindowTextW(next_,nextText.c_str());
-        ShowWindow(back_,(page==Page::UnlockModules || page==Page::Cleanup || (select&&!webReady_))?SW_SHOWNA:SW_HIDE);
+        // Как в Setup: когда «Повторить» уже ничего не даёт, страница занятых
+        // модулей оставляет единственный выход — «Продолжить на свой риск».
+        ShowWindow(back_,((page==Page::UnlockModules && !modulesRiskOnly_.load(std::memory_order_acquire))
+            || page==Page::Cleanup || (select&&!webReady_))?SW_SHOWNA:SW_HIDE);
         ShowWindow(next_,!busy?SW_SHOWNA:SW_HIDE);
         ShowWindow(cancel_,!terminal && page!=Page::Removing?SW_SHOWNA:SW_HIDE);
         EnableWindow(next_,!select || selected_.Any()||selected_.cleanupSettings);
@@ -727,17 +734,25 @@ private:
         { std::lock_guard<std::mutex> lock(dataMutex_); error_=text; }
         LogLine(text);
     }
-    Action AskUser(Page page,const std::wstring& report) {
+    Action AskUser(Page page,const std::wstring& report,bool riskOnly=false) {
         if (args_.silent || !gate_) return Action::Cancel;
         ResetEvent(gate_);
         action_.store(Action::None);
+        // Set before the page switch: SetPage() renders the footer from it.
+        modulesRiskOnly_.store(riskOnly,std::memory_order_release);
         { std::lock_guard<std::mutex> lock(dataMutex_); holdReport_=report; }
         if (cancelRequested_.load()) return Action::Cancel;
         PostMessageW(window,kWorkerHold,static_cast<WPARAM>(page),0);
         WaitForSingleObject(gate_,INFINITE);
         return cancelRequested_.load()?Action::Cancel:action_.load();
     }
+    // Same two stages as Setup and as GlassSettings (shared policy object):
+    //   1) force-unload modules on the modules page;
+    //   2) stop, then terminate hung processes, on the processes page.
+    // Neither stage is a hidden side effect of waiting; the page carries consent.
     bool EnsureModulesReleased(bool scan64,bool scan32) {
+        bool forceStageDone=false;
+        unsigned processRounds=0;
         for(;;) {
             bool failed=false;
             std::vector<GlassInstallUnlock::ModuleHolder> holders;
@@ -748,11 +763,29 @@ private:
             if(args_.silent && args_.acceptModuleMonitorRisk) {
                 LogLine(L"Explicit CLI module-monitor risk accepted; unloading is not verified");return true;
             }
-            const auto choice=AskUser(Page::UnlockModules,failed?Text(IDS_UNINS_MONITOR_RISK_BODY):
-                GlassInstallUnlock::FormatHolders(holders));
+            const bool exhausted=processRounds>=2;
+            const Page page=failed?Page::UnlockModules:!forceStageDone?Page::UnlockModules:
+                !exhausted?Page::UnlockProcesses:Page::UnlockModules;
+            // After both stages the modules page can only offer the explicit
+            // restart warning: another "Retry" would change nothing.
+            const auto choice=AskUser(page,failed?Text(IDS_UNINS_MONITOR_RISK_BODY):
+                GlassInstallUnlock::FormatHolders(holders),!failed && forceStageDone && exhausted);
             if(choice==Action::Cancel){cancelRequested_.store(true);return false;}
             if(choice==Action::ContinueRisk){LogLine(L"Explicit GUI module-monitor risk accepted; unloading is not verified");return true;}
-            // Retry never unloads modules or terminates their host processes.
+            if(failed) { LogLine(L"Module scan unavailable: observing only"); continue; }
+            if(!forceStageDone) {
+                LogLine(L"Force-unload stage: requested by the user");
+                (void)GlassInstallUnlock::ForceUnloadHolders(holders,x64Dir_,x86Dir_,&cancelRequested_);
+                forceStageDone=true;
+                continue;
+            }
+            if(!exhausted) {
+                ++processRounds;
+                LogLine(L"Process stop stage: graceful stop first, terminate only hung processes");
+                (void)GlassInstallUnlock::UnlockProcesses(holders,&cancelRequested_);
+                continue;
+            }
+            LogLine(L"Module release: observation only, no process was touched");
         }
     }
     int RunOfficialOpenGlassRemoval(const Selection& chosen) {
@@ -1641,7 +1674,11 @@ private:
                 }
                 else if (page_==Page::Select) StartRemoval();
                 else if (page_==Page::UnlockModules || page_==Page::UnlockProcesses) {
-                    action_.store(page_==Page::UnlockModules?Action::Retry:Action::Unlock);
+                    // После двух этапов «Повторить» ничего не изменит: кнопка
+                    // предлагает продолжить на свой риск, как в Setup.
+                    action_.store(page_==Page::UnlockModules
+                        ?(modulesRiskOnly_.load(std::memory_order_acquire)?Action::ContinueRisk:Action::Retry)
+                        :Action::Unlock);
                     if (gate_) SetEvent(gate_); SetPage(Page::Stopping);
                 } else if (page_==Page::Complete || page_==Page::Cancelled || page_==Page::Error) RequestClose();
                 return 0;

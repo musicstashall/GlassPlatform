@@ -91,6 +91,9 @@
     <ClCompile Include="..\..\GlassShared\src\ForceUnloadGlassModules.cpp">
       <ForcedIncludeFiles>$(MSBuildThisFileDirectory)..\..\GlassShared\SharedPch.h</ForcedIncludeFiles>
     </ClCompile>
+    <ClCompile Include="..\..\GlassShared\src\GlassModuleRelease.cpp">
+      <ForcedIncludeFiles>$(MSBuildThisFileDirectory)..\..\GlassShared\SharedPch.h</ForcedIncludeFiles>
+    </ClCompile>
     <ClCompile Include="..\..\GlassShared\src\ForceUnloadAgent.cpp">
       <ForcedIncludeFiles>$(MSBuildThisFileDirectory)..\..\GlassShared\SharedPch.h</ForcedIncludeFiles>
     </ClCompile>

@@ -34,7 +34,7 @@ prefix=r'''
 using DWORD=unsigned long;
 int _wcsicmp(const wchar_t* a,const wchar_t* b){while(*a&&*b){auto x=std::towlower(*a++),y=std::towlower(*b++);if(x!=y)return x<y?-1:1;}return *a?1:*b?-1:0;}
 struct Fake {bool identity=true,protectedPid=false,signal=false,archKnown=true,native64=false,safe=true;
- int direct=1,spawned=0,local=0,helper=0;std::wstring agentRoot,checkedPath,command;} fake;
+ int direct=1,spawned=0,local=0,helper=0,soft=0;std::wstring agentRoot,checkedPath,command;} fake;
 DWORD GetCurrentProcessId(){return 42;}
 void Sleep(unsigned){}
 bool IsProtectedProcess(const wchar_t*){return fake.protectedPid;}
@@ -48,6 +48,10 @@ namespace Shared::InjectProcessMap {bool SignalUnloadRequest(DWORD){return fake.
 namespace Shared::ForceUnloadGlassModules {
  enum class ForceUnloadResult{Ok,NeedsX86Agent,BlockedHost,Failed};
  ForceUnloadResult ForceUnload(DWORD){return static_cast<ForceUnloadResult>(fake.direct);}
+}
+namespace Shared::GlassModuleRelease {
+ enum class StageResult:int{NotStarted=0,GracefulExit,Terminated,ExplorerSoft,Failed};
+ StageResult ReleaseHolder(DWORD,const wchar_t*){++fake.soft;return StageResult::ExplorerSoft;}
 }
 namespace Shared::ForceUnloadAgent {
  bool SpawnX86ForceUnloadAgent(DWORD,const wchar_t* root){++fake.spawned;fake.agentRoot=root;return true;}
@@ -77,6 +81,9 @@ int main(){using namespace GlassInstallUnlock;auto reset=[](){fake=Fake{};};
 #endif
  reset();fake.native64=true;assert(ForceUnloadHolder(x,L"E:\\64",L"D:\\Glass") && fake.helper==1);
  reset();x.exe=L"explorer.exe";assert(!ForceUnloadHolder(x,L"E:\\64",L"D:\\Glass") && fake.spawned==0 && fake.helper==0);
+ // Explorer is never force-unloaded, even from this helper: it goes through the
+ // shared soft policy (same object as GlassSettings).
+ assert(fake.soft==1);
  reset();x.exe=L"app.exe";x.pid=42;assert(!ForceUnloadHolder(x,L"E:\\64",L"D:\\Glass") && fake.spawned==0);
  std::cout<<"PASS: unlock uses selected x86 root or the embedded local Native helper\n";
 }
