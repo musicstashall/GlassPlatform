@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 
 namespace GlassSettings.Services;
 
@@ -89,7 +90,7 @@ internal static class FeedbackDialogService
 
             using var attachments = new AttachmentSelection();
             var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
-                cancellationToken, ShowError, out var setAttachmentsEnabled, out var pasteImage);
+                cancellationToken, ShowError, out var setAttachmentsEnabled, out var pasteImage, out var dropFiles, out var dropPaths);
             setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             var lowerContent = new StackPanel { Spacing = 12 };
             lowerContent.Children.Add(attachmentsRow);
@@ -183,6 +184,42 @@ internal static class FeedbackDialogService
                     e.Handled = true;
             }
 
+            bool CanImportFiles() => !sending && !attachments.IsPicking
+                && (!isDisabled || AllowAttachmentTestingWhileDisabled) && !cancellationToken.IsCancellationRequested;
+            bool CanDropFiles(DataPackageView data) => CanImportFiles() && data.Contains(StandardDataFormats.StorageItems);
+
+            void OnDragOver(object sender, DragEventArgs e)
+            {
+                e.AcceptedOperation = CanDropFiles(e.DataView) ? DataPackageOperation.Copy : DataPackageOperation.None;
+                e.Handled = true;
+            }
+
+            async void OnDrop(object sender, DragEventArgs e)
+            {
+                e.Handled = true;
+                if (!CanDropFiles(e.DataView))
+                {
+                    e.AcceptedOperation = DataPackageOperation.None;
+                    return;
+                }
+                var deferral = e.GetDeferral();
+                try
+                {
+                    e.AcceptedOperation = DataPackageOperation.Copy;
+                    await dropFiles(e.DataView).ConfigureAwait(true);
+                }
+                finally { deferral.Complete(); }
+            }
+
+            spec.Body.AllowDrop = true;
+            if (spec.Body is Panel dropSurface)
+                dropSurface.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            using var nativeDrop = new FeedbackFileDropTarget((FrameworkElement)spec.Body, CanImportFiles, dropPaths);
+            var dragHandler = new DragEventHandler(OnDragOver);
+            var dropHandler = new DragEventHandler(OnDrop);
+            spec.Body.AddHandler(UIElement.DragOverEvent, dragHandler, handledEventsToo: true);
+            spec.Body.AddHandler(UIElement.DropEvent, dropHandler, handledEventsToo: true);
+
             var keyHost = xamlRoot.Content;
             var keyHandler = new KeyEventHandler(OnKeyDown);
             text.Paste += OnPaste;
@@ -241,6 +278,7 @@ internal static class FeedbackDialogService
                         if (sent.IsDelivered)
                         {
                             ticketId = sent.TicketId!;
+                            attachments.ClipboardImages.Dispose();
                             context.ClosePrimary();
                         }
                         else
@@ -257,7 +295,12 @@ internal static class FeedbackDialogService
             {
                 keyHost.RemoveHandler(UIElement.KeyDownEvent, keyHandler);
                 text.Paste -= OnPaste;
+                spec.Body.RemoveHandler(UIElement.DragOverEvent, dragHandler);
+                spec.Body.RemoveHandler(UIElement.DropEvent, dropHandler);
+                spec.Body.AllowDrop = false;
+                nativeDrop.Dispose();
                 lifetime.Cancel();
+                attachments.ClipboardImages.Dispose();
             }
 
             if (result == HostedDialogResult.Primary && ticketId.Length != 0)
@@ -328,7 +371,9 @@ internal static class FeedbackDialogService
         CancellationToken cancellationToken,
         Action<string, string> showError,
         out Action<bool> setEnabled,
-        out Func<DataPackageView, Task> pasteImage)
+        out Func<DataPackageView, Task> pasteImage,
+        out Func<DataPackageView, Task> dropFiles,
+        out Func<IReadOnlyList<string>, Task> dropPaths)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var cards = new FeedbackAttachmentPanel
@@ -426,6 +471,47 @@ internal static class FeedbackDialogService
                 }
             }
         };
+
+        async Task ImportFilesAsync(Func<Task<IReadOnlyList<string>>> getPaths)
+        {
+            if (!attachmentsEnabled || state.IsPicking || cancellationToken.IsCancellationRequested)
+                return;
+            state.IsPicking = true;
+            UpdateEnabled();
+            refreshPrimary();
+            try
+            {
+                var paths = await getPaths().ConfigureAwait(true);
+                if (!cancellationToken.IsCancellationRequested)
+                    await AddPathsAsync(paths).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    showError(GlassSettingsResources.Get("Feedback_FailedTitle"),
+                        GlassSettingsResources.Get("Feedback_DropFailed"));
+                    System.Diagnostics.Debug.WriteLine($"Feedback file drop failed: {ex}");
+                }
+            }
+            finally
+            {
+                state.IsPicking = false;
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    UpdateEnabled();
+                    refreshPrimary();
+                }
+            }
+        }
+        dropFiles = data => ImportFilesAsync(async () =>
+        {
+            var items = await data.GetStorageItemsAsync();
+            return items.OfType<StorageFile>().Select(file => file.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+        });
+        dropPaths = paths => ImportFilesAsync(() => Task.FromResult(paths));
 
         pick.Click += async (_, _) =>
         {

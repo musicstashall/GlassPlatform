@@ -13,6 +13,7 @@ internal sealed class FeedbackClipboardImages : IDisposable
         "GlassPlatform", "Cache", "Feedback", Guid.NewGuid().ToString("N"));
     private readonly HashSet<string> _owned = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
+    private int _sequence;
 
     public async Task<string> SaveAsync(DataPackageView data, CancellationToken cancellationToken)
     {
@@ -26,7 +27,7 @@ internal sealed class FeedbackClipboardImages : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var path = Path.Combine(_directory, $"Screenshot-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png");
+        var path = Path.Combine(_directory, $"Screenshot-{++_sequence}.png");
         Directory.CreateDirectory(_directory);
         try
         {
