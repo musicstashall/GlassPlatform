@@ -12,7 +12,7 @@ Glass Platform is experimental theming for Windows 10 and 11. It hooks GUI proce
 
 **Где читать документацию:** [Wiki репозитория](https://github.com/musicstashall/GlassPlatform/wiki) · [техническая документация на сайте](https://glass-platform.ru/docs.html) · [справочник реестра](https://glass-platform.ru/registry.html).
 
-**История изменений:** [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog) — выпущенные версии и предрелизный раздел Unreleased.
+**История изменений:** [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog) — оглавление с отдельной страницей каждого выпуска и [предрелизной страницей Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased).
 
 ## Что меняется
 

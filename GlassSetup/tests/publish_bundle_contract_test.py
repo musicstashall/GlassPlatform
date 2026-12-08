@@ -39,7 +39,7 @@ class PublishBundleContract(unittest.TestCase):
         finalizer.encode('ascii')
         self.assertIn('$release.draft -or -not $release.published_at', finalizer)
         self.assertIn('$head -ne $ExpectedWikiRevision', finalizer)
-        self.assertIn('${ExpectedWikiRevision}:Changelog.md', finalizer)
+        self.assertIn('${ExpectedWikiRevision}:Changelog-Unreleased.md', finalizer)
         self.assertIn('Wiki already finalized', finalizer)
         self.assertNotIn('--force', finalizer)
         self.assertIn('No force, pull/rebase or retry', finalizer)
@@ -48,6 +48,17 @@ class PublishBundleContract(unittest.TestCase):
         self.assertLess(source.index('if ($CheckOnly)'), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
         self.assertIn("'push','origin','HEAD'", finalizer)
         self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index("'commit','-m'"))
+
+    def test_publication_renders_separate_pages_atomically(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        for value in ('"Changelog-$BuildNumber.md"', "'Changelog-Unreleased.md'", "'Changelog.md'", "'_Sidebar.md'", '<!-- releases -->'):
+            self.assertIn(value, helper)
+        publisher = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertLess(publisher.index('$null = Get-GlassChangelogPages'), publisher.index("Invoke-Gh @('release','create'"))
+        finalizer = (ROOT / 'GlassSetup/scripts/Complete-GlassChangelog.ps1').read_text()
+        self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index('[IO.File]::WriteAllText'))
+        self.assertIn('refusing overwrite', finalizer)
+        self.assertIn('foreach ($file in $pages.Keys)', finalizer)
 
     def test_wiki_and_summary_before_remote_mutation(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
@@ -63,7 +74,7 @@ class PublishBundleContract(unittest.TestCase):
         self.assertLess(check, source.index("Invoke-Gh @('release','create'"))
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         helper.encode('ascii')
-        self.assertIn('/wiki/Changelog#$anchor', helper)
+        self.assertIn('/wiki/Changelog-$BuildNumber', helper)
         self.assertIn('/compare/${PreviousTag}...v$BuildNumber', helper)
 
     def test_catalog_process_and_cleanup(self):
