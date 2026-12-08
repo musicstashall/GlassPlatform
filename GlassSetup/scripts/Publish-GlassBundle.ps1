@@ -63,7 +63,8 @@ foreach ($existing in @($releases)) {
     }
 }
 $changelog = (Invoke-Git @('show', "${sha}:CHANGELOG.md")) -join "`n"
-$pattern = '(?ms)^## \[' + [regex]::Escape($BuildNumber) + '\][^\r\n]*\r?\n(.*?)(?=^## |\z)'
+# Markdown editors may escape either bracket in a heading.
+$pattern = '(?ms)^##[ \t]+\\?\[' + [regex]::Escape($BuildNumber) + '\\?\][^\r\n]*\r?\n(.*?)(?=^##[ \t]+|\z)'
 $section = [regex]::Match($changelog, $pattern)
 if (-not $section.Success -or -not $section.Groups[1].Value.Trim()) { throw "Missing CHANGELOG section for $BuildNumber in $sha." }
 
