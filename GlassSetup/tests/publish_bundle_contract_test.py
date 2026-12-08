@@ -18,23 +18,40 @@ class PublishBundleContract(unittest.TestCase):
                 self.assertLess(source.index("$ErrorActionPreference = 'Stop'"),
                                 source.index('$PackageDirectory = Join-Path'))
 
-    def test_changelog_headings(self):
-        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        # Exercise the actual pattern from the script; Python uses \Z for .NET's \z.
-        parts = re.search(r"\$pattern = '([^']*)' \+ \[regex\]::Escape\(\$BuildNumber\) \+ '([^']*)'", source)
+    def test_wiki_version_sections(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        parts = re.search(r"\$pattern = '([^']*)' \+ \[regex\]::Escape\(\$BuildNumber\) \+ '([^']*)'", helper)
         self.assertIsNotNone(parts)
-        pattern = (parts[1] + re.escape('2.0.0.0133') + parts[2]).replace(r'\z', r'\Z')
-        for heading in ('## [2.0.0.0133]', r'## \[2.0.0.0133]',
-                        r'## \[2.0.0.0133\]', '## [2.0.0.0133] - 2026-12-08'):
-            for newline in ('\n', '\r\n'):
-                with self.subTest(heading=heading, newline=newline):
-                    text = newline.join([heading, '', 'Release notes', '', '## [2.0.0.0131]', 'Old notes'])
-                    match = re.search(pattern, text)
-                    self.assertIsNotNone(match)
-                    self.assertEqual(match[1].strip(), 'Release notes')
-        text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-        self.assertTrue(re.search(pattern, text)[1].strip())
-        self.assertIsNone(re.search(pattern, '## [2.0.0.01330]\nWrong version'))
+        pattern = (parts[1] + re.escape('2.0.0.0134') + parts[2]).replace(r'\z', r'\Z')
+        for newline in ('\n', '\r\n'):
+            for title in ('## 2.0.0.0134', '## 2.0.0.0134 - 2026-12-08'):
+                text = newline.join([title, '', 'Detailed changes', '## 2.0.0.0133', 'Older'])
+                self.assertEqual(re.search(pattern, text)[1].strip(), 'Detailed changes')
+        for text in ('## 2.0.0.01340\nWrong', '### 2.0.0.0134\nWrong', '## 2.0.0.0134-other\nWrong'):
+            self.assertIsNone(re.search(pattern, text))
+        self.assertIn('$sections.Count -ne 1', helper)
+        self.assertIn('if (-not $body)', helper)
+        self.assertIn('$points.Count -lt 2 -or $points.Count -gt 5', helper)
+        redirect = (ROOT / 'CHANGELOG.md').read_text()
+        self.assertIn('/wiki/Changelog', redirect)
+        self.assertNotRegex(redirect, r'(?m)^## .*2\.0\.0')
+
+    def test_wiki_and_summary_before_remote_mutation(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertIn('[Parameter(Mandatory = $true)][string]$SummaryFile', source)
+        self.assertIn('[Text.UTF8Encoding]::new($false, $true)', source)
+        self.assertIn('GlassPlatform.wiki.git', source)
+        self.assertIn("'--quiet','--depth','1'", source)
+        self.assertIn('Get-GlassReleaseNotes -BuildNumber', source)
+        self.assertNotIn(':CHANGELOG.md', source)
+        self.assertNotIn("'push'", source)
+        check = source.index('$notes = Get-GlassReleaseNotes')
+        self.assertLess(check, source.index('if ($CheckOnly)'))
+        self.assertLess(check, source.index("Invoke-Gh @('release','create'"))
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        helper.encode('ascii')
+        self.assertIn('/wiki/Changelog#$anchor', helper)
+        self.assertIn('/compare/${PreviousTag}...v$BuildNumber', helper)
 
     def test_catalog_process_and_cleanup(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
@@ -56,7 +73,8 @@ class PublishBundleContract(unittest.TestCase):
 
     def test_notes_and_upload_progress(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        self.assertIn('$notes = $section.Groups[1].Value.Trim()', source)
+        self.assertIn('$notes = Get-GlassReleaseNotes', source)
+        self.assertNotIn('## Packages', source)
         self.assertNotIn('$notes = "# GlassPlatform', source)
         self.assertIn('--progress-bar', source)
         self.assertIn('$start.RedirectStandardInput = $true', source)
@@ -75,7 +93,7 @@ class PublishBundleContract(unittest.TestCase):
                      "'--draft'", "'--draft=false'", '[switch]$CheckOnly',
                      'Bundle/MSI version mismatch', 'Get-FileHash',
                      'already exists', 'Working tree must be clean',
-                     'New-ReleaseCatalog.ps1', 'payloadVersion'):
+                     'New-ReleaseCatalog.ps1', '$SummaryFile'):
             self.assertIn(text, source)
         packages = source.index('Send-ReleaseAsset -Path $uploadPath')
         catalog = source.index('$uploadPaths = @($snapshotPaths) + @($manifestPath)')
