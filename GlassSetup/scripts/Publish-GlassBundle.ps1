@@ -122,9 +122,13 @@ try {
     # Validation is read-only; Wiki finalization runs only after public release.
     $wikiDirectory = Join-Path $work 'wiki'
     Invoke-Git @('clone','--quiet','--depth','1','https://github.com/musicstashall/GlassPlatform.wiki.git',$wikiDirectory) | Out-Host
-    $wikiPath = Join-Path $wikiDirectory 'Changelog.md'
-    if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Changelog page is missing.' }
+    $wikiPath = Join-Path $wikiDirectory 'Changelog-Unreleased.md'
+    if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Unreleased page is missing.' }
     $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
+    if (Test-Path -LiteralPath (Join-Path $wikiDirectory "Changelog-$BuildNumber.md")) { throw 'Version page already exists in Wiki.' }
+    $indexText = [IO.File]::ReadAllText((Join-Path $wikiDirectory 'Changelog.md'), $utf8)
+    $sidebarText = [IO.File]::ReadAllText((Join-Path $wikiDirectory '_Sidebar.md'), $utf8)
+    $null = Get-GlassChangelogPages -BuildNumber $BuildNumber -WikiText $wikiText -IndexText $indexText -SidebarText $sidebarText
     $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -Summary $summary -WikiText $wikiText -PreviousTag $previousTag
     $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
     Write-Host "Wiki Unreleased checked at revision $wikiRevision"

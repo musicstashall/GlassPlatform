@@ -22,7 +22,7 @@ class PublishBundleContract(unittest.TestCase):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         pattern = re.search(r"\$pattern = '([^']*)'", helper)[1].replace(r'\z', r'\Z')
         for newline in ('\n', '\r\n'):
-            text = newline.join(['## Unreleased', '', 'Details', '## 2.0.0.0133', 'Older'])
+            text = newline.join(['<!-- Unreleased -->', '', 'Details', '## 2.0.0.0133', 'Older'])
             self.assertEqual(re.search(pattern, text)[1].strip(), 'Details')
         for text in ('## Unreleased-other\nWrong', '### Unreleased\nWrong'):
             self.assertIsNone(re.search(pattern, text))
@@ -32,6 +32,13 @@ class PublishBundleContract(unittest.TestCase):
         self.assertFalse((ROOT / 'CHANGELOG.md').exists())
         self.assertIn('/wiki/Changelog', (ROOT / 'README.md').read_text())
 
+    def test_no_duplicate_wiki_page_titles(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        self.assertNotIn('return "# $BuildNumber', helper)
+        self.assertIn('return $section.Groups[1].Value.Trim()', helper)
+        self.assertIn("'Changelog-Unreleased.md' = \"<!-- Unreleased -->`n\"", helper)
+        self.assertNotIn('# Unreleased`n', helper)
+
     def test_finalize_only_after_publication_and_no_force(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
         self.assertLess(source.index("'--draft=false'"), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
@@ -39,7 +46,7 @@ class PublishBundleContract(unittest.TestCase):
         finalizer.encode('ascii')
         self.assertIn('$release.draft -or -not $release.published_at', finalizer)
         self.assertIn('$head -ne $ExpectedWikiRevision', finalizer)
-        self.assertIn('${ExpectedWikiRevision}:Changelog.md', finalizer)
+        self.assertIn('${ExpectedWikiRevision}:Changelog-Unreleased.md', finalizer)
         self.assertIn('Wiki already finalized', finalizer)
         self.assertNotIn('--force', finalizer)
         self.assertIn('No force, pull/rebase or retry', finalizer)
@@ -48,6 +55,17 @@ class PublishBundleContract(unittest.TestCase):
         self.assertLess(source.index('if ($CheckOnly)'), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
         self.assertIn("'push','origin','HEAD'", finalizer)
         self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index("'commit','-m'"))
+
+    def test_publication_renders_separate_pages_atomically(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        for value in ('"Changelog-$BuildNumber.md"', "'Changelog-Unreleased.md'", "'Changelog.md'", "'_Sidebar.md'", '<!-- releases -->'):
+            self.assertIn(value, helper)
+        publisher = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertLess(publisher.index('$null = Get-GlassChangelogPages'), publisher.index("Invoke-Gh @('release','create'"))
+        finalizer = (ROOT / 'GlassSetup/scripts/Complete-GlassChangelog.ps1').read_text()
+        self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index('[IO.File]::WriteAllText'))
+        self.assertIn('refusing overwrite', finalizer)
+        self.assertIn('foreach ($file in $pages.Keys)', finalizer)
 
     def test_wiki_and_summary_before_remote_mutation(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
@@ -63,7 +81,7 @@ class PublishBundleContract(unittest.TestCase):
         self.assertLess(check, source.index("Invoke-Gh @('release','create'"))
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         helper.encode('ascii')
-        self.assertIn('/wiki/Changelog#$anchor', helper)
+        self.assertIn('/wiki/Changelog-$BuildNumber', helper)
         self.assertIn('/compare/${PreviousTag}...v$BuildNumber', helper)
 
     def test_catalog_process_and_cleanup(self):

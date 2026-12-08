@@ -27,19 +27,26 @@ try {
     Git-Wiki @('clone','--quiet','https://github.com/musicstashall/GlassPlatform.wiki.git',$work) | Out-Host
     $head = (Git-Wiki @('-C',$work,'rev-parse','HEAD')).Trim()
     # Read the exact page checked before publication, not a possibly newer Unreleased.
-    $old = (Git-Wiki @('-C',$work,'show',"${ExpectedWikiRevision}:Changelog.md")) -join "`n"
-    $proposed = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $old
-    $path = Join-Path $work 'Changelog.md'
-    $current = [IO.File]::ReadAllText($path, $utf8)
-    if ($current.Replace("`r`n", "`n").TrimEnd() -ceq $proposed.Replace("`r`n", "`n").TrimEnd()) {
-        Write-Host 'Wiki already finalized with the checked changes.'
-        return
+    $old = (Git-Wiki @('-C',$work,'show',"${ExpectedWikiRevision}:Changelog-Unreleased.md")) -join "`n"
+    $index = (Git-Wiki @('-C',$work,'show',"${ExpectedWikiRevision}:Changelog.md")) -join "`n"
+    $sidebar = (Git-Wiki @('-C',$work,'show',"${ExpectedWikiRevision}:_Sidebar.md")) -join "`n"
+    $pages = Get-GlassChangelogPages -BuildNumber $BuildNumber -WikiText $old -IndexText $index -SidebarText $sidebar
+    $alreadyDone = $true
+    foreach ($file in $pages.Keys) {
+        $path = Join-Path $work $file
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $alreadyDone = $false; continue }
+        $current = [IO.File]::ReadAllText($path, $utf8)
+        if ($current.Replace("`r`n", "`n").TrimEnd() -cne $pages[$file].Replace("`r`n", "`n").TrimEnd()) { $alreadyDone = $false }
     }
+    if ($alreadyDone) { Write-Host 'Wiki already finalized with the checked changes.'; return }
     if ($head -ne $ExpectedWikiRevision) {
         throw 'Wiki changed since validation. No changes pushed. Reconcile the checked revision manually; do not substitute a newer SHA blindly.'
     }
-    [IO.File]::WriteAllText($path, $proposed, [Text.UTF8Encoding]::new($false))
-    Git-Wiki @('-C',$work,'add','Changelog.md') | Out-Host
+    if (Test-Path -LiteralPath (Join-Path $work "Changelog-$BuildNumber.md")) { throw 'Version page already exists; refusing overwrite.' }
+    foreach ($file in $pages.Keys) {
+        [IO.File]::WriteAllText((Join-Path $work $file), $pages[$file], [Text.UTF8Encoding]::new($false))
+        Git-Wiki @('-C',$work,'add','--',$file) | Out-Host
+    }
     $name = (Git-Wiki @('-C',$root,'var','GIT_AUTHOR_IDENT')).Trim()
     if ($name -notmatch '^(.+) <([^>]+)> ') { throw 'Cannot resolve Git author identity.' }
     Git-Wiki @('-C',$work,'-c',"user.name=$($Matches[1])",'-c',"user.email=$($Matches[2])",'commit','-m',"docs: publish changelog for $BuildNumber") | Out-Host

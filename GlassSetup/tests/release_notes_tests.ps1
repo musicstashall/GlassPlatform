@@ -8,23 +8,23 @@ function Reject([scriptblock]$Action) {
     Assert $failed 'Expected validation failure.'
 }
 $summary = "- Improvement`n- Important compatibility warning"
-$wiki = "# Changelog`n`n## Unreleased`n`n### Fixed`n- Details`n`n## 2.0.0.0133`nOlder"
+$wiki = "<!-- Unreleased -->`n`n### Fixed`n- Details"
 $notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $wiki -PreviousTag 'v2.0.0.0133'
 Assert ($notes.Contains($summary)) 'Summary/warning was changed.'
-Assert ($notes.Contains('/wiki/Changelog#2000134')) 'Wrong Wiki anchor.'
+Assert ($notes.Contains('/wiki/Changelog-2.0.0.0134')) 'Wrong version page URL.'
 Assert ($notes.Contains('/compare/v2.0.0.0133...v2.0.0.0134')) 'Wrong compare URL.'
 Assert (-not $notes.Contains('- Details')) 'Detailed Wiki content leaked into release.'
 $first = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $wiki
 Assert (-not $first.Contains('/compare/')) 'First release must not invent a prior tag.'
 $crlf = $wiki.Replace("`n", "`r`n")
 Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $crlf | Out-Null
-foreach ($bad in @('## Unreleased-other', '### Unreleased')) {
+foreach ($bad in @('<!-- Unreleased -->-other', '#<!-- Unreleased -->')) {
     Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText "$bad`nWrong" }
 }
-foreach ($empty in @("## Unreleased`n", "## Unreleased`n<!-- TODO -->`n### Fixed`n")) {
+foreach ($empty in @("<!-- Unreleased -->`n", "<!-- Unreleased -->`n<!-- TODO -->`n### Fixed`n")) {
     Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $empty }
 }
-Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText ($wiki + "`n## Unreleased`nDuplicate") }
+Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText ($wiki + "`n<!-- Unreleased -->`nDuplicate") }
 foreach ($badSummary in @('Only one paragraph', '- One point', "- 1`n- 2`n- 3`n- 4`n- 5`n- 6", (('- ' + ('x' * 3000)) + "`n- two"))) {
     Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $badSummary -WikiText $wiki }
 }
@@ -33,13 +33,23 @@ Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -Wiki
 $unicode = '- ' + [char]0x0418 + [char]0x0441 + [char]0x043F + "`n- Fix"
 $notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $unicode -WikiText $wiki
 Assert ($notes.Contains($unicode)) 'Unicode text was not preserved.'
-Write-Host 'PASS: release summary, exact Wiki sections, anchors, comparison, warnings, Unicode and fail-closed validation'
+Write-Host 'PASS: release summary, Unreleased validation, version pages, comparison, warnings, Unicode and fail-closed validation'
 
 $converted = Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText $wiki
-Assert ($converted.Contains("## Unreleased`n`n## 2.0.0.0134`n")) 'Missing new version or reset section.'
+Assert (-not ($converted -match '(?m)^# ' )) 'Duplicate page title.'
 Assert ($converted.Contains("### Fixed`n- Details")) 'Lost pending changes.'
-Assert ($converted.EndsWith("## 2.0.0.0133`nOlder")) 'Historical content changed.'
-Reject { Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText $converted }
-Reject { Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText ("## 2.0.0.0134`nAlready exists`n" + $wiki) }
-Reject { Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText ("## 2.0.0.0133`nOlder`n" + $wiki) }
-Write-Host 'PASS: Unreleased promotion, reset, existing version guard and historical preservation'
+Reject { Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText ($wiki + "`n## 2.0.0.0133`nOlder") }
+$index = "# History`n<!-- releases -->`n- [Older](Changelog-2.0.0.0133)`n"
+$sidebar = "- [History](Changelog)`n  <!-- releases -->`n  - [Older](Changelog-2.0.0.0133)`n"
+$pages = Get-GlassChangelogPages -BuildNumber '2.0.0.0134' -WikiText $wiki -IndexText $index -SidebarText $sidebar
+Assert ($pages.Count -eq 4) 'Expected four files in one commit.'
+Assert ($pages['Changelog-2.0.0.0134.md'] -ceq $converted) 'Release content changed.'
+Assert ($pages['Changelog-Unreleased.md'] -ceq "<!-- Unreleased -->`n") 'Pending page not reset.'
+Assert ($pages['Changelog.md'].Contains("<!-- releases -->`n- [2.0.0.0134](Changelog-2.0.0.0134)")) 'Index missing new release.'
+Assert ($pages['_Sidebar.md'].Contains("<!-- releases -->`n  - [2.0.0.0134](Changelog-2.0.0.0134)")) 'Sidebar missing new release.'
+Assert ($pages['Changelog.md'].EndsWith("- [Older](Changelog-2.0.0.0133)`n")) 'Old navigation changed.'
+Reject { Get-GlassChangelogPages -BuildNumber '2.0.0.0134' -WikiText $wiki -IndexText '# No marker' -SidebarText $sidebar }
+Reject { Get-GlassChangelogPages -BuildNumber '2.0.0.0134' -WikiText $wiki -IndexText ($index + '<!-- releases -->') -SidebarText $sidebar }
+Reject { Get-GlassChangelogPages -BuildNumber '2.0.0.0134' -WikiText $wiki -IndexText $pages['Changelog.md'] -SidebarText $sidebar }
+Reject { Get-GlassChangelogPages -BuildNumber '2.0.0.0134' -WikiText $pages['Changelog-Unreleased.md'] -IndexText $index -SidebarText $sidebar }
+Write-Host 'PASS: separate release page, pending reset, navigation, history preservation and duplicate guards'
