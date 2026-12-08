@@ -80,7 +80,15 @@ try {
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Shared\scripts\Invoke-GlassSign.ps1') -Mode Verify -Policy Require -Thumbprint $thumbprint -RequireFiles -Paths ($snapshotPaths -join ';')
     if ($LASTEXITCODE -ne 0) { throw 'Signature verification failed.' }
     $manifestPath = Join-Path $work 'version.json'
-    & (Join-Path $PSScriptRoot 'New-ReleaseCatalog.ps1') -PackageDirectory $work -ReleaseTag $tag -Products platform64,platform32,settings64,settings32,openglassResources -IncludeSetup -OutputPath $manifestPath
+    # Isolate Windows Installer COM handles: process exit releases MSI locks before cleanup.
+    # -File cannot marshal the Products array on Windows PowerShell 5.1. Use an
+    # encoded command with escaped literals (also handles spaces/apostrophes in paths).
+    $catalogScript = Join-Path $PSScriptRoot 'New-ReleaseCatalog.ps1'
+    $catalogCommand = "& '{0}' -PackageDirectory '{1}' -ReleaseTag '{2}' -Products @('platform64','platform32','settings64','settings32','openglassResources') -IncludeSetup -OutputPath '{3}'" -f $catalogScript.Replace("'", "''"), $work.Replace("'", "''"), $tag.Replace("'", "''"), $manifestPath.Replace("'", "''")
+    $catalogCommand = '$ErrorActionPreference = "Stop"; ' + $catalogCommand
+    $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($catalogCommand))
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encodedCommand
+    if ($LASTEXITCODE -ne 0) { throw 'Release catalog generation failed.' }
     $catalog = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     foreach ($id in @('platform64','platform32','settings64','settings32')) {
         $product = @($catalog.products | Where-Object { $_.id -eq $id })
@@ -122,5 +130,11 @@ try {
     if ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
     throw
 } finally {
-    Remove-Item -LiteralPath $work -Recurse -Force
+    try {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop
+    } catch {
+        # Cleanup must not turn a successful publication into a reported failure,
+        # or mask the original error. Antivirus may briefly hold downloaded files.
+        Write-Warning "Temporary directory could not be fully removed: $work. $($_.Exception.Message)"
+    }
 }

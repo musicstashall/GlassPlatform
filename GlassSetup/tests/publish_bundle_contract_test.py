@@ -36,6 +36,24 @@ class PublishBundleContract(unittest.TestCase):
         self.assertTrue(re.search(pattern, text)[1].strip())
         self.assertIsNone(re.search(pattern, '## [2.0.0.01330]\nWrong version'))
 
+    def test_catalog_process_and_cleanup(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertNotIn("& (Join-Path $PSScriptRoot 'New-ReleaseCatalog.ps1')", source)
+        launch = source.index('& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand')
+        check = source.index("if ($LASTEXITCODE -ne 0) { throw 'Release catalog generation failed.' }")
+        read = source.index('$catalog = Get-Content')
+        self.assertLess(launch, check)
+        self.assertLess(check, read)
+        self.assertIn('[Text.Encoding]::Unicode.GetBytes($catalogCommand)', source)
+        for value in ('$catalogScript', '$work', '$tag', '$manifestPath'):
+            self.assertIn(value + '.Replace("\'", "\'\'")', source)
+        cleanup = source[source.index('} finally {'):]
+        self.assertIn('try {', cleanup)
+        self.assertIn('-ErrorAction Stop', cleanup)
+        self.assertIn('} catch {', cleanup)
+        self.assertIn('Write-Warning', cleanup)
+        self.assertNotIn('throw', cleanup)
+
     def test_safety_gates(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text(encoding='utf-8')
         source.encode('ascii')  # Windows PowerShell 5.1 without BOM
