@@ -1,5 +1,6 @@
 """Source-level safety gates; not an end-to-end Windows/GitHub publication test."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,24 @@ class PublishBundleContract(unittest.TestCase):
                 self.assertIn('if ([string]::IsNullOrWhiteSpace($PackageDirectory))', source)
                 self.assertLess(source.index("$ErrorActionPreference = 'Stop'"),
                                 source.index('$PackageDirectory = Join-Path'))
+
+    def test_changelog_headings(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        # Exercise the actual pattern from the script; Python uses \Z for .NET's \z.
+        parts = re.search(r"\$pattern = '([^']*)' \+ \[regex\]::Escape\(\$BuildNumber\) \+ '([^']*)'", source)
+        self.assertIsNotNone(parts)
+        pattern = (parts[1] + re.escape('2.0.0.0133') + parts[2]).replace(r'\z', r'\Z')
+        for heading in ('## [2.0.0.0133]', r'## \[2.0.0.0133]',
+                        r'## \[2.0.0.0133\]', '## [2.0.0.0133] - 2026-12-08'):
+            for newline in ('\n', '\r\n'):
+                with self.subTest(heading=heading, newline=newline):
+                    text = newline.join([heading, '', 'Release notes', '', '## [2.0.0.0131]', 'Old notes'])
+                    match = re.search(pattern, text)
+                    self.assertIsNotNone(match)
+                    self.assertEqual(match[1].strip(), 'Release notes')
+        text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+        self.assertTrue(re.search(pattern, text)[1].strip())
+        self.assertIsNone(re.search(pattern, '## [2.0.0.01330]\nWrong version'))
 
     def test_safety_gates(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text(encoding='utf-8')
