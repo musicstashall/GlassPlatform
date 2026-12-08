@@ -441,6 +441,10 @@ internal static class FeedbackDialogService
                 {
                     Extensions = [".dmp"],
                     DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
+                },
+                new ExecutableFilePickerExtensionFilterItem
+                {
+                    DisplayName = GlassSettingsResources.Get("Attach_FilePickerAllFiles")
                 }
             ]);
 
