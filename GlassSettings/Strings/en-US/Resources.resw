@@ -1212,6 +1212,8 @@
   <data name="Crashes_ShowInFolder" xml:space="preserve"><value>Show in folder</value></data>
   <data name="Home_CardRecommended" xml:space="preserve"><value>Recommended settings</value></data>
   <data name="Home_CardRecommendedDesc" xml:space="preserve"><value>Recently and frequently used settings</value></data>
+  <data name="Feedback_Unavailable" xml:space="preserve"><value>This feature is not implemented yet. Please contact us in the</value></data>
+  <data name="Feedback_TelegramChat" xml:space="preserve"><value>Telegram chat</value></data>
   <data name="Feedback_Title" xml:space="preserve"><value>Report a problem</value></data>
   <data name="Feedback_Category" xml:space="preserve"><value>Report type</value></data>
   <data name="Feedback_CategoryBug" xml:space="preserve"><value>Bug or crash</value></data>

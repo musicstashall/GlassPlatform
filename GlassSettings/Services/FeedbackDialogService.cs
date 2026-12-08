@@ -3,6 +3,7 @@ using GlassSettings.Strings;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 
 namespace GlassSettings.Services;
 
@@ -24,7 +25,7 @@ internal static class FeedbackDialogService
         {
             if (!FeedbackEndpoint.IsConfigured)
             {
-                GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
+                await ShowUnavailableAsync().ConfigureAwait(true);
                 return;
             }
 
@@ -211,6 +212,28 @@ internal static class FeedbackDialogService
         {
             _isShowing = false;
         }
+    }
+
+    private static Task<HostedDialogResult> ShowUnavailableAsync()
+    {
+        var message = CreateText(string.Empty, "BodyTextBlockStyle");
+        message.Inlines.Add(new Run
+        {
+            Text = GlassSettingsResources.Get("Feedback_Unavailable") + " "
+        });
+        var chatLink = new Hyperlink();
+        chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
+        chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
+        message.Inlines.Add(chatLink);
+
+        return HostedDialogService.ShowAsync(new HostedDialogSpec
+        {
+            Title = GlassSettingsResources.Get("Feedback_Title"),
+            Body = HostedDialogLayout.WrapBodyWithContentPadding(message),
+            Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close")),
+            MinWidth = CompactDialogMinWidth,
+            MaxWidth = 680
+        });
     }
 
     /// <summary>Выбранный минидамп и явное согласие на его отправку.</summary>
