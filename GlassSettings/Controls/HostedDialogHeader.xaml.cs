@@ -22,6 +22,12 @@ public sealed partial class HostedDialogHeader : UserControl
         set => TitleText.Text = value;
     }
 
+    public bool IsCloseButtonEnabled
+    {
+        get => CloseButton.IsEnabled;
+        set => CloseButton.IsEnabled = value;
+    }
+
     public void ApplyLocalizedStrings()
     {
         var closeLabel = GlassSettingsResources.Get("Dialog_Close");

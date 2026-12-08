@@ -1103,7 +1103,11 @@ public sealed partial class MainWindow : Window
         Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? showChildDialogWithContext = null)
     {
         var dialogPad = GetHostedDialogPadding();
-        var header = new HostedDialogHeader { Title = spec.Title };
+        var header = new HostedDialogHeader
+        {
+            Title = spec.Title,
+            IsCloseButtonEnabled = spec.IsCloseButtonEnabled
+        };
         header.CloseRequested += (_, _) => CloseHostedDialog(HostedDialogResult.Dismissed);
         header.Margin = new Thickness(dialogPad.Left, 0, dialogPad.Right, 4);
 
@@ -1231,6 +1235,8 @@ public sealed partial class MainWindow : Window
             footerBar.Children.Add(footerBand);
 
             var footerChrome = new StackPanel { Spacing = 0 };
+            if (spec.FooterNotice is { } notice)
+                footerChrome.Children.Add(notice);
             footerChrome.Children.Add(footerDivider);
             footerChrome.Children.Add(footerBar);
             Grid.SetRow(footerChrome, 2);

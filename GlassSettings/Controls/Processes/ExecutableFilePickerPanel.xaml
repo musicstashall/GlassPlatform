@@ -446,6 +446,7 @@
                         DoubleTapped="FileListView_OnDoubleTapped"
                         SelectionChanged="FileListView_OnSelectionChanged"
                         SelectionMode="Single"
+                        KeyDown="FileListView_OnKeyDown"
                         VerticalAlignment="Stretch" />
                     <TextBlock
                         x:Name="EmptyText"

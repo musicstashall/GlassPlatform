@@ -169,13 +169,14 @@ public static class ExecutableFilePickerCatalog
         if (!IsValidDirectory(path))
             return false;
 
+        var visibility = ExecutableFilePickerVisibility.Read();
         try
         {
             foreach (var dir in Directory.EnumerateDirectories(path))
             {
                 try
                 {
-                    if ((File.GetAttributes(dir) & FileAttributes.Hidden) != 0)
+                    if (!visibility.IsVisible(File.GetAttributes(dir)))
                         continue;
 
                     return true;
@@ -348,6 +349,7 @@ public static class ExecutableFilePickerCatalog
         if (!IsValidDirectory(path))
             return items;
 
+        var visibility = ExecutableFilePickerVisibility.Read();
         try
         {
             foreach (var dir in Directory.EnumerateDirectories(path))
@@ -358,7 +360,7 @@ public static class ExecutableFilePickerCatalog
                     if (string.IsNullOrEmpty(name))
                         continue;
 
-                    if ((File.GetAttributes(dir) & FileAttributes.Hidden) != 0)
+                    if (!visibility.IsVisible(File.GetAttributes(dir)))
                         continue;
 
                     DateTime? modifiedUtc = null;
@@ -394,6 +396,9 @@ public static class ExecutableFilePickerCatalog
                 {
                     var name = Path.GetFileName(file);
                     if (string.IsNullOrEmpty(name))
+                        continue;
+
+                    if (!visibility.IsVisible(File.GetAttributes(file)))
                         continue;
 
                     var extension = Path.GetExtension(file);
@@ -433,6 +438,7 @@ public static class ExecutableFilePickerCatalog
         if (!IsValidDirectory(path))
             return items;
 
+        var visibility = ExecutableFilePickerVisibility.Read();
         try
         {
             foreach (var dir in Directory.EnumerateDirectories(path))
@@ -443,7 +449,7 @@ public static class ExecutableFilePickerCatalog
                     if (string.IsNullOrEmpty(name))
                         continue;
 
-                    if ((File.GetAttributes(dir) & FileAttributes.Hidden) != 0)
+                    if (!visibility.IsVisible(File.GetAttributes(dir)))
                         continue;
 
                     DateTime? modifiedUtc = null;

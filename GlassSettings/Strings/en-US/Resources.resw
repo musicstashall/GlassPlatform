@@ -1212,6 +1212,8 @@
   <data name="Crashes_ShowInFolder" xml:space="preserve"><value>Show in folder</value></data>
   <data name="Home_CardRecommended" xml:space="preserve"><value>Recommended settings</value></data>
   <data name="Home_CardRecommendedDesc" xml:space="preserve"><value>Recently and frequently used settings</value></data>
+  <data name="Feedback_Unavailable" xml:space="preserve"><value>This feature is not implemented yet. Please contact us in the</value></data>
+  <data name="Feedback_TelegramChat" xml:space="preserve"><value>Telegram chat</value></data>
   <data name="Feedback_Title" xml:space="preserve"><value>Report a problem</value></data>
   <data name="Feedback_Category" xml:space="preserve"><value>Report type</value></data>
   <data name="Feedback_CategoryBug" xml:space="preserve"><value>Bug or crash</value></data>
@@ -1314,24 +1316,24 @@
   <data name="Support_Adjacent_How1" xml:space="preserve"><value>How adjacent windows inherit the taskbar style</value></data>
   <data name="Support_Adjacent_Set1" xml:space="preserve"><value>Keep Start and flyouts in the taskbar style</value></data>
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>A separate style for Popup, Preview, Menu and Tooltip</value></data>
-  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the problem or suggestion. The report goes to the team's private Telegram chat. A minidump is optional.</value></data>
+  <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the problem or suggestion. The report goes to the team's private Telegram chat. Attachments are optional.</value></data>
   <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
-  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got.</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Describe the problem: what you did and what happened. Drag any relevant files into this field to attach them.</value></data>
   <data name="Feedback_SystemPreview" xml:space="preserve"><value>Sent with the report</value></data>
   <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows version, architecture, and product versions</value></data>
   <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Versions and architecture only. File paths and device names are not sent.</value></data>
   <data name="Feedback_HintServer" xml:space="preserve"><value>If sending fails, the form stays open with your entries.</value></data>
   <data name="Feedback_Submit" xml:space="preserve"><value>Send report</value></data>
   <data name="Feedback_Sending" xml:space="preserve"><value>Sending…</value></data>
-  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Minidump</value></data>
+  <data name="Feedback_DumpHeader" xml:space="preserve"><value>Attachments:</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
-  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Choose a minidump</value></data>
+  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Select attachment</value></data>
   <data name="Feedback_DumpFilter" xml:space="preserve"><value>Crash dumps (*.dmp)</value></data>
   <data name="Feedback_DumpClear" xml:space="preserve"><value>Remove</value></data>
   <data name="Feedback_DumpConsent" xml:space="preserve"><value>I agree to send this dump</value></data>
   <data name="Feedback_DumpConsentTip" xml:space="preserve"><value>A dump may contain memory fragments. The server does not analyse it; the file stays in the team's private chat.</value></data>
-  <data name="Feedback_DumpWarning" xml:space="preserve"><value>A dump may contain application memory data. Send it only if that is acceptable; the local copy is kept.</value></data>
+  <data name="Feedback_DumpWarning" xml:space="preserve"><value>Attach screenshots, process crash minidumps, or other useful files to your message (size may be limited)</value></data>
   <data name="Feedback_DumpInvalidTitle" xml:space="preserve"><value>Unsupported file</value></data>
   <data name="Feedback_DumpInvalid" xml:space="preserve"><value>Choose a Windows minidump (.dmp with the MDMP signature) between 32 bytes and 32 MiB.</value></data>
   <data name="Feedback_SentTitle" xml:space="preserve"><value>Report sent</value></data>
@@ -1354,4 +1356,8 @@
   <data name="Home_QrSber" xml:space="preserve"><value>Sber</value></data>
   <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
   <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
+  <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Attachments may contain personal data. Review files before sending.</value></data>
+  <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Sending multiple or arbitrary files requires a bot update. All attachments remain in the form.</value></data>
+  <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Could not paste the clipboard image. Try copying it again.</value></data>
+  <data name="Feedback_DropFailed" xml:space="preserve"><value>Could not add the dropped files. Try using the file picker.</value></data>
 </root>

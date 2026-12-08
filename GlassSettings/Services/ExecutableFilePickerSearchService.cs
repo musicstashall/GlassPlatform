@@ -33,18 +33,14 @@ internal static class ExecutableFilePickerSearchService
         if (!ExecutableFilePickerCatalog.IsValidDirectory(normalized) || string.IsNullOrWhiteSpace(query))
             return items;
 
+        var visibility = ExecutableFilePickerVisibility.Read();
         var normalizedQuery = query.Trim();
-        var enumerateOptions = new EnumerationOptions
-        {
-            RecurseSubdirectories = options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System
-        };
 
         IEnumerable<string> files;
         try
         {
-            files = Directory.EnumerateFiles(normalized, "*", enumerateOptions);
+            files = visibility.EnumeratePaths(normalized, foldersOnly: false,
+                recursive: options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders, cancellationToken: cancellationToken);
         }
         catch
         {
@@ -79,7 +75,7 @@ internal static class ExecutableFilePickerSearchService
                 var file = enumerator.Current;
                 try
                 {
-                    if ((File.GetAttributes(file) & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+                    if (!visibility.IsVisible(File.GetAttributes(file)))
                         continue;
 
                     var name = Path.GetFileName(file);
@@ -157,18 +153,14 @@ internal static class ExecutableFilePickerSearchService
         if (!ExecutableFilePickerCatalog.IsValidDirectory(normalized) || string.IsNullOrWhiteSpace(query))
             return items;
 
+        var visibility = ExecutableFilePickerVisibility.Read();
         var normalizedQuery = query.Trim();
-        var enumerateOptions = new EnumerationOptions
-        {
-            RecurseSubdirectories = options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System
-        };
 
         IEnumerable<string> directories;
         try
         {
-            directories = Directory.EnumerateDirectories(normalized, "*", enumerateOptions);
+            directories = visibility.EnumeratePaths(normalized, foldersOnly: true,
+                recursive: options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders, cancellationToken: cancellationToken);
         }
         catch
         {
@@ -203,7 +195,7 @@ internal static class ExecutableFilePickerSearchService
                 var dir = enumerator.Current;
                 try
                 {
-                    if ((File.GetAttributes(dir) & (FileAttributes.Hidden | FileAttributes.System)) != 0)
+                    if (!visibility.IsVisible(File.GetAttributes(dir)))
                         continue;
 
                     var name = Path.GetFileName(dir);
