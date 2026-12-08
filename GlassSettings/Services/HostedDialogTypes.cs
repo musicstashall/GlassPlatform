@@ -30,6 +30,8 @@ public sealed class HostedDialogSpec
 
     public double? MaxHeight { get; init; }
 
+    public bool FitHeightToContent { get; init; }
+
     /// <summary>Если false — шторой управляет вызывающий код (Push до ShowAsync, Pop после).</summary>
     public bool ManageOverlay { get; init; } = true;
 

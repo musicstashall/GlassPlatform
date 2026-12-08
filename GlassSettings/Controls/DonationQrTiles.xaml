@@ -5,12 +5,145 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     HorizontalAlignment="Stretch"
     HorizontalContentAlignment="Stretch">
-    <StackPanel x:Name="RootPanel" Spacing="12" HorizontalAlignment="Center">
-        <StackPanel
-            x:Name="TilesHost"
-            Orientation="Horizontal"
-            HorizontalAlignment="Center"
-            Spacing="12" />
-        <HyperlinkButton x:Name="SiteLink" Padding="0" Click="SiteLink_OnClick" HorizontalAlignment="Center" />
+    <UserControl.Resources>
+        <x:Double x:Key="DonationPivotHeaderFontSize">18</x:Double>
+        <Style x:Key="DonationCaptionStyle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel MaxWidth="410" Padding="0,0,0,4" Spacing="8">
+        <TextBlock
+            x:Name="ThanksText"
+            Style="{StaticResource DonationCaptionStyle}"
+            FontWeight="SemiBold"
+            CharacterSpacing="85"
+            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Center">
+            <TextBlock
+                x:Name="IntroText"
+                VerticalAlignment="Center"
+                Style="{StaticResource DonationCaptionStyle}" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <TextBlock
+                    x:Name="HowToText"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <Button
+                    x:Name="HelpButton"
+                    Width="24"
+                    Height="24"
+                    MinWidth="0"
+                    MinHeight="0"
+                    Padding="0"
+                    HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                    Content="!"
+                    CornerRadius="12"
+                    FontWeight="SemiBold">
+                    <Button.Flyout>
+                        <Flyout x:Name="HelpFlyout" Placement="Bottom" LightDismissOverlayMode="Off">
+                            <TextBlock x:Name="HelpText" MaxWidth="300" TextWrapping="Wrap" />
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+        </Grid>
+        <TextBlock x:Name="DisclaimerText" Style="{StaticResource DonationCaptionStyle}" />
+        <Pivot
+            x:Name="MethodTabs"
+            Margin="0,8,0,8"
+            HorizontalAlignment="Stretch"
+            IsHeaderItemsCarouselEnabled="False">
+            <Pivot.Resources>
+                <Style TargetType="PivotHeaderItem" BasedOn="{StaticResource GlassSettingsPivotHeaderItemStyle}">
+                    <Setter Property="FontSize" Value="{StaticResource DonationPivotHeaderFontSize}" />
+                </Style>
+            </Pivot.Resources>
+            <PivotItem x:Name="SberTab" />
+            <PivotItem x:Name="OzonTab">
+                <PivotItem.Header>
+                    <StackPanel x:Name="OzonHeader" Orientation="Horizontal" Spacing="4">
+                        <TextBlock
+                            x:Name="OzonLabel"
+                            FontSize="{StaticResource DonationPivotHeaderFontSize}"
+                            VerticalAlignment="Center" />
+                        <Border Background="#2165B98E" BorderBrush="#5565B98E" BorderThickness="1" CornerRadius="9" Padding="4,1">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <Image
+                                    Width="15"
+                                    Height="13"
+                                    Source="ms-appx:///Assets/sbp.png"
+                                    Stretch="Uniform"
+                                    AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="SbpLabel" FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </PivotItem.Header>
+            </PivotItem>
+            <PivotItem x:Name="YouMoneyTab" />
+        </Pivot>
+        <Grid>
+            <StackPanel x:Name="MethodContent" Spacing="8">
+                <Border
+                    Width="190"
+                    Height="190"
+                    Padding="5"
+                    HorizontalAlignment="Center"
+                    Background="#FFF8FAFC"
+                    BorderBrush="#FFE5EAF3"
+                    BorderThickness="1"
+                    CornerRadius="18">
+                    <Grid>
+                        <Image x:Name="ScanQr" Stretch="Uniform" Visibility="Collapsed" />
+                        <HyperlinkButton
+                            x:Name="QrLink"
+                            Padding="0"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
+                            CornerRadius="12"
+                            Click="OpenPayment_OnClick"
+                            Visibility="Collapsed">
+                            <Image x:Name="LinkedQr" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw" />
+                        </HyperlinkButton>
+                        <ProgressRing x:Name="QrProgress" Width="22" Height="22" />
+                        <TextBlock
+                            x:Name="QrStatus"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource DonationCaptionStyle}"
+                            Foreground="#FF344056"
+                            Visibility="Collapsed" />
+                    </Grid>
+                </Border>
+                <TextBlock
+                    x:Name="InstructionText"
+                    MinHeight="32"
+                    Style="{StaticResource DonationCaptionStyle}"
+                    VerticalAlignment="Center" />
+                <Grid MinHeight="30">
+                    <HyperlinkButton
+                        x:Name="PaymentLink"
+                        Padding="12,4"
+                        HorizontalAlignment="Center"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="15"
+                        FontSize="12"
+                        Click="OpenPayment_OnClick"
+                        Visibility="Collapsed" />
+                </Grid>
+            </StackPanel>
+        </Grid>
+        <TextBlock x:Name="PurposeText" Style="{StaticResource DonationCaptionStyle}" />
+        <TextBlock x:Name="MinimumText" Style="{StaticResource DonationCaptionStyle}" />
     </StackPanel>
 </UserControl>

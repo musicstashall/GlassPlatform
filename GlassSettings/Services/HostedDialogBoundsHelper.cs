@@ -25,26 +25,26 @@ public static class HostedDialogBoundsHelper
         double? minWidthOverride = null)
     {
         var requestedMinWidth = minWidthOverride ?? requested.MinWidth;
+        var requestedMaxHeight = requested.MaxHeight ?? double.PositiveInfinity;
+        var hasFixedHeight = requested.MaxHeight.HasValue && !requested.FitHeightToContent;
 
         if (availableWidth <= 0 || availableHeight <= 0)
         {
-            var fallbackHeight = requested.MaxHeight ?? double.NaN;
             return new HostedDialogEffectiveBounds
             {
                 EffectiveMinWidth = requestedMinWidth,
                 EffectiveMaxWidth = requested.MaxWidth,
                 EffectiveWidth = requested.MaxWidth,
-                EffectiveMaxHeight = requested.MaxHeight ?? double.PositiveInfinity,
-                EffectiveHeight = fallbackHeight
+                EffectiveMaxHeight = requestedMaxHeight,
+                EffectiveHeight = hasFixedHeight ? requestedMaxHeight : double.NaN
             };
         }
 
         var effectiveMaxWidth = Math.Min(requested.MaxWidth, availableWidth);
-        var requestedMaxHeight = requested.MaxHeight ?? double.PositiveInfinity;
         var effectiveMaxHeight = Math.Min(requestedMaxHeight, availableHeight);
         var effectiveMinWidth = Math.Min(requestedMinWidth, effectiveMaxWidth);
         var effectiveWidth = effectiveMaxWidth;
-        var effectiveHeight = requested.MaxHeight.HasValue ? effectiveMaxHeight : double.NaN;
+        var effectiveHeight = hasFixedHeight ? effectiveMaxHeight : double.NaN;
 
         return new HostedDialogEffectiveBounds
         {

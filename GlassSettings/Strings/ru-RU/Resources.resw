@@ -249,11 +249,31 @@
   <data name="Dialog_UnsavedChangesExitTitle" xml:space="preserve"><value>Выйти без сохранения?</value></data>
   <data name="Dialog_UnsavedChangesExitBody" xml:space="preserve"><value>Есть несохранённые изменения. Они будут отменены, и реестр останется без изменений.</value></data>
   <data name="Dialog_UnsavedChangesExitConfirm" xml:space="preserve"><value>Выйти</value></data>
-  <data name="Dialog_DonationBody1" xml:space="preserve"><value>Glass — некоммерческий проект глубокой кастомизации интерфейса Windows (преемник Black Window Manager). Платформа, настройки и сопутствующие модули распространяются бесплатно.</value></data>
-  <data name="Dialog_DonationBody2" xml:space="preserve"><value>Разработка, тестирование на разных сборках Windows и ответы пользователям требуют времени. Добровольный донат помогает продолжать работу над проектом и выпускать обновления.</value></data>
-  <data name="Dialog_DonationBody3" xml:space="preserve"><value>Способы поддержки и актуальные реквизиты публикуются автором в официальных каналах проекта. Донат не даёт доступа к дополнительным функциям — это способ сказать «спасибо» за труд.</value></data>
-  <data name="Dialog_DonationThanks" xml:space="preserve"><value>Спасибо, что пользуетесь Glass!</value></data>
-  <data name="Dialog_DonationTitle" xml:space="preserve"><value>Поддержка Glass</value></data>
+  <data name="Dialog_DonationTitle" xml:space="preserve"><value>Поддержать идею.</value></data>
+  <data name="Dialog_DonationThanks" xml:space="preserve"><value>СПАСИБО, ЧТО ВЫ РЯДОМ</value></data>
+  <data name="Dialog_DonationIntro" xml:space="preserve"><value>Выберите удобный способ.</value></data>
+  <data name="Dialog_DonationHowTo" xml:space="preserve"><value>Как использовать</value></data>
+  <data name="Dialog_DonationHelpName" xml:space="preserve"><value>Пояснение о способах поддержки</value></data>
+  <data name="Dialog_DonationHelpText" xml:space="preserve"><value>Способы поддержки: Ozon — оплата через СБП; Сбер — только сканирование QR-кода в приложении Сбера; ЮMoney — отсканируйте QR-код в приложении или перейдите по ссылке.</value></data>
+  <data name="Dialog_DonationDisclaimer" xml:space="preserve"><value>Донат — добровольная поддержка разработки, а не покупка лицензии.</value></data>
+  <data name="Dialog_DonationMethods" xml:space="preserve"><value>Способ поддержки</value></data>
+  <data name="Dialog_DonationSber" xml:space="preserve"><value>Сбер</value></data>
+  <data name="Dialog_DonationOzon" xml:space="preserve"><value>Ozon</value></data>
+  <data name="Dialog_DonationOzonBank" xml:space="preserve"><value>Ozon Банк</value></data>
+  <data name="Dialog_DonationSbp" xml:space="preserve"><value>СБП</value></data>
+  <data name="Dialog_DonationSbpName" xml:space="preserve"><value>Система быстрых платежей</value></data>
+  <data name="Dialog_DonationYouMoney" xml:space="preserve"><value>ЮMoney</value></data>
+  <data name="Dialog_DonationSberInstruction" xml:space="preserve"><value>Сканируйте QR-код в приложении Сбера.</value></data>
+  <data name="Dialog_DonationOzonInstruction" xml:space="preserve"><value>Оплатите через СБП по QR-коду или ссылке.</value></data>
+  <data name="Dialog_DonationYouMoneyInstruction" xml:space="preserve"><value>Сканируйте QR-код в приложении или откройте ссылку.</value></data>
+  <data name="Dialog_DonationQrName" xml:space="preserve"><value>Платёжный QR-код: {0}</value></data>
+  <data name="Dialog_DonationQrLinkTip" xml:space="preserve"><value>Открыть перевод через {0} в браузере</value></data>
+  <data name="Dialog_DonationQrUnavailable" xml:space="preserve"><value>QR-код недоступен</value></data>
+  <data name="Dialog_DonationMethodUnavailable" xml:space="preserve"><value>{0} · QR-код недоступен</value></data>
+  <data name="Dialog_DonationPaymentLink" xml:space="preserve"><value>Открыть платёжную ссылку ↗</value></data>
+  <data name="Dialog_DonationPaymentLinkTip" xml:space="preserve"><value>Открыть платёжную ссылку в браузере</value></data>
+  <data name="Dialog_DonationPurpose" xml:space="preserve"><value>Ваша поддержка помогает покрывать расходы на ИИ-сервисы, используемые в проектах разработчика.</value></data>
+  <data name="Dialog_DonationMinimum" xml:space="preserve"><value>При переводе введите любую сумму от 10 рублей.</value></data>
   <data name="Dialog_Understood" xml:space="preserve"><value>Понятно</value></data>
   <data name="Dialog_OpenGlassRootNoneTitle" xml:space="preserve"><value>Режим Root отключён</value></data>
   <data name="Dialog_OpenGlassRootNoneBody" xml:space="preserve"><value>Для работы OpenGlass выберите режим DWM: «Настройки Glass» → «Root-окна» → DWM.</value></data>
@@ -1354,13 +1374,6 @@
   <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>Сервер не подтвердил доставку заявки.</value></data>
   <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>Сервер обращений недоступен.</value></data>
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>Адрес сервера обращений не настроен.</value></data>
-  <data name="Home_QrCaption" xml:space="preserve"><value>Быстрый донат по QR-коду</value></data>
-  <data name="Home_QrHint" xml:space="preserve"><value>Введите сумму от 10 ₽: Сбер — только сканирование в приложении, Ozon — СБП, ЮMoney — QR или платёжная ссылка на сайте.</value></data>
-  <data name="Home_QrOpenSite" xml:space="preserve"><value>Способы поддержки на сайте</value></data>
-  <data name="Home_QrToolTip" xml:space="preserve"><value>Открыть раздел поддержки на сайте — там же инструкция по оплате.</value></data>
-  <data name="Home_QrSber" xml:space="preserve"><value>Сбер</value></data>
-  <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
-  <data name="Home_QrYouMoney" xml:space="preserve"><value>ЮMoney</value></data>
   <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Вложения могут содержать личные данные. Проверьте файлы перед отправкой.</value></data>
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Отправка нескольких или произвольных файлов станет доступна после обновления бота. Все вложения сохранены в форме.</value></data>
   <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Не удалось вставить изображение из буфера обмена. Попробуйте скопировать его ещё раз.</value></data>

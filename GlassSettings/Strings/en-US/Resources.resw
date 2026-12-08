@@ -246,11 +246,31 @@
   <data name="Dialog_UnsavedChangesExitTitle" xml:space="preserve"><value>Exit without saving?</value></data>
   <data name="Dialog_UnsavedChangesExitBody" xml:space="preserve"><value>There are unsaved changes. They will be reverted and the registry will remain unchanged.</value></data>
   <data name="Dialog_UnsavedChangesExitConfirm" xml:space="preserve"><value>Exit</value></data>
-  <data name="Dialog_DonationBody1" xml:space="preserve"><value>Glass is a non-commercial deep Windows UI customization project (successor to Black Window Manager). The platform, settings, and related modules are distributed free of charge.</value></data>
-  <data name="Dialog_DonationBody2" xml:space="preserve"><value>Development, testing on different Windows builds, and user support take time. Voluntary donations help continue the project and release updates.</value></data>
-  <data name="Dialog_DonationBody3" xml:space="preserve"><value>Support methods and current details are published by the author in official project channels. Donations do not unlock extra features — they are a way to say thank you.</value></data>
-  <data name="Dialog_DonationThanks" xml:space="preserve"><value>Thank you for using Glass!</value></data>
-  <data name="Dialog_DonationTitle" xml:space="preserve"><value>Support Glass</value></data>
+  <data name="Dialog_DonationTitle" xml:space="preserve"><value>Support the idea.</value></data>
+  <data name="Dialog_DonationThanks" xml:space="preserve"><value>THANK YOU FOR BEING HERE</value></data>
+  <data name="Dialog_DonationIntro" xml:space="preserve"><value>Choose your preferred method.</value></data>
+  <data name="Dialog_DonationHowTo" xml:space="preserve"><value>How to use</value></data>
+  <data name="Dialog_DonationHelpName" xml:space="preserve"><value>Payment method information</value></data>
+  <data name="Dialog_DonationHelpText" xml:space="preserve"><value>Payment methods: Ozon — pay via SBP; Sber — scan its QR code in the Sber app only; YouMoney — scan its QR code in the app or use the payment link.</value></data>
+  <data name="Dialog_DonationDisclaimer" xml:space="preserve"><value>A donation supports development voluntarily; it is not a license purchase.</value></data>
+  <data name="Dialog_DonationMethods" xml:space="preserve"><value>Support method</value></data>
+  <data name="Dialog_DonationSber" xml:space="preserve"><value>Sber</value></data>
+  <data name="Dialog_DonationOzon" xml:space="preserve"><value>Ozon</value></data>
+  <data name="Dialog_DonationOzonBank" xml:space="preserve"><value>Ozon Bank</value></data>
+  <data name="Dialog_DonationSbp" xml:space="preserve"><value>SBP</value></data>
+  <data name="Dialog_DonationSbpName" xml:space="preserve"><value>Fast Payment System</value></data>
+  <data name="Dialog_DonationYouMoney" xml:space="preserve"><value>YouMoney</value></data>
+  <data name="Dialog_DonationSberInstruction" xml:space="preserve"><value>Scan the QR code in the Sber app.</value></data>
+  <data name="Dialog_DonationOzonInstruction" xml:space="preserve"><value>Pay via SBP using the QR code or the link.</value></data>
+  <data name="Dialog_DonationYouMoneyInstruction" xml:space="preserve"><value>Scan the QR code in the app or open the link.</value></data>
+  <data name="Dialog_DonationQrName" xml:space="preserve"><value>Payment QR code: {0}</value></data>
+  <data name="Dialog_DonationQrLinkTip" xml:space="preserve"><value>Open the {0} transfer page in your browser</value></data>
+  <data name="Dialog_DonationQrUnavailable" xml:space="preserve"><value>QR code unavailable</value></data>
+  <data name="Dialog_DonationMethodUnavailable" xml:space="preserve"><value>{0} · QR code unavailable</value></data>
+  <data name="Dialog_DonationPaymentLink" xml:space="preserve"><value>Open payment link ↗</value></data>
+  <data name="Dialog_DonationPaymentLinkTip" xml:space="preserve"><value>Open the payment link in your browser</value></data>
+  <data name="Dialog_DonationPurpose" xml:space="preserve"><value>Your support helps cover the cost of AI services used in the developer’s projects.</value></data>
+  <data name="Dialog_DonationMinimum" xml:space="preserve"><value>When making a transfer, enter any amount of $1 or more.</value></data>
   <data name="Dialog_Understood" xml:space="preserve"><value>Got it</value></data>
   <data name="Dialog_OpenGlassRootNoneTitle" xml:space="preserve"><value>Root mode is disabled</value></data>
   <data name="Dialog_OpenGlassRootNoneBody" xml:space="preserve"><value>OpenGlass requires DWM root mode. Open Glass Settings → Root windows → DWM.</value></data>
@@ -1349,13 +1369,6 @@
   <data name="Feedback_Error_DeliveryFailed" xml:space="preserve"><value>The server did not confirm delivery.</value></data>
   <data name="Feedback_Error_Unavailable" xml:space="preserve"><value>The report server is unavailable.</value></data>
   <data name="Feedback_Error_NotConfigured" xml:space="preserve"><value>The report server address is not configured.</value></data>
-  <data name="Home_QrCaption" xml:space="preserve"><value>Quick donation by QR code</value></data>
-  <data name="Home_QrHint" xml:space="preserve"><value>Enter any amount from 10 RUB: Sber — in-app scanning only, Ozon — SBP, YouMoney — QR or payment link on the site.</value></data>
-  <data name="Home_QrOpenSite" xml:space="preserve"><value>Support options on the website</value></data>
-  <data name="Home_QrToolTip" xml:space="preserve"><value>Open the support section on the website for payment instructions.</value></data>
-  <data name="Home_QrSber" xml:space="preserve"><value>Sber</value></data>
-  <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
-  <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
   <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Attachments may contain personal data. Review files before sending.</value></data>
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Sending multiple or arbitrary files requires a bot update. All attachments remain in the form.</value></data>
   <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Could not paste the clipboard image. Try copying it again.</value></data>

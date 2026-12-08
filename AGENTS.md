@@ -25,7 +25,7 @@
 | Замороженные зоны | `ExplorerCompat/docs/frozen/explorer-xaml/*` — только чтение без явного запроса |
 | Частые задачи | новый/правка `*Hooks.cpp` |
 | План перед кодом | всегда, кроме явных мелочей |
-| Backup | `_backups/<YYYY-MM-DD_HHMM>/` |
+| Backup | `_backups/<YYYY-MM-DD_HHMM>/` — только если Git недоступен; при подключённом Git не делать (откат через Git) |
 | Сборка | x64 Debug из корня solution → `Build\x64\Debug\` |
 
 ## Модули
