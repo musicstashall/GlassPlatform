@@ -16,6 +16,8 @@ internal static class FeedbackDialogService
     // Временное отключение формы без удаления её функциональности.
     // Для восстановления: false и настроенный GlassFeedbackEndpoint.
     private static readonly bool ForceDisabled = false;
+    // ВРЕМЕННО: визуальная приёмка карточек в Disabled. После подтверждения вернуть false.
+    private static readonly bool AllowAttachmentTestingWhileDisabled = true;
 
     private enum DialogMode { Enabled, Disabled }
 
@@ -63,7 +65,7 @@ internal static class FeedbackDialogService
                 PlaceholderText = GlassSettingsResources.Get("Feedback_MessagePlaceholder"),
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
-                Height = 264,
+                Height = 214,
                 IsEnabled = !isDisabled,
                 IsTabStop = !isDisabled,
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
@@ -84,7 +86,7 @@ internal static class FeedbackDialogService
 
             var dump = new DumpSelection();
             var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled);
-            setDumpEnabled(!isDisabled);
+            setDumpEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             body.Children.Add(dumpRow);
 
             bool CanSubmit() => !isDisabled && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
@@ -109,7 +111,7 @@ internal static class FeedbackDialogService
             {
                 sending = value;
                 category.IsEnabled = text.IsEnabled = !isDisabled && !value;
-                setDumpEnabled(!isDisabled && !value);
+                setDumpEnabled((!isDisabled || AllowAttachmentTestingWhileDisabled) && !value);
                 progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
                 if (hostContext is not null)
                 {
@@ -235,10 +237,9 @@ internal static class FeedbackDialogService
 
         var message = CreateText(string.Empty, "BodyTextBlockStyle");
         message.TextAlignment = TextAlignment.Center;
-        message.HorizontalAlignment = HorizontalAlignment.Stretch;
+        message.HorizontalAlignment = HorizontalAlignment.Center;
         message.VerticalAlignment = VerticalAlignment.Center;
-        // На 150 px уже области ввода; наложение не меняет размеры поля.
-        message.Margin = new Thickness(75, 0, 75, 0);
+        message.Width = 250;
         message.Inlines.Add(new Run
         {
             Text = GlassSettingsResources.Get("Feedback_Unavailable") + " "
@@ -270,14 +271,51 @@ internal static class FeedbackDialogService
         CancellationToken cancellationToken,
         out Action<bool> setEnabled)
     {
-        var status = CreateText(string.Empty, "CaptionTextBlockStyle");
-        status.Visibility = Visibility.Collapsed;
-        status.TextWrapping = TextWrapping.Wrap;
-
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var clear = new Button
         {
-            Content = GlassSettingsResources.Get("Feedback_DumpClear"),
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        ToolTipService.SetToolTip(clear, GlassSettingsResources.Get("Feedback_DumpClear"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
+            clear, GlassSettingsResources.Get("Feedback_DumpClear"));
+
+        var fileName = CreateText(string.Empty, "CaptionTextBlockStyle");
+        fileName.VerticalAlignment = VerticalAlignment.Center;
+        fileName.TextTrimming = TextTrimming.CharacterEllipsis;
+        fileName.TextWrapping = TextWrapping.NoWrap;
+        var fileIcon = new ContentControl
+        {
+            Content = new SymbolIcon(Symbol.Document),
+            Width = 20,
+            Height = 20,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsTabStop = false
+        };
+        var cardContent = new Grid { ColumnSpacing = 8 };
+        cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cardContent.Children.Add(fileIcon);
+        Grid.SetColumn(fileName, 1);
+        cardContent.Children.Add(fileName);
+        Grid.SetColumn(clear, 2);
+        cardContent.Children.Add(clear);
+        var card = new Border
+        {
+            Child = cardContent,
+            Padding = new Thickness(8, 4, 4, 4),
+            CornerRadius = new CornerRadius(6),
+            Background = AppThemeVisualResolver.ResolveThemeBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = AppThemeVisualResolver.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            MaxWidth = 360,
             Visibility = Visibility.Collapsed
         };
 
@@ -287,13 +325,23 @@ internal static class FeedbackDialogService
             Visibility = Visibility.Collapsed
         };
         ToolTipService.SetToolTip(consent, GlassSettingsResources.Get("Feedback_DumpConsentTip"));
-        setEnabled = enabled => pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = enabled;
+        var attachmentsEnabled = false;
+        void UpdateEnabled()
+        {
+            pick.IsEnabled = clear.IsEnabled = attachmentsEnabled && !state.IsPicking;
+            // Тестовый доступ не снимает блокировку согласия и отправки в Disabled.
+            consent.IsEnabled = Mode == DialogMode.Enabled && attachmentsEnabled && !state.IsPicking;
+        }
+        setEnabled = enabled =>
+        {
+            attachmentsEnabled = enabled;
+            UpdateEnabled();
+        };
 
         void Refresh()
         {
             var hasDump = state.Path is not null;
-            status.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
-            clear.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
+            card.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             consent.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             state.Consent = hasDump && consent.IsChecked == true;
             refreshPrimary();
@@ -309,7 +357,7 @@ internal static class FeedbackDialogService
                 return;
 
             state.IsPicking = true;
-            pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = false;
+            UpdateEnabled();
             refreshPrimary();
             try
             {
@@ -330,15 +378,28 @@ internal static class FeedbackDialogService
 
                 consent.IsChecked = false;
                 state.Path = path;
-                status.Text = string.Concat(Path.GetFileName(path), " · ", CrashDumpCatalog.FormatSize(sizeBytes.Value));
+                fileName.Text = Path.GetFileName(path);
+                ToolTipService.SetToolTip(card, fileName.Text);
+                fileIcon.Content = new SymbolIcon(Symbol.Document);
                 Refresh();
+                try
+                {
+                    var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(fileName.Text, dispatcher).ConfigureAwait(true);
+                    if (!cancellationToken.IsCancellationRequested && state.Path == path && icon is not null)
+                        fileIcon.Content = new Image { Source = icon, Width = 20, Height = 20 };
+                }
+                catch (Exception ex)
+                {
+                    // Ошибка иконки не отменяет прикрепление: остаётся стандартная иконка документа.
+                    System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
+                }
             }
             finally
             {
                 state.IsPicking = false;
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    pick.IsEnabled = clear.IsEnabled = consent.IsEnabled = true;
+                    UpdateEnabled();
                     refreshPrimary();
                 }
             }
@@ -351,22 +412,14 @@ internal static class FeedbackDialogService
 
             state.Path = null;
             consent.IsChecked = false;
-            status.Text = string.Empty;
+            fileName.Text = string.Empty;
             Refresh();
         };
 
-        var buttons = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8
-        };
-        buttons.Children.Add(pick);
-        buttons.Children.Add(clear);
-
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
-        panel.Children.Add(status);
-        panel.Children.Add(buttons);
+        panel.Children.Add(pick);
+        panel.Children.Add(card);
         panel.Children.Add(consent);
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpWarning"), "CaptionTextBlockStyle", secondary: true));
 
