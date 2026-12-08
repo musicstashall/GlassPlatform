@@ -132,7 +132,6 @@ internal static class FeedbackDialogService
                     SecondaryButtonWidth = 108,
                     IsPrimaryEnabled = false
                 },
-                IsCloseButtonEnabled = !isDisabled,
                 DeferPrimaryCloseToHost = true,
                 MinWidth = CompactDialogMinWidth,
                 MaxWidth = 680,

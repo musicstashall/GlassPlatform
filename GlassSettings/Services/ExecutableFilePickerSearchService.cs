@@ -35,17 +35,12 @@ internal static class ExecutableFilePickerSearchService
 
         var visibility = ExecutableFilePickerVisibility.Read();
         var normalizedQuery = query.Trim();
-        var enumerateOptions = new EnumerationOptions
-        {
-            RecurseSubdirectories = options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders,
-            IgnoreInaccessible = true,
-            AttributesToSkip = visibility.AttributesToSkip
-        };
 
         IEnumerable<string> files;
         try
         {
-            files = Directory.EnumerateFiles(normalized, "*", enumerateOptions);
+            files = visibility.EnumeratePaths(normalized, foldersOnly: false,
+                recursive: options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders, cancellationToken: cancellationToken);
         }
         catch
         {
@@ -160,17 +155,12 @@ internal static class ExecutableFilePickerSearchService
 
         var visibility = ExecutableFilePickerVisibility.Read();
         var normalizedQuery = query.Trim();
-        var enumerateOptions = new EnumerationOptions
-        {
-            RecurseSubdirectories = options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders,
-            IgnoreInaccessible = true,
-            AttributesToSkip = visibility.AttributesToSkip
-        };
 
         IEnumerable<string> directories;
         try
         {
-            directories = Directory.EnumerateDirectories(normalized, "*", enumerateOptions);
+            directories = visibility.EnumeratePaths(normalized, foldersOnly: true,
+                recursive: options.Scope == ExecutableFilePickerSearchScope.AllNestedFolders, cancellationToken: cancellationToken);
         }
         catch
         {
