@@ -56,6 +56,23 @@ composition commit и синхронизацией client clip, что и у г�
   host-кисть в Light, ~88% итоговой плотности), сохраняя лёгкое размытие.
 - При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
   устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
+- **Windows 11, смена темы окна.** По документации Windows App SDK `MicaController` и
+  `DesktopAcrylicController` переключают Light/Dark сами — по `SystemBackdropConfiguration.Theme`,
+  — но теряют этот режим, как только изменено любое appearance-property (`TintColor`,
+  `TintOpacity`, `LuminosityOpacity`, `FallbackColor`); `ResetProperties()` возвращает системные
+  значения, уже вычисленные под прежнюю тему, и авто-режим не восстанавливает.
+
+  Раньше `GlassWindowBackdrop` всегда задавал `FallbackColor`, то есть сразу переводил контроллер
+  в ручной режим. После этого материал не следовал за темой, расходился с карточками и
+  «лечился» только перезапуском GlassSettings (новый объект → новый контроллер).
+
+  Теперь appearance-свойства не задаются вовсе: остаются системные значения, учитывающие тему
+  (включая battery saver). `ApplyThemeColors` только приводит
+  `SystemBackdropConfiguration.Theme` к текущей теме, а тема материала читается из
+  `ActualTheme` корня окна — того же элемента, по которому WinUI раскрашивает карточки.
+  Корень передаётся через `GlassWindowBackdrop.AttachThemeRoot` из
+  `WindowBackdropService.AttachStartupBackdrop` (Win10 — no-op: там тему ведут SWCA-сервисы),
+  и `ActualThemeChanged` этого корня двигает живой контроллер без пересоздания объекта.
 - Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
 - Hosted-диалог на Windows 10 использует почти непрозрачный solid chrome с альфой `#F5` в Light
   и `#F0` в Dark; на Windows 11 используется in-app Acrylic.

@@ -38,6 +38,9 @@ public static class WindowBackdropService
             {
                 var backdrop = new GlassWindowBackdrop(
                     win10 ? startupMode : AppWindowBackdropMode.Acrylic);
+                // Тот же корень, по которому WinUI считает ActualTheme карточек: материал окна
+                // получает тему из него, а не из реестра AppTheme.
+                backdrop.AttachThemeRoot(rootGrid);
                 window.SystemBackdrop = backdrop;
                 if (win10
                     ? backdrop.IsTargetConnected && !backdrop.NeedsSolidFallback
@@ -97,8 +100,9 @@ public static class WindowBackdropService
 
     /// <summary>
     /// Синхронизация подложки после смены темы (RootGrid.ActualThemeChanged): пока материал
-    /// активен — transparent root (сквозь него видно системный материал), иначе — solid текущей темы;
-    /// заодно пересчитывается FallbackColor контроллера.
+    /// активен — transparent root (сквозь него видно системный материал), иначе — solid текущей темы.
+    /// Тему самого материала двигает <see cref="GlassWindowBackdrop"/> из ActualThemeChanged корня;
+    /// appearance-свойства контроллера не трогаются, иначе он теряет авто-режим Light/Dark.
     /// </summary>
     public static void SyncRootBackground(Window window, Grid rootGrid)
     {

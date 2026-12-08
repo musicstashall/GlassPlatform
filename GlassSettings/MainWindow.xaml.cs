@@ -379,7 +379,7 @@ public sealed partial class MainWindow : Window
         catch { /* TitleBar API может быть недоступен */ }
         Title = SingleInstance.WindowTitle;
 
-        // Тема — до backdrop: FallbackColor контроллера берёт тон из неё.
+        // Тема — до backdrop: SystemBackdropConfiguration.Theme контроллера берёт тон из неё.
         ApplyWindowThemeFromRegistry();
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);

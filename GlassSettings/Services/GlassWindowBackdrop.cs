@@ -34,6 +34,35 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
     public GlassWindowBackdrop(AppWindowBackdropMode mode) => _mode = mode;
 
+    private FrameworkElement? _themeRoot;
+
+    /// <summary>
+    /// Привязать источник темы материала к корню окна — тому же элементу, от которого WinUI
+    /// вычисляет ActualTheme карточек. Вызывается до назначения SystemBackdrop, поэтому
+    /// первый же контроллер создаётся под верную тему.
+    /// </summary>
+    internal void AttachThemeRoot(FrameworkElement root)
+    {
+        // На Win10 тему ведёт Win10SwcaBackdropService, а корень темы контролов — ThemeSceneRoot,
+        // а не RootGrid: подписку там не ставим, чтобы не разойтись с ними.
+        if (_win10 || ReferenceEquals(_themeRoot, root))
+            return;
+
+        if (_themeRoot is not null)
+            _themeRoot.ActualThemeChanged -= OnThemeRootActualThemeChanged;
+
+        _themeRoot = root;
+        _themeRoot.ActualThemeChanged += OnThemeRootActualThemeChanged;
+        ApplyThemeColors();
+    }
+
+    /// <summary>
+    /// Смена темы корня окна — сигнал, который WinUI поднимает и для смены темы в системных
+    /// Параметрах, и для выбора AppTheme внутри GlassSettings. Обработчик обновляет живой
+    /// контроллер сразу, не дожидаясь перерисовки контролов.
+    /// </summary>
+    private void OnThemeRootActualThemeChanged(FrameworkElement sender, object args) => ApplyThemeColors();
+
     internal event EventHandler? TargetConnectionChanged;
 
     internal bool IsTargetConnected => _target is not null;
@@ -225,6 +254,19 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         return _win10Compositor = new Windows.UI.Composition.Compositor();
     }
 
+    /// <summary>
+    /// Тема материала окна. Источник — <c>ActualTheme</c> корня окна: ровно то значение, по
+    /// которому WinUI раскрашивает карточки, включая случаи, когда тема окна задана отдельно от
+    /// темы приложения. Реестр AppTheme используется только как фолбэк до подключения корня.
+    /// </summary>
+    private bool ResolveMaterialDarkTheme()
+    {
+        if (_themeRoot is not null && _themeRoot.ActualTheme != ElementTheme.Default)
+            return _themeRoot.ActualTheme == ElementTheme.Dark;
+
+        return AppThemeVisualResolver.ResolveIsDarkMode();
+    }
+
     private void SynchronizeConfigurationTheme()
     {
         if (_configuration is null)
@@ -232,7 +274,7 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
 
         try
         {
-            var theme = AppThemeVisualResolver.ResolveIsDarkMode()
+            var theme = ResolveMaterialDarkTheme()
                 ? SystemBackdropTheme.Dark
                 : SystemBackdropTheme.Light;
             if (_configuration.Theme != theme)
@@ -299,24 +341,22 @@ public sealed class GlassWindowBackdrop : SystemBackdrop
         ApplyThemeColors();
     }
 
+    /// <summary>
+    /// Синхронизация темы материала с темой окна.
+    /// <para>
+    /// appearance-свойства контроллера (TintColor/TintOpacity/LuminosityOpacity/FallbackColor)
+    /// здесь сознательно не выставляются: по контракту Windows App SDK контроллер переключает
+    /// Light/Dark сам по <c>SystemBackdropConfiguration.Theme</c>, но лишается этого режима,
+    /// как только любое из этих свойств изменено. Именно прежний <c>FallbackColor</c> и был
+    /// причиной бага на Windows 11: карточки меняли тему, а материал окна оставался прежним,
+    /// пока перезапуск не создавал контроллер заново.
+    /// </para>
+    /// Поэтому здесь задаётся только <c>SystemBackdropConfiguration.Theme</c> — системные
+    /// значения appearance-свойств учитывают тему сами.
+    /// </summary>
     private void ApplyThemeColors()
     {
-        var dark = AppThemeVisualResolver.ResolveIsDarkMode();
-        var fallback = dark
-            ? Color.FromArgb(255, 0x20, 0x20, 0x20)
-            : Color.FromArgb(255, 0xF3, 0xF3, 0xF3);
-
-        try
-        {
-            if (_mica is not null)
-                _mica.FallbackColor = fallback;
-            if (_acrylic is not null)
-                _acrylic.FallbackColor = fallback;
-        }
-        catch
-        {
-            // Кастомизация fallback не должна ронять окно.
-        }
+        SynchronizeConfigurationTheme();
     }
 
     private void ReleaseController()
