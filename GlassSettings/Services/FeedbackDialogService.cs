@@ -38,7 +38,9 @@ internal static class FeedbackDialogService
         _isShowing = true;
         try
         {
+            using var dropTrace = new FeedbackDropTrace();
             var isDisabled = Mode == DialogMode.Disabled;
+            dropTrace.Write("dialog.mode", $"disabled={isDisabled} attachmentTest={AllowAttachmentTestingWhileDisabled}");
 
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             var windowsVersion = FeedbackSystemInfo.GetWindowsVersion();
@@ -90,7 +92,7 @@ internal static class FeedbackDialogService
 
             using var attachments = new AttachmentSelection();
             var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
-                cancellationToken, ShowError, out var setAttachmentsEnabled, out var pasteImage, out var dropFiles, out var dropPaths);
+                cancellationToken, ShowError, dropTrace, out var setAttachmentsEnabled, out var pasteImage, out var dropFiles, out var dropPaths);
             setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             var lowerContent = new StackPanel { Spacing = 12 };
             lowerContent.Children.Add(attachmentsRow);
@@ -188,33 +190,63 @@ internal static class FeedbackDialogService
                 && (!isDisabled || AllowAttachmentTestingWhileDisabled) && !cancellationToken.IsCancellationRequested;
             bool CanDropFiles(DataPackageView data) => CanImportFiles() && data.Contains(StandardDataFormats.StorageItems);
 
+            string DropState() => $"sending={sending} busy={attachments.IsPicking} disabled={isDisabled} " +
+                $"test={AllowAttachmentTestingWhileDisabled} cancelled={cancellationToken.IsCancellationRequested}";
+
+            void OnDragEnter(object sender, DragEventArgs e) =>
+                dropTrace.Changed("winui.enter", $"source={e.OriginalSource?.GetType().Name} {DropState()}");
+            void OnDragLeave(object sender, DragEventArgs e) =>
+                dropTrace.Changed("winui.leave", DropState());
+
             void OnDragOver(object sender, DragEventArgs e)
             {
-                e.AcceptedOperation = CanDropFiles(e.DataView) ? DataPackageOperation.Copy : DataPackageOperation.None;
-                e.Handled = true;
+                try
+                {
+                    var storage = e.DataView.Contains(StandardDataFormats.StorageItems);
+                    var accepted = CanDropFiles(e.DataView);
+                    dropTrace.Changed("winui.over", $"storage={storage} accepted={accepted} " +
+                        $"source={e.OriginalSource?.GetType().Name} handledBefore={e.Handled} {DropState()}");
+                    e.AcceptedOperation = accepted ? DataPackageOperation.Copy : DataPackageOperation.None;
+                    e.Handled = true;
+                }
+                catch (Exception ex)
+                {
+                    dropTrace.Error("winui.over.error", ex);
+                    e.AcceptedOperation = DataPackageOperation.None;
+                    e.Handled = true;
+                }
             }
 
             async void OnDrop(object sender, DragEventArgs e)
             {
+                dropTrace.Write("winui.drop.enter", $"source={e.OriginalSource?.GetType().Name} {DropState()}");
                 e.Handled = true;
-                if (!CanDropFiles(e.DataView))
-                {
-                    e.AcceptedOperation = DataPackageOperation.None;
-                    return;
-                }
                 var deferral = e.GetDeferral();
                 try
                 {
+                    if (!CanDropFiles(e.DataView))
+                    {
+                        dropTrace.Write("winui.drop.reject", $"storage={e.DataView.Contains(StandardDataFormats.StorageItems)} {DropState()}");
+                        e.AcceptedOperation = DataPackageOperation.None;
+                        return;
+                    }
                     e.AcceptedOperation = DataPackageOperation.Copy;
                     await dropFiles(e.DataView).ConfigureAwait(true);
+                    dropTrace.Write("winui.drop.complete", $"attachments={attachments.Paths.Count}");
                 }
+                catch (Exception ex) { dropTrace.Error("winui.drop.error", ex); }
                 finally { deferral.Complete(); }
             }
 
             spec.Body.AllowDrop = true;
             if (spec.Body is Panel dropSurface)
                 dropSurface.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            using var nativeDrop = new FeedbackFileDropTarget((FrameworkElement)spec.Body, CanImportFiles, dropPaths);
+            using var nativeDrop = new FeedbackFileDropTarget((FrameworkElement)spec.Body, CanImportFiles, dropPaths, dropTrace);
+            var enterHandler = new DragEventHandler(OnDragEnter);
+            var leaveHandler = new DragEventHandler(OnDragLeave);
+            spec.Body.AddHandler(UIElement.DragEnterEvent, enterHandler, handledEventsToo: true);
+            spec.Body.AddHandler(UIElement.DragLeaveEvent, leaveHandler, handledEventsToo: true);
+            dropTrace.Write("winui.register", $"allowDrop={spec.Body.AllowDrop} surface={spec.Body.GetType().Name}");
             var dragHandler = new DragEventHandler(OnDragOver);
             var dropHandler = new DragEventHandler(OnDrop);
             spec.Body.AddHandler(UIElement.DragOverEvent, dragHandler, handledEventsToo: true);
@@ -295,6 +327,9 @@ internal static class FeedbackDialogService
             {
                 keyHost.RemoveHandler(UIElement.KeyDownEvent, keyHandler);
                 text.Paste -= OnPaste;
+                dropTrace.Write("dialog.close", $"attachments={attachments.Paths.Count} cancelled={cancellationToken.IsCancellationRequested}");
+                spec.Body.RemoveHandler(UIElement.DragEnterEvent, enterHandler);
+                spec.Body.RemoveHandler(UIElement.DragLeaveEvent, leaveHandler);
                 spec.Body.RemoveHandler(UIElement.DragOverEvent, dragHandler);
                 spec.Body.RemoveHandler(UIElement.DropEvent, dropHandler);
                 spec.Body.AllowDrop = false;
@@ -370,6 +405,7 @@ internal static class FeedbackDialogService
         Action refreshPrimary,
         CancellationToken cancellationToken,
         Action<string, string> showError,
+        FeedbackDropTrace dropTrace,
         out Action<bool> setEnabled,
         out Func<DataPackageView, Task> pasteImage,
         out Func<DataPackageView, Task> dropFiles,
@@ -397,18 +433,26 @@ internal static class FeedbackDialogService
 
         async Task AddPathsAsync(IReadOnlyList<string> paths)
         {
+            dropTrace.Write("cards.begin", $"requested={paths.Count} existing={state.Paths.Count}");
             foreach (var path in paths)
             {
                 if (cancellationToken.IsCancellationRequested)
+                {
+                    dropTrace.Write("cards.abort", "reason=cancelled");
                     return;
+                }
                 if (state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                {
+                    dropTrace.Write("cards.skip", "reason=duplicate");
                     continue;
+                }
 
                 var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
                 state.Paths.Add(path);
                 removeButtons.Add(remove);
                 cards.Children.Add(card);
                 cards.Visibility = Visibility.Visible;
+                dropTrace.Write("cards.added", $"total={state.Paths.Count} children={cards.Children.Count} visible={cards.Visibility}");
                 remove.Click += (_, _) =>
                 {
                     if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
@@ -472,22 +516,30 @@ internal static class FeedbackDialogService
             }
         };
 
-        async Task ImportFilesAsync(Func<Task<IReadOnlyList<string>>> getPaths)
+        async Task ImportFilesAsync(string route, Func<Task<IReadOnlyList<string>>> getPaths)
         {
+            dropTrace.Write("import.begin", $"route={route} enabled={attachmentsEnabled} busy={state.IsPicking} cancelled={cancellationToken.IsCancellationRequested}");
             if (!attachmentsEnabled || state.IsPicking || cancellationToken.IsCancellationRequested)
+            {
+                dropTrace.Write("import.reject", $"route={route} reason=state");
                 return;
+            }
             state.IsPicking = true;
             UpdateEnabled();
             refreshPrimary();
             try
             {
                 var paths = await getPaths().ConfigureAwait(true);
+                dropTrace.Write("import.paths", $"route={route} count={paths.Count}");
                 if (!cancellationToken.IsCancellationRequested)
                     await AddPathsAsync(paths).ConfigureAwait(true);
+                dropTrace.Write("import.complete", $"route={route} total={state.Paths.Count}");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            { dropTrace.Write("import.cancelled", $"route={route}"); }
             catch (Exception ex)
             {
+                dropTrace.Error($"import.error.{route}", ex);
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     showError(GlassSettingsResources.Get("Feedback_FailedTitle"),
@@ -505,16 +557,19 @@ internal static class FeedbackDialogService
                 }
             }
         }
-        dropFiles = data => ImportFilesAsync(async () =>
+        dropFiles = data => ImportFilesAsync("WinUI", async () =>
         {
+            dropTrace.Write("winui.storage.begin", "request=true");
             var items = await data.GetStorageItemsAsync();
+            dropTrace.Write("winui.storage.result", $"items={items.Count}");
             var files = items.Where(item => item.IsOfType(StorageItemTypes.File)).ToArray();
             var paths = files.Select(file => file.Path).Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
+            dropTrace.Write("winui.storage.paths", $"files={files.Length} localPaths={paths.Length} foldersOrOther={items.Count - files.Length}");
             if (files.Length > 0 && paths.Length == 0)
                 throw new IOException("Dropped files have no local paths.");
             return paths;
         });
-        dropPaths = paths => ImportFilesAsync(() => Task.FromResult(paths));
+        dropPaths = paths => ImportFilesAsync("Shell", () => Task.FromResult(paths));
 
         pick.Click += async (_, _) =>
         {
