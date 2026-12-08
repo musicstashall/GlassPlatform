@@ -23,11 +23,7 @@ internal static class FeedbackDialogService
         _isShowing = true;
         try
         {
-            if (!FeedbackEndpoint.IsConfigured)
-            {
-                await ShowUnavailableAsync().ConfigureAwait(true);
-                return;
-            }
+            var isConfigured = FeedbackEndpoint.IsConfigured;
 
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             var windowsVersion = FeedbackSystemInfo.GetWindowsVersion();
@@ -61,7 +57,7 @@ internal static class FeedbackDialogService
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            body.Children.Add(text);
+            body.Children.Add(isConfigured ? text : CreateUnavailableMessageField(text));
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -91,7 +87,7 @@ internal static class FeedbackDialogService
             body.Children.Add(dumpRow);
             body.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_HintServer"), "CaptionTextBlockStyle", secondary: true));
 
-            bool CanSubmit() => !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
+            bool CanSubmit() => isConfigured && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
                 && (dump.Path is null || dump.Consent);
 
             void RefreshPrimary() => hostContext?.SetPrimaryEnabled(CanSubmit());
@@ -214,9 +210,28 @@ internal static class FeedbackDialogService
         }
     }
 
-    private static Task<HostedDialogResult> ShowUnavailableAsync()
+    /// <summary>Сохраняет поле и его высоту; уведомление занимает только область ввода, без заголовка.</summary>
+    private static Grid CreateUnavailableMessageField(TextBox text)
     {
+        var field = new Grid { Height = text.Height };
+        field.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        field.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var header = CreateText((string)text.Header, "BodyTextBlockStyle");
+        header.Margin = new Thickness(0, 0, 0, 8);
+        field.Children.Add(header);
+
+        text.Header = null;
+        text.Height = double.NaN;
+        text.IsReadOnly = true;
+        text.PlaceholderText = string.Empty;
+        Grid.SetRow(text, 1);
+        field.Children.Add(text);
+
         var message = CreateText(string.Empty, "BodyTextBlockStyle");
+        message.TextAlignment = TextAlignment.Center;
+        message.HorizontalAlignment = HorizontalAlignment.Stretch;
+        message.VerticalAlignment = VerticalAlignment.Center;
+        message.Margin = new Thickness(12);
         message.Inlines.Add(new Run
         {
             Text = GlassSettingsResources.Get("Feedback_Unavailable") + " "
@@ -225,15 +240,9 @@ internal static class FeedbackDialogService
         chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
         chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
         message.Inlines.Add(chatLink);
-
-        return HostedDialogService.ShowAsync(new HostedDialogSpec
-        {
-            Title = GlassSettingsResources.Get("Feedback_Title"),
-            Body = HostedDialogLayout.WrapBodyWithContentPadding(message),
-            Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close")),
-            MinWidth = CompactDialogMinWidth,
-            MaxWidth = 680
-        });
+        Grid.SetRow(message, 1);
+        field.Children.Add(message);
+        return field;
     }
 
     /// <summary>Выбранный минидамп и явное согласие на его отправку.</summary>
