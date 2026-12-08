@@ -124,6 +124,32 @@ assert 'modulesRiskOnly_' in unins
 assert 'Action::ContinueRisk:Action::Retry' in unins, \
     "the exhausted uninstaller page must not re-offer a useless Retry"
 
+# --- GlassSetup stays Win32-only and does NOT link GlassShared.lib ----------
+# Project rules (GlassSetup/README.md, verify_resources.py):
+#  * GlassSetup builds only Debug|Win32 and Release|Win32; the x64 solution
+#    pass must not build it — the x86 pass produces the binary. Asking for
+#    Platform=x64 directly matches none of its conditions and cannot link;
+#  * GlassSetup must NOT name GlassShared.lib in AdditionalDependencies — the
+#    library arrives through the ProjectReference. Naming it by hand has been
+#    tried once to "fix" such an x64 build and was reverted.
+setup_proj = read('GlassSetup/GlassSetup.vcxproj')
+solution = read('GlassProject.sln')
+assert 'ProjectConfiguration Include="Debug|x64"' not in setup_proj
+assert 'ProjectConfiguration Include="Release|x64"' not in setup_proj
+setup_guid = '{7E4C1A90-6B2D-4F58-9C31-0A6E5D4B2F18}'
+assert f'{setup_guid}.Release|x64.Build.0' not in solution
+assert f'{setup_guid}.Debug|x64.Build.0' not in solution
+assert f'{setup_guid}.Release|x86.Build.0 = Release|Win32' in solution
+assert '<AdditionalDependencies>GlassShared.lib;' not in setup_proj
+
+unins_proj = read('GlassSetup/GlassUnins/GlassUnins.vcxproj')
+# GlassUnins compiles the GlassShared sources itself, so the new file must be
+# listed there exactly once and no .lib may be pulled in.
+assert unins_proj.count('GlassShared\\src\\GlassModuleRelease.cpp') == 1
+assert 'GlassShared.lib' not in unins_proj
+shared_proj = read('GlassShared/GlassShared.vcxproj')
+assert 'src\\GlassModuleRelease.cpp' in shared_proj and 'include\\GlassModuleRelease.h' in shared_proj
+
 # --- the old comment that banned any unload must be gone -------------------
 assert 'Retry only observes again' not in engine
 assert 'Never inject/unload/terminate a holder' not in engine
