@@ -85,8 +85,10 @@ internal static class FeedbackDialogService
             body.Children.Insert(1, progress);
 
             var dump = new DumpSelection();
-            var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled);
+            var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled, out var attachmentCard);
             setDumpEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
+            // Карточка относится к сообщению и располагается сразу под полем ввода.
+            body.Children.Add(attachmentCard);
             body.Children.Add(dumpRow);
 
             bool CanSubmit() => !isDisabled && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
@@ -268,14 +270,18 @@ internal static class FeedbackDialogService
         Action refreshPrimary,
         Action<string, string> showError,
         CancellationToken cancellationToken,
-        out Action<bool> setEnabled)
+        out Action<bool> setEnabled,
+        out Border attachmentCard)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var clear = new Button
         {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
-            Width = 28,
-            Height = 28,
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 8 },
+            Style = Application.Current.Resources["SubtleButtonStyle"] as Style,
+            MinWidth = 0,
+            MinHeight = 0,
+            Width = 16,
+            Height = 16,
             Padding = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -285,18 +291,19 @@ internal static class FeedbackDialogService
             clear, GlassSettingsResources.Get("Feedback_DumpClear"));
 
         var fileName = CreateText(string.Empty, "CaptionTextBlockStyle");
+        fileName.FontSize = 11;
         fileName.VerticalAlignment = VerticalAlignment.Center;
         fileName.TextTrimming = TextTrimming.CharacterEllipsis;
         fileName.TextWrapping = TextWrapping.NoWrap;
         var fileIcon = new ContentControl
         {
-            Content = new SymbolIcon(Symbol.Document),
-            Width = 20,
-            Height = 20,
+            Content = new FontIcon { Glyph = "\uE8A5", FontSize = 12 },
+            Width = 12,
+            Height = 12,
             VerticalAlignment = VerticalAlignment.Center,
             IsTabStop = false
         };
-        var cardContent = new Grid { ColumnSpacing = 8 };
+        var cardContent = new Grid { ColumnSpacing = 4 };
         cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         cardContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -308,8 +315,9 @@ internal static class FeedbackDialogService
         var card = new Border
         {
             Child = cardContent,
-            Padding = new Thickness(8, 4, 4, 4),
-            CornerRadius = new CornerRadius(6),
+            Height = 20,
+            Padding = new Thickness(4, 1, 2, 1),
+            CornerRadius = new CornerRadius(3),
             Background = AppThemeVisualResolver.ResolveThemeBrush("SubtleFillColorSecondaryBrush"),
             BorderBrush = AppThemeVisualResolver.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
@@ -317,6 +325,8 @@ internal static class FeedbackDialogService
             MaxWidth = 360,
             Visibility = Visibility.Collapsed
         };
+
+        attachmentCard = card;
 
         var consent = new CheckBox
         {
@@ -379,13 +389,13 @@ internal static class FeedbackDialogService
                 state.Path = path;
                 fileName.Text = Path.GetFileName(path);
                 ToolTipService.SetToolTip(card, fileName.Text);
-                fileIcon.Content = new SymbolIcon(Symbol.Document);
+                fileIcon.Content = new FontIcon { Glyph = "\uE8A5", FontSize = 12 };
                 Refresh();
                 try
                 {
                     var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(fileName.Text, dispatcher).ConfigureAwait(true);
                     if (!cancellationToken.IsCancellationRequested && state.Path == path && icon is not null)
-                        fileIcon.Content = new Image { Source = icon, Width = 20, Height = 20 };
+                        fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
                 }
                 catch (Exception ex)
                 {
@@ -418,7 +428,6 @@ internal static class FeedbackDialogService
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
         panel.Children.Add(pick);
-        panel.Children.Add(card);
         panel.Children.Add(consent);
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpWarning"), "CaptionTextBlockStyle", secondary: true));
 
