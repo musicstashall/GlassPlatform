@@ -517,3 +517,10 @@ SecureUxTheme. Без prerequisite карточка остаётся устан�
   каталог из подписанных байтов, `version.json` последним.
 - [Windows acceptance](docs/controller-windows-acceptance.md): clean-PC self-signed
   publication, shell-unregister timeout и реальное удаление пока требуют native проверки.
+
+## Символы модулей платформы
+
+Сборочная часть отдельных `GlassSymbols-x64.msi` / `GlassSymbols-x86.msi`,
+проверка PDB и инкрементальная упаковка описаны в
+[platform-symbols.md](docs/platform-symbols.md). Интеграция выбора/обслуживания
+этих продуктов в мастере Setup пока не подключена.

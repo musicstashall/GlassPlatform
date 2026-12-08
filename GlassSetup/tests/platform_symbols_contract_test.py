@@ -1,0 +1,70 @@
+"""Portable wiring checks. Run platform_symbols_tests.ps1 on Windows for behavior."""
+from pathlib import Path
+import re
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[2]
+MSI = ROOT / 'GlassSetup/msi'
+
+
+class PlatformSymbolsContract(unittest.TestCase):
+    def test_projects_and_architecture_phases(self):
+        solution = (ROOT / 'GlassProject.sln').read_text()
+        codes = set()
+        for arch in ('x64', 'x86'):
+            project = ET.parse(MSI / f'GlassSymbols-{arch}.wixproj').getroot()
+            imports = [x.attrib['Project'] for x in project.findall('Import')]
+            self.assertEqual(imports, ['Sdk.props', 'Sdk.targets', 'PlatformSymbols.targets'])
+            guid = project.findtext('./PropertyGroup/ProjectGuid')
+            code = project.findtext('./PropertyGroup/GlassMsiProductCode')
+            self.assertNotIn(code, codes)
+            codes.add(code)
+            self.assertIn(f'{guid}.Release|{arch}.Build.0 = Release|{arch}', solution)
+            other = 'x86' if arch == 'x64' else 'x64'
+            self.assertNotIn(f'{guid}.Release|{other}.Build.0', solution)
+            self.assertNotIn(f'{guid}.Debug|{arch}.Build.0', solution)
+
+    def test_content_and_identity_gates(self):
+        source = (MSI / 'scripts/Stage-PlatformSymbols.ps1').read_text()
+        source.encode('ascii')
+        modules = re.search(r'\$modules = @\((.*?)\)', source, re.S)[1]
+        self.assertEqual(len(re.findall(r"'[^']+'", modules)), 8)
+        for unwanted in ('OpenGlass', 'SecureUxTheme', 'GlassSettings', 'vc143'):
+            self.assertNotIn(unwanted, modules)
+        for gate in ('[GlassSymbolIdentity]::Verify', '-Algorithm SHA256', '$old.fingerprint',
+                     '$old.msiSha256', '$old.harvestSha256', '-not $Force',
+                     'Remove-Item -LiteralPath $stage', 'Build outputs changed during symbols staging'):
+            self.assertIn(gate, source)
+        self.assertLess(source.index('[GlassSymbolIdentity]::Verify'),
+                        source.index('Remove-Item -LiteralPath $stage'))
+        cs = (MSI / 'scripts/GlassSymbolIdentity.cs').read_text()
+        for gate in ('pe.Guid != symbols.Guid', 'pe.Age != symbols.Age',
+                     'Wrong PE architecture', 'Missing RSDS PDB identity', 'Not an MSF 7 PDB'):
+            self.assertIn(gate, cs)
+
+    def test_incremental_dispatch_and_clean(self):
+        tree = ET.parse(MSI / 'PlatformSymbols.targets').getroot()
+        targets = {t.attrib['Name']: t for t in tree.findall('Target')}
+        dispatch = targets['GlassSymbolsDispatchBuild']
+        self.assertEqual(dispatch.find('CallTarget').attrib['Condition'], "'$(SymbolsCurrent)' != 'true'")
+        self.assertIn('GlassPreparePlatformSymbols', dispatch.attrib['DependsOnTargets'])
+        self.assertEqual(targets['GlassSymbolsForceRebuild'].attrib['BeforeTargets'], 'BeforeRebuild')
+        self.assertEqual(targets['GlassCommitPlatformSymbols'].attrib['DependsOnTargets'], 'GlassSignAfterBuild')
+        self.assertIn('-Commit', targets['GlassCommitPlatformSymbols'].find('Exec').attrib['Command'])
+        self.assertEqual(targets['GlassCleanPlatformSymbols'].attrib['AfterTargets'], 'Clean')
+
+    def test_symbol_package_does_not_own_binaries(self):
+        tree = ET.parse(MSI / 'PlatformSymbolsPackage.wxs').getroot()
+        ns = {'w': 'http://wixtoolset.org/schemas/v4/wxs'}
+        package = tree.find('w:Package', ns)
+        self.assertEqual(package.attrib['Scope'], 'perMachine')
+        self.assertEqual(package.find('w:Feature/w:ComponentGroupRef', ns).attrib['Id'], 'GlassPlatformSymbols')
+        self.assertFalse(package.findall('.//w:CustomAction', ns))
+        self.assertFalse(package.findall('.//w:File', ns))
+        self.assertFalse(package.findall('.//w:RegistryValue', ns))
+        ET.parse(MSI / 'Directory.Build.props')
+
+
+if __name__ == '__main__':
+    unittest.main()

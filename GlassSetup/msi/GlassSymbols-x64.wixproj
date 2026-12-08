@@ -1,0 +1,17 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="WixToolset.Sdk" />
+  <PropertyGroup>
+    <ProjectGuid>{92026D51-AC18-47EE-8BBE-B032B133ECEB}</ProjectGuid>
+    <Configurations>Debug;Release</Configurations>
+    <OutputName>GlassSymbols-x64</OutputName>
+    <OutputType>Package</OutputType>
+    <Cultures>neutral</Cultures>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GlassMsiProductCode>B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5078</GlassMsiProductCode>
+    <SymbolsUpgradeCode>B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5080</SymbolsUpgradeCode>
+    <SymbolsRegistryValue>InstallPathX64</SymbolsRegistryValue>
+    <SymbolsRegistryBitness>always64</SymbolsRegistryBitness>
+  </PropertyGroup>
+  <Import Project="Sdk.targets" Sdk="WixToolset.Sdk" />
+  <Import Project="PlatformSymbols.targets" />
+</Project>

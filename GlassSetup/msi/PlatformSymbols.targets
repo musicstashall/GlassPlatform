@@ -1,0 +1,53 @@
+<Project>
+  <PropertyGroup>
+    <SymbolsSource>$(SolutionRoot)Build\$(GlassWixLockedPlatform)\Release</SymbolsSource>
+    <SymbolsStage>$(SolutionRoot)Build\SetupPayload\GlassSymbols-$(GlassWixLockedPlatform)</SymbolsStage>
+    <SymbolsHarvest>$(IntermediateOutputPath)PlatformSymbols.Harvest.wxs</SymbolsHarvest>
+    <SymbolsState>$(IntermediateOutputPath)PlatformSymbols.state.json</SymbolsState>
+    <SymbolsScript>$(MSBuildThisFileDirectory)scripts\Stage-PlatformSymbols.ps1</SymbolsScript>
+    <!-- Capture SDK build chain after Sdk.targets; bypass copying/signing a stale
+         intermediate MSI when the already signed final package is unchanged. -->
+    <SymbolsSdkBuildDependsOn>$(BuildDependsOn)</SymbolsSdkBuildDependsOn>
+    <BuildDependsOn Condition="'$(Configuration)' == 'Release' and '$(Platform)' == '$(GlassWixLockedPlatform)'">GlassSymbolsDispatchBuild</BuildDependsOn>
+    <CoreCompileDependsOn>GlassPreparePlatformSymbols;$(CoreCompileDependsOn)</CoreCompileDependsOn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <Compile Include="$(MSBuildThisFileDirectory)PlatformSymbolsPackage.wxs" />
+    <Compile Include="$(SymbolsHarvest)" />
+  </ItemGroup>
+  <Target Name="GlassSymbolsDispatchBuild" DependsOnTargets="GlassPreparePlatformSymbols;GetTargetPath">
+    <CallTarget Targets="$(SymbolsSdkBuildDependsOn)" Condition="'$(SymbolsCurrent)' != 'true'" />
+    <Message Importance="high" Condition="'$(SymbolsCurrent)' == 'true'" Text="GlassSymbols $(GlassWixLockedPlatform): unchanged signed MSI retained." />
+  </Target>
+  <Target Name="GlassSymbolsForceRebuild" BeforeTargets="BeforeRebuild">
+    <PropertyGroup><SymbolsForceArgument>-Force</SymbolsForceArgument></PropertyGroup>
+  </Target>
+  <Target Name="GlassPreparePlatformSymbols" BeforeTargets="BeforeCompile"
+          DependsOnTargets="GlassBundleImportSessionProps"
+          Condition="'$(Configuration)' == 'Release' and '$(Platform)' == '$(GlassWixLockedPlatform)'">
+    <PropertyGroup>
+      <SymbolsVersion>$(GlassBundleVersionEffective)</SymbolsVersion>
+      <DefineConstants>$(DefineConstants);SymbolsVersion=$(SymbolsVersion);SymbolsArchitecture=$(GlassWixLockedPlatform);SymbolsProductCode=$(GlassMsiProductCode);SymbolsUpgradeCode=$(SymbolsUpgradeCode);SymbolsRegistryValue=$(SymbolsRegistryValue);SymbolsRegistryBitness=$(SymbolsRegistryBitness)</DefineConstants>
+      <SymbolsArguments>-Architecture $(GlassWixLockedPlatform) -SourceDirectory &quot;$(SymbolsSource)&quot; -StageDirectory &quot;$(SymbolsStage)&quot; -HarvestPath &quot;$(SymbolsHarvest)&quot; -StatePath &quot;$(SymbolsState)&quot; -MsiPath &quot;$(TargetPath)&quot; -Version &quot;$(SymbolsVersion)&quot;</SymbolsArguments>
+      <SymbolsBuildInputs>$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)PlatformSymbolsPackage.wxs;$(MSBuildThisFileDirectory)Directory.Build.props;$(SolutionRoot)Directory.Build.props;$(SolutionRoot)Directory.Build.targets;$(SolutionRoot)Shared\GlassSign.targets</SymbolsBuildInputs>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(SymbolsScript)&quot; $(SymbolsArguments) -BuildInputs &quot;$(SymbolsBuildInputs)&quot; -BindOutputPath &quot;$(IntermediateOutputPath)$(TargetFileName)&quot; $(SymbolsForceArgument)" />
+    <ReadLinesFromFile File="$(SymbolsState).current">
+      <Output TaskParameter="Lines" PropertyName="SymbolsCurrent" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <FileWrites Include="$(SymbolsHarvest);$(SymbolsState);$(SymbolsState).pending;$(SymbolsState).current" />
+    </ItemGroup>
+  </Target>
+  <!-- Signing is a dependency so a failed signature never marks the MSI current. -->
+  <Target Name="GlassCommitPlatformSymbols" AfterTargets="Build" DependsOnTargets="GlassSignAfterBuild"
+          Condition="'$(Configuration)' == 'Release' and '$(Platform)' == '$(GlassWixLockedPlatform)'">
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(SymbolsScript)&quot; $(SymbolsArguments) -Commit" />
+  </Target>
+  <Target Name="GlassCleanPlatformSymbols" AfterTargets="Clean"
+          Condition="'$(Platform)' == '$(GlassWixLockedPlatform)'">
+    <Delete Files="$(SymbolsState);$(SymbolsState).pending;$(SymbolsState).current;$(SymbolsHarvest)" />
+    <RemoveDir Directories="$(SymbolsStage)" />
+  </Target>
+</Project>

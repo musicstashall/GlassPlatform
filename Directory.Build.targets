@@ -152,6 +152,16 @@
     <Message Importance="high" Text="Glass $(MSBuildProjectName): платформа $(Platform) пропущена, MSI собирается только как $(GlassWixLockedPlatform)." />
   </Target>
 
+  <!-- Standalone symbol MSI must carry full linker PDBs, not FASTLINK references
+       to private compiler/intermediate files. Only the shipped platform modules. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'GlassCompat' or '$(MSBuildProjectName)' == 'GlassCore' or '$(MSBuildProjectName)' == 'WndCompat' or '$(MSBuildProjectName)' == 'ExplorerCompat' or '$(MSBuildProjectName)' == 'TaskbarCompat' or '$(MSBuildProjectName)' == 'UICompat' or '$(MSBuildProjectName)' == 'GlassShellExt' or '$(MSBuildProjectName)' == 'GlassShellHost')">
+    <ClCompile><DebugInformationFormat>ProgramDatabase</DebugInformationFormat></ClCompile>
+    <Link>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+      <ProgramDatabaseFile>$(OutDir)$(TargetName).pdb</ProgramDatabaseFile>
+    </Link>
+  </ItemDefinitionGroup>
+
   <!-- Authenticode: после целей проектов и IsGlassNativeBinary/GlassWixLockedPlatform (см. Shared\GlassSign.targets). -->
   <Import Project="$(MSBuildThisFileDirectory)Shared\GlassSign.targets" />
 </Project>
