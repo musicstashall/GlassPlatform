@@ -172,6 +172,6 @@ Unreleased на соответствие выпускаемому коду: не
 
 Эти версии правил хранятся в Git; локальные инструкции не могут разрешать обход
 их согласований и проверок. Остальные локальные скиллы:
-`glass-workflow`, `glass-hooks`, `glass-bwm-port`, `glass-wndcompat`, `glass-explorer-xaml`, `crashdump` — см. `.cursor/skills/`.
+`glass-workflow`, `glass-bwm-port`, `crashdump`, `build` — см. `.kilo/skills/`.
 
 При любом падении/дампе (`.dmp`, WER, `CrashDumps`, FailFast, CFG) — сначала скилл `crashdump`.
