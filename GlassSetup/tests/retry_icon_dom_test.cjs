@@ -38,6 +38,9 @@ const unavailable={...base,id:'symbols32',title:'Symbols x86',packageUnavailable
 send([unavailable]);
 let missingCard=d.querySelector('#components-grid [data-product="symbols32"]');
 assert.ok(missingCard.classList.contains('package-unavailable'));
+assert.ok(missingCard.classList.contains('idle'));
+assert.equal(missingCard.classList.contains('active'),false);
+assert.ok(!html.includes('.c-card.package-unavailable{'),'unavailable must inherit idle colors and opacity, not override them');
 assert.equal(missingCard.querySelector('.catalog-check-note').textContent,'Пакет недоступен');
 assert.equal(missingCard.querySelector('.comp-decision').disabled,true);
 missingCard.querySelector('.download-retry').click();assert.equal(messages.at(-1),'catalog-retry');
