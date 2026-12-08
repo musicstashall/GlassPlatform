@@ -1,3 +1,4 @@
+using GlassSettings.Controls;
 using GlassSettings.Controls.Processes;
 using GlassSettings.Strings;
 using Microsoft.UI.Dispatching;
@@ -127,7 +128,7 @@ internal static class FeedbackDialogService
                 Title = GlassSettingsResources.Get("Feedback_Title"),
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(body),
                 FooterNotice = HostedDialogLayout.WrapBodyWithContentPadding(
-                    CreateText(GlassSettingsResources.Get("Feedback_AttachmentPrivacy"), "CaptionTextBlockStyle", secondary: true)),
+                    CreateSingleLineCaption("Feedback_AttachmentPrivacy")),
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
@@ -278,10 +279,14 @@ internal static class FeedbackDialogService
         Action refreshPrimary,
         CancellationToken cancellationToken,
         out Action<bool> setEnabled,
-        out StackPanel attachmentCards)
+        out FeedbackAttachmentPanel attachmentCards)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
-        var cards = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+        var cards = new FeedbackAttachmentPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed
+        };
         attachmentCards = cards;
         var removeButtons = new List<Button>();
         var attachmentsEnabled = false;
@@ -353,7 +358,7 @@ internal static class FeedbackDialogService
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
         panel.Children.Add(pick);
-        panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpWarning"), "CaptionTextBlockStyle", secondary: true));
+        panel.Children.Add(CreateSingleLineCaption("Feedback_DumpWarning"));
         return panel;
     }
 
@@ -474,6 +479,16 @@ internal static class FeedbackDialogService
             Body = HostedConfirmationDialogService.CreateBody(message),
             Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close"))
         });
+
+    private static TextBlock CreateSingleLineCaption(string resourceKey)
+    {
+        var text = GlassSettingsResources.Get(resourceKey);
+        var block = CreateText(text, "CaptionTextBlockStyle", secondary: true);
+        block.TextWrapping = TextWrapping.NoWrap;
+        block.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(block, text);
+        return block;
+    }
 
     private static TextBlock CreateText(string text, string styleKey, bool secondary = false)
     {
