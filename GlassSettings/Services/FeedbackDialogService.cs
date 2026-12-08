@@ -20,11 +20,10 @@ internal static class FeedbackDialogService
 
     // Временное отключение формы без удаления её функциональности.
     // Для восстановления: false и настроенный GlassFeedbackEndpoint.
-    private static readonly bool ForceDisabled = false;
-    // ВРЕМЕННО: визуальная приёмка карточек в Disabled. После подтверждения вернуть false.
-    private static readonly bool AllowAttachmentTestingWhileDisabled = true;
-    // ВРЕМЕННО: открытое поле сообщения для отладки drop; вернуть false после проверки.
-    private static readonly bool AllowMessageFieldTestingWhileDisabled = true;
+    private static readonly bool ForceDisabled = true;
+    // Визуальная приёмка завершена: тестовые исключения Disabled выключены.
+    private static readonly bool AllowAttachmentTestingWhileDisabled = false;
+    private static readonly bool AllowMessageFieldTestingWhileDisabled = false;
 
     private enum DialogMode { Enabled, Disabled }
 
@@ -245,9 +244,12 @@ internal static class FeedbackDialogService
             }
 
             var fileDropSurface = messageField;
-            fileDropSurface.AllowDrop = true;
-            using var nativeDrop = new FeedbackFileDropTarget(fileDropSurface, CanImportFiles, dropPaths,
-                dropTrace, (FrameworkElement)spec.Body);
+            fileDropSurface.AllowDrop = !isDisabled || AllowAttachmentTestingWhileDisabled;
+            // В Disabled не рекламируем приём файлов через WS_EX_ACCEPTFILES.
+            using var nativeDrop = fileDropSurface.AllowDrop
+                ? new FeedbackFileDropTarget(fileDropSurface, CanImportFiles, dropPaths,
+                    dropTrace, (FrameworkElement)spec.Body)
+                : null;
             var enterHandler = new DragEventHandler(OnDragEnter);
             var leaveHandler = new DragEventHandler(OnDragLeave);
             fileDropSurface.AddHandler(UIElement.DragEnterEvent, enterHandler, handledEventsToo: true);
@@ -339,7 +341,7 @@ internal static class FeedbackDialogService
                 fileDropSurface.RemoveHandler(UIElement.DragOverEvent, dragHandler);
                 fileDropSurface.RemoveHandler(UIElement.DropEvent, dropHandler);
                 fileDropSurface.AllowDrop = false;
-                nativeDrop.Dispose();
+                nativeDrop?.Dispose();
                 lifetime.Cancel();
                 attachments.ClipboardImages.Dispose();
             }
