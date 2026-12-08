@@ -29,8 +29,44 @@ function Invoke-Git([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "git failed: $($Arguments -join ' ')" }
     return $result
 }
+function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePath) {
+    $name = [IO.Path]::GetFileName($Path)
+    $url = "https://uploads.github.com/repos/$repo/releases/$ReleaseId/assets?name=$([uri]::EscapeDataString($name))"
+    # Keep credentials out of process arguments, console output and files.
+    $token = (Invoke-Gh @('auth','token','--hostname','github.com')) -join ''
+    if ($token -notmatch '^[A-Za-z0-9_]+$') { throw 'Unexpected GitHub token format.' }
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = (Get-Command curl.exe -ErrorAction Stop).Source
+    # Windows paths cannot contain double quotes. Both paths here name files,
+    # so neither can end in a backslash that would escape a closing quote.
+    $start.Arguments = '--config - --progress-bar --show-error --fail --request POST --upload-file "{0}" --output "{1}" "{2}"' -f $Path, $ResponsePath, $url
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    # Inherit stderr: curl renders a live byte-based percentage directly in the
+    # terminal, without PowerShell 5.1 treating stderr as terminating errors.
+    $process = New-Object Diagnostics.Process
+    $process.StartInfo = $start
+    $started = $false
+    try {
+        $started = $process.Start()
+        $process.StandardInput.WriteLine('header = "Authorization: Bearer ' + $token + '"')
+        $process.StandardInput.WriteLine('header = "Content-Type: application/octet-stream"')
+        $process.StandardInput.Close()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "Asset upload failed: $name (curl exit $($process.ExitCode))." }
+        $asset = Get-Content -LiteralPath $ResponsePath -Raw | ConvertFrom-Json
+        if ($asset.name -ne $name -or $asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item -LiteralPath $Path).Length) {
+            throw "Unexpected upload response: $name"
+        }
+    } finally {
+        # Do not leave an upload running if the caller is interrupted.
+        if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+        $token = $null
+    }
+}
 if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows (MSI inspection and Authenticode required).' }
-Get-Command gh, git, powershell.exe -ErrorAction Stop | Out-Null
+Get-Command gh, git, powershell.exe, curl.exe -ErrorAction Stop | Out-Null
 if (-not $BuildNumber) { $BuildNumber = Read-Host 'Build number (e.g. 132 or 2.0.0.0132)' }
 $BuildNumber = $BuildNumber.Trim()
 if ($BuildNumber -match '^\d{1,5}$') {
@@ -94,7 +130,7 @@ try {
         $product = @($catalog.products | Where-Object { $_.id -eq $id })
         if ($product.Count -ne 1 -or [version]$product[0].version -ne $version) { throw "Bundle/MSI version mismatch: $id vs $BuildNumber." }
     }
-    $notes = "# GlassPlatform $BuildNumber`n`n" + $section.Groups[1].Value.Trim() + "`n`n## Packages`n`n| File | Version |`n|---|---|`n"
+    $notes = $section.Groups[1].Value.Trim() + "`n`n## Packages`n`n| File | Version |`n|---|---|`n"
     foreach ($product in $catalog.products) {
         $displayVersion = $product.version
         if ($product.id -in @('settings64','settings32')) { $displayVersion = $product.payloadVersion }
@@ -114,11 +150,19 @@ try {
     if ((Read-Host "Type $tag to publish this complete bundle") -cne $tag) { throw 'Publication cancelled.' }
     Invoke-Gh @('release','create',$tag,'--repo',$repo,'--target',$sha,'--draft','--title',"GlassPlatform $BuildNumber",'--notes-file',$notesPath) | Out-Host
     $created = $true
-    Invoke-Gh (@('release','upload',$tag,'--repo',$repo) + $snapshotPaths) | Out-Host
+    $releaseId = [long](Invoke-Gh @('api',"repos/$repo/releases/tags/$tag",'--jq','.id'))
+    $responsePath = Join-Path $work 'upload-response.json'
+    $uploadPaths = @($snapshotPaths) + @($manifestPath)
     # The catalog must be the last uploaded asset.
-    Invoke-Gh @('release','upload',$tag,$manifestPath,'--repo',$repo) | Out-Host
+    for ($i = 0; $i -lt $uploadPaths.Count; $i++) {
+        $uploadPath = $uploadPaths[$i]
+        Write-Host ("Uploading {0}/{1}: {2} ({3:N1} MiB)" -f ($i + 1), $uploadPaths.Count, [IO.Path]::GetFileName($uploadPath), ((Get-Item -LiteralPath $uploadPath).Length / 1MB))
+        Send-ReleaseAsset -Path $uploadPath -ReleaseId $releaseId -ResponsePath $responsePath
+        Write-Host ("Uploaded {0}/{1}" -f ($i + 1), $uploadPaths.Count)
+    }
     $download = Join-Path $work 'download'
     New-Item -ItemType Directory -Path $download | Out-Null
+    Write-Host 'Downloading uploaded assets for SHA-256 verification...'
     Invoke-Gh @('release','download',$tag,'--repo',$repo,'--dir',$download) | Out-Host
     foreach ($file in $allFiles) {
         $actual = (Get-FileHash -LiteralPath (Join-Path $download $file) -Algorithm SHA256).Hash
