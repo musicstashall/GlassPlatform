@@ -8,7 +8,7 @@ def fn(token):
  while depth:
   depth+=(s[i]=='{')-(s[i]=='}');i+=1
  return s[a:i]
-methods='\n'.join(fn(token) for token in ('std::array<bool,7> DownloadSelection()', 'bool HasSelectedComponent()', 'bool OpenGlassApplyPlanSupported()', 'bool ComponentsReady()'))
+methods='\n'.join(fn(token) for token in ('std::array<bool,9> DownloadSelection()', 'bool HasSelectedComponent()', 'bool OpenGlassApplyPlanSupported()', 'bool ComponentsReady()'))
 code=r'''
 #include "GlassProducts.h"
 #include "GlassProcedurePlan.h"
@@ -32,7 +32,7 @@ int main(){
   s.independentSettings=true;ui.resourcesPrerequisiteReady_=installed;
   s.openGlassResources=mask&1;s.openGlass=mask&2;s.removeMask=(mask&4?8u:0u)|(mask&8?64u:0u);
   assert(ResourcesApplyReady(s,os64,installed)==(os64&&(installed||s.openGlass)&&!s.Removes(3)));
-  const auto selected=ui.DownloadSelection();assert(selected.size()==7);
+  const auto selected=ui.DownloadSelection();assert(selected.size()==9);
   assert(selected[6]==(os64&&s.openGlassResources&&!s.Removes(6)));
   assert(!selected[5]); // SUT is not the catalog's Resources index.
   const bool ogApply=s.openGlass&&!s.Removes(3);
@@ -83,4 +83,4 @@ with tempfile.TemporaryDirectory(prefix='ResourcesUi-') as d:
  p=Path(d)/'test.cpp';exe=Path(d)/'test';p.write_text(code)
  subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(root/'GlassSetup/src'),str(p),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
-print('PASS: actual Resources UI selection/Next gates, seven-slot selection, x86/prerequisite/conflict refusal, orphan removal, native/IPC wiring')
+print('PASS: actual Resources UI selection/Next gates, nine-slot selection, x86/prerequisite/conflict refusal, orphan removal, native/IPC wiring')

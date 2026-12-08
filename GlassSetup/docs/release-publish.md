@@ -17,7 +17,7 @@
 |---|---|
 | Репозиторий | `musicstashall/GlassPlatform` |
 | Каталог файлов | `Build\GlassSetup\Release\` |
-| Наши файлы | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `OpenGlassResources-x64.msi`, `GlassSetup.exe`, `version.json` |
+| Наши файлы | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `OpenGlassResources-x64.msi`, `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi`, `GlassSetup.exe`, `version.json` |
 
 Официальные установщики OpenGlass и SecureUxTheme в этот каталог и в список файлов релиза не входят. В заметках на них остаются ссылки на релизы авторов.
 
@@ -34,6 +34,7 @@
 | `Glass-x64.msi`, `Glass-x86.msi` | ProductVersion MSI |
 | `GlassSettings-*.msi` в таблице заметок | `payloadVersion`: FileVersion `GlassSettings.exe` из таблицы File MSI. x64 и x86 могут различаться. ProductVersion MSI в эту ячейку не писать |
 | `OpenGlassResources-x64.msi` | ProductVersion MSI |
+| `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi` | ProductVersion MSI; в полном комплекте совпадает с номером сборки платформы |
 
 `version.json` вручную не править. Одинаковый размер файла не доказывает, что каталог прежний: строки версий и хешей одной длины.
 
@@ -51,14 +52,14 @@
 
 Команду выполнять в текущем сеансе PowerShell. Один аргумент `-Products` в кавычках, переданный в `powershell -File`, ломает `ValidateSet`.
 
-Полный каталог из пяти MSI и установщика, когда все эти файлы лежат в `Build\GlassSetup\Release\` и именно их байты должны остаться в релизе:
+Полный каталог из семи MSI и установщика, когда все эти файлы лежат в `Build\GlassSetup\Release\` и именно их байты должны остаться в релизе:
 
 ```powershell
 & .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<комплект> -IncludeSetup `
-  -Products platform64,platform32,settings64,settings32,openglassResources
+  -Products platform64,platform32,settings64,settings32,openglassResources,symbols64,symbols32
 ```
 
-`openglassResources` указывают явно: без `-Products` в каталог попадают только четыре продукта. Каталог строится после подписи и из тех файлов, которые будут загружены. Нельзя оставить в нём хеш нового установщика и хеши MSI от предыдущей публикации, если локальные MSI уже другие.
+`openglassResources`, `symbols64` и `symbols32` указывают явно: без `-Products` в каталог попадают только четыре продукта. Каталог строится после подписи и из тех файлов, которые будут загружены. Нельзя оставить в нём хеш нового установщика и хеши MSI от предыдущей публикации, если локальные MSI уже другие.
 
 Если локально нет полного набора, а меняется часть уже выпущенного каталога:
 
@@ -99,10 +100,10 @@ gh release upload <tag> <файлы> --clobber --repo musicstashall/GlassPlatfor
 
 | Просьба | Что сравнивать и заливать |
 |---|---|
-| Весь комплект | пять MSI, `GlassSetup.exe`, затем `version.json`. Новый тег — только если пользователь выпускает новый комплект |
+| Весь комплект | семь MSI, `GlassSetup.exe`, затем `version.json`. Новый тег — только если пользователь выпускает новый комплект |
 | Только установщик, все MSI совпали с GitHub | `GlassSetup.exe`, затем `version.json`. Заметки: новый FileVersion |
 | Установщик после сборки solution Win32 | установщик и каждый MSI, чей SHA-256 разошёлся. Обычно это оба x86. x64 и Resources не перезаливать, пока хеш тот же |
-| Один продукт, например Resources | этот подписанный MSI и каталог со всеми пятью id. Остальные файлы перезаливать только при другом хеше |
+| Один продукт, например Resources | этот подписанный MSI и каталог со всеми семью id. Остальные файлы перезаливать только при другом хеше |
 
 Во всех строках `version.json` идёт после пакетов и установщика.
 
@@ -137,14 +138,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\scripts\Publish
 
 Введённый номер **не меняет версии файлов**. Версии четырёх MSI Glass и
 GlassSettings должны численно совпадать с ним; Resources и FileVersion Setup
-проверяются и читаются независимо. Нужны все пять MSI и `GlassSetup.exe`.
+проверяются и читаются независимо. Нужны все семь MSI и `GlassSetup.exe`.
 Скрипт проверяет подписи существующим `Invoke-GlassSign.ps1` с закреплённым
 отпечатком из `docs/signing.md`. При смене официального сертификата обновите
 отпечаток в скрипте вместе с документацией.
 
 Перед загрузкой скрипт показывает заметки из CHANGELOG выбранного коммита,
 таблицу версий и запрашивает ввод полного тега для подтверждения. Он создаёт
-**черновик**, загружает шесть файлов и последним `version.json`, скачивает их
+**черновик**, загружает восемь файлов и последним `version.json`, скачивает их
 обратно, сверяет SHA-256 и только затем публикует релиз как Latest. Заметки
 содержат ссылки на официальные релизы OpenGlass и SecureUxTheme; их установщики
 не загружаются в наш комплект. Снимок файлов и проверочные загрузки временно

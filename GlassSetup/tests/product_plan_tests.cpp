@@ -25,7 +25,12 @@ int main() {
 
     constexpr auto fresh = P::FreshInstall(true);
     static_assert(fresh.selected[0] && fresh.selected[1] && fresh.selected[2] && fresh.selected[3]);
-    static_assert(!fresh.selected[4]);
+    static_assert(!fresh.selected[4]&&!fresh.selected[7]&&!fresh.selected[8]);
+    static_assert(!GlassProducts::SymbolsUpdateOffer(false,true));
+    static_assert(!GlassProducts::SymbolsUpdateOffer(true,false));
+    static_assert(GlassProducts::SymbolsUpdateOffer(true,true));
+    static_assert(!P::SupportedOnOs(P::Product::Symbols64,false));
+    static_assert(P::SupportedOnOs(P::Product::Symbols32,false));
     constexpr auto fresh32 = P::FreshInstall(false);
     static_assert(!fresh32.selected[0] && fresh32.selected[1] && !fresh32.selected[2] && !fresh32.selected[3] && fresh32.selected[5]);
     static_assert(P::AssessStyle({P::Style::TrustedSystem, P::Session::OtherLive, false, false}) == P::StyleStep::Preserve);

@@ -57,6 +57,7 @@ struct Report {
     ProductReport x86;
     ProductReport settings; // compatibility view for the current UI
     ProductReport settings64,settings32;
+    ProductReport symbols64,symbols32;
     ProductReport secureUxTheme;
     GlassSecureUxPackage::Offer secureUxOffer;
     std::wstring openGlassDiscoveryError,secureUxDiscoveryError;

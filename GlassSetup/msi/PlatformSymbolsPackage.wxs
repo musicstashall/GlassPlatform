@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Glass Platform Symbols ($(var.SymbolsArchitecture))" Manufacturer="Glass"
+           Version="$(var.SymbolsVersion)" UpgradeCode="$(var.SymbolsUpgradeCode)"
+           ProductCode="$(var.SymbolsProductCode)" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Glass Platform Symbols package is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPCOMMENTS" Value="Optional linker symbols for Glass Platform modules. Not required for normal operation." />
+    <Property Id="GLASS_SYMBOLS_ARCHITECTURE" Value="$(var.SymbolsArchitecture)" />
+    <Property Id="GLASS_RESTORE_NO_CAB" Value="0" Hidden="yes" />
+    <Property Id="GLASS_PLATFORM_ROOT" Secure="yes">
+      <RegistrySearch Id="PlatformRoot" Root="HKLM" Key="Software\GlassPlatform"
+                      Name="$(var.SymbolsRegistryValue)" Type="raw" Bitness="$(var.SymbolsRegistryBitness)" />
+    </Property>
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLDIR" Name="GlassPlatform" />
+    </StandardDirectory>
+    <SetDirectory Id="INSTALLDIR" Value="[GLASS_PLATFORM_ROOT]" Sequence="both" Condition="GLASS_PLATFORM_ROOT AND NOT INSTALLDIR" />
+    <Feature Id="Symbols" Title="Platform debug symbols" Level="1">
+      <ComponentGroupRef Id="GlassPlatformSymbols" />
+    </Feature>
+    <InstallExecuteSequence>
+      <InstallFiles Condition="GLASS_RESTORE_NO_CAB &lt;&gt; 1" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

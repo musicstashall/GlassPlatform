@@ -37,11 +37,11 @@ std::vector<std::wstring> checked;
 enum class Reason {InspectionUnavailable,FileMissing};
 struct ProductReport {bool installed=false,integrityKnown=false,sourceVerified=false,updateAvailable=false,nativeSourceCompared=false,nativeSourceDiffers=false,damaged=false;
  std::wstring attachedPackageVersion,attachedPackagePath,selectedPackagePath,attachedPayloadVersion;std::wstring targetVersion,installedVersion,installedPackageVersion,targetPayloadVersion;std::vector<Reason> reasons;};
-struct Report {ProductReport x64,x86,settings64,settings32,og,openGlassResources;std::wstring catalogError;bool catalogTransport=false;};
+struct Report {ProductReport x64,x86,settings64,settings32,og,openGlassResources,symbols64,symbols32;std::wstring catalogError;bool catalogTransport=false;};
 struct Inputs {bool inspectSources=true,os64=true;const std::atomic_bool* cancelled=nullptr;};
 // ADD_REASON
 namespace GlassPackageCatalog {
-enum class Product {Platform64,Platform32,Settings64,Settings32,OpenGlass,OpenGlassResources};
+enum class Product {Platform64,Platform32,Settings64,Settings32,OpenGlass,OpenGlassResources,Symbols64,Symbols32};
 struct Catalog {};
 const char* kFiles[]={"Glass-x64.msi","Glass-x86.msi","GlassSettings-x64.msi","GlassSettings-x86.msi","OpenGlass-x64.msi"};
 }
@@ -52,6 +52,8 @@ bool FetchCatalog(const std::atomic_bool&,GlassPackageCatalog::Catalog&,std::wst
 bool Describe(GlassPackageCatalog::Product,const GlassPackageCatalog::Catalog&,const std::atomic_bool&,std::wstring& out,bool& local,std::wstring* path,std::wstring* attachedVersion,std::wstring* attachedPath){if(path)*path=L"offer.msi";if(attachedVersion)*attachedVersion=L"2.0.0";if(attachedPath)*attachedPath=L"offer.msi";++prepares;if(cancelDuringDescribe)cancelDuringDescribe->store(true);out=L"2.0.0";local=true;return !cancelDuringDescribe;}
 }
 namespace GlassInstallMsi {
+ constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
+
 constexpr const wchar_t* kProductPlatformX64=L"p64",*kLegacyPlatformX64=L"old64",*kProductPlatformX86=L"p32",
  *kLegacyPlatformX86=L"old32",*kProductSettingsX64=L"s64",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog",*kProductOpenGlassResourcesX64=L"res";
 bool IsProductInstalled(const wchar_t* code){return installed.count(code)!=0;}
@@ -89,7 +91,7 @@ int main(){
  {Reset();installed={L"p64",L"old64"};Report r;r.x64.installed=true;Inputs in;in.inspectSources=false;Inspect(in,r);
   assert(checked==std::vector<std::wstring>{L"p64"});}
  {Reset();installed={L"s32"};Report r;r.settings32.installed=true;Inputs in;Inspect(in,r);
-  assert(fetches==1&&workspaces==0&&prepares==5&&cleanups==0&&r.settings32.integrityKnown&&r.settings32.nativeSourceCompared&&!r.settings32.nativeSourceDiffers);
+  assert(fetches==1&&workspaces==0&&prepares==7&&cleanups==0&&r.settings32.integrityKnown&&r.settings32.nativeSourceCompared&&!r.settings32.nativeSourceDiffers);
   assert(r.og.targetPayloadVersion.empty()&&r.og.targetVersion.empty()); // upstream OG is not an MSI source
   assert(r.x64.targetPayloadVersion.empty());}
  for(bool unsafe:{false,true}){

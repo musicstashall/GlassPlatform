@@ -49,6 +49,16 @@ int main() {
     for(std::size_t i=0;i<kCount;++i){auto a=MakeAsset(kFiles[i]);a["id"]=kIds[i];good["products"].push_back(a);}
     assert(Parse(good.dump(),out,error) && error.empty() && out.setup->downloadable);
     for(const auto& product:out.products) assert(product && product->downloadable);
+    static_assert(PreparedIndex(Product::Symbols64)==7&&PreparedIndex(Product::Symbols32)==8);
+    auto preSymbols=good;preSymbols["products"].erase(7);preSymbols["products"].erase(6);
+    assert(Parse(preSymbols.dump(),out,error)&&!out.products[6]&&!out.products[7]&&out.products[5]);
+    for(auto i:{6u,7u}) {
+        auto symbolsOnly=json{{"products",json::array({good["products"][i]})}};
+        assert(Parse(symbolsOnly.dump(),out,error)&&out.products[i]);
+        symbolsOnly["products"][0]["file"]="Glass-x64.msi";
+        assert(!Parse(symbolsOnly.dump(),out,error));
+    }
+    assert(Parse(good.dump(),out,error));
     const auto resources=static_cast<std::size_t>(Product::OpenGlassResources);
     static_assert(resources==5); // Existing catalog IDs retain their indices.
     static_assert(PreparedIndex(Product::OpenGlassResources)==6); // Slot 5 is SUT.

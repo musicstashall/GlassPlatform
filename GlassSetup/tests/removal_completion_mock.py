@@ -90,7 +90,7 @@ int main(){
   assert(publishes==0&&arps==1&&e.warnings==1);}
  // Mixed apply/remove keeps the existing source filtering and cache publication.
  {Reset();InstallEngine e;e.selection_=Removal(1);e.selection_.settings32=true;e.LaunchSelectedProducts();
-  assert(publishes==1&&published.size()==5);for(const auto& name:published)assert(name!=L"Glass-x64.msi");}
+  assert(publishes==1&&published.size()==7);for(const auto& name:published)assert(name!=L"Glass-x64.msi");}
  auto platform=Removal(0);platform.platform64=true;assert(NeedsHostLaunch(platform,existing));
  auto og=Removal(0);og.openGlass=true;assert(NeedsHostLaunch(og,existing)); // 2026-11-27: запуск при обновлении разрешён (сторож DWM)
  assert(NeedsHostLaunch(og,fresh));

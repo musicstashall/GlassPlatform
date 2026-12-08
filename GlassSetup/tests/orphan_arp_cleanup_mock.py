@@ -12,6 +12,7 @@ h=r'''
 using HKEY=int;using DWORD=unsigned;
 constexpr int HKEY_LOCAL_MACHINE=1,HKEY_CURRENT_USER=2,KEY_WOW64_64KEY=256,KEY_WOW64_32KEY=512,KEY_READ=1,KEY_WRITE=2,DELETE=4;
 constexpr unsigned ERROR_SUCCESS=0,ERROR_NO_MORE_ITEMS=259,ERROR_INSTALL_ALREADY_RUNNING=1618,MSIINSTALLCONTEXT_ALL=7;
+constexpr const wchar_t *kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
 constexpr const wchar_t *kProductPlatformX64=L"p64",*kProductPlatformX86=L"p32",*kProductSettingsX64=L"s64",*kProductSettingsX86=L"s32",*kProductOpenGlassResourcesX64=L"res",*kProductOpenGlass=L"og",*kLegacyPlatformX64=L"old64",*kLegacyPlatformX86=L"old32",*kLegacyOpenGlass=L"oldog";
 int _wcsicmp(const wchar_t* a,const wchar_t* b){return wcscasecmp(a,b);}
 unsigned inventory=259,calls=0,removed=0,opened=0,closed=0;bool raced=false,denied=false;unsigned mask=0;

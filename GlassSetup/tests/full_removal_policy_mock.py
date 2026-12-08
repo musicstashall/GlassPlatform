@@ -12,7 +12,9 @@ h=r'''
 using UINT=unsigned;
 constexpr unsigned ERROR_NO_MORE_ITEMS=259,ERROR_UNKNOWN_PRODUCT=1605,MSIINSTALLCONTEXT_ALL=7;
 int _wcsicmp(const wchar_t* a,const wchar_t* b){return wcscasecmp(a,b);}
-namespace GlassInstallMsi {constexpr const wchar_t* kProductPlatformX64=L"p64",*kProductPlatformX86=L"p32",*kProductSettingsX64=L"s64",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kProductOpenGlassResourcesX64=L"res",*kLegacyPlatformX64=L"old64",*kLegacyPlatformX86=L"old32",*kLegacyOpenGlass=L"oldog";}
+namespace GlassInstallMsi {
+ constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
+constexpr const wchar_t* kProductPlatformX64=L"p64",*kProductPlatformX86=L"p32",*kProductSettingsX64=L"s64",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kProductOpenGlassResourcesX64=L"res",*kLegacyPlatformX64=L"old64",*kLegacyPlatformX86=L"old32",*kLegacyOpenGlass=L"oldog";}
 namespace GlassOpenGlassInstall {struct Record{bool installed=false;};bool present=false,valid=true;bool Query(Record& r,std::wstring&){r.installed=present;return valid;}}
 namespace GlassInstallUtil {struct InstallRoots{std::wstring openGlass=L"root";};bool valid=true;bool ResolveInstallRoots(InstallRoots&){return valid;}}
 namespace GlassOpenGlassFiles {bool receipt=false;bool HasReceipt(const std::wstring&){return receipt;}}

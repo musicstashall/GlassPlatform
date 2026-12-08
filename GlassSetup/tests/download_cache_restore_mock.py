@@ -41,18 +41,18 @@ struct ProductReport {
 };
 struct Offer {std::wstring localVersion, releaseVersion, releaseTag; bool localVerified=false;};
 struct Report {
-    ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources;
+    ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources,symbols64,symbols32;
     Offer secureUxOffer;
 };
 namespace GlassProductInspect {using ::ProductReport; using ::Report;}
 namespace GlassPackageCatalog {
 using GlassPackageRules::Version;
 struct Asset {Version version; bool downloadable=false;};
-constexpr std::size_t kCount=6;
+constexpr std::size_t kCount=8;
 struct Catalog {std::array<std::optional<Asset>,kCount> products{};};
 }
 namespace GlassDownloadCache {
-constexpr std::size_t kSlots=7;
+constexpr std::size_t kSlots=9;
 struct Entry {unsigned slot=0; std::wstring file; std::string version, sha256;};
 struct Manifest {std::array<bool,kSlots> selection{}; bool hasSelection=false; std::vector<Entry> entries;};
 inline bool RestoreInterruptedSelection(bool saved, bool installedNewerThanCache, bool installedNewerThanOffer) noexcept {
@@ -85,7 +85,7 @@ bool VersionOlder(const std::wstring& installed, const std::wstring& latest) {
 namespace InstallLog {template<class... T> void LineFormat(const wchar_t*, T...) {} void Line(const wchar_t*) {}}
 struct Selection {
     bool platform64=false, platform32=false, settings64=false, settings32=false, openGlass=false;
-    bool openGlassResources=false, secureUxTheme=false, secureUxThemeRemove=false;
+    bool symbols64=false,symbols32=false,openGlassResources=false, secureUxTheme=false, secureUxThemeRemove=false;
     unsigned removeMask=0;
     void SyncSettings(bool os64){if(!os64)settings64=false;}
 };

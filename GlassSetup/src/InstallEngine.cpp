@@ -1556,7 +1556,9 @@ bool InstallEngine::ExtractPayload(HINSTANCE instance) noexcept {
         {Product::Settings64,selection_.Settings64(os64)},
         {Product::Settings32,selection_.Settings32(os64)},
         {Product::OpenGlass,os64&&selection_.openGlass},
-        {Product::OpenGlassResources,os64&&selection_.openGlassResources}
+        {Product::OpenGlassResources,os64&&selection_.openGlassResources},
+        {Product::Symbols64,os64&&selection_.symbols64},
+        {Product::Symbols32,selection_.symbols32}
     };
     int total=0,done=0;
     for(const auto& p:packages)if(p.selected)++total;
@@ -1614,6 +1616,8 @@ bool InstallEngine::RecheckRelatedProducts(const wchar_t* productCode) noexcept 
         {GlassInstallMsi::kProductSettingsX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}"},
         {GlassInstallMsi::kProductSettingsX86,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}"},
         {GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr,L"{A5571574-00E7-43AD-81DF-B65D1AE07699}"},
+        {GlassInstallMsi::kProductSymbolsX64,nullptr,L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}"},
+        {GlassInstallMsi::kProductSymbolsX86,nullptr,L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}"},
         {GlassInstallMsi::kProductSecureUxThemeX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5080}"},
         {GlassInstallMsi::kProductSecureUxThemeX86,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5090}"},
     };
@@ -2083,6 +2087,8 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             {P::Product::Settings64,GlassInstallMsi::kProductSettingsX64,nullptr,L"GlassSettings-x64.msi",selection_.Settings64(scanNativeX64_),&report.settings64},
             {P::Product::Settings32,GlassInstallMsi::kProductSettingsX86,nullptr,L"GlassSettings-x86.msi",selection_.Settings32(scanNativeX64_),&report.settings32},
             {P::Product::OpenGlassResources,GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr,L"OpenGlassResources-x64.msi",selection_.openGlassResources,&report.openGlassResources},
+            {P::Product::Symbols64,GlassInstallMsi::kProductSymbolsX64,nullptr,L"GlassSymbols-x64.msi",selection_.symbols64,&report.symbols64},
+            {P::Product::Symbols32,GlassInstallMsi::kProductSymbolsX86,nullptr,L"GlassSymbols-x86.msi",selection_.symbols32,&report.symbols32},
             {P::Product::OpenGlass,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass,L"OpenGlass-x64.msi",selection_.openGlass,&report.og}
         };
         std::array<P::Facts,P::kProductCount> facts{};
@@ -2283,7 +2289,7 @@ bool InstallEngine::PrepareFullRemovalCleanup() noexcept {
     try {
         unsigned installed=0;
         const wchar_t* codes[]={GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
-            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductOpenGlassResourcesX64};
+            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86};
         for(unsigned i=0;i<std::size(codes);++i)if(codes[i]&&GlassInstallMsi::IsProductInstalled(codes[i]))installed|=1u<<i;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX64))installed|=1;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX86))installed|=2;
@@ -2377,6 +2383,8 @@ bool InstallEngine::RemoveManagedProduct(GlassProductPlan::Product product) noex
     case P::Product::Platform32:current=GlassInstallMsi::kProductPlatformX86;legacy=GlassInstallMsi::kLegacyPlatformX86;title=L"Platform x86";break;
     case P::Product::Settings64:current=GlassInstallMsi::kProductSettingsX64;title=L"GlassSettings x64";break;
     case P::Product::OpenGlassResources:current=GlassInstallMsi::kProductOpenGlassResourcesX64;title=L"OpenGlass Resources";break;
+    case P::Product::Symbols64:current=GlassInstallMsi::kProductSymbolsX64;title=L"Glass Platform Symbols x64";break;
+    case P::Product::Symbols32:current=GlassInstallMsi::kProductSymbolsX86;title=L"Glass Platform Symbols x86";break;
     case P::Product::Settings32:current=GlassInstallMsi::kProductSettingsX86;title=L"GlassSettings x86";break;
     case P::Product::OpenGlass:current=GlassInstallMsi::kProductOpenGlass;legacy=GlassInstallMsi::kLegacyOpenGlass;title=L"OpenGlass";break;
     default:return false;
@@ -2478,6 +2486,8 @@ bool InstallEngine::RunMsiSequence() noexcept {
     plan.rows[P::Index(P::Product::SecureUxTheme)].action=P::Action::Keep;
     for(auto product:GlassMaintenanceExecutor::kInstallOrder) {
         if(!P::IsMutation(plan.rows[P::Index(product)].action))continue;
+        if(product==P::Product::Symbols64)steps.push_back({product,L"GlassSymbols-x64.msi",x64Dir_,L"Glass Platform Symbols x64"});
+        if(product==P::Product::Symbols32)steps.push_back({product,L"GlassSymbols-x86.msi",x86Dir_,L"Glass Platform Symbols x86"});
         if(product==P::Product::Platform64)steps.push_back({P::Product::Platform64,L"Glass-x64.msi",x64Dir_,labels_.platform64});
         if(product==P::Product::Platform32)steps.push_back({P::Product::Platform32,L"Glass-x86.msi",x86Dir_,labels_.platform32});
         if(product==P::Product::OpenGlassResources) {
@@ -2743,7 +2753,7 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
         // Publish the actual acquired sources, not stale embedded packages. Keep
         // sources for unmodified installed products in Current across partial updates.
         const wchar_t* names[]={L"Glass-x64.msi",L"Glass-x86.msi",L"GlassSettings-x64.msi",
-            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi",L"OpenGlassResources-x64.msi"};
+            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi",L"OpenGlassResources-x64.msi",L"GlassSymbols-x64.msi",L"GlassSymbols-x86.msi"};
         std::vector<std::wstring> sources;
         sources.reserve(std::size(names));
         for(const auto* name:names) {
@@ -2752,7 +2762,7 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
                 acquired:GlassMaintenanceCache::CurrentFile(name));
         }
         std::vector<GlassMaintenanceCache::Blob> cacheBlobs;
-        constexpr unsigned sourceRows[]={0,1,2,5,4,6};
+        constexpr unsigned sourceRows[]={0,1,2,5,4,6,7,8};
         for(std::size_t i=0;i<std::size(names);++i)if(!sources[i].empty() && !selection_.Removes(sourceRows[i]) &&
             !(mixedOpenGlass_&&!selection_.openGlassResources&&!officialResourcesRollback_.workspaceDir.empty()&&sourceRows[i]==6))
             cacheBlobs.push_back({0,names[i],sources[i].c_str(),sources[i]==tempDir_+L"\\"+names[i]});
@@ -3191,12 +3201,12 @@ bool InstallEngine::UndoCleanInstall() noexcept {
         // A failed MSI can leave an unexpected registration that was never
         // recorded as successfully installed. Do not call a partial cleanup a
         // successful clean rollback or guess which product owns it.
-        const wchar_t* known[]={GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
+        const wchar_t* known[]={GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
             GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductSettingsX86,
             GlassInstallMsi::kProductSecureUxThemeX64,GlassInstallMsi::kProductSecureUxThemeX86,
             GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyPlatformX64,
             GlassInstallMsi::kLegacyPlatformX86,GlassInstallMsi::kLegacyOpenGlass};
-        constexpr unsigned rows[]={64,1,2,4,32,16,16,8,1,2,8};
+        constexpr unsigned rows[]={128,256,64,1,2,4,32,16,16,8,1,2,8};
         for (unsigned index=0;index<std::size(known);++index) {
             const auto* code=known[index];
             if(!(procedureMask_&rows[index]))continue;

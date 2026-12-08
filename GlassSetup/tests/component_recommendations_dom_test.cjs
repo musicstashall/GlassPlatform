@@ -108,4 +108,18 @@ assert.equal(d.getElementById('cancelled-detail').hidden,true);
 send([],{page:'cancelled',cancellationIsRemoval:true,cancelledDetail:'Restored hosts'});
 assert.equal(d.getElementById('cancelled-detail').hidden,false);
 assert.equal(d.getElementById('cancelled-detail').textContent,'Restored hosts');
+// Symbols never recommend a fresh installation or a repair, only an installed update.
+for(const id of ['symbols64','symbols32']) {
+ const symbols={id,title:id,installed:false,checked:false,locked:false,operation:'install',applySupported:true,
+  recommendationEligible:false,targetVersion:'2.0.0.134',warning:''};
+ send([symbols]);assert.ok(d.querySelector('#product-'+id));assert.equal(button().disabled,true);
+ assert.equal(d.querySelector('#product-'+id).disabled,false,'symbols must remain manually selectable');
+ assert.equal(d.querySelector('#product-'+id).checked,false);
+ send([{...symbols,installed:true,installedPackageVersion:'2.0.0.134',operation:'repair',broken:true}]);
+ assert.equal(button().disabled,true,'damage alone must not recommend symbols');
+ send([{...symbols,installed:true,installedPackageVersion:'2.0.0.133',operation:'update',recommendationEligible:true}]);
+ assert.equal(button().disabled,false,'installed older symbols must offer an update');
+ button().click();assert.equal(d.querySelector('#product-'+id).checked,true);
+ assert.ok(messages.includes('component:'+id+':1'));
+}
 assert.deepEqual(errors,[]);dom.window.close();console.log('PASS: fresh install recommendations, repeat host echo, loading/capability gates and changed-helper recommendations');

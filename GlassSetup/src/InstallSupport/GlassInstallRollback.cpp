@@ -268,10 +268,10 @@ unsigned SnapshotProductMask(const wchar_t* code) noexcept {
     using namespace GlassInstallMsi;
     const struct {const wchar_t* code;unsigned mask;} rows[]={
         {kProductPlatformX64,1},{kLegacyPlatformX64,1},{kProductPlatformX86,2},{kLegacyPlatformX86,2},
-        {kProductOpenGlassResourcesX64,64},{kProductSettingsX64,4},{kProductSettingsX86,32},{kProductOpenGlass,8},{kLegacyOpenGlass,8},
+        {kProductSymbolsX64,128},{kProductSymbolsX86,256},{kProductOpenGlassResourcesX64,64},{kProductSettingsX64,4},{kProductSettingsX86,32},{kProductOpenGlass,8},{kLegacyOpenGlass,8},
         {kProductSecureUxThemeX64,16},{kProductSecureUxThemeX86,16}};
     for(const auto& row:rows)if(code && _wcsicmp(code,row.code)==0)return row.mask;
-    return 0x7Fu; // Generic callers still require the old strict checks.
+    return 0x1FFu; // Generic callers still require the old strict checks.
 }
 
 bool VerifyProductRegistrations(GlassInstallRollback::SessionState& state,
@@ -286,6 +286,8 @@ bool VerifyProductRegistrations(GlassInstallRollback::SessionState& state,
         {L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}",GlassInstallMsi::kProductSettingsX64,nullptr},
         {L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}",GlassInstallMsi::kProductSettingsX86,nullptr},
         {L"{A5571574-00E7-43AD-81DF-B65D1AE07699}",GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr},
+        {L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}",GlassInstallMsi::kProductSymbolsX64,nullptr},
+        {L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}",GlassInstallMsi::kProductSymbolsX86,nullptr},
         {L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5080}",GlassInstallMsi::kProductSecureUxThemeX64,nullptr},
         {L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5090}",GlassInstallMsi::kProductSecureUxThemeX86,nullptr},
     };
@@ -390,6 +392,7 @@ bool CreateSnapshot(
     state.backupX86.clear();
     state.backupOpenGlass.clear();
     state.resourcesDir.clear();state.backupResources.clear();
+    state.backupSymbols64.clear();state.backupSymbols32.clear();
     if((productMask&64u) && !GlassInstallUtil::ResolveOpenGlassResourcesRoot(state.resourcesDir)) {
         state.copyError=GetLastError();return false;
     }
@@ -397,7 +400,7 @@ bool CreateSnapshot(
     state.productPathUnverified = false;
     state.productPathCode.clear();
     state.productPathDetail.clear();
-    const struct {const std::wstring* root;unsigned rows;} roots[]={{&x64Dir,5u},{&x86Dir,34u},{&openGlassDir,8u}};
+    const struct {const std::wstring* root;unsigned rows;} roots[]={{&x64Dir,133u},{&x86Dir,290u},{&openGlassDir,8u}};
     for (const auto& entry:roots) {
         const auto* root=entry.root;
         if (!(state.productMask & entry.rows) || root->empty()) continue; // x64/OpenGlass do not exist on 32-bit Windows
@@ -422,7 +425,9 @@ bool CreateSnapshot(
     }
     const std::wstring folder=state.workspaceDir;
 
-    if (!TrySnapshotProduct(state, GlassInstallMsi::kProductOpenGlassResourcesX64, state.resourcesDir, cancelled) ||
+    if (!TrySnapshotProduct(state, GlassInstallMsi::kProductSymbolsX64, x64Dir, cancelled) ||
+        !TrySnapshotProduct(state, GlassInstallMsi::kProductSymbolsX86, x86Dir, cancelled) ||
+        !TrySnapshotProduct(state, GlassInstallMsi::kProductOpenGlassResourcesX64, state.resourcesDir, cancelled) ||
         !TrySnapshotProduct(state, GlassInstallMsi::kProductSettingsX64, x64Dir, cancelled) ||
         !TrySnapshotProduct(state, GlassInstallMsi::kProductSettingsX86, x86Dir, cancelled) ||
         !TrySnapshotProduct(state, GlassInstallMsi::kProductSecureUxThemeX64, x64Dir, cancelled) ||
@@ -512,6 +517,29 @@ bool CreateSnapshot(
         bump(openGlassDir, L"OpenGlass", {}, state.backupOpenGlass);
     if(state.productMask&64u)bump(state.resourcesDir,L"OpenGlassResources",{},state.backupResources);
 
+    const auto symbolsBackup=[&](bool is64,unsigned bit,const std::wstring& root,std::wstring& backup) {
+        if(!(state.productMask&bit))return true;
+        backup=folder+(is64?L"\\symbols64":L"\\symbols32");
+        if(!CreateDirectoryW(backup.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return false;
+        const auto sub=backup+L"\\GlassShellSparse";
+        if(!CreateDirectoryW(sub.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return false;
+        for(const auto* name:{L"GlassCompat.pdb",L"GlassCore.pdb",L"WndCompat.pdb",L"ExplorerCompat.pdb",L"TaskbarCompat.pdb",L"UICompat.pdb",L"GlassShellSparse\\GlassShellExt.pdb",L"GlassShellSparse\\GlassShellHost.pdb"}) {
+            if(cancelled&&cancelled->load())return false;
+            const auto from=root+L"\\"+name,to=backup+L"\\"+name;
+            const DWORD attrs=GetFileAttributesW(from.c_str());
+            if(attrs==INVALID_FILE_ATTRIBUTES) {
+                const auto error=GetLastError();
+                if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)continue;
+                return false;
+            }
+            if((attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||!GlassInstallUtil::IsSafeInstallPath(from)||!CopyFileW(from.c_str(),to.c_str(),FALSE))return false;
+        }
+        return true;
+    };
+    if(!symbolsBackup(true,128u,x64Dir,state.backupSymbols64)||!symbolsBackup(false,256u,x86Dir,state.backupSymbols32)) {
+        state.copyError=GetLastError();if(!state.copyError)state.copyError=ERROR_GEN_FAILURE;return false;
+    }
+
     GlassInstallLog::LineFormat(L"Rollback snapshot at %s (hadPrior=%d, bytes=%llu)",
         folder.c_str(), state.hadPriorInstall ? 1 : 0, static_cast<unsigned long long>(total));
     return copiedOk;
@@ -540,10 +568,12 @@ bool UninstallSessionProductSafely(SessionState& state,const wchar_t* productCod
     }
     if (!GlassInstallMsi::IsProductInstalled(productCode)) return true;
     const std::wstring* root=nullptr;
-    if (_wcsicmp(productCode,GlassInstallMsi::kProductPlatformX64)==0 ||
+    if (_wcsicmp(productCode,GlassInstallMsi::kProductSymbolsX64)==0 ||
+        _wcsicmp(productCode,GlassInstallMsi::kProductPlatformX64)==0 ||
         _wcsicmp(productCode,GlassInstallMsi::kProductSettingsX64)==0 ||
         _wcsicmp(productCode,GlassInstallMsi::kProductSecureUxThemeX64)==0) root=&state.x64Dir;
-    else if (_wcsicmp(productCode,GlassInstallMsi::kProductPlatformX86)==0 ||
+    else if (_wcsicmp(productCode,GlassInstallMsi::kProductSymbolsX86)==0 ||
+             _wcsicmp(productCode,GlassInstallMsi::kProductPlatformX86)==0 ||
              _wcsicmp(productCode,GlassInstallMsi::kProductSettingsX86)==0 ||
              _wcsicmp(productCode,GlassInstallMsi::kProductSecureUxThemeX86)==0) root=&state.x86Dir;
     else if (_wcsicmp(productCode,GlassInstallMsi::kProductOpenGlass)==0) root=&state.openGlassDir;
@@ -574,7 +604,7 @@ bool ExecuteRollback(SessionState& state, CopyProgressFn onProgress, RestoreScop
     }
 
     if (!state.hadPriorInstall
-        && state.backupX64.empty() && state.backupX86.empty() && state.backupOpenGlass.empty() && state.backupResources.empty()) {
+        && state.backupX64.empty() && state.backupX86.empty() && state.backupOpenGlass.empty() && state.backupResources.empty() && state.backupSymbols64.empty() && state.backupSymbols32.empty()) {
         if (onProgress) onProgress(10000);
         return uninstallOk;
     }
@@ -582,7 +612,7 @@ bool ExecuteRollback(SessionState& state, CopyProgressFn onProgress, RestoreScop
     // Restoring an MSI can itself trigger MajorUpgrade. Refuse newly appeared
     // or relocated products instead of letting that operation remove them.
     if (!VerifyProductRegistrations(state,nullptr)) return false;
-    const wchar_t* known[]={GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
+    const wchar_t* known[]={GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
         GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductSettingsX86,
         GlassInstallMsi::kProductSecureUxThemeX64,GlassInstallMsi::kProductSecureUxThemeX86,
         GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyPlatformX64,
@@ -656,6 +686,12 @@ bool ExecuteRollback(SessionState& state, CopyProgressFn onProgress, RestoreScop
         if(ok && !state.backupResources.empty() && !state.resourcesDir.empty()) {
             if(!CopyTree(state.backupResources,state.resourcesDir,{},copied,total,onProgress,copyError))ok=false;
         }
+        if(ok&&!state.backupSymbols64.empty()) {
+            if(!CopyTree(state.backupSymbols64,state.x64Dir,{},copied,total,onProgress,copyError))ok=false;
+        }
+        if(ok&&!state.backupSymbols32.empty()) {
+            if(!CopyTree(state.backupSymbols32,state.x86Dir,{},copied,total,onProgress,copyError))ok=false;
+        }
         // File-managed OpenGlass was restored by its checked journal above.
         // Do not overwrite it (or unrelated user files) a second time from a
         // whole-directory snapshot after the postimage safety check.
@@ -710,6 +746,7 @@ bool ExecuteRollback(SessionState& state, CopyProgressFn onProgress, RestoreScop
         GlassInstallMsi::kProductSecureUxThemeX86,
         GlassInstallMsi::kProductOpenGlass,
         GlassInstallMsi::kProductOpenGlassResourcesX64,
+        GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,
         L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5061}",
         L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5062}",
         L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5063}",

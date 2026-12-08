@@ -32,6 +32,8 @@ int RegCreateKeyExW(int,const wchar_t*,int,void*,int options,int access,SECURITY
 int RegOpenKeyExW(int,const wchar_t*,int,int access,HKEY* key){assert(access&KEY_WOW64_64KEY);*key=reinterpret_cast<void*>(2);return !registryReadable?5:registryPresent?0:2;}
 void RegCloseKey(HKEY){}
 namespace GlassInstallMsi {
+ constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
+
 constexpr auto kProductPlatformX64=L"a",kProductPlatformX86=L"b",kProductSettingsX64=L"c",kProductSettingsX86=L"d",kProductOpenGlass=L"e",kProductSecureUxThemeX64=L"f",kProductSecureUxThemeX86=L"g",kLegacyPlatformX64=L"h",kLegacyPlatformX86=L"i",kLegacyOpenGlass=L"j",kProductOpenGlassResourcesX64=L"res";
 }
 bool resourcesOnly=false,sutOnly=false;
