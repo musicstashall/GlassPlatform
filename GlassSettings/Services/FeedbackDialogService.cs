@@ -5,6 +5,8 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace GlassSettings.Services;
 
@@ -85,9 +87,9 @@ internal static class FeedbackDialogService
             body.Children.Insert(0, feedback);
             body.Children.Insert(1, progress);
 
-            var attachments = new AttachmentSelection();
+            using var attachments = new AttachmentSelection();
             var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
-                cancellationToken, out var setAttachmentsEnabled);
+                cancellationToken, ShowError, out var setAttachmentsEnabled, out var pasteImage);
             setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             var lowerContent = new StackPanel { Spacing = 12 };
             lowerContent.Children.Add(attachmentsRow);
@@ -143,6 +145,48 @@ internal static class FeedbackDialogService
                 MaxHeight = 620
             };
 
+            // Только явные Ctrl+V/Paste, без мониторинга буфера. Область действия — время жизни формы.
+            bool TryPasteImage()
+            {
+                if (sending || attachments.IsPicking || (isDisabled && !AllowAttachmentTestingWhileDisabled)
+                    || cancellationToken.IsCancellationRequested)
+                    return false;
+                try
+                {
+                    var data = Clipboard.GetContent();
+                    if (!data.Contains(StandardDataFormats.Bitmap))
+                        return false;
+                    _ = pasteImage(data); // Обработчик сам сообщает ошибки и освобождает busy-state.
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    ShowError(GlassSettingsResources.Get("Feedback_FailedTitle"),
+                        GlassSettingsResources.Get("Feedback_ClipboardFailed"));
+                    System.Diagnostics.Debug.WriteLine($"Feedback clipboard access failed: {ex}");
+                    return false;
+                }
+            }
+
+            void OnPaste(object sender, TextControlPasteEventArgs e)
+            {
+                if (TryPasteImage())
+                    e.Handled = true;
+            }
+
+            void OnKeyDown(object sender, KeyRoutedEventArgs e)
+            {
+                if (e.Key == Windows.System.VirtualKey.V
+                    && (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+                        & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0
+                    && TryPasteImage())
+                    e.Handled = true;
+            }
+
+            var keyHost = xamlRoot.Content;
+            var keyHandler = new KeyEventHandler(OnKeyDown);
+            text.Paste += OnPaste;
+            keyHost.AddHandler(UIElement.KeyDownEvent, keyHandler, handledEventsToo: true);
             HostedDialogResult result;
             try
             {
@@ -211,6 +255,8 @@ internal static class FeedbackDialogService
             }
             finally
             {
+                keyHost.RemoveHandler(UIElement.KeyDownEvent, keyHandler);
+                text.Paste -= OnPaste;
                 lifetime.Cancel();
             }
 
@@ -266,10 +312,12 @@ internal static class FeedbackDialogService
     }
 
     /// <summary>Локальный список вложений: без ограничений типа, размера и количества до реализации бота.</summary>
-    private sealed class AttachmentSelection
+    private sealed class AttachmentSelection : IDisposable
     {
         public List<string> Paths { get; } = [];
         public bool IsPicking { get; set; }
+        public FeedbackClipboardImages ClipboardImages { get; } = new();
+        public void Dispose() => ClipboardImages.Dispose();
     }
 
     private static StackPanel BuildAttachmentsRow(
@@ -278,7 +326,9 @@ internal static class FeedbackDialogService
         Func<HostedDialogHostContext?> getHost,
         Action refreshPrimary,
         CancellationToken cancellationToken,
-        out Action<bool> setEnabled)
+        Action<string, string> showError,
+        out Action<bool> setEnabled,
+        out Func<DataPackageView, Task> pasteImage)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var cards = new FeedbackAttachmentPanel
@@ -300,6 +350,83 @@ internal static class FeedbackDialogService
             UpdateEnabled();
         };
 
+        async Task AddPathsAsync(IReadOnlyList<string> paths)
+        {
+            foreach (var path in paths)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                if (state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
+                state.Paths.Add(path);
+                removeButtons.Add(remove);
+                cards.Children.Add(card);
+                cards.Visibility = Visibility.Visible;
+                remove.Click += (_, _) =>
+                {
+                    if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
+                        return;
+                    state.Paths.Remove(path);
+                    state.ClipboardImages.Remove(path);
+                    removeButtons.Remove(remove);
+                    cards.Children.Remove(card);
+                    cards.Visibility = state.Paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    refreshPrimary();
+                };
+                UpdateEnabled();
+                try
+                {
+                    var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(Path.GetFileName(path), dispatcher).ConfigureAwait(true);
+                    if (!cancellationToken.IsCancellationRequested && state.Paths.Contains(path) && icon is not null)
+                        fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
+                }
+            }
+        }
+
+        pasteImage = async data =>
+        {
+            if (!attachmentsEnabled || state.IsPicking || cancellationToken.IsCancellationRequested)
+                return;
+            state.IsPicking = true;
+            UpdateEnabled();
+            refreshPrimary();
+            string? path = null;
+            try
+            {
+                path = await state.ClipboardImages.SaveAsync(data, cancellationToken).ConfigureAwait(true);
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                await AddPathsAsync([path]).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    showError(GlassSettingsResources.Get("Feedback_FailedTitle"),
+                        GlassSettingsResources.Get("Feedback_ClipboardFailed"));
+                    System.Diagnostics.Debug.WriteLine($"Feedback clipboard paste failed: {ex}");
+                }
+            }
+            finally
+            {
+                if (path is not null && !state.Paths.Contains(path))
+                    state.ClipboardImages.Remove(path);
+                state.IsPicking = false;
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    UpdateEnabled();
+                    refreshPrimary();
+                }
+            }
+        };
+
         pick.Click += async (_, _) =>
         {
             if (state.IsPicking || !pick.IsEnabled || cancellationToken.IsCancellationRequested || getHost() is not { } host)
@@ -311,40 +438,7 @@ internal static class FeedbackDialogService
             try
             {
                 var paths = await PickAttachmentsAsync(dispatcher, host).ConfigureAwait(true);
-                foreach (var path in paths)
-                {
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-                    if (state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
-                        continue;
-
-                    var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
-                    state.Paths.Add(path);
-                    removeButtons.Add(remove);
-                    cards.Children.Add(card);
-                    cards.Visibility = Visibility.Visible;
-                    remove.Click += (_, _) =>
-                    {
-                        if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
-                            return;
-                        state.Paths.Remove(path);
-                        removeButtons.Remove(remove);
-                        cards.Children.Remove(card);
-                        cards.Visibility = state.Paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                        refreshPrimary();
-                    };
-                    UpdateEnabled();
-                    try
-                    {
-                        var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(Path.GetFileName(path), dispatcher).ConfigureAwait(true);
-                        if (!cancellationToken.IsCancellationRequested && state.Paths.Contains(path) && icon is not null)
-                            fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
-                    }
-                }
+                await AddPathsAsync(paths).ConfigureAwait(true);
             }
             finally
             {

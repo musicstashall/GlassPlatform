@@ -1363,4 +1363,5 @@
   <data name="Home_QrYouMoney" xml:space="preserve"><value>ЮMoney</value></data>
   <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Вложения могут содержать личные данные. Проверьте файлы перед отправкой.</value></data>
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Отправка нескольких или произвольных файлов станет доступна после обновления бота. Все вложения сохранены в форме.</value></data>
+  <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Не удалось вставить изображение из буфера обмена. Попробуйте скопировать его ещё раз.</value></data>
 </root>

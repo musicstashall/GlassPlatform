@@ -1358,4 +1358,5 @@
   <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
   <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Attachments may contain personal data. Review files before sending.</value></data>
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Sending multiple or arbitrary files requires a bot update. All attachments remain in the form.</value></data>
+  <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Could not paste the clipboard image. Try copying it again.</value></data>
 </root>
