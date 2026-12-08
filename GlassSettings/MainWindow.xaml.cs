@@ -1235,6 +1235,8 @@ public sealed partial class MainWindow : Window
             footerBar.Children.Add(footerBand);
 
             var footerChrome = new StackPanel { Spacing = 0 };
+            if (spec.FooterNotice is { } notice)
+                footerChrome.Children.Add(notice);
             footerChrome.Children.Add(footerDivider);
             footerChrome.Children.Add(footerBar);
             Grid.SetRow(footerChrome, 2);

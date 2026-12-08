@@ -236,3 +236,11 @@ await CompleteAttachProcessSelectionAsync(exe, overlayAlreadyUp: true);
 отображал только LocalLow/Roaming. Атрибуты Local на машине пользователя ещё не
 сняты, поэтому исправление маски не является подтверждённым воспроизведением
 именно этого случая; требуется повторная Windows-проверка.
+
+### Закреплённое примечание над футером
+
+`HostedDialogSpec.FooterNotice` — необязательный UIElement, добавляемый в footerChrome
+перед разделителем, вне ScrollViewer body. По умолчанию null и не меняет остальные
+диалоги. В форме обращения используется для предупреждения о личных данных во
+вложениях вместо чекбокса согласия. Горизонтальные отступы задаёт вызывающий код
+через `HostedDialogLayout.WrapBodyWithContentPadding`.

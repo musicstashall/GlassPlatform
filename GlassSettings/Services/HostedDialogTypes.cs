@@ -19,6 +19,9 @@ public sealed class HostedDialogSpec
 
     public HostedDialogFooterSpec? Footer { get; init; }
 
+    /// <summary>Не прокручиваемое примечание непосредственно над разделителем футера.</summary>
+    public UIElement? FooterNotice { get; init; }
+
     public bool IsCloseButtonEnabled { get; init; } = true;
 
     public double MinWidth { get; init; } = 480;

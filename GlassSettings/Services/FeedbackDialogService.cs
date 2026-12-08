@@ -84,15 +84,15 @@ internal static class FeedbackDialogService
             body.Children.Insert(0, feedback);
             body.Children.Insert(1, progress);
 
-            var dump = new DumpSelection();
-            var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled, out var attachmentCard);
-            setDumpEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
+            var attachments = new AttachmentSelection();
+            var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
+                cancellationToken, out var setAttachmentsEnabled, out var attachmentCards);
+            setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             // Карточка относится к сообщению и располагается сразу под полем ввода.
-            body.Children.Add(attachmentCard);
-            body.Children.Add(dumpRow);
+            body.Children.Add(attachmentCards);
+            body.Children.Add(attachmentsRow);
 
-            bool CanSubmit() => !isDisabled && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
-                && (dump.Path is null || dump.Consent);
+            bool CanSubmit() => !isDisabled && !sending && !attachments.IsPicking && !string.IsNullOrWhiteSpace(text.Text);
 
             void RefreshPrimary() => hostContext?.SetPrimaryEnabled(CanSubmit());
 
@@ -113,7 +113,7 @@ internal static class FeedbackDialogService
             {
                 sending = value;
                 category.IsEnabled = text.IsEnabled = !isDisabled && !value;
-                setDumpEnabled((!isDisabled || AllowAttachmentTestingWhileDisabled) && !value);
+                setAttachmentsEnabled((!isDisabled || AllowAttachmentTestingWhileDisabled) && !value);
                 progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
                 if (hostContext is not null)
                 {
@@ -126,6 +126,8 @@ internal static class FeedbackDialogService
             {
                 Title = GlassSettingsResources.Get("Feedback_Title"),
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(body),
+                FooterNotice = HostedDialogLayout.WrapBodyWithContentPadding(
+                    CreateText(GlassSettingsResources.Get("Feedback_AttachmentPrivacy"), "CaptionTextBlockStyle", secondary: true)),
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
@@ -152,7 +154,16 @@ internal static class FeedbackDialogService
                         if (!CanSubmit() || cancellationToken.IsCancellationRequested)
                             return;
 
-                        var attachment = dump.Consent ? dump.Path : null;
+                        // v1 не умеет несколько/произвольные вложения. Не отбрасывать их молча.
+                        var files = attachments.Paths.ToArray();
+                        if (files.Length > 1 || (files.Length == 1
+                            && !string.Equals(Path.GetExtension(files[0]), ".dmp", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            ShowError(GlassSettingsResources.Get("Feedback_FailedTitle"),
+                                GlassSettingsResources.Get("Feedback_AttachmentTransportPending"));
+                            return;
+                        }
+                        var attachment = files.FirstOrDefault();
                         var label = category.SelectedItem as string ?? categoryLabels[0];
                         var payload = new FeedbackReportPayload(
                             $"{label}: {text.Text.Trim()}",
@@ -253,27 +264,101 @@ internal static class FeedbackDialogService
         return field;
     }
 
-    /// <summary>Выбранный минидамп и явное согласие на его отправку.</summary>
-    private sealed class DumpSelection
+    /// <summary>Локальный список вложений: без ограничений типа, размера и количества до реализации бота.</summary>
+    private sealed class AttachmentSelection
     {
-        public string? Path { get; set; }
-
+        public List<string> Paths { get; } = [];
         public bool IsPicking { get; set; }
-
-        public bool Consent { get; set; }
     }
 
-    private static StackPanel BuildDumpRow(
+    private static StackPanel BuildAttachmentsRow(
         DispatcherQueue dispatcher,
-        DumpSelection state,
+        AttachmentSelection state,
         Func<HostedDialogHostContext?> getHost,
         Action refreshPrimary,
-        Action<string, string> showError,
         CancellationToken cancellationToken,
         out Action<bool> setEnabled,
-        out Border attachmentCard)
+        out StackPanel attachmentCards)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
+        var cards = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+        attachmentCards = cards;
+        var removeButtons = new List<Button>();
+        var attachmentsEnabled = false;
+        void UpdateEnabled()
+        {
+            pick.IsEnabled = attachmentsEnabled && !state.IsPicking;
+            foreach (var button in removeButtons)
+                button.IsEnabled = attachmentsEnabled && !state.IsPicking;
+        }
+        setEnabled = enabled =>
+        {
+            attachmentsEnabled = enabled;
+            UpdateEnabled();
+        };
+
+        pick.Click += async (_, _) =>
+        {
+            if (state.IsPicking || !pick.IsEnabled || cancellationToken.IsCancellationRequested || getHost() is not { } host)
+                return;
+
+            state.IsPicking = true;
+            UpdateEnabled();
+            refreshPrimary();
+            try
+            {
+                var path = await PickAttachmentAsync(dispatcher, host).ConfigureAwait(true);
+                if (string.IsNullOrWhiteSpace(path) || cancellationToken.IsCancellationRequested
+                    || state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    return;
+
+                var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
+                state.Paths.Add(path);
+                removeButtons.Add(remove);
+                cards.Children.Add(card);
+                cards.Visibility = Visibility.Visible;
+                remove.Click += (_, _) =>
+                {
+                    if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
+                        return;
+                    state.Paths.Remove(path);
+                    removeButtons.Remove(remove);
+                    cards.Children.Remove(card);
+                    cards.Visibility = state.Paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    refreshPrimary();
+                };
+                UpdateEnabled();
+                try
+                {
+                    var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(Path.GetFileName(path), dispatcher).ConfigureAwait(true);
+                    if (!cancellationToken.IsCancellationRequested && state.Paths.Contains(path) && icon is not null)
+                        fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
+                }
+            }
+            finally
+            {
+                state.IsPicking = false;
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    UpdateEnabled();
+                    refreshPrimary();
+                }
+            }
+        };
+
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
+        panel.Children.Add(pick);
+        panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpWarning"), "CaptionTextBlockStyle", secondary: true));
+        return panel;
+    }
+
+    private static Border CreateAttachmentCard(string path, out Button clearButton, out ContentControl iconHost)
+    {
         var clear = new Button
         {
             Content = new FontIcon { Glyph = "\uE711", FontSize = 8 },
@@ -290,7 +375,7 @@ internal static class FeedbackDialogService
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
             clear, GlassSettingsResources.Get("Feedback_DumpClear"));
 
-        var fileName = CreateText(string.Empty, "CaptionTextBlockStyle");
+        var fileName = CreateText(Path.GetFileName(path), "CaptionTextBlockStyle");
         fileName.FontSize = 11;
         fileName.VerticalAlignment = VerticalAlignment.Center;
         fileName.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -323,122 +408,19 @@ internal static class FeedbackDialogService
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left,
             MaxWidth = 360,
-            Visibility = Visibility.Collapsed
         };
 
-        attachmentCard = card;
-
-        var consent = new CheckBox
-        {
-            Content = GlassSettingsResources.Get("Feedback_DumpConsent"),
-            Visibility = Visibility.Collapsed
-        };
-        ToolTipService.SetToolTip(consent, GlassSettingsResources.Get("Feedback_DumpConsentTip"));
-        var attachmentsEnabled = false;
-        void UpdateEnabled()
-        {
-            pick.IsEnabled = clear.IsEnabled = attachmentsEnabled && !state.IsPicking;
-            // Тестовый доступ не снимает блокировку согласия и отправки в Disabled.
-            consent.IsEnabled = Mode == DialogMode.Enabled && attachmentsEnabled && !state.IsPicking;
-        }
-        setEnabled = enabled =>
-        {
-            attachmentsEnabled = enabled;
-            UpdateEnabled();
-        };
-
-        void Refresh()
-        {
-            var hasDump = state.Path is not null;
-            card.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
-            consent.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
-            state.Consent = hasDump && consent.IsChecked == true;
-            refreshPrimary();
-        }
-
-        consent.Checked += (_, _) => Refresh();
-        consent.Unchecked += (_, _) => Refresh();
-        Refresh();
-
-        pick.Click += async (_, _) =>
-        {
-            if (state.IsPicking || !pick.IsEnabled || cancellationToken.IsCancellationRequested || getHost() is not { } host)
-                return;
-
-            state.IsPicking = true;
-            UpdateEnabled();
-            refreshPrimary();
-            try
-            {
-                var path = await PickDumpAsync(dispatcher, host).ConfigureAwait(true);
-                if (string.IsNullOrWhiteSpace(path) || cancellationToken.IsCancellationRequested)
-                    return;
-
-                var sizeBytes = await Task.Run(() => FeedbackClient.GetValidDumpSize(path)).ConfigureAwait(true);
-                if (cancellationToken.IsCancellationRequested)
-                    return;
-                if (sizeBytes is null)
-                {
-                    showError(
-                        GlassSettingsResources.Get("Feedback_DumpInvalidTitle"),
-                        GlassSettingsResources.Get("Feedback_DumpInvalid"));
-                    return;
-                }
-
-                consent.IsChecked = false;
-                state.Path = path;
-                fileName.Text = Path.GetFileName(path);
-                ToolTipService.SetToolTip(card, fileName.Text);
-                fileIcon.Content = new FontIcon { Glyph = "\uE8A5", FontSize = 12 };
-                Refresh();
-                try
-                {
-                    var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(fileName.Text, dispatcher).ConfigureAwait(true);
-                    if (!cancellationToken.IsCancellationRequested && state.Path == path && icon is not null)
-                        fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
-                }
-                catch (Exception ex)
-                {
-                    // Ошибка иконки не отменяет прикрепление: остаётся стандартная иконка документа.
-                    System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
-                }
-            }
-            finally
-            {
-                state.IsPicking = false;
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                    UpdateEnabled();
-                    refreshPrimary();
-                }
-            }
-        };
-
-        clear.Click += (_, _) =>
-        {
-            if (!clear.IsEnabled || cancellationToken.IsCancellationRequested)
-                return;
-
-            state.Path = null;
-            consent.IsChecked = false;
-            fileName.Text = string.Empty;
-            Refresh();
-        };
-
-        var panel = new StackPanel { Spacing = 6 };
-        panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
-        panel.Children.Add(pick);
-        panel.Children.Add(consent);
-        panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpWarning"), "CaptionTextBlockStyle", secondary: true));
-
-        return panel;
+        ToolTipService.SetToolTip(card, fileName.Text);
+        clearButton = clear;
+        iconHost = fileIcon;
+        return card;
     }
 
     /// <summary>
-    /// Выбор .dmp дочерним диалогом поверх формы обращения (штору держит форма —
+    /// Выбор вложения дочерним диалогом поверх формы обращения (штору держит форма —
     /// новый Push не нужен, иначе стопка шторы разрастётся).
     /// </summary>
-    private static async Task<string?> PickDumpAsync(
+    private static async Task<string?> PickAttachmentAsync(
         DispatcherQueue dispatcher,
         HostedDialogHostContext host)
     {
@@ -447,12 +429,12 @@ internal static class FeedbackDialogService
             [
                 new ExecutableFilePickerExtensionFilterItem
                 {
-                    Extensions = [".dmp"],
-                    DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
+                    DisplayName = GlassSettingsResources.Get("Attach_FilePickerAllFiles")
                 },
                 new ExecutableFilePickerExtensionFilterItem
                 {
-                    DisplayName = GlassSettingsResources.Get("Attach_FilePickerAllFiles")
+                    Extensions = [".dmp"],
+                    DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
                 }
             ]);
 

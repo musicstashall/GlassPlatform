@@ -1333,7 +1333,7 @@
   <data name="Feedback_DumpHeader" xml:space="preserve"><value>Вложения</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>Файл не выбран — заявка уйдёт без вложения.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Выбрать файл…</value></data>
-  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Выбор минидампа</value></data>
+  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Выбор вложения</value></data>
   <data name="Feedback_DumpFilter" xml:space="preserve"><value>Дампы сбоев (*.dmp)</value></data>
   <data name="Feedback_DumpClear" xml:space="preserve"><value>Убрать</value></data>
   <data name="Feedback_DumpConsent" xml:space="preserve"><value>Согласен передать этот дамп</value></data>
@@ -1361,4 +1361,6 @@
   <data name="Home_QrSber" xml:space="preserve"><value>Сбер</value></data>
   <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
   <data name="Home_QrYouMoney" xml:space="preserve"><value>ЮMoney</value></data>
+  <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Вложения могут содержать личные данные. Проверьте файлы перед отправкой.</value></data>
+  <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Отправка нескольких или произвольных файлов станет доступна после обновления бота. Все вложения сохранены в форме.</value></data>
 </root>

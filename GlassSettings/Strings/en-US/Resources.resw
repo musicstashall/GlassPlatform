@@ -1328,7 +1328,7 @@
   <data name="Feedback_DumpHeader" xml:space="preserve"><value>Attachments</value></data>
   <data name="Feedback_DumpNone" xml:space="preserve"><value>No file selected — the report is sent without an attachment.</value></data>
   <data name="Feedback_DumpPick" xml:space="preserve"><value>Choose file…</value></data>
-  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Choose a minidump</value></data>
+  <data name="Feedback_DumpPickTitle" xml:space="preserve"><value>Select attachment</value></data>
   <data name="Feedback_DumpFilter" xml:space="preserve"><value>Crash dumps (*.dmp)</value></data>
   <data name="Feedback_DumpClear" xml:space="preserve"><value>Remove</value></data>
   <data name="Feedback_DumpConsent" xml:space="preserve"><value>I agree to send this dump</value></data>
@@ -1356,4 +1356,6 @@
   <data name="Home_QrSber" xml:space="preserve"><value>Sber</value></data>
   <data name="Home_QrOzon" xml:space="preserve"><value>Ozon</value></data>
   <data name="Home_QrYouMoney" xml:space="preserve"><value>YouMoney</value></data>
+  <data name="Feedback_AttachmentPrivacy" xml:space="preserve"><value>Attachments may contain personal data. Review files before sending.</value></data>
+  <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Sending multiple or arbitrary files requires a bot update. All attachments remain in the form.</value></data>
 </root>
