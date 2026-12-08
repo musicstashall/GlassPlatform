@@ -308,6 +308,9 @@ private:
     bool forceClean_ = false;
     bool purgeCompleted_ = false;
     bool hostsStopped_ = false;
+    // FinishOfficialResources publishes the graphics MSI baseline through the
+    // common post-commit routine, but must not run its host-start/restore path.
+    bool suppressHostLaunch_ = false;
     bool x64StopAttempted_ = false, x86StopAttempted_ = false, ogStopSignalled_ = false;
     bool installAttempted_ = false;
     unsigned earlySettingsAttemptMask_ = 0;
