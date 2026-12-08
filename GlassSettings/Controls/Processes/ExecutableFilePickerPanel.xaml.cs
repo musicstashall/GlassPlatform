@@ -1775,11 +1775,15 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
     private async void FileListView_OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        var container = e.OriginalSource is DependencyObject source
-            ? ItemsControl.ContainerFromElement(FileListView, source) as ListViewItem : null;
-        var item = container?.Content as ExecutableFilePickerItem
-            ?? FileListView.SelectedItem as ExecutableFilePickerItem;
-        if (item is null)
+        // WinUI ItemsControl не предоставляет ContainerFromElement.
+        // Ищем контейнер именно под указателем, а не первый элемент мультивыделения.
+        var source = e.OriginalSource as DependencyObject;
+        while (source is not null && source != FileListView && source is not ListViewItem)
+            source = VisualTreeHelper.GetParent(source);
+
+        if (source is not ListViewItem container
+            || FileListView.IndexFromContainer(container) < 0
+            || container.Content is not ExecutableFilePickerItem item)
             return;
 
         e.Handled = true;
