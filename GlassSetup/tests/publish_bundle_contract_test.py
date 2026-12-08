@@ -47,12 +47,26 @@ class PublishBundleContract(unittest.TestCase):
         self.assertIn('[Text.Encoding]::Unicode.GetBytes($catalogCommand)', source)
         for value in ('$catalogScript', '$work', '$tag', '$manifestPath'):
             self.assertIn(value + '.Replace("\'", "\'\'")', source)
-        cleanup = source[source.index('} finally {'):]
+        cleanup = source[source.rindex('} finally {'):]
         self.assertIn('try {', cleanup)
         self.assertIn('-ErrorAction Stop', cleanup)
         self.assertIn('} catch {', cleanup)
         self.assertIn('Write-Warning', cleanup)
         self.assertNotIn('throw', cleanup)
+
+    def test_notes_and_upload_progress(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertIn('$notes = $section.Groups[1].Value.Trim()', source)
+        self.assertNotIn('$notes = "# GlassPlatform', source)
+        self.assertIn('--progress-bar', source)
+        self.assertIn('$start.RedirectStandardInput = $true', source)
+        self.assertIn('$process.StandardInput.WriteLine', source)
+        args = next(line for line in source.splitlines() if '$start.Arguments =' in line)
+        self.assertNotIn('$token', args)
+        self.assertNotIn('Authorization', args)
+        self.assertIn('if ($process.ExitCode -ne 0)', source)
+        self.assertIn("$asset.state -ne 'uploaded'", source)
+        self.assertIn('Uploading {0}/{1}', source)
 
     def test_safety_gates(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text(encoding='utf-8')
@@ -63,13 +77,13 @@ class PublishBundleContract(unittest.TestCase):
                      'already exists', 'Working tree must be clean',
                      'New-ReleaseCatalog.ps1', 'payloadVersion'):
             self.assertIn(text, source)
-        packages = source.index("Invoke-Gh (@('release','upload'")
-        catalog = source.index("Invoke-Gh @('release','upload',$tag,$manifestPath")
+        packages = source.index('Send-ReleaseAsset -Path $uploadPath')
+        catalog = source.index('$uploadPaths = @($snapshotPaths) + @($manifestPath)')
         download = source.index("Invoke-Gh @('release','download'")
         verify = source.index('Uploaded SHA-256 mismatch')
         publish = source.index("Invoke-Gh @('release','edit'")
-        self.assertLess(packages, catalog)
-        self.assertLess(catalog, download)
+        self.assertLess(catalog, packages)
+        self.assertLess(packages, download)
         self.assertLess(download, verify)
         self.assertLess(verify, publish)
         self.assertLess(source.index('if ($CheckOnly)'), packages)
