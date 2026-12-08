@@ -13,6 +13,15 @@ internal static class FeedbackDialogService
     private const int MaxDescriptionLength = 600;
     private const double CompactDialogMinWidth = 520;
 
+    // Временное отключение формы без удаления её функциональности.
+    // Для восстановления: false и настроенный GlassFeedbackEndpoint.
+    private static readonly bool ForceDisabled = false;
+
+    private enum DialogMode { Enabled, Disabled }
+
+    private static DialogMode Mode => ForceDisabled || !FeedbackEndpoint.IsConfigured
+        ? DialogMode.Disabled : DialogMode.Enabled;
+
     private static bool _isShowing;
 
     public static async Task ShowAsync(XamlRoot? xamlRoot)
@@ -23,7 +32,7 @@ internal static class FeedbackDialogService
         _isShowing = true;
         try
         {
-            var isConfigured = FeedbackEndpoint.IsConfigured;
+            var isDisabled = Mode == DialogMode.Disabled;
 
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             var windowsVersion = FeedbackSystemInfo.GetWindowsVersion();
@@ -43,7 +52,8 @@ internal static class FeedbackDialogService
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Header = GlassSettingsResources.Get("Feedback_Category"),
                 ItemsSource = categoryLabels,
-                SelectedIndex = 0
+                SelectedIndex = 0,
+                IsEnabled = !isDisabled
             };
             body.Children.Add(category);
 
@@ -53,29 +63,19 @@ internal static class FeedbackDialogService
                 PlaceholderText = GlassSettingsResources.Get("Feedback_MessagePlaceholder"),
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
-                Height = 132,
+                Height = 264,
+                IsEnabled = !isDisabled,
+                IsTabStop = !isDisabled,
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            body.Children.Add(isConfigured ? text : CreateUnavailableMessageField(text));
+            body.Children.Add(isDisabled ? CreateUnavailableMessageField(text) : text);
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
             HostedDialogHostContext? hostContext = null;
             var sending = false;
             var ticketId = string.Empty;
-
-            var preview = CreateVersionsPreview(windowsVersion, architecture, products);
-            var diagnosticsToggle = new CheckBox
-            {
-                Content = GlassSettingsResources.Get("Feedback_AttachDiagnostics"),
-                IsChecked = true
-            };
-            ToolTipService.SetToolTip(diagnosticsToggle, GlassSettingsResources.Get("Feedback_AttachDiagnosticsTip"));
-            diagnosticsToggle.Checked += (_, _) => preview.Visibility = Visibility.Visible;
-            diagnosticsToggle.Unchecked += (_, _) => preview.Visibility = Visibility.Collapsed;
-            body.Children.Add(diagnosticsToggle);
-            body.Children.Add(preview);
 
             var feedback = new InfoBar { IsClosable = false, Severity = InfoBarSeverity.Error, Visibility = Visibility.Collapsed };
             var progress = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
@@ -84,10 +84,10 @@ internal static class FeedbackDialogService
 
             var dump = new DumpSelection();
             var dumpRow = BuildDumpRow(dispatcher, dump, () => hostContext, RefreshPrimary, ShowError, cancellationToken, out var setDumpEnabled);
+            setDumpEnabled(!isDisabled);
             body.Children.Add(dumpRow);
-            body.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_HintServer"), "CaptionTextBlockStyle", secondary: true));
 
-            bool CanSubmit() => isConfigured && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
+            bool CanSubmit() => !isDisabled && !sending && !dump.IsPicking && !string.IsNullOrWhiteSpace(text.Text)
                 && (dump.Path is null || dump.Consent);
 
             void RefreshPrimary() => hostContext?.SetPrimaryEnabled(CanSubmit());
@@ -108,8 +108,8 @@ internal static class FeedbackDialogService
             void SetSending(bool value)
             {
                 sending = value;
-                category.IsEnabled = text.IsEnabled = diagnosticsToggle.IsEnabled = !value;
-                setDumpEnabled(!value);
+                category.IsEnabled = text.IsEnabled = !isDisabled && !value;
+                setDumpEnabled(!isDisabled && !value);
                 progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
                 if (hostContext is not null)
                 {
@@ -130,6 +130,7 @@ internal static class FeedbackDialogService
                     SecondaryButtonWidth = 108,
                     IsPrimaryEnabled = false
                 },
+                IsCloseButtonEnabled = !isDisabled,
                 DeferPrimaryCloseToHost = true,
                 MinWidth = CompactDialogMinWidth,
                 MaxWidth = 680,
@@ -148,14 +149,13 @@ internal static class FeedbackDialogService
                         if (!CanSubmit() || cancellationToken.IsCancellationRequested)
                             return;
 
-                        var includeDiagnostics = diagnosticsToggle.IsChecked == true;
                         var attachment = dump.Consent ? dump.Path : null;
                         var label = category.SelectedItem as string ?? categoryLabels[0];
                         var payload = new FeedbackReportPayload(
                             $"{label}: {text.Text.Trim()}",
-                            includeDiagnostics ? windowsVersion : "unknown",
-                            includeDiagnostics ? architecture : "unknown",
-                            includeDiagnostics ? new Dictionary<string, string>(products, StringComparer.Ordinal) : [],
+                            windowsVersion,
+                            architecture,
+                            new Dictionary<string, string>(products, StringComparer.Ordinal),
                             DumpConsent: attachment is not null);
 
                         feedback.IsOpen = false;
@@ -227,11 +227,18 @@ internal static class FeedbackDialogService
         Grid.SetRow(text, 1);
         field.Children.Add(text);
 
+        // Отдельный слой в тех же координатах, добавленный ПОСЛЕ TextBox:
+        // он перекрывает область ввода, но не заголовок и не меняет высоту поля.
+        var overlay = new Grid();
+        Grid.SetRow(overlay, 1);
+        field.Children.Add(overlay);
+
         var message = CreateText(string.Empty, "BodyTextBlockStyle");
         message.TextAlignment = TextAlignment.Center;
         message.HorizontalAlignment = HorizontalAlignment.Stretch;
         message.VerticalAlignment = VerticalAlignment.Center;
-        message.Margin = new Thickness(12);
+        // На 150 px уже области ввода; наложение не меняет размеры поля.
+        message.Margin = new Thickness(75, 0, 75, 0);
         message.Inlines.Add(new Run
         {
             Text = GlassSettingsResources.Get("Feedback_Unavailable") + " "
@@ -240,8 +247,7 @@ internal static class FeedbackDialogService
         chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
         chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
         message.Inlines.Add(chatLink);
-        Grid.SetRow(message, 1);
-        field.Children.Add(message);
+        overlay.Children.Add(message);
         return field;
     }
 
@@ -255,33 +261,6 @@ internal static class FeedbackDialogService
         public bool Consent { get; set; }
     }
 
-    /// <summary>Предпросмотр того, что уйдёт вместе с описанием: версии, без путей.</summary>
-    private static Border CreateVersionsPreview(
-        string windowsVersion,
-        string architecture,
-        IReadOnlyDictionary<string, string> products)
-    {
-        var lines = new List<string>
-        {
-            GlassSettingsResources.Get("Feedback_SystemPreview"),
-            $"Windows: {windowsVersion} · {architecture}"
-        };
-        foreach (var (id, version) in products)
-            lines.Add($"{id}: {version}");
-
-        var panel = new StackPanel { Spacing = 2 };
-        foreach (var line in lines)
-            panel.Children.Add(CreateText(line, "CaptionTextBlockStyle"));
-
-        return new Border
-        {
-            Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(4),
-            Background = AppThemeVisualResolver.ResolveThemeBrush("SubtleFillColorSecondaryBrush"),
-            Child = panel
-        };
-    }
-
     private static StackPanel BuildDumpRow(
         DispatcherQueue dispatcher,
         DumpSelection state,
@@ -291,7 +270,8 @@ internal static class FeedbackDialogService
         CancellationToken cancellationToken,
         out Action<bool> setEnabled)
     {
-        var status = CreateText(GlassSettingsResources.Get("Feedback_DumpNone"), "CaptionTextBlockStyle");
+        var status = CreateText(string.Empty, "CaptionTextBlockStyle");
+        status.Visibility = Visibility.Collapsed;
         status.TextWrapping = TextWrapping.Wrap;
 
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
@@ -312,6 +292,7 @@ internal static class FeedbackDialogService
         void Refresh()
         {
             var hasDump = state.Path is not null;
+            status.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             clear.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             consent.Visibility = hasDump ? Visibility.Visible : Visibility.Collapsed;
             state.Consent = hasDump && consent.IsChecked == true;
@@ -370,7 +351,7 @@ internal static class FeedbackDialogService
 
             state.Path = null;
             consent.IsChecked = false;
-            status.Text = GlassSettingsResources.Get("Feedback_DumpNone");
+            status.Text = string.Empty;
             Refresh();
         };
 
