@@ -21,10 +21,12 @@ namespace GP = GlassShared::GlassPlatformTask;
 #ifdef GLASS_SETUP_NATIVE_MONITOR
 using NativeScan = BOOL (WINAPI*)(const DWORD*, DWORD, void*, DWORD, DWORD*);
 using NativeForceUnload = BOOL (WINAPI*)(DWORD);
+using NativeReleaseHolder = int (WINAPI*)(DWORD, const wchar_t*, BOOL*);
 using NativeScanDiag = BOOL (WINAPI*)(void*, DWORD);
 HMODULE g_localNative = nullptr;
 NativeScan g_localScan = nullptr;
 NativeForceUnload g_localForceUnload = nullptr;
+NativeReleaseHolder g_localReleaseHolder = nullptr;
 NativeScanDiag g_localDiag = nullptr;
 
 FARPROC FindNativeExport(HMODULE dll, const char* undecorated,
@@ -303,6 +305,10 @@ bool BeginLocalNativeMonitor() noexcept {
         "GlassSettings_ScanGlassModules", "GlassSettings_ScanGlassModules@20", "_GlassSettings_ScanGlassModules@20");
     const FARPROC unloadExport = FindNativeExport(dll,
         "GlassSettings_ForceUnloadProcess", "GlassSettings_ForceUnloadProcess@4", "_GlassSettings_ForceUnloadProcess@4");
+    // Same shared policy object as GlassSettings (stage 2). Optional: an older
+    // installed Native may not have it yet; Setup then uses its linked copy.
+    const FARPROC releaseExport = FindNativeExport(dll,
+        "GlassSettings_ReleaseHolderStage", "GlassSettings_ReleaseHolderStage@12", "_GlassSettings_ReleaseHolderStage@12");
     const FARPROC protocolExport = GetProcAddress(dll, Shared::InjectModuleScan::kNativeInstallerProtocolExport);
     if (!scanExport || !unloadExport || !protocolExport || protocolExport != scanExport) {
         GlassInstallLog::Line(L"Watch: x86 Native exports or versioned scan alias do not match");
@@ -327,9 +333,12 @@ bool BeginLocalNativeMonitor() noexcept {
         "GlassSettings_GetLastScanDiag@8", "_GlassSettings_GetLastScanDiag@8");
     if (!diagExport)
         GlassInstallLog::Line(L"Watch: x86 Native has no scan diagnostics export");
+    if (!releaseExport)
+        GlassInstallLog::Line(L"Watch: x86 Native has no holder-release export; using the linked shared policy");
     g_localNative = dll;
     g_localScan = scan;
     g_localForceUnload = unload;
+    g_localReleaseHolder = reinterpret_cast<NativeReleaseHolder>(releaseExport);
     g_localDiag = reinterpret_cast<NativeScanDiag>(diagExport);
     GlassInstallLog::Line(L"Watch: loaded trusted installed x86 GlassSettings.Native.dll into Setup");
     return true;
@@ -338,6 +347,7 @@ bool BeginLocalNativeMonitor() noexcept {
 void EndLocalNativeMonitor() noexcept {
     g_localScan = nullptr;
     g_localForceUnload = nullptr;
+    g_localReleaseHolder = nullptr;
     g_localDiag = nullptr;
     if (g_localNative) {
         FreeLibrary(g_localNative);
@@ -347,6 +357,14 @@ void EndLocalNativeMonitor() noexcept {
 
 bool ForceUnloadInLocalNative(DWORD pid) noexcept {
     return pid && (g_localForceUnload || BeginLocalNativeMonitor()) && g_localForceUnload && g_localForceUnload(pid) != FALSE;
+}
+
+int ReleaseHolderInLocalNative(DWORD pid, const wchar_t* exe) noexcept {
+    if (!pid || !exe || !(g_localReleaseHolder || BeginLocalNativeMonitor()) || !g_localReleaseHolder)
+        return -1;
+    BOOL started = FALSE;
+    const int stage = g_localReleaseHolder(pid, exe, &started);
+    return started ? stage : -1;
 }
 #endif
 

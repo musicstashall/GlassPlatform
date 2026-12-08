@@ -11,6 +11,7 @@
 #include <InjectModuleScan.h>
 #include <InjectProcessMap.h>
 #include <GlassPlatformTask.h>
+#include <GlassModuleRelease.h>
 #include <GlassStop.h>
 
 namespace
@@ -660,6 +661,31 @@ extern "C"
 #pragma comment(linker, "/EXPORT:GlassSettings_ForceUnloadProcess=_GlassSettings_ForceUnloadProcess@4")
 #endif
         return UnloadPid(pid);
+    }
+
+    /// Штатная остановка держателя (WM_CLOSE + ожидание, затем TerminateProcess).
+    /// explorer.exe не завершается: мягкий запрос + окна ФП — общая политика
+    /// Shared::GlassModuleRelease, одна для GS и установщика.
+    __declspec(dllexport) BOOL WINAPI GlassSettings_StopProcessHolder(DWORD pid, const wchar_t* exeName) noexcept
+    {
+#ifdef _M_IX86
+#pragma comment(linker, "/EXPORT:GlassSettings_StopProcessHolder=_GlassSettings_StopProcessHolder@8")
+#endif
+        const Shared::GlassModuleRelease::StageResult result =
+            Shared::GlassModuleRelease::ReleaseHolder(pid, exeName);
+        return result == Shared::GlassModuleRelease::StageResult::Failed ? FALSE : TRUE;
+    }
+
+    /// StageResult Shared::GlassModuleRelease::ReleaseHolder; TRUE в *started
+    /// отделяет «не начинали» (защищённая/чужая цель) от реального результата.
+    __declspec(dllexport) int WINAPI GlassSettings_ReleaseHolderStage(
+        DWORD pid, const wchar_t* exeName, BOOL* started) noexcept
+    {
+        const Shared::GlassModuleRelease::StageResult result =
+            Shared::GlassModuleRelease::ReleaseHolder(pid, exeName);
+        if (started)
+            *started = result == Shared::GlassModuleRelease::StageResult::NotStarted ? FALSE : TRUE;
+        return static_cast<int>(result);
     }
 
     /// GS x64: x86 InstallPath или /TR x86-задачи + GlassCompat.dll для SysWOW64 rundll32 /forceUnload.

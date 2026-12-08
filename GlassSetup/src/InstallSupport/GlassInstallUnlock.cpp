@@ -3,6 +3,7 @@
 #include "GlassInstallLog.h"
 #include <ForceUnloadAgent.h>
 #include <ForceUnloadGlassModules.h>
+#include <GlassModuleRelease.h>
 #include <GlassPlatformTask.h>
 #include <InjectModuleScan.h>
 #include <InjectProcessMap.h>
@@ -45,14 +46,6 @@ bool QueryTargetIsNative64(DWORD pid, bool& native64) noexcept {
     if (!ok) return false;
     native64 = !targetWow;
     return true;
-}
-
-bool ProcessAlive(DWORD pid) noexcept {
-    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (!process) return false;
-    const DWORD wait = WaitForSingleObject(process, 0);
-    CloseHandle(process);
-    return wait == WAIT_TIMEOUT;
 }
 
 struct ProcessGuard {
@@ -220,23 +213,6 @@ void CloseProcessWindows(DWORD pid) noexcept {
     EnumWindows(PostCloseForProcess, static_cast<LPARAM>(pid));
 }
 
-void CloseMatchingProcessWindows(DWORD pid, const wchar_t* exe) noexcept {
-    if (pid == GetCurrentProcessId() || IsProtectedProcess(exe)) return;
-    ProcessGuard process;
-    if (OpenMatchingProcess(pid, exe, process)) CloseProcessWindows(pid);
-}
-
-BOOL CALLBACK PostCloseExplorerFileWindows(HWND hwnd, LPARAM param) {
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid != static_cast<DWORD>(param)) return TRUE;
-    wchar_t cls[80]{};
-    if (GetClassNameW(hwnd, cls, static_cast<int>(std::size(cls))) &&
-        (_wcsicmp(cls, L"CabinetWClass") == 0 || _wcsicmp(cls, L"ExploreWClass") == 0))
-        PostMessageW(hwnd, WM_CLOSE, 0, 0);
-    return TRUE;
-}
-
 bool ForceUnloadHolder(const ModuleHolder& holder, const std::wstring& x64Dir,
     const std::wstring& x86Dir) noexcept {
     const DWORD pid = holder.pid;
@@ -255,8 +231,9 @@ bool ForceUnloadHolder(const ModuleHolder& holder, const std::wstring& x64Dir,
         return false;
     }
     if (IsExplorerExeName(holder.exe.c_str())) {
-        if (Shared::InjectProcessMap::SignalUnloadRequest(pid))
-            Sleep(1200);
+        // Stage 1 never force-unloads the shell. Even if a caller reaches this
+        // helper directly, explorer goes through the shared soft policy only.
+        (void)Shared::GlassModuleRelease::ReleaseHolder(pid, holder.exe.c_str());
         return false;
     }
     if (Shared::InjectProcessMap::SignalUnloadRequest(pid))
@@ -294,35 +271,61 @@ bool ForceUnloadHolder(const ModuleHolder& holder, const std::wstring& x64Dir,
     return exitCode == 0;
 }
 
-void UnlockProcess(DWORD pid, const wchar_t* exe) noexcept {
-    if (pid == GetCurrentProcessId()) {
-        (void)Shared::InjectProcessMap::SignalUnloadRequest(pid);
-        return; // never close or terminate the wizard itself
+// Stage 2 runs the SAME policy object as GlassSettings instead of a private
+// installer copy: per holder the Native export GlassSettings_ReleaseHolderStage ->
+// Shared::GlassModuleRelease::ReleaseHolder. If the trusted installed Native is
+// unavailable, Setup calls the linked-in copy of that same shared function, so the
+// policy cannot drift between GlassSettings and Setup.
+bool UnlockProcess(DWORD pid, const wchar_t* exe,
+    const std::atomic_bool* cancelRequested) noexcept {
+    if (!pid || !exe || !*exe) return false;
+    if (cancelRequested && cancelRequested->load(std::memory_order_acquire)) return false;
+    if (pid == GetCurrentProcessId()) return false;
+    if (IsProtectedProcess(exe)) return false;
+#ifdef GLASS_SETUP_NATIVE_MONITOR
+    if (GlassInstallWatch::BeginLocalNativeMonitor()) {
+        const int stage = GlassInstallWatch::ReleaseHolderInLocalNative(pid, exe);
+        GlassInstallLog::LineFormat(L"Unlocker: stop pid=%lu exe=%s via native: stage %d", pid, exe, stage);
+        return stage > 0 && stage != 4;
     }
-    if (IsProtectedProcess(exe)) return;
-    ProcessGuard guard;
-    if (!OpenMatchingProcess(pid, exe, guard)) {
-        GlassInstallLog::LineFormat(L"Unlocker: process identity changed or is unavailable, pid %lu", pid);
-        return;
+#endif
+    // Native unavailable: same shared policy, linked into Setup/Unins.
+    const auto stage = Shared::GlassModuleRelease::ReleaseHolder(pid, exe);
+    GlassInstallLog::LineFormat(L"Unlocker: stop pid=%lu exe=%s via shared policy: %d",
+        pid, exe, static_cast<int>(stage));
+    return stage != Shared::GlassModuleRelease::StageResult::NotStarted
+        && stage != Shared::GlassModuleRelease::StageResult::Failed;
+}
+
+unsigned ForceUnloadHolders(const std::vector<ModuleHolder>& holders,
+    const std::wstring& x64Dir, const std::wstring& x86Dir,
+    const std::atomic_bool* cancelRequested) noexcept {
+    unsigned done = 0;
+    for (const auto& holder : holders) {
+        if (cancelRequested && cancelRequested->load(std::memory_order_acquire)) break;
+        if (holder.pid == 0) continue;
+        if (IsExplorerExeName(holder.exe.c_str())) {
+            // Explorer is never force-unloaded: the shell keeps its INCONTEXT
+            // reference and stage 2 is the only allowed treatment for it.
+            GlassInstallLog::Line(L"Unlocker: explorer holder left to the process stage");
+            continue;
+        }
+        if (ForceUnloadHolder(holder, x64Dir, x86Dir)) ++done;
     }
-    if (IsExplorerExeName(exe)) {
-        // Never send WM_CLOSE to the desktop, taskbar, or other shell windows.
-        // Only close explicit File Explorer windows after the user's consent;
-        // the shell process itself is neither terminated nor force-unloaded.
-        (void)Shared::InjectProcessMap::SignalUnloadRequest(pid);
-        EnumWindows(PostCloseExplorerFileWindows, static_cast<LPARAM>(pid));
-        return;
+    GlassInstallLog::LineFormat(L"Unlocker: force unload reported success for %u of %u holders",
+        done, static_cast<unsigned>(holders.size()));
+    return done;
+}
+
+bool UnlockProcesses(const std::vector<ModuleHolder>& holders,
+    const std::atomic_bool* cancelRequested) noexcept {
+    bool acted = false;
+    for (const auto& holder : holders) {
+        if (cancelRequested && cancelRequested->load(std::memory_order_acquire)) break;
+        if (holder.pid == 0 || holder.exe.empty()) continue;
+        if (UnlockProcess(holder.pid, holder.exe.c_str(), cancelRequested)) acted = true;
     }
-    CloseProcessWindows(pid);
-    const ULONGLONG start = GetTickCount64();
-    while (ProcessAlive(pid) && GetTickCount64() - start < 8000)
-        Sleep(200);
-    if (!ProcessAlive(pid)) return;
-    HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
-    if (!process) return;
-    TerminateProcess(process, 1);
-    WaitForSingleObject(process, 5000);
-    CloseHandle(process);
+    return acted;
 }
 
 } // namespace GlassInstallUnlock

@@ -156,6 +156,21 @@ public:
 
     HoldKind CurrentHold() const noexcept;
     WizardUnlock::Phase ActiveUnlock() const noexcept { return unlockActivity_.Current(); }
+    /// The unlock animation belongs to a stage that is actually running. The UI
+    /// clears this when the stage ends, so a finished action never keeps
+    /// animating while the engine is merely rescanning or prompting.
+    void SetUnlockAnimationVisible(bool visible) noexcept {
+        unlockAnimationVisible_.store(visible, std::memory_order_release);
+    }
+    bool UnlockAnimationVisible() const noexcept {
+        return unlockAnimationVisible_.load(std::memory_order_acquire);
+    }
+    /// True when the modules page can no longer offer the force stage: both
+    /// stages already ran and the modules are still held. Another "Retry" would
+    /// change nothing, so that page must offer the explicit restart warning.
+    bool HoldRiskOnly() const noexcept {
+        return holdRiskOnly_.load(std::memory_order_acquire);
+    }
     std::wstring HoldReport() const noexcept;
     bool QuietClose() const noexcept { return quietClose_; }
     void SignalHold(HoldAction action) noexcept;
@@ -269,7 +284,9 @@ private:
     std::wstring holdReport_;
     HoldKind holdKind_ = HoldKind::None;
     WizardUnlock::Activity unlockActivity_;
+    std::atomic_bool unlockAnimationVisible_{false};
     std::atomic<HoldAction> holdAction_{HoldAction::None};
+    std::atomic_bool holdRiskOnly_{false};
     HANDLE holdGate_ = nullptr;
     HANDLE decisionGate_ = nullptr;
     HANDLE errorPageShown_ = nullptr;

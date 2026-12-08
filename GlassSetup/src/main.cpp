@@ -1406,6 +1406,9 @@ private:
     std::wstring maintenanceFocusProduct_;
     ULONGLONG lastWebPush_=0;
     Page beforeCancel_ = Page::Installing;
+    // Last stage the user started; the unlock animation is shown only while the
+    // engine reports that stage as still running.
+    InstallEngine::HoldAction lastUnlockAction_ = InstallEngine::HoldAction::None;
     ULONGLONG launchStarted_ = 0;
     struct StartupResult {
         bool ok = false, os64 = false, runtimeInstalled = false;
@@ -2940,6 +2943,7 @@ private:
         return result+L"]";
     }
     void SyncWebViewState() {
+        SyncUnlockAnimation();
         ReconcileDownloads();
         // Подпись зависит от сверки загрузок выше; WebView для неё не нужен.
         if (controlsReady_ && (page_==Page::Components || page_==Page::Certificate)) UpdateNextText();
@@ -3037,7 +3041,8 @@ private:
             L",\"progress\":"+std::to_wstring(WizardProgress::ClampUnits(progressValue_))+
             L",\"marquee\":"+(progressMarquee_?L"true":L"false")+
             L",\"settingsClose\":"+(page_==Page::SettingsBusy?L"true":L"false")+
-            L",\"unlockActive\":"+((page_==Page::Installing && unlock!=WizardUnlock::Phase::None)?L"true":L"false")+
+            L",\"unlockActive\":"+((page_==Page::Installing && unlock!=WizardUnlock::Phase::None &&
+                installEngine_.UnlockAnimationVisible())?L"true":L"false")+
             L",\"monitorRisk\":"+(installEngine_.CurrentHold()==InstallEngine::HoldKind::MissingHelper?L"true":L"false")+
             L",\"monitorRiskTitle\":"+JsStringLiteral(Text(IDS_NATIVE_RISK_TITLE))+
             L",\"monitorRiskBody\":"+JsStringLiteral(Text(IDS_NATIVE_RISK_BODY))+
@@ -3162,7 +3167,8 @@ private:
             page_==Page::Components?(CertificatePageApplies()?IDS_NEXT:ProductApplyTextId()):
             page_==Page::Certificate?ProductApplyTextId():
             terminal?IDS_FINISH:
-            page_==Page::ModulesBusy || page_==Page::SettingsBusy?IDS_HOLD_RETRY:
+            page_==Page::SettingsBusy?IDS_HOLD_RETRY:
+            page_==Page::ModulesBusy?(installEngine_.HoldRiskOnly()?IDS_CONTINUE_RISK:IDS_HOLD_RETRY):
             page_==Page::ProcessesStuck?IDS_UNLOCK:IDS_NEXT;
     }
     void UpdateNextText() {
@@ -3441,6 +3447,28 @@ private:
 #endif
         ContinueVersionCheck();
     }
+    void SetStatusAnimation(InstallEngine::HoldAction action) {
+        lastUnlockAction_ = action;
+        installStatusLine_ = Text(action==InstallEngine::HoldAction::Unlock
+            ? IDS_STATUS_UNLOCK_PROCESSES : IDS_STATUS_FORCE_UNLOAD);
+        installEngine_.SetStatus(installStatusLine_,-1);
+        installEngine_.SignalHold(action);
+    }
+
+    // The animation belongs to the running stage: as soon as the engine leaves
+    // the stage (clean scan, new prompt, failure) the page falls back to the
+    // matching still frame instead of animating a finished action.
+    void SyncUnlockAnimation() {
+        const auto active = installEngine_.ActiveUnlock();
+        const bool matches = lastUnlockAction_==InstallEngine::HoldAction::Unlock
+            ? active==WizardUnlock::Phase::Processes
+            : lastUnlockAction_==InstallEngine::HoldAction::Retry
+                ? active==WizardUnlock::Phase::Modules
+                : false;
+        if (active==WizardUnlock::Phase::None) lastUnlockAction_ = InstallEngine::HoldAction::None;
+        installEngine_.SetUnlockAnimationVisible(matches);
+    }
+
     void ApplyFooterButtons() {
         const bool demoControlsLocked=DebugDemoLocksControls();
         const bool recoveryNow=RecoveryPage();
@@ -3448,12 +3476,15 @@ private:
         const bool inProgress=page_==Page::Checking || page_==Page::Installing || page_==Page::Cancelling ||
             page_==Page::Launching || (page_==Page::Welcome && StartupLoading());
         UpdateNextText();
-        SetWindowTextW(back_,Text(RecoveryPage()?IDS_SETUP_NET_CONTINUE:page_==Page::ModulesBusy?IDS_CONTINUE_RISK:page_==Page::ConfirmCancel?IDS_CONFIRM_RESUME:IDS_BACK).c_str());
+        SetWindowTextW(back_,Text(RecoveryPage()?IDS_SETUP_NET_CONTINUE:
+            page_==Page::ModulesBusy?IDS_CONTINUE_RISK:
+            page_==Page::ConfirmCancel?IDS_CONFIRM_RESUME:IDS_BACK).c_str());
         SetWindowTextW(cancel_,Text(IDS_CANCEL).c_str());
         const bool confirm=page_==Page::ConfirmCancel;
         const bool recovery=recoveryNow;
         const bool handoff=suppressFooterButtons_;
-        const bool backVisible=!handoff && (recovery || ((page_==Page::License || page_==Page::Components || page_==Page::Certificate || page_==Page::FullCleanup || page_==Page::ModulesBusy || confirm)
+        const bool backVisible=!handoff && (recovery || ((page_==Page::License || page_==Page::Components || page_==Page::Certificate || page_==Page::FullCleanup ||
+            (page_==Page::ModulesBusy && !installEngine_.HoldRiskOnly()) || confirm)
             && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_)))));
         const bool nextVisible=!handoff && !inProgress;
         // Правый угол занят другой кнопкой на готовых и подтверждающих страницах.
@@ -5581,16 +5612,20 @@ private:
                     return 0;
                 }
                 if (page_==Page::ModulesBusy) {
-                    installStatusLine_ = Text(IDS_HOLD_RETRY);
-                    installEngine_.SetStatus(installStatusLine_,-1);
-                    installEngine_.SignalHold(InstallEngine::HoldAction::Retry);
+                    if (installEngine_.HoldRiskOnly()) {
+                        // The force stage could not free the modules and the
+                        // process stage is exhausted: the only meaningful answer
+                        // here is the explicit restart warning.
+                        installEngine_.SignalHold(InstallEngine::HoldAction::ContinueRisk);
+                        SetPage(Page::Installing);
+                        return 0;
+                    }
+                    SetStatusAnimation(InstallEngine::HoldAction::Retry);
                     SetPage(Page::Installing);
                     return 0;
                 }
                 if (page_==Page::ProcessesStuck) {
-                    installStatusLine_ = Text(IDS_STATUS_UNLOCK_PROCESSES);
-                    installEngine_.SetStatus(installStatusLine_,-1);
-                    installEngine_.SignalHold(InstallEngine::HoldAction::Unlock);
+                    SetStatusAnimation(InstallEngine::HoldAction::Unlock);
                     SetPage(Page::Installing);
                     return 0;
                 }

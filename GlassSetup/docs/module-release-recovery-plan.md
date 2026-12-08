@@ -401,20 +401,28 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
 
 ---
 
-## 8. Открытые решения (нужен явный ответ пользователя)
+## 8. Открытые решения (ответ получен — см. §11)
 
-1. **Политика force-выгрузки для установщика.** Варианты:
+Решения пользователя: (1) force-выгрузка разрешена по явному действию на странице
+занятых модулей; (2) согласие — сама страница, отдельного диалога и чекбокса нет;
+(3) Setup и GlassUnins одинаково; (4) `GlassSettings.exe` не выгружается
+принудительно (этап 1 только закрывает окна), а на этапе 2 идёт обычным путём:
+WM_CLOSE, ожидание, завершение только при зависании.
+
+Ниже — исходные вопросы в редакции плана (историческая часть, не задачи):
+
+1. ~~**Политика force-выгрузки для установщика.**~~ Варианты:
    (а) как в GlassSettings — force разрешён для держателей по явному действию
    (рекомендуется, восстанавливает паритет);
    (б) только мягкая просьба + этап 2 без Remote `FreeLibrary` (безопаснее, но не
    помогает замороженным процессам);
    (в) force только когда платформа не запущена (residual), иначе этап 2.
-2. **Согласие.** Отдельный диалог со списком процессов (как в GS) или достаточно
+2. ~~**Согласие.**~~ Отдельный диалог со списком процессов (как в GS) или достаточно
    страницы установщика, где кнопка и есть согласие? Рекомендуется страница + чекбокс
    «понимаю, несохранённые данные будут потеряны» для несохранённых приложений.
-3. **Область действия.** Только Setup или Setup + GlassUnins (симметрия)?
+3. ~~**Область действия.**~~ Только Setup или Setup + GlassUnins (симметрия)?
    Рекомендуется оба, иначе при удалении дыра сохраняется.
-4. **Что делать с `GlassSettings.exe` в списке держателей на этапе 2.** Закрывать окна
+4. ~~**Что делать с `GlassSettings.exe` в списке держателей на этапе 2.**~~ Закрывать окна
    (как сейчас в этапе 1) или разрешать завершение после подтверждения?
 
 ---
@@ -446,3 +454,28 @@ bool InstallEngine::ReleaseLockedModules() noexcept {
 - `GlassShared/docs/stop-unification.md` — политика R6/R7 и «выгрузка не вызывается»
 - `GlassSettings/Services/InjectRuntimeMonitor.cs`, `Controls/InjectRuntimeModuleTable.xaml.cs` — эталон
 - `GlassSetup/tests/engine_unlock_mock.py`, `unlock_root_mock.py`, `unlock_state_tests.cpp` — текущие контракты
+
+---
+
+## 11. Фактическая реализация (итог)
+
+Черновик выше — план; по согласованному контракту реализация выполнена так:
+
+| Слой | Что сделано |
+|---|---|
+| Общая политика | `GlassShared/include/GlassModuleRelease.h`, `GlassShared/src/GlassModuleRelease.cpp`: `StageResult`, grace 3000 мс, soft-wait 1200 мс, защита explorer (мягкий запрос + окна `CabinetWClass`), защищённые процессы, хост платформы по `Local\GlassHostPid.x64|x86`, анти-PID-reuse, `ReleaseHolders(cancel)` |
+| Native (GlassSettings) | экспорты `GlassSettings_StopProcessHolder`, `GlassSettings_ReleaseHolderStage` в `InjectProcessMapNative.cpp` (+ x86 `EXPORT` pragma), декларации в `NativeHost.h` |
+| Setup | `GlassInstallUnlock::UnlockProcess` (Native через `GlassInstallWatch::ReleaseHolderInLocalNative`, иначе linked-копия той же функции), `ForceUnloadHolders` (этап 1, explorer пропускается), `UnlockProcesses` (этап 2, cancel-aware) |
+| Автомат | `InstallEngine::ReleaseLockedModules`: `forceStageDone` + `processRounds` (не больше двух заходов этапа 2), затем страница занятых модулей в режиме «только риск» — `InstallEngine::HoldRiskOnly()` |
+| UI Setup | `NextTextId`/`ApplyFooterButtons`/`IDC_BACK`/`IDC_NEXT` читают `HoldRiskOnly()`; `SetStatusAnimation()`; `SyncUnlockAnimation()` вызывается из `SyncWebViewState()`; `unlockActive` учитывает `UnlockAnimationVisible()` |
+| GlassUnins | `EnsureModulesReleased` — тот же автомат, `modulesRiskOnly_` переключает кнопку и скрывает бесполезный «Повторить»; silent CLI-путь не тронут |
+| Тексты | `IDS_HOLD_BODY`, `IDS_KILL_BODY` (RU+EN), `forceDescription` в `slideshow.html` (RU+EN) |
+| Тесты | `module_release_mock.py` (общая политика на фейковых Win32), `engine_unlock_mock.py` (автомат этапов, `HoldRiskOnly`), `module_release_contract.py` (source-gate), правка `setup_webview_continuity_mock.py` |
+
+Отличия от черновика: отдельный `unlock_process_mock.py` не заводился — политика
+проверяется `module_release_mock.py` на реальном `GlassModuleRelease.cpp`. Решение
+«этап 1 ещё доступен или уже бесполезен» принимает движок (`HoldRiskOnly`), а не UI:
+при недоступном сканере страница обязана сохранить «Повторить» (повторное наблюдение)
+и выход «на свой риск».
+
+Портативные тесты не заменяют приёмку A1–A9 на Windows VM; она не выполнена.

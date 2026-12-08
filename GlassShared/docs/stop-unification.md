@@ -235,7 +235,7 @@ __declspec(dllexport) int WINAPI GlassSettings_RequestPlatformStop(int arch, int
 | Сброс залипшего `StopEvent` | при старте хоста сигнальное событие сбрасывается | `GlassCompat/src/EntryRundll.cpp` |
 | Мягкие инициаторы | GlassSettings (кнопка), GlassShellExt (меню), CrashGuard, HostShellWatchdog, `/stop` вызывают координатор со своим `Reason` | `GlassPlatformService.cs`, `DesktopShellActions.cpp`, `CrashGuard.cpp`, `HostShellWatchdog.cpp`, `EntryRundll.cpp` |
 | Установщик и деинсталлятор | `StopGlassPlatformImpl` → `GlassStop::Request(Installer/Uninstaller, gracefulMs=15000, allowTaskStop)`; жёсткая остановка задачи осталась резервом | `GlassInstallHost.cpp`, `GlassInstallRemoval.cpp` |
-| Принудительная выгрузка | `/forceUnload` из установщика по умолчанию не вызывается; вместо него страница остатков и штатное закрытие приложения | `GlassInstallUnlock.cpp` |
+| Выгрузка держателей (два этапа) | этап 1 — `/forceUnload`-выгрузка по явному согласию на странице занятых модулей; этап 2 — страница процессов: на каждую штатная остановка (WM_CLOSE + ожидание), при зависании `TerminateProcess`; explorer не завершается | `GlassModuleRelease.cpp`, `GlassInstallUnlock.cpp` |
 | Паритет «хост завершён» | `Reason::HostDead`, страховочный `StartMinimalUnloadWatcher(1)` при неудаче GUI-потока | `GlassCompat.cpp`, `EntryRundll.cpp` |
 | «Пинок» остаткам (W2) | `GlassSettings_UnlockerW /wakeResiduals [86]`: `WM_NULL` окнам и потокам, без `FreeLibrary` | `GlassSetup/src/InstallSupport/GlassInstallUnlock.cpp` |
 

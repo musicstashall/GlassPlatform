@@ -61,6 +61,10 @@ assert join.index('banner_.reset();') < join.index('bannerStream_.Reset();')
 assert main.index('gInstaller.JoinStartup();') < main.index('Gdiplus::GdiplusShutdown(')
 
 sync = fn(main, 'void SyncWebViewState(').split('const auto unlock=')[0] + '}'
+# The unlock-animation resync is a separate method with its own coverage
+# (module_release_contract / engine_unlock_mock): stub only that method here so
+# this test keeps pinning the continuation logic with the real call in place.
+assert 'SyncUnlockAnimation();' in sync
 ids = ', '.join(sorted(set(re.findall(r'\bIDS_[A-Z0-9_]+\b', complete + sync))))
 methods = '\n'.join(fn(main, name) for name in (
     'void PostWebViewInit(', '[[nodiscard]] bool StartupLoading(', 'void ShowDeferredControllerWindow(',
@@ -180,6 +184,7 @@ struct Installer {
  void InvalidateContent(){}
  void UpdateErrorPulseTimer(){}
  void ReconcileDownloads(){}
+ void SyncUnlockAnimation(){}
  void UpdateNextText(){}
  void ResumeVersionCheckAfterWeb(){}
  void ShowContentControls(){web_.SetVisible(webReady_);}
