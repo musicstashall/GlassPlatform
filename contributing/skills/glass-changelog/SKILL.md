@@ -30,7 +30,7 @@ description: Ведение Unreleased в Wiki всеми ИИ-агентами:
 Единственный журнал: [Wiki / Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog).
 `Changelog.md` — только оглавление, не место для записей. Новые записи — только
 на странице [Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
-(`Changelog-Unreleased.md`), под единственным заголовком `## Unreleased`.
+(`Changelog-Unreleased.md`), после единственного служебного маркера `<!-- Unreleased -->`.
 Каждый опубликованный выпуск хранится отдельно: `Changelog-<версия>.md`, например
 `Changelog-2.0.0.0133.md`. Не создавать будущую страницу версии заранее, корневой
 CHANGELOG или второй журнал. Страницы выпущенных версий без отдельного запроса не менять.
@@ -160,3 +160,6 @@ Unreleased и обновляет оглавление с боковым меню
 GitHub Wiki не поддерживает пользовательский CSS для размера шрифта. Использовать
 обычные Markdown-списки и подзаголовки; не оборачивать текст в `sub`/`sup` ради
 мелкого шрифта и не добавлять фильтруемые HTML-стили.
+
+Название страницы уже отображает GitHub Wiki: не дублировать его заголовком в тексте.
+На Unreleased сохранять невидимый маркер `<!-- Unreleased -->`; это не видимый заголовок.

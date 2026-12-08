@@ -135,7 +135,7 @@ gh release upload <tag> <файлы> --clobber --repo musicstashall/GlassPlatfor
 [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog),
 который теперь является только оглавлением. Невыпущенные изменения — на отдельной
 странице [Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
-(`Changelog-Unreleased.md`), под единственным `## Unreleased`.
+(`Changelog-Unreleased.md`), после единственного маркера `<!-- Unreleased -->`.
 Раздел должен содержать непустое описание, а не только подзаголовки/комментарии.
 Не создавайте страницу новой версии заранее: скрипт сделает это после публикации. Сохраняйте
 существенные предупреждения о совместимости также в кратком описании релиза.

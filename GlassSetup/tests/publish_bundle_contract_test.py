@@ -22,7 +22,7 @@ class PublishBundleContract(unittest.TestCase):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         pattern = re.search(r"\$pattern = '([^']*)'", helper)[1].replace(r'\z', r'\Z')
         for newline in ('\n', '\r\n'):
-            text = newline.join(['## Unreleased', '', 'Details', '## 2.0.0.0133', 'Older'])
+            text = newline.join(['<!-- Unreleased -->', '', 'Details', '## 2.0.0.0133', 'Older'])
             self.assertEqual(re.search(pattern, text)[1].strip(), 'Details')
         for text in ('## Unreleased-other\nWrong', '### Unreleased\nWrong'):
             self.assertIsNone(re.search(pattern, text))
@@ -31,6 +31,13 @@ class PublishBundleContract(unittest.TestCase):
         self.assertIn('$points.Count -lt 2 -or $points.Count -gt 5', helper)
         self.assertFalse((ROOT / 'CHANGELOG.md').exists())
         self.assertIn('/wiki/Changelog', (ROOT / 'README.md').read_text())
+
+    def test_no_duplicate_wiki_page_titles(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        self.assertNotIn('return "# $BuildNumber', helper)
+        self.assertIn('return $section.Groups[1].Value.Trim()', helper)
+        self.assertIn("'Changelog-Unreleased.md' = \"<!-- Unreleased -->`n\"", helper)
+        self.assertNotIn('# Unreleased`n', helper)
 
     def test_finalize_only_after_publication_and_no_force(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()

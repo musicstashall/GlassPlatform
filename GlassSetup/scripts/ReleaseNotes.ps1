@@ -32,12 +32,12 @@ function Convert-GlassUnreleased {
     if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Invalid changelog version.' }
     $versionPattern = '(?m)^##[ \t]+' + [regex]::Escape($BuildNumber) + '(?:[ \t]+-[ \t]+[^\r\n]+)?[ \t]*\r?$'
     if ([regex]::IsMatch($WikiText, $versionPattern)) { throw 'Version already exists in Wiki; inspect it manually.' }
-    $pattern = '(?ms)^##[ \t]+Unreleased[ \t]*\r?\n(.*?)(?=^##[ \t]+|\z)'
+    $pattern = '(?ms)^<!--[ \t]+Unreleased[ \t]+-->[ \t]*\r?\n(.*?)(?=^<!--[ \t]+Unreleased[ \t]+-->|^##[ \t]+|\z)'
     $sections = [regex]::Matches($WikiText, $pattern)
     if ($sections.Count -ne 1) { throw 'Wiki must contain exactly one Unreleased section.' }
     $section = $sections[0]
     if ([regex]::IsMatch($WikiText.Substring(0, $section.Index), '(?m)^##[ \t]+')) {
-        throw 'Unreleased must be the first level-two section.'
+        throw 'Unreleased marker must precede all level-two sections.'
     }
     $body = [regex]::Replace($section.Groups[1].Value, '(?s)<!--.*?-->', '')
     $body = [regex]::Replace($body, '(?m)^#{3,6}[ \t]+[^\r\n]*', '').Trim()
@@ -45,7 +45,7 @@ function Convert-GlassUnreleased {
     if ($WikiText.Substring($section.Index + $section.Length).Trim()) {
         throw 'Unreleased page must not contain historical sections.'
     }
-    return "# $BuildNumber`n`n" + $section.Groups[1].Value.Trim() + "`n"
+    return $section.Groups[1].Value.Trim() + "`n"
 }
 
 # All publication documents are rendered before any file is written.
@@ -62,7 +62,7 @@ function Get-GlassChangelogPages {
     $link = "[$BuildNumber](Changelog-$BuildNumber)"
     return @{
         "Changelog-$BuildNumber.md" = $release
-        'Changelog-Unreleased.md' = "# Unreleased`n`n## Unreleased`n"
+        'Changelog-Unreleased.md' = "<!-- Unreleased -->`n"
         'Changelog.md' = $IndexText.Replace($marker, $marker + "`n- $link")
         '_Sidebar.md' = $SidebarText.Replace($marker, $marker + "`n  - $link")
     }
