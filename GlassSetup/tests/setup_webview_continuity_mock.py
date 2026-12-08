@@ -95,6 +95,8 @@ std::wstring JsStringLiteral(const std::wstring& value){return L"\""+value+L"\""
 namespace WizardAssets {std::wstring DocumentUrl(bool ru){return ru?L"fixed?lang=ru":L"fixed?lang=en";}}
 namespace InstallLog {void Line(const wchar_t*){} template<class... T> void LineFormat(const wchar_t*,T...) {}}
 namespace GlassInstallMsi {
+ constexpr int kProductSymbolsX64=20,kProductSymbolsX86=21;
+
  constexpr int kProductSettingsX64=1,kProductSettingsX86=2,kProductOpenGlassResourcesX64=3;
  bool IsProductInstalled(int){return false;}
 }
@@ -135,7 +137,7 @@ bool SetTimer(Window* w,int id,int ms,void*){
 bool PostMessageW(Window* w,int msg,int,int){assert(msg==kInitWebView && w->timer);++w->posts;return w->postOk;}
 int GetLastError(){return 1;}
 void SetWindowTextW(Window*,const wchar_t*){}
-struct Selection {
+struct Selection {bool symbols64=false,symbols32=false;
  bool independentSettings=false,settings64=false,settings32=false,openGlassResources=false,
      platform64=false,platform32=false,openGlass=false,secureUxTheme=false;
  void SyncSettings(bool){}

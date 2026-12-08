@@ -6,7 +6,7 @@ namespace P=GlassProductPlan;
 namespace E=GlassMaintenanceExecutor;
 int main(){
     std::size_t cases=0;
-    for(unsigned encoded=0;encoded<16384;++encoded) {
+    for(unsigned encoded=0;encoded<(1u<<(2*P::kProductCount));++encoded) {
         std::array<P::Facts,P::kProductCount> facts{};
         P::Request request;
         unsigned bits=encoded;
@@ -53,5 +53,5 @@ int main(){
     plan.valid=false;unsigned calls=0;
     result=E::RunPhase(plan,E::Phase::Products,[&](P::Product,P::Action)->unsigned {++calls;return 0;});
     assert(!result.ok && !calls);
-    std::cout<<"PASS: "<<cases<<" explicit mixed plans; seven explicit products with OG/Resources dependency; shared phases/order; no added mutations; stop on each failure; invalid-plan refusal\n";
+    std::cout<<"PASS: "<<cases<<" explicit mixed plans; nine explicit products with OG/Resources dependency; shared phases/order; no added mutations; stop on each failure; invalid-plan refusal\n";
 }

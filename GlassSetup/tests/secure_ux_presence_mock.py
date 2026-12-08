@@ -29,7 +29,7 @@ std::wstring QueryDisplayVersion(const wchar_t* code){auto it=versions.find(code
 }
 namespace GlassProductInspect {
 struct ProductReport {bool installed=false;std::wstring installedVersion,installedPackageVersion;};
-struct Report {ProductReport x64,x86,settings64,settings32,settings,og,secureUxTheme,openGlassResources;
+struct Report {ProductReport x64,x86,settings64,settings32,settings,og,secureUxTheme,openGlassResources,symbols64,symbols32;
  std::wstring officialSecureUxThemeCode,secureUxThemePresenceDetail;};
 }
 namespace GlassInstallLog {std::wstring last;void LineFormat(const wchar_t*,const wchar_t* details){last=details;}}

@@ -36,6 +36,7 @@ struct SessionState {
     std::wstring backupX86;
     std::wstring backupOpenGlass;
     std::wstring resourcesDir, backupResources;
+    std::wstring backupSymbols64,backupSymbols32;
     std::vector<ProductSnapshot> oldProducts;
     std::vector<RegistryValueSnapshot> registryValues;
     std::vector<std::wstring> installedThisSession;

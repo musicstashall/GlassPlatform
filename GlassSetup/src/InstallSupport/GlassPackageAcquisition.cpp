@@ -31,11 +31,13 @@ const Spec specs[] = {
     {GlassInstallMsi::kProductSettingsX64,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}",L"x64"},
     {GlassInstallMsi::kProductSettingsX86,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}",L"Intel"},
     {GlassInstallMsi::kProductOpenGlass,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5030}",L"x64"},
-    {GlassInstallMsi::kProductOpenGlassResourcesX64,L"{A5571574-00E7-43AD-81DF-B65D1AE07699}",L"x64"}
+    {GlassInstallMsi::kProductOpenGlassResourcesX64,L"{A5571574-00E7-43AD-81DF-B65D1AE07699}",L"x64"},
+    {GlassInstallMsi::kProductSymbolsX64,L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}",L"x64"},
+    {GlassInstallMsi::kProductSymbolsX86,L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}",L"Intel"}
 };
 static_assert(sizeof(specs)/sizeof(specs[0])==GlassPackageCatalog::kCount);
 bool NativeProductSupported(GlassPackageCatalog::Product product) {
-    if(product!=GlassPackageCatalog::Product::OpenGlassResources)return true;
+    if(product!=GlassPackageCatalog::Product::OpenGlassResources && product!=GlassPackageCatalog::Product::Symbols64)return true;
     SYSTEM_INFO system{};GetNativeSystemInfo(&system);
     return GlassPackageCatalog::ResourcesSupported(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_AMD64);
 }

@@ -2,6 +2,9 @@
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
+  IDS_COMP_SYMBOLS64_TITLE "Символы Glass Platform x64"
+  IDS_COMP_SYMBOLS32_TITLE "Символы Glass Platform x86"
+  IDS_COMP_SYMBOLS_DESC "Необязательные PDB модулей платформы для диагностики сбоев. Для обычной работы не требуются."
   IDS_BRAND "GlassPlatform"
   IDS_BACK "Назад"
   IDS_CANCEL "Отмена"
@@ -36,6 +39,9 @@ END
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 STRINGTABLE
 BEGIN
+  IDS_COMP_SYMBOLS64_TITLE "Glass Platform Symbols x64"
+  IDS_COMP_SYMBOLS32_TITLE "Glass Platform Symbols x86"
+  IDS_COMP_SYMBOLS_DESC "Optional platform module PDBs for crash diagnostics. Not required for normal operation."
   IDS_BRAND "GlassPlatform"
   IDS_BACK "Back"
   IDS_CANCEL "Cancel"

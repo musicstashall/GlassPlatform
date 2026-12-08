@@ -153,6 +153,8 @@ namespace GlassInstallUtil {
  }
 }
 namespace GlassInstallMsi {
+ constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
+
  enum class ProductPathCheck {Safe,OutsideRoot,Unverifiable,Cancelled};
  std::wstring ProductCodeFromMsiPath(const std::wstring&){return fake.cachedCode;}
  constexpr wchar_t kProductPlatformX64[]=L"p64",kLegacyPlatformX64[]=L"old64",kProductPlatformX86[]=L"p86",

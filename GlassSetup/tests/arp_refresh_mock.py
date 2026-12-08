@@ -8,7 +8,8 @@ s=(root/'GlassSetup/src/InstallSupport/GlassInstallMsi.cpp').read_text()
 # Test the real managed writer/refresh; vendor/file/Resources adapters have their
 # own compiled harnesses, so isolate those independent dependencies here.
 code=s[s.index('bool PatchArpUninstallString('):s.index('// A separate, non-MSI registration.')]
-code+='\nbool RefreshOpenGlassFileArp(const std::wstring&){return true;}\nbool PatchOfficialOpenGlassMaintenance(){return true;}\nbool PatchResourcesMaintenance(){return true;}\nnamespace GlassAppsNotification{void Changed(){}}\n'
+code='bool PatchResourcesMaintenance(const wchar_t* productCode=nullptr,bool is64=true);\n'+code
+code+='\nbool RefreshOpenGlassFileArp(const std::wstring&){return true;}\nbool PatchOfficialOpenGlassMaintenance(){return true;}\nbool PatchResourcesMaintenance(const wchar_t*,bool){return true;}\nnamespace GlassAppsNotification{void Changed(){}}\n'
 code+=s[s.index('bool RefreshManagedArp('):s.index('DWORD CALLBACK SnapshotCopyProgress')]
 h=(root/'GlassSetup/src/InstallSupport/GlassInstallMsi.h').read_text()
 constants='\n'.join(re.findall(r'inline constexpr wchar_t k(?:Product|Legacy)\w+\[\]\s*=\s*L"[^"\n]+";',h))

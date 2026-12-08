@@ -7,7 +7,7 @@
 // Portable policy only: no registry/MSI/filesystem side effects. Discovery must
 // supply verified facts; UI and workers must consume the same resulting plan.
 namespace GlassProductPlan {
-enum class Product : std::size_t { Platform64, Platform32, Settings, OpenGlass, SecureUxTheme, Settings32, OpenGlassResources, Count, Settings64=Settings };
+enum class Product : std::size_t { Platform64, Platform32, Settings, OpenGlass, SecureUxTheme, Settings32, OpenGlassResources, Symbols64, Symbols32, Count, Settings64=Settings };
 constexpr std::size_t kProductCount = static_cast<std::size_t>(Product::Count);
 constexpr std::size_t Index(Product p) noexcept { return static_cast<std::size_t>(p); }
 
@@ -101,7 +101,7 @@ constexpr Error MutationError(const Facts& f, bool install) noexcept {
     return Error::None;
 }
 constexpr bool SupportedOnOs(Product p, bool os64) noexcept {
-    return os64 || (p != Product::Platform64 && p != Product::OpenGlass && p != Product::Settings64 && p != Product::OpenGlassResources);
+    return os64 || (p != Product::Symbols64 && p != Product::Platform64 && p != Product::OpenGlass && p != Product::Settings64 && p != Product::OpenGlassResources);
 }
 constexpr void AddWarning(Plan& plan, Product product, Warning warning) noexcept {
     plan.rows[Index(product)].warnings = plan.rows[Index(product)].warnings | warning;

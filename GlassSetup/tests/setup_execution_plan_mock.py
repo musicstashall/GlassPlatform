@@ -27,9 +27,12 @@ harness=r'''
 #define PRIMARYLANGID(x) (x)
 constexpr unsigned LANG_RUSSIAN=25,ERROR_INSTALL_PACKAGE_REJECTED=1625,INVALID_FILE_ATTRIBUTES=0xffffffff,FILE_ATTRIBUTE_DIRECTORY=16,FILE_ATTRIBUTE_REPARSE_POINT=1024;
 constexpr int INSTALLSTATE_DEFAULT=5,INSTALLSTATE_UNKNOWN=-1,INSTALLSTATE_ADVERTISED=1;
+using DWORD=unsigned;
+constexpr unsigned ERROR_PATH_NOT_FOUND=3,ERROR_DIRECTORY=267;
+unsigned GetLastError(){return 5;}
 unsigned GetUserDefaultUILanguage(){return 0;}
 bool upstreamKnown=true,upstreamInstalled=true,pathSafe=true;unsigned dllAttributes=0;
-unsigned GetFileAttributesW(const wchar_t*){return dllAttributes;}
+unsigned GetFileAttributesW(const wchar_t* path){return std::wstring(path)==L"root"?FILE_ATTRIBUTE_DIRECTORY:dllAttributes;}
 namespace GlassOpenGlassInstall {
 struct Record {bool installed=false;std::wstring directory=L"upstream";};
 bool Query(Record& r,std::wstring&){r.installed=upstreamInstalled;return upstreamKnown;}
@@ -44,7 +47,7 @@ namespace GlassOpenGlassRelease {bool PayloadUpdateAvailable(const std::wstring&
 namespace InstallLog {template<class... Args>void LineFormat(const wchar_t*,Args...) {}}
 namespace GlassProductInspect {
 struct ProductReport {bool installed=false,integrityKnown=false,damaged=false,residual=false,residualSafe=false;};
-struct Report {bool ran=true;ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources;std::wstring officialSecureUxThemeCode;};
+struct Report {bool ran=true;ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources,symbols64,symbols32;std::wstring officialSecureUxThemeCode;};
 struct Inputs {bool os64=false,inspectSources=true;const std::atomic_bool* cancelled=nullptr;};
 Report observation;
 Report Run(const Inputs& input){assert(!input.inspectSources);return observation;}
@@ -52,7 +55,7 @@ Report Run(const Inputs& input){assert(!input.inspectSources);return observation
 namespace GlassInstallMsi {
 constexpr const wchar_t* kProductPlatformX64=L"p64",*kLegacyPlatformX64=L"old64",
  *kProductPlatformX86=L"p32",*kLegacyPlatformX86=L"old32",*kProductSettingsX64=L"s64",
- *kProductOpenGlassResourcesX64=L"res",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog";
+ *kProductSymbolsX64=L"sym64",*kProductSymbolsX86=L"sym32",*kProductOpenGlassResourcesX64=L"res",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog";
 enum class ProductPathCheck {Safe,Unsafe};
 std::map<std::wstring,int> states;
 std::wstring unsafe;
@@ -88,7 +91,7 @@ namespace GlassSecureUxPackage {
  bool CheckLegacyRepackAbsent(std::wstring&){return legacyAbsent;}
  bool RecheckRemoval(const std::wstring&,const std::atomic_bool&,const Removal& r,std::wstring&){return recheck&&r.ready;}
 }
-struct Old {std::wstring productCode,cachedMsiPath;};
+struct Old {std::wstring productCode,cachedMsiPath;std::wstring installDir=L"root";};
 struct InstallEngine {
  GlassProductPlan::Plan executionPlan_{};bool executionPlanReady_=true,openGlassResidualRemoval_=false,scanNativeX64_=true,cancelled=false,forceClean_=false,preparingOfficialResources_=false;
  std::atomic_bool cancelRequested_{false};GlassProducts::Selection selection_{};
@@ -130,6 +133,21 @@ void Installed(InstallEngine& e,const wchar_t* code,const wchar_t* version){
  auto& r=GlassProductInspect::observation.x64;r.installed=true;r.integrityKnown=true;
 }
 int main(){
+ // Both symbol rows use the actual adapter: independent install/update/repair/removal.
+ for(bool is64:{false,true})for(const auto* version:{L"1.0.0",L"2.0.0",L"3.0.0"}) {
+  InstallEngine e;Reset(e);const auto product=is64?Product::Symbols64:Product::Symbols32;
+  const auto* code=is64?L"sym64":L"sym32";const auto row=Index(product);
+  auto& report=is64?GlassProductInspect::observation.symbols64:GlassProductInspect::observation.symbols32;
+  if(is64)e.selection_.symbols64=true;else e.selection_.symbols32=true;
+  GlassMaintenanceCache::media[is64?L"work\\GlassSymbols-x64.msi":L"work\\GlassSymbols-x86.msi"]={code,L"2.0.0"};
+  assert(e.BuildExecutionPlan());assert(e.executionPlan_.actionCount==1&&e.executionPlan_.rows[row].action==Action::Install);
+  Installed(e,code,version);report.installed=report.integrityKnown=true;
+  assert(e.BuildExecutionPlan()==(version[0]!=L'3'));
+  if(version[0]!=L'3')assert(e.executionPlan_.rows[row].action==(version[0]==L'1'?Action::Update:Action::Repair));
+  e.selection_.symbols64=e.selection_.symbols32=false;e.selection_.removeMask=1u<<row;
+  GlassMaintenanceCache::media.clear();assert(e.BuildExecutionPlan());
+  assert(e.executionPlan_.actionCount==1&&e.executionPlan_.rows[row].action==Action::Remove);
+ }
  for(int left:{INSTALLSTATE_UNKNOWN,INSTALLSTATE_DEFAULT,INSTALLSTATE_ADVERTISED})for(int right:{INSTALLSTATE_UNKNOWN,INSTALLSTATE_DEFAULT,INSTALLSTATE_ADVERTISED}) {
   GlassInstallMsi::states[L"s64"]=left;GlassInstallMsi::states[L"s32"]=right;
   assert(GlassInstallUtil::GlassSettingsAbsentForSecureUxRemoval()==(left==INSTALLSTATE_UNKNOWN&&right==INSTALLSTATE_UNKNOWN));
@@ -157,7 +175,8 @@ int main(){
   assert(e.executionPlan_.rows[Index(Product::Settings64)].action==Action::None);}
  {InstallEngine e;Reset(e);e.selection_.platform64=true;e.scanNativeX64_=false;assert(!e.BuildExecutionPlan());}
  {InstallEngine e;Reset(e);e.selection_.platform64=true;Installed(e,L"p64",L"2.0.0");
-  GlassProductInspect::observation.x64.integrityKnown=false;assert(!e.BuildExecutionPlan());assert(e.failures==1);}
+  // Unavailable integrity is not a broken MSI baseline: exact cached identity/root was verified.
+  GlassProductInspect::observation.x64.integrityKnown=false;assert(e.BuildExecutionPlan());assert(e.failures==0);}
  {InstallEngine e;Reset(e);e.selection_.platform64=true;Installed(e,L"p64",L"2.0.0");
   GlassProductInspect::observation.x64.damaged=true;assert(e.BuildExecutionPlan());}
  {InstallEngine e;Reset(e);e.selection_.platform64=true;Installed(e,L"p64",L"2.0.0");e.rollbackSession_.oldProducts.clear();assert(!e.BuildExecutionPlan());}

@@ -34,7 +34,7 @@ unsigned GetUserDefaultUILanguage(){return 0;}
 struct State{std::map<std::wstring,bool> installed;std::vector<std::wstring> calls,modified;
  std::wstring baselineBad;bool prepare=true,shell=true,conflict=false,contexts=true,cancel=false,msi=true,stillPresent=false;
  bool x86=false,x64=false,og=false,shortcut=false,helper=true,pathsSafe=true,retargetOk=true;std::wstring retarget;unsigned result=0;}s;
-namespace GlassInstallMsi{
+namespace GlassInstallMsi{ constexpr auto kProductSymbolsX64=L"sym64",kProductSymbolsX86=L"sym32";
  constexpr const wchar_t* kProductPlatformX64=L"p64",*kLegacyPlatformX64=L"old64",*kProductPlatformX86=L"p32",*kLegacyPlatformX86=L"old32",
  *kProductSettingsX64=L"s64",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog",*kProductOpenGlassResourcesX64=L"res";
  enum class ProductPathCheck{Safe,Unsafe};
@@ -86,7 +86,7 @@ void reset(InstallEngine& e,Product p){s={};e.selection_.platform64=false;e.sele
  e.selection_.independentSettings=true;e.selection_.removeMask=1u<<Index(p);e.executionPlan_.rows[Index(p)].action=Action::Remove;}
 bool Run(InstallEngine& e,Product p){e.rollbackSession_.oldProducts.clear();for(auto& [code,present]:s.installed)if(present)e.rollbackSession_.oldProducts.push_back({code});return e.RemoveManagedProduct(p);}
 int main(){
- for(auto [p,code]:{std::pair{Product::Platform64,L"p64"},{Product::Platform32,L"p32"},{Product::Settings64,L"s64"},{Product::Settings32,L"s32"},{Product::OpenGlass,L"og"}}){
+ for(auto [p,code]:{std::pair{Product::Platform64,L"p64"},{Product::Platform32,L"p32"},{Product::Settings64,L"s64"},{Product::Settings32,L"s32"},{Product::OpenGlass,L"og"},{Product::Symbols64,L"sym64"},{Product::Symbols32,L"sym32"}}){
   InstallEngine e;reset(e,p);s.installed[code]=true;assert(Run(e,p));assert(s.modified==std::vector<std::wstring>{code});assert(!s.installed[code]);
  }
  {InstallEngine e;reset(e,Product::Platform32);s.installed[L"old32"]=true;assert(Run(e,Product::Platform32));assert(s.calls==std::vector<std::wstring>{L"old32"});}
@@ -115,7 +115,7 @@ int main(){
  {InstallEngine e;reset(e,Product::OpenGlass);e.openGlassResidualRemoval_=true;s.pathsSafe=false;assert(!Run(e,Product::OpenGlass));assert(s.calls.empty());}
  {InstallEngine e;reset(e,Product::OpenGlass);e.openGlassResidualRemoval_=true;s.installed[L"og"]=true;
   assert(!e.RemoveManagedProduct(Product::OpenGlass));assert(s.calls.empty());}
- std::cout<<"PASS: actual managed Remove adapters: five products, legacy, snapshot before MSI, failure/cancel, unchanged presence, reboot, shell guard, auxiliary/shortcut selection\n";
+ std::cout<<"PASS: actual managed Remove adapters: seven products including symbols, legacy, snapshot before MSI, failure/cancel, unchanged presence, reboot, shell guard, auxiliary/shortcut selection\n";
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ManagedRemoval-') as d:

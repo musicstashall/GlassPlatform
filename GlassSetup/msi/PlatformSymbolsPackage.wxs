@@ -15,7 +15,7 @@
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLDIR" Name="GlassPlatform" />
     </StandardDirectory>
-    <SetDirectory Id="INSTALLDIR" Value="[GLASS_PLATFORM_ROOT]" Sequence="both" Condition="GLASS_PLATFORM_ROOT" />
+    <SetDirectory Id="INSTALLDIR" Value="[GLASS_PLATFORM_ROOT]" Sequence="both" Condition="GLASS_PLATFORM_ROOT AND NOT INSTALLDIR" />
     <Feature Id="Symbols" Title="Platform debug symbols" Level="1">
       <ComponentGroupRef Id="GlassPlatformSymbols" />
     </Feature>

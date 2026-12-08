@@ -28,7 +28,7 @@ struct Lease {
 inline bool HasProducts(bool includeSecureUxTheme=true) {
     const wchar_t* codes[]={GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
         GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductOpenGlass,
-        GlassInstallMsi::kProductOpenGlassResourcesX64,
+        GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,
         GlassInstallMsi::kProductSecureUxThemeX64,GlassInstallMsi::kProductSecureUxThemeX86,
         GlassInstallMsi::kLegacyPlatformX64,GlassInstallMsi::kLegacyPlatformX86,GlassInstallMsi::kLegacyOpenGlass};
     for(const auto* code:codes) {

@@ -52,7 +52,7 @@ namespace GlassInstallRollback {
   std::function<bool()> restoreOpenGlassFiles;
   unsigned productMask=0x7Fu;
   std::wstring workspaceDir=L"workspace",x64Dir=L"root64",x86Dir=L"root86",openGlassDir=L"rootOG",resourcesDir=L"resources";
-  std::wstring backupX64=L"backup64",backupX86=L"backup86",backupOpenGlass=L"backupOG",backupResources;
+  std::wstring backupX64=L"backup64",backupX86=L"backup86",backupOpenGlass=L"backupOG",backupResources,backupSymbols64,backupSymbols32;
   std::vector<ProductSnapshot> oldProducts;std::vector<std::wstring> installedThisSession,modifiedProducts;
   bool hadPriorInstall=true;unsigned copyError=0;
  };
@@ -67,6 +67,8 @@ namespace GlassInstallUtil {
 }
 namespace GlassInstallLog { template<class... T>void LineFormat(const wchar_t*,T...){} void Line(const wchar_t*){} }
 namespace GlassInstallMsi {
+ constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
+
  constexpr wchar_t kProductPlatformX64[]=L"p64",kProductPlatformX86[]=L"p86",kProductSettingsX64[]=L"gs64",
   kProductSettingsX86[]=L"gs86",kProductSecureUxThemeX64[]=L"sut64",kProductSecureUxThemeX86[]=L"sut86",kProductOpenGlassResourcesX64[]=L"res",kProductOpenGlass[]=L"og",kLegacyPlatformX64[]=L"old64",
   kLegacyPlatformX86[]=L"old86",kLegacyOpenGlass[]=L"oldog";

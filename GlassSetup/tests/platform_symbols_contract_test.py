@@ -31,6 +31,31 @@ class PlatformSymbolsContract(unittest.TestCase):
             self.assertNotIn(f'{guid}.Release|{other}.Build.0', solution)
             self.assertNotIn(f'{guid}.Debug|{arch}.Build.0', solution)
 
+    def test_unique_upgrade_families_and_setup_wiring(self):
+        seen = set()
+        for project_path in MSI.glob('*.wixproj'):
+            code = (ET.parse(project_path).getroot().findtext('./PropertyGroup/GlassUpgradeCode') or ET.parse(project_path).getroot().findtext('./PropertyGroup/SymbolsUpgradeCode'))
+            if not code:
+                continue
+            self.assertNotIn(code.upper(), seen, str(project_path))
+            seen.add(code.upper())
+        acquisition = (ROOT / 'GlassSetup/src/InstallSupport/GlassPackageAcquisition.cpp').read_text()
+        publisher = (ROOT / 'GlassSetup/scripts/New-ReleaseCatalog.ps1').read_text()
+        for arch, row in (('x64', 'symbols64'), ('x86', 'symbols32')):
+            project = ET.parse(MSI / f'GlassSymbols-{arch}.wixproj').getroot()
+            upgrade = project.findtext('./PropertyGroup/SymbolsUpgradeCode').strip('{}')
+            self.assertIn(upgrade, acquisition)
+            self.assertIn(upgrade, publisher)
+            self.assertIn(row, publisher)
+        main = (ROOT / 'GlassSetup/src/main.cpp').read_text()
+        self.assertIn('GlassProducts::SymbolsUpdateOffer(rep&&rep->installed,hasUpdate)', main)
+        for row in ('symbols64', 'symbols32'):
+            self.assertRegex(main, rf'item\(L"{row}",[^;]+false,[^;]+&inspect_\.{row}\);')
+        rollback = (ROOT / 'GlassSetup/src/InstallSupport/GlassInstallRollback.cpp').read_text()
+        fragment = rollback[rollback.index('const auto symbolsBackup='):rollback.index('GlassInstallLog::LineFormat(L"Rollback snapshot')]
+        self.assertEqual(fragment.count('.pdb"'), 8)
+        self.assertNotIn('CopyTree(', fragment)
+
     def test_content_and_identity_gates(self):
         source = (MSI / 'scripts/Stage-PlatformSymbols.ps1').read_text()
         source.encode('ascii')

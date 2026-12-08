@@ -18,7 +18,7 @@
 namespace GlassDownloadCache {
 
 inline constexpr wchar_t kManifest[] = L"downloads.json";
-inline constexpr std::size_t kSlots = 7; // слоты как у DownloadSelection (5 — SecureUxTheme)
+inline constexpr std::size_t kSlots = 9; // слоты как у DownloadSelection (5 — SecureUxTheme)
 
 // Прерванная установка: восстановить выбор, кроме продукта, который уже новее
 // скачанного файла или новее версии, которую установка предложила бы сейчас.
@@ -127,8 +127,8 @@ inline bool ReadManifestLocked(Manifest& out) noexcept {
         }
         const auto json = nlohmann::json::parse(text, nullptr, false);
         if (json.is_discarded() || !json.is_object() || json.value("format", 0) != 1) return false;
-        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && it->size() == kSlots) {
-            for (std::size_t i = 0; i < kSlots; ++i) {
+        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && (it->size() == kSlots || it->size() == 7)) {
+            for (std::size_t i = 0; i < it->size(); ++i) {
                 if (!(*it)[i].is_boolean()) return false;
                 out.selection[i] = (*it)[i].get<bool>();
             }

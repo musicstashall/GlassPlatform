@@ -8,7 +8,7 @@
     <Cultures>neutral</Cultures>
     <EnableDefaultItems>false</EnableDefaultItems>
     <GlassMsiProductCode>B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5079</GlassMsiProductCode>
-    <SymbolsUpgradeCode>B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5090</SymbolsUpgradeCode>
+    <SymbolsUpgradeCode>A9267E94-E60C-4537-B658-5A13E37DA8BE</SymbolsUpgradeCode>
     <SymbolsRegistryValue>InstallPathX86</SymbolsRegistryValue>
     <SymbolsRegistryBitness>always32</SymbolsRegistryBitness>
   </PropertyGroup>
