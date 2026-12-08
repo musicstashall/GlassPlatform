@@ -1,59 +1,98 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
 namespace GlassSettings.Controls;
 
-/// <summary>Сжимает поле сообщения до 100 px, затем обрезает нижний контент без прокрутки.</summary>
+/// <summary>Сначала сжимает поле до 100 px, затем прокручивает переполненный body.</summary>
 internal sealed class FeedbackDialogBodyPanel : Panel
 {
-    private const double Spacing = 12;
-    private const double PreferredMessageHeight = 214;
-    private const double MinimumMessageHeight = 100;
-    private readonly UIElement _header;
-    private readonly FrameworkElement _message;
-    private readonly UIElement _attachments;
+    private readonly ContentPanel _content;
+    private readonly ScrollViewer _scrollViewer;
 
     public FeedbackDialogBodyPanel(UIElement header, FrameworkElement message, UIElement attachments)
     {
-        _header = header;
-        _message = message;
-        _attachments = attachments;
-        _message.Height = double.NaN;
-        _message.MinHeight = MinimumMessageHeight;
-        Children.Add(header);
-        Children.Add(message);
-        Children.Add(attachments);
+        _content = new ContentPanel(header, message, attachments);
+        _scrollViewer = new ScrollViewer
+        {
+            Content = _content,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top
+        };
+        Children.Add(_scrollViewer);
     }
-
-    private double MessageHeight(double height) => Math.Clamp(
-        height - _header.DesiredSize.Height - _attachments.DesiredSize.Height - 2 * Spacing,
-        MinimumMessageHeight, PreferredMessageHeight);
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        _header.Measure(new Size(availableSize.Width, double.PositiveInfinity));
-        _attachments.Measure(new Size(availableSize.Width, double.PositiveInfinity));
-        var messageHeight = MessageHeight(availableSize.Height);
-        _message.Measure(new Size(availableSize.Width, messageHeight));
-        var height = _header.DesiredSize.Height + messageHeight + _attachments.DesiredSize.Height + 2 * Spacing;
-        return new Size(Math.Max(_header.DesiredSize.Width,
-                Math.Max(_message.DesiredSize.Width, _attachments.DesiredSize.Width)),
-            Math.Min(height, availableSize.Height));
+        // ScrollViewer измеряет содержимое с бесконечной высотой. Для сжатия поля
+        // передаём реальную высоту viewport отдельно, иначе оно всегда было бы 214 px.
+        _content.SetViewportHeight(availableSize.Height);
+        _scrollViewer.Measure(availableSize);
+        return _scrollViewer.DesiredSize;
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        // Clip также исключает обрезанные карточки/кнопку из hit testing за границами body.
-        Clip = new RectangleGeometry { Rect = new Rect(0, 0, finalSize.Width, finalSize.Height) };
-        var messageHeight = MessageHeight(finalSize.Height);
-        var y = _header.DesiredSize.Height;
-        _header.Arrange(new Rect(0, 0, finalSize.Width, y));
-        y += Spacing;
-        _message.Arrange(new Rect(0, y, finalSize.Width, messageHeight));
-        y += messageHeight + Spacing;
-        _attachments.Arrange(new Rect(0, y, finalSize.Width, _attachments.DesiredSize.Height));
+        _scrollViewer.Arrange(new Rect(0, 0, finalSize.Width, finalSize.Height));
         return finalSize;
+    }
+
+    private sealed class ContentPanel : Panel
+    {
+        private const double Spacing = 12;
+        private const double PreferredMessageHeight = 214;
+        private const double MinimumMessageHeight = 100;
+        private readonly UIElement _header;
+        private readonly FrameworkElement _message;
+        private readonly UIElement _attachments;
+        private double _viewportHeight = double.PositiveInfinity;
+        private double _messageHeight = PreferredMessageHeight;
+
+        public ContentPanel(UIElement header, FrameworkElement message, UIElement attachments)
+        {
+            _header = header;
+            _message = message;
+            _attachments = attachments;
+            _message.Height = double.NaN;
+            _message.MinHeight = MinimumMessageHeight;
+            Children.Add(header);
+            Children.Add(message);
+            Children.Add(attachments);
+        }
+
+        public void SetViewportHeight(double height)
+        {
+            if (_viewportHeight == height)
+                return;
+            _viewportHeight = height;
+            InvalidateMeasure();
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            _header.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+            _attachments.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+            _messageHeight = Math.Clamp(
+                _viewportHeight - _header.DesiredSize.Height - _attachments.DesiredSize.Height - 2 * Spacing,
+                MinimumMessageHeight, PreferredMessageHeight);
+            _message.Measure(new Size(availableSize.Width, _messageHeight));
+            // Полная высота, без усечения до viewport: ScrollViewer нужен настоящий extent.
+            return new Size(Math.Max(_header.DesiredSize.Width,
+                    Math.Max(_message.DesiredSize.Width, _attachments.DesiredSize.Width)),
+                _header.DesiredSize.Height + _messageHeight + _attachments.DesiredSize.Height + 2 * Spacing);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var y = _header.DesiredSize.Height;
+            _header.Arrange(new Rect(0, 0, finalSize.Width, y));
+            y += Spacing;
+            _message.Arrange(new Rect(0, y, finalSize.Width, _messageHeight));
+            y += _messageHeight + Spacing;
+            _attachments.Arrange(new Rect(0, y, finalSize.Width, _attachments.DesiredSize.Height));
+            return finalSize;
+        }
     }
 }
