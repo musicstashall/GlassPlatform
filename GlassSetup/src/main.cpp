@@ -2200,8 +2200,8 @@ private:
         ShowWindow(componentSymbols64_,nativeComponents&&os64?SW_SHOWNA:SW_HIDE);
         ShowWindow(componentSymbols32_,nativeComponents?SW_SHOWNA:SW_HIDE);
         if (nativeComponents) {
-            SetWindowTextW(componentSymbols64_,Text(IDS_COMP_SYMBOLS64_TITLE));
-            SetWindowTextW(componentSymbols32_,Text(IDS_COMP_SYMBOLS32_TITLE));
+            SetWindowTextW(componentSymbols64_,Text(IDS_COMP_SYMBOLS64_TITLE).c_str());
+            SetWindowTextW(componentSymbols32_,Text(IDS_COMP_SYMBOLS32_TITLE).c_str());
             SendMessageW(componentSymbols64_,BM_SETCHECK,selection_.symbols64?BST_CHECKED:BST_UNCHECKED,0);
             SendMessageW(componentSymbols32_,BM_SETCHECK,selection_.symbols32?BST_CHECKED:BST_UNCHECKED,0);
             EnableWindow(componentSymbols64_,os64);EnableWindow(componentSymbols32_,TRUE);

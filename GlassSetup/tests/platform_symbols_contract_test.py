@@ -56,6 +56,13 @@ class PlatformSymbolsContract(unittest.TestCase):
         self.assertEqual(fragment.count('.pdb"'), 8)
         self.assertNotIn('CopyTree(', fragment)
 
+    def test_native_symbol_titles_use_win32_string_pointer(self):
+        main = (ROOT / 'GlassSetup/src/main.cpp').read_text()
+        for arch in ('64', '32'):
+            call = f'SetWindowTextW(componentSymbols{arch}_,Text(IDS_COMP_SYMBOLS{arch}_TITLE).c_str());'
+            self.assertIn(call, main)
+        self.assertNotRegex(main, r'SetWindowTextW\([^,]+,\s*Text\([^)]*\)\s*\)')
+
     def test_content_and_identity_gates(self):
         source = (MSI / 'scripts/Stage-PlatformSymbols.ps1').read_text()
         source.encode('ascii')
