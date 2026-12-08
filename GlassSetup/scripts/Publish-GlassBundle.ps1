@@ -5,6 +5,7 @@
 param(
     [string]$BuildNumber,
     [string]$PackageDirectory = '',
+    [Parameter(Mandatory = $true)][string]$SummaryFile,
     [string]$TargetCommit = 'HEAD',
     [switch]$CheckOnly
 )
@@ -91,25 +92,43 @@ if (Invoke-Git @('status', '--porcelain')) { throw 'Working tree must be clean.'
 Invoke-Gh @('api', "repos/$repo/commits/$sha", '--jq', '.sha') | Out-Null
 # A successful list query distinguishes absent releases/tags from network/auth errors.
 $releases = (Invoke-Gh @('api', '--paginate', "repos/$repo/releases?per_page=100", '--jq', '.[].tag_name'))
+$publishedReleases = (Invoke-Gh @('api', '--paginate', "repos/$repo/releases?per_page=100", '--jq', '.[] | select(.draft == false) | .tag_name'))
 $tags = (Invoke-Gh @('api', '--paginate', "repos/$repo/git/matching-refs/tags/", '--jq', '.[].ref'))
 if ($tag -in @($releases) -or "refs/tags/$tag" -in @($tags)) { throw "Tag/release $tag already exists; this script never overwrites releases." }
+$previousTag = ''
+$previousVersion = [version]'0.0.0.0'
 foreach ($existing in @($releases)) {
     if ($existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $version) {
         throw "New version must be newer than existing release $existing."
     }
+    if ($existing -in @($publishedReleases) -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt $previousVersion) {
+        $previousVersion = [version]$Matches[1]
+        $previousTag = $existing
+    }
 }
-$changelog = (Invoke-Git @('show', "${sha}:CHANGELOG.md")) -join "`n"
-# Markdown editors may escape either bracket in a heading.
-$pattern = '(?ms)^##[ \t]+\\?\[' + [regex]::Escape($BuildNumber) + '\\?\][^\r\n]*\r?\n(.*?)(?=^##[ \t]+|\z)'
-$section = [regex]::Match($changelog, $pattern)
-if (-not $section.Success -or -not $section.Groups[1].Value.Trim()) { throw "Missing CHANGELOG section for $BuildNumber in $sha." }
+. (Join-Path $PSScriptRoot 'ReleaseNotes.ps1')
+$summaryPath = (Resolve-Path -LiteralPath $SummaryFile).ProviderPath
+$utf8 = [Text.UTF8Encoding]::new($false, $true)
+$summary = [IO.File]::ReadAllText($summaryPath, $utf8).TrimStart([char]0xFEFF)
 
 $tempRoot = Join-Path $root '.claude\tmp'
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 $work = Join-Path $tempRoot ('publish-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $created = $false
+$published = $false
 try {
+    # Read the canonical Wiki via Git, including private-repository authentication.
+    # Validation is read-only; Wiki finalization runs only after public release.
+    $wikiDirectory = Join-Path $work 'wiki'
+    Invoke-Git @('clone','--quiet','--depth','1','https://github.com/musicstashall/GlassPlatform.wiki.git',$wikiDirectory) | Out-Host
+    $wikiPath = Join-Path $wikiDirectory 'Changelog.md'
+    if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Changelog page is missing.' }
+    $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
+    $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -Summary $summary -WikiText $wikiText -PreviousTag $previousTag
+    $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
+    Write-Host "Wiki Unreleased checked at revision $wikiRevision"
+    Write-Host "Recovery after publication: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
     # Snapshot artifacts so a concurrent local rebuild cannot change uploaded bytes.
     foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $work }
     $snapshotPaths = @($files | ForEach-Object { Join-Path $work $_ })
@@ -130,15 +149,6 @@ try {
         $product = @($catalog.products | Where-Object { $_.id -eq $id })
         if ($product.Count -ne 1 -or [version]$product[0].version -ne $version) { throw "Bundle/MSI version mismatch: $id vs $BuildNumber." }
     }
-    $notes = $section.Groups[1].Value.Trim() + "`n`n## Packages`n`n| File | Version |`n|---|---|`n"
-    foreach ($product in $catalog.products) {
-        $displayVersion = $product.version
-        if ($product.id -in @('settings64','settings32')) { $displayVersion = $product.payloadVersion }
-        $notes += "| $($product.file) | $displayVersion |`n"
-    }
-    $notes += "| GlassSetup.exe | $($catalog.setupPackage.version) |`n`n"
-    $notes += 'OpenGlass - official installer from the [author release](https://github.com/ALTaleX531/OpenGlass/releases/latest).' + "`n`n"
-    $notes += 'SecureUxTheme - official installer from the [author release](https://github.com/namazso/SecureUxTheme/releases/latest).' + "`n"
     $notesPath = Join-Path $work 'notes.md'
     [IO.File]::WriteAllText($notesPath, $notes, [Text.UTF8Encoding]::new($false))
     Write-Host $notes
@@ -169,9 +179,13 @@ try {
         if ($actual -ne $hashes[$file]) { throw "Uploaded SHA-256 mismatch: $file" }
     }
     Invoke-Gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--latest') | Out-Host
+    $published = $true
     Write-Host "Published: https://github.com/$repo/releases/tag/$tag"
+    & (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1') -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision
+
 } catch {
-    if ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
+    if ($published) { Write-Warning "Release is published. Wiki finalization failed; do NOT republish. Run Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision after inspecting Wiki." }
+    elseif ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
     throw
 } finally {
     try {

@@ -18,23 +18,53 @@ class PublishBundleContract(unittest.TestCase):
                 self.assertLess(source.index("$ErrorActionPreference = 'Stop'"),
                                 source.index('$PackageDirectory = Join-Path'))
 
-    def test_changelog_headings(self):
+    def test_unreleased_contract(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        pattern = re.search(r"\$pattern = '([^']*)'", helper)[1].replace(r'\z', r'\Z')
+        for newline in ('\n', '\r\n'):
+            text = newline.join(['## Unreleased', '', 'Details', '## 2.0.0.0133', 'Older'])
+            self.assertEqual(re.search(pattern, text)[1].strip(), 'Details')
+        for text in ('## Unreleased-other\nWrong', '### Unreleased\nWrong'):
+            self.assertIsNone(re.search(pattern, text))
+        self.assertIn('$sections.Count -ne 1', helper)
+        self.assertIn('if (-not $body)', helper)
+        self.assertIn('$points.Count -lt 2 -or $points.Count -gt 5', helper)
+        self.assertFalse((ROOT / 'CHANGELOG.md').exists())
+        self.assertIn('/wiki/Changelog', (ROOT / 'README.md').read_text())
+
+    def test_finalize_only_after_publication_and_no_force(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        # Exercise the actual pattern from the script; Python uses \Z for .NET's \z.
-        parts = re.search(r"\$pattern = '([^']*)' \+ \[regex\]::Escape\(\$BuildNumber\) \+ '([^']*)'", source)
-        self.assertIsNotNone(parts)
-        pattern = (parts[1] + re.escape('2.0.0.0133') + parts[2]).replace(r'\z', r'\Z')
-        for heading in ('## [2.0.0.0133]', r'## \[2.0.0.0133]',
-                        r'## \[2.0.0.0133\]', '## [2.0.0.0133] - 2026-12-08'):
-            for newline in ('\n', '\r\n'):
-                with self.subTest(heading=heading, newline=newline):
-                    text = newline.join([heading, '', 'Release notes', '', '## [2.0.0.0131]', 'Old notes'])
-                    match = re.search(pattern, text)
-                    self.assertIsNotNone(match)
-                    self.assertEqual(match[1].strip(), 'Release notes')
-        text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-        self.assertTrue(re.search(pattern, text)[1].strip())
-        self.assertIsNone(re.search(pattern, '## [2.0.0.01330]\nWrong version'))
+        self.assertLess(source.index("'--draft=false'"), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
+        finalizer = (ROOT / 'GlassSetup/scripts/Complete-GlassChangelog.ps1').read_text()
+        finalizer.encode('ascii')
+        self.assertIn('$release.draft -or -not $release.published_at', finalizer)
+        self.assertIn('$head -ne $ExpectedWikiRevision', finalizer)
+        self.assertIn('${ExpectedWikiRevision}:Changelog.md', finalizer)
+        self.assertIn('Wiki already finalized', finalizer)
+        self.assertNotIn('--force', finalizer)
+        self.assertIn('No force, pull/rebase or retry', finalizer)
+        self.assertIn('if ($published)', source)
+        self.assertIn('do NOT republish', source)
+        self.assertLess(source.index('if ($CheckOnly)'), source.index("& (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1')"))
+        self.assertIn("'push','origin','HEAD'", finalizer)
+        self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index("'commit','-m'"))
+
+    def test_wiki_and_summary_before_remote_mutation(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertIn('[Parameter(Mandatory = $true)][string]$SummaryFile', source)
+        self.assertIn('[Text.UTF8Encoding]::new($false, $true)', source)
+        self.assertIn('GlassPlatform.wiki.git', source)
+        self.assertIn("'--quiet','--depth','1'", source)
+        self.assertIn('Get-GlassReleaseNotes -BuildNumber', source)
+        self.assertNotIn(':CHANGELOG.md', source)
+        self.assertNotIn("'push'", source)
+        check = source.index('$notes = Get-GlassReleaseNotes')
+        self.assertLess(check, source.index('if ($CheckOnly)'))
+        self.assertLess(check, source.index("Invoke-Gh @('release','create'"))
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        helper.encode('ascii')
+        self.assertIn('/wiki/Changelog#$anchor', helper)
+        self.assertIn('/compare/${PreviousTag}...v$BuildNumber', helper)
 
     def test_catalog_process_and_cleanup(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
@@ -56,7 +86,8 @@ class PublishBundleContract(unittest.TestCase):
 
     def test_notes_and_upload_progress(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        self.assertIn('$notes = $section.Groups[1].Value.Trim()', source)
+        self.assertIn('$notes = Get-GlassReleaseNotes', source)
+        self.assertNotIn('## Packages', source)
         self.assertNotIn('$notes = "# GlassPlatform', source)
         self.assertIn('--progress-bar', source)
         self.assertIn('$start.RedirectStandardInput = $true', source)
@@ -75,7 +106,7 @@ class PublishBundleContract(unittest.TestCase):
                      "'--draft'", "'--draft=false'", '[switch]$CheckOnly',
                      'Bundle/MSI version mismatch', 'Get-FileHash',
                      'already exists', 'Working tree must be clean',
-                     'New-ReleaseCatalog.ps1', 'payloadVersion'):
+                     'New-ReleaseCatalog.ps1', '$SummaryFile'):
             self.assertIn(text, source)
         packages = source.index('Send-ReleaseAsset -Path $uploadPath')
         catalog = source.index('$uploadPaths = @($snapshotPaths) + @($manifestPath)')
