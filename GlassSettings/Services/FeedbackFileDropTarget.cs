@@ -117,16 +117,15 @@ internal sealed class FeedbackFileDropTarget : IDisposable
             }
             var inClient = DragQueryPoint(wParam, out var point);
             _trace.Write("native.drop.point", $"client={inClient} x={point.X} y={point.Y}");
-            if (!inClient)
-            {
-                _trace.Write("native.drop.reject", "reason=nonClientPoint");
-                return IntPtr.Zero;
-            }
-            var toScreen = ClientToScreen(hwnd, ref point);
+            // FALSE — не ошибка API: DROPFILES.fNC сообщает экранные координаты.
+            // WinUI/custom chrome может доставить такой drop внутри видимого body.
+            // Для client-point сначала переходим к экрану; screen-point уже готов.
+            // В обоих случаях ниже проверяем реальные bounds диалога, а не флаг fNC.
+            var toScreen = !inClient || ClientToScreen(hwnd, ref point);
             var toScreenError = toScreen ? 0 : Marshal.GetLastWin32Error();
             var toClient = toScreen && ScreenToClient(_hwnd, ref point);
             var toClientError = toClient || !toScreen ? 0 : Marshal.GetLastWin32Error();
-            _trace.Write("native.drop.map", $"toScreen={toScreen} screenError={toScreenError} toMain={toClient} clientError={toClientError} x={point.X} y={point.Y}");
+            _trace.Write("native.drop.map", $"screenInput={!inClient} toScreen={toScreen} screenError={toScreenError} toMain={toClient} clientError={toClientError} x={point.X} y={point.Y}");
             if (!toClient)
                 return IntPtr.Zero;
             var scale = root.RasterizationScale;
