@@ -64,11 +64,11 @@ footer.slideshow-only{position:absolute;bottom:25px;left:48px;right:48px;display
 /* 1.6s travel over the full card, then 1.6s fully outside the card. */
 @keyframes product-transfer-shine{0%{transform:translateX(-100%)}50%,100%{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.product-transfer,.product-transfer>i{transition:none}.product-transfer.is-transferring::after{animation:none;display:none}}
-#components-panel .download-retry{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:grid;place-items:center;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:#e8dfff;cursor:pointer;box-shadow:none}
-#components-panel .download-retry svg{display:block;width:48px;height:48px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;transition:stroke-width .2s ease}
-#components-panel .download-retry:hover svg,#components-panel .download-retry:focus-visible svg{stroke-width:2.1}
+#components-panel .download-retry{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:grid;place-items:center;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:#c9c2e7;cursor:pointer;box-shadow:none}
+#components-panel .download-retry svg{display:block;width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;opacity:.8;transition:transform .25s ease,opacity .2s ease,stroke-width .2s ease}
+#components-panel .download-retry:hover svg,#components-panel .download-retry:focus-visible svg{transform:rotate(35deg);stroke-width:1.85;opacity:1}
 #components-panel .download-retry:focus-visible{outline:2px solid #d5caff;outline-offset:3px}
-@media(prefers-reduced-motion:reduce){#components-panel .download-retry svg{transition:none}}
+@media(prefers-reduced-motion:reduce){#components-panel .download-retry svg{transition:none;transform:none}}
 #components-panel .card-check-spin{position:absolute;left:50%;top:50%;z-index:2;display:grid;place-items:center;width:38px;height:38px;transform:translate(-50%,-50%);pointer-events:none}
 #components-panel .card-check-spin .loading-donut{width:28px;height:28px;border-width:3px}
 .unlock-backdrop{position:absolute;inset:0;width:1000px;height:540px;object-fit:cover;opacity:.43;filter:saturate(.78);pointer-events:none}
@@ -1363,7 +1363,7 @@ for(const type of ['pointerout','focusout','pointerdown','keydown','wheel'])docu
 window.addEventListener('resize',hideAcrylicTooltip);document.addEventListener('scroll',hideAcrylicTooltip,true);
 function createCardRetryButton(){
  const button=document.createElement('button');button.type='button';button.className='download-retry';
- button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.34 5.66"/></svg>';
+ button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 10a8 8 0 1 0-2.2 7.5M20 4v6h-6"/></svg>';
  return button;
 }
 function metadataBlockText(item){return (item?.metadataError||'HTTP 403')+' — '+(locale==='ru'?'Установка недоступна: не удалось получить версию продукта. Нажмите ↻ для повторной проверки.':'Installation unavailable: could not retrieve the product version. Press ↻ to retry.');}

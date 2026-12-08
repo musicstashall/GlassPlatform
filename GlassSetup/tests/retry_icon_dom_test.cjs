@@ -3,13 +3,14 @@ const {JSDOM,VirtualConsole}=require('jsdom');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const html=fs.readFileSync(path.join(__dirname,'../res/slideshow.html'),'utf8');
 const icon=html.match(/\.download-retry svg\{([^}]+)\}/)[1];
-assert.match(icon,/width:48px;height:48px/);
-assert.match(icon,/stroke-width:1.3/);
-assert.match(icon,/transition:stroke-width .2s ease/);
-assert.match(html,/\.download-retry:hover svg,[^{]+\{stroke-width:2.1\}/);
+assert.match(icon,/width:30px;height:30px/);
+assert.match(icon,/stroke-width:1.65/);
+assert.match(icon,/transition:transform .25s ease,opacity .2s ease,stroke-width .2s ease/);
+assert.match(html,/\.download-retry:hover svg,[^{]+\{transform:rotate\(35deg\);stroke-width:1.85;opacity:1\}/);
 const buttonStyle=html.match(/\.download-retry\{([^}]+)\}/)[1];
 assert.match(buttonStyle,/border:0/);assert.match(buttonStyle,/background:transparent/);assert.match(buttonStyle,/box-shadow:none/);
 assert.ok(!html.includes('.download-retry::before'));
+assert.match(html,/@media\(prefers-reduced-motion:reduce\)\{#components-panel \.download-retry svg\{transition:none;transform:none\}\}/);
 assert.match(html,/Нажмите ↻ для повторной проверки/);
 let receive;const messages=[],errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e));
 const dom=new JSDOM(html,{url:'https://glassplatform.invalid/?lang=ru',runScripts:'dangerously',virtualConsole:vc,
@@ -24,7 +25,7 @@ send(rows);
 for(const [id,message] of [['symbols64','catalog-retry'],['openglass','metadata-retry:openglass']]){
  const card=d.querySelector('#components-grid [data-product="'+id+'"]');
  const retry=card.querySelector('.download-retry');assert.ok(retry);assert.ok(retry.getAttribute('aria-label'));
- assert.ok(retry.querySelector('svg[aria-hidden="true"] path'));
+ assert.equal(retry.querySelector('svg[aria-hidden="true"] path').getAttribute('d'),'M20 10a8 8 0 1 0-2.2 7.5M20 4v6h-6');
  retry.click();assert.equal(messages.at(-1),message);
  assert.equal(d.getElementById('product-'+id).checked,false,'retry must not select a product');
 }
