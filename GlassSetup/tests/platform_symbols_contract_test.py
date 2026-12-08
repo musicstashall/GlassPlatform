@@ -9,6 +9,12 @@ MSI = ROOT / 'GlassSetup/msi'
 
 
 class PlatformSymbolsContract(unittest.TestCase):
+    def test_powershell_variable_delimiter_before_colon(self):
+        # An unbraced "$Architecture:" is a parser error, not interpolation.
+        source = (MSI / 'scripts/Stage-PlatformSymbols.ps1').read_text()
+        self.assertIn('GlassSymbols ${Architecture}: validated', source)
+        self.assertNotIn('$Architecture:', source)
+
     def test_projects_and_architecture_phases(self):
         solution = (ROOT / 'GlassProject.sln').read_text()
         codes = set()

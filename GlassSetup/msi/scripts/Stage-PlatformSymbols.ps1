@@ -97,4 +97,4 @@ Add-Content -LiteralPath $HarvestPath -Encoding UTF8 -Value "<!-- Symbols finger
 if (Test-Path -LiteralPath $MsiPath) { Remove-Item -LiteralPath $MsiPath -Force }
 if ($BindOutputPath -and (Test-Path -LiteralPath $BindOutputPath)) { Remove-Item -LiteralPath $BindOutputPath -Force }
 [IO.File]::WriteAllText($StatePath + '.current', 'false', $utf8)
-Write-Host "GlassSymbols $Architecture: validated $($entries.Count) PDBs; rebuilding MSI."
+Write-Host "GlassSymbols ${Architecture}: validated $($entries.Count) PDBs; rebuilding MSI."
