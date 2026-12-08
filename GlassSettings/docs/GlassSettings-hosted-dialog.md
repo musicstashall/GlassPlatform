@@ -244,3 +244,13 @@ await CompleteAttachProcessSelectionAsync(exe, overlayAlreadyUp: true);
 диалоги. В форме обращения используется для предупреждения о личных данных во
 вложениях вместо чекбокса согласия. Горизонтальные отступы задаёт вызывающий код
 через `HostedDialogLayout.WrapBodyWithContentPadding`.
+
+### Мультивыбор файлов
+
+`ExecutableFilePickerPanel.AllowMultipleSelection` — opt-in; по умолчанию false,
+для folder picker не включается. При true используется штатный WinUI
+`ListViewSelectionMode.Extended` (Ctrl-клик, Shift-клик, клавиатурное выделение).
+Ctrl+A в списке вызывает SelectAll; ввод в поиске/адресе этим обработчиком не
+перехватывается. `GetSelectedFilePaths()` возвращает все выделенные файлы в порядке
+текущего списка, без папок. Одиночные потребители продолжают использовать прежний
+`GetSelectedFilePath()`. Вложение файла/файлов — opt-in потребитель мультивыбора.

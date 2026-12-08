@@ -196,6 +196,26 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         UpdatePrimaryEnabled();
     }
 
+    /// <summary>Opt-in для вложений; остальные file/folder picker сохраняют одиночный выбор.</summary>
+    public bool AllowMultipleSelection
+    {
+        get => FileListView.SelectionMode == ListViewSelectionMode.Extended;
+        set => FileListView.SelectionMode = value && !_foldersOnly
+            ? ListViewSelectionMode.Extended : ListViewSelectionMode.Single;
+    }
+
+    /// <summary>Только файлы, в порядке текущего списка; папки остаются доступны для навигации.</summary>
+    public IReadOnlyList<string> GetSelectedFilePaths()
+    {
+        if (!AllowMultipleSelection)
+            return GetSelectedFilePath() is { } path ? [path] : [];
+
+        var selected = FileListView.SelectedItems.OfType<ExecutableFilePickerItem>().ToHashSet();
+        return FileListView.Items.OfType<ExecutableFilePickerItem>()
+            .Where(item => !item.IsFolder && selected.Contains(item))
+            .Select(item => item.FullPath).ToArray();
+    }
+
     public string? GetSelectedFilePath()
     {
         if (_selected is null || _selected.IsFolder)
@@ -409,7 +429,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         _searchResults.AddRange(
             ExecutableFilePickerSearchService.ApplyClientFilters(_rawSearchResults, _searchOptions));
         ApplySearchResults();
-        FileListView.SelectedItem = null;
+        ClearFileSelection();
         UpdatePrimaryEnabled();
     }
 
@@ -1170,7 +1190,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
         UpdateSearchChrome();
         ApplyBrowseList();
-        FileListView.SelectedItem = null;
+        ClearFileSelection();
         UpdatePrimaryEnabled();
         UpdateNavButtons();
         await Task.CompletedTask.ConfigureAwait(true);
@@ -1210,7 +1230,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             _searchResults.Clear();
             _searchResults.AddRange(results);
             ApplySearchResults();
-            FileListView.SelectedItem = null;
+            ClearFileSelection();
             UpdatePrimaryEnabled();
 
             var iconGeneration = ++_listIconGeneration;
@@ -1233,7 +1253,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
             _searchResults.Clear();
             ApplySearchResults();
-            FileListView.SelectedItem = null;
+            ClearFileSelection();
             UpdatePrimaryEnabled();
         }
         finally
@@ -1324,6 +1344,14 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         return _sortDescending ? -comparison : comparison;
     }
 
+    private void ClearFileSelection()
+    {
+        if (AllowMultipleSelection)
+            FileListView.SelectedItems.Clear();
+        else
+            FileListView.SelectedItem = null;
+    }
+
     private void UpdatePrimaryEnabled()
     {
         _selected = FileListView.SelectedItem as ExecutableFilePickerItem;
@@ -1334,7 +1362,9 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             return;
         }
 
-        var enabled = _selected is not null && !_selected.IsFolder;
+        var enabled = AllowMultipleSelection
+            ? FileListView.SelectedItems.OfType<ExecutableFilePickerItem>().Any(item => !item.IsFolder)
+            : _selected is not null && !_selected.IsFolder;
         _dialogContext?.SetPrimaryEnabled(enabled);
     }
 
@@ -1501,7 +1531,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             SetViewMode(FilePickerViewMode.LargeIcons, refreshIcons: false);
 
         ApplyBrowseList();
-        FileListView.SelectedItem = null;
+        ClearFileSelection();
         UpdatePrimaryEnabled();
         ScheduleListIconsRefresh();
 
@@ -1570,7 +1600,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             return;
         }
 
-        if (_selected is null || _selected.IsFolder)
+        if (GetSelectedFilePaths().Count == 0)
             return;
 
         PersistCurrentDirectory();
@@ -1732,9 +1762,24 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     private void FileListView_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
         UpdatePrimaryEnabled();
 
+    private void FileListView_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (AllowMultipleSelection && e.Key == VirtualKey.A
+            && (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0)
+        {
+            FileListView.SelectAll();
+            e.Handled = true;
+        }
+    }
+
     private async void FileListView_OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (FileListView.SelectedItem is not ExecutableFilePickerItem item)
+        var container = e.OriginalSource is DependencyObject source
+            ? ItemsControl.ContainerFromElement(FileListView, source) as ListViewItem : null;
+        var item = container?.Content as ExecutableFilePickerItem
+            ?? FileListView.SelectedItem as ExecutableFilePickerItem;
+        if (item is null)
             return;
 
         e.Handled = true;

@@ -128,7 +128,7 @@ internal static class FeedbackDialogService
                 Title = GlassSettingsResources.Get("Feedback_Title"),
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(body),
                 FooterNotice = HostedDialogLayout.WrapBodyWithContentPadding(
-                    CreateSingleLineCaption("Feedback_AttachmentPrivacy")),
+                    CreateAttachmentNotice()),
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
@@ -312,36 +312,40 @@ internal static class FeedbackDialogService
             refreshPrimary();
             try
             {
-                var path = await PickAttachmentAsync(dispatcher, host).ConfigureAwait(true);
-                if (string.IsNullOrWhiteSpace(path) || cancellationToken.IsCancellationRequested
-                    || state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
-                    return;
-
-                var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
-                state.Paths.Add(path);
-                removeButtons.Add(remove);
-                cards.Children.Add(card);
-                cards.Visibility = Visibility.Visible;
-                remove.Click += (_, _) =>
+                var paths = await PickAttachmentsAsync(dispatcher, host).ConfigureAwait(true);
+                foreach (var path in paths)
                 {
-                    if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
+                    if (cancellationToken.IsCancellationRequested)
                         return;
-                    state.Paths.Remove(path);
-                    removeButtons.Remove(remove);
-                    cards.Children.Remove(card);
-                    cards.Visibility = state.Paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-                    refreshPrimary();
-                };
-                UpdateEnabled();
-                try
-                {
-                    var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(Path.GetFileName(path), dispatcher).ConfigureAwait(true);
-                    if (!cancellationToken.IsCancellationRequested && state.Paths.Contains(path) && icon is not null)
-                        fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
+                    if (state.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                        continue;
+
+                    var card = CreateAttachmentCard(path, out var remove, out var fileIcon);
+                    state.Paths.Add(path);
+                    removeButtons.Add(remove);
+                    cards.Children.Add(card);
+                    cards.Visibility = Visibility.Visible;
+                    remove.Click += (_, _) =>
+                    {
+                        if (!remove.IsEnabled || cancellationToken.IsCancellationRequested)
+                            return;
+                        state.Paths.Remove(path);
+                        removeButtons.Remove(remove);
+                        cards.Children.Remove(card);
+                        cards.Visibility = state.Paths.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+                        refreshPrimary();
+                    };
+                    UpdateEnabled();
+                    try
+                    {
+                        var icon = await ProcessIconResolver.GetFileTypeIconCopyAsync(Path.GetFileName(path), dispatcher).ConfigureAwait(true);
+                        if (!cancellationToken.IsCancellationRequested && state.Paths.Contains(path) && icon is not null)
+                            fileIcon.Content = new Image { Source = icon, Width = 12, Height = 12 };
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Feedback attachment icon failed: {ex}");
+                    }
                 }
             }
             finally
@@ -358,7 +362,6 @@ internal static class FeedbackDialogService
         var panel = new StackPanel { Spacing = 6 };
         panel.Children.Add(CreateText(GlassSettingsResources.Get("Feedback_DumpHeader"), "BodyStrongTextBlockStyle"));
         panel.Children.Add(pick);
-        panel.Children.Add(CreateSingleLineCaption("Feedback_DumpWarning"));
         return panel;
     }
 
@@ -425,7 +428,7 @@ internal static class FeedbackDialogService
     /// Выбор вложения дочерним диалогом поверх формы обращения (штору держит форма —
     /// новый Push не нужен, иначе стопка шторы разрастётся).
     /// </summary>
-    private static async Task<string?> PickAttachmentAsync(
+    private static async Task<IReadOnlyList<string>> PickAttachmentsAsync(
         DispatcherQueue dispatcher,
         HostedDialogHostContext host)
     {
@@ -441,7 +444,7 @@ internal static class FeedbackDialogService
                     Extensions = [".dmp"],
                     DisplayName = GlassSettingsResources.Get("Feedback_DumpFilter")
                 }
-            ]);
+            ]) { AllowMultipleSelection = true };
 
         var spec = new HostedDialogSpec
         {
@@ -464,7 +467,7 @@ internal static class FeedbackDialogService
         {
             var result = await host.ShowChildDialogAsync(spec, panel.AttachDialogContext).ConfigureAwait(true);
 
-            return result == HostedDialogResult.Primary ? panel.GetSelectedFilePath() : null;
+            return result == HostedDialogResult.Primary ? panel.GetSelectedFilePaths() : [];
         }
         finally
         {
@@ -480,15 +483,9 @@ internal static class FeedbackDialogService
             Footer = HostedConfirmationDialogService.CreateFooter(GlassSettingsResources.Get("Dialog_Close"))
         });
 
-    private static TextBlock CreateSingleLineCaption(string resourceKey)
-    {
-        var text = GlassSettingsResources.Get(resourceKey);
-        var block = CreateText(text, "CaptionTextBlockStyle", secondary: true);
-        block.TextWrapping = TextWrapping.NoWrap;
-        block.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTipService.SetToolTip(block, text);
-        return block;
-    }
+    private static TextBlock CreateAttachmentNotice() =>
+        CreateText(string.Concat(GlassSettingsResources.Get("Feedback_DumpWarning"), ". ",
+            GlassSettingsResources.Get("Feedback_AttachmentPrivacy")), "CaptionTextBlockStyle", secondary: true);
 
     private static TextBlock CreateText(string text, string styleKey, bool secondary = false)
     {
