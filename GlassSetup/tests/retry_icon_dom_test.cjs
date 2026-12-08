@@ -2,11 +2,14 @@
 const {JSDOM,VirtualConsole}=require('jsdom');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const html=fs.readFileSync(path.join(__dirname,'../res/slideshow.html'),'utf8');
-const icon=html.match(/\.download-retry::before\{([^}]+)\}/)[1];
-assert.match(icon,/width:22px;height:22px/);
-assert.match(icon,/-webkit-mask:var\(--retry-icon\)/);
-assert.match(icon,/mask:var\(--retry-icon\)/);
-assert.ok(!icon.includes('clip-path')&&!icon.includes('margin-left'));
+const icon=html.match(/\.download-retry svg\{([^}]+)\}/)[1];
+assert.match(icon,/width:48px;height:48px/);
+assert.match(icon,/stroke-width:1.3/);
+assert.match(icon,/transition:stroke-width .2s ease/);
+assert.match(html,/\.download-retry:hover svg,[^{]+\{stroke-width:2.1\}/);
+const buttonStyle=html.match(/\.download-retry\{([^}]+)\}/)[1];
+assert.match(buttonStyle,/border:0/);assert.match(buttonStyle,/background:transparent/);assert.match(buttonStyle,/box-shadow:none/);
+assert.ok(!html.includes('.download-retry::before'));
 assert.match(html,/Нажмите ↻ для повторной проверки/);
 let receive;const messages=[],errors=[],vc=new VirtualConsole();vc.on('jsdomError',e=>errors.push(e));
 const dom=new JSDOM(html,{url:'https://glassplatform.invalid/?lang=ru',runScripts:'dangerously',virtualConsole:vc,
@@ -21,6 +24,7 @@ send(rows);
 for(const [id,message] of [['symbols64','catalog-retry'],['openglass','metadata-retry:openglass']]){
  const card=d.querySelector('#components-grid [data-product="'+id+'"]');
  const retry=card.querySelector('.download-retry');assert.ok(retry);assert.ok(retry.getAttribute('aria-label'));
+ assert.ok(retry.querySelector('svg[aria-hidden="true"] path'));
  retry.click();assert.equal(messages.at(-1),message);
  assert.equal(d.getElementById('product-'+id).checked,false,'retry must not select a product');
 }

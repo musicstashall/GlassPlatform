@@ -64,12 +64,11 @@ footer.slideshow-only{position:absolute;bottom:25px;left:48px;right:48px;display
 /* 1.6s travel over the full card, then 1.6s fully outside the card. */
 @keyframes product-transfer-shine{0%{transform:translateX(-100%)}50%,100%{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){.product-transfer,.product-transfer>i{transition:none}.product-transfer.is-transferring::after{animation:none;display:none}}
-#components-panel .download-retry{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:grid;place-items:center;width:38px;height:38px;margin:0;padding:0;border:1px solid transparent;border-radius:50%;background:transparent;color:#e8dfff;cursor:pointer;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease,color .18s ease}
-#components-panel .download-retry::before{content:"";display:block;width:22px;height:22px;background:currentColor;--retry-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 7v5h-5M20 12a8 8 0 1 0-2.34 5.66' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");-webkit-mask:var(--retry-icon) center/contain no-repeat;mask:var(--retry-icon) center/contain no-repeat;pointer-events:none}
-#components-panel .download-retry:hover,#components-panel .download-retry:focus-visible{background:#c1b4ff20;border-color:#d5caff70;box-shadow:0 0 16px #b6a1ff26;color:#fff}
+#components-panel .download-retry{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;display:grid;place-items:center;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:#e8dfff;cursor:pointer;box-shadow:none}
+#components-panel .download-retry svg{display:block;width:48px;height:48px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;transition:stroke-width .2s ease}
+#components-panel .download-retry:hover svg,#components-panel .download-retry:focus-visible svg{stroke-width:2.1}
 #components-panel .download-retry:focus-visible{outline:2px solid #d5caff;outline-offset:3px}
-#components-panel .download-retry:active{background:#c1b4ff38;box-shadow:0 0 9px #b6a1ff30}
-@media(prefers-reduced-motion:reduce){#components-panel .download-retry{transition:none}}
+@media(prefers-reduced-motion:reduce){#components-panel .download-retry svg{transition:none}}
 #components-panel .card-check-spin{position:absolute;left:50%;top:50%;z-index:2;display:grid;place-items:center;width:38px;height:38px;transform:translate(-50%,-50%);pointer-events:none}
 #components-panel .card-check-spin .loading-donut{width:28px;height:28px;border-width:3px}
 .unlock-backdrop{position:absolute;inset:0;width:1000px;height:540px;object-fit:cover;opacity:.43;filter:saturate(.78);pointer-events:none}
@@ -1362,6 +1361,11 @@ function showAcrylicTooltip(target){
 document.addEventListener('pointerover',e=>showAcrylicTooltip(e.target));document.addEventListener('focusin',e=>showAcrylicTooltip(e.target));
 for(const type of ['pointerout','focusout','pointerdown','keydown','wheel'])document.addEventListener(type,hideAcrylicTooltip,{capture:true,passive:true});
 window.addEventListener('resize',hideAcrylicTooltip);document.addEventListener('scroll',hideAcrylicTooltip,true);
+function createCardRetryButton(){
+ const button=document.createElement('button');button.type='button';button.className='download-retry';
+ button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2.34 5.66"/></svg>';
+ return button;
+}
 function metadataBlockText(item){return (item?.metadataError||'HTTP 403')+' — '+(locale==='ru'?'Установка недоступна: не удалось получить версию продукта. Нажмите ↻ для повторной проверки.':'Installation unavailable: could not retrieve the product version. Press ↻ to retry.');}
 function metadataUnavailableLine(item){
  const error=String(item?.metadataError||''),code=error.match(/\((\d+)\)\s*$/);
@@ -1813,7 +1817,7 @@ function syncDownloadVisuals(){
    if(item.catalogRetrying){if(retry){retry.remove();retry=null;}setCardCheckDonut(card,true);}
    else{
     setCardCheckDonut(card,false);
-    if(!retry){retry=document.createElement('button');retry.type='button';retry.className='download-retry';card.append(retry);}
+    if(!retry){retry=createCardRetryButton();card.append(retry);}
     retry.disabled=false;
     const retryLabel=ru?'Повторить':'Retry';
     retry.dataset.tooltip=retryLabel;retry.setAttribute('aria-label',retryLabel);
@@ -1837,7 +1841,7 @@ function syncDownloadVisuals(){
    if(checking){if(retry){retry.remove();retry=null;}setCardCheckDonut(card,true);}
    else{
     setCardCheckDonut(card,false);
-    if(!retry){retry=document.createElement('button');retry.type='button';retry.className='download-retry';card.append(retry);}
+    if(!retry){retry=createCardRetryButton();card.append(retry);}
     retry.disabled=false;
     retry.dataset.tooltip=ru?'Повторить загрузку метаданных':'Retry metadata download';retry.setAttribute('aria-label',ru?'Повторить получение версии':'Retry version discovery');
     retry.onclick=e=>{e.stopPropagation();if(!item.metadataRetrying&&!item.catalogRetrying)window.chrome?.webview?.postMessage('metadata-retry:'+item.id);};
@@ -1855,7 +1859,7 @@ function syncDownloadVisuals(){
   bar.classList.toggle('is-transferring',remote&&d.phase==='downloading');bar.style.setProperty('--transfer-progress',(!remote?100:percent(d))+'%');bar.style.opacity=d.phase==='ready'?'0':'1';bar.firstElementChild.style.width=(!remote?100:percent(d))+'%';bar.setAttribute('aria-label',label(d));
   if(!d.total&&d.phase!=='ready')bar.removeAttribute('aria-valuenow');else bar.setAttribute('aria-valuenow',String(percent(d)));
   if(d.phase==='error'){
-   if(!retry){retry=document.createElement('button');retry.type='button';retry.className='download-retry';retry.onclick=e=>{e.stopPropagation();if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('download-retry:'+d.id);};card.append(retry);}
+   if(!retry){retry=createCardRetryButton();retry.onclick=e=>{e.stopPropagation();if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage('download-retry:'+d.id);};card.append(retry);}
    retry.setAttribute('aria-label',ru?'Повторить загрузку':'Retry download');retry.dataset.tooltip=(ru?'Повторить загрузку':'Retry download')+(d.error?' — '+d.error:'');
   }else if(retry)retry.remove();
  }
