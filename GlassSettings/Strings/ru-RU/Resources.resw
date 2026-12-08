@@ -1323,7 +1323,7 @@
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>Отдельный стиль для Popup, Preview, Menu и Tooltip</value></data>
   <data name="Feedback_IntroServer" xml:space="preserve"><value>Опишите проблему или предложение. Заявка поступит в закрытый Telegram-чат команды. Вложения необязательны.</value></data>
   <data name="Feedback_Message" xml:space="preserve"><value>Что случилось</value></data>
-  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Что вы делали, что ожидали и что получили.</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Введите описание проблемы: что вы делали и что произошло. Также прикрепляйте необходимые файлы, перетаскивая их в это поле.</value></data>
   <data name="Feedback_SystemPreview" xml:space="preserve"><value>Уходит вместе с заявкой</value></data>
   <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Передать версию и архитектуру Windows, версии продуктов</value></data>
   <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Только версии и архитектура. Пути и имя устройства не передаются.</value></data>

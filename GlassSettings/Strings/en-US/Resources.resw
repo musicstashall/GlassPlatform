@@ -1318,7 +1318,7 @@
   <data name="Support_Adjacent_Set2" xml:space="preserve"><value>A separate style for Popup, Preview, Menu and Tooltip</value></data>
   <data name="Feedback_IntroServer" xml:space="preserve"><value>Describe the problem or suggestion. The report goes to the team's private Telegram chat. Attachments are optional.</value></data>
   <data name="Feedback_Message" xml:space="preserve"><value>What happened</value></data>
-  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>What you did, what you expected and what you got.</value></data>
+  <data name="Feedback_MessagePlaceholder" xml:space="preserve"><value>Describe the problem: what you did and what happened. Drag any relevant files into this field to attach them.</value></data>
   <data name="Feedback_SystemPreview" xml:space="preserve"><value>Sent with the report</value></data>
   <data name="Feedback_AttachDiagnostics" xml:space="preserve"><value>Include Windows version, architecture, and product versions</value></data>
   <data name="Feedback_AttachDiagnosticsTip" xml:space="preserve"><value>Versions and architecture only. File paths and device names are not sent.</value></data>

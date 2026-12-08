@@ -16,6 +16,7 @@ internal static class FeedbackDialogService
     /// <summary>Лимит сервера: описание до 600 символов UTF-16.</summary>
     private const int MaxDescriptionLength = 600;
     private const double CompactDialogMinWidth = 520;
+    private const double HintFontSize = 11;
 
     // Временное отключение формы без удаления её функциональности.
     // Для восстановления: false и настроенный GlassFeedbackEndpoint.
@@ -80,8 +81,8 @@ internal static class FeedbackDialogService
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            FrameworkElement messageField = isDisabled && !AllowMessageFieldTestingWhileDisabled
-                ? CreateUnavailableMessageField(text) : text;
+            FrameworkElement messageField = CreateMessageField(text,
+                unavailable: isDisabled && !AllowMessageFieldTestingWhileDisabled);
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -355,7 +356,7 @@ internal static class FeedbackDialogService
     }
 
     /// <summary>Сохраняет поле и его высоту; уведомление занимает только область ввода, без заголовка.</summary>
-    private static Grid CreateUnavailableMessageField(TextBox text)
+    private static Grid CreateMessageField(TextBox text, bool unavailable)
     {
         var field = new Grid { Height = text.Height };
         field.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -366,30 +367,40 @@ internal static class FeedbackDialogService
 
         text.Header = null;
         text.Height = double.NaN;
-        text.IsReadOnly = true;
+        text.IsReadOnly = unavailable;
         text.PlaceholderText = string.Empty;
         Grid.SetRow(text, 1);
         field.Children.Add(text);
 
         // Отдельный слой в тех же координатах, добавленный ПОСЛЕ TextBox:
         // он перекрывает область ввода, но не заголовок и не меняет высоту поля.
-        var overlay = new Grid();
+        // Подсказка пустого поля пропускает ввод/drop в TextBox. В Disabled ссылка активна.
+        var overlay = new Grid { IsHitTestVisible = unavailable };
         Grid.SetRow(overlay, 1);
         field.Children.Add(overlay);
 
-        var message = CreateText(string.Empty, "BodyTextBlockStyle");
+        var message = CreateFeedbackHint(string.Empty);
         message.TextAlignment = TextAlignment.Center;
         message.HorizontalAlignment = HorizontalAlignment.Center;
         message.VerticalAlignment = VerticalAlignment.Center;
-        message.Width = 250;
-        message.Inlines.Add(new Run
+        message.MaxWidth = unavailable ? 250 : 360;
+        message.Margin = new Thickness(12, 0, 12, 0);
+        if (unavailable)
         {
-            Text = GlassSettingsResources.Get("Feedback_Unavailable") + " "
-        });
-        var chatLink = new Hyperlink();
-        chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
-        chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
-        message.Inlines.Add(chatLink);
+            message.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_Unavailable") + " " });
+            var chatLink = new Hyperlink { Foreground = message.Foreground };
+            chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
+            chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
+            message.Inlines.Add(chatLink);
+        }
+        else
+        {
+            message.Text = GlassSettingsResources.Get("Feedback_MessagePlaceholder");
+            void RefreshHint() => overlay.Visibility = string.IsNullOrEmpty(text.Text)
+                ? Visibility.Visible : Visibility.Collapsed;
+            text.TextChanged += (_, _) => RefreshHint();
+            RefreshHint();
+        }
         overlay.Children.Add(message);
         return field;
     }
@@ -734,8 +745,15 @@ internal static class FeedbackDialogService
         });
 
     private static TextBlock CreateAttachmentNotice() =>
-        CreateText(string.Concat(GlassSettingsResources.Get("Feedback_DumpWarning"), ". ",
-            GlassSettingsResources.Get("Feedback_AttachmentPrivacy")), "CaptionTextBlockStyle", secondary: true);
+        CreateFeedbackHint(string.Concat(GlassSettingsResources.Get("Feedback_DumpWarning"), ". ",
+            GlassSettingsResources.Get("Feedback_AttachmentPrivacy")));
+
+    private static TextBlock CreateFeedbackHint(string text)
+    {
+        var block = CreateText(text, "CaptionTextBlockStyle", secondary: true);
+        block.FontSize = HintFontSize;
+        return block;
+    }
 
     private static TextBlock CreateText(string text, string styleKey, bool secondary = false)
     {
