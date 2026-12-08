@@ -1121,7 +1121,7 @@ public sealed partial class MainWindow : Window
         chrome.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         chrome.RowDefinitions.Add(new RowDefinition
         {
-            Height = spec.MaxHeight.HasValue
+            Height = spec.FitHeightToContent || spec.MaxHeight.HasValue
                 ? new GridLength(1, GridUnitType.Star)
                 : GridLength.Auto
         });

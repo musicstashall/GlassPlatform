@@ -6,46 +6,30 @@ using Windows.Storage.Streams;
 
 namespace GlassSettings.Services;
 
-/// <summary>Один способ поддержки: QR с сайта и подпись.</summary>
-internal sealed record DonationQrTile(string ResourceKey, string Url);
-internal sealed record DonationQrImage(DonationQrTile Tile, BitmapImage Image);
-
-/// <summary>
-/// QR-коды донатов с сайта проекта + кэш в <c>%LOCALAPPDATA%\GlassPlatform\Cache\Donation</c>.
-/// Плитки не бывают пустыми: нет ни сети, ни кэша — карточка показывает только ссылку на сайт.
-/// </summary>
 internal static class DonationQrCache
 {
+    private const int MaxQrBytes = 512 * 1024;
     private static readonly TimeSpan Freshness = TimeSpan.FromDays(7);
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromSeconds(8);
-
-    public static readonly IReadOnlyList<DonationQrTile> Tiles =
-    [
-        new("Home_QrSber", GlassSupportLinks.Site + "assets/donation-sber.png"),
-        new("Home_QrOzon", GlassSupportLinks.Site + "assets/donation-ozon.png"),
-        new("Home_QrYouMoney", GlassSupportLinks.Site + "assets/donation-yoomoney.png"),
-    ];
 
     private static string CacheFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "GlassPlatform", "Cache", "Donation");
 
-    /// <summary>Готовые к показу QR (порядок совпадает с <see cref="Tiles"/>); пусто — только ссылка.</summary>
-    public static async Task<IReadOnlyList<DonationQrImage>> LoadAsync(DispatcherQueue dispatcherQueue)
+    public static async Task<BitmapImage?> LoadAsync(DispatcherQueue dispatcherQueue, string url)
     {
-        var images = new List<DonationQrImage>(Tiles.Count);
-        foreach (var tile in Tiles)
-        {
-            var bytes = ReadCached(tile.Url) ?? await DownloadAsync(tile.Url).ConfigureAwait(false);
-            if (bytes is null)
-                continue;
+        var cached = await Task.Run(() => ReadCached(url)).ConfigureAwait(false);
+        if (cached is not null && await DecodeAsync(dispatcherQueue, cached).ConfigureAwait(false) is { } cachedImage)
+            return cachedImage;
 
-            var image = await DecodeAsync(dispatcherQueue, bytes).ConfigureAwait(false);
-            if (image is not null)
-                images.Add(new DonationQrImage(tile, image));
-        }
+        var bytes = await DownloadAsync(url).ConfigureAwait(false);
+        if (bytes is null)
+            return null;
 
-        return images;
+        var image = await DecodeAsync(dispatcherQueue, bytes).ConfigureAwait(false);
+        if (image is not null)
+            WriteCache(url, bytes);
+        return image;
     }
 
     private static string CachePath(string url) =>
@@ -57,7 +41,7 @@ internal static class DonationQrCache
         {
             var path = CachePath(url);
             var info = new FileInfo(path);
-            if (!info.Exists || DateTime.UtcNow - info.LastWriteTimeUtc > Freshness)
+            if (!info.Exists || info.Length is 0 or > MaxQrBytes || DateTime.UtcNow - info.LastWriteTimeUtc > Freshness)
                 return null;
 
             return File.ReadAllBytes(path);
@@ -80,7 +64,8 @@ internal static class DonationQrCache
                 ConnectTimeout = DownloadTimeout
             })
             {
-                Timeout = DownloadTimeout
+                Timeout = DownloadTimeout,
+                MaxResponseContentBufferSize = MaxQrBytes
             };
 
             using var response = await client.GetAsync(url).ConfigureAwait(false);
@@ -88,11 +73,7 @@ internal static class DonationQrCache
                 return null;
 
             var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-            if (bytes.Length == 0 || bytes.Length > 512 * 1024)
-                return null;
-
-            WriteCache(url, bytes);
-            return bytes;
+            return bytes.Length is > 0 and <= MaxQrBytes ? bytes : null;
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
         {
@@ -127,7 +108,7 @@ internal static class DonationQrCache
     {
         try
         {
-            var image = new BitmapImage { DecodePixelWidth = 192 };
+            var image = new BitmapImage { DecodePixelWidth = 380 };
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
