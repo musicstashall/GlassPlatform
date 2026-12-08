@@ -22,6 +22,8 @@ internal static class FeedbackDialogService
     private static readonly bool ForceDisabled = false;
     // ВРЕМЕННО: визуальная приёмка карточек в Disabled. После подтверждения вернуть false.
     private static readonly bool AllowAttachmentTestingWhileDisabled = true;
+    // ВРЕМЕННО: открытое поле сообщения для отладки drop; вернуть false после проверки.
+    private static readonly bool AllowMessageFieldTestingWhileDisabled = true;
 
     private enum DialogMode { Enabled, Disabled }
 
@@ -40,7 +42,8 @@ internal static class FeedbackDialogService
         {
             using var dropTrace = new FeedbackDropTrace();
             var isDisabled = Mode == DialogMode.Disabled;
-            dropTrace.Write("dialog.mode", $"disabled={isDisabled} attachmentTest={AllowAttachmentTestingWhileDisabled}");
+            var messageFieldEnabled = !isDisabled || AllowMessageFieldTestingWhileDisabled;
+            dropTrace.Write("dialog.mode", $"disabled={isDisabled} attachmentTest={AllowAttachmentTestingWhileDisabled} fieldTest={AllowMessageFieldTestingWhileDisabled}");
 
             var dispatcher = DispatcherQueue.GetForCurrentThread();
             var windowsVersion = FeedbackSystemInfo.GetWindowsVersion();
@@ -72,12 +75,13 @@ internal static class FeedbackDialogService
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
                 Height = 214,
-                IsEnabled = !isDisabled,
-                IsTabStop = !isDisabled,
+                IsEnabled = messageFieldEnabled,
+                IsTabStop = messageFieldEnabled,
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            FrameworkElement messageField = isDisabled ? CreateUnavailableMessageField(text) : text;
+            FrameworkElement messageField = isDisabled && !AllowMessageFieldTestingWhileDisabled
+                ? CreateUnavailableMessageField(text) : text;
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -119,7 +123,8 @@ internal static class FeedbackDialogService
             void SetSending(bool value)
             {
                 sending = value;
-                category.IsEnabled = text.IsEnabled = !isDisabled && !value;
+                category.IsEnabled = !isDisabled && !value;
+                text.IsEnabled = messageFieldEnabled && !value;
                 setAttachmentsEnabled((!isDisabled || AllowAttachmentTestingWhileDisabled) && !value);
                 progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
                 if (hostContext is not null)
@@ -238,19 +243,19 @@ internal static class FeedbackDialogService
                 finally { deferral.Complete(); }
             }
 
-            spec.Body.AllowDrop = true;
-            if (spec.Body is Panel dropSurface)
-                dropSurface.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            using var nativeDrop = new FeedbackFileDropTarget((FrameworkElement)spec.Body, CanImportFiles, dropPaths, dropTrace);
+            var fileDropSurface = messageField;
+            fileDropSurface.AllowDrop = true;
+            using var nativeDrop = new FeedbackFileDropTarget(fileDropSurface, CanImportFiles, dropPaths,
+                dropTrace, (FrameworkElement)spec.Body);
             var enterHandler = new DragEventHandler(OnDragEnter);
             var leaveHandler = new DragEventHandler(OnDragLeave);
-            spec.Body.AddHandler(UIElement.DragEnterEvent, enterHandler, handledEventsToo: true);
-            spec.Body.AddHandler(UIElement.DragLeaveEvent, leaveHandler, handledEventsToo: true);
-            dropTrace.Write("winui.register", $"allowDrop={spec.Body.AllowDrop} surface={spec.Body.GetType().Name}");
+            fileDropSurface.AddHandler(UIElement.DragEnterEvent, enterHandler, handledEventsToo: true);
+            fileDropSurface.AddHandler(UIElement.DragLeaveEvent, leaveHandler, handledEventsToo: true);
+            dropTrace.Write("winui.register", $"allowDrop={fileDropSurface.AllowDrop} surface={fileDropSurface.GetType().Name} target=messageField");
             var dragHandler = new DragEventHandler(OnDragOver);
             var dropHandler = new DragEventHandler(OnDrop);
-            spec.Body.AddHandler(UIElement.DragOverEvent, dragHandler, handledEventsToo: true);
-            spec.Body.AddHandler(UIElement.DropEvent, dropHandler, handledEventsToo: true);
+            fileDropSurface.AddHandler(UIElement.DragOverEvent, dragHandler, handledEventsToo: true);
+            fileDropSurface.AddHandler(UIElement.DropEvent, dropHandler, handledEventsToo: true);
 
             var keyHost = xamlRoot.Content;
             var keyHandler = new KeyEventHandler(OnKeyDown);
@@ -328,11 +333,11 @@ internal static class FeedbackDialogService
                 keyHost.RemoveHandler(UIElement.KeyDownEvent, keyHandler);
                 text.Paste -= OnPaste;
                 dropTrace.Write("dialog.close", $"attachments={attachments.Paths.Count} cancelled={cancellationToken.IsCancellationRequested}");
-                spec.Body.RemoveHandler(UIElement.DragEnterEvent, enterHandler);
-                spec.Body.RemoveHandler(UIElement.DragLeaveEvent, leaveHandler);
-                spec.Body.RemoveHandler(UIElement.DragOverEvent, dragHandler);
-                spec.Body.RemoveHandler(UIElement.DropEvent, dropHandler);
-                spec.Body.AllowDrop = false;
+                fileDropSurface.RemoveHandler(UIElement.DragEnterEvent, enterHandler);
+                fileDropSurface.RemoveHandler(UIElement.DragLeaveEvent, leaveHandler);
+                fileDropSurface.RemoveHandler(UIElement.DragOverEvent, dragHandler);
+                fileDropSurface.RemoveHandler(UIElement.DropEvent, dropHandler);
+                fileDropSurface.AllowDrop = false;
                 nativeDrop.Dispose();
                 lifetime.Cancel();
                 attachments.ClipboardImages.Dispose();

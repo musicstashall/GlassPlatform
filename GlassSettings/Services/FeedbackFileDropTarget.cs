@@ -14,6 +14,7 @@ internal sealed class FeedbackFileDropTarget : IDisposable
     private static readonly UIntPtr SubclassId = new(0x47534644); // GSFD
     private readonly IntPtr _hwnd;
     private readonly FrameworkElement _surface;
+    private readonly FrameworkElement? _viewport;
     private readonly Func<bool> _canAccept;
     private readonly Func<IReadOnlyList<string>, Task> _addFiles;
     private readonly FeedbackDropTrace _trace;
@@ -23,9 +24,10 @@ internal sealed class FeedbackFileDropTarget : IDisposable
     private bool _disposed;
 
     public FeedbackFileDropTarget(FrameworkElement surface, Func<bool> canAccept,
-        Func<IReadOnlyList<string>, Task> addFiles, FeedbackDropTrace trace)
+        Func<IReadOnlyList<string>, Task> addFiles, FeedbackDropTrace trace, FrameworkElement? viewport = null)
     {
         _surface = surface;
+        _viewport = viewport;
         _canAccept = canAccept;
         _addFiles = addFiles;
         _trace = trace;
@@ -134,9 +136,18 @@ internal sealed class FeedbackFileDropTarget : IDisposable
             var inside = bounds.Contains(new Point(point.X / scale, point.Y / scale));
             _trace.Write("native.drop.bounds", FormattableString.Invariant(
                 $"dpiScale={scale:F3} bounds={bounds.X:F1},{bounds.Y:F1},{bounds.Width:F1},{bounds.Height:F1} point={point.X / scale:F1},{point.Y / scale:F1} inside={inside}"));
+            // Поле может частично уйти за viewport при прокрутке: скрытую часть не принимаем.
+            if (_viewport is { XamlRoot: not null } viewport)
+            {
+                var viewportBounds = viewport.TransformToVisual(root.Content).TransformBounds(
+                    new Rect(0, 0, viewport.ActualWidth, viewport.ActualHeight));
+                var visible = viewportBounds.Contains(new Point(point.X / scale, point.Y / scale));
+                _trace.Write("native.drop.viewport", $"inside={visible}");
+                inside &= visible;
+            }
             if (!inside)
             {
-                _trace.Write("native.drop.reject", "reason=outsideBody");
+                _trace.Write("native.drop.reject", "reason=outsideDropSurface");
                 return IntPtr.Zero;
             }
 
