@@ -397,8 +397,10 @@ internal static class FeedbackDialogService
         {
             message.Text = GlassSettingsResources.Get("Feedback_MessagePlaceholder");
             void RefreshHint() => overlay.Visibility = string.IsNullOrEmpty(text.Text)
-                ? Visibility.Visible : Visibility.Collapsed;
+                && text.FocusState == FocusState.Unfocused ? Visibility.Visible : Visibility.Collapsed;
             text.TextChanged += (_, _) => RefreshHint();
+            text.GotFocus += (_, _) => RefreshHint();
+            text.LostFocus += (_, _) => RefreshHint();
             RefreshHint();
         }
         overlay.Children.Add(message);
