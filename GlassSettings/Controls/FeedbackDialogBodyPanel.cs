@@ -7,12 +7,18 @@ namespace GlassSettings.Controls;
 /// <summary>Сначала сжимает поле до 100 px, затем прокручивает переполненный body.</summary>
 internal sealed class FeedbackDialogBodyPanel : Panel
 {
+    // WinUI ScrollViewer рисует overlay-scrollbar поверх viewport (до 16 DIP при наведении).
+    // Резервируем место постоянно, чтобы появление полосы не меняло перенос карточек.
+    private const double ScrollBarGutter = 20;
     private readonly ContentPanel _content;
     private readonly ScrollViewer _scrollViewer;
 
     public FeedbackDialogBodyPanel(UIElement header, FrameworkElement message, UIElement attachments)
     {
-        _content = new ContentPanel(header, message, attachments);
+        _content = new ContentPanel(header, message, attachments)
+        {
+            Margin = new Thickness(0, 0, ScrollBarGutter, 0)
+        };
         _scrollViewer = new ScrollViewer
         {
             Content = _content,
