@@ -1,50 +1,50 @@
-# GlassSettings — commit для слайдеров
+# GlassSettings — Slider Commit Contract
 
-Паттерн записи параметров слайдера в реестр. Режимы: **Deferred** (250 ms) и **LiveImmediate** (паритет `wxEVT_SLIDER` OpenGlassGUI).
+Pattern for writing slider settings to the registry. Modes: **Deferred** (250 ms) and **LiveImmediate** (parity with OpenGlassGUI `wxEVT_SLIDER`).
 
-См. также: [GlassSettings-notices.md](GlassSettings-notices.md) (defer notice), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (DWM notify).
-
----
-
-## Режимы
-
-| Режим | Когда | Реестр + notify | MarkDirty |
-|-------|-------|-----------------|-----------|
-| `Deferred` (default) | BWM, legacy DWM detail | debounce 250 ms или flush на release | на каждый commit |
-| `LiveImmediate` | DWM live-слайдеры (Textures) | **каждый** `ValueChanged` через `WriteDwmDwordLivePreview` / `WriteDwmDwordOrDelete(..., livePreview: true)`; опционально `liveDebounceMs: 100` | **в конце жеста** (`onGestureCommitted`) |
-
-LiveImmediate разделяет **preview** (реестр + `NotifyDwmColorizationNow` на Dwm) и **housekeeping** (notice, Обзор) — иначе thumb «липнет» из‑за `MarkDirty` на каждый tick.
+See also: [GlassSettings-notices.md](GlassSettings-notices.md) (notice deferral), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (DWM notification).
 
 ---
 
-## Правило DWM live-слайдеров
+## Modes
 
-Для слайдеров, которые должны обновлять DWM в реальном времени (как `wxEVT_SLIDER` в OpenGlassGUI):
+| Mode | When | Registry + notification | MarkDirty |
+|---|---|---|---|
+| `Deferred` (default) | BWM, legacy DWM detail pages | 250 ms debounce or flush on release | On each commit |
+| `LiveImmediate` | DWM live sliders (Textures) | **Every** `ValueChanged` via `WriteDwmDwordLivePreview` / `WriteDwmDwordOrDelete(..., livePreview: true)`; optional `liveDebounceMs: 100` | **At the end of the gesture** (`onGestureCommitted`) |
 
-1. **Подключение** — только `SettingsSliderCommit.Attach(..., CommitMode.LiveImmediate)`, **не** сырой `ValueChanged`.
-2. **Preview на каждый tick** — `WriteDwmDwordLivePreview` или `WriteDwmDwordOrDelete(..., livePreview: true)` в `onCommit`; реестр + немедленный notify **без** `MarkDirty`.
-3. **Housekeeping в конце жеста** — `MarkDirty` в `onGestureCommitted`; notice (`InvalidateDismissOnMutation`) вызывается автоматически из `SettingsSliderCommit` при `PointerReleased`.
-4. **Delete-when-default (OpenGlass)** — через `WriteDwmDwordOrDelete`: intensity `0`, parallax `13`, material opacity `0` → удаление ключа вместо DWORD.
-5. **После `Reload()`** — `SettingsSliderCommit.SyncCommittedValue(slider, slider.Value)`.
-
----
-
-## Контракт Deferred
-
-| Событие | Действие |
-|---------|----------|
-| `PointerPressed` | `EnterSliderGesture`; UI — сразу; реестр — нет |
-| `ValueChanged` | `onPreview`; debounce **250 ms** (`ConfigureAwait(false)`); `onCommit` — **`Task.Run`** |
-| `PointerReleased` | flush + `ExitSliderGesture` |
+LiveImmediate separates **preview** (registry + `NotifyDwmColorizationNow` on Dwm) from **housekeeping** (notice, Overview); otherwise the thumb “sticks” because `MarkDirty` runs on every tick.
 
 ---
 
-## Контракт LiveImmediate
+## Rule for DWM live sliders
 
-| Событие | Действие |
-|---------|----------|
+For sliders that should update DWM in real time (like OpenGlassGUI `wxEVT_SLIDER`):
+
+1. **Attach** only through `SettingsSliderCommit.Attach(..., CommitMode.LiveImmediate)`, **not** a raw `ValueChanged` handler.
+2. **Preview on every tick:** call `WriteDwmDwordLivePreview` or `WriteDwmDwordOrDelete(..., livePreview: true)` in `onCommit`; registry write + immediate notification, **without** `MarkDirty`.
+3. **Housekeeping at gesture end:** call `MarkDirty` in `onGestureCommitted`; `SettingsSliderCommit` automatically calls notice (`InvalidateDismissOnMutation`) on `PointerReleased`.
+4. **Delete-when-default (OpenGlass):** use `WriteDwmDwordOrDelete`: intensity `0`, parallax `13`, material opacity `0` → delete the key instead of writing a DWORD.
+5. **After `Reload()`:** call `SettingsSliderCommit.SyncCommittedValue(slider, slider.Value)`.
+
+---
+
+## Deferred contract
+
+| Event | Action |
+|---|---|
+| `PointerPressed` | `EnterSliderGesture`; update UI immediately; no registry write |
+| `ValueChanged` | `onPreview`; debounce **250 ms** (`ConfigureAwait(false)`); run `onCommit` in **`Task.Run`** |
+| `PointerReleased` | Flush + `ExitSliderGesture` |
+
+---
+
+## LiveImmediate contract
+
+| Event | Action |
+|---|---|
 | `PointerPressed` | `EnterSliderGesture` |
-| `ValueChanged` | `onPreview` + `onCommit` через **`Task.Run`** (live preview, без MarkDirty) |
+| `ValueChanged` | `onPreview` + `onCommit` through **`Task.Run`** (live preview, no MarkDirty) |
 | `PointerReleased` | `onGestureCommitted` (MarkDirty) + notice |
 
 ---
@@ -63,7 +63,7 @@ SettingsSliderCommit.Attach(
     liveDebounceMs: SettingsSliderCommit.LivePreviewDebounceMs);
 ```
 
-После `Reload()`:
+After `Reload()`:
 
 ```csharp
 SettingsSliderCommit.SyncCommittedValue(slider, slider.Value);
@@ -71,52 +71,27 @@ SettingsSliderCommit.SyncCommittedValue(slider, slider.Value);
 
 ---
 
-## Эталон: страница Textures
+## Reference implementation: Textures page
 
-Файл: [`DwmThemeDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs).
+File: [`DwmThemeDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs).
 
-| Контрол | Подключение |
-|---------|-------------|
+| Control | Wiring |
+|---|---|
 | `IntensitySlider`, `ParallaxSlider`, `MaterialOpacitySlider` | `ConfigureSliderRows()` → `AttachGateSliders()` — `LiveImmediate` + `WriteDwmDwordOrDelete` |
 | Opacity rows | `DwmOpacityGroupRow` — `UseOpenGlassOpacitySemantics = true` |
 
 ---
 
-## Эталон: страница Colorization
+## Reference implementation: Colorization page
 
-Файл: [`DwmColorizationDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs).
+File: [`DwmColorizationDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs).
 
-| Контрол | Ключи | Подключение |
-|---------|-------|-------------|
-| Active / Secondary picker α | `GlassOpacity*`, `Colorization*Balance` | Альфа пикера ↔ balance/opacity; RGB — `ToDwordPreserveAlpha` |
-| Blur level | `ColorizationBlurBalance(Override)` | `ActiveColorPanel.FooterContent` — `LiveImmediate`, commit при gate active color |
-| Base opacity ×4 | `ColorizationOpacity*` | `DwmOpacityGroupRow` (`UseOpenGlassModeWithoutGate`) в `BaseOpacityTabHost` |
+| Control | Keys | Wiring |
+|---|---|---|
+| Active / Secondary picker α | `GlassOpacity*`, `Colorization*Balance` | Picker alpha ↔ balance/opacity; RGB uses `ToDwordPreserveAlpha` |
+| Blur level | `ColorizationBlurBalance(Override)` | `ActiveColorPanel.FooterContent` — `LiveImmediate`, commit when active color gate is on |
+| Base opacity ×4 | `ColorizationOpacity*` | `DwmOpacityGroupRow` (`UseOpenGlassModeWithoutGate`) in `BaseOpacityTabHost` |
 
-Glass type — `Pivot` + `GlassTypeTabHost` (active color + secondary). Pivot: collapse → animate → commit `GlassType`.
+Glass type uses `Pivot` + `GlassTypeTabHost` (active color + secondary). Pivot sequence: collapse → animate → commit `GlassType`.
 
-После reload слайдера blur — `SettingsSliderCommit.SyncCommittedValue`.
-
----
-
-## Ширина слайдеров
-
-Единый диапазон для всех `Slider` в GlassSettings:
-
-| Параметр | Значение |
-|----------|----------|
-| MinWidth | **120** px |
-| MaxWidth | **200** px |
-| Фабрика | [`SettingsSliderFactory`](../../GlassSettings/Controls/SettingsSliderFactory.cs) |
-| Ресурсы | `GlassSettingsSliderMinWidth`, `GlassSettingsSliderMaxWidth`, `GlassSettingsHubSliderWidth` (200) в [`App.xaml`](../../GlassSettings/App.xaml) |
-
-- **Шапка / inline** — `SettingsSliderFactory.Create()` или `CreateSliderValueSuffixPanel()` (Width = MaxWidth + suffix, слайдер stretch внутри 120–200 px).
-
----
-
-## Anti-patterns
-
-- `WriteDwmDword` в `ValueChanged` без deferral/LiveImmediate split — лаг thumb + notice.
-- `MarkDirty` / `InvalidateDismissOnMutation` на каждый tick live-слайдера.
-- Синхронный `GlassRegistry.WriteDword` + native reload в `ColorLivePreview` на UI-потоке — tooltip/picker отстаёт от thumb; использовать [`LiveReloadScheduler`](../../GlassSettings/Core/Platform/LiveReloadScheduler.cs).
-- Забыть `SyncCommittedValue` после `Reload()`.
-- Менять `DwmOpacityGroupRow` глобально без `UseOpenGlassOpacitySemantics`.
+After reloading the blur slider, call `SettingsSliderCommit.SyncCommittedValue`.
