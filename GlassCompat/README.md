@@ -21,7 +21,7 @@
 - `s_shouldSkip` is evaluated once using `std::call_once`; it is `true` for processes in `ProcessBlockList` or for the host process.
 - Blocked processes receive an unload-watcher thread using `GetModuleHandleExW` + `FreeLibraryAndExitThread`.
 - **Unload contract (do not break):** [docs/GlassCompat-unload.md](docs/GlassCompat-unload.md) — path=1 does not wait for HostShutdown; paths 2/3 do (H58).
-- **Load gate (R7).** `DllMain` decides whether to load the module into a process: the built-in deny list (`ProcessBlockList` + applications that have crashed in a foreign stack), then `GateIsAlwaysTrusted` (host, `explorer.exe`, shell hosts), then `%LOCALAPPDATA%\\GlassPlatform\\attach-gate.txt` with fail-closed behavior. A denial is cached per process using mutex `GlassCompatGateDeny_<pid>`, so repeated `LoadLibrary` calls from user32 do not reevaluate it. A “rejected” slot is published on every denial and republished at host startup (`RepublishCachedAttachDenials`) from denial markers because the injection map exists for only one platform session. The denial path does not write a log (R12i).
+- **Load gate (R7).** `DllMain` decides whether to load the module into a process: the built-in deny list (`ProcessBlockList` + applications that have crashed in a foreign stack), then `GateIsAlwaysTrusted` (host, `explorer.exe`, shell hosts), then `%LOCALAPPDATA%\GlassPlatform\attach-gate.txt` with fail-closed behavior. A denial is cached per process using mutex `GlassCompatGateDeny_<pid>`, so repeated `LoadLibrary` calls from user32 do not reevaluate it. A “rejected” slot is published on every denial and republished at host startup (`RepublishCachedAttachDenials`) from denial markers because the injection map exists for only one platform session. The denial path does not write a log (R12i).
 - **Rejected processes.** A gate denial writes an injection-map slot with the `ModuleCompat` bit, so excluded processes appear as “rejected” in GlassSettings.
 
 ## Documentation
@@ -32,5 +32,5 @@
 | Platform architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) |
 | PlatformPresenceService | [GlassSettings/docs/PlatformPresenceService-architecture.md](../GlassSettings/docs/PlatformPresenceService-architecture.md) |
 
-- `ReadHostPid()` / `WriteHostPid()` — operate on `Local\\GlassHostPid`; `s_hostPidMapping` retains the handle for the host's entire lifetime.
+- `ReadHostPid()` / `WriteHostPid()` — operate on `Local\GlassHostPid`; `s_hostPidMapping` retains the handle for the host's entire lifetime.
 - `GlassLogClient` — in Debug builds, starts in every injected process. `Stop()` is called before `FreeLibraryAndExitThread`; `EnsureConnected` checks `m_running` in its retry loop.
