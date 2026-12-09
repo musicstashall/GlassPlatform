@@ -3516,18 +3516,20 @@ private:
             (page_==Page::ModulesBusy && !installEngine_.HoldRiskOnly()) || confirm)
             && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_)))));
         const bool nextVisible=!handoff && !inProgress;
-        // Правый угол занят другой кнопкой на готовых и подтверждающих страницах.
-        // На откате и запуске отменять уже нечего: откат и есть отмена, запуск идёт после фиксации.
-        // Recovery uses only Retry and Continue; Cancel stays hidden.
-        const bool cancelVisible=!terminal && !recovery && !confirm && page_!=Page::Cancelling && page_!=Page::Launching;
+        // Отмена не скрывается ни на каком переходе: может быть только отключена.
+        // На терминальных страницах (Complete/Cancelled/Error) её место занимает ГОТОВ
+        // — по согласованию, логика LayoutFooter / FINISH не меняется.
         const bool demoLocked=demoControlsLocked && !terminal;
+        const bool cancelShown=!terminal;
+        const bool cancelEnabled=cancelShown && !recovery && !confirm && page_!=Page::Cancelling && page_!=Page::Launching
+            && !controllerTransitionPending_ && !checkingClosePending_
+            && !demoLocked && !runtimeCancel_.load();
         ShowWindow(back_,backVisible?SW_SHOWNA:SW_HIDE);
         ShowWindow(next_,nextVisible?SW_SHOWNA:SW_HIDE);
-        ShowWindow(cancel_,cancelVisible?SW_SHOWNA:SW_HIDE);
+        ShowWindow(cancel_,cancelShown?SW_SHOWNA:SW_HIDE);
         EnableWindow(next_,!failurePending_ && !demoLocked && (page_!=Page::License || accepted_) && ComponentsReady());
         EnableWindow(back_,!demoLocked && !(MaintenanceUi() && (page_==Page::Components || (page_==Page::License && !accepted_))));
-        EnableWindow(cancel_,cancelVisible && !controllerTransitionPending_ && !checkingClosePending_ &&
-            !demoLocked && !runtimeCancel_.load());
+        EnableWindow(cancel_,cancelEnabled);
         const int defaultId=confirm?IDC_BACK:IDC_NEXT;
         SendMessageW(window,DM_SETDEFID,defaultId,0);
     }
