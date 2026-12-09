@@ -37,6 +37,7 @@ Both Settings payloads are built in the product-set session: **Release|x64: Glas
 | Atlas previews | [docs/GlassSettings-atlas-preview.md](docs/GlassSettings-atlas-preview.md) |
 | Wallpaper crossfade in preview | [docs/GlassSettings-wallpaper-preview-crossfade.md](docs/GlassSettings-wallpaper-preview-crossfade.md) |
 | Stylization preview | [docs/GlassSettings-stylization-layered-preview.md](docs/GlassSettings-stylization-layered-preview.md) |
+| Settings search | [docs/GlassSettings-search.md](docs/GlassSettings-search.md) |
 | Adaptive layout | [docs/GlassSettings-adaptive-layout.md](docs/GlassSettings-adaptive-layout.md) |
 | Visual styles | [docs/GlassSettings-visual-styles.md](docs/GlassSettings-visual-styles.md) |
 | Window launch and backdrop on Windows 10/11 | [docs/GlassSettings-window-backdrop.md](docs/GlassSettings-window-backdrop.md) |
