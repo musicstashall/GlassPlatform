@@ -62,6 +62,11 @@ description: Публикация штатным скриптом после с�
 не запускать; если выяснилось, что артефакты не соответствуют целевому коду,
 остановиться и сообщить пользователю.
 
+## Commit message language
+
+Write every commit subject and body in English. Do not rewrite existing commit
+history merely to translate old commit messages.
+
 ## До запуска
 
 Сначала выполнить сверку документации выше, затем:
