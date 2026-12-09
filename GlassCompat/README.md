@@ -1,35 +1,36 @@
 # GlassCompat
 
-**Связанный код:** `GlassCompat/`
+**Related code:** `GlassCompat/`
 
-### GlassCompat — двойной режим работы
+### GlassCompat — dual operating modes
 
-**Хост-режим** (в Rundll32.exe):
-- `EntryRundll.cpp::Main()` — создаёт `InstanceMutex`, `StopEvent`, `GlassHostPid`
-- Устанавливает глобальный `SetWinEventHook(WINEVENT_INCONTEXT)`
-- Запускает `GlassLogServer` (сервер логов)
-- Ожидает `/stop` или закрытия через `AttachConsole`
+**Host mode** (inside `Rundll32.exe`):
+- `EntryRundll.cpp::Main()` creates `InstanceMutex`, `StopEvent`, and `GlassHostPid`.
+- Installs the global `SetWinEventHook(WINEVENT_INCONTEXT)`.
+- Starts `GlassLogServer` (the logging server).
+- Waits for `/stop` or closure through `AttachConsole`.
 
-**Инжектированный режим** (в GUI-процессах):
-- `DllMain` → `GlassCompat_WinEventProc` регистрируется как WinEvent-коллбэк ОС
-- `DoInitialize()` → `GlassGuiThreadProc` в отдельном потоке
-- Заблокированные процессы (из `ProcessBlockList`) получают "unload watcher" поток: ждёт StopEvent → `FreeLibraryAndExitThread`
-- Незаблокированные процессы: `GlassGuiThread` загружает GlassCore + WndCompat, ждёт StopEvent, выгружает
+**Injected mode** (inside GUI processes):
+- `DllMain` → `GlassCompat_WinEventProc` is registered as an OS WinEvent callback.
+- `DoInitialize()` → `GlassGuiThreadProc` runs on a separate thread.
+- Blocked processes (from `ProcessBlockList`) get an unload-watcher thread: it waits for `StopEvent`, then calls `FreeLibraryAndExitThread`.
+- Unblocked processes: `GlassGuiThread` loads GlassCore + WndCompat, waits for `StopEvent`, then unloads them.
 
-### GlassCompat — на что обращать внимание
+### GlassCompat — important details
 
-- `s_shouldSkip` — определяется один раз через `std::call_once`; `true` для процессов из `ProcessBlockList` или для хост-процесса
-- Заблокированные процессы получают "unload watcher" поток с `GetModuleHandleExW` + `FreeLibraryAndExitThread`
-- **Контракт выгрузки (не ломать):** [docs/GlassCompat-unload.md](docs/GlassCompat-unload.md) — path=1 без HostShutdown; path=2/3 ждут HostShutdown (H58)
-- **Гейт загрузки (R7).** `DllMain` решает, грузиться ли модулю в процесс: встроенный deny-список (`ProcessBlockList` + приложения, падавшие в чужом стеке), затем `GateIsAlwaysTrusted` (хост, `explorer.exe`, shell-хосты), затем файл `%LOCALAPPDATA%\GlassPlatform\attach-gate.txt` с fail-closed. Отказ кэшируется на процесс мьютексом `GlassCompatGateDeny_<pid>`, поэтому повторные `LoadLibrary` от user32 не пересчитывают решение; слот «отвергнут» публикуется при каждом отказе и повторно — хостом на старте (`RepublishCachedAttachDenials`) по маркерам отказа, потому что карта инжекта живёт одну сессию платформы; записи в лог на пути отказа нет (R12i)
-- **Отвергнутые процессы.** Отказ гейта пишет слот карты инжекта с битом `ModuleCompat`, поэтому исключённые процессы видны в GlassSettings как «отвергнутые»
+- `s_shouldSkip` is evaluated once using `std::call_once`; it is `true` for processes in `ProcessBlockList` or for the host process.
+- Blocked processes receive an unload-watcher thread using `GetModuleHandleExW` + `FreeLibraryAndExitThread`.
+- **Unload contract (do not break):** [docs/GlassCompat-unload.md](docs/GlassCompat-unload.md) — path=1 does not wait for HostShutdown; paths 2/3 do (H58).
+- **Load gate (R7).** `DllMain` decides whether to load the module into a process: the built-in deny list (`ProcessBlockList` + applications that have crashed in a foreign stack), then `GateIsAlwaysTrusted` (host, `explorer.exe`, shell hosts), then `%LOCALAPPDATA%\GlassPlatform\attach-gate.txt` with fail-closed behavior. A denial is cached per process using mutex `GlassCompatGateDeny_<pid>`, so repeated `LoadLibrary` calls from user32 do not reevaluate it. A “rejected” slot is published on every denial and republished at host startup (`RepublishCachedAttachDenials`) from denial markers because the injection map exists for only one platform session. The denial path does not write a log (R12i).
+- **Rejected processes.** A gate denial writes an injection-map slot with the `ModuleCompat` bit, so excluded processes appear as “rejected” in GlassSettings.
 
-## Документация
+## Documentation
 
-| Задача | Документ |
-|--------|----------|
-| Выгрузка (path=1 vs BlockList) | [docs/GlassCompat-unload.md](docs/GlassCompat-unload.md) |
-| Архитектура платформы | [ARCHITECTURE.md](../ARCHITECTURE.md) |
+| Topic | Document |
+|---|---|
+| Unload (path=1 vs. BlockList) | [docs/GlassCompat-unload.md](docs/GlassCompat-unload.md) |
+| Platform architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) |
 | PlatformPresenceService | [GlassSettings/docs/PlatformPresenceService-architecture.md](../GlassSettings/docs/PlatformPresenceService-architecture.md) |
-- `ReadHostPid()` / `WriteHostPid()` — работа с `Local\GlassHostPid`; `s_hostPidMapping` хранит handle всё время жизни хоста
-- `GlassLogClient` — в Debug-сборках запускается в каждом инжектированном процессе; `Stop()` вызывается перед `FreeLibraryAndExitThread`; `EnsureConnected` проверяет `m_running` в retry-цикле
+
+- `ReadHostPid()` / `WriteHostPid()` — operate on `Local\GlassHostPid`; `s_hostPidMapping` retains the handle for the host's entire lifetime.
+- `GlassLogClient` — in Debug builds, starts in every injected process. `Stop()` is called before `FreeLibraryAndExitThread`; `EnsureConnected` checks `m_running` in its retry loop.
