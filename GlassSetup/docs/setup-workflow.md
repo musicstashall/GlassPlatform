@@ -103,12 +103,12 @@ not form one atomic transaction; partial results must be reported accurately.
 Before registering autostart tasks—and before the point of no return—Setup writes
 platform process lists to the HKCU hive of the account running Setup:
 
-- `HKCU\\Software\\StanislavKa\\GlassPlatform\\AttachList`: REG_DWORD per
+- `HKCU\Software\StanislavKa\GlassPlatform\AttachList`: REG_DWORD per
   executable (`0` = blocked, `1` = popups only, `2` = full attach).
-- `HKCU\\Software\\StanislavKa\\GlassPlatform\\BlockList`: REG_DWORD `1`
+- `HKCU\Software\StanislavKa\GlassPlatform\BlockList`: REG_DWORD `1`
   per executable, plus an explanatory default value.
 
-The shared source is `GlassShared\\include\\DefaultProcessLists.h`. A list is
+The shared source is `GlassShared\include\DefaultProcessLists.h`. A list is
 created only if its key is absent or empty; existing lists are not changed during
 updates. On Windows 11, `AttachList` also includes the four CoreWindow hosts
 `SearchHost.exe`, `ShellExperienceHost.exe`, `ShellHost.exe`, and
@@ -129,7 +129,7 @@ changed task/path, OpenGlass not starting, previously running host not restored,
 or shell registration refusal/conflict) are logged as `Finish note: …` and shown
 on the Done page as “completed with warnings”; they do not change the installation
 result or require rerunning the wizard. A backup, when created, remains under
-`Windows\\Temp\\GlassRollback-*`; retain it and the log. Rollback cannot recover
+`Windows\Temp\GlassRollback-*`; retain it and the log. Rollback cannot recover
 unsaved documents, task execution history, other processes' changes, or guarantee
 recovery after a power loss.
 
@@ -142,14 +142,14 @@ Files on 32-bit Windows. A valid registered path is used, including a nonstandar
 location. GlassSettings resides under the selected platform root. OpenGlass uses
 its registered `OpenGlassInstallPath`, or `OpenGlass` under the x64 root if absent.
 
-Platform path resolution checks `HKLM\\Software\\GlassPlatform\\InstallPathX64`
+Platform path resolution checks `HKLM\Software\GlassPlatform\InstallPathX64`
 or `InstallPathX86` in the matching registry view, then machine `InstallPath` in
 that view, then the architecture-specific HKCU value. For x86 on x64, the legacy
-`HKCU\\Software\\Wow6432Node\\GlassPlatform\\InstallPath` is checked last; for
+`HKCU\Software\Wow6432Node\GlassPlatform\InstallPath` is checked last; for
 the native architecture, the last key is
-`HKCU\\Software\\GlassPlatform\\InstallPath`. OpenGlass checks
-`HKLM\\Software\\StanislavKa\\GlassPlatform\\OpenGlassInstallPath`, then the
-same HKCU path, then `HKCU\\Software\\StanislavKa\\OpenGlass\\InstallPath`.
+`HKCU\Software\GlassPlatform\InstallPath`. OpenGlass checks
+`HKLM\Software\StanislavKa\GlassPlatform\OpenGlassInstallPath`, then the
+same HKCU path, then `HKCU\Software\StanislavKa\OpenGlass\InstallPath`.
 The selected source/path is logged. Task command arguments and an old uninstaller's
 location are not treated as the install root. Setup/GlassUnins pass the selected
 root explicitly to the Native shell helper; it does not search elsewhere if files
