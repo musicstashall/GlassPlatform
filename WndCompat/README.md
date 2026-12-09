@@ -54,7 +54,7 @@ messages are used to request removal from another thread:
 During shutdown, `*_DetachAll()` checks the calling thread. For windows owned by
 other threads, it uses `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
 
-> **Message registry:** `GlassShared\\include\\GlassMessages.h` is the single
+> **Message registry:** `GlassShared/include/GlassMessages.h` is the single
 > declaration point for platform `WM_APP` messages. Do not declare these constants
 > locally in other files.
 
@@ -81,8 +81,7 @@ other threads, it uses `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
   [Explorer XAML islands](../ExplorerCompat/docs/ExplorerXamlIslands.md).
 - **Shell LightDismiss (Notification Center):**
   `Shell_LightDismissMessageWindow` / `Shell_LightDismissOverlay` are in
-  `RootBackdropPolicy::kHardList` (like `Shell_InputSwitch*`); they are not Root
-  attach or SWCA/DWM cases.
+  `RootBackdropPolicy::kHardList` (like `Shell_InputSwitch*`); they are not `Root_Attach` or SWCA/DWM cases.
 - Call `RemoveWindowSubclass` **only from the window-owning thread**; for another
   thread, use `WM_GLASS_DETACH_*` with `SendMessageTimeoutW`.
 - Shutdown detach order: `ComboBox_DetachAll` → `ComboLBox_DetachAll` →
