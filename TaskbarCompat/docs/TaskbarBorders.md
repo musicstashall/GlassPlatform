@@ -176,8 +176,9 @@ visually doubled background. Do not fix Overflow by changing
 `TaskbarBackgroundRegistry`; the taskbar bar is stable independently.
 
 **Chrome Stop:** `BorderBrush` / `Thickness` / `CornerRadius` / `Shadow` use
-`SetValue(kept originals)`. After a theme change, `ClearValue` on Border* does
-**not** rebind system chrome (corners/border are lost while the live shadow remains).
+`SetValue` with the retained original values. After a theme change, `ClearValue` on
+Border* does **not** rebind system chrome (corners/border are lost while the live
+shadow remains).
 
 **Threading model:** same as InputSwitcher (sync VTC apply, event-driven retry,
 `weak_ptr` + `shutdown` on reload, restore ≤250 ms). Do not change the unload path.
@@ -408,8 +409,8 @@ does **not** disable the DWM/SWCA|XAML mode segment.
 
 ## LightMode_* / DarkMode_* in `Tray\` / `Tray\Xaml*`
 
-The active light/dark-mode branch for the taskbar and related surfaces (TaskbarCompat
-/ UICompat / `TrayXamlPolicy` map) uses `ThemeHelper::IsTrayXamlDarkMode()`:
+The active light/dark-mode branch for the taskbar and related surfaces (TaskbarCompat,
+UICompat, and the `TrayXamlPolicy` map) uses `ThemeHelper::IsTrayXamlDarkMode()`:
 uxtheme `#132` (`ShouldAppsUseDarkMode`), falling back to
 `Personalize\AppsUseLightTheme==0`. Do not use `#139` (often false in host /
 AppContainer even in dark mode) or `COLOR_WINDOW` (still used for Root/Menu BWM keys).
