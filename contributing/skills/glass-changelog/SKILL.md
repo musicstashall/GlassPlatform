@@ -45,7 +45,7 @@ rather than automatically treating it as non-code.
 Cleanup, documentation updates, applicable checks, commit/push, CI review, and the
 prohibition against bypassing merge blocks remain required. This is not permission
 to merge without the user's request or to publish a release. Briefly report in Russian
-that the changes are limited to documentation/instructions and need no changelog entry.
+that the changes are limited to documentation/instructions and require no changelog entry.
 
 ## Commit message language
 
@@ -179,8 +179,9 @@ non-code exception above):
 2. Show the user the **exact proposed wording** and explicitly list existing entries
    to replace, combine, or remove. For purely internal work, propose omitting an
    entry and explain why.
-3. Ask the user to approve the exact wording for Unreleased, in Russian. Wait for
-   explicit consent. Silence or a request to continue other work is not approval.
+3. In Russian, ask the user to approve the exact proposed English wording for
+   Unreleased. Wait for explicit consent. Silence or a request to continue other
+   work is not approval.
 4. Write only what was approved. Do not add other discoveries “while there”. If the
    code or meaning changes after approval, obtain approval for the wording again.
 5. Verify and push the Wiki change, perform required source pre-merge cleanup and
