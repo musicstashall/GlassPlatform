@@ -1,301 +1,415 @@
-# Бордюры и пути отрисовки панели задач (GlassProject)
+# Taskbar Borders and Rendering Paths (GlassProject)
 
-**Загрузка TaskbarCompat:** только **Win11** (`build ≥ 22000`), по аттачу `{WindowRole::Tray, ControlKind::ShellTray}` (`TaskbarHost_Attach` → `GlassCompat_EnsureTaskbarCompatLoaded`). Не на каждый `explorer.exe` в `DoInitialize`. Нет `TaskbarCompat.dll` в каталоге — soft skip. Win10 / чужие Explorer без `Shell_*TrayWnd` DLL не грузят.
+**TaskbarCompat loading:** Windows 11 only (`build ≥ 22000`), on attach
+`{WindowRole::Tray, ControlKind::ShellTray}` (`TaskbarHost_Attach` →
+`GlassCompat_EnsureTaskbarCompatLoaded`). It is not loaded for every
+`explorer.exe` in `DoInitialize`. If `TaskbarCompat.dll` is absent from the
+module directory, loading is a soft skip. Windows 10 and other Explorer processes
+without `Shell_*TrayWnd` do not load the DLL.
 
 ## CoreWindow / NC / Start / Search (`UICompat`)
 
-`Windows.UI.Core.CoreWindow` и `ControlCenterWindow` (ShellHost QS) **не** патчатся TaskbarCompat. Модуль `UICompat.dll` — единая NC XAML-библиотека (eager в `DoInitialize` + Attach).
+`Windows.UI.Core.CoreWindow` and `ControlCenterWindow` (ShellHost Quick Settings)
+are **not** patched by TaskbarCompat. `UICompat.dll` is the shared XAML library
+for NC (eagerly loaded in `DoInitialize`, then used on Attach).
 
-**Решение (Windhawk + Glass):** Start + Search — **одна** DLL (как [Start Menu Styler](https://github.com/m417z/my-windhawk-mods/blob/main/mods/windows-11-start-menu-styler.wh.cpp): `@include` SMEH + SearchHost). В Glass это **UICompat** (рядом с NC), не новый модуль и не TaskbarCompat. Отдельная DLL оправдана только при несовместимом lifecycle Start vs NC.
+**Architecture:** Start and Search use **one** DLL, as in [Start Menu Styler](https://github.com/m417z/my-windhawk-mods/blob/main/mods/windows-11-start-menu-styler.wh.cpp) (`@include` SMEH + SearchHost). In Glass, that DLL is **UICompat** (alongside NC), not a new module and not TaskbarCompat.
 
-**Полный гайд (inject, PLM, NC VTC, unload):** [UICompat-CoreWindow.md](UICompat-CoreWindow.md) · модуль [UICompat/README.md](../../UICompat/README.md).
+**Full guide (injection, PLM, NC VTC, unload):** [UICompat-CoreWindow.md](../../UICompat/docs/UICompat-CoreWindow.md) · module [UICompat/README.md](../../UICompat/README.md).
 
-### Контракт пути (не Root)
+### Routing contract (not Root)
 
-| Слой | Роль |
-|------|------|
-| `kHardList` / `CoreWindow` + `ControlCenterWindow` | **SWCA/Root exempt** — не «запрет инжекта». Убирать из списка нельзя: откроется `Root_Attach` / SWCA. |
-| Classify carve-out (до `IsHardBlockedClass`) | Win11 + SEH → `CoreWindow` → `Special`/`ShellNotificationCore`; ShellHost → `ControlCenterWindow` → то же; SMEH/SearchHost/SearchApp → `Special`/`ShellStartMenuCore`; иначе `Ignored`. **Никогда Root.** |
-| `GlassAttachGate` | NC-surface root разрешён **только** в host-процессе (`CoreWindow` → `IsCoreWindowHostProcess`, `ControlCenterWindow` → `IsShellNotificationHostProcess`). |
-| Attach | `CoreWindowHost_Attach` (без HWND subclass) → Ensure UICompat → NC: `UICompat_NotifyCoreWindow` (UI-thread IXDE) / Start·Search: `UICompat_NotifyShellSurfaceWindow` → IXDE + VTC. SHOW/FOREGROUND (не Create для ControlCenterWindow). |
-| AppContainer bootstrap | Глобальный `SetWinEventHook(INCONTEXT)` **не** грузит DLL в SEH/SMEH/SearchHost. Хост: ACL peer DLL → PLM thaw → remote `LoadLibrary` + `RemoteBootstrap` + process-wide INCONTEXT. |
-| OOC SHOW | Host OOC → `RemoteCoreWindowShow` → Post `WM_GLASS_COREWINDOW_REMOTE_SHOW` на GlassGuiThread. |
-| GlassCore | В cw-hosts **не** грузится. |
-| Настройки paint | `Tray\BorderDrawMode == XAML` + `Tray\Xaml\*` (панель) / `Tray\Xaml\{Popup\|Menu}` (смежные). AppContainer: snapshot `Local\GlassPlatform.TrayXamlPolicy.v3` (хост публикует; UICompat читает первым). |
-| Выгрузка | path=1 FreeSelf (+ remote LoadLibrary pin). На stop: remote `GlassCompat_RequestShutdown`, **не** raw `FreeLibrary`. Remote `UICompat_Shutdown` — только если процесс schedulable после thaw. |
+| Layer | Role |
+|---|---|
+| `kHardList` / `CoreWindow` + `ControlCenterWindow` | **SWCA/Root-exempt**, not an injection ban. Do not remove these from the list: `Root_Attach` / SWCA would then run. |
+| Classify carve-out (before `IsHardBlockedClass`) | Win11 + SEH → `CoreWindow` → `Special` / `ShellNotificationCore`; ShellHost → `ControlCenterWindow` → same; SMEH/SearchHost/SearchApp → `Special` / `ShellStartMenuCore`; otherwise `Ignored`. **Never Root.** |
+| `GlassAttachGate` | An NC-surface root is allowed **only** in its host process (`CoreWindow` → `IsCoreWindowHostProcess`, `ControlCenterWindow` → `IsShellNotificationHostProcess`). |
+| Attach | `CoreWindowHost_Attach` (no HWND subclass) → ensure UICompat → NC: `UICompat_NotifyCoreWindow` (UI-thread IXDE); Start/Search: `UICompat_NotifyShellSurfaceWindow` → IXDE + VTC. Use SHOW/FOREGROUND (not Create for `ControlCenterWindow`). |
+| AppContainer bootstrap | Global `SetWinEventHook(INCONTEXT)` does **not** load the DLL into SEH/SMEH/SearchHost. The host sets peer-DLL ACLs → PLM thaw → remote `LoadLibrary` + `RemoteBootstrap` + process-wide INCONTEXT. |
+| OOC SHOW | Host OOC → `RemoteCoreWindowShow` → post `WM_GLASS_COREWINDOW_REMOTE_SHOW` to GlassGuiThread. |
+| GlassCore | Not loaded into cw-hosts. |
+| Paint settings | `Tray\BorderDrawMode == XAML` + `Tray\Xaml\*` (taskbar) / `Tray\Xaml\{Popup\|Menu}` (related surfaces). AppContainer snapshot: `Local\GlassPlatform.TrayXamlPolicy.v3` (host publishes it; UICompat reads first). |
+| Unload | path=1 FreeSelf (+ remote LoadLibrary pin). On Stop: remote `GlassCompat_RequestShutdown`, **not** raw `FreeLibrary`. Remote `UICompat_Shutdown` only if the process is schedulable after thaw. |
 
-| Процесс | HWND | Surface | Цели VTC |
-|---------|------|---------|----------|
-| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | NC / Calendar | `NotificationCenterGrid`, `CalendarCenterGrid`, `ControlCenterRegion` → `Background` + `Border*`/`CornerRadius`. Pre-show: tall CoreWindow (`cy≥600`) → IXDE до SHOW; toast sibling → Defer + tall retry ([UICompat-CoreWindow.md](UICompat-CoreWindow.md#pre-show-nc-seh-и-ранний-qs-shellhost)). |
-| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | Jump List (кнопки трея) | `Border#JumpListRestyledAcrylic` → `JumpListPanelRegistry` |
-| `ShellExperienceHost.exe` / `ShellHost.exe` | `Xaml_WindowedPopupClass` (PopupHost) | NC/QS context menu | `MenuFlyoutPresenter` → дочерний `Border` (`NcMenuFlyoutPanelRegistry`) |
-| `StartMenuExperienceHost.exe` | `Xaml_WindowedPopupClass` (PopupHost) | Start context menu (напр. Выключение) | `MenuFlyoutPresenter` → дочерний `Border` (`NcMenuFlyoutPanelRegistry`; corners VTS3) |
-| `ShellHost.exe` | `ControlCenterWindow` | Quick Settings | `ControlCenterRegion` (+ media: `MediaTransportControlsRegion` Backdrop, Root → Transparent). IXDE только с sized `ControlCenterWindow` (не 1×1 CoreWindow sibling); при `cx/cy=0` — Defer + sized retry. Shell BG overwrite → PropertyChanged invalidate + Reapply. |
-| `StartMenuExperienceHost.exe` | `CoreWindow` | Start | `AcrylicBorder` → фон/рамка/углы; `AcrylicOverlay` → Collapsed; `DropShadow`/алиасы → Opacity 0 |
-| `SearchHost.exe`, `SearchApp.exe` | `CoreWindow` | Search | `AppBorder` → фон/рамка/углы; `LayerBorder` → Collapsed; `dropshadow`/алиасы → Opacity 0 (контент — WebView) |
-| `SearchHost.exe`, `SearchApp.exe` | `CoreWindow` (in-tree) | Search context menu | `MenuFlyoutPresenter` → дочерний `Border` (`NcMenuFlyoutPanelRegistry`) |
+| Process | HWND | Surface | VTC targets |
+|---|---|---|---|
+| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | NC / Calendar | `NotificationCenterGrid`, `CalendarCenterGrid`, `ControlCenterRegion` → `Background` + `Border*` / `CornerRadius`. Pre-show: tall CoreWindow (`cy≥600`) → IXDE before SHOW; toast sibling → Defer + tall retry ([UICompat-CoreWindow.md](../../UICompat/docs/UICompat-CoreWindow.md#pre-show-nc-seh-и-ранний-qs-shellhost)). |
+| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | Jump List (tray buttons) | `Border#JumpListRestyledAcrylic` → `JumpListPanelRegistry` |
+| `ShellExperienceHost.exe` / `ShellHost.exe` | `Xaml_WindowedPopupClass` (PopupHost) | NC/QS context menu | `MenuFlyoutPresenter` → child `Border` (`NcMenuFlyoutPanelRegistry`) |
+| `StartMenuExperienceHost.exe` | `Xaml_WindowedPopupClass` (PopupHost) | Start context menu (e.g. Shut down) | `MenuFlyoutPresenter` → child `Border` (`NcMenuFlyoutPanelRegistry`; corners via VTS3) |
+| `ShellHost.exe` | `ControlCenterWindow` | Quick Settings | `ControlCenterRegion` (+ media: `MediaTransportControlsRegion` Backdrop, Root → Transparent). IXDE requires a sized `ControlCenterWindow` (not a 1×1 CoreWindow sibling); when `cx/cy=0`, Defer + sized retry. Shell background overwrite → PropertyChanged invalidate + Reapply. |
+| `StartMenuExperienceHost.exe` | `CoreWindow` | Start | `AcrylicBorder` → background/border/corners; `AcrylicOverlay` → Collapsed; `DropShadow`/aliases → Opacity 0 |
+| `SearchHost.exe`, `SearchApp.exe` | `CoreWindow` | Search | `AppBorder` → background/border/corners; `LayerBorder` → Collapsed; `dropshadow`/aliases → Opacity 0 (content is WebView) |
+| `SearchHost.exe`, `SearchApp.exe` | `CoreWindow` (in-tree) | Search context menu | `MenuFlyoutPresenter` → child `Border` (`NcMenuFlyoutPanelRegistry`) |
 
-Start/Search IXDE работает на UI-потоке CoreWindow с фильтром tid в VTC (см. [UICompat-CoreWindow.md](UICompat-CoreWindow.md)). `searchhost.exe` **не** в ProcessBlockList. Цели ShellSurface — точный allow-list `Border`-имён; неизвестные имена на новом build безопасно пропускаются и требуют нового временного дампа дерева.
+Start/Search IXDE runs on the CoreWindow UI thread with a thread-ID filter in VTC
+(see [UICompat-CoreWindow.md](../../UICompat/docs/UICompat-CoreWindow.md)). `searchhost.exe` is **not**
+in `ProcessBlockList`. ShellSurface targets are an exact allowlist of `Border`
+names; unknown names on a new build are safely skipped and require a fresh
+temporary visual-tree dump.
 
 ### NC/QS / Start / Search MenuFlyout (`UICompat`)
 
-Контекстные меню центра уведомлений, Quick Settings, Пуска (`Xaml_WindowedPopupClass` / PopupHost) и Поиска (in-tree в Search `CoreWindow`, WUX `MenuFlyoutPresenter`) — **UICompat**, не TaskbarCompat. Та же IXDE-сессия; `Xaml_WindowedPopupClass` в `kHardList` (exempt Root/SWCA). Цели и углы — как у Tray MenuFlyout (`MenuFlyoutPresenter > Border`, `XamlPopupCornerRadiusDip`), registry `NcMenuFlyoutPanelRegistry`; XAML-бэкдроп = `Tray\Xaml\Menu\*` с fallback на `Tray\Xaml\*`. В SMEH `CornerRadius` на Border — только VTS3 (WinRT get/set fail-fast). Карточка пользователя / `FlyoutPresenter` / in-tree `UserTileButton` / WebView CSS `.contextMenu` — **не** патчатся. Toast по-прежнему не патчатся.
+Context menus for Notification Center, Quick Settings, Start
+(`Xaml_WindowedPopupClass` / PopupHost), and Search (in-tree in Search `CoreWindow`,
+WUX `MenuFlyoutPresenter`) are handled by **UICompat**, not TaskbarCompat. They use
+the same IXDE session; `Xaml_WindowedPopupClass` remains in `kHardList` (Root/SWCA
+exempt). Targets and corners match Tray MenuFlyout
+(`MenuFlyoutPresenter > Border`, `XamlPopupCornerRadiusDip`), using
+`NcMenuFlyoutPanelRegistry`; XAML backdrop is `Tray\Xaml\Menu\*` with fallback to
+`Tray\Xaml\*`. In SMEH, setting `CornerRadius` on Border uses VTS3 only (WinRT
+get/set can fail fast). The user card / `FlyoutPresenter` / in-tree
+`UserTileButton` / WebView CSS `.contextMenu` are **not** patched. Toasts are not
+patched.
 
-### Theme / visual style reload (при работающей платформе)
+### Theme / visual-style reload (while the platform is running)
 
-**TaskbarCompat** (bar + Overflow/Preview/Menu/Tooltip): `InvalidateSystemBrushSamples` (mem + delete `CachedSystemStrokeArgb`) → **RecaptureAfterThemeChange** (ClearValue → новый system sample → Apply). Если Fill сразу после ClearValue null/transparent Solid — отложенный re-sample (иначе Stop `RestoreFill` → дыра). Overflow: после Recapture `EnsureSizeHook`, пока `chromeCaptured` (CR) не готов.
+**TaskbarCompat** (bar + Overflow/Preview/Menu/Tooltip):
+`InvalidateSystemBrushSamples` (memory + delete `CachedSystemStrokeArgb`) →
+**`RecaptureAfterThemeChange`** (ClearValue → new system sample → Apply). If Fill
+is null or a transparent Solid immediately after ClearValue, resample later;
+otherwise Stop `RestoreFill` can leave a gap. For Overflow, after Recapture call
+`EnsureSizeHook` until `chromeCaptured` (CR) is ready.
 
-**ClearValue бара — только SEH.** В `TaskbarBackgroundRegistry::RecaptureAfterThemeChange` сброс `Rectangle` Fill (`background` / `border`) и хрома `RootGrid` (`Background`, `BorderBrush`, `BorderThickness`, `CornerRadius`) идёт через `SehClearDependencyValue`: сырой `IDependencyObject::ClearValue` в `__try/__except`, без C++-объектов в том же кадре. `catch (...)` этот AV не ловит. При live-reload `Windows.UI.Xaml` читает слот значения как указатель, а там два `float` 1.0 (`0x3f8000003f800000`) — `explorer.exe` падает с `c0000005` (дампы 16–17.11.2026, `Windows_UI_Xaml+0xb5f39`, вызов из `Rectangle::ClearValue`). SEH пишет `DBG_WARNING` (`frame` + `prop`) и кадр из `m_taskbars` не удаляет; дальше тот же sample / retry. Вход не только visual style: SWCA трея (`ApplyRootSwcaBackdrop` → `TaskbarCompat_ReloadSettingsAndReapply`) и marshal-окно. Тот же recapture дергает live-reload DWM, включая текстуру стекла. Возвращать эти вызовы под голый `try/catch` запрещено. Смежные реестры (Overflow / Preview / Menu / Tooltip) этим хелпером не обёрнуты.
+**Bar ClearValue requires SEH.** In
+`TaskbarBackgroundRegistry::RecaptureAfterThemeChange`, clearing Rectangle Fill
+(`background` / `border`) and `RootGrid` chrome (`Background`, `BorderBrush`,
+`BorderThickness`, `CornerRadius`) goes through `SehClearDependencyValue`: raw
+`IDependencyObject::ClearValue` inside `__try/__except`, with no C++ objects in the
+same frame. `catch (...)` does not catch this access violation. During live reload,
+`Windows.UI.Xaml` may read the value slot as a pointer when it contains two `float`
+1.0 values (`0x3f8000003f800000`), causing `explorer.exe` to fail with `c0000005`
+(at `Windows_UI_Xaml+0xb5f39`, from `Rectangle::ClearValue`). SEH logs
+`DBG_WARNING` (`frame` + `prop`) and retains the frame in `m_taskbars`; the same
+sample/retry can then continue. Entry points include more than visual-style
+changes: taskbar SWCA (`ApplyRootSwcaBackdrop` →
+`TaskbarCompat_ReloadSettingsAndReapply`) and the marshal window. The same recapture
+is triggered by DWM live reload, including glass textures. Do not put these calls
+back under a plain `try/catch`. Related registries (Overflow / Preview / Menu /
+Tooltip) do not use this helper.
 
-**Stop после theme (критично для Overflow / Tooltip / Menu):** `ClearValue(Background)` снимает наш local; system Binding часто **не** восстанавливается → дыра. Fallback — `CreateNeutralAcrylicBackdropBrush()`: Acrylic с `TintColor`/`FallbackColor` = `{ThemeResource …}` через `XamlReader` (следует теме после unload). **Запрещено** как Stop-restore после theme: `SetValue` concrete brush / hardcoded tint «текущей» темы (липнет при смене стиля без платформы); `SetValue` кисти из `Application.Resources` как local (не обновляет элемент при theme). Neutral **только** после theme-epoch (`m_themePreferClearRestore` / `m_themePreferNeutralRestore`), не до первой смены темы.
+**Stop after a theme change (critical for Overflow / Tooltip / Menu):**
+`ClearValue(Background)` removes our local value; the system Binding often does
+**not** recover, leaving a gap. The fallback is `CreateNeutralAcrylicBackdropBrush()`:
+Acrylic with `TintColor` / `FallbackColor` set to `{ThemeResource …}` through
+`XamlReader`, so it follows the theme after unload. Do **not** use a concrete brush
+or a hard-coded tint from the “current” theme as a post-theme Stop restore; it
+sticks after a style change while the platform is unloaded. Do not set a brush from
+`Application.Resources` as a local value; the element will not update when the
+theme changes. Use Neutral **only** after a theme epoch
+(`m_themePreferClearRestore` / `m_themePreferNeutralRestore`), not before the first
+theme change.
 
-**UICompat** (NC/QS/Start/Search): общий Reload (`TaskbarXaml` / GS commit) — только `UpdateSettings` / Reapply (**без** ClearValue-Recapture). Visual style host debounce дополнительно ставит `kReloadRenderFlagUiThemeBrushRefresh` → `UICompat_RefreshBrushesAfterThemeChange`: force new backdrop (сброс `keepExistingBg` / `backgroundPatched`) **без** ClearValue и без null originals. Чужой overwrite в bg-watcher (вкл. `CalendarCenterGrid`) пересэмплирует `originalBackground` для Stop.
+**UICompat** (NC/QS/Start/Search): general Reload (`TaskbarXaml` / GS commit) only
+calls `UpdateSettings` / Reapply (**no** ClearValue-Recapture). The visual-style
+host debounce also sets `kReloadRenderFlagUiThemeBrushRefresh` →
+`UICompat_RefreshBrushesAfterThemeChange`: force a new backdrop (reset
+`keepExistingBg` / `backgroundPatched`) **without** ClearValue and without null
+originals. An external background overwrite in the bg-watcher (including
+`CalendarCenterGrid`) resamples `originalBackground` for Stop.
 
-### EffectType Blur на Start / Search / HoverFlyout
+### EffectType Blur on Start / Search / HoverFlyout
 
-Донор ([Start Menu Styler](https://github.com/ramensoftware/windows-11-start-menu-styling-guide) / WindhawkBlur) на Пуск/Поиск поддерживает отдельный blur-brush, не только `AcrylicBrush`. В Glass: `EffectType=3` → `XamlBlurBrush` (паритет WindhawkBlur); при fail `GetElementVisual` — fallback на Acrylic (`4`). Не форсировать `3→4` до попытки Blur. Jump List при `element=nullptr` по-прежнему не может создать Blur (остаётся Acrylic).
+The donor implementation ([Start Menu Styler](https://github.com/ramensoftware/windows-11-start-menu-styling-guide) / WindhawkBlur) supports a separate blur brush on Start/Search, not only `AcrylicBrush`. In Glass, `EffectType=3` uses `XamlBlurBrush` (WindhawkBlur parity); if `GetElementVisual` fails, it falls back to Acrylic (`4`). Do not force `3→4` before attempting Blur. Jump List cannot create Blur when `element=nullptr`, so it remains Acrylic.
 
 ### Jump List (`UICompat`)
 
-Контекстные меню кнопок приложений на панели задач (Jump List) — в `ShellExperienceHost.exe` / `CoreWindow`, **UICompat** (`JumpListPanelRegistry`), не TaskbarCompat. Донор: Windhawk NC Styler / TranslucentShell. Цель: `Border#JumpListRestyledAcrylic` (Background / Border* / CornerRadius); companion `Border#JumpListAcrylic` → Transparent. Настройки и углы — `Tray\Xaml\Menu\*` (fallback `Tray\Xaml\*`) / `XamlPopupCornerRadiusDip`. Не путать с Tray MenuFlyout в explorer.
+Application-button context menus on the taskbar (Jump List) are in
+`ShellExperienceHost.exe` / `CoreWindow` and handled by **UICompat**
+(`JumpListPanelRegistry`), not TaskbarCompat. Donors: Windhawk NC Styler /
+TranslucentShell. Target: `Border#JumpListRestyledAcrylic` (Background / Border* /
+CornerRadius); companion `Border#JumpListAcrylic` → Transparent. Settings and
+corners use `Tray\Xaml\Menu\*` (fallback `Tray\Xaml\*`) /
+`XamlPopupCornerRadiusDip`. Do not confuse this with the Tray MenuFlyout in
+Explorer.
 
-## Смежные окна: InputSwitcher (`TaskbarCompat`)
+## Related surface: InputSwitcher (`TaskbarCompat`)
 
-`Shell_InputSwitchTopLevelWindow` (выбор раскладки) — **не** UICompat и **не** subclass/SWCA. Патч через ту же WUX IXDE/TAP-сессию TaskbarCompat, что и трей (паритет Windhawk Taskbar Styler: одна DLL, один потребитель Diagnostics).
+`Shell_InputSwitchTopLevelWindow` (keyboard-layout selector) is **not** UICompat
+and uses no subclass/SWCA patch. It is patched through the same WUX IXDE/TAP
+session as the taskbar (Windhawk Taskbar Styler parity: one DLL, one Diagnostics
+consumer).
 
-| Слой | Роль |
-|------|------|
-| `kHardList` | `Shell_InputSwitch*` остаются exempt (без Root/SWCA). |
-| Загрузка | Отдельного LoadLibrary нет: TaskbarCompat уже в explorer после Tray-аттача; process-wide VTC видит дерево InputSwitcher. |
-| VTC | Тип `WindowsInternal.ComposableShell.Experiences.TextInput.Common.InputSwitcher` → `InputSwitchPanelRegistry`. |
-| Цели | `ContentControl > ContentPresenter > Grid`: Background / Border* / CornerRadius / Shadow; вложенный `Grid`/`OverlayPanel` → Transparent (без двойного Blur). |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Popup\*` (fallback `Tray\Xaml\*`). |
-| Тень (live) | Как Overflow: system ThemeShadow **не** гасим при патче. |
-| Restore | Stop → `RestoreAllFills`; DWM-режим (`paintPathXaml=false`) → restore без перезапуска explorer. |
+| Layer | Role |
+|---|---|
+| `kHardList` | `Shell_InputSwitch*` remain exempt (no Root/SWCA). |
+| Loading | No separate LoadLibrary: TaskbarCompat is already in Explorer after Tray attach; process-wide VTC sees the InputSwitcher tree. |
+| VTC | Type `WindowsInternal.ComposableShell.Experiences.TextInput.Common.InputSwitcher` → `InputSwitchPanelRegistry`. |
+| Targets | `ContentControl > ContentPresenter > Grid`: Background / Border* / CornerRadius / Shadow; nested `Grid` / `OverlayPanel` → Transparent (avoid double blur). |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Popup\*` (fallback `Tray\Xaml\*`). |
+| Shadow (live) | As with Overflow, do **not** suppress the system ThemeShadow while patching. |
+| Restore | Stop → `RestoreAllFills`; DWM mode (`paintPathXaml=false`) → restore without restarting Explorer. |
 
-**Потоковая модель (жёстко):** apply синхронно на VTC-потоке элемента; ретрай по последующим `Add` в поддереве (без `Loaded`/`DispatcherTimer`); отложенные тела (reload) только через `weak_ptr` + `shutdown`-флаг; restore — heap-payload (`shared_ptr` + событие), ожидание ≤250 мс без мьютекса.
+**Threading model (strict):** apply synchronously on the element's VTC thread; retry
+on later `Add` events in the subtree (no `Loaded` / `DispatcherTimer`); deferred
+reload work only through `weak_ptr` + `shutdown` flag; restore uses a heap payload
+(`shared_ptr` + event), waits ≤250 ms, and holds no mutex while waiting.
 
-## Смежные окна: Tray overflow (`TaskbarCompat`)
+## Related surface: Tray overflow (`TaskbarCompat`)
 
-`TopLevelWindowForOverflowXamlIsland` (переполнение области уведомлений) — **не** UICompat и **не** subclass/SWCA. Патч через ту же WUX IXDE/TAP-сессию TaskbarCompat (паритет Windhawk Taskbar Styler: одна DLL, один потребитель Diagnostics). Класс HWND в стилизации не участвует — остров живёт в UI-потоке трея.
+`TopLevelWindowForOverflowXamlIsland` (notification-area overflow) is **not**
+UICompat and uses no subclass/SWCA patch. It uses the same WUX IXDE/TAP session as
+the taskbar (Windhawk Taskbar Styler parity: one DLL, one Diagnostics consumer).
+The HWND class does not drive styling; the island lives on the tray UI thread.
 
-| Слой | Роль |
-|------|------|
-| `kHardList` | `TopLevelWindowForOverflowXamlIsland` остаётся exempt (без Root/SWCA). |
-| Загрузка | Отдельного LoadLibrary нет: TaskbarCompat уже в explorer после Tray-аттача; process-wide VTC видит дерево overflow. |
-| VTC | Тип `SystemTray.NotificationAreaOverflow` и/или `Border#OverflowFlyoutBackgroundBorder` → `TrayOverflowPanelRegistry`. |
-| Цели | `Border#OverflowFlyoutBackgroundBorder`: Background / Border* / CornerRadius / Shadow; `Grid#OverflowRootGrid` → Transparent (без двойного Blur). |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Popup\*` (fallback `Tray\Xaml\*`). |
-| Тень (live) | System `ThemeShadow` **не** гасим (`Shadow:=nullptr` нет) — иначе flyout без тени при кастомных углах. |
-| Chrome capture | После theme ClearValue sample BorderBrush/Shadow/CR часто 0 — **не** затирать ранее захваченные originals (`keepPrev` в `CaptureChrome`). |
-| Restore | Stop → `RestoreAllFills`; DWM-режим (`paintPathXaml=false`) → restore без перезапуска explorer. |
+| Layer | Role |
+|---|---|
+| `kHardList` | `TopLevelWindowForOverflowXamlIsland` remains exempt (no Root/SWCA). |
+| Loading | No separate LoadLibrary: TaskbarCompat is already in Explorer after Tray attach; process-wide VTC sees the overflow tree. |
+| VTC | Type `SystemTray.NotificationAreaOverflow` and/or `Border#OverflowFlyoutBackgroundBorder` → `TrayOverflowPanelRegistry`. |
+| Targets | `Border#OverflowFlyoutBackgroundBorder`: Background / Border* / CornerRadius / Shadow; `Grid#OverflowRootGrid` → Transparent (avoid double blur). |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Popup\*` (fallback `Tray\Xaml\*`). |
+| Shadow (live) | Do **not** suppress system `ThemeShadow` (`Shadow:=nullptr` is not used); otherwise the flyout loses its shadow with custom corners. |
+| Chrome capture | After a theme ClearValue, sampled BorderBrush/Shadow/CR are often 0; do **not** overwrite previously captured originals (`keepPrev` in `CaptureChrome`). |
+| Restore | Stop → `RestoreAllFills`; DWM mode (`paintPathXaml=false`) → restore without restarting Explorer. |
 
-**Слои Background (не путать):**
+**Background layers (keep distinct):**
 
-| Элемент | Live Apply | Stop после theme |
-|---------|------------|------------------|
-| `Border#OverflowFlyoutBackgroundBorder` | Glass backdrop | `ClearValue` + Neutral ThemeResource Acrylic (epoch); cold Stop — `ClearValue` + `SetValue(original)` при наличии |
-| `Grid#OverflowRootGrid` | Transparent Solid (анти-двойной Blur) | **только** `ClearValue` — **без** Neutral |
+| Element | Live Apply | Stop after theme |
+|---|---|---|
+| `Border#OverflowFlyoutBackgroundBorder` | Glass backdrop | `ClearValue` + Neutral ThemeResource Acrylic (epoch); cold Stop: `ClearValue` + `SetValue(original)` when available |
+| `Grid#OverflowRootGrid` | Transparent Solid (prevents double blur) | **`ClearValue` only** — **no** Neutral |
 
-Neutral на `OverflowRootGrid` → backdrop на весь XAML-остров (включая зону теней / «невидимую» часть HWND) **поверх** flyout → визуальный двойной фон. Не чинить Overflow правками `TaskbarBackgroundRegistry` (бар стабилен отдельно).
+Neutral on `OverflowRootGrid` puts a backdrop over the whole XAML island (including
+the shadow area / “invisible” part of the HWND), above the flyout, creating a
+visually doubled background. Do not fix Overflow by changing
+`TaskbarBackgroundRegistry`; the taskbar bar is stable independently.
 
-**Chrome Stop:** `BorderBrush` / `Thickness` / `CornerRadius` / `Shadow` — `SetValue(kept originals)`. `ClearValue` на Border* после theme **не** ребиндит system chrome (теряются углы/бордюр при живой тени).
+**Chrome Stop:** `BorderBrush` / `Thickness` / `CornerRadius` / `Shadow` use
+`SetValue(kept originals)`. After a theme change, `ClearValue` on Border* does
+**not** rebind system chrome (corners/border are lost while the live shadow remains).
 
-**Потоковая модель:** как у InputSwitcher (sync VTC apply, событийный retry, `weak_ptr` + `shutdown` на reload, restore ≤250 мс). Схему выгрузки не менять.
+**Threading model:** same as InputSwitcher (sync VTC apply, event-driven retry,
+`weak_ptr` + `shutdown` on reload, restore ≤250 ms). Do not change the unload path.
 
-## Смежные окна: HoverFlyout (`TaskbarCompat`)
+## Related surface: HoverFlyout (`TaskbarCompat`)
 
-Превью / flyout над кнопками приложений на панели (`XamlExplorerHostIslandWindow` host) — **не** UICompat / ExplorerCompat и **не** subclass/SWCA. Патч через ту же WUX IXDE/TAP-сессию TaskbarCompat (паритет Windhawk Taskbar Styler). Класс HWND в стилизации не участвует — только XAML chrome; DWM на host не трогаем.
+App previews/flyouts above taskbar buttons (`XamlExplorerHostIslandWindow` host)
+are **not** UICompat / ExplorerCompat and use no subclass/SWCA patch. They use the
+same WUX IXDE/TAP session as TaskbarCompat (Windhawk Taskbar Styler parity). HWND
+class does not drive styling; only XAML chrome is patched, and DWM on the host is
+left untouched.
 
-| Слой | Роль |
-|------|------|
-| `kHardList` | `XamlExplorerHostIslandWindow` остаётся exempt (без Root/SWCA). |
-| Загрузка | Отдельного LoadLibrary нет: TaskbarCompat уже в explorer после Tray-аттача; process-wide VTC видит дерево HoverFlyout. |
-| VTC | `Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl` / `Grid#HoverFlyoutGrid` → якорь; `Border#HoverFlyoutBackground`; `Rectangle#BackgroundFill` / `#BackgroundStroke` под HoverFlyout (маршрутизация **до** tray `TaskbarFrame`, иначе ложный pending). |
-| Цели | Fill → backdrop; Stroke → Collapsed (верхняя кромка). Chrome — см. политику углов ниже. |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Preview\*` (fallback `Tray\Xaml\*`). Углы и тинт настраиваются в GS (вкладка Preview). Tint — независимо от Effect Disable/System. Blur — см. секцию EffectType Blur выше. |
-| Углы / тень | **`CornerType≠0`:** `Shadow:=` (донор: ThemeShadow ≠ кастомный R); свой периметр `Fill.Stroke` + `RadiusX=R`; Border Thickness=0. **`CornerType=0`:** system ThemeShadow не гасим; system grid/CR не клипаем; тинт — `Border.BorderBrush/Thickness` (system CR); если Border* недоступен — `Fill.Stroke` без смены RadiusX. R = `XamlCornerRadiusDip` от trayH; без ActualHeight. |
-| Restore | **Один** путь: `RestorePanelVisuals` / `RestoreChrome`. Stop → `RestoreAllFills`; live XAML→DWM (`paintPathXaml=false`) → тот же `RestorePanelVisuals` (не `ClearValue`-stub). |
+| Layer | Role |
+|---|---|
+| `kHardList` | `XamlExplorerHostIslandWindow` remains exempt (no Root/SWCA). |
+| Loading | No separate LoadLibrary: TaskbarCompat is already in Explorer after Tray attach; process-wide VTC sees the HoverFlyout tree. |
+| VTC | `Taskbar.TaskbarBackground#HoverFlyoutBackgroundControl` / `Grid#HoverFlyoutGrid` → anchor; `Border#HoverFlyoutBackground`; `Rectangle#BackgroundFill` / `#BackgroundStroke` under HoverFlyout (route **before** tray `TaskbarFrame` to avoid false pending state). |
+| Targets | Fill → backdrop; Stroke → Collapsed (top edge). Chrome follows the corner policy below. |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Preview\*` (fallback `Tray\Xaml\*`). Corners and tint are configured in GS (Preview tab). Tint is independent of Effect Disable/System. Blur is described in the EffectType Blur section above. |
+| Corners / shadow | **`CornerType≠0`:** set `Shadow:=` (donor: ThemeShadow differs from custom R); use own perimeter `Fill.Stroke` + `RadiusX=R`; Border Thickness=0. **`CornerType=0`:** keep system ThemeShadow; do not clip system grid/CR; tint via `Border.BorderBrush/Thickness` (system CR); if Border* is unavailable, use `Fill.Stroke` without changing RadiusX. R = `XamlCornerRadiusDip` from trayH; do not use ActualHeight. |
+| Restore | **One** path: `RestorePanelVisuals` / `RestoreChrome`. Stop → `RestoreAllFills`; live XAML→DWM (`paintPathXaml=false`) → the same `RestorePanelVisuals` (not a `ClearValue` stub). |
 
-**Потоковая модель:** sync VTC apply; углы/tint — `Dispatcher.RunAsync` + `RetryUnresolved` (без SizeChanged / без чтения ActualHeight на HoverFlyout); `weak_ptr` + `shutdown` на reload; restore ≤250 мс.
+**Threading model:** synchronous VTC apply; corners/tint use `Dispatcher.RunAsync` +
+`RetryUnresolved` (no SizeChanged / no ActualHeight read for HoverFlyout);
+`weak_ptr` + `shutdown` on reload; restore ≤250 ms.
 
-## Смежные окна: Taskbar ToolTip (`TaskbarCompat`)
+## Related surface: Taskbar ToolTip (`TaskbarCompat`)
 
-Тултипы панели задач (`Xaml_WindowedPopupClass` host, WUX `ToolTip`) — **не** UICompat / ExplorerCompat и **не** subclass/SWCA. Патч через ту же WUX IXDE/TAP-сессию TaskbarCompat.
+Taskbar tooltips (`Xaml_WindowedPopupClass` host, WUX `ToolTip`) are **not** UICompat /
+ExplorerCompat and use no subclass/SWCA patch. They use the same WUX IXDE/TAP
+session as TaskbarCompat.
 
-| Слой | Роль |
-|------|------|
-| `kHardList` | `Xaml_WindowedPopupClass` остаётся exempt (без Root/SWCA). |
-| Загрузка | Отдельного LoadLibrary нет: TaskbarCompat уже в explorer после Tray-аттача; process-wide VTC видит дерево ToolTip. |
-| VTC | Тип `Windows.UI.Xaml.Controls.ToolTip` (или `*.ToolTip`) → `TrayTooltipPanelRegistry`. |
-| Цели | `ToolTip`: Background / Border* / CornerRadius / Shadow; первый вложенный `Border` → Transparent (без двойного Blur). |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Tooltip\*` (fallback `Tray\Xaml\*`). |
-| Углы | `XamlPopupCornerRadiusDip`: R всегда от толщины панели (высота горизонтальной / ширина вертикальной); MaxRound при `popupH < 2×R_tray` → Increased, иначе R_tray. Только XAML CornerRadius — **без** DWM на host HWND. |
-| Restore | Stop → `RestoreAllFills`; DWM-режим (`paintPathXaml=false`) → restore без перезапуска explorer. |
+| Layer | Role |
+|---|---|
+| `kHardList` | `Xaml_WindowedPopupClass` remains exempt (no Root/SWCA). |
+| Loading | No separate LoadLibrary: TaskbarCompat is already in Explorer after Tray attach; process-wide VTC sees the ToolTip tree. |
+| VTC | Type `Windows.UI.Xaml.Controls.ToolTip` (or `*.ToolTip`) → `TrayTooltipPanelRegistry`. |
+| Targets | `ToolTip`: Background / Border* / CornerRadius / Shadow; first nested `Border` → Transparent (avoid double blur). |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Tooltip\*` (fallback `Tray\Xaml\*`). |
+| Corners | `XamlPopupCornerRadiusDip`: R always derives from taskbar thickness (horizontal height / vertical width); for MaxRound, if `popupH < 2×R_tray`, use Increased; otherwise use R_tray. XAML CornerRadius only; **no** DWM on the host HWND. |
+| Restore | Stop → `RestoreAllFills`; DWM mode (`paintPathXaml=false`) → restore without restarting Explorer. |
 
 **Theme → Stop / Unregister (Background):**
 
-- После `RecaptureAfterThemeChange` — флаг `m_themePreferNeutralRestore`: Stop restore = `ClearValue(Background)` + Neutral ThemeResource Acrylic (как Overflow Border / Tray Menu).
-- **Не** `SetValue(originalBackground)` на ToolTip Background: Unregister/Stop до или без epoch штампует кисть **старой** темы; экземпляр часто переживает unload → после смены стиля без платформы тултип остаётся тёмным/светлым «как при захвате».
-- Cold path (epoch off): только `ClearValue(Background)` — без `SetValue(original)`. Chrome (Border*/Shadow/CR) по-прежнему `SetValue(originals)`.
+- After `RecaptureAfterThemeChange`, `m_themePreferNeutralRestore` makes Stop restore
+  use `ClearValue(Background)` + Neutral ThemeResource Acrylic (as for Overflow
+  Border / Tray Menu).
+- Do **not** `SetValue(originalBackground)` on ToolTip Background: Unregister/Stop
+  before or without an epoch stamps a brush from the **old** theme. The instance
+  often survives unload, leaving the tooltip in the captured light/dark appearance
+  after a style change with the platform stopped.
+- Cold path (epoch off): `ClearValue(Background)` only, without
+  `SetValue(original)`. Chrome (Border*/Shadow/CR) still uses `SetValue(originals)`.
 
-**Потоковая модель:** sync VTC + `SizeChanged` для углов после layout; `weak_ptr` + `shutdown` на reload; restore ≤250 мс.
+**Threading model:** sync VTC + SizeChanged for corners after layout; `weak_ptr` +
+`shutdown` on reload; restore ≤250 ms.
 
-## Смежные окна: Taskbar MenuFlyout (`TaskbarCompat`)
+## Related surface: Taskbar MenuFlyout (`TaskbarCompat`)
 
-Контекстные меню трея и кнопки Пуск (`Xaml_WindowedPopupClass` host, WUX `MenuFlyoutPresenter`) — тот же IXDE/TAP, что и трей.
+Tray and Start-button context menus (`Xaml_WindowedPopupClass` host,
+WUX `MenuFlyoutPresenter`) use the same IXDE/TAP session as the taskbar.
 
-| Слой | Роль |
-|------|------|
-| `kHardList` | `Xaml_WindowedPopupClass` остаётся exempt (без Root/SWCA). |
-| Загрузка | TaskbarCompat после Tray-аттача; process-wide VTC. |
-| VTC | Тип `Windows.UI.Xaml.Controls.MenuFlyoutPresenter` → `TrayMenuFlyoutPanelRegistry`. |
-| Цели | Дочерний `Border`: Background / Border* / CornerRadius / Shadow; Presenter Background → Transparent + тот же CornerRadius. **Не** `GetElementVisual` на Presenter. |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Menu\*` (fallback `Tray\Xaml\*`). |
-| Углы | Как у ToolTip; CornerRadius после `SizeChanged` (layout > 0). Только XAML — **без** DWM на host HWND (ломает shadow insets UWP). |
-| Restore | **Один** путь: `RestorePanelVisuals` (Border + Presenter CR/BG). Stop и live XAML→DWM — без дублирующих stub-веток; async читает live `paintPathXaml`. |
+| Layer | Role |
+|---|---|
+| `kHardList` | `Xaml_WindowedPopupClass` remains exempt (no Root/SWCA). |
+| Loading | TaskbarCompat loads after Tray attach; process-wide VTC. |
+| VTC | Type `Windows.UI.Xaml.Controls.MenuFlyoutPresenter` → `TrayMenuFlyoutPanelRegistry`. |
+| Targets | Child `Border`: Background / Border* / CornerRadius / Shadow; Presenter Background → Transparent + same CornerRadius. Do **not** call `GetElementVisual` on Presenter. |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Menu\*` (fallback `Tray\Xaml\*`). |
+| Corners | As for ToolTip; set CornerRadius after SizeChanged (layout > 0). XAML only — **no** DWM on host HWND (breaks UWP shadow insets). |
+| Restore | **One** path: `RestorePanelVisuals` (Border + Presenter CR/BG). Stop and live XAML→DWM use the same path, without duplicate stubs; async work reads live `paintPathXaml`. |
 
-**Потоковая модель:** как у ToolTip (SizeChanged для первого показа).
+**Threading model:** as for ToolTip (SizeChanged for first display).
 
-### Контракт Restore (Stop ≡ XAML→DWM)
+### Restore contract (Stop ≡ XAML→DWM)
 
-| Событие | Lifecycle | Вызов |
-|---------|-----------|--------|
-| **Stop** | `shutdown=true`, clear map, Unadvise | `RestoreAllFills` → per-registry `RestoreAll` → тот же `RestorePanelVisuals` |
-| **XAML→DWM** | TAP жив | `ReloadSettingsAndReapply` → `!paintPathXaml` → **тот же** `RestorePanelVisuals` / `RestoreFill` |
+| Event | Lifecycle | Call |
+|---|---|---|
+| **Stop** | `shutdown=true`, clear map, Unadvise | `RestoreAllFills` → per-registry `RestoreAll` → same `RestorePanelVisuals` |
+| **XAML→DWM** | TAP alive | `ReloadSettingsAndReapply` → `!paintPathXaml` → **same** `RestorePanelVisuals` / `RestoreFill` |
 
-Запрещено: отдельный `ClearValue`-stub для HoverFlyout; stale `settingsCopy` в async без re-read пути. Бар: `RestoreFill` при пустом original → `ClearValue(Fill)` (system XAML-backdrop после Stop в DWM-режиме).
+Forbidden: a separate `ClearValue` stub for HoverFlyout; stale `settingsCopy` in
+async work without rereading the path. For the bar, `RestoreFill` with an empty
+original uses `ClearValue(Fill)` (system XAML backdrop after Stop in DWM mode).
 
-## Два пути отрисовки (`Tray\BorderDrawMode`)
+## Two rendering paths (`Tray\BorderDrawMode`)
 
-| Mode | UI (Win11) | Фон | Бордюр | Углы |
-|------|------------|-----|--------|------|
-| **0 = DWM/SWCA** | сегмент «DWM/SWCA» | SWCA на `Shell_*TrayWnd` (`Tray\EffectType` 0–8) | `DWMWA_BORDER_COLOR` | `DWMWA_WINDOW_CORNER_PREFERENCE` |
-| **1 = XAML** | сегмент «XAML» | кисти на `BackgroundFill` / зонах (`Tray\Xaml\EffectType`) | `BackgroundStroke` Fill | XAML `RadiusX/Y` или `CornerRadius` плиток |
+| Mode | UI (Win11) | Background | Border | Corners |
+|---|---|---|---|---|
+| **0 = DWM/SWCA** | “DWM/SWCA” segment | SWCA on `Shell_*TrayWnd` (`Tray\EffectType` 0–8) | `DWMWA_BORDER_COLOR` | `DWMWA_WINDOW_CORNER_PREFERENCE` |
+| **1 = XAML** | “XAML” segment | Brushes on `BackgroundFill` / zones (`Tray\Xaml\EffectType`) | `BackgroundStroke` Fill | XAML `RadiusX/Y` or tile `CornerRadius` |
 
-На **Win10** сегмент-бара нет — только DWM/SWCA (TaskbarCompat не грузится).
+On **Windows 10**, the mode segment is absent; only DWM/SWCA is available
+(TaskbarCompat is not loaded).
 
-### Общие ключи (`Tray\`)
+### Shared keys (`Tray\`)
 
-| Ключ | Смысл |
-|------|--------|
+| Key | Meaning |
+|---|---|
 | `BorderDrawMode` | 0 DWM/SWCA / 1 XAML |
-| `LightMode_GradientColor` / `DarkMode_GradientColor` | Тинт DWM/SWCA |
+| `LightMode_GradientColor` / `DarkMode_GradientColor` | DWM/SWCA tint |
 | `CornerType` | DWM path: 0–3 (Default / Rect / Round / SmallRound) |
-| `LightMode_BorderColor` / `DarkMode_BorderColor`, `NoBorderColor`, legacy `BorderColor` | Цвет бордюра DWM |
+| `LightMode_BorderColor` / `DarkMode_BorderColor`, `NoBorderColor`, legacy `BorderColor` | DWM border color |
 
-### Только XAML (`Tray\Xaml\`) — панель
+### XAML-only panel keys (`Tray\Xaml\`)
 
-| Ключ | Смысл |
-|------|--------|
-| `EffectType` | 0 Disable, 1 Transparent, 2 Solid, 3 Blur, 4 Acrylic, 5 System (оригинальный бэкдроп) |
+| Key | Meaning |
+|---|---|
+| `EffectType` | 0 Disable, 1 Transparent, 2 Solid, 3 Blur, 4 Acrylic, 5 System (original backdrop) |
 | `CornerType` | 0–5: Default / Rect / Round / SmallRound / **Increased** (R = NC system) / **MaxRound** (R = thickness/2) |
-| `SeparateZones` | 0/1 — раздельные плитки (start/widgets, center=Пуск+apps, end/tray); расчёт ведётся по primary/cross axis и поддерживает горизонтальную и вертикальную панель |
-| `LightMode_GradientColor` / `DarkMode_GradientColor` | Тинт XAML; **отсутствие ключа** = системный бэкдроп |
-| `LightMode_BorderColor` / `DarkMode_BorderColor`, `NoBorderColor` | Бордюр XAML; **отсутствие** = системный stroke (после capture). Tint применяется **независимо** от `CornerType`. Pre-capture / GS fallback: ChartView (`Tray` / `Tray\Xaml` / `Tray\Xaml\*`). |
-| `CachedSystemStrokeArgb` | Sample stroke до патча (пишет TaskbarCompat `NoteSystemStrokeArgb`). GS «По умолчанию» для `Tray\Xaml*` пишет этот ARGB (иначе ChartView). При смене visual style / `InvalidateSystemBrushSamples` ключ **удаляется** из HKCU (иначе stale theme → wrong default / Stop restore). |
+| `SeparateZones` | 0/1 — separate tiles (start/widgets, center=Start+apps, end=tray); computed on primary/cross axis and supports horizontal and vertical taskbars |
+| `LightMode_GradientColor` / `DarkMode_GradientColor` | XAML tint; **missing key** = system backdrop |
+| `LightMode_BorderColor` / `DarkMode_BorderColor`, `NoBorderColor` | XAML border; **missing value** = system stroke (after capture). Tint is independent of `CornerType`. Pre-capture / GS fallback: ChartView (`Tray` / `Tray\Xaml` / `Tray\Xaml\*`). |
+| `CachedSystemStrokeArgb` | Sampled stroke before patching (written by TaskbarCompat `NoteSystemStrokeArgb`). GS “Default” for `Tray\Xaml*` writes this ARGB (otherwise ChartView). When visual style changes / `InvalidateSystemBrushSamples` runs, the HKCU value is **deleted** to avoid a stale theme producing the wrong default / Stop restore. |
 
-`System` (и legacy Mica/MicaAlt 5/6): кисть острова без подмены.
+`System` (and legacy Mica/MicaAlt 5/6) uses the island brush without replacement.
 
-### Смежные окна (`Tray\Xaml\{Popup|Preview|Menu|Tooltip}\`)
+### Related surfaces (`Tray\Xaml\{Popup|Preview|Menu|Tooltip}`)
 
-Те же value-имена, что у панели. **Нет value** → читать `Tray\Xaml\*`. GS: страница «Смежные окна» (Pivot) с Taskbar (только XAML path).
+The same value names as the panel apply. If a value is **missing**, read it from
+`Tray\Xaml\*`. In GS, these are on the Taskbar tab of the Related Surfaces Pivot
+(XAML path only).
 
-| Surface | Подключ | Кто применяет |
-|---------|---------|---------------|
+| Surface | Settings branch | Applied by |
+|---|---|---|
 | **Popup** | `Tray\Xaml\Popup` | UICompat: NC / QS / Start / Search chrome; TaskbarCompat: Overflow / InputSwitcher |
-| **Preview** | `Tray\Xaml\Preview` | TaskbarCompat: HoverFlyout (углы + тинт бордюра) |
+| **Preview** | `Tray\Xaml\Preview` | TaskbarCompat: HoverFlyout (corners + border tint) |
 | **Menu** | `Tray\Xaml\Menu` | UICompat MenuFlyout/JumpList/SearchWebView + TaskbarCompat Tray MenuFlyout |
-| **Tooltip** | `Tray\Xaml\Tooltip` | TaskbarCompat: тултипы панели |
+| **Tooltip** | `Tray\Xaml\Tooltip` | TaskbarCompat: taskbar tooltips |
 
-AppContainer map: `Local\GlassPlatform.TrayXamlPolicy.v3` (slots bar + Popup + Menu).
+AppContainer map: `Local\GlassPlatform.TrayXamlPolicy.v3` (slots: bar + Popup +
+Menu).
 
-## XAML border vs stroke (режим XAML)
+## XAML border vs. stroke (XAML mode)
 
-Tint `BorderBrush` / thickness на меню, тултипах, Overflow, InputSwitch, JumpList, HoverFlyout — **не** зависит от `wantCorners` / `CornerType` и от Effect Disable/System. Углы (CR) — при ненулевом CornerType (включая Preview / HoverFlyout).
+Tinting `BorderBrush` / thickness on menus, tooltips, Overflow, InputSwitch, Jump
+List, and HoverFlyout does **not** depend on `wantCorners` / `CornerType` or on
+Effect Disable/System. Corners (CR) are applied when CornerType is nonzero, including
+Preview / HoverFlyout.
 
-| CornerType | Геометрия бордюра (панель) |
-|------------|----------------------------|
-| **0 Default** | Системный `BackgroundStroke` (обычно верхняя кромка); кастомный цвет — Fill/кисть stroke |
-| **1–3** (Rectangle / Round / SmallRound) | Perimeter на `RootGrid` (`BorderThickness=1` + `BorderBrush`); `BackgroundStroke` Collapsed |
+| CornerType | Panel border geometry |
+|---|---|
+| **0 Default** | System `BackgroundStroke` (usually top edge); custom color uses Fill / stroke brush |
+| **1–3** (Rectangle / Round / SmallRound) | Perimeter on `RootGrid` (`BorderThickness=1` + `BorderBrush`); `BackgroundStroke` is Collapsed |
 
 | NoBorderColor | DWM `BORDER_COLOR` | XAML |
-|---------------|--------------------|------|
-| 1 | NONE | без патча stroke / без perimeter |
-| 0 | NONE (`colorUseNone`) | см. таблицу CornerType выше |
+|---|---|---|
+| 1 | NONE | No stroke patch / no perimeter |
+| 0 | NONE (`colorUseNone`) | See CornerType table above |
 
-При **DWM/SWCA** пути XAML stroke скрыт (Fill=0); бордюр рисует DWM.
+On the **DWM/SWCA** path, XAML stroke is hidden (Fill=0); DWM draws the border.
 
-## Порядок apply на `Shell_*TrayWnd`
+## Apply order on `Shell_*TrayWnd`
 
-`ApplyRootSwcaBackdrop` → на потоке трея:
+`ApplyRootSwcaBackdrop` runs on the tray thread:
 
-| Шаг | Действие |
-|-----|----------|
-| 0 | `TaskbarHooks::SyncHooksForTrayPaintPath` — IAT SWCA в `Taskbar.dll` **всегда**: DWM защищает Glass accent; XAML force-clear |
-| 1 | Backdrop: при XAML — SWCA Transparent + `gradientColor=0`; иначе `Tray\EffectType` |
-| 2 | `ApplyBorderEffect`: при XAML — DWM border NONE + `DONOTROUND`; при DWM — CornerType + BorderColor |
+| Step | Action |
+|---|---|
+| 0 | `TaskbarHooks::SyncHooksForTrayPaintPath` — SWCA IAT hook in `Taskbar.dll` **always**: DWM protects Glass accent; XAML force-clears it |
+| 1 | Backdrop: for XAML, SWCA Transparent + `gradientColor=0`; otherwise `Tray\EffectType` |
+| 2 | `ApplyBorderEffect`: for XAML, DWM border NONE + `DONOTROUND`; for DWM, CornerType + BorderColor |
 | 3 | `TaskbarCompat_ReloadSettingsAndReapply` |
-| 4 | Redraw trays (при XAML без `RDW_FRAME`, override `DebugXamlRedrawWithFrame=1`) |
+| 4 | Redraw trays (without `RDW_FRAME` for XAML; override with `DebugXamlRedrawWithFrame=1`) |
 
-### Переключение пути (live)
+### Live path switching
 
-| Переход | Действие |
-|---------|----------|
-| **SWCA → XAML** | IAT остаётся; force SWCA clear (Transparent+grad=0); DWM углы/бордюр off; XAML reload |
-| **XAML → SWCA** | IAT: защита Glass accent; EffectType + DWM углы/бордюр; XAML reload (fill transparent) |
-| **Старт платформы** | `OnTaskbarModuleLoaded`: IAT SWCA на Taskbar.dll |
+| Transition | Action |
+|---|---|
+| **SWCA → XAML** | IAT remains; force-clear SWCA (Transparent+grad=0); turn off DWM corners/border; reload XAML |
+| **XAML → SWCA** | IAT protects Glass accent; apply EffectType + DWM corners/border; reload XAML (fill transparent) |
+| **Platform startup** | `OnTaskbarModuleLoaded`: install SWCA IAT hook on Taskbar.dll |
 
-## Раздельные зоны (`Tray\Xaml\SeparateZones=1`)
+## Separate zones (`Tray\Xaml\SeparateZones=1`)
 
-UI: кнопка «Раздельные зоны» в шапке спойлера «Цвет бордюров» — только Win11 + режим XAML; **disabled**, если gate углов выключен (`CornerType` отсутствует).
+UI: **Separate zones** button in the **Border colors** spoiler header; Windows 11 +
+XAML mode only. Disabled when the corner gate is off (`CornerType` is missing).
 
-Runtime:
+Runtime behavior:
 
-1. Гасить цельный слой: `TaskbarBackground` Opacity=0, `BackgroundFill` Collapsed, `RootGrid.Background`=null.
-2. Bounds: left=Widgets, center=union(Start + точный `TaskListButton`, clip), tray=`SystemTrayFrameGrid`; +padX по бокам (не у краёв панели).
-3. Left/center/tray — overlay-`Border` на `RootGrid` (не патчить `SystemTrayFrameGrid` — ломает содержимое).
-4. Soft-fail при &lt;2 зон → single-tile.
+1. Hide the unified layer: `TaskbarBackground` Opacity=0, `BackgroundFill`
+   Collapsed, `RootGrid.Background`=null.
+2. Bounds: left=Widgets, center=union(Start + exact `TaskListButton`, clip),
+   tray=`SystemTrayFrameGrid`; add `padX` on both sides, not at taskbar edges.
+3. Left/center/tray use overlay `Border`s on `RootGrid`; do not patch
+   `SystemTrayFrameGrid` (it breaks content).
+4. If fewer than two zones are available, soft-fail to a single tile.
 
 ## CornerType
 
 | Index | UI | DWM (`Tray\`) | XAML (`Tray\Xaml\`) |
-|-------|-----|---------------|---------------------|
+|---|---|---|---|
 | 0 | Default | `DWMWCP_DEFAULT` | Radius ≈ 8 |
 | 1 | Rectangle | `DONOTROUND` | 0 |
 | 2 | Round | `ROUND` | 8 |
 | 3 | SmallRound | `ROUNDSMALL` | 4 |
-| 4 | Increased | — (только XAML) | **R = 16** (между Large и MaxRound) |
-| 5 | MaxRound | — (только XAML) | **R = толщина панели / 2** (высота горизонтальной / ширина вертикальной; полукруг по краям) |
+| 4 | Increased | — (XAML only) | **R = 16** (between Large and MaxRound) |
+| 5 | MaxRound | — (XAML only) | **R = taskbar thickness / 2** (horizontal height / vertical width; semicircular ends) |
 
-**Миграция:** schema `Tray\Xaml\CornerTypeSchema`. Layout 0/1 (без Increased): `CornerType=4` → 5. Schema ≥2: `4` = Increased.
+**Migration:** schema `Tray\Xaml\CornerTypeSchema`. Layout 0/1 (without
+Increased): `CornerType=4` → 5. Schema ≥2: `4` = Increased.
 
-**Ключа нет** (gate off) ≠ Default. SeparateZones при отсутствии ключа углов выключены. На **XAML** пути DWM corner HWND всегда `DONOTROUND` (скругление на RootGrid/зонах). Legacy: если `Tray\Xaml\CornerType` нет — читается `Tray\CornerType`.
+**Missing key** (gate off) ≠ Default. SeparateZones is disabled when the corner
+key is missing. On the **XAML** path the DWM corner preference for the HWND is
+always `DONOTROUND` (rounding is applied on RootGrid/zones). Legacy fallback: if
+`Tray\Xaml\CornerType` is missing, read `Tray\CornerType`.
 
-## Политика OpenGlass
+## OpenGlass policy
 
-**Runtime:** по реестру. **UI:** info-баннер; сегмент DWM/SWCA|XAML **не** блокируется политикой OG.
+**Runtime:** controlled by registry. **UI:** an information banner; OpenGlass policy
+does **not** disable the DWM/SWCA|XAML mode segment.
 
-### Debug registry (Tray)
+### Debug registry keys (Tray)
 
-| Ключ | Значение | Назначение |
-|------|----------|------------|
-| `DebugXamlRedrawWithFrame` | 1 | Вернуть `RDW_FRAME` при XAML redraw |
-| `DebugXamlStrokeMode` | 0/1/2 | A/B геометрии stroke |
+| Key | Value | Purpose |
+|---|---|---|
+| `DebugXamlRedrawWithFrame` | 1 | Restore `RDW_FRAME` for XAML redraw |
+| `DebugXamlStrokeMode` | 0/1/2 | A/B stroke geometry |
 | `DebugXamlStrokeInset` | px | Override inset |
 
-## Live-reload (GlassSettings → GlassCompat)
+## Live reload (GlassSettings → GlassCompat)
 
-| Действие UI | ReloadRender flags |
-|-------------|-------------------|
-| EffectType (DWM), CornerType (DWM), градиент (DWM) | `TaskbarSwca` |
+| UI action | ReloadRender flags |
+|---|---|
+| EffectType (DWM), CornerType (DWM), gradient (DWM) | `TaskbarSwca` |
 | BorderDrawMode, SeparateZones, XAML EffectType/tint/corners | `TaskbarBoth` |
 | BorderColor preview/commit (XAML) | `TaskbarXaml` |
 | BorderColor (DWM) | `TaskbarSwca` |
 
-## LightMode_* / DarkMode_* в `Tray\` / `Tray\Xaml*`
+## LightMode_* / DarkMode_* in `Tray\` / `Tray\Xaml*`
 
-Активная ветка для панели и смежных (TaskbarCompat / UICompat / `TrayXamlPolicy` map) —
-`ThemeHelper::IsTrayXamlDarkMode()`: uxtheme `#132` (`ShouldAppsUseDarkMode`), fallback
-`Personalize\AppsUseLightTheme==0`. Не `#139` (в host/AppContainer часто false при dark) и
-не `COLOR_WINDOW` (тот остаётся для Root/Menu BWM-ключей).
+The active light/dark-mode branch for the taskbar and related surfaces (TaskbarCompat
+/ UICompat / `TrayXamlPolicy` map) uses `ThemeHelper::IsTrayXamlDarkMode()`:
+uxtheme `#132` (`ShouldAppsUseDarkMode`), falling back to
+`Personalize\AppsUseLightTheme==0`. Do not use `#139` (often false in host /
+AppContainer even in dark mode) or `COLOR_WINDOW` (still used for Root/Menu BWM keys).
