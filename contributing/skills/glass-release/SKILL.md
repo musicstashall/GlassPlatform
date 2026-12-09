@@ -1,142 +1,157 @@
 ---
 name: glass-release
-description: Публикация штатным скриптом после сверки кода, документации Решения, Wiki, сайта и согласования журнала.
+description: Publish with the standard script after auditing code, Solution documentation, Wiki, website, and approving changelog text.
 ---
 
-# Публикация: правило для локального агента
+# Publishing: local-agent procedure
 
-Для **нового полного комплекта** вся техническая публикация выполняется
-`GlassSetup/scripts/Publish-GlassBundle.ps1`. Не воспроизводить его шаги вручную.
-Применять при явном поручении пользователя выпустить уже собранный комплект.
-Само слияние PR не разрешает публикацию.
+For a **new complete bundle**, all technical publishing must be done by
+`GlassSetup/scripts/Publish-GlassBundle.ps1`. Do not reproduce its steps manually.
+Use it only when the user explicitly asks to publish an already-built bundle.
+Merging a PR does not authorize publication.
 
-Для многоэтапной задачи веди краткий журнал действий/результатов, техническое
-обоснование решений и матрицу проверок в `.agent-temp/<task>/`. Фиксируй факты и
-инженерное rationale, а не скрытые внутренние рассуждения. Каталог игнорируется
-Git: его содержимое не включать в коммит, push, PR или слияние. Перед завершением
-сверь матрицу с фактически выполненными проверками; постоянные тесты/документы
-храни вне этой временной папки.
+For multi-stage tasks, keep a brief action/results log, technical decision rationale,
+and verification matrix in `.agent-temp/<task>/`. Record facts and engineering
+rationale, not hidden internal reasoning. The directory is ignored by Git; do not
+include its contents in a commit, push, PR, or merge. Before finishing, reconcile
+the matrix with checks actually performed; keep permanent tests/documents outside
+the temporary directory.
 
-## Обязательная сверка документации перед каждой публикацией
+## Language policy
 
-Этот этап выполняется **до запуска публикации**, а не после выпуска. Относится
-ко всем агентам, готовящим выпуск; право технически опубликовать комплект не
-разрешает автоматически менять Wiki или сайт.
+Keep internal reasoning in English and do not expose private reasoning. Write
+scripts and tests in English, including their names, comments, descriptions, and
+messages. Preserve exact existing identifiers, commands, and localized product
+strings when a test or script must refer to them. Plans shown to the user and all
+user-facing responses must be **in Russian only**. Changelog entries remain in
+Russian as required by the glass-changelog skill.
 
-Порядок строго односторонний: **реализация в коде → техническая документация
-Решения → документация Wiki и сайта**. Нельзя подгонять код под устаревшую страницу
-или считать Wiki/сайт доказательством реализованного поведения.
+## Mandatory documentation audit before every release
 
-1. Определить целевой коммит выпуска. Проверить соответствующие README модулей,
-   `ARCHITECTURE.md`, технические документы в `docs/` и каталогах проектов
-   фактическому поведению этого кода: архитектуре, составу компонентов, установке,
-   обновлению, настройкам, поддерживаемым системам и ограничениям. Сначала привести
-   документацию **в репозитории Решения** в соответствие реализации по обычному
-   workflow. Не описывать планы как готовые функции, не убирать честные ограничения
-   проверок. Замороженные зоны без отдельного разрешения не редактировать.
-2. Затем прочитать актуальную документацию [Wiki](https://github.com/musicstashall/GlassPlatform/wiki)
-   и страницу [«Документация» на сайте Glass Platform](https://glass-platform.ru/docs.html).
-   Сопоставить их с уже выверенной технической документацией Решения. Проверять
-   содержание, а не только наличие ссылок или даты: устаревшие/пропущенные сведения,
-   противоречия, технические схемы, названия компонентов и параметры. Учесть весь
-   затронутый технический материал, не ограничиваться Changelog или последним PR.
-3. Если нужны изменения **в Wiki или на сайте**, до их внесения сообщить пользователю:
-   - какая конкретно страница/секция расходится с документацией Решения;
-   - какое поведение подтверждено кодом и где оно описано в документации Решения;
-   - точный предлагаемый текст/замену, а для схем — конкретные изменения схемы;
-   - где нужна правка (Wiki, сайт или оба) и кто может её выполнить.
-   Получить явное согласование этих правок. Поручение выпустить релиз, согласование
-   журнала изменений или приёмка кода не заменяют согласования документации Wiki/сайта.
-4. После согласования внести разрешённые изменения и повторно сверить результат.
-   **Сайт могут править только локальные агенты.** Облачный агент может проверить
-   сайт и подготовить предложения, но не редактирует исходники сайта, не делает
-   PR с такими правками, не развёртывает сайт и не обходит запрет через иной инструмент.
-   Для сайта передать локальному агенту согласованный текст и список страниц/секций;
-   не заявлять выполнение без подтверждения. Для Wiki также требуется согласование,
-   хотя само ограничение «только локальный агент» относится именно к сайту.
-5. Если источник недоступен, нет прав или локальный агент ещё не применил правки,
-   честно указать, что именно осталось непроверенным/несинхронизированным. Не заменять
-   чтение действующей страницы предположением или одним просмотром локальных исходников.
-   При существенном расхождении или невозможности завершить сверку приостановить
-   публикацию и запросить решение пользователя; не продолжать молча.
+Perform this step **before starting publication**, not after release. It applies to
+all agents preparing a release; technical permission to publish a bundle does not
+automatically authorize changes to the Wiki or website.
 
-В отчёте разделять три результата: документация Решения, Wiki, сайт —
-«соответствует / исправлено и перепроверено / ожидает согласования или локального
-агента / не проверено (причина)». Это отдельная проверка от Unreleased.
-Скрипт публикации её не выполняет. После правок документации сохранить и отправить
-изменения по правилам репозитория; перед запуском дерево должно быть чистым,
-целевой коммит на GitHub — включать эти изменения. Новую сборку ради документации
-не запускать; если выяснилось, что артефакты не соответствуют целевому коду,
-остановиться и сообщить пользователю.
+The order is strictly one-way: **implementation in code → Solution technical
+documentation → Wiki and website documentation**. Do not adapt code to an outdated
+page or treat the Wiki/website as proof of implemented behavior.
+
+1. Determine the target release commit. Check that the relevant module READMEs,
+   `ARCHITECTURE.md`, and technical documents in `docs/` and project directories
+   match this code's actual behavior: architecture, component set, installation,
+   updates, settings, supported systems, and limitations. First bring the
+   documentation **in the Solution repository** into agreement with the
+   implementation through the normal workflow. Do not describe plans as completed
+   features or remove honest testing limitations. Do not edit frozen areas without
+   separate authorization.
+2. Then read the current [Wiki](https://github.com/musicstashall/GlassPlatform/wiki)
+   and the [Documentation page on the Glass Platform website](https://glass-platform.ru/docs.html).
+   Compare them against the already-verified Solution technical documentation.
+   Check content, not only link presence or dates: outdated/missing information,
+   contradictions, technical diagrams, component names, and settings. Cover all
+   affected technical material; do not limit the review to the Changelog or latest
+   PR.
+3. If changes are needed **in the Wiki or on the website**, before editing tell the
+   user:
+   - which specific page/section differs from the Solution documentation;
+   - what behavior is confirmed by code and where it is documented in the Solution;
+   - the exact proposed wording/replacement, and specific diagram changes if needed;
+   - where the change belongs (Wiki, website, or both) and who can make it.
+
+   Obtain explicit approval for these changes. A release request, changelog approval,
+   or code acceptance does not replace approval for Wiki/website documentation.
+4. After approval, make only the authorized changes and recheck the result.
+   **Only local agents may edit the website.** A cloud agent may review the site and
+   prepare suggestions but must not edit its source, create a PR with website
+   changes, deploy the site, or bypass this restriction through another tool. Pass
+   the approved wording and list of pages/sections to a local agent; do not claim
+   completion without confirmation. Wiki changes also require approval, although
+   the “local agent only” restriction applies specifically to the website.
+5. If a source is unavailable, permissions are missing, or a local agent has not
+   applied the edits, state exactly what remains unverified/unsynchronized. Do not
+   substitute assumptions or a review of local source files for reading the live
+   page. If a material discrepancy exists or the audit cannot be completed, pause
+   publication and ask the user how to proceed; do not continue silently.
+
+In the report, separate the three results — Solution documentation, Wiki, and
+website — as “matches / corrected and rechecked / awaiting approval or local agent /
+not checked (reason).” This audit is separate from Unreleased. The publishing
+script does not perform it. Save and push documentation changes under repository
+rules; before running publication, the working tree must be clean and the target
+commit on GitHub must include them. Do not start a new build just for documentation.
+If artifacts do not match the target code, stop and tell the user.
 
 ## Commit message language
 
 Write every commit subject and body in English. Do not rewrite existing commit
 history merely to translate old commit messages.
 
-## До запуска
+## Before starting
 
-Сначала выполнить сверку документации выше, затем:
+First complete the documentation audit above, then:
 
-1. Прочитать [glass-changelog](../glass-changelog/SKILL.md). Выполнить обязательную
-   сверку всего Unreleased с целевым коммитом и последним опубликованным тегом
-   (Шаг 5 в glass-changelog). Найти отменённые/деградировавшие/изменившиеся
-   результаты. Согласовать с пользователем любые изменения текста журнала;
-   не публиковать при неустранённых расхождениях.
-2. Уточнить номер выпуска, если он не задан. Номер должен соответствовать готовым
-   артефактам, а не выбираться ради обхода ошибки «тег существует». Не менять версии
-   и не запускать новую сборку ради публикации.
-3. Убедиться, что Windows-проверки готового подписанного комплекта выполнены;
-   если нет — сообщить об этом и запросить решение, не заявлять успех проверки.
-   Рабочее дерево должно быть чистым, целевой коммит — отправлен на GitHub.
-4. Подготовить согласованное краткое резюме (2–5 пунктов, до 3000 символов) в UTF-8,
-   например `.claude/tmp/release-summary.md`. Важные предупреждения не прятать в Wiki.
-   Нужна непустая страница `Changelog-Unreleased.md`; будущую страницу версии
-   `Changelog-<версия>.md` вручную не создавать.
-5. Нужны Windows PowerShell 5.1+, Git и авторизованный GitHub CLI с правом записи
-   в релизы и Wiki. Нет доступа — остановиться, не просить секреты в чате.
+1. Read [glass-changelog](../glass-changelog/SKILL.md). Perform the mandatory audit
+   of all Unreleased entries against the target commit and latest published tag
+   (Step 5 in glass-changelog). Find reverted, degraded, or changed results. Get
+   user approval for any changelog wording changes; do not publish with unresolved
+   discrepancies.
+2. Confirm the release number if it was not provided. It must match the ready
+   artifacts, not be chosen to work around an “tag exists” error. Do not change
+   versions or start a new build for publishing.
+3. Confirm that Windows checks for the completed signed bundle have been run. If
+   not, report that and ask the user what to do; do not claim the checks passed.
+   The working tree must be clean and the target commit pushed to GitHub.
+4. Prepare an approved short summary (2–5 items, up to 3000 characters) in UTF-8,
+   for example `.claude/tmp/release-summary.md`. Do not hide important warnings in
+   the Wiki. `Changelog-Unreleased.md` must be nonempty; do not manually create the
+   future `Changelog-<version>.md` page.
+5. Windows PowerShell 5.1+, Git, and an authenticated GitHub CLI with release and
+   Wiki write access are required. If access is unavailable, stop; never ask for
+   secrets in chat.
 
-## Запуск
+## Run
 
-См. [GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта](GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта)
-для полных команд: `-CheckOnly` проверка, затем запуск без флага, параметры
-`-BuildNumber`, `-SummaryFile`, `-PackageDirectory`, `-TargetCommit`.
-Интерактивный вариант: `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
+See [Automated publication of a new full bundle](../../../GlassSetup/docs/release-publish.md#automated-publication-of-a-new-full-bundle)
+for complete commands: run the `-CheckOnly` check first, then run without the flag;
+parameters include `-BuildNumber`, `-SummaryFile`, `-PackageDirectory`, and
+`-TargetCommit`.
+Interactive form: `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
 
-Подтвердить показанный полный тег только если он соответствует поручению.
-По умолчанию файлы — `Build\GlassSetup\Release`, коммит — HEAD.
+Confirm the displayed full tag only if it matches the user's request. By default,
+files are taken from `Build\GlassSetup\Release`, and the commit is HEAD.
 
-## Что НЕ делать вручную
+## Do NOT do manually
 
-См. [GlassSetup/docs/release-publish.md](GlassSetup/docs/release-publish.md) (разделы
-«Каталог», «Порядок загрузки», «Автоматическая публикация»): не создавать
-черновик/тег через `gh release create`, не загружать файлы по одному, не обходить
-проверки подписей/версий/SHA-256/чистоты дерева/Wiki, не собирать/подписывать/
-запускать/останавливать платформу, не переносить записи вручную — скрипт создаёт
-`Changelog-<версия>.md`, очищает `Changelog-Unreleased.md`, обновляет навигацию
-одним коммитом после публикации. Не перезаписывать старый релиз, не удалять теги,
-не использовать clobber/force. Не считать CheckOnly публикацией.
+See [GlassSetup/docs/release-publish.md](../../../GlassSetup/docs/release-publish.md)
+(“Directory”, “Upload order”, and “Automated publishing” sections). Do not create a
+draft/tag with `gh release create`, upload files one at a time, bypass signature,
+version, SHA-256, clean-tree, or Wiki checks, build/sign/start/stop the platform, or
+move entries manually. The script creates `Changelog-<version>.md`, clears
+`Changelog-Unreleased.md`, and updates navigation in one commit after publication.
+Do not overwrite an old release, delete tags, or use clobber/force. Do not treat
+CheckOnly as publication.
 
-## Ошибки и завершение
+## Errors and completion
 
-При любой ошибке сначала проверить состояние релиза на GitHub. Не повторять
-публикацию вслепую: сетевой сбой мог произойти уже после фактического выпуска.
-Если релиз публичен, а Wiki не завершена — использовать только напечатанную
-скриптом команду `Complete-GlassChangelog.ps1` с **исходной** ревизией Wiki.
-При конфликте Wiki сверить изменения и согласовать ручное исправление текста;
-не подставлять новый SHA наугад и не делать force-push.
+On any error, first check the release state on GitHub. Do not blindly retry
+publishing: the network failure may have occurred after the release was actually
+created. If the release is public but the Wiki update is incomplete, use only the
+`Complete-GlassChangelog.ps1` command printed by the script, with the **original**
+Wiki revision. On Wiki conflicts, review the changes and agree on a manual text fix;
+do not guess a new SHA or force-push.
 
-Инструкция восстановления: [release-publish.md](../../../GlassSetup/docs/release-publish.md#завершение-предрелизного-журнала-и-восстановление).
-Обслуживание отдельных файлов **уже существующего** выпуска — отдельная задача:
-обычный скрипт нового комплекта этого не делает. Остановиться и уточнить объём
-явного разрешения, а не автоматически применять старые инструкции замены assets.
+Recovery instructions:
+[release-publish.md](../../../GlassSetup/docs/release-publish.md#completing-the-prerelease-changelog-and-recovery).
+Servicing individual files in an **existing** release is a separate task; the
+normal new-bundle script does not do that. Stop and clarify the scope of explicit
+authorization instead of automatically applying old asset-replacement instructions.
 
-В конце сообщить ссылку на выпуск, тег/целевой коммит, результат проверок и статус
-Wiki (завершена / нужна синхронизация), а также отдельные результаты сверки
-документации Решения, Wiki и сайта. Удалить только созданные агентом временные
-резюме/клоны/скачивания; пользовательские артефакты и нужные логи не удалять.
+At the end, report the release link, tag/target commit, check results, Wiki status
+(complete / synchronization needed), and the separate audit results for Solution
+documentation, Wiki, and website. Remove only temporary summaries/clones/downloads
+created by the agent; do not remove user artifacts or required logs.
 
-## Локальное исполнение (Windows)
+## Local execution (Windows)
 
-Полные шаги выполнения на Windows см. в локальном скилле:
-[.kilo/skills/glass-release-local/SKILL.md](.kilo/skills/glass-release-local/SKILL.md)
+For the complete Windows execution steps, see the local skill
+`.kilo/skills/glass-release-local/SKILL.md` (not stored in this repository).
