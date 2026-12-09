@@ -1,68 +1,68 @@
-# GlassSettings — тултипы (WinUI 3)
+# GlassSettings — Tooltips (WinUI 3)
 
-Acrylic-тултипы поверх системного или SWCA-материала окна. Строки UI — [GlassSettings-localization.md](GlassSettings-localization.md).
-
----
-
-## Проблема WinUI 3
-
-Стандартный `ToolTip` в WinUI 3 рисуется **сплошным** фоном; `AcrylicInAppFillColorDefaultBrush` в popup без `SystemBackdrop` даёт fallback-цвет без размытия. В WinUI 2 у tooltip был acrylic через UWP.
-
-Implicit `Style` без `BasedOn="{StaticResource DefaultToolTipStyle}"` **ломает** шаблон: пропадают скругления и корректный layout.
-
-`EventSetter` в WinUI 3 **не поддерживается** — хук `Loaded`/`Opened` только из code-behind.
+Acrylic tooltips over the window's system or SWCA material. UI strings are documented in [GlassSettings-localization.md](GlassSettings-localization.md).
 
 ---
 
-## Файлы
+## WinUI 3 limitation
 
-| Файл | Назначение |
-|------|------------|
-| [`GlassSettings/Services/GlassSettingsToolTipService.cs`](../../GlassSettings/Services/GlassSettingsToolTipService.cs) | Единая точка `SetToolTip`; backdrop на popup |
-| [`GlassSettings/Themes/GlassSettingsToolTip.xaml`](../../GlassSettings/Themes/GlassSettingsToolTip.xaml) | Стиль, шаблон без `FadeInThemeAnimation`, ресурсы `ToolTipBackgroundBrush` |
+The standard WinUI 3 `ToolTip` is drawn with an **opaque** background; `AcrylicInAppFillColorDefaultBrush` in a popup without `SystemBackdrop` falls back to a solid color without blur. In WinUI 2, tooltips had Acrylic through UWP.
+
+An implicit `Style` without `BasedOn="{StaticResource DefaultToolTipStyle}"` **breaks** the template: rounded corners and correct layout are lost.
+
+`EventSetter` is **not supported** in WinUI 3 — hook `Loaded` / `Opened` from code-behind only.
+
+---
+
+## Files
+
+| File | Purpose |
+|---|---|
+| [`GlassSettings/Services/GlassSettingsToolTipService.cs`](../../GlassSettings/Services/GlassSettingsToolTipService.cs) | Single `SetToolTip` entry point; applies popup backdrop |
+| [`GlassSettings/Themes/GlassSettingsToolTip.xaml`](../../GlassSettings/Themes/GlassSettingsToolTip.xaml) | Style, template without `FadeInThemeAnimation`, `ToolTipBackgroundBrush` resources |
 | [`GlassSettings/App.xaml`](../../GlassSettings/App.xaml) | Merged dictionary `Themes/GlassSettingsToolTip.xaml` |
 
 ---
 
 ## API
 
-**Всегда** использовать `GlassSettingsToolTipService.SetToolTip`, не `ToolTipService.SetToolTip` напрямую:
+**Always** use `GlassSettingsToolTipService.SetToolTip`, not `ToolTipService.SetToolTip` directly:
 
 ```csharp
 GlassSettingsToolTipService.SetToolTip(button, GlassSettingsResources.Get("Main_BackToolTip"));
 ```
 
-Строка оборачивается в `ToolTip { Content = text }` с хуками. Эквивалент XAML из документации Microsoft:
+The string is wrapped in `ToolTip { Content = text }` with hooks. The equivalent XAML from Microsoft documentation is:
 
 ```xml
 <Button Content="…" ToolTipService.ToolTip="Simple ToolTip" />
 ```
 
-— в коде проекта для acrylic нужен сервис (или явный `ToolTip` через сервис).
+— in this project, Acrylic requires the service (or an explicit `ToolTip` created through the service).
 
 ---
 
-## Как работает acrylic
+## How Acrylic is applied
 
-1. **Стиль** — `BasedOn="{StaticResource DefaultToolTipStyle}"`, свой `ControlTemplate` без fade-анимации (фон и текст появляются сразу, без «прорисовки» текста).
-2. **`Loaded`** — найти родительский `Popup` (`GetParent` или `GetOpenPopupsForXamlRoot`), назначить `SystemBackdrop = DesktopAcrylicBackdrop` и сделать фон tooltip прозрачным. `ShouldConstrainToRootBounds` не меняется: к этому моменту popup уже открыт.
-3. **`Opened`** — fallback, если popup ещё не был доступен на `Loaded`.
-4. **`Closed`** — восстановить тематическую in-app Acrylic-кисть через `WindowBackdropService.GetAcrylicInAppChromeBrush` (защита от «залипшего» прозрачного фона при переиспользовании экземпляра).
+1. **Style** — `BasedOn="{StaticResource DefaultToolTipStyle}"`, with a custom `ControlTemplate` and no fade animation (background and text appear immediately, without text “drawing in”).
+2. **`Loaded`** — find the parent `Popup` (`GetParent` or `GetOpenPopupsForXamlRoot`), assign `SystemBackdrop = DesktopAcrylicBackdrop`, and make the tooltip background transparent. Do not change `ShouldConstrainToRootBounds`: the popup is already open at this point.
+3. **`Opened`** — fallback if the popup was not available during `Loaded`.
+4. **`Closed`** — restore the themed in-app Acrylic brush through `WindowBackdropService.GetAcrylicInAppChromeBrush` (prevents a transparent background from “sticking” when an instance is reused).
 
-Не кэшировать флаг «backdrop уже применён» на `ToolTip` между показами — каждый раз новый `Popup`.
-
----
-
-## Анти-паттерны
-
-- Implicit `Style TargetType="ToolTip"` **без** `DefaultToolTipStyle` — пустой/дефолтный вид.
-- `Application.RequestedTheme` в runtime при смене `.theme` извне — см. `WindowThemeBootstrap` (только `RootGrid.RequestedTheme` после старта).
-- Polling по `PointerMoved` + `GetOpenPopupsForXamlRoot` — задержка 1–2 с до backdrop.
-- `Background = Transparent` до создания `SystemBackdrop` — случайный полностью прозрачный tooltip.
+Do not cache a “backdrop already applied” flag on `ToolTip` across displays — a new `Popup` is created each time.
 
 ---
 
-## Связанные темы
+## Anti-patterns
 
-- Материал окна и прозрачный shell: [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md) и override `NavigationView` в [`GlassSettingsNavigationChrome.xaml`](../../GlassSettings/Themes/GlassSettingsNavigationChrome.xaml).
-- Fade при прокрутке контента (OpacityMask): [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml), [`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs).
+- Implicit `Style TargetType="ToolTip"` **without** `DefaultToolTipStyle` — blank/default appearance.
+- Changing `Application.RequestedTheme` at runtime when `.theme` changes externally — see `WindowThemeBootstrap` (only `RootGrid.RequestedTheme` after startup).
+- Polling `PointerMoved` + `GetOpenPopupsForXamlRoot` — delays backdrop application by 1–2 seconds.
+- Setting `Background = Transparent` before creating `SystemBackdrop` — may produce a fully transparent tooltip.
+
+---
+
+## Related topics
+
+- Window material and transparent shell: [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md) and the `NavigationView` override in [`GlassSettingsNavigationChrome.xaml`](../../GlassSettings/Themes/GlassSettingsNavigationChrome.xaml).
+- Fade at the content scroll edge (OpacityMask): [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml), [`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs).

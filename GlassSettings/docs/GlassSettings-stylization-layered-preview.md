@@ -1,75 +1,71 @@
-# GlassSettings — каскадное превью «Стилизация»
+# GlassSettings — Layered “Stylization” Preview
 
-Главное превью в левом верхнем углу страницы **«Стилизация»** (`DwmThemeDetailPage`,
-breadcrumb `Dwm_HubTheme` — **не** «Визуальные стили»/`VisualStylesPage`). Показывает
-текущую конфигурацию темы как стопку из 5 каскадных слоёв с 3D-тенью, названием и
-тултипом-именем файла на каждом слое.
+The main preview in the upper-left of the **Stylization** page (`DwmThemeDetailPage`, breadcrumb `Dwm_HubTheme` — **not** “Visual Styles” / `VisualStylesPage`). It shows the current theme configuration as a stack of five cascading layers with a 3D shadow, title, and filename tooltip on each layer.
 
-**Crossfade обоев и стекла:** [GlassSettings-wallpaper-preview-crossfade.md](GlassSettings-wallpaper-preview-crossfade.md).
+**Wallpaper and glass crossfade:** [GlassSettings-wallpaper-preview-crossfade.md](GlassSettings-wallpaper-preview-crossfade.md).
 
-## Слои (снизу вверх)
+## Layers (bottom to top)
 
-| # | Слой | Источник (custom) | Источник по умолчанию |
-|---|------|-------------------|------------------------|
-| 1 | Обои | — | текущие обои рабочего стола (`CurrentWallpaperResolver` + shared pipeline `DisplayWallpaper`) |
-| 2 | Стекло | — | **blur + glow (Win7) + tint** из shared pipeline «Композиции» (см. ниже) |
-| 3 | Отражение | реестр `CustomThemeReflection` | PNG-ресурс **102** (`"PNG"`) из `OpenGlass.dll` — **первая плитка** коллекции |
-| 4 | Материал | реестр `CustomThemeMaterial` | RCDATA-ресурс **2000** (`"#10"`) из системного `Windows.UI.Xaml.Controls.dll` |
-| 5 | Окно | реестр `CustomThemeAtlas` (+legacy `AtlasThemeImage`) | атлас **текущего визуального стиля** через theme API |
+| # | Layer | Custom source | Default source |
+|---|---|---|---|
+| 1 | Wallpaper | — | Current desktop wallpaper (`CurrentWallpaperResolver` + shared `DisplayWallpaper` pipeline) |
+| 2 | Glass | — | **Blur + glow (Win7) + tint** from the shared “Composition” pipeline (see below) |
+| 3 | Reflection | `CustomThemeReflection` registry value | PNG resource **102** (`"PNG"`) from `OpenGlass.dll` — the collection's **first tile** |
+| 4 | Material | `CustomThemeMaterial` registry value | RCDATA resource **2000** (`"#10"`) from the system `Windows.UI.Xaml.Controls.dll` |
+| 5 | Window | `CustomThemeAtlas` registry value (+ legacy `AtlasThemeImage`) | Atlas for the **current visual style** through the theme API |
 
-Каждый слой меньше предыдущего на **30 px** снизу и справа (`Inset`), общий верхний-левый
-угол. Слой приподнят по `Translation` Z и отбрасывает `ThemeShadow` на нижние.
+Each layer is **30 px** smaller than the previous one at the bottom and right (`Inset`), sharing the same upper-left corner. Layers are raised using Z `Translation` and cast a `ThemeShadow` onto the layers below.
 
-### Слой «Стекло»
+### Glass layer
 
-Не использует `PreviewGlassAcrylicBrush`. Собирается как на hero «Композиции»:
+Does not use `PreviewGlassAcrylicBrush`. It is built like the “Composition” hero preview:
 
-- **Vista** (`GlassType` ≠ 1): gaussian blur + flat tint активного стекла (`ColorizationColor` + `GlassOpacity` через `CompositionPreviewRegistryStates`).
-- **Win7 Aero**: blur (`ColorizationBlurBalance`) + glow (afterglow) + tint (`ColorizationColorBalance`).
+- **Vista** (`GlassType` ≠ 1): Gaussian blur + flat tint from the active glass (`ColorizationColor` + `GlassOpacity` via `CompositionPreviewRegistryStates`).
+- **Windows 7 Aero:** blur (`ColorizationBlurBalance`) + glow (afterglow) + tint (`ColorizationColorBalance`).
 
-Pipeline: [`CompositionWallpaperPipelineBuilder`](../../GlassSettings/Services/CompositionWallpaperPipelineBuilder.cs) **316×168**; cache hit — [`CompositionWallpaperLayersCache`](../../GlassSettings/Services/CompositionWallpaperLayersCache.cs).
+Pipeline: [`CompositionWallpaperPipelineBuilder`](../../GlassSettings/Services/CompositionWallpaperPipelineBuilder.cs), size **316×168**; cache hit through [`CompositionWallpaperLayersCache`](../../GlassSettings/Services/CompositionWallpaperLayersCache.cs).
 
-**Смена обоев:** [`ApplyCombinedPipelineSnapshot`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs) — blur, glow и `DisplayWallpaper` crossfade **синхронно** (500 ms). Отдельный decode обоев из cache **до** pipeline не применяется.
+**Wallpaper change:** [`ApplyCombinedPipelineSnapshot`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs) crossfades blur, glow, and `DisplayWallpaper` **synchronously** (500 ms). A separate wallpaper decode from cache **before** the pipeline is not used.
 
-### Слой «Отражение»
+### Reflection layer
 
-Текстура **не масштабируется**: `ImageBrush` + `Stretch=None`, `AlignmentX/Y=Left/Top`, clip = габарит слоя каскада (верхний левый угол, 1:1). Прозрачность — `ColorizationGlassReflectionIntensity` (gate).
+The texture is **not scaled**: `ImageBrush` + `Stretch=None`, `AlignmentX/Y=Left/Top`, clipped to the cascade layer bounds (upper-left origin, 1:1). Opacity is controlled by `ColorizationGlassReflectionIntensity` (gate).
 
-## Коллекции отражения и материала
+## Reflection and material collections
 
-| Аспект | Отражение | Материал |
-|--------|-----------|----------|
-| Default-плитка | PNG **102** из OG, первая в списке | RCDATA **2000**, первая в списке |
-| Выбор default | удаляет `CustomThemeReflection` из реестра; галочка на default | аналогично `CustomThemeMaterial` |
-| Gate OFF | удаляет custom + `ColorizationGlassReflectionIntensity`; слой скрыт в превью | удаляет custom + `MaterialOpacity` |
-| Layout сетки | ширина по `maxColumns` (до 5), выравнивание с material | то же |
+| Aspect | Reflection | Material |
+|---|---|---|
+| Default tile | PNG **102** from OG, first in list | RCDATA **2000**, first in list |
+| Selecting default | Removes `CustomThemeReflection` from registry; checks the default item | Same for `CustomThemeMaterial` |
+| Gate OFF | Removes custom value + `ColorizationGlassReflectionIntensity`; hides layer in preview | Removes custom value + `MaterialOpacity` |
+| Grid layout | Width based on `maxColumns` (up to 5), aligned with material | Same |
 
-## Где код
+## Code locations
 
-| Слой | Файл | Роль |
-|------|------|------|
-| Контрол | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | каскад 5 слоёв, glass pipeline, wallpaper sync crossfade |
-| Страница | `GlassSettings/Pages/Dwm/DwmThemeDetailPage.{xaml,xaml.cs}` | коллекции, gate, `LayeredPreview.RefreshLayers()` |
-| C# оркестрация | `GlassSettings/Services/ThemeImageCatalog.cs` | ресурсы, превью атласа |
-| Нативные экспорты | `GlassSettings/Native/AtlasPreviewGenerator.cpp` | extract resource, theme API atlas |
-| Строки | `Strings/{ru-RU,en-US}/Resources.resw` | `Stylization_Layer_*`, `Dwm_DefaultReflectionTile` |
+| Layer | File | Role |
+|---|---|---|
+| Control | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Five-layer cascade, glass pipeline, synchronized wallpaper crossfade |
+| Page | `GlassSettings/Pages/Dwm/DwmThemeDetailPage.{xaml,xaml.cs}` | Collections, gate, `LayeredPreview.RefreshLayers()` |
+| C# orchestration | `GlassSettings/Services/ThemeImageCatalog.cs` | Resources, atlas preview |
+| Native exports | `GlassSettings/Native/AtlasPreviewGenerator.cpp` | Extract resource, theme API atlas |
+| Strings | `Strings/{ru-RU,en-US}/Resources.resw` | `Stylization_Layer_*`, `Dwm_DefaultReflectionTile` |
 
-## Дефолты из «живых» ресурсов
+## Defaults from live resources
 
-- **Отражение и материал** — `GlassSettings_ExtractResourceImage` из DLL (см. прежний раздел в git history).
-- **Окно текущего стиля** — `GlassSettings_GenerateCurrentThemeAtlasPreview` через theme API + `CompositePreview`.
+- **Reflection and material** — extracted from the corresponding DLL resources through `GlassSettings_ExtractResourceImage`.
+- **Window for current style** — `GlassSettings_GenerateCurrentThemeAtlasPreview` through the theme API + `CompositePreview`.
 
-## Поведение и обновление
+## Behavior and refresh
 
-- `RefreshLayers()` — из `DwmThemeDetailPage.Reload()`; обои+стекло через pipeline при смене identity.
-- `RefreshWallpaperLayer()` — `DesktopEnvironmentWatcher.WallpaperChanged` (debounce на странице).
-- `RefreshLayerEffects()` — только opacity reflection/material (слайдеры gate).
-- Слой «Окно» — async atlas с `_refreshGeneration`.
+- `RefreshLayers()` — called from `DwmThemeDetailPage.Reload()`; wallpaper + glass use the pipeline when identity changes.
+- `RefreshWallpaperLayer()` — `DesktopEnvironmentWatcher.WallpaperChanged` (page-level debounce).
+- `RefreshLayerEffects()` — opacity only for reflection/material (gate sliders).
+- Window layer — async atlas with `_refreshGeneration`.
 
-## Связь с «Композицией»
+## Relationship to “Composition”
 
-Архитектура каскада (`Inset`, `ThemeShadow`, подписи) общая с [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml). На «Стилизации» слой стекла — **композит** blur/glow/tint в одном слоте каскада (inset 30), а не отдельные карточки как на «Композиции» (inset 24).
+The cascade architecture (`Inset`, `ThemeShadow`, labels) is shared with [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml). On **Stylization**, the glass layer is a **composite** of blur/glow/tint in one cascade slot (inset 30), not separate cards as on **Composition** (inset 24).
 
-**«Текст и шрифты»:** тот же pipeline и выбор Vista/Win7 по `GlassType`; каскад обои → одна карточка стекла (blur+glow+tint+ink внутри), без отдельных карточек blur/glow/tint (`PreviewKind=WallpaperBlurBase` в [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml)).
+**“Text and Fonts”:** uses the same pipeline and Vista/Win7 selection by `GlassType`; cascade is wallpaper → one glass card (blur+glow+tint+ink inside), without separate blur/glow/tint cards (`PreviewKind=WallpaperBlurBase` in [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml)).
 
-См. также: [конструкция миниатюры атласа](GlassSettings-atlas-preview.md).
+See also: [Atlas thumbnail construction](GlassSettings-atlas-preview.md).
