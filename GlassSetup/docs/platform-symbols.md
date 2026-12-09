@@ -1,139 +1,144 @@
-# Символы модулей платформы
+# Platform module symbols
 
-## Статус реализации
+## Implementation status
 
-Реализованы отдельные per-machine MSI `GlassSymbols-x64.msi` и
-`GlassSymbols-x86.msi`, инкрементальная упаковка, проверка соответствия PDB и
-интеграция в GlassSetup. В панели «Доступно» символы выбираются **только вручную**:
-по умолчанию выключены, не обязательны и не рекомендуются для новой установки.
-Для уже установленных символов рекомендуется только обновление, если доступна
-более новая версия. Повреждение само по себе не добавляет символы в рекомендации;
-ручное восстановление остаётся доступным.
+Separate per-machine MSIs, `GlassSymbols-x64.msi` and `GlassSymbols-x86.msi`,
+incremental packaging, PDB matching checks, and GlassSetup integration are
+implemented. Symbols in the Available panel are selectable **manually only**: off
+by default, optional, and not recommended for a new installation. For symbols
+already installed, only an update is recommended when a newer version is available.
+A damaged state does not itself recommend adding symbols; manual repair remains
+available.
 
-Setup использует отдельные строки плана, проверку MSI identity/контекста/UpgradeCode,
-каталог и защищённые источники. Старые каталоги без символов продолжают читаться;
-для загрузки символов нужен новый каталог либо проверенный локальный MSI.
-Полная проверка установки, обновления, отмены и отката в Windows VM остаётся
-отдельным этапом: portable/DOM тесты её не заменяют.
+Setup uses separate plan rows, MSI identity/context/UpgradeCode validation, the
+catalog, and protected sources. Older catalogs without symbols continue to be
+read; downloading symbols requires a new catalog or a verified local MSI. Full
+Windows VM validation of install, update, cancellation, and rollback remains a
+separate step; portable/DOM tests do not replace it.
 
-Ни OpenGlass, ни SecureUxTheme не входят в состав и не изменяются. Символы этих сторонних продуктов не включаются в пакеты платформы.
+Neither OpenGlass nor SecureUxTheme is included or modified. Symbols for these
+third-party products are not packaged with the platform.
 
-## Состав
+## Contents
 
-Для каждой архитектуры упаковываются только linker PDB следующих модулей:
+For each architecture, only linker PDBs for these modules are packaged:
 
 - GlassCompat, GlassCore, WndCompat;
 - ExplorerCompat, TaskbarCompat, UICompat;
-- GlassShellSparse/GlassShellExt и GlassShellSparse/GlassShellHost.
+- GlassShellSparse/GlassShellExt and GlassShellSparse/GlassShellHost.
 
-GlassShared — статическая библиотека, её отдельный compiler PDB не поставляется.
-GlassSettings, GlassSetup, GlassUnins, LogViewer и сторонние компоненты в эти пакеты
-не входят. Масок `*.pdb` и сбора `vc143.pdb` из промежуточных папок нет.
+GlassShared is a static library; its compiler PDB is not shipped separately.
+GlassSettings, GlassSetup, GlassUnins, LogViewer, and third-party components are
+not included. There are no `*.pdb` wildcards or collection of `vc143.pdb` files
+from intermediate directories.
 
-Release-компиляция этих восьми проектов явно использует `/Zi`, линковка —
-`/DEBUG:FULL` и PDB рядом с DLL/EXE. Это исключает зависимость нового полного PDB
-от compiler OBJ/PDB на машине разработчика. Выпускать старые символы по одному
-только совпадению номера версии нельзя.
+Release compilation of these eight projects explicitly uses `/Zi`; linking uses
+`/DEBUG:FULL` and places PDBs next to the DLL/EXE. This avoids making the new full
+PDB dependent on compiler OBJ/PDB files on the developer's machine. Old symbols
+must not be released solely because their version number matches.
 
-## Сборка и инкрементальность
+## Build and incremental behavior
 
-MSI добавлены в `GlassProject.sln`, в папку MSI. x64-пакет собирается только в
-Release|x64, x86 — только в Release|x86, после соответствующего Platform MSI
-(все его зависимости к этому моменту завершены). Сам проект символов не вызывает
-компиляцию/линковку модулей через вложенный MSBuild.
+The MSIs are added to `GlassProject.sln` under the MSI folder. The x64 package is
+built only in Release|x64, and x86 only in Release|x86, after the corresponding
+Platform MSI (all its dependencies have completed by then). The symbols project
+does not invoke compilation/linking of modules through nested MSBuild.
 
-Перед упаковкой `Stage-PlatformSymbols.ps1`:
+Before packaging, `Stage-PlatformSymbols.ps1`:
 
-1. Требует все восемь DLL/EXE и их PDB; проверяет архитектуру PE.
-2. Читает CodeView RSDS в PE и MSF 7 info stream в PDB; сопоставляет GUID, Age и
-   имя PDB. Отсутствующие, обрезанные и неподходящие файлы — ошибка, не пропуск.
-3. Считает SHA-256 PDB и бинарников; учитывает состав, архитектуру, версию пакета,
-   скрипты, исходники/настройки упаковки и подписания.
-4. Сравнивает отпечаток с последней успешной упаковкой, проверяет сохранность
-   конечного MSI, harvest и staged PDB.
-5. Если всё неизменно — пропускается SDK-цепочка сборки/копирования MSI. Это важно:
-   нельзя поверх уже подписанного файла копировать прежний неподписанный
-   промежуточный MSI и заново менять подпись на каждом Build.
-6. При изменении создаёт чистый staging, сохраняет структуру каталогов, проверяет
-   хэши скопированных файлов и повторно проверяет неизменность бинарников.
-   Удаляет устаревшие конечный/промежуточный MSI, чтобы не выдать их за новые при
-   ошибке последующей упаковки.
-7. После успешной сборки и шага подписи сохраняет новый отпечаток и SHA-256 MSI.
-   Ошибка сборки/подписи не фиксирует пакет как актуальный.
+1. Requires all eight DLL/EXE files and their PDBs; checks PE architecture.
+2. Reads CodeView RSDS from the PE and the MSF 7 info stream from the PDB; matches
+   GUID, Age, and PDB name. Missing, truncated, or mismatched files are errors,
+   not skipped.
+3. Computes SHA-256 for PDBs and binaries; accounts for contents, architecture,
+   package version, scripts, packaging configuration, and signing.
+4. Compares the fingerprint with the last successful package and checks the final
+   MSI, harvest, and staged PDBs remain intact.
+5. If everything is unchanged, skips the SDK build/copy chain. This matters: do
+   not overwrite an already signed file with an old unsigned intermediate MSI and
+   change its signature on every Build.
+6. On change, creates a clean staging area, preserves directory structure, checks
+   hashes of copied files, and rechecks that binaries remain unchanged. Removes
+   stale final/intermediate MSIs so they cannot be mistaken for new outputs if
+   subsequent packaging fails.
+7. After a successful build and signing step, saves the new fingerprint and MSI
+   SHA-256. A build/signing failure does not mark the package current.
 
-`Rebuild` безусловно сбрасывает результат; `Clean` удаляет только собственные
-состояние и staging. Отсутствие/изменение готового MSI тоже вызывает упаковку.
-Время изменения входных файлов само по себе не является критерием.
+`Rebuild` unconditionally resets the result; `Clean` removes only its own state and
+staging. A missing/changed final MSI also triggers packaging. Input modification
+times alone are not a criterion.
 
-Выходы: `Build/GlassSetup/Release/GlassSymbols-{x64,x86}.msi`.
-Промежуточные результаты — в `Cache/GlassSymbols-*`, payload — в
-`Build/SetupPayload/GlassSymbols-*`. Эти каталоги не коммитятся.
+Outputs: `Build/GlassSetup/Release/GlassSymbols-{x64,x86}.msi`.
+Intermediate results are in `Cache/GlassSymbols-*`, payload in
+`Build/SetupPayload/GlassSymbols-*`. These directories are not committed.
 
-## Установка пакета и границы обслуживания
+## Package installation and servicing boundaries
 
-MSI владеют только своими PDB, не DLL/EXE и не настройками платформы. Их ProductCode
-и UpgradeCode независимы от Platform MSI. Они могут быть удалены отдельно штатным
-Windows Installer, без удаления платформы.
+The MSIs own only their PDBs, not DLL/EXE files or platform settings. Their
+ProductCodes and UpgradeCodes are independent of the Platform MSIs. They can be
+removed separately through Windows Installer without removing the platform.
 
-Путь по умолчанию — GlassPlatform в Program Files своей архитектуры; при наличии
-`InstallPathX64`/`InstallPathX86` в соответствующем представлении HKLM он берётся
-из регистрации платформы. Значение `INSTALLDIR`, переданное при запуске MSI,
-имеет приоритет над значением регистрации. PDB оказываются рядом с соответствующими
-бинарниками, включая подкаталог GlassShellSparse.
+The default path is GlassPlatform under Program Files for the corresponding
+architecture; if `InstallPathX64`/`InstallPathX86` exists in the matching HKLM view,
+it is read from the platform registration. `INSTALLDIR` passed when launching the
+MSI takes precedence over the registered value. PDBs are placed next to their
+corresponding binaries, including under `GlassShellSparse`.
 
-Обновление платформы не устанавливает и не обновляет символы без выбора пользователя.
-Рекомендация для установленного пакета не является согласием на установку.
-Для разбора дампа нужна точно соответствующая пара DLL/EXE и PDB, не просто
-одинаковая версия продукта. Полные PDB содержат внутренние имена и пути сборочной машины.
+A platform update does not install or update symbols without the user's choice. A
+recommendation for an installed package is not consent to install it. Dump analysis
+requires the exact matching DLL/EXE and PDB pair, not merely the same product
+version. Full PDBs contain internal names and build-machine paths.
 
-Операция только с символами не расширяет остановку/сканирование платформы.
-Её файловый snapshot ограничен восемью явно перечисленными PDB, включая
-GlassShellSparse; он не копирует и не восстанавливает DLL/EXE. Регистрация MSI
-и исходный пакет участвуют в общем откате.
-В «Установленных приложениях» «Изменить» открывает доверенный Setup, а «Удалить»
-вызывает Windows Installer только для соответствующего Symbols MSI — не GlassUnins.
-Оставшиеся символы удерживают общий контроллер обслуживания после удаления платформы.
+An operation on symbols alone does not expand platform shutdown/scanning. Its file
+snapshot is limited to the eight explicitly listed PDBs, including
+GlassShellSparse; it does not copy or restore DLL/EXE files. MSI registration and
+the source package are included in the shared rollback.
+In “Installed apps”, “Modify” opens trusted Setup, while “Uninstall” invokes
+Windows Installer only for the corresponding Symbols MSI—not GlassUnins.
+Remaining symbols keep the shared servicing controller after platform removal.
 
 ProductCode: x64 `{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5078}`,
 x86 `{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5079}`.
 UpgradeCode: x64 `{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}`,
 x86 `{A9267E94-E60C-4537-B658-5A13E37DA8BE}`.
 
-Публикация комплекта требует оба Symbols MSI, добавляет `symbols64`/`symbols32`
-в каталог и проверяет согласованность их версии с остальными продуктами платформы.
-Публикация отдельных пакетов поддерживает эти два ID. Скрипт не пересобирает
-пакеты и не перезаписывает существующие релизы.
+Bundle publication requires both Symbols MSIs, adds `symbols64`/`symbols32` to
+the catalog, and checks their version matches the other platform products.
+Publishing individual packages supports these two IDs. The script does not
+rebuild packages or overwrite existing releases.
 
-## Проверки
+## Tests
 
-На любой машине с Python 3 (проверки структуры/wiring, не доказательство Windows):
+On any machine with Python 3 (structure/wiring checks, not proof of Windows
+behavior):
 
 ```text
 python GlassSetup/tests/platform_symbols_contract_test.py
 ```
 
-На Windows PowerShell 5.1 (реальный C# reader, синтетические PE/PDB, staging,
-GUID/Age/архитектура, повреждение, неизменность, изменённый PDB, Force, новая версия,
-удаление устаревших staged файлов и отказ при отсутствующем PDB):
+In Windows PowerShell 5.1 (real C# reader, synthetic PE/PDB, staging, GUID/Age/
+architecture, corruption, immutability, changed PDB, Force, new version, removal of
+stale staged files, and refusal when a PDB is missing):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\platform_symbols_tests.ps1
 ```
 
-Этот тест не собирает и не устанавливает MSI. Отдельно требуется Windows-приёмка:
-Release x64 → x86; повторный Build без изменения хэша MSI; перелинковка одного
-модуля; Rebuild; отсутствие/подмена PDB; отказ подписи; установка/обновление/
-удаление в VM с проверкой путей, состава MSI и сохранности бинарников.
+This test does not build or install the MSI. Separate Windows acceptance is
+required: Release x64 → x86; repeat Build without changing MSI hash; relink one
+module; Rebuild; missing/substituted PDB; signing failure; install/update/removal
+in a VM with checks of paths, MSI contents, and binary preservation.
 
-Дополнительная приёмка Setup в Windows VM: символы отсутствуют → видны в «Доступно»,
-выключены и не попадают в рекомендации; старые символы → предлагается обновление;
-текущие/повреждённые символы → только ручной выбор. Проверить x64/x86 отдельно,
-локальные и загружаемые источники, общий выбор с платформой, отказ MSI/отмену и
-откат PDB без перезапуска/перезаписи оставленной платформы. Удалить каждый Symbols
-MSI независимо; сравнить хэши DLL/EXE и состояние задач до и после. Удалить платформу,
-оставив символы, затем открыть их обслуживание и удалить последний пакет.
+Additional Setup acceptance in a Windows VM: with no symbols installed, they are
+visible in Available, unchecked, and not recommended; for old symbols, an update
+is offered; current/damaged symbols require manual selection only. Test x64/x86
+separately, local and downloaded sources, selection alongside the platform, MSI
+failure/cancellation, and rollback of PDBs without restarting/overwriting the
+retained platform. Uninstall each Symbols MSI independently; compare DLL/EXE hashes
+and task state before/after. Remove the platform while keeping symbols, then open
+their servicing flow and remove the final package.
 
-Дополнительные переносимые проверки:
+Additional portable checks:
 
 ```text
 python3 GlassSetup/tests/run_product_plan_tests.py
@@ -144,5 +149,5 @@ node GlassSetup/tests/component_recommendations_dom_test.cjs
 node GlassSetup/tests/retry_icon_dom_test.cjs
 ```
 
-DOM-тестам требуется `jsdom`. Полный набор mocks включает тесты других компонентов;
-успешные локальные проверки не заменяют сборку MSVC/WiX и приёмку в Windows.
+DOM tests require `jsdom`. The full mock suite includes tests for other components;
+successful local checks do not replace the MSVC/WiX build and Windows acceptance.

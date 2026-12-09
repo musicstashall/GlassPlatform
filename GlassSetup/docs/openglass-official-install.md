@@ -1,21 +1,60 @@
-# OpenGlass и OpenGlass Resources в GlassSetup
+# OpenGlass and OpenGlass Resources in GlassSetup
 
-OpenGlass — внешний продукт: Setup использует официальный upstream installer и штатный Inno uninstaller, а не собственный `OpenGlass-x64.msi`. OpenGlass Resources — отдельный first-party графический MSI только x64. Его выбор и зависимость от OpenGlass проверяются отдельно. `GlassUnins` использует тот же подход к удалению OpenGlass.
+OpenGlass is an external product: Setup uses the official upstream installer and
+standard Inno uninstaller, not a custom `OpenGlass-x64.msi`. OpenGlass Resources is
+a separate first-party graphics MSI for x64 only. Its selection and dependency on
+OpenGlass are checked separately. `GlassUnins` uses the same approach to removing
+OpenGlass.
 
-## Источники и доверие
+## Sources and trust
 
-`GlassOpenGlassPackage` подготавливает официальный EXE из допустимого локального источника либо upstream release. Подготовка выполняется в защищённом workspace с проверками файла, издателя, подписи и согласованных метаданных; исходный файл пользователя не запускается напрямую как elevated и не изменяется. Подготовленная копия проверяется повторно. Upstream MSI SecureUxTheme и OpenGlass EXE не переподписываются и не становятся first-party MSI.
+`GlassOpenGlassPackage` prepares the official EXE from an allowed local source or
+an upstream release. Preparation takes place in a protected workspace with checks
+for the file, publisher, signature, and consistent metadata; the user's original
+file is neither launched directly as elevated nor modified. The prepared copy is
+checked again. The upstream SecureUxTheme MSI and OpenGlass EXE are not re-signed
+and do not become first-party MSIs.
 
-Установленный OpenGlass обнаруживается по upstream Inno регистрации и проверенным путям. Перед запуском штатного деинсталлятора проверяются регистрация, каталоги и файлы. Для действительно неподписанного штатного uninstaller допускается специальное исключение `TRUST_E_NOSIGNATURE` только после проверок защищённой регистрации/путей и PE без таблицы встроенной подписи. Ошибочная или недоверенная подпись не превращается в отсутствие подписи. Это исключение не применяется к загружаемому установщику и не доказывает происхождение неподписанного файла.
+Installed OpenGlass is detected from the upstream Inno registration and verified
+paths. Before launching the standard uninstaller, the registration, directories,
+and files are checked. For a genuinely unsigned standard uninstaller, the special
+`TRUST_E_NOSIGNATURE` exception is allowed only after checking the protected
+registration/paths and confirming the PE has no embedded signature table. An
+invalid or untrusted signature is not treated as an absent signature. This
+exception does not apply to the downloaded installer and does not prove the
+provenance of an unsigned file.
 
-## Применение и удаление
+## Install and removal
 
-Установщик запускает проверенный upstream EXE с тихими параметрами и установленным или выбранным допустимым каталогом, ожидает результат и проверяет последующее состояние. Удаление использует штатный uninstaller после preflight и безопасной остановки. Resources остаётся отдельным пакетом: его нельзя считать установленным OpenGlass, а операция над ним не даёт неявного согласия на действие над OpenGlass.
+The installer runs the verified upstream EXE with silent parameters and an allowed
+selected or installed directory, waits for the result, and checks the resulting
+state. Removal uses the standard uninstaller after preflight and safe shutdown.
+Resources remains a separate package: it is not evidence that OpenGlass is
+installed, and an operation on Resources does not imply consent to an operation on
+OpenGlass.
 
-План может содержать OpenGlass, Resources, SecureUxTheme и first-party MSI. Vendor-транзакция не образует общий атомарный rollback с MSI: при позднем отказе ранее завершённое действие может сохраниться, а результат сообщает о частичном успехе. Порядок и возможность конкретной комбинации повторно проверяются до системных изменений. Отмена не гарантирует восстановление несохранённых данных посторонних процессов.
+A plan may include OpenGlass, Resources, SecureUxTheme, and first-party MSIs. A
+vendor transaction is not part of a single atomic rollback with MSI: after a late
+failure, an earlier completed action may remain, and the result reports partial
+success. The order and validity of each combination are rechecked before system
+changes. Cancellation cannot guarantee recovery of unsaved data in unrelated
+processes.
 
-После выбранной установки/обновления Setup может запустить OpenGlass, если состояние достоверно и автозапуск разрешён. При активном карантинном маркере автоматический старт пропускается и выводится замечание. Перед стартом используется `OpenGlassDwmGuard`: при повторных падениях DWM он пытается остановить OpenGlass и перевести службу и legacy-задачу в режим «Вручную» (автозапуск снят, ручной запуск остаётся; явная «Отключена» не перетирается); пользователь может снять карантин в Settings. Это защита от повторения, а не гарантия предотвращения падения или завершения сеанса. Описание ограничений — в [README](../README.md#сторож-падений-dwm-openglassdwmguard).
+After a selected install/update, Setup may launch OpenGlass if its state is known
+and autostart is permitted. If a quarantine marker is active, automatic startup is
+skipped and a notice is shown. Before startup, `OpenGlassDwmGuard` is armed: after
+repeated DWM crashes it attempts to stop OpenGlass and set the service and legacy
+task to Manual (autostart disabled, manual start retained; an explicitly Disabled
+state is not overwritten); the user can clear quarantine in Settings. This is a
+safeguard against recurrence, not a guarantee that a crash or session termination
+will be prevented. For limitations, see the
+[README](../README.md#сторож-падений-dwm-openglassdwmguard).
 
-## Проверка
+## Validation
 
-Portable тесты `openglass_*_mock.py`, `setup_execution_plan_mock.py` и `openglass_dwm_guard_policy_mock.py` проверяют отдельные правила и API seams, но не выполняют реальный Inno/MSI или Windows trust checks. Сборка, подписи, обновление, отмена, mixed-ошибки и восстановление подлежат проверке в изолированной Windows VM: [матрица](controller-windows-acceptance.md), [release checklist](release-checklist.md).
+Portable tests `openglass_*_mock.py`, `setup_execution_plan_mock.py`, and
+`openglass_dwm_guard_policy_mock.py` check individual rules and API seams, but do
+not run real Inno/MSI operations or Windows trust checks. Build, signatures,
+updates, cancellation, mixed failures, and recovery require testing in an isolated
+Windows VM: [matrix](controller-windows-acceptance.md),
+[release checklist](release-checklist.md).
