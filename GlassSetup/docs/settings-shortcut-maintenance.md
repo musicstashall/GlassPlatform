@@ -1,75 +1,79 @@
-# Общий ярлык Settings при частичном удалении
+# Shared Settings shortcut during partial removal
 
-## Область реализации
+## Implementation scope
 
-Подключён к Setup и отдельному GlassUnins. При удалении одной архитектуры Settings
-и сохранении другой общий `GlassPlatform\GlassSettings.lnk` должен указывать на
-оставшийся `GlassSettings\GlassSettings.exe`. Это **не** общее переназначение всех
-пользовательских ярлыков и не полная транзакция MSI GlassUnins.
+Integrated with Setup and standalone GlassUnins. When removing one Settings
+architecture while retaining the other, the shared
+`GlassPlatform\GlassSettings.lnk` must point to the retained
+`GlassSettings\GlassSettings.exe`. This is **not** a general retargeting of all user
+shortcuts and is not a full GlassUnins MSI transaction.
 
-Общие механизмы — `GlassInstallRemoval::PrepareSettingsShortcutRetarget`,
-`Commit` и `Restore`. Setup использует свой MSI/file rollback; GlassUnins
-согласует результат ярлыка с фактическим состоянием удаления выбранного MSI.
+Shared mechanisms are `GlassInstallRemoval::PrepareSettingsShortcutRetarget`,
+`Commit`, and `Restore`. Setup uses its MSI/file rollback; GlassUnins coordinates
+shortcut handling with the actual removal state of the selected MSI.
 
-## Что сохраняется и проверяется
+## What is preserved and checked
 
-- Корни берутся из проверенной регистрации, не из произвольного ярлыка. Совпадение
-  корней обеих Settings при частичном удалении отвергается.
-- Отсутствующий ярлык не создаётся заново. Ярлык, уже направленный на сохранённую
-  архитектуру, не переписывается. Чужая цель, reparse/directory и небезопасные пути
-  отвергаются до удаления продуктов.
-- Подготавливается изменённая копия исходного `.lnk`, не стандартный новый ярлык.
-  Меняются target и только соответствующие прежнему стандартному target ссылки
-  working-directory/icon. Custom working-directory/icon, arguments, description,
-  hotkey/show mode и прочие данные сохраняются средствами загрузки исходного link.
-- Изменяется default stream того же объекта под удерживаемым handle, запрещающим
-  конкурентную запись/удаление. Перед записью повторно проверяются исходные bytes,
-  security, наличие обычного retained EXE и безопасность пути. Owner/ACL/ADS не
-  заменяются delete/create. Это не отдельная проверка подписи или хэша EXE.
+- Roots come from verified registrations, not an arbitrary shortcut. Partial
+  removal is refused if both Settings architectures resolve to the same root.
+- A missing shortcut is not recreated. A shortcut already pointing to the retained
+  architecture is not rewritten. A foreign target, reparse point/directory, or
+  unsafe path is refused before product removal.
+- A modified copy of the original `.lnk` is prepared, not a new standard shortcut.
+  The target and only working-directory/icon values corresponding to the original
+  standard target are changed. Custom working directory/icon, arguments, description,
+  hotkey/show mode, and other data are preserved by loading the original link.
+- The default stream of the same object is modified under a held handle that
+  prevents concurrent writing/deletion. Before writing, the original bytes,
+  security, presence of an ordinary retained EXE, and path safety are rechecked.
+  Owner/ACL/ADS are not replaced through delete/create. This is not a separate
+  EXE signature or hash check.
 
-## Дополнительный протокол GlassUnins
+## Additional GlassUnins protocol
 
-1. Для частичного Settings Remove обследуется и **невыбранная** архитектура,
-   включая ожидаемое отсутствие: контекст MSI, protected root, локальный baseline
-   и зарегистрированные пути файлов. Она не добавляется в список удаления.
-2. Подготовка/сериализация ярлыка выполняется до остановок. После закрытия отмены,
-   но до любых MSI, baseline сохранённой архитектуры перепроверяется и link
-   переключается на неё. Перед каждым удаляемым MSI baseline проверяется снова.
-3. Все обычные выходы и исключения mutation-phase проходят финализатор.
-   Если выбранный Settings MSI не обрабатывался или всё ещё зарегистрирован после
-   отказа MSI, восстанавливаются исходные bytes/metadata ярлыка.
-4. Если выбранный MSI уже удалён, успешное переназначение **не откатывается** к
-   удалённому EXE даже при последующей ошибке ARP/очистки. Проверяется оставшийся
-   MSI, исходный результат операции не превращается в успех.
-5. При отказе восстановления или финальной проверки защищённый workspace с
-   baseline MSI, исходным link/security и подготовленным link сохраняется. Путь
-   сообщается в ошибке и журнале; временные данные не удаляются как обычный мусор.
+1. For partial Settings Remove, inspect the **unselected** architecture too,
+   including expected absence: MSI context, protected root, local baseline, and
+   registered file paths. It is not added to the removal list.
+2. Prepare/serialize the shortcut before shutdown. After cancellation is closed,
+   but before any MSI operation, recheck the retained architecture's baseline and
+   switch the link to it. Recheck the baseline again before each MSI being removed.
+3. All normal exits and exceptions in the mutation phase go through the finalizer.
+   If the selected Settings MSI was not processed or remains registered after MSI
+   failure, restore the shortcut's original bytes/metadata.
+4. If the selected MSI has already been removed, do **not** roll back a successful
+   retarget to the removed EXE even if a later ARP/cleanup step fails. Verify the
+   remaining MSI; do not turn the original operation result into success.
+5. If restoration or final validation fails, preserve the protected workspace with
+   the MSI baseline, original shortcut/security, and prepared shortcut. Report its
+   path in the error and log; do not delete these temporary files as ordinary junk.
 
-Если link изменить не удалось до первого MSI, удаления не начинаются. Уже
-выполненные другие MSI GlassUnins не переустанавливает автоматически; частичный
-результат остаётся частичным. Контекст/источники/опасные пути не обходятся.
+If the link cannot be changed before the first MSI, do not begin removal. GlassUnins
+does not automatically reinstall other MSIs that were already processed; a partial
+result remains partial. Do not bypass context/source checks or unsafe paths.
 
-## Проверки и оставшиеся границы
+## Tests and remaining limits
 
-- `tests/unins_shortcut_retarget_mock.py` исполняет настоящий commit boundary и
-  финализатор GlassUnins с fake API: retained/absent MSI, ошибки до MSI, ошибка MSI
-  с сохранённой регистрацией и с уже снятой, ошибка последующего этапа, отказ
-  restore/baseline check и сохранение recovery workspace.
-- `tests/shortcut_retarget_mock.py` исполняет настоящие stream/commit/restore
-  функции с fake file API: concurrent bytes/security, failed/short write,
-  truncate/flush, восстановление и RAII ownership. Это не Windows COM/ACL тест.
-- Durable journal/автоматическое recovery после crash/reboot не реализованы.
-  Нельзя заявлять crash-safe или fully atomic MSI+shortcut transaction.
-- Этот этап не заменяет прежнюю ветку удаления ярлыка при удалении обеих Settings
-  и не добавляет безопасное обнаружение произвольных неизвестных installation roots.
+- `tests/unins_shortcut_retarget_mock.py` exercises the actual GlassUnins commit
+  boundary and finalizer with fake APIs: retained/absent MSI, errors before MSI,
+  MSI failure with registration retained or already removed, later-stage failure,
+  restoration/baseline-check refusal, and recovery-workspace preservation.
+- `tests/shortcut_retarget_mock.py` exercises actual stream/commit/restore
+  functions with a fake file API: concurrent bytes/security changes, failed/short
+  writes, truncate/flush, restoration, and RAII ownership. This is not a Windows
+  COM/ACL test.
+- Durable journal/automatic recovery after a crash/reboot is not implemented. Do
+  not claim a crash-safe or fully atomic MSI+shortcut transaction.
+- This stage does not replace the earlier path for removing a shortcut when both
+  Settings products are removed, and does not add safe discovery of arbitrary
+  unknown installation roots.
 
-## Windows acceptance новой ревизии
+## Windows acceptance for the new revision
 
-В изолированной VM: обе Settings установлены; удалить x64, сохранив x86, затем
-обратный вариант. Проверить target, custom arguments/icon/working-directory,
-owner/ACL/ADS и запуск оставшегося приложения. Повторить с отсутствующим, уже
-правильным, чужим и изменяемым параллельно link; недоступным retained EXE;
-изменившейся/недоступной registration/cache другой архитектуры; отказом MSI,
-ARP и записи link; cancel до границы удаления; reboot-required. Проверить, что
-неудачный restore сохраняет указанный workspace. Новая реализация ещё не
-подтверждена этими Windows-тестами.
+In an isolated VM, install both Settings architectures; remove x64 while retaining
+x86, then test the reverse. Check target, custom arguments/icon/working directory,
+owner/ACL/ADS, and launch of the retained application. Repeat with missing, already
+correct, foreign, and concurrently modified links; inaccessible retained EXE;
+changed/inaccessible registration/cache for the other architecture; MSI, ARP, and
+shortcut-write failures; cancellation before the removal boundary; and reboot
+required. Verify that failed restoration preserves the specified workspace. The
+new implementation has not yet been validated by these Windows tests.
