@@ -1,11 +1,6 @@
-# 05 · `GlassAttachGate`, 6 ролей `WindowClassifier` и 21 + 4 обработчика
+# 05 · `GlassAttachGate`, six `WindowClassifier` roles, and 21 + 4 handlers
 
-`WndCompat.dll` классифицирует и обрабатывает окна Win32, WinForms, ATL/WTL и
-XAML-мосты. Первичный фильтр `GlassAttachGate::ShouldAttachGlassToHwnd` отсекает
-освобождённые от стекла поддеревья (`IsHwndBackdropExempt` / `IsSubtreeGlassDisabled`),
-после чего 8-шаговый `WindowClassifier::Classify` распределяет `HWND` по 6 ролям
-`WindowRole` и выбирает стратегию крепления: `*Subclass` (`SetWindowSubclass`) или
-`*Host` (без сабклассинга).
+`WndCompat.dll` classifies and handles Win32, WinForms, ATL/WTL, and XAML-bridge windows. The initial `GlassAttachGate::ShouldAttachGlassToHwnd` filter excludes glass-exempt subtrees (`IsHwndBackdropExempt` / `IsSubtreeGlassDisabled`). The eight-step `WindowClassifier::Classify` then assigns an `HWND` to one of six `WindowRole` values and selects an attachment strategy: `*Subclass` (`SetWindowSubclass`) or `*Host` (no subclassing).
 
 ```mermaid
 flowchart TD
@@ -15,52 +10,41 @@ flowchart TD
   GATE -->|"CoreWindow / ControlCenter"| SPECIAL
   NORM --> ROOT["Root · Top-Level<br/>GA_ROOT · CabinetWClass / ExploreWClass<br/>SWCA: blur-rect · anim 0x4751 · kick suppress"]
   NORM --> CONTROL["Control (21)<br/>WS_CHILD · WndCompat/Controls/"]
-  NORM --> POPUP["Popup (4 семейства)<br/>Menu #32768 · Tooltip/KbxLabel<br/>ComboLBox · DropDown"]
+  NORM --> POPUP["Popup (4 families)<br/>Menu #32768 · Tooltip/KbxLabel<br/>ComboLBox · DropDown"]
   NORM --> SPECIAL["Special<br/>CoreWindow / WinUI / MSHTML"]
   NORM --> TRAY["Tray<br/>Shell_TrayWnd / SecondaryTray"]
   NORM --> IGN["Ignored<br/>HardBlock · ATL:HEX · Progman subtree"]
   SKIP --> IGN
-
   TRAY -.->|"WM_GLASS_ENSURE_TASKBAR_COMPAT (0xB02)"| TB["TaskbarCompat"]
   SPECIAL -.-> UI["UICompat (tid-scoped IXDE)"]
-
   classDef role fill:#1f6feb1a,stroke:#1f6feb;
   class ROOT,CONTROL,POPUP,SPECIAL,TRAY,IGN role;
 ```
 
-## Шаги `WindowClassifier::Classify`
+## `WindowClassifier::Classify` steps
 
-| Шаг | Проверка | Результат |
+| Step | Check | Result |
 |---|---|---|
-| 0 | `CoreWindow` / `ControlCenter` | `Special` (UWP-хосты) |
+| 0 | `CoreWindow` / `ControlCenter` | `Special` (UWP hosts) |
 | 1 | `IsHardBlockedClass` · `ATL:HEX` · HostPolicy | `Ignored` |
 | 2 | `Shell_TrayWnd` / `Progman` subtree | `Tray` |
 | 3 | Popup: `#32768`, Tooltip | `Popup` |
 | 4 | `Special` · `NetUiToolWindow` | `Special` |
 | 5 | `WS_CHILD` | `Control` (21) |
-| 6 | Soft-blocked (`GA_ROOT` есть) | `Control`, стратегия `*Host` |
-| 7 | `GA_ROOT` | Explorer / Native top-level |
+| 6 | Soft-blocked (`GA_ROOT` exists) | `Control`, `*Host` strategy |
+| 7 | `GA_ROOT` | Explorer / native top-level |
 
-Выход: `{ WindowRole, ControlKind }`; далее `ControlKind` уточняется до 11 вариантов
-`WinForms_*` и 4 `Atl/Wtl`.
+Output: `{ WindowRole, ControlKind }`; `ControlKind` is then refined into 11 `WinForms_*` and 4 `Atl/Wtl` variants.
 
-## Стратегии крепления
+## Attachment strategies
 
-- **18 `*Subclass`** — `SetWindowSubclass` на родном UI-потоке.
-- **5 `*Host`** без сабклассинга: `ScrollBar` · `TrackBar` · `UpDown` · IE · Tray.
+- **18 `*Subclass` handlers** — `SetWindowSubclass` on the native UI thread.
+- **5 `*Host` handlers** without subclassing: `ScrollBar` · `TrackBar` · `UpDown` · IE · Tray.
 
-`RootSubclassProc` и `ExplorerRootSubclassProc` дополнительно обслуживают цикл SWCA-эффектов
-окон рабочего стола (см. [раздел 09](09-registry)): запуск и тики таймера интерполяции тинта
-(`WM_GLASS_SWCA_TINT_ANIM` `0x226` → `WM_TIMER` `0x4751`), отложенный reassert прозрачного
-заголовка Win11 (`WM_GLASS_SWCA_TITLEBAR_REASSERT` `0x227`), синхронизацию обрезки
-`DwmpUpdateAccentBlurRect` на `WM_ENTERSIZEMOVE` / `WM_WINDOWPOSCHANGED` / `WM_EXITSIZEMOVE`
-и подавление `WM_WINDOWPOSCHANGED` / `WM_SIZE` во время Win10 1px-шага Acrylic (`h - 1 ↔ h`).
+`RootSubclassProc` and `ExplorerRootSubclassProc` also handle the SWCA effect cycle for desktop windows (see [section 09](09-registry)): starting and ticking tint interpolation (`WM_GLASS_SWCA_TINT_ANIM` `0x226` → `WM_TIMER` `0x4751`), deferred Win11 transparent-titlebar reassertion (`WM_GLASS_SWCA_TITLEBAR_REASSERT` `0x227`), synchronizing `DwmpUpdateAccentBlurRect` clipping on `WM_ENTERSIZEMOVE` / `WM_WINDOWPOSCHANGED` / `WM_EXITSIZEMOVE`, and suppressing `WM_WINDOWPOSCHANGED` / `WM_SIZE` during the Win10 1px Acrylic step (`h - 1 ↔ h`).
 
-Выгрузка (2026-09): `PostMessage(WM_GLASS_DETACH_*)` → `RemoveWindowSubclass` на родном
-потоке → `Wait(INFINITE)` → `g_hookInstalled = false` → `ScanStaleCallbacksBeforeFree` (H91).
-`SendMessage` при отвязке запрещён — риск deadlock.
+Unload (2026-09): `PostMessage(WM_GLASS_DETACH_*)` → `RemoveWindowSubclass` on the native thread → `Wait(INFINITE)` → `g_hookInstalled = false` → `ScanStaleCallbacksBeforeFree` (H91). `SendMessage` is prohibited during detach because it can deadlock.
 
-**SAFETY.** `g_hookInstalled` сбрасывается **только после** `WaitForSingleObject(INFINITE)`,
-а `GlassCompat` перед `FreeLibrary` запускает проверку «зависших» колбэков.
+**Safety.** `g_hookInstalled` is cleared **only after** `WaitForSingleObject(INFINITE)`, and `GlassCompat` scans for stale callbacks before `FreeLibrary`.
 
-Источник: [docs.html · раздел 05](https://glass-platform.ru/docs.html) · ← [04](04-gdi-32bpp) · → [06](06-win11-xaml)
+Source: [docs.html · section 05](https://glass-platform.ru/docs.html) · ← [04](04-gdi-32bpp) · → [06](06-win11-xaml)
