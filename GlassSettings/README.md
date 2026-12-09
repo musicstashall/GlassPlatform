@@ -1,123 +1,81 @@
 # GlassSettings
 
-**Связанный код:** `GlassSettings/` (WinUI, C#), `GlassSettings/Native/` (C++ helper, unlocker, presence).
+**Related code:** `GlassSettings/` (WinUI, C#), `GlassSettings/Native/` (C++ helper, unlocker, presence).
 
-Приложение параметров платформы. Detail-страницы используют serial-конвейер UI + реестр + notice — **обязательно** [docs/GlassSettings-page-pipeline.md](docs/GlassSettings-page-pipeline.md) перед правками страниц.
+The platform settings application. Detail pages use a serialized UI + registry + notice pipeline — read [docs/GlassSettings-page-pipeline.md](docs/GlassSettings-page-pipeline.md) **before** changing pages.
 
-## Версия Settings
+## Settings version
 
-Основная версия приложения и обоих MSI Settings берётся из общего источника
-комплекта: `GlassProductVersion` в корневом `Directory.Build.props` и номер
-комплекта текущей сессии. Отдельной версии Settings нет. FileVersion сохраняет
-собственный счётчик проекта, его первые три поля — те же `2.0.0`. Native helper
-нумеруется отдельно и не задаёт версию приложения.
+The main application version and both Settings MSI versions come from the shared product-set source: `GlassProductVersion` in the root `Directory.Build.props` and the current session's product-set number. Settings has no separate version. FileVersion keeps its own project counter, with the same first three fields, `2.0.0`. The native helper is versioned separately and does not determine the application version.
 
-ProductVersion EXE — версия комплекта. Перед упаковкой MSI read-only проверка
-сверяет её с ProductVersion пакета; устаревший EXE или чужая подмена версии
-прерывают сборку. EXE и Native при этом не запускаются. Single-file publish
-поддерживается: managed DLL для проверки не нужна.
+The EXE ProductVersion is the product-set version. Before packaging, a read-only check compares it with the package ProductVersion; a stale EXE or an unexpected version override fails the build. The EXE and Native helper are not launched for this check. Single-file publish is supported; a managed DLL is not required for validation.
 
-Оба payload Settings собираются в сессии комплекта: **Release|x64: GlassShared →
-GlassSettings (сборка Native выполняется его target) → GlassSettings-x64**; затем
-**Release|x86: GlassShared → GlassSettings → GlassSettings-x86**. Нужен ранее
-собранный Release x86 GlassUnins; при его отсутствии сначала собрать
-**Release|x86: GlassShared → GlassUnins**. После пересборки продуктов каталог
-релиза создаётся заново из готовых MSI. См.
-[контракт версий](../GlassSetup/docs/msi-product-versions.md).
+Both Settings payloads are built in the product-set session: **Release|x64: GlassShared → GlassSettings (its target builds Native) → GlassSettings-x64**; then **Release|x86: GlassShared → GlassSettings → GlassSettings-x86**. A previously built Release x86 GlassUnins is required; if missing, first build **Release|x86: GlassShared → GlassUnins**. After rebuilding products, the release directory is recreated from the completed MSIs. See the [version contract](../GlassSetup/docs/msi-product-versions.md).
 
-## Документация
+## Documentation
 
-| Задача | Документ |
-|--------|----------|
-| Stock theme перед удалением SecureUxTheme | [docs/stock-theme-maintenance.md](docs/stock-theme-maintenance.md) |
-| Обзор WinUI | [docs/GlassSettings-WinUI.md](docs/GlassSettings-WinUI.md) |
+| Topic | Document |
+|---|---|
+| Stock theme before removing SecureUxTheme | [docs/stock-theme-maintenance.md](docs/stock-theme-maintenance.md) |
+| WinUI overview | [docs/GlassSettings-WinUI.md](docs/GlassSettings-WinUI.md) |
 | Page operation pipeline | [docs/GlassSettings-page-pipeline.md](docs/GlassSettings-page-pipeline.md) |
-| Notice / defer / external-sync | [docs/GlassSettings-notices.md](docs/GlassSettings-notices.md) |
-| Страница «Композиция» (эталон) | [docs/DwmColorizationPage.md](docs/DwmColorizationPage.md) |
+| Notices / defer / external sync | [docs/GlassSettings-notices.md](docs/GlassSettings-notices.md) |
+| “Composition” page (reference) | [docs/DwmColorizationPage.md](docs/DwmColorizationPage.md) |
 | Host-glass / live reload | [docs/GlassSettings-host-glass.md](docs/GlassSettings-host-glass.md) |
-| Live OFF Root backdrop (NONE) | [docs/RootBackdropDisableSequence.md](docs/RootBackdropDisableSequence.md) |
+| Live OFF for Root backdrop (NONE) | [docs/RootBackdropDisableSequence.md](docs/RootBackdropDisableSequence.md) |
 | PlatformPresenceService | [docs/PlatformPresenceService-architecture.md](docs/PlatformPresenceService-architecture.md) |
-| Разработка UI | [docs/GlassSettings-development.md](docs/GlassSettings-development.md) |
-| Hosted-диалоги и штора | [docs/GlassSettings-hosted-dialog.md](docs/GlassSettings-hosted-dialog.md) |
-| Слайдеры (deferred-commit) | [docs/GlassSettings-slider-commit.md](docs/GlassSettings-slider-commit.md) |
-| NumberBox (commit по Enter) | [docs/GlassSettings-numberbox-commit.md](docs/GlassSettings-numberbox-commit.md) |
-| Локализация | [docs/GlassSettings-localization.md](docs/GlassSettings-localization.md) |
-| Раздел «Связанная поддержка» | [docs/GlassSettings-support-section.md](docs/GlassSettings-support-section.md) |
-| Detail-карточки | [docs/GlassSettings-detail-cards.md](docs/GlassSettings-detail-cards.md) |
+| UI development | [docs/GlassSettings-development.md](docs/GlassSettings-development.md) |
+| Hosted dialogs and curtain | [docs/GlassSettings-hosted-dialog.md](docs/GlassSettings-hosted-dialog.md) |
+| Sliders (deferred commit) | [docs/GlassSettings-slider-commit.md](docs/GlassSettings-slider-commit.md) |
+| NumberBox (commit on Enter) | [docs/GlassSettings-numberbox-commit.md](docs/GlassSettings-numberbox-commit.md) |
+| Localization | [docs/GlassSettings-localization.md](docs/GlassSettings-localization.md) |
+| Related support section | [docs/GlassSettings-support-section.md](docs/GlassSettings-support-section.md) |
+| Detail cards | [docs/GlassSettings-detail-cards.md](docs/GlassSettings-detail-cards.md) |
 | Customization / baseline | [docs/GlassSettings-customization-tracking.md](docs/GlassSettings-customization-tracking.md) |
-| Тултипы (acrylic) | [docs/GlassSettings-tooltips.md](docs/GlassSettings-tooltips.md) |
-| Отражения: PNG-замощение, SVG, параметры, ProgramData и права | [docs/ReflectionTextures.md](docs/ReflectionTextures.md) |
-| Миниатюры атласов | [docs/GlassSettings-atlas-preview.md](docs/GlassSettings-atlas-preview.md) |
-| Crossfade обоев в превью | [docs/GlassSettings-wallpaper-preview-crossfade.md](docs/GlassSettings-wallpaper-preview-crossfade.md) |
-| Превью «Стилизация» | [docs/GlassSettings-stylization-layered-preview.md](docs/GlassSettings-stylization-layered-preview.md) |
+| Tooltips (acrylic) | [docs/GlassSettings-tooltips.md](docs/GlassSettings-tooltips.md) |
+| Reflections: PNG tiling, SVG, settings, ProgramData, and permissions | [docs/ReflectionTextures.md](docs/ReflectionTextures.md) |
+| Atlas previews | [docs/GlassSettings-atlas-preview.md](docs/GlassSettings-atlas-preview.md) |
+| Wallpaper crossfade in preview | [docs/GlassSettings-wallpaper-preview-crossfade.md](docs/GlassSettings-wallpaper-preview-crossfade.md) |
+| Stylization preview | [docs/GlassSettings-stylization-layered-preview.md](docs/GlassSettings-stylization-layered-preview.md) |
 | Adaptive layout | [docs/GlassSettings-adaptive-layout.md](docs/GlassSettings-adaptive-layout.md) |
 | Visual styles | [docs/GlassSettings-visual-styles.md](docs/GlassSettings-visual-styles.md) |
-| Запуск окна и backdrop на Windows 10/11 | [docs/GlassSettings-window-backdrop.md](docs/GlassSettings-window-backdrop.md) |
-| Мастер ink (TextVisualTuning) | [docs/TextVisualTuningWizard.md](docs/TextVisualTuningWizard.md) |
+| Window launch and backdrop on Windows 10/11 | [docs/GlassSettings-window-backdrop.md](docs/GlassSettings-window-backdrop.md) |
+| Ink wizard (TextVisualTuning) | [docs/TextVisualTuningWizard.md](docs/TextVisualTuningWizard.md) |
 
-## Отражения OpenGlass
+## OpenGlass reflections
 
-Коллекция разделена на PNG-плитки замощения, векторные SVG-рисунки и прежние
-изображения без обработки. Для плиток/SVG диалог позволяет настроить масштаб,
-цвет/яркость/оттенок и непрозрачность в общем пикере, мягкость 0–20 px и шум;
-можно выключить только шум либо всю обработку. У каждого узора один источник
-вместо Dark/Lite-пар; тематические пресеты выбираются в диалоге. Превью повторяет
-расположение мониторов и использует общий live-кеш обоев с crossfade. После применения создаётся один итоговый PNG под виртуальный рабочий
-стол в `%PROGRAMDATA%\OpenGlass\Presets\Textured`, с предварительной очисткой
-**только этой выделенной папки**. Последний рецепт хранится в HKCU, не в JSON-файлах.
+The collection is divided into tiled PNGs, vector SVG artwork, and unprocessed legacy images. For tiles/SVGs, the dialog lets users adjust scale, color/brightness/hue, and opacity in a shared picker, softness from 0–20 px, and noise; noise or all processing can be disabled. Each pattern has one source instead of Dark/Lite pairs; themed presets are selected in the dialog. Preview mirrors monitor layout and uses the shared live wallpaper cache with crossfade. Applying creates one final PNG for the virtual desktop under `%PROGRAMDATA%\OpenGlass\Presets\Textured`, after first clearing **only that dedicated folder**. The last recipe is stored in HKCU, not in JSON files.
 
-Для записи и очистки требуется **Modify («Изменение») на папку результата**,
-а для OpenGlass — чтение PNG. Приложение не повышает права и не меняет ACL;
-наличие нужных разрешений нельзя выводить только из расположения в ProgramData.
-Подробности, ограничения общего файла для пользователей и список проверок:
-[Отражения](docs/ReflectionTextures.md).
+Writing and cleanup require **Modify permission on the output folder**; OpenGlass needs read access to the PNG. The app does not elevate or change ACLs; required permissions must not be inferred solely from the location under ProgramData. Details, shared-file limitations, and the validation checklist: [Reflections](docs/ReflectionTextures.md).
 
-## Список процессов и остановка платформы
+## Process list and platform stop
 
-- **Источник данных — карта инжекта и скан процессов** (`Services/InjectRuntimeMonitor.cs`),
-  без собственного кэша отвергнутых записей: карта закрылась — список очистился.
-- **Собственные инструменты не показываются:** `GlassSettings.exe` и `LogViewer.exe`
-  отфильтрованы во всех ветках сборки списка (`IsOwnToolProcess`). Хост платформы
-  (`rundll32` + `GlassCompat`) видим — он и есть предмет наблюдения, но в счётчик остатков
-  не входит.
-- **Выгрузка показывается постепенно:** строка не исчезает мгновенно, индикаторы модулей
-  гаснут по одному (`kFadeTicks`). Догорающие строки не считаются остатком.
-- **«Отвергнутые»** — процессы, которым гейт GlassCompat отказал в загрузке (бит
-  `ModuleCompat` в слоте карты).
-- **Остановка** идёт через общий координатор: `NativeHostInterop.RequestPlatformStop` →
-  `Shared::GlassStop` (`Reason::User`), после чего UI показывает остатки, если они есть.
-  См. [GlassShared/docs/stop-unification.md](../GlassShared/docs/stop-unification.md).
+- **Data source:** injection map and process scan (`Services/InjectRuntimeMonitor.cs`), with no separate cache of rejected entries; when the map closes, the list is cleared.
+- **The app's own tools are hidden:** `GlassSettings.exe` and `LogViewer.exe` are filtered in every list-building path (`IsOwnToolProcess`). The platform host (`rundll32` + `GlassCompat`) remains visible because it is what is being monitored, but it is not counted as a leftover.
+- **Unload is shown progressively:** a row does not disappear immediately; module indicators fade one at a time (`kFadeTicks`). Fading rows are not counted as leftovers.
+- **“Rejected”** means processes for which the GlassCompat load gate denied loading (`ModuleCompat` bit in the map slot).
+- **Stop** uses the shared coordinator: `NativeHostInterop.RequestPlatformStop` → `Shared::GlassStop` (`Reason::User`), after which the UI shows any leftovers. See [GlassShared/docs/stop-unification.md](../GlassShared/docs/stop-unification.md).
 
-См. также: [GlassCore/docs/glasscore-text.md](../GlassCore/docs/glasscore-text.md) (рендер текста / ink).
+See also: [GlassCore/docs/glasscore-text.md](../GlassCore/docs/glasscore-text.md) (text rendering / ink).
 
+## SecureUxTheme: Settings role
 
-## SecureUxTheme: роль Settings
+The toggle controls IFEO/COM registration, not the MSI. Disabling restores the stock COM InProcServer32 entries and removes SecureUxTheme4.dll load tokens; files, MSI, and its uninstall registration remain. Before disabling an active mechanism, the stock visual style is checked. A reboot is required for already-loaded hooks to be removed after registration changes. The MSI installs GlassSetup and is removed by Windows Installer/uninstaller.
 
-Переключатель управляет регистрацией IFEO/COM, а не MSI. Отключение возвращает штатные COM InProcServer32 и убирает токены загрузки SecureUxTheme4.dll; файлы, MSI и его запись удаления сохраняются. Перед отключением активного механизма проверяется штатный visual style, после изменения регистрации нужна перезагрузка для уже загруженных хуков. MSI устанавливает GlassSetup, удаляет Windows Installer/деинсталлятор.
+After normal removal of the vendor MSI, permanent ThemeUiProxy and COM redirections may remain. Inactive files are not a conflict and do not mean the product is installed. Remaining COM registration can be disabled without the patcher; enabling requires the complete installed set of native/WOW modules. Foreign COM values and active incompatible legacy hooks are not overwritten. Details and unfinished servicing work: [GlassSetup README](../GlassSetup/README.md).
 
-После штатного удаления авторского MSI могут остаться permanent ThemeUiProxy и COM-перенаправления. Неактивные файлы — не конфликт и не признак установленного продукта. Оставшуюся COM-регистрацию можно отключить без патчера; включение требует полного установленного набора native/WOW модулей. Чужие COM значения и активные несовместимые старые hooks не перезаписываются. Подробности и незавершённое обслуживание: [GlassSetup README](../GlassSetup/README.md).
+## Settings archive (System → Settings Backups)
 
-## Архив базы параметров (System → Резервные копии параметров)
+“Change” in System Maintenance launches the verified cached Setup through a maintenance ticket. “Create backup” creates a unique `GlassSettingsBackup-*.glassbackup` in the Documents root. It is a ZIP containing `manifest.json` (formatVersion=2, parts list, SHA256) and `registry.json`, an array of Section/Hive/View/Key/Name/Type/Data records. Data is Base64-encoded original bytes; Type is the numeric Win32 REG_* type. For an OpenGlass value, Type/Data=null means the value was absent and restore deletes it.
 
-«Изменить» в «Обслуживании систем» запускает проверенный cached Setup через maintenance ticket.
-«Создать копию» создаёт уникальный `GlassSettingsBackup-*.glassbackup`
-в корне Documents. Внутри это zip: `manifest.json` (formatVersion=2, список частей,
-SHA256) и `registry.json` — массив Section/Hive/View/Key/Name/Type/Data.
-Data — Base64 исходных байтов; Type — числовой Win32 REG_*. Type/Data=null у имени
-OpenGlass означает, что значения не было, и восстановление его удаляет.
+The backup covers only the current user's HKCU, both registry views on 64-bit systems. Other profiles and HKLM are not read. Install paths, `Crashes`, and `Installer` are excluded. Included parts:
 
-Копия только HKCU текущего пользователя, обе view на 64-bit. Чужие профили и HKLM
-не читаются. Пути установки, `Crashes` и `Installer` не входят. Части:
+- Glass appearance — `Software\StanislavKa\GlassPlatform` root and subkeys, except lists, `GlassSettings`, `Crashes`, and `Installer`;
+- process lists — only `AttachList` and `BlockList`;
+- OpenGlass — the 49 names in `kDwmOpenGlassRules`, not the five stock Windows colors or the entire DWM key;
+- application settings — the `GlassSettings` subkey.
 
-- оформление Glass — корень `Software\StanislavKa\GlassPlatform` и подключи кроме списков, `GlassSettings`, `Crashes`, `Installer`;
-- списки процессов — только `AttachList` и `BlockList`;
-- OpenGlass — 49 имён из `kDwmOpenGlassRules`, не пять штатных цветов Windows и не весь раздел DWM;
-- параметры приложения — подключ `GlassSettings`.
+Restore writes selected parts back to HKCU and broadcasts live reload. The file is not encrypted. Existing files are never overwritten. Double-clicking `.glassbackup` opens GlassSettings on System → Restore.
 
-Восстановление пишет выбранные части обратно в HKCU и рассылает live-reload.
-Файл не зашифрован. Существующие файлы не перезаписываются. Двойной щелчок по
-`.glassbackup` открывает GlassSettings на странице «Система», вкладке «Восстановить».
-
-Реализация: `Services/SettingsRegistryBackupService.cs`, UI SystemPage.
-Source contract: `GlassSetup/tests/settings_backup_contract.py`. Это не замена
-C# compilation / Windows VM tests файловых и registry API.
+Implementation: `Services/SettingsRegistryBackupService.cs`, SystemPage UI.
+Source contract: `GlassSetup/tests/settings_backup_contract.py`. This is not a substitute for C# compilation or Windows VM tests of file and registry APIs.
