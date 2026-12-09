@@ -41,7 +41,7 @@
 |---|---|
 | IAT / PaintDispatcher | [docs/hooks-and-paint.md](docs/hooks-and-paint.md) |
 | Porting from BWM | [docs/bwm-and-donors.md](docs/bwm-and-donors.md) |
-| Flyout NC / PopupIn | [docs/FlyoutBorderPaintOrder.md](docs/FlyoutBorderPaintOrder.md), [docs/DropDownAnimBorderMatrix.md](docs/DropDownAnimBorderMatrix.md) |
+| Flyout NC / PopupIn | [docs/FlyoutBorderPaintOrder.md](docs/FlyoutBorderPaintOrder.md) |
 | Popup Menu/Tooltip Advanced | [docs/PopupAdvancedRendering.md](docs/PopupAdvancedRendering.md) |
 | Scrollbar | [docs/ScrollbarRendering.md](docs/ScrollbarRendering.md) |
 | Extension dialog GDI | [docs/ExtensionDialogGdi.md](docs/ExtensionDialogGdi.md) |
