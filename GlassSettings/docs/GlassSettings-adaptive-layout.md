@@ -1,135 +1,105 @@
-# GlassSettings — адаптивная разметка
+# GlassSettings — Adaptive Layout
 
-Паттерны адаптивного переноса элементов при изменении ширины контента. Применяется к спойлерам со слайдерами, hero-блокам с карточками, grid-панелям.
+Patterns for adapting controls to available content width. Used by spoiler headers with sliders, hero blocks with cards, and Grid-based panels.
 
-См. также: [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md), [GlassSettings-development.md](GlassSettings-development.md).
+See also: [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md), [GlassSettings-development.md](GlassSettings-development.md).
 
 ---
 
-## Принципы
+## Principles
 
-### 1. Прямой вызов `UpdateLayout()` при `SizeChanged`
+### 1. Update layout directly on `SizeChanged`
 
-**Правильно** (эталон: [`VisualStylesPage.xaml.cs:33`](../../GlassSettings/Pages/VisualStylesPage.xaml.cs)):
+**Preferred** (reference: [`VisualStylesPage.xaml.cs`](../../GlassSettings/Pages/VisualStylesPage.xaml.cs)):
 
 ```csharp
 HeroLayoutHost.SizeChanged += (_, _) => UpdatePageLayout();
 ```
 
-**Неправильно** — debounce-таймер создаёт задержку и рассинхронизацию:
+Do **not** add a debounce timer. WinUI 3 already coalesces `SizeChanged`; an extra 8–32 ms delay creates visible lag, allowing controls to shrink to zero before wrapping.
+
+### 2. Use symmetric transition thresholds
+
+Use the **same threshold** in both directions:
 
 ```csharp
-// ❌ НЕ ИСПОЛЬЗОВАТЬ
-HeroLayoutHost.SizeChanged += ScheduleUpdateWithTimer();
+var sideBySide = width >= minRequiredWidth;
 ```
 
-**Почему:** WinUI 3 уже имеет внутренний debounce для `SizeChanged`. Дополнительный таймер (8-32ms) создаёт визуальную задержку — элементы успевают сжаться до нуля перед переносом.
+Do not introduce asymmetric thresholds/hysteresis unless needed to prevent rapid toggling caused by content whose width changes on hover/focus. Fixed-size hero blocks do not need hysteresis.
 
-### 2. Симметричные пороги переключения
+### 3. Derive the threshold from required space, not remembered width
 
-**Правильно** — один порог для обоих направлений:
-
-```csharp
-var sideBySide = _heroSideBySide
-    ? width >= minRequiredWidth      // перенос вниз
-    : width >= minRequiredWidth;     // возврат вверх — тот же порог
-```
-
-**Неправильно** — асимметричные пороги с hysteresis:
+**Preferred** (reference: [`DwmThemeDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs)):
 
 ```csharp
-// ❌ НЕ ИСПОЛЬЗОВАТЬ без необходимости
-var sideBySide = _heroSideBySide
-    ? width >= minRequiredWidth
-    : width >= minRequiredWidth + HysteresisOffset;  // возврат позже переноса
-```
-
-**Когда hysteresis допустим:** Только если элементы внутри контейнера имеют переменную ширину и нужно избежать «дребезга» (rapid toggling) при hover/focus. Для hero-блоков с фиксированными размерами hysteresis не нужен.
-
-### 3. Расчёт порога от доступного места, а не от запомненной ширины
-
-**Правильно** (эталон: [`DwmThemeDetailPage.xaml.cs:796-815`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs)):
-
-```csharp
-var minHeroBeside = PreviewWidth + Gap + CardMinWidth;  // константы
+var minHeroBeside = PreviewWidth + Gap + CardMinWidth;
 var sideBySide = width >= minHeroBeside;
 ```
 
-**Неправильно** — запоминание ширины контейнера:
-
-```csharp
-// ❌ НЕ ИСПОЛЬЗОВАТЬ
-if (width < minHeroBeside)
-{
-    _switchWidth = width;  // запомнили момент переноса
-}
-// возврат при width >= _switchWidth + 1
-// Проблема: _switchWidth может быть меньше minHeroBeside
-```
-
-**Почему:** Карточка может перенестись при width=664px (меньше `minHeroBeside=712px` из-за скачка ширины), но для нормального размещения side-by-side нужно минимум 712px. Возврат при 665px приведёт к тому, что карточка вернётся раньше, чем появится достаточно места.
+Do not remember the width at which wrapping occurred and use it as the return threshold. A card can wrap at 664 px during a resize-width jump even though 712 px is required for a valid side-by-side layout. Returning at 665 px would restore the layout before enough space is available.
 
 ---
 
-## Паттерн 1: Шапки спойлеров (единый layout)
+## Pattern 1 — spoiler headers (shared layout)
 
-### Схема колонок `SpoilerHeaderGrid`
+### `SpoilerHeaderGrid` columns
 
-**Icon (Auto) | Title (`*`, min 150) | ControlsTable (Auto) | TrailingRail (Auto)**
+**Icon (`Auto`) | Title (`*`, min 150) | ControlsTable (`Auto`) | TrailingRail (`Auto`)**
 
-| Col | Содержимое | При сужении |
-|-----|------------|-------------|
-| 0 | Icon + dots | статично |
-| 1 | Title / Description | сжимается первой до 150 px |
-| 2 | `SpoilerHeaderControlsTable` (0–2 ячейки) | сжимается второй; при `available < inlineMin` — **вся таблица** на 2-ю строку, выравнивание справа |
-| 3 | `TrailingRailPanel`: `StaticHost` (gate / статичный контрол) + chevron | **никогда не переносится**; gate↔chevron spacing = `GlassSettingsToggleChevronSpacing` (8 px) |
+| Column | Contents | Behavior when narrowed |
+|---|---|---|
+| 0 | Icon + dots | Static |
+| 1 | Title / description | Shrinks first, down to 150 px |
+| 2 | `SpoilerHeaderControlsTable` (0–2 cells) | Shrinks second; when `available < inlineMin`, the **whole table** moves to a second row, right-aligned |
+| 3 | `TrailingRailPanel`: `StaticHost` (gate/static control) + chevron | **Never wraps**; gate-to-chevron spacing is `GlassSettingsToggleChevronSpacing` (8 px) |
 
-**Зазоры trailing:** ControlsTable → TrailingRail **8 px** (`TrailingRailPanel` `Margin` left); Gate → Chevron **8 px** (spacing внутри панели). Панель **Collapsed**, если нет StaticHost и `ShowChevron=False` (без лишнего 8 px у option-row).
+Trailing gaps: ControlsTable → TrailingRail **8 px** (`TrailingRailPanel` left `Margin`); gate → chevron **8 px** (panel spacing). Collapse the panel when it has no StaticHost and `ShowChevron=False`, avoiding an extra 8 px on option rows.
 
-**Правило gate-слота:** если Gate отсутствует (`ShowGateSwitch=False`) — `HeaderActions` помещается в `StaticHost`, таблица контролов содержит 0–1 ячейку (напр. slider). Пустая таблица → ширина 0, не участвует в пороге.
+**Gate slot:** when there is no gate (`ShowGateSwitch=False`), put `HeaderActions` in `StaticHost`; the controls table then has 0–1 cells (for example, a slider). An empty table has zero width and does not affect the threshold.
 
-### Ячейка контрола
+### Control cells
 
-[`SpoilerHeaderControlCell`](../../GlassSettings/Controls/SpoilerHeaderControlCell.xaml) — вложенная таблица **label (Auto) | control**:
+[`SpoilerHeaderControlCell`](../../GlassSettings/Controls/SpoilerHeaderControlCell.xaml) is an inner **label (`Auto`) | control** table:
 
-- ComboBox — **фиксированная** measured width
-- **ToggleSwitch** — при помещении в ячейку зажимается до **44 px** (`Width/MinWidth/MaxWidth`): шаблон WinUI резервирует ~154 px под On/Off-контент, без зажима ячейка получает ~110 px пустоты справа от «пилюли»
-- **CheckBox** — подпись в `Content`, в ячейке `Label=""` (не `HubInlineLabel`); `SetCellFromLegacy` с HubInlineLabel+CheckBox сворачивает автоматически
-- `Slider` / `CreateSliderValueSuffixPanel` — clamp **120–200** через [`GlassSettingsSliderMetrics`](../../GlassSettings/Controls/GlassSettingsSliderMetrics.cs)
+- `ComboBox`: fixed measured width.
+- `ToggleSwitch`: constrain to **44 px** (`Width`/`MinWidth`/`MaxWidth`) in a cell. The WinUI template reserves about 154 px for On/Off content; without the constraint, about 110 px of unused space remains to the right of the switch thumb.
+- `CheckBox`: put its label in `Content` and use `Label=""` (not `HubInlineLabel`). `SetCellFromLegacy` automatically collapses the cell when given `HubInlineLabel` + `CheckBox`.
+- `Slider` / `CreateSliderValueSuffixPanel`: clamp to **120–200 px** through [`GlassSettingsSliderMetrics`](../../GlassSettings/Controls/GlassSettingsSliderMetrics.cs).
 
-[`SpoilerHeaderControlsTable`](../../GlassSettings/Controls/SpoilerHeaderControlsTable.xaml) — до двух ячеек, spacing = `GlassSettingsRowControlSpacing`.
+[`SpoilerHeaderControlsTable`](../../GlassSettings/Controls/SpoilerHeaderControlsTable.xaml) supports up to two cells; spacing is `GlassSettingsRowControlSpacing`.
 
 ```csharp
-row.HeaderControlsTable.SetCell(0, "Эффект", effectCombo);
-row.HeaderControlsTable.SetCell(1, "Углы", cornerCombo);
-// legacy HubInlineLabel:
+row.HeaderControlsTable.SetCell(0, "Effect", effectCombo);
+row.HeaderControlsTable.SetCell(1, "Corners", cornerCombo);
+// Legacy HubInlineLabel:
 row.HeaderControlsTable.SetCellFromLegacy(0, hubInlineLabel);
 ```
 
-### Единый движок
+### Shared layout engine
 
-| Компонент | Файл |
-|-----------|------|
+| Component | File |
+|---|---|
 | Layout engine | [`SpoilerHeaderLayoutEngine.cs`](../../GlassSettings/Controls/SpoilerHeaderLayoutEngine.cs) |
-| Host (SizeChanged) | [`SpoilerHeaderLayoutHost.cs`](../../GlassSettings/Controls/SpoilerHeaderLayoutHost.cs) |
+| Host (`SizeChanged`) | [`SpoilerHeaderLayoutHost.cs`](../../GlassSettings/Controls/SpoilerHeaderLayoutHost.cs) |
 | Row bridge | [`SpoilerHeaderRowLayoutBridge.cs`](../../GlassSettings/Controls/SpoilerHeaderRowLayoutBridge.cs) |
 | Metrics | [`SpoilerHeaderLayoutMetrics.cs`](../../GlassSettings/Controls/SpoilerHeaderLayoutMetrics.cs) |
 
-**Порядок сжатия inline (две фазы):**
+**Inline shrink order (two phases):**
 
-1. **Controls table** max→min (slider 200→120), пока **title на естественной ширине** — слайдер сжимается первым.
-2. **Title** max→150 px, controls table зафиксирована на min — заголовок сжимается последним.
-3. **Stack** при `available < inlineMin`.
+1. Shrink the controls table max→min (slider 200→120) while the title remains at its natural width. The slider shrinks first.
+2. Shrink the title to 150 px while the controls table stays at min width. The title shrinks last.
+3. Stack when `available < inlineMin`.
 
-При расширении — зеркально: сначала растёт title до естественной ширины, затем controls (slider 120→200). Для шапок без слайдера (combo/toggle фиксированные) `controlsMin == controlsMax` — флексит только title.
+When width increases, reverse the sequence: grow title to natural width, then controls (slider 120→200). With no slider (fixed combo/toggle), `controlsMin == controlsMax`; only the title flexes.
 
-**Зазор title→controls:** **10 px** (`GlassSettingsTitleControlsGap` / `TitlePanel` `Margin` right). Учитывается в `MeasureInlineMinWidth` и `controlsBudget`.
+**Title-to-controls gap:** **10 px** (`GlassSettingsTitleControlsGap` / `TitlePanel` right `Margin`). Included in `MeasureInlineMinWidth` and `controlsBudget`.
 
-**Inline clamp:** после `ApplyInlineWidths(budget)` таблице задаётся **`MaxWidth = budget`** (без фиксированного `Width`), ячейки выравниваются слева — fixed combo не обрезаются, таблица не растягивается шире контента.
+**Inline clamp:** after `ApplyInlineWidths(budget)`, set the table's **`MaxWidth = budget`** (do not set a fixed `Width`) and left-align cells. Fixed-width combos remain visible and the table does not stretch beyond its content.
 
-**Порог stack/unstack:** `inlineMin = fixedRails + title(150) + TitleControlsGap + controlsTable.MeasureMinWidth()` — **без ручных estimates**. Unstack: `available >= inlineMin + 1 px` (симметрично ±1).
+**Stack/unstack threshold:** `inlineMin = fixedRails + title(150) + TitleControlsGap + controlsTable.MeasureMinWidth()`; do not use manual estimates. Unstack when `available >= inlineMin + 1 px` (symmetric ±1 px).
 
-Row-контролы подключают host в `Loaded`:
+Row controls attach the host in `Loaded`:
 
 ```csharp
 _layoutHost.Attach(RootBorder, HeaderChrome, ActionsBelowHost,
@@ -137,181 +107,63 @@ _layoutHost.Attach(RootBorder, HeaderChrome, ActionsBelowHost,
     () => GateSwitch.IsOn);
 ```
 
-### Контролы с adaptive layout
+### Controls using adaptive layout
 
-| Контрол | Примечание |
-|---------|------------|
-| `SettingsSystemGateExpander` | Gate → StaticHost; `ShowGateSwitch=False` → actions в StaticHost |
-| `SettingsFlatGateRow` | `RefreshHeaderLayout()` после прямой правки таблицы |
-| `SettingsNavigateRow` | stackable → ControlsTable; toggle → StaticHost |
-| `SettingsOptionRow` | combo/toggle в ControlsTable; `hasGateRail: false`; без trailing |
-| `DwmOpacityGroupRow` | combo → StaticHost (split); slider → cell 0 |
+| Control | Notes |
+|---|---|
+| `SettingsSystemGateExpander` | Gate → StaticHost; `ShowGateSwitch=False` → actions in StaticHost |
+| `SettingsFlatGateRow` | Call `RefreshHeaderLayout()` after directly changing the table |
+| `SettingsNavigateRow` | Stackable controls → ControlsTable; toggle → StaticHost |
+| `SettingsOptionRow` | Combo/toggle in ControlsTable; `hasGateRail: false`; no trailing rail |
+| `DwmOpacityGroupRow` | Combo → StaticHost (split); slider → cell 0 |
 
-### Минимальная ширина текста спойлера
+Minimum spoiler-title width: `GlassSettingsSectionTitleMinWidth` = **150 px**.
 
-Колонка Title: **`GlassSettingsSectionTitleMinWidth` = 150 px**.
+### Header anti-patterns
 
-### Анти-паттерны (шапка)
+- `HeaderActionsInlineWidthEstimate` is obsolete; width is measured automatically.
+- `HubRowActionsGrid` is obsolete; use two cells in `SpoilerHeaderControlsTable`.
+- `SliderBelowHeaderOnly` / `SpoilerHeaderAdaptiveLayout` were replaced by StaticHost + ControlsTable.
+- Do not debounce header `SizeChanged` with a timer.
+- Do not use 48 px hysteresis to unstack headers; use ±1 px.
 
-- ❌ `HeaderActionsInlineWidthEstimate` — удалено; ширина измеряется автоматически
-- ❌ `HubRowActionsGrid` — obsolete; две ячейки в `SpoilerHeaderControlsTable`
-- ❌ `SliderBelowHeaderOnly` / `SpoilerHeaderAdaptiveLayout` — заменены структурой StaticHost + ControlsTable
-- ❌ Debounce-таймер на `SizeChanged` шапки
-- ❌ Гистерезис 48 px для unstack шапки (только ±1 px)
+### Right-align header actions
 
----
+| State | Host | Alignment |
+|---|---|---|
+| Inline (in header) | `SpoilerHeaderGrid.HeaderActionsHost` | Root `HeaderActions`: `HorizontalAlignment="Right"`; do not align it under the title column |
+| Wrapped (new row) | `ActionsBelowHost` | `HorizontalContentAlignment="Right"`; child controls use `HorizontalAlignment="Right"` (except suffix Grid: inner `Slider` remains `Stretch`) |
 
-## Паттерн 1 (legacy reference): старые слайдеры — удалено
+`SettingsSystemGateExpander`, `SettingsFlatGateRow`, `DwmOpacityGroupRow`, and `SettingsNavigateRow` use `SpoilerHeaderAdaptiveLayout.ApplyActionsAlignment`.
 
-<details>
-<summary>Архив: SpoilerHeaderAdaptiveLayout (до 2026-06-30)</summary>
-
-Схема col Slider | col Actions заменена на ControlsTable. Split-layout заменён размещением combo в StaticHost.
-
-</details>
-
-### Контролы (legacy table — см. паттерн 1 выше)
-
-| Тип спойлера | Механизм переноса | Файлы |
-|--------------|-------------------|-------|
-| `SettingsSystemGateExpander` | `SpoilerHeaderAdaptiveLayout.UpdateLayout` | [`SettingsSystemGateExpander.xaml.cs`](../../GlassSettings/Controls/SettingsSystemGateExpander.xaml.cs) |
-| `SettingsFlatGateRow` | то же | [`SettingsFlatGateRow.xaml.cs`](../../GlassSettings/Controls/SettingsFlatGateRow.xaml.cs) |
-| `DwmOpacityGroupRow` | то же (+ `SliderBelowHeaderOnly` для split) | [`DwmOpacityGroupRow.xaml.cs`](../../GlassSettings/Controls/DwmOpacityGroupRow.xaml.cs) |
-| `SettingsNavigateRow` | то же (`TrailingExtra` вместо gate rail) | [`SettingsNavigateRow.xaml.cs`](../../GlassSettings/Controls/SettingsNavigateRow.xaml.cs) |
-
-### Структура XAML
-
-```xml
-<StackPanel Spacing="8">
-    <ctrl:SpoilerHeaderGrid x:Name="HeaderChrome" ShowChevron="False">
-        <ctrl:GlassSettingsLabeledToggleSwitch x:Name="GateSwitch" />
-    </ctrl:SpoilerHeaderGrid>
-    
-    <ContentControl
-        x:Name="ActionsBelowHost"
-        HorizontalAlignment="Stretch"
-        HorizontalContentAlignment="Right"
-        Visibility="Collapsed" />
-</StackPanel>
-```
-
-### Логика переноса (code-behind)
-
-Единая точка — [`SpoilerHeaderAdaptiveLayout`](../../GlassSettings/Controls/SpoilerHeaderAdaptiveLayout.cs). Контролы **не** дублируют `ApplyHeaderChromeLayout` / `ApplyActionsAlignment`.
-
-```csharp
-private void UpdateActionsLayout()
-{
-    var options = new SpoilerHeaderAdaptiveOptions
-    {
-        ActionsWidthEstimate = HeaderActionsInlineWidthEstimate > 0
-            ? HeaderActionsInlineWidthEstimate
-            : DefaultActionsInlineWidthEstimate,
-        HasSlider = _headerSliderContent is not null,
-        HasTrailingGate = true  // false + TrailingExtra для SettingsNavigateRow
-    };
-
-    var hosts = new SpoilerHeaderAdaptiveHosts
-    {
-        Chrome = HeaderChrome,
-        ActionsBelowHost = ActionsBelowHost,
-        HeaderSliderContent = _headerSliderContent,
-        HeaderActionsContent = _headerActionsContent,
-        StackedBelowPanel = _stackedBelowPanel
-    };
-
-    SpoilerHeaderAdaptiveLayout.UpdateLayout(
-        RootBorder.ActualWidth,
-        ref _actionsStacked,
-        ref _actionsLayoutInitialized,
-        options,
-        hosts);
-    _stackedBelowPanel = hosts.StackedBelowPanel;
-
-    SyncActionsBelowGateChrome();
-}
-```
-
-**Обязательные правила:**
-
-1. **Ширина слайдера пересчитывается на каждом `SizeChanged`**, даже если stacked-состояние не менялось (inline 120–200 → stack max available → unstack восстанавливает max).
-2. **Гистерезис 48 px** (`SpoilerHeaderAdaptiveOptions.UnstackHysteresis`) — только для возврата в inline, не для переноса.
-3. Суффикс-панели (`SettingsSliderFactory.CreateSliderValueSuffixPanel`) — **без** фиксированного outer `Width`; ширина через `ApplyAdaptiveSliderPanelWidth`.
-
-### Подбор `ActionsInlineWidthEstimate`
-
-| Контрол | Значение | Обоснование |
-|---------|----------|-------------|
-| `SettingsSystemGateExpander` | 260 | `HubInlineLabel` (label + slider до 200px + gap 8px) ≈ 260px + запас для ComboBox |
-| `SettingsSystemGateExpander` (несколько контролов) | **420+** | `StackPanel` + `HubInlineLabel` + CheckBox — см. «Параметры композиции» и [`TaskbarFlyoutPage`](../../GlassSettings/Pages/Glass/TaskbarFlyoutPage.xaml.cs) BorderExpander (260) |
-| `SettingsFlatGateRow` | 180 | Один слайдер с label; **248** (`MaxWidth 200` + suffix) для слайдера в шапке; **340** для «Углы и тени» |
-| `DwmOpacityGroupRow` | 300 | ComboBox + слайдер + value-suffix |
-
-**Правило:** Замерить `DesiredSize.Width` элемента `_headerActionsContent` при `Measure(Size.Infinity, Infinity)` и добавить 20-40px запаса.
-
-### Гистерезис для слайдеров
-
-`SpoilerHeaderAdaptiveOptions.UnstackHysteresis` (по умолчанию **48**) — только для возврата в inline, не для переноса.
-
-### Переопределение ширины actions (`SettingsFlatGateRow`)
-
-Свойство **`HeaderActionsInlineWidthEstimate`** (0 = дефолт 180). Задавать, когда фактическая ширина `HeaderActions` заметно больше одного слайдера — иначе перенос на новую строку происходит слишком поздно.
-
-| Страница / строка | Значение | Состав actions |
-|-------------------|----------|----------------|
-| «Углы и тени» (Popup) | **340** | `HubInlineLabel` «Форма» + ComboBox + `HubInlineLabel` «Тени» + CheckBox |
-| «Параметры композиции» (Colorization) | **140** | CheckBox «Непрозрачно» в header (`ShowGateSwitch=False`) |
-| «Цвет бордюра» (Taskbar) | **260** | `StackPanel`: подпись + ToggleButton |
-| Hub «Стекло» (DWM) | **480** | `HubRowActionsGrid`: Combo + Slider (mode + deviation) |
-
-Эталон multi-control expander: [`TaskbarFlyoutPage.xaml.cs`](../../GlassSettings/Pages/Glass/TaskbarFlyoutPage.xaml.cs) — `StackPanel` в `HeaderActions`, не `HubRowActionsGrid`, если контролы не combo+slider пара.
-
-Эталон: [`FlyoutKindDetailPage.xaml.cs`](../../GlassSettings/Pages/Glass/FlyoutKindDetailPage.xaml.cs) — `CornerRow.HeaderActionsInlineWidthEstimate = 340`.
-
-Подписи слева от контрола — **`HubInlineLabel`** или `SetCell(label, control)` для ComboBox/slider; **CheckBox** — bare control с `Content`, без левой колонки ячейки.
-
-### Выравнивание actions (обязательно)
-
-| Режим | Где | Выравнивание |
-|-------|-----|--------------|
-| Inline (в шапке) | `SpoilerHeaderGrid.HeaderActionsHost` | Корень `HeaderActions`: `HorizontalAlignment="Right"`; **не** прижимать к колонке title |
-| Перенос (новая строка) | `ActionsBelowHost` | `HorizontalContentAlignment="Right"`; дочерние контролы — `HorizontalAlignment.Right` (кроме suffix-grid: inner `Slider` остаётся `Stretch`) |
-
-Контролы: `SettingsSystemGateExpander`, `SettingsFlatGateRow`, `DwmOpacityGroupRow`, `SettingsNavigateRow` — через `SpoilerHeaderAdaptiveLayout.ApplyActionsAlignment`.
-
-**Анти-паттерны:**
-
-- `HorizontalAlignment.Left` для inline-actions.
-- Две star-колонки Title+Slider в `SpoilerHeaderGrid` (слайдер должен быть `Auto`).
-- Фиксированный outer `Width` на suffix-panel (ширина — `ApplyAdaptiveSliderPanelWidth`).
-- `ColumnDefinition.MaxWidth = 200` на колонке Slider при suffix-панели до 248 px.
-- Early return в `UpdateActionsLayout` без пересчёта ширины слайдера при resize в stacked-режиме.
-- Рекурсивный `HorizontalAlignment.Right` на children suffix-grid (`IsSliderValueSuffixPanel`) — ломает star-колонку трека.
+Avoid left-aligned inline actions, two star columns for Title + Slider (Slider must be `Auto`), fixed outer `Width` on suffix panels (use `ApplyAdaptiveSliderPanelWidth`), a 200 px `MaxWidth` on the Slider column when the suffix panel can reach 248 px, early returns that skip slider-width recalculation in stacked mode, and recursively setting right alignment on suffix-Grid children (`IsSliderValueSuffixPanel`), which breaks the track's star column.
 
 ---
 
-## Паттерн 1b: `PlatformSchedulerRow` на странице «Система»
+<a id="паттерн-1b-platformschedulerrow-на-странице-система"></a>
 
-Как на **Popup-страницах** ([`PopupHubPage.xaml.cs`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs)): контролы создаются **отдельно** (`new`), **не** извлекаются из дочерних элементов чужого `UserControl` — иначе WinUI падает при `ContentPresenter.Content = …` (`ArgumentException`).
+## Pattern 1b — `PlatformSchedulerRow` on the System page
 
-| Элемент | Создание | Размещение | Перенос |
-|---------|----------|------------|---------|
-| `PlatformSchedulerStackableActions` | `new` (отдельный `UserControl`) | `HeaderActions` → при нехватке ширины `ActionsBelowHost` | **Да**, **справа** |
-| `GlassSettingsLabeledToggleSwitch` установки | `new GlassSettingsLabeledToggleSwitch()` | `TrailingContent` (col3 + chevron) | **Нет** |
-| Отступ split ↔ toggle | `GlassSettingsSplitButtonSpoilerMargin` (0,0,8,0) | — | — |
-| Ширина split | `GlassSettingsSplitButtonWidth` (**140** = статус + `SplitFlyoutPartWidth` 36) | — | — |
-| Estimate inline | `GlassSettingsPlatformSchedulerStackableWidth` (**230**) | — | — |
+As on Popup pages ([`PopupHubPage.xaml.cs`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs)), create controls independently with `new`; do **not** extract children from another `UserControl`. WinUI can throw `ArgumentException` when assigning such a child to `ContentPresenter.Content`.
 
-**Dual Glass (OS x64 + Settings x64):** две navigate-строки по паттерну 1b — «Платформа Glass x86» и «Платформа Glass x64»; у каждой свой `PlatformSchedulerStackableActions` в `HeaderActions` и свой install-gate в `TrailingContent` (install/remove только своей arch). OpenGlass — одна пара как раньше.
+| Element | Creation | Placement | Wraps? |
+|---|---|---|---|
+| `PlatformSchedulerStackableActions` | `new` standalone `UserControl` | `HeaderActions` → `ActionsBelowHost` when width is insufficient | **Yes**, right-aligned |
+| Install `GlassSettingsLabeledToggleSwitch` | `new GlassSettingsLabeledToggleSwitch()` | `TrailingContent` (column 3 + chevron) | **No** |
+| Split ↔ toggle gap | `GlassSettingsSplitButtonSpoilerMargin` (0,0,8,0) | — | — |
+| Split width | `GlassSettingsSplitButtonWidth` (**140** = status + `SplitFlyoutPartWidth` 36) | — | — |
+| Inline estimate | `GlassSettingsPlatformSchedulerStackableWidth` (**230**) | — | — |
 
-### Порядок подключения (обязательный)
+**Dual Glass (OS x64 + Settings x64):** two pattern-1b navigation rows, “Glass Platform x86” and “Glass Platform x64”. Each has its own `PlatformSchedulerStackableActions` in `HeaderActions` and its own install gate in `TrailingContent` (install/remove only its architecture). OpenGlass still uses one pair.
 
-1. **`AddNavigateSection`** — navigate-строка уже в визуальном дереве (`SectionList.Children`).
-2. **`AttachToNavigateRow(navRow)`**:
-   - `HeaderActions = stackable`, `TrailingContent = installGate`;
-   - Dual: два независимых вызова (x86 и x64) — без общего gate;
-   - `HeaderActionsInlineWidthEstimate` = `GlassSettingsPlatformSchedulerStackableWidth` (230).
-3. Логика остаётся в **`PlatformSchedulerRow`** (класс без XAML, не `UserControl`).
+### Required connection order
+
+1. Call `AddNavigateSection` so the navigation row is in the visual tree (`SectionList.Children`).
+2. Call `AttachToNavigateRow(navRow)`:
+   - Set `HeaderActions = stackable` and `TrailingContent = installGate`.
+   - For Dual, make independent x86 and x64 calls; do not share a gate.
+   - Set `HeaderActionsInlineWidthEstimate` to `GlassSettingsPlatformSchedulerStackableWidth` (230).
+3. Keep logic in `PlatformSchedulerRow` (a class without XAML, not a `UserControl`).
 
 ```csharp
 _ogRow = new PlatformSchedulerRow { Kind = PlatformSchedulerKind.OpenGlass };
@@ -319,11 +171,11 @@ _ogNav = NavHost.AddNavigateSection(/* … */);
 _ogRow.AttachToNavigateRow(_ogNav);
 ```
 
-`SettingsNavigateRow` присваивает `TrailingContent` в `HeaderChrome` только после **`Loaded`** navigate-строки.
+`SettingsNavigateRow` assigns `TrailingContent` to `HeaderChrome` only after the navigation row is `Loaded`.
 
-### Layout после навигации
+### Layout after navigation
 
-При переходе на страницу «Система» ширина `RootBorder` может быть **0** на первом кадре — [`SpoilerHeaderLayoutHost`](../../GlassSettings/Controls/SpoilerHeaderLayoutHost.cs) делает **one-shot retry** (max 3) при `available <= 0`; страница дополнительно вызывает `RefreshHeaderLayout()` на navigate-rows в deferred pass после `Loaded`:
+On first navigation to System, `RootBorder` can be **0 px** wide for the first frame. [`SpoilerHeaderLayoutHost`](../../GlassSettings/Controls/SpoilerHeaderLayoutHost.cs) performs a one-shot retry (max 3) when `available <= 0`; the page also calls `RefreshHeaderLayout()` on navigation rows in a deferred pass after `Loaded`:
 
 ```csharp
 _ogNav?.RefreshHeaderLayout();
@@ -332,108 +184,103 @@ _glassNavX86?.RefreshHeaderLayout();
 _glassNavX64?.RefreshHeaderLayout();
 ```
 
-Для navigate-row с `TrailingContent` (toggle): `CreateOptions(..., hasGateRail: trailing is not null)` — резерв `TrailingToggleRail` до полного measure toggle.
+For a navigation row with `TrailingContent` (toggle), use `CreateOptions(..., hasGateRail: trailing is not null)` to reserve `TrailingToggleRail` before the toggle is fully measured.
 
-### Порог inline
+Inline threshold follows pattern 1: padding + icon + **title (150)** + `HeaderActions` (~220) + **toggle rail** (~52) + chevron. `ActionsUnstackHysteresis` = 48.
 
-Как в паттерне 1: padding + icon + **title(150)** + `HeaderActions` (~220) + **toggle rail** (~52) + chevron. Гистерезис: `ActionsUnstackHysteresis` = 48.
+Files: [`PlatformSchedulerRow.cs`](../../GlassSettings/Controls/PlatformSchedulerRow.cs), [`PlatformSchedulerStackableActions.xaml`](../../GlassSettings/Controls/PlatformSchedulerStackableActions.xaml), [`SettingsNavigateRow.xaml.cs`](../../GlassSettings/Controls/SettingsNavigateRow.xaml.cs), [`SystemPage.xaml.cs`](../../GlassSettings/Pages/SystemPage.xaml.cs).
 
-| Ресурс | Значение | Назначение |
-|--------|----------|------------|
-| `GlassSettingsSectionTitleMinWidth` | **150** | Минимальная ширина колонки Title |
-| `GlassSettingsPlatformSchedulerStackableWidth` | 220 | Подпись + split-button (без toggle) |
+**Anti-patterns:**
 
-Файлы: [`PlatformSchedulerRow.cs`](../../GlassSettings/Controls/PlatformSchedulerRow.cs), [`PlatformSchedulerStackableActions.xaml`](../../GlassSettings/Controls/PlatformSchedulerStackableActions.xaml), [`SettingsNavigateRow.xaml.cs`](../../GlassSettings/Controls/SettingsNavigateRow.xaml.cs), [`SystemPage.xaml.cs`](../../GlassSettings/Pages/SystemPage.xaml.cs).
-
-**Анти-паттерны:**
-
-- Класть весь `PlatformSchedulerRow` в `TrailingContent` — toggle уедет при переносе.
-- Экспортировать `StackPanel` / `ToggleSwitch` **изнутри** одного `UserControl` в `HeaderActions` + `TrailingContent` — краш при навигации.
-- `CreateOptions(..., hasGateRail: false)` при наличии `TrailingContent` — split-button обрезается на первом кадре (trailing ≈ chevron-only).
-- Полагаться только на `SizeChanged` без retry при `available <= 0` — misaligned/clipped split до ручного resize.
+- Putting the entire `PlatformSchedulerRow` in `TrailingContent` makes the toggle move when actions wrap.
+- Exporting a `StackPanel` / `ToggleSwitch` from inside one `UserControl` into both `HeaderActions` and `TrailingContent` can crash navigation.
+- Using `CreateOptions(..., hasGateRail: false)` with `TrailingContent` clips the split button on the first frame (trailing initially measures as chevron-only).
+- Relying only on `SizeChanged`, without a retry for `available <= 0`, leaves the split button misaligned/clipped until manual resize.
 
 ---
 
-## Паттерн 2: тело expander (не шапка)
+## Pattern 2 — Expander body (not the header)
 
-**Шапка** спойлера (`SpoilerHeaderGrid`, `SpoilerHeaderLayoutEngine`) — см. [Паттерн 1](#паттерн-1-шапка-спойлера-spoilerheadergrid); **не смешивать** с правилами тела.
+The spoiler **header** (`SpoilerHeaderGrid`, `SpoilerHeaderLayoutEngine`) follows [Pattern 1](#pattern-1--spoiler-headers-shared-layout). Do not mix header rules with body layout.
 
-Два независимых паттерна **тела разворота**:
+<a id="2a-без-пикера--settingsparameterpanel-4-col-body-table"></a>
 
-### 2a. Без пикера — `SettingsParameterPanel` (4-col body-table)
+### 2a. Without a picker — `SettingsParameterPanel` (four-column body table)
 
-| Правило | Значение |
-|---------|----------|
-| Контейнер | `BodyHost` → [`SettingsParameterBodyLayout.CreateBodyTable`](../../GlassSettings/Controls/SettingsParameterBodyLayout.cs) |
-| Колонки | **col0** текст \| **col1** контрол \| **col2** текст \| **col3** контрол; dual-row через `AddDualRow`; single через `AddSingleRow` |
-| Budget | `ResolveBodyContentWidth()` = `LayoutRoot.ActualWidth` − **padding 44** (28+16) |
-| Dynamic inset | `BodyHost.Padding.Right` после `UpdateParameterBodyLayout`; **не** применять inset при `metrics.TableWidth <= 0` |
-| **Порядок фаз сжатия** | **A** — уменьшается **правый inset** (`BodyHost.Padding.Right`), таблица на max content width; **B** — inset = min, **сжимается ширина таблицы** до `minRowContent`; **C** — при `layoutW < row.InlineMinWidth` dual-row wrap (col2/col3 → подстрока), unwrap при `layoutW >= InlineMinWidth + 1` |
-| Сжатие | Реализация фаз A→B→C: `ComputeTableWidthAndInset` + `ClampTableWidthToBudget`; slider-tracks **120–200**; wrap **только dual-row** (`AddDualRow`) |
-| `cachedMin` | `InlineMinWidth` на каждой dual-row (inline 4-col); `CachedMinInlineWidth` = max; кеш при первом layout в **inline**-позициях; сброс — `InvalidateParameterBodyLayoutCache` / `RefreshLayout()` |
-| Single-row | `AddSingleRow` — **всегда col0/col1**; не участвует в wrap; **не** объединять с соседней single-row в pseudo-dual |
-| Dual-row | `AddDualRow`: primary col0/col1, secondary col2/col3 (inline); primary-контрол помечается `DualRowPrimaryTag` для `EnsureLogicalRows` |
-| Leaf-контролы | **ComboBox / NumberBox / ToggleSwitch** — style `MinWidth`/`Width`, **без** `ClearValue` и без programmatic `MaxWidth`; programmatic width — **только Slider** |
-| `table.Width` | Compact width от engine; **никогда** `Width = 0` при детях в grid — иначе `ClearValue(Width/MaxWidth)` |
-| Layout при expand | `WireExpandedLayoutRefresh` → `RefreshLayout()` (invalidate + layout); one-shot retry **max 3** кадра при `layoutW == 0`; **запрет** бесконечного `TryEnqueue` при `layoutW <= 0` |
-| Gate внутри divider | `SettingsDividerExpander` → `SettingsSystemGateExpander` → `SettingsParameterPanel`: refresh на **обоих** expand — `AdvancedExpander_OnExpanded` (chrome gate) + `WireExpandedLayoutRefresh` на gate → `RefreshLayout()` |
-| `layoutW <= 0` | Early return (collapsed expander) — как picker-panel; relayout на `SizeChanged` / expand |
-| Ресурсы | `GlassSettingsParameterBodyInnerPairGap` (12), `GlassSettingsPickerBodyLabelControlGap`, `GlassSettingsPickerBodyTableRightInset`; `ReadResource` через `TryGetValue` |
-| Описание / default | Без изменений — row0 description, row3 default action |
-| Диагностика | `$env:ParameterBodyLayoutTrace=1` → `[ParameterBodyLayout]` |
+| Rule | Behavior |
+|---|---|
+| Container | `BodyHost` → [`SettingsParameterBodyLayout.CreateBodyTable`](../../GlassSettings/Controls/SettingsParameterBodyLayout.cs) |
+| Columns | **0** label \| **1** control \| **2** label \| **3** control; dual rows use `AddDualRow`, single rows use `AddSingleRow` |
+| Width budget | `ResolveBodyContentWidth()` = `LayoutRoot.ActualWidth` − **44 px padding** (28+16) |
+| Dynamic inset | `BodyHost.Padding.Right` after `UpdateParameterBodyLayout`; do not apply inset when `metrics.TableWidth <= 0` |
+| **Shrink phases** | **A:** reduce right inset (`BodyHost.Padding.Right`) while table remains at max content width. **B:** inset reaches min; shrink table to `minRowContent`. **C:** when `layoutW < row.InlineMinWidth`, wrap only that dual row (columns 2/3 move below); unwrap at `layoutW >= InlineMinWidth + 1`. |
+| Implementation | A→B→C: `ComputeTableWidthAndInset` + `ClampTableWidthToBudget`; slider tracks **120–200 px**; wrap **dual rows only** (`AddDualRow`) |
+| `cachedMin` | `InlineMinWidth` per dual row (inline four-column state); `CachedMinInlineWidth` is the max. Cache on first inline layout; clear with `InvalidateParameterBodyLayoutCache` / `RefreshLayout()`. |
+| Single rows | `AddSingleRow` always uses columns 0/1; never wraps or merges with another single row into a pseudo-dual row |
+| Dual rows | `AddDualRow`: primary in columns 0/1, secondary in columns 2/3 (inline); tag the primary control with `DualRowPrimaryTag` for `EnsureLogicalRows` |
+| Leaf controls | ComboBox / NumberBox / ToggleSwitch use style `MinWidth`/`Width`; do not call `ClearValue` or set programmatic `MaxWidth`. Programmatic width is for Slider only. |
+| `table.Width` | Engine-provided compact width; never set `Width = 0` while Grid children exist (or `ClearValue(Width/MaxWidth)`) |
+| Expand layout | `WireExpandedLayoutRefresh` → `RefreshLayout()` (invalidate + layout); one-shot retry, max 3 frames, when `layoutW == 0`; never re-enqueue indefinitely for `layoutW <= 0` |
+| Gate inside divider | `SettingsDividerExpander` → `SettingsSystemGateExpander` → `SettingsParameterPanel`: refresh on both expansions (`AdvancedExpander_OnExpanded` for gate chrome and `WireExpandedLayoutRefresh` on gate → `RefreshLayout()`) |
+| `layoutW <= 0` | Return early for a collapsed Expander; relayout on `SizeChanged` / expansion |
+| Resources | `GlassSettingsParameterBodyInnerPairGap` (12), `GlassSettingsPickerBodyLabelControlGap`, `GlassSettingsPickerBodyTableRightInset`; use `TryGetValue` in `ReadResource` |
+| Description / default | Row 0 description; row 3 default action |
+| Diagnostics | `$env:ParameterBodyLayoutTrace=1` → `[ParameterBodyLayout]` |
 
-Файлы: [`SettingsParameterPanel.xaml`](../../GlassSettings/Controls/SettingsParameterPanel.xaml), [`.xaml.cs`](../../GlassSettings/Controls/SettingsParameterPanel.xaml.cs), [`SettingsParameterBodyLayout.cs`](../../GlassSettings/Controls/SettingsParameterBodyLayout.cs), [`SettingsSystemGateExpanderLayout.cs`](../../GlassSettings/Controls/SettingsSystemGateExpanderLayout.cs) (`WireExpandedLayoutRefresh`).
+Files: [`SettingsParameterPanel.xaml`](../../GlassSettings/Controls/SettingsParameterPanel.xaml), [`.xaml.cs`](../../GlassSettings/Controls/SettingsParameterPanel.xaml.cs), [`SettingsParameterBodyLayout.cs`](../../GlassSettings/Controls/SettingsParameterBodyLayout.cs), [`SettingsSystemGateExpanderLayout.cs`](../../GlassSettings/Controls/SettingsSystemGateExpanderLayout.cs) (`WireExpandedLayoutRefresh`).
 
-Эталоны: [`DwmGlassDetailPage`](../../GlassSettings/Pages/Dwm/DwmGlassDetailPage.xaml) (Вид окон / Вид заголовков), [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml) `AnimationPanel`, [`DwmSettingsHubPage`](../../GlassSettings/Pages/Dwm/DwmSettingsHubPage.xaml) `HooksPanel` (gate внутри divider).
+References: [`DwmGlassDetailPage`](../../GlassSettings/Pages/Dwm/DwmGlassDetailPage.xaml) (window/caption styles), [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml) (`AnimationPanel`), [`DwmSettingsHubPage`](../../GlassSettings/Pages/Dwm/DwmSettingsHubPage.xaml) (`HooksPanel`, gate inside divider).
 
-**Анти-паттерны (parameter-body):**
+**Parameter-body anti-patterns:**
 
-- `Application.Current.Resources[key]` без `TryGetValue` — missing key бросает COMException.
-- `ScheduleDeferredLayoutPass` / re-enqueue при каждом `layoutW == 0` — зависание UI (панель в collapsed expander).
-- `ApplyControlColumnWidth` + `ClearValue(MinWidth)` на ComboBox — контрол 0 px до apply template.
-- `MaxWidth` NumberBox ниже style-width (150) при resize — контрол «пропадает».
-- `tableWidth > layoutWidth` без clamp — col2/col3 за clip expander'а.
-- `ApplyBodyHostInset(layoutWidth)` при `maxRowContent == 0` — padding съедает всю ширину body.
-- Склеивать две подряд `AddSingleRow` в один dual-row (вручную или эвристикой `EnsureLogicalRows`) — secondary окажется в col2/col3 чужой строки (регрессия: toggle «Классическая рамка», «Режим свечения»).
-- Global wrap на всю таблицу для single-row — single всегда col0/col1; wrap только у строк с `HasSecondary`.
+- Indexing `Application.Current.Resources[key]` without `TryGetValue`; missing keys can throw `COMException`.
+- Scheduling/re-enqueueing a deferred layout pass for every `layoutW == 0`; this can hang the UI when the panel is in a collapsed Expander.
+- `ApplyControlColumnWidth` + `ClearValue(MinWidth)` on ComboBox; the control can be 0 px before template application.
+- Setting NumberBox `MaxWidth` below its style width (150) during resize can make it disappear.
+- Letting `tableWidth > layoutWidth` without a clamp puts columns 2/3 outside the Expander clip.
+- Applying `ApplyBodyHostInset(layoutWidth)` when `maxRowContent == 0`; padding consumes all body width.
+- Merging two consecutive `AddSingleRow`s into one dual row (manually or through `EnsureLogicalRows` heuristics); the second control moves into columns 2/3 of another row (regression examples: classic border toggle, glow mode).
+- Global wrapping across the whole table; single rows always stay in columns 0/1, and only rows with `HasSecondary` wrap.
 
-### 2b. С пикером — `SettingsColorPickerPanel` (body-table)
+<a id="2b-с-пикером--settingscolorpickerpanel-body-table"></a>
 
-Полное описание левой колонки — [GlassSettings-detail-cards.md § Тело с SettingsColorPickerPanel](GlassSettings-detail-cards.md#тело-спойлера-с-settingscolorpickerpanel-строгий-паттерн).
+### 2b. With a picker — `SettingsColorPickerPanel` (body table)
 
-**Внешняя таблица** `LayoutRoot`: info-колонка (adaptive) | separator | picker (fixed rail).
+See [the `SettingsColorPickerPanel` body pattern](GlassSettings-detail-cards.md#тело-спойлера-с-settingscolorpickerpanel-строгий-паттерн) for the complete left-column description.
 
-**Внутренняя body-table** (`FooterContent`): col0 — подписи (ширина = max label через `SyncLabelColumnWidths`), col1 — контролы **120–200**; динамический зазор = `FooterHost.Padding.Right` (фазы: inset → col1).
+Outer `LayoutRoot` table: adaptive info column | divider | fixed-rail picker.
 
-| Правило | Значение |
-|---------|----------|
-| Constraint ширины панели | **`GetLayoutHostWidth()`** = `LayoutRoot.ActualWidth` (fallback `ActualWidth`); **запрет** `InfoColumn.ActualWidth` для budget |
-| Budget info-контента (inline) | `ResolveInfoContentWidth` = host − picker-rail − separator − **info padding (28+16=44)**; **`BodyTableRightInset` не вычитается** — только computed |
-| Body-таблица `FooterContent` | `UpdateBodyTableLayout(table, layoutWidth)` → compact `table.Width = label + track + trailing`; inset через **`ApplyFooterHostInset(metrics.RightInset)`** после Update |
-| Трек col1 | **120–200** через `ComputeBodyTableTrackAndInset`: сначала shrink inset, затем col1 |
-| Порог inline/stack | Слот **LayoutRoot → PickerZone**; `cachedMin` = padding + `EstimateMinimumInfoContentWidth` — **один раз** при создании контента панели; `cachedPickerRail` — measure picker-колонки |
-| Переход inline ↔ stacked | Stack: `slot < cachedMin`; unstack: `slot >= cachedMin + 1 px` (stacked: predicted `host − cachedRail − sep`); **не** `EstimateInlineMinWidth` / `PickerInlineRail` |
-| Диагностика | `$env:PickerBodyLayoutTrace=1` → Debug Output `[PickerBodyLayout]` (см. [`SettingsPickerBodyLayoutTrace.cs`](../../GlassSettings/Controls/SettingsPickerBodyLayoutTrace.cs)) |
-| Отличие от composition hero | Hero без picker/inset-host; **не** копировать `ApplyCompositionTableWidth` на picker-body |
-| `FooterContent` | body-таблица: blur, glow rows, чекбокс (auto-wrap через `NormalizeFooterContent`) |
-| Скрытый footer | `SetFooterContentVisible(false)` — не участвует в пороге (Vista blur) |
-| Кнопка «По умолчанию» | Нижний якорь левой колонки (`DefaultActionPanel`), не под чекбоксом |
-| Разделители info-колонки | Верхний и нижний — **на всю ширину** колонки; `DefaultActionPanel` = `HorizontalAlignment="Stretch"`, кнопка — `Left` |
+Inner `FooterContent` body table: column 0 labels (width = widest label via `SyncLabelColumnWidths`), column 1 controls **120–200 px**; dynamic gap comes from `FooterHost.Padding.Right` (shrink inset first, then column 1).
 
-Файлы: [`SettingsColorPickerPanel.xaml`](../../GlassSettings/Controls/SettingsColorPickerPanel.xaml), [`.xaml.cs`](../../GlassSettings/Controls/SettingsColorPickerPanel.xaml.cs), [`SettingsPickerBodyLayout.cs`](../../GlassSettings/Controls/SettingsPickerBodyLayout.cs).
+| Rule | Behavior |
+|---|---|
+| Panel width constraint | `GetLayoutHostWidth()` = `LayoutRoot.ActualWidth` (fallback `ActualWidth`); do **not** use `InfoColumn.ActualWidth` as budget |
+| Inline info-content budget | `ResolveInfoContentWidth` = host − picker rail − divider − **info padding (28+16=44)**; do **not** subtract `BodyTableRightInset` (computed only) |
+| `FooterContent` body table | `UpdateBodyTableLayout(table, layoutWidth)` → compact `table.Width = label + track + trailing`; after update apply inset with `ApplyFooterHostInset(metrics.RightInset)` |
+| Column-1 track | **120–200 px** through `ComputeBodyTableTrackAndInset`: shrink inset first, then column 1 |
+| Inline/stack threshold | LayoutRoot → PickerZone slot; `cachedMin` = padding + `EstimateMinimumInfoContentWidth`, captured once when panel content is created; `cachedPickerRail` is measured from picker column |
+| Inline ↔ stacked | Stack if `slot < cachedMin`; unstack if `slot >= cachedMin + 1 px` (stacked prediction: `host − cachedRail − separator`). Do not use `EstimateInlineMinWidth` / `PickerInlineRail`. |
+| Diagnostics | `$env:PickerBodyLayoutTrace=1` → Debug Output `[PickerBodyLayout]`; see [`SettingsPickerBodyLayoutTrace.cs`](../../GlassSettings/Controls/SettingsPickerBodyLayoutTrace.cs) |
+| Difference from composition hero | Hero has no picker/inset host; do not copy `ApplyCompositionTableWidth` to picker body |
+| `FooterContent` | Body table for blur, glow rows, checkbox (auto-wrap through `NormalizeFooterContent`) |
+| Hidden footer | `SetFooterContentVisible(false)` excludes it from the threshold (Vista blur) |
+| Default button | Bottom anchor in the left column (`DefaultActionPanel`), not below the checkbox |
+| Info-column dividers | Top and bottom dividers span full column; `DefaultActionPanel` stretches, button is left-aligned |
+
+Files: [`SettingsColorPickerPanel.xaml`](../../GlassSettings/Controls/SettingsColorPickerPanel.xaml), [`.xaml.cs`](../../GlassSettings/Controls/SettingsColorPickerPanel.xaml.cs), [`SettingsPickerBodyLayout.cs`](../../GlassSettings/Controls/SettingsPickerBodyLayout.cs).
 
 ---
 
-## Паттерн 3: Hero-блоки с карточками
+## Pattern 3 — Hero blocks with cards
 
-### Эталоны
+### References
 
-| Страница | Hero-блок | Элементы |
-|----------|-----------|----------|
-| `DwmThemeDetailPage` | Превью + карточка «Политика рендеринга» | [`DwmThemeDetailPage.xaml:11-263`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml) |
-| `VisualStylesPage` | Превью + карточки Quick Actions | [`VisualStylesPage.xaml:14-80`](../../GlassSettings/Pages/VisualStylesPage.xaml) |
+| Page | Hero block | Example |
+|---|---|---|
+| `DwmThemeDetailPage` | Preview + “Rendering policy” card | [`DwmThemeDetailPage.xaml`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml) |
+| `VisualStylesPage` | Preview + Quick Actions cards | [`VisualStylesPage.xaml`](../../GlassSettings/Pages/VisualStylesPage.xaml) |
 
-### Структура XAML
+### XAML structure
 
 ```xml
 <Grid x:Name="HeroLayoutHost" ColumnSpacing="24" RowSpacing="16">
@@ -445,280 +292,84 @@ _glassNavX64?.RefreshHeaderLayout();
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    
-    <!-- Превью: 350x196 px (footprint) -->
     <Border x:Name="PreviewCard" Grid.Row="0" Grid.Column="0" />
-    
-    <!-- Карточка / действия -->
     <Border x:Name="ActionsCard" Grid.Row="0" Grid.Column="1" />
 </Grid>
 ```
 
-### Логика переноса
+Preview footprint: **350×196 px**. Use a direct `SizeChanged` handler (no timer). Compute `minHeroBeside = PreviewFootprint + Gap + CardMinWidth`; current reference values are 350 + 24 + 340 = **714 px**. Use the same `width >= minHeroBeside` threshold in both directions.
 
-```csharp
-private bool _heroSideBySide = true;
+When side-by-side, place preview left and card right; set card height to preview height if required. When stacked, place preview above the card and clear the card's `MaxHeight`. Update `Grid.SetColumn/Row/ColumnSpan` as the mode changes.
 
-// В конструкторе
-HeroLayoutHost.SizeChanged += (_, _) => UpdateHeroLayout();
+`CardMinWidth` must be the minimum width at which card contents remain usable (buttons do not wrap and text is not clipped). Optional Debug logging may report measured width, threshold, and transition; remove it after diagnosis or guard it with `#if DEBUG`.
 
-private void UpdateHeroLayout()
-{
-    var width = HeroLayoutHost.ActualWidth;
-    if (width <= 0) return;
+### Nested content in the “Rendering policy” card
 
-    var minHeroBeside = HeroPreviewLayoutMetrics.FootprintWidth  // 350
-                      + HeroColumnGap                             // 24
-                      + ActionsCardMinWidth;                      // 340
-    // = 714 px
+The checkboxes inside this card use an adaptive inline/stacked layout; see [`DwmThemeDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs).
 
-    // Симметричная логика без hysteresis
-    var sideBySide = width >= minHeroBeside;
-
-    if (sideBySide != _heroSideBySide)
-    {
-        _heroSideBySide = sideBySide;
-
-        if (sideBySide)
-        {
-            // Side-by-side: превью слева, карточка справа
-            PreviewColumn.Width = GridLength.Auto;
-            ActionsColumn.Width = new GridLength(2, GridUnitType.Star);
-
-            Grid.SetColumn(PreviewCard, 0);
-            Grid.SetRow(PreviewCard, 0);
-            Grid.SetColumnSpan(PreviewCard, 1);
-
-            Grid.SetColumn(ActionsCard, 1);
-            Grid.SetRow(ActionsCard, 0);
-            Grid.SetColumnSpan(ActionsCard, 1);
-        }
-        else
-        {
-            // Stacked: превью сверху, карточка снизу
-            PreviewColumn.Width = GridLength.Auto;
-            ActionsColumn.Width = new GridLength(1, GridUnitType.Star);
-
-            Grid.SetColumn(PreviewCard, 0);
-            Grid.SetRow(PreviewCard, 0);
-            Grid.SetColumnSpan(PreviewCard, 2);
-
-            Grid.SetColumn(ActionsCard, 0);
-            Grid.SetRow(ActionsCard, 1);
-            Grid.SetColumnSpan(ActionsCard, 2);
-        }
-    }
-
-    // Дополнительная логика: высота карточки = высота превью (side-by-side)
-    if (sideBySide)
-    {
-        ActionsCard.MinHeight = HeroPreviewLayoutMetrics.OuterHeight;  // 196
-        ActionsCard.MaxHeight = HeroPreviewLayoutMetrics.OuterHeight;
-    }
-    else
-    {
-        ActionsCard.ClearValue(FrameworkElement.MaxHeightProperty);
-    }
-}
-```
-
-### Расчёт порога
-
-```csharp
-// Константы из HeroPreviewLayoutMetrics
-public static class HeroPreviewLayoutMetrics
-{
-    public const double FootprintWidth = 350;   // ширина превью (с shadow margin)
-    public const double OuterHeight = 196;      // высота превью
-}
-
-private const double HeroColumnGap = 24;              // ColumnSpacing
-private const double ActionsCardMinWidth = 340;       // минимум для карточки
-
-// Порог переключения
-var minHeroBeside = 350 + 24 + 340 = 714 px;
-```
-
-**Правило:** Порог = `PreviewFootprint + Gap + CardMinWidth`. Значение `CardMinWidth` определяется минимальной шириной, при которой карточка не ломает вёрстку (кнопки не переносятся, текст не обрезается).
-
-### Debug-логирование (опционально)
-
-```csharp
-System.Diagnostics.Debug.WriteLine(
-    $"[HeroLayout] Width={width:F1}, MinBeside={minHeroBeside:F1}, " +
-    $"CurrentState={(_heroSideBySide ? "SideBySide" : "Stacked")}");
-
-if (sideBySide != _heroSideBySide)
-{
-    var transition = sideBySide ? "ВОЗВРАТ В SIDE-BY-SIDE" : "ПЕРЕХОД В STACKED";
-    System.Diagnostics.Debug.WriteLine($"[HeroLayout] >>> {transition}: ширина {width:F1} px");
-}
-```
-
-Логи помогают диагностировать проблемы симметрии. После отладки можно удалить или оставить под `#if DEBUG`.
+Hysteresis is appropriate here because the card width changes when the outer hero switches between side-by-side and stacked. Without it, the inner checkboxes can rapidly toggle around the threshold. Keep the threshold and hysteresis in the page's current layout metrics; do not duplicate stale sample constants.
 
 ---
 
-## Паттерн 3: Вложенный контент в карточке «Политика рендеринга»
+## Pattern 4 — Grid tiles with dynamic columns
 
-Внутри карточки «Политика рендеринга» есть адаптивная разметка чекбоксов (inline ↔ stacked). См. [`DwmThemeDetailPage.xaml.cs:843-959`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs).
+For `ItemsView` using `UniformGridLayout` (theme tiles, reflections, materials), adapt automatically with `MaximumRowsOrColumns`; no manual calculation is needed.
 
-### Порог переключения
-
-```csharp
-private const double PolicyCardStackedThreshold = 450;
-private const double PolicyLayoutHysteresis = 16;
-
-private PolicyLayoutMode ResolvePolicyLayoutMode(double cardWidth)
-{
-    if (_policyLayoutMode == PolicyLayoutMode.Stacked)
-    {
-        return cardWidth >= PolicyCardStackedThreshold + PolicyLayoutHysteresis
-            ? PolicyLayoutMode.Inline
-            : PolicyLayoutMode.Stacked;
-    }
-
-    return cardWidth < PolicyCardStackedThreshold
-        ? PolicyLayoutMode.Stacked
-        : PolicyLayoutMode.Inline;
-}
-```
-
-**Hysteresis здесь оправдан:** Ширина карточки меняется при переключении side-by-side ↔ stacked для hero-блока. Без hysteresis чекбоксы внутри карточки могут «дребезжать» (переключаться туда-сюда) при пороговых значениях.
+Reference: [`DwmThemeDetailPage.xaml.cs`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs), `UpdateTilesLayout` for empty-state visibility.
 
 ---
 
-## Паттерн 4: Grid-плитки с динамическими колонками
+## Pattern 5 — Hosted dialogs
 
-Для `ItemsView` с `UniformGridLayout` (плитки `.theme`, отражения, материалы) адаптация происходит автоматически через `MaximumRowsOrColumns`. Ручной расчёт не требуется.
+A body with content-aware layout implements [`IHostedDialogAdaptiveBody`](../../GlassSettings/Services/HostedDialogTypes.cs). After `ApplyHostedDialogBounds`, the host calls `OnHostedDialogBoundsChanged(EffectiveWidth, EffectiveHeight)` through `MainWindow.NotifyHostedDialogBodyBounds`. Do not debounce inside the body; debounce only `DialogBoundsHost`.
 
-**Эталон:** [`DwmThemeDetailPage.xaml.cs:982-1022`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs) — метод `UpdateTilesLayout` для расчёта видимости empty-state.
+The body may override `GetHostedDialogMinWidth()`. The host reads it before `HostedDialogBoundsHelper.Compute`. When the body's layout mode changes, call `HostedDialogHostContext.RequestBoundsRefresh()`.
 
----
+The body may also subscribe to its own `SizeChanged`, as `SpoilerHeaderLayoutHost` does.
 
-## Паттерн 5: Hosted-диалоги
+File-picker reference: [`ExecutableFilePickerPanel`](../../GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml.cs) + [`ExecutableFilePickerLayoutMetrics`](../../GlassSettings/Services/ExecutableFilePickerLayoutMetrics.cs): compact at `width <= 583`, inline at `width >= 585`, ±1 px hysteresis; minimum shell widths **534** (compact) / **584** (inline).
 
-Body с content-aware layout реализует [`IHostedDialogAdaptiveBody`](../../GlassSettings/Services/HostedDialogTypes.cs). Host вызывает `OnHostedDialogBoundsChanged(EffectiveWidth, EffectiveHeight)` из `MainWindow.NotifyHostedDialogBodyBounds` после `ApplyHostedDialogBounds` (без debounce-таймера на body; debounce только на `DialogBoundsHost`).
+Bounds area: `HostedDialogHost` on `RootGrid`, `RowSpan="2"`, after the overlay, with `Margin.Top = AppTitleBar.ActualHeight`; see [hosted dialog vertical bounds](GlassSettings-hosted-dialog.md#vertical-bounds-area).
 
-Опционально body переопределяет `GetHostedDialogMinWidth()` — host читает перед `HostedDialogBoundsHelper.Compute`. При смене режима body вызывает `HostedDialogHostContext.RequestBoundsRefresh()`.
-
-Дополнительно body может подписаться на собственный `SizeChanged` (как `SpoilerHeaderLayoutHost`).
-
-**Эталон file picker:** [`ExecutableFilePickerPanel`](../../GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml.cs) + [`ExecutableFilePickerLayoutMetrics`](../../GlassSettings/Services/ExecutableFilePickerLayoutMetrics.cs) — compact при `width <= 583`, inline при `width >= 585`, гистерезис ±1 px; min shell **534** (compact) / **584** (inline).
-
-**Зона bounds:** `HostedDialogHost` — `RootGrid` `RowSpan="2"`, после overlay, `Margin.Top = AppTitleBar.ActualHeight` — см. [GlassSettings-hosted-dialog.md § Вертикальная зона bounds](GlassSettings-hosted-dialog.md#вертикальная-зона-bounds).
-
-См. также [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md).
+See also [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md).
 
 ---
 
-## Чек-лист для новых адаптивных элементов
+## Checklist for new adaptive elements
 
-### Спойлер со слайдерами
+### Spoiler with sliders
 
-- [ ] `ActionsBelowHost` с `HorizontalContentAlignment="Right"` в XAML
-- [ ] `UpdateActionsLayout()` вызывает `SpoilerHeaderAdaptiveLayout.UpdateLayout`
-- [ ] Подписка на `SizeChanged` через прямой вызов (без таймера)
-- [ ] Подобран `HeaderActionsInlineWidthEstimate` по замеру `DesiredSize`
-- [ ] `SpoilerHeaderGrid`: Title `*`, Slider `Auto` 120–200
-- [ ] Гистерезис 48 px только для unstack
-- [ ] Проверено выравнивание справа при переносе на новую строку
+- [ ] `ActionsBelowHost` uses `HorizontalContentAlignment="Right"` in XAML.
+- [ ] `UpdateActionsLayout()` calls `SpoilerHeaderAdaptiveLayout.UpdateLayout`.
+- [ ] Subscribe to `SizeChanged` directly, without a timer.
+- [ ] Set `HeaderActionsInlineWidthEstimate` based on measured `DesiredSize` where still applicable.
+- [ ] In `SpoilerHeaderGrid`, Title is `*`; Slider is `Auto`, 120–200 px.
+- [ ] Use 48 px hysteresis only for unstacking where the control's current policy requires it.
+- [ ] Verify right alignment when actions wrap.
 
-### Hero-блок с карточками
+### Hero block with cards
 
-- [ ] `Grid` с 2 колонками + 2 строками, `ColumnSpacing=24`, `RowSpacing=16`
-- [ ] Подписка на `SizeChanged` через прямой вызов (без таймера)
-- [ ] Рассчитан порог `minHeroBeside = PreviewWidth + Gap + CardMinWidth`
-- [ ] Симметричная логика `width >= minHeroBeside` для обоих направлений
-- [ ] Переключение `Grid.SetColumn/Row/ColumnSpan` для элементов
-- [ ] Опционально: блокировка высоты карточки в side-by-side режиме
-- [ ] Debug-логи для диагностики (опционально, можно удалить после проверки)
-
----
-
-## Анти-паттерны
-
-### ❌ Debounce-таймер для адаптации
-
-```csharp
-// НЕ ИСПОЛЬЗОВАТЬ
-private DispatcherQueueTimer? _layoutTimer;
-
-HeroLayoutHost.SizeChanged += (_, _) => ScheduleLayoutUpdate();
-
-private void ScheduleLayoutUpdate()
-{
-    _layoutTimer ??= CreateLayoutTimer();
-    _layoutTimer.Stop();
-    _layoutTimer.Start();
-}
-```
-
-**Почему плохо:** Создаёт задержку 8-32ms, элементы успевают сжаться до нуля перед переносом.
-
-### ❌ Асимметричные пороги без необходимости
-
-```csharp
-// НЕ ИСПОЛЬЗОВАТЬ без обоснования
-var sideBySide = _heroSideBySide
-    ? width >= 714
-    : width >= 738;  // +24 hysteresis без причины
-```
-
-**Когда допустимо:** Только если внутренние элементы меняют ширину контейнера (hover/focus), и без hysteresis возникает «дребезг».
-
-### ❌ Запоминание ширины контейнера для порога
-
-```csharp
-// НЕ ИСПОЛЬЗОВАТЬ
-if (width < minBeside)
-{
-    _switchWidth = width;  // сохранили момент переноса
-}
-
-var sideBySide = width >= _switchWidth + 1;  // возврат по запомненной ширине
-```
-
-**Почему плохо:** `_switchWidth` может быть меньше `minBeside` из-за скачка ширины при быстром resize. Возврат произойдёт раньше, чем появится достаточно места для side-by-side.
-
-### ❌ Использование `Frame.GoBack()` в breadcrumb
-
-Не относится к адаптивной разметке, но часто возникает при правках hero-блоков. См. [GlassSettings-development.md](GlassSettings-development.md#навигация-breadcrumb-и-назад).
+- [ ] Grid has 2 columns + 2 rows, `ColumnSpacing=24`, `RowSpacing=16`.
+- [ ] Subscribe to `SizeChanged` directly, without a timer.
+- [ ] Compute `minHeroBeside = PreviewWidth + Gap + CardMinWidth`.
+- [ ] Use the symmetric `width >= minHeroBeside` condition in both directions.
+- [ ] Update `Grid.SetColumn/Row/ColumnSpan` for elements on transition.
+- [ ] Optionally constrain card height in side-by-side mode.
+- [ ] Add temporary Debug logging only when needed for diagnosis.
 
 ---
 
-## История изменений
+## Anti-patterns
 
-| Дата | Автор | Изменения |
-|------|-------|-----------|
-| 2026-07-13 | Ассистент | Порядок фаз инвертирован: controls (slider) сжимается первым, title последним; ToggleSwitch в ячейке шапки зажимается до 44 px |
-| 2026-06-30 | Ассистент | SettingsOptionRow + layout-host; двухфазное сжатие title→controls; TrailingRailPanel collapsed when empty |
-| 2026-06-30 | Ассистент | TrailingRailPanel (Gate+chevron); MaxWidth без Width; Left alignment combo-ячеек; trailing gaps 8 px |
-| 2026-06-30 | Ассистент | `TitleControlsGap` 10 px; inline `MaxWidth` таблицы = budget; правка обрезки контролов до stack |
-| 2026-06-30 | Ассистент | Единый `SpoilerHeaderLayoutEngine` + `SpoilerHeaderControlsTable`; measure-based inlineMin; unstack ±1 px; удалены `SpoilerHeaderAdaptiveLayout`, `HeaderActionsInlineWidthEstimate`, `HubRowActionsGrid` |
-| 2026-06-26 | Ассистент | Picker-body: симметричный порог inline/stacked ±1 px; rail пикера — константа `PickerInlineRail`; удалён гистерезис 48 для пикера |
-| 2026-06-26 | Ассистент | Colorization suffix-panel: panel 168–248, RefreshHeaderLayout при expand Advanced |
-| 2026-06-26 | Ассистент | Единый `SpoilerHeaderAdaptiveLayout`; Slider col Auto; пересчёт ширины на каждом SizeChanged |
-| 2026-06-26 | Ассистент | Picker-body: `SettingsPickerBodyLayout`, порог по body-таблице text\|control, controls left |
-| 2026-06-26 | Ассистент | `GlassSettingsSliderMetrics` (120–200): единые min/max трека для шапки и body; stack после сжатия col1 |
-| 2026-06-13 | Ассистент | Создание документа на основе рефакторинга DwmThemeDetailPage, SettingsSystemGateExpander, SettingsFlatGateRow |
+- **Debounce timer for layout:** adds 8–32 ms of lag and allows controls to collapse before wrapping.
+- **Unjustified asymmetric thresholds:** can cause inconsistent return behavior. Use hysteresis only when changing inner content width causes oscillation.
+- **Remembering the width at wrap time:** a resize jump can record a width below the true side-by-side minimum, causing premature unstacking.
+- **`Frame.GoBack()` from a breadcrumb:** unrelated to layout, but often touched alongside hero navigation; see [development — breadcrumb and Back](GlassSettings-development.md#navigation-breadcrumb-and-back).
 
-### Дополнение: две ячейки на строке под заголовком
+---
 
-В stacked-режиме ширина **всей** `SpoilerHeaderControlsTable` ограничена фактическим
-viewport `ActionsBelowHost`. Нельзя выдавать каждой ячейке полный available:
-фиксированные ячейки и зазоры сначала вычитаются из единого бюджета, остаток
-распределяется через `ApplyInlineWidths`; трек сохраняет политику 120–200 px.
-`SpoilerHeaderLayoutHost` отслеживает также изменение ширины below-host (без
-таймера), поскольку outer expander шире внутреннего header viewport.
+## Two-cell action + slider arrangement
 
-Для пары action+slider есть opt-in `StackFixedActionBelowSlider` (включён на
-шапке коллекции отражений). При ширине меньше суммы **измеренных** minimum обеих
-ячеек и `GlassSettingsRowControlSpacing` таблица становится двухрядной:
-slider — верхний ряд таблицы (вторая строка шапки), action — нижний (третья).
-Оба выровнены вправо; вертикальный зазор 8 px из общих метрик. Возврат в один ряд
-при `available >= measuredMin + 1 px`; обратный переход всей таблицы в inline
-остаётся ответственностью общего layout engine. Разбиение и возврат сбрасывают
-row/column/span и alignment, поэтому повторные циклы resize не накапливают
-третью строку или старые ограничения. На страницах нет собственных SizeChanged,
-таймеров, estimates и повторной реализации порогов.
+In stacked mode, constrain the **entire** `SpoilerHeaderControlsTable` to the actual `ActionsBelowHost` viewport. Do not give each cell the full available width. Subtract fixed cells and gaps from one shared budget first, then distribute the remainder through `ApplyInlineWidths`; preserve the 120–200 px track policy. `SpoilerHeaderLayoutHost` also observes changes to below-host width without a timer because the outer Expander can be wider than the inner header viewport.
+
+For an action + slider pair, `StackFixedActionBelowSlider` is opt-in (enabled on the reflection collection header). Below the sum of both **measured** cell minimums and `GlassSettingsRowControlSpacing`, stack the slider in the upper row (the second header row) and the action below it (third row). Right-align both; use the shared 8 px vertical gap. Return to one row at `available >= measuredMin + 1 px`. The shared layout engine remains responsible for returning the whole table inline. Reset row/column/span and alignment on each transition so repeated resizes do not accumulate a third row or stale constraints. Pages must not implement their own `SizeChanged` handlers, timers, estimates, or threshold logic.
