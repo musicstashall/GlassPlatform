@@ -1,151 +1,151 @@
-# Порядок отрисовки NC-рамки flyout (Menu / DropDown / ComboLBox / ViewControl)
+# Flyout NC Border Paint Order (Menu / DropDown / ComboLBox / ViewControl)
 
-Документ фиксирует **обязательный** порядок для popup с flyout-анимацией (`PopupIn` / `MenuPopupIn` / `DropDownPopupIn`). Нарушение приводит к «пустой рамке» во время pop-in и/или post-uncloak flicker.
+This document specifies the **required** ordering for popups with flyout animation (`PopupIn` / `MenuPopupIn` / `DropDownPopupIn`). Violating it causes an “empty frame” during pop-in and/or post-uncloak flicker.
 
-## Почему defer нужен
+## Why defer is required
 
-Анимация строится из слоёв:
+The animation is composed of these layers:
 
-1. **Real hwnd** — SWCA/backdrop на окне меню или DropDown.
-2. **m_backdropWindow** — glass-fill на полный rect (DWM corners + border).
-3. **DWM thumbnail** — `SOURCECLIENTAREAONLY = TRUE` для контента.
+1. **Real HWND** — SWCA/backdrop on the menu or DropDown window.
+2. **m_backdropWindow** — glass fill over the full rect (DWM corners + border).
+3. **DWM thumbnail** — `SOURCECLIENTAREAONLY = TRUE` for content.
 
-Если NC-рамку нарисовать на real **до cloak**, она не попадает в thumbnail, а backdrop уже показывает контур на весь rect → видна «пустая оболочка» шире контента.
+If the NC border is drawn on the real window **before cloak**, it is not included in the thumbnail, while the backdrop already shows an outline around the full rect → an “empty shell” wider than the content becomes visible.
 
-**Решение:** defer блокирует **повторный** `PaintHostBorder` / `ApplyBorderEffect` в GlassCore до uncloak; кастомная GDI-рамка на real hwnd рисуется в WndCompat (как у Immersive menu). Backdrop overlay — только blur/glass **без** DWM border/corners.
+**Solution:** while defer is active, block a **second** `PaintHostBorder` / `ApplyBorderEffect` in GlassCore until uncloak; WndCompat draws the custom GDI border on the real HWND (as for Immersive menu). The backdrop overlay provides blur/glass **without** DWM border/corners.
 
-## Общий state (GlassCore)
+## Shared state (GlassCore)
 
-Per-popup **HWND** (не thread-local — submenu / cascade):
+Per-popup **HWND** (not thread-local — submenu / cascade):
 
-| API | Файл |
-|-----|------|
+| API | File |
+|---|---|
 | `FlyoutFrame::SetHostBorderDeferred` | `GlassCore/src/Subsystems/FlyoutFrame.cpp` |
 | `FlyoutFrame::IsHostBorderDeferred` | |
 | `FlyoutFrame::ClearHostBorderDeferred` | |
-| `FlyoutFrame::PaintDeferredHostBorder` | post-uncloak для DropDown-пути |
-| `Menu::SetFlyoutBorderDeferred` … | thin-обёртки над FlyoutFrame (`MenuEvents.cpp`) |
+| `FlyoutFrame::PaintDeferredHostBorder` | post-uncloak for the DropDown path |
+| `Menu::SetFlyoutBorderDeferred` … | thin wrappers over FlyoutFrame (`MenuEvents.cpp`) |
 
-Провайдеры WndCompat: `MenuEventProvider::IsFlyoutBorderDeferred`, `DropDownEventProvider::IsFlyoutBorderDeferred` → `FlyoutFrame::IsHostBorderDeferred`.
+WndCompat providers: `MenuEventProvider::IsFlyoutBorderDeferred`, `DropDownEventProvider::IsFlyoutBorderDeferred` → `FlyoutFrame::IsHostBorderDeferred`.
 
-## Фаза 1 — show / attach (до cloak)
+## Phase 1 — show / attach (before cloak)
 
 ```
-ApplyPopupSwcaEffect(real hwnd)     // SWCA/DWM на real — всегда
-if (animation будет):
+ApplyPopupSwcaEffect(real hwnd)     // SWCA/DWM on real — always
+if (animation will run):
     SetHostBorderDeferred(hwnd, true)
 else:
-    PaintHostBorder(hwnd, …)          // сразу, без defer
-Create*PopupIn(...)                   // cloak real в ctor PopupIn
+    PaintHostBorder(hwnd, …)          // immediately, no defer
+Create*PopupIn(...)                   // PopupIn ctor cloaks the real window
 ```
 
-| Тип | Точка входа | Условие defer |
-|-----|-------------|---------------|
-| Menu | `MenuEvents::OnPopupSized` | `FlyoutAnimationContext.enable` (часть `"Menu"`) |
+| Type | Entry point | Defer condition |
+|---|---|---|
+| Menu | `MenuEvents::OnPopupSized` | `FlyoutAnimationContext.enable` (part of `"Menu"`) |
 | DropDown / ListviewPopup | `DropDownHooks::ApplyDropDownFlyoutAtTarget` | `ctx.animation.enable` |
 | ViewControl | `DropDownHooks::OnViewControlAttach` | `ctx.animation.enable` |
-| ComboLBox | `ComboLBoxHooks::OnComboLBoxShow` | `schedulePopupIn` (Glass anim **или** SPI combo anim) |
+| ComboLBox | `ComboLBoxHooks::OnComboLBoxShow` | `schedulePopupIn` (Glass animation **or** SPI combo animation) |
 
-**Не вызывать** `PaintHostBorder` / `OnPaintFlyoutHostBorder` на real, если defer активен.
+**Do not call** `PaintHostBorder` / `OnPaintFlyoutHostBorder` on the real window while defer is active.
 
-## Фаза 2 — во время анимации
+## Phase 2 — during animation
 
-### Почему NC GDI не попадает в thumbnail
+### Why NC GDI is not included in the thumbnail
 
-DWM thumbnail real hwnd: `SOURCECLIENTAREAONLY = TRUE` (`Animation.cpp`). Real flyout **cloaked** в ctor `PopupIn`. `WM_PRINT` с `PRF_NONCLIENT` рисует вне client-area → **не видно** в DComp-слое.
+DWM thumbnail of the real HWND: `SOURCECLIENTAREAONLY = TRUE` (`Animation.cpp`). The real flyout is **cloaked** in the `PopupIn` ctor. `WM_PRINT` with `PRF_NONCLIENT` draws outside the client area → **not visible** in the DComp layer.
 
-Эталон **NativeTheme menu**: при defer `OnPaintFlyoutHostBorder` заблокирован; рамка во время anim идёт из **UAH/DTB** (`partId=13/27`) — отрисовка border parts **в client-area**, попадающая в thumbnail.
+Reference implementation: **NativeTheme menu**. While defer is active, `OnPaintFlyoutHostBorder` is blocked; the frame during animation comes from **UAH/DTB** (`partId=13/27`) — border parts are drawn in the client area and therefore included in the thumbnail.
 
-DropDown shell UAH не получает → аналог: **client-edge** через `WM_PRINT` + `PRF_CLIENT`.
+DropDown shell does not receive UAH → equivalent: **client edge** via `WM_PRINT` + `PRF_CLIENT`.
 
 ### Backdrop overlay (`*PopupIn::SetBackdropEffectForAnimation`)
 
-- `m_backdropWindow`: только `ApplyBackdropEffect` (без `ApplyBorderEffect`, без border в `ApplyPopupSwcaEffect`).
+- `m_backdropWindow`: `ApplyBackdropEffect` only (no `ApplyBorderEffect`, no border in `ApplyPopupSwcaEffect`).
 - Animation `window`: `DWMWCP_DONOTROUND` + `DWMWA_BORDER_COLOR = NONE` (Win11+).
-- `m_cornerRadius = 0` (без скруглённого DComp-контура).
+- `m_cornerRadius = 0` (no rounded DComp outline).
 
-### GlassCore — prime thumbnail
+### GlassCore — prime the thumbnail
 
-В `PopupIn::Start()` после show overlay, **до** `dcompDevice->Commit()`:
+In `PopupIn::Start()`, after showing the overlay and **before** `dcompDevice->Commit()`:
 
-- если `FlyoutFrame::IsHostBorderDeferred(m_flyoutHwnd)` → `SendMessageW(WM_PRINT, hdcMem, PRF_CLIENT | PRF_CHILDREN)` + `DwmFlush()`.
+- if `FlyoutFrame::IsHostBorderDeferred(m_flyoutHwnd)` → `SendMessageW(WM_PRINT, hdcMem, PRF_CLIENT | PRF_CHILDREN)` + `DwmFlush()`.
 
-Гарантирует первый кадр thumbnail с client-edge рамкой.
+This guarantees that the first thumbnail frame contains the client-edge border.
 
-### WndCompat — client-edge при defer / NC ring вне defer
+### WndCompat — client edge while deferred / NC ring otherwise
 
-| Слой | defer | Путь |
-|------|-------|------|
-| **client-edge** (thumbnail) | да | `WM_PRINT` + `PRF_CLIENT` → `PaintFlyoutClientEdgeBorderForThumbnail` |
-| **NC GDI ring** (post-uncloak / без anim) | нет | `WM_NCPAINT` / `WM_PRINT` + `PRF_NONCLIENT` |
+| Layer | Defer | Path |
+|---|---|---|
+| **Client edge** (thumbnail) | yes | `WM_PRINT` + `PRF_CLIENT` → `PaintFlyoutClientEdgeBorderForThumbnail` |
+| **NC GDI ring** (post-uncloak / no animation) | no | `WM_NCPAINT` / `WM_PRINT` + `PRF_NONCLIENT` |
 
-| Модуль | Поведение при defer |
-|--------|---------------------|
+| Module | Behavior while deferred |
+|---|---|
 | Menu Immersive / TraverseLog | `WM_NCPAINT` + `WM_PRINT` (`PRF_NONCLIENT`) → black NC fill + outline |
-| Menu Classic / NativeTheme | suppress custom NC → `DefSubclassProc`; border из UAH/DTB в client |
-| DropDown | `WM_PRINT` (`PRF_CLIENT`) → client-edge; `WM_NCPAINT` NC ring (не в thumbnail) |
-| ViewControl | то же + `WM_PAINT` client-edge fallback (`GetDC`) |
-| ComboLBox | `WM_PRINT` (`PRF_CLIENT`) → client-edge; `WM_NCPAINT` NC ring + scrollbar |
+| Menu Classic / NativeTheme | suppress custom NC → `DefSubclassProc`; border from UAH/DTB in client |
+| DropDown | `WM_PRINT` (`PRF_CLIENT`) → client edge; `WM_NCPAINT` NC ring (not in thumbnail) |
+| ViewControl | same + `WM_PAINT` client-edge fallback (`GetDC`) |
+| ComboLBox | `WM_PRINT` (`PRF_CLIENT`) → client edge; `WM_NCPAINT` NC ring + scrollbar |
 
-Outline: `PaintFlyoutClientEdgeBorderForThumbnail` / `PaintFlyoutNcOutlineGdi` / `HandlePopupMenuNonClientBorderColors` по `g_dropDownCtx.border`.
+Outline helpers: `PaintFlyoutClientEdgeBorderForThumbnail` / `PaintFlyoutNcOutlineGdi` / `HandlePopupMenuNonClientBorderColors` using `g_dropDownCtx.border`.
 
-### Guard в GlassCore
+### GlassCore guards
 
-- `FlyoutFrame::PaintHostBorder` — return, если defer.
-- `MenuEvents::OnPaintFlyoutHostBorder` — return, если defer.
+- `FlyoutFrame::PaintHostBorder` — return if defer is active.
+- `MenuEvents::OnPaintFlyoutHostBorder` — return if defer is active.
 
-## Фаза 3 — post-uncloak (GUI-поток flyout)
+## Phase 3 — post-uncloak (flyout GUI thread)
 
-В `PopupIn::SubclassProc` на `AnimationFinishedMsg` (**до** `RemoveWindowSubclass`):
+In `PopupIn::SubclassProc` on `AnimationFinishedMsg` (**before** `RemoveWindowSubclass`):
 
 ```cpp
 Menu::PaintDeferredFlyoutBorderIfNeeded(hWnd);      // NativeTheme + FlyoutFrame
-DropDown::OnFlyoutAnimationFinished(hWnd);          // defer border + client refresh
+DropDown::OnFlyoutAnimationFinished(hWnd);          // deferred border + client refresh
 ```
 
-`OnFlyoutAnimationFinished`: `PaintDeferredFlyoutBorderIfNeeded` (если defer ещё активен) → **`RefreshFlyoutClientAfterUncloak` всегда** → `ClearHostBorderDeferred`.
+`OnFlyoutAnimationFinished`: `PaintDeferredFlyoutBorderIfNeeded` (if defer is still active) → **always** `RefreshFlyoutClientAfterUncloak` → `ClearHostBorderDeferred`.
 
-- **Sync** на потоке flyout (`SendMessageTimeoutW` из `~PopupIn`).
-- **Не** `PostMessage(WM_GLASS_PAINT_FLYOUT_HOST_BORDER)` — регресс flicker (фаза 2 anti-flicker).
-- `MenuPopupIn::RefreshFlyoutFrameAfterUncloak` и `DropDownPopupIn::RefreshFlyoutFrameAfterUncloak` — **no-op**; не рисовать рамку из worker `Finish()`.
+- **Sync** on the flyout thread (`SendMessageTimeoutW` from `~PopupIn`).
+- **Do not** use `PostMessage(WM_GLASS_PAINT_FLYOUT_HOST_BORDER)` — flicker regression (phase 2 anti-flicker).
+- `MenuPopupIn::RefreshFlyoutFrameAfterUncloak` and `DropDownPopupIn::RefreshFlyoutFrameAfterUncloak` are **no-ops**; do not draw the border from worker `Finish()`.
 
 Post-uncloak flush:
 
 - Menu Classic → `FlyoutFrame::PaintHostBorder(..., FrameOnly)`.
-- Menu NativeTheme → `EnsureNativeThemeFlyoutBorder` + `PaintNativeThemePopupNcBorder` (без `RDW_INVALIDATE` client).
+- Menu NativeTheme → `EnsureNativeThemeFlyoutBorder` + `PaintNativeThemePopupNcBorder` (without client `RDW_INVALIDATE`).
 - DropDown / ComboLBox / ViewControl → `PaintHostBorder(..., FrameOnly)` + `RefreshFlyoutClientAfterUncloak`.
 
 ## Cleanup
 
-| Событие | Действие |
-|---------|----------|
+| Event | Action |
+|---|---|
 | `MenuEvents::OnPopupDestroyed` | `ClearHostBorderDeferred` |
 | `ComboLBoxHooks::OnComboLBoxDetach` | `ClearHostBorderDeferred` |
-| DropDown / ViewControl `WM_NCDESTROY` | `ClearFlyoutBorderDeferred` через provider |
+| DropDown / ViewControl `WM_NCDESTROY` | `ClearFlyoutBorderDeferred` through provider |
 
-## Anti-patterns (регрессии)
+## Anti-patterns (regressions)
 
-| Нельзя | Почему |
-|--------|--------|
-| `PaintHostBorder` до cloak при включённой анимации | пустая рамка в thumbnail/backdrop |
-| Black NC fill без outline при defer (только `PatBlt`) | рамка не видна во время anim; регрессия 2206 |
-| `ApplyBorderEffect` / border на `m_backdropWindow` во время anim | контур шире client thumbnail |
-| `RefreshFlyoutFrameAfterUncloak` с `Full` flush из worker | post-uncloak «пинок» / flicker |
-| `PostMessage(WM_GLASS…)` после uncloak для рамки | дубли + invalidate client |
-| `RemoveWindowSubclass` до post-uncloak paint | paint не на том потоке / пропуск рамки |
+| Do not | Why |
+|---|---|
+| `PaintHostBorder` before cloak when animation is enabled | empty frame in thumbnail/backdrop |
+| Black NC fill without outline while deferred (`PatBlt` only) | frame is invisible during animation; regression 2206 |
+| `ApplyBorderEffect` / border on `m_backdropWindow` during animation | outline wider than client thumbnail |
+| `RefreshFlyoutFrameAfterUncloak` with `Full` flush from worker | post-uncloak “kick” / flicker |
+| `PostMessage(WM_GLASS…)` after uncloak for border | duplicates + client invalidation |
+| `RemoveWindowSubclass` before post-uncloak paint | paint runs on the wrong thread / border skipped |
 
-## Логи (DBG_IMPORTANT)
+## Logs (DBG_IMPORTANT)
 
-- `HostBorderDeferred hwnd=…` — defer установлен.
-- `PaintDeferredHostBorder` / `PaintDeferredFlyoutBorderIfNeeded` — **после** uncloak.
-- `RefreshFlyoutClientAfterUncloak` — post-uncloak client repaint (обязательно).
-- `PaintHostBorder … flush=1` (`FrameOnly`) — один раз post-uncloak, не до `Create*PopupIn`.
-- `PaintFlyoutClientEdgeBorderForThumbnail hwnd=… defer=1` — client-edge во время anim.
-- `PrimeDeferredFlyoutThumbnail hwnd=…` — prime WM_PRINT в `PopupIn::Start`.
+- `HostBorderDeferred hwnd=…` — defer was set.
+- `PaintDeferredHostBorder` / `PaintDeferredFlyoutBorderIfNeeded` — **after** uncloak.
+- `RefreshFlyoutClientAfterUncloak` — post-uncloak client repaint (required).
+- `PaintHostBorder … flush=1` (`FrameOnly`) — once post-uncloak, not before `Create*PopupIn`.
+- `PaintFlyoutClientEdgeBorderForThumbnail hwnd=… defer=1` — client edge during animation.
+- `PrimeDeferredFlyoutThumbnail hwnd=…` — prime via WM_PRINT in `PopupIn::Start`.
 
-## Связанные файлы
+## Related files
 
-- [DropDownAnimBorderMatrix.md](DropDownAnimBorderMatrix.md) — матрица опробованных методов anim-border (DropDown / ViewControl / ComboLBox)
+- [DropDownAnimBorderMatrix.md](DropDownAnimBorderMatrix.md) — matrix of attempted animation-border methods (DropDown / ViewControl / ComboLBox)
 - `GlassCore/src/Subsystems/FlyoutFrame.cpp`
 - `GlassCore/src/Subsystems/MenuEvents.cpp`
 - `GlassCore/src/Subsystems/Animation.cpp` (`MenuPopupIn`, `DropDownPopupIn`)
