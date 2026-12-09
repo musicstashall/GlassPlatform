@@ -44,8 +44,8 @@ rather than automatically treating it as non-code.
 
 Cleanup, documentation updates, applicable checks, commit/push, CI review, and the
 prohibition against bypassing merge blocks remain required. This is not permission
-to merge without the user's request or to publish a release. Briefly report:
-“Non-code changes only; no changelog entry is required.”
+to merge without the user's request or to publish a release. Briefly report in Russian:
+«Изменения только в документации и инструкциях; запись в журнал не требуется.»
 
 ## Commit message language
 
@@ -158,12 +158,12 @@ improvement or a fix without evidence.
 
 Examples:
 
-| Poor | Good, when verified |
+| Плохо | Хорошо, если подтверждено |
 |---|---|
-| Fixed InstallEngine.cpp; added a test | A package download can be retried after a network error without restarting Setup. |
-| Added a symbol script | Platform debug symbols are available as separate optional x64 and x86 packages. |
-| Refactoring and stability improvement | Cancelling an update restores the previous bundle instead of leaving mixed versions. |
-| Added publishing instructions | Omit as a standalone item; describe a meaningful automation effect separately, if one exists. |
+| Исправлен InstallEngine.cpp, добавлен тест | После сетевой ошибки загрузку пакета можно повторить без перезапуска установщика. |
+| Добавлен скрипт символов | Символы отладки платформы доступны отдельными необязательными пакетами x64 и x86. |
+| Рефакторинг и повышение стабильности | При отмене обновления восстанавливается предыдущий комплект, а не остаётся смесь версий. |
+| Добавлена инструкция публикации | Не включать отдельным пунктом; отдельно описать существенный эффект автоматизации, если он есть. |
 
 Write entries in Russian, briefly and concretely. Mention Windows/architecture/mode
 when relevant. Do not promise that “all issues are fixed.” Preserve material
@@ -179,7 +179,7 @@ non-code exception above):
 2. Show the user the **exact proposed wording** and explicitly list existing entries
    to replace, combine, or remove. For purely internal work, propose omitting an
    entry and explain why.
-3. Ask: “Do you approve this wording for Unreleased?” Wait for explicit approval.
+3. Спросить: «Согласуете этот текст для Unreleased?» Дождаться явного согласия.
    Silence or a request to continue other work is not approval.
 4. Write only what was approved. Do not add other discoveries “while there”. If the
    code or meaning changes after approval, obtain approval for the wording again.
