@@ -1,33 +1,74 @@
-# Windows 10 SWCA backdrop: blur-rect, Acrylic refresh и границы
+# Windows 10 SWCA backdrop: blur rect, Acrylic refresh, and scope
 
-**Код:** [`SwcaBackdrop.cpp`](../src/SwcaBackdrop.cpp), [`RootEvents.cpp`](../../GlassCore/src/Subsystems/RootEvents.cpp), [`WinApiUtils.cpp`](../src/WinApiUtils.cpp), [`RootSubclass.cpp`](../../WndCompat/Root/RootSubclass.cpp).
+**Code:** [`SwcaBackdrop.cpp`](../src/SwcaBackdrop.cpp), [`RootEvents.cpp`](../../GlassCore/src/Subsystems/RootEvents.cpp), [`WinApiUtils.cpp`](../src/WinApiUtils.cpp), [`RootSubclass.cpp`](../../WndCompat/Root/RootSubclass.cpp).
 
-`SetWindowCompositionAttribute`, структура `ACCENT_POLICY` и `DwmpUpdateAccentBlurRect` — недокументированные интерфейсы. Ниже описано текущее поведение реализации, а не публичный контракт Windows.
+`SetWindowCompositionAttribute`, the `ACCENT_POLICY` structure, and
+`DwmpUpdateAccentBlurRect` are undocumented interfaces. This document describes
+the implementation's current behavior, not a public Windows contract.
 
-## OpenGlass и владение Win10 Explorer
+## OpenGlass and ownership of Windows 10 Explorer
 
-Для `CabinetWClass` / `ExploreWClass` при активном OpenGlass root chrome принадлежит OpenGlass. SWCA setter Glass не переписывает его композицию: `SetWindowBackdrop` завершает путь для OpenGlass-owned root, а передача состояния очищает только Glass timer, SWCA animation/blur-rect cache и tracking.
+For `CabinetWClass` / `ExploreWClass`, when OpenGlass is active, OpenGlass owns
+root chrome. Glass's SWCA setter does not rewrite its composition:
+`SetWindowBackdrop` exits for an OpenGlass-owned root, and handing off state clears
+only the Glass timer, SWCA animation/blur-rect cache, and tracking.
 
-DWM root-путь отделён от этого SWCA guard. При нём Glass пропускает reset blur/frame и `DwmExtendFrameIntoClientArea`, которые могли бы сбросить OpenGlass, но может включить свой настроенный DWM root blur. Успешное включение помечается свойством `GlassPlatform.Win10DwmBlurApplied`. На live OFF или Stop Glass отключает DWM blur только при наличии этого маркера; marker и redraw выполняются после успешного teardown. При ошибке marker сохраняется. Этот cleanup не сбрасывает margins и NC-атрибуты OpenGlass.
+The DWM root path is separate from this SWCA guard. In that path, Glass skips the
+blur/frame reset and `DwmExtendFrameIntoClientArea` calls that could reset
+OpenGlass, but it may enable its configured DWM root blur. Successful activation
+is marked with the `GlassPlatform.Win10DwmBlurApplied` property. On live OFF or
+Stop, Glass disables DWM blur only when that marker exists; the marker is removed
+and redraw performed only after successful teardown. On failure, the marker is
+preserved. This cleanup does not reset OpenGlass margins or non-client attributes.
 
 ## Blur rectangle (`ACCENT_ENABLE_BLUR_RECT`, `0x200`)
 
-Для подходящих top-level framed windows вне flyout-пути активный Win10 SWCA accent использует ровно флаг `0x200`; старые комбинации с `0x400` или `0x800` не добавлять. Условие применяется к активным SWCA-эффектам, включая Acrylic fallback для явно записанных ET 5–8 на старой ОС.
+For eligible top-level framed windows outside the flyout path, an active Windows 10
+SWCA accent uses exactly flag `0x200`; do not add the old `0x400` or `0x800`
+combinations. This condition applies to active SWCA effects, including the Acrylic
+fallback for explicitly stored ET 5–8 values on older Windows.
 
-`ComputeWin10AccentBlurRect` ограничивает композицию видимой областью: использует `DWMWA_EXTENDED_FRAME_BOUNDS` относительно физического `GetWindowRect` и сохранённые inset рамки. Во время size/move применяется сохранённая геометрия, если DWM bounds ещё не успели обновиться; кэш синхронизируется при изменении позиции/размера и повторном применении backdrop.
+`ComputeWin10AccentBlurRect` limits composition to the visible area. It uses
+`DWMWA_EXTENDED_FRAME_BOUNDS` relative to the physical `GetWindowRect` and the
+saved frame insets. During size/move, it uses saved geometry if DWM bounds have not
+yet updated; the cache is synchronized when position/size changes and when the
+backdrop is applied again.
 
-При отключении clip reset `{-1, 0, 0, 0}` отправляется через `DwmpUpdateAccentBlurRect` **до** SWCA-вызова без `0x200`, чтобы старый прямоугольник не пережил отключение материала. OpenGlass-owned Win10 Explorer root исключён из изменения SWCA blur-rect. Если недокументированный DWM export не разрешается, код возвращает ошибку клиппинга, а не продолжает с произвольным прямоугольником.
+When disabling the clip, the reset `{-1, 0, 0, 0}` is sent through
+`DwmpUpdateAccentBlurRect` **before** the SWCA call without `0x200`, so the old
+rectangle does not survive material deactivation. The OpenGlass-owned Windows 10
+Explorer root is excluded from SWCA blur-rect changes. If the undocumented DWM
+export cannot be resolved, the code returns a clipping error rather than
+continuing with an arbitrary rectangle.
 
-## Acrylic и Active ↔ Inactive tint
+## Acrylic and active/inactive tint
 
-На Win10 Acrylic (`ET 4`, также legacy fallback для ET 5–8) recipe bit `0x2` снимается; alpha `0` нормализуется в минимальное ненулевое значение, необходимое старой композиции. При первой инициализации Acrylic или реальной смене tint/AccentState выполняется короткий frame-height kick `h ↔ h-1`, чтобы DWM пересобрал Acrylic. На повторном применении `DwmFlush` не используется; он ограничен первой инициализацией. Во время внутреннего шага подавляются вызванные им `WM_WINDOWPOSCHANGED` и `WM_SIZE`, после чего восстанавливается исходная высота.
+On Windows 10, the Acrylic recipe bit `0x2` is cleared for Acrylic (`ET 4`, and
+also the legacy fallback for ET 5–8). Alpha `0` is normalized to the smallest
+nonzero value required by the older composition path. On first Acrylic
+initialization or an actual tint/AccentState change, a short frame-height kick
+`h ↔ h-1` makes DWM rebuild Acrylic. `DwmFlush` is not used on subsequent applies;
+it is limited to first initialization. During the internal step, resulting
+`WM_WINDOWPOSCHANGED` and `WM_SIZE` messages are suppressed, then the original
+height is restored.
 
-`Root\StateTintAnimation` поддерживает Win10 SWCA `ET 2` (Solid), `ET 3` (Blur) и `ET 4` (Acrylic). Обычный шаг таймера — 15 мс; для Acrylic — 25 мс. Каждый кадр сохраняет/синхронизирует blur-rect. Acrylic использует одиночный шаг высоты `h ↔ h-1` на кадр; отмена, size/move и detach завершают animation state и возвращают исходную высоту. Анимация уважает системную настройку client-area animations и не запускается для скрытого окна или при совпадающих цветах.
+`Root\StateTintAnimation` supports Windows 10 SWCA `ET 2` (Solid), `ET 3` (Blur),
+and `ET 4` (Acrylic). The normal timer interval is 15 ms; Acrylic uses 25 ms. Each
+frame preserves/synchronizes the blur rect. Acrylic uses one height step
+`h ↔ h-1` per frame; cancellation, size/move, and detach finish the animation state
+and restore the original height. Animation respects the system client-area
+animation setting and does not start for a hidden window or when the colors match.
 
-## Что не обобщать
+## Do not generalize
 
-- Применение `0x200`, blur-rect и Acrylic kick ограничено проверками версии, типа окна и активного accent в `SwcaBackdrop.cpp`.
-- ET 5–8 — значения, рассчитанные на Windows 11; при явном значении на Win10 SWCA-ветка сводится к legacy Acrylic, но системные DWM-материалы от этого не становятся доступными.
-- Старые LogViewer-захваты и отвергнутые эксперименты не определяют текущий алгоритм. Сверяйтесь с условиями `SetWindowBackdrop`, `UpdateWin10AccentBlurRect` и tint-animation helpers в коде.
+- Use of `0x200`, blur rects, and the Acrylic kick is limited by version, window
+  type, and active accent checks in `SwcaBackdrop.cpp`.
+- ET 5–8 are values intended for Windows 11. When explicitly set on Windows 10,
+  the SWCA path falls back to legacy Acrylic; this does not make system DWM
+  materials available.
+- Old LogViewer captures and rejected experiments do not define the current
+  algorithm. Check the conditions in `SetWindowBackdrop`,
+  `UpdateWin10AccentBlurRect`, and the tint-animation helpers in the code.
 
-См. также [15 · `SetWindowBackdrop`](../../docs/wiki/15-set-window-backdrop.md) и [09 · реестр и `EffectType`](../../docs/wiki/09-registry.md).
+See also [15 · `SetWindowBackdrop`](../../docs/wiki/15-set-window-backdrop.md)
+and [09 · registry and `EffectType`](../../docs/wiki/09-registry.md).
