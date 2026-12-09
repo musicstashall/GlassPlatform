@@ -29,6 +29,14 @@ description: Ведение Unreleased в Wiki всеми ИИ-агентами:
 на слияние без запроса пользователя и не разрешение публиковать релиз.
 В отчёте кратко указать: «Только некодовые изменения; запись в историю не требуется».
 
+## Commit message language
+
+Write every commit subject and body in English. This applies to all agents and all
+repositories they change for this project. Preserve code identifiers and product
+names as written; do not translate source code, UI strings, or user-facing content
+unless explicitly requested. Do not rewrite existing commit history just to
+translate old commit messages.
+
 ## Короткое правило
 
 **Завершил исправление бага или рефакторинг → дождался приёмки пользователем →
