@@ -1,55 +1,61 @@
-# Кодировка текстовых файлов
+# Text file encoding
 
-В репозитории все **текстовые** файлы (`.md`, `.cpp`, `.h`, `.py`, `.xml`, `.rc`, скиллы `.cursor/skills/**/SKILL.md` и т.д.) должны быть **UTF-8 без BOM**.
+All **text** files in the repository (`.md`, `.cpp`, `.h`, `.py`, `.xml`, `.rc`,
+skills such as `.cursor/skills/**/SKILL.md`, etc.) must be **UTF-8 without a BOM**.
 
-На Windows инструменты ассистента иногда создают файл в **UTF-16 LE** (BOM `FF FE`). Такой файл в IDE/сборке ведёт себя как «бинарный», ломает diff и чтение через Read.
+On Windows, assistant tools sometimes create files as **UTF-16 LE** (BOM `FF FE`).
+Such files behave like binary files in the IDE/build, break diffs, and cannot be read
+correctly with Read.
 
-## Обязательно для ассистента
+## Required for assistants
 
-**Сразу после создания или перезаписи нового файла** — проверить кодировку, **до** дальнейших правок и наполнения содержимым.
+**Immediately after creating or overwriting a file**, check its encoding **before**
+editing it further or adding content.
 
-Безопаснее исправить UTF-16, пока файл **пустой или почти пустой** (заголовок, пара строк), чем после большого объёма текста.
+It is safer to fix UTF-16 while the file is **empty or nearly empty** (a heading and
+a few lines) than after adding substantial content.
 
-## Как проверить
+## How to check
 
-Признаки UTF-16:
+Signs of UTF-16:
 
-- Read/редактор сообщает, что файл «binary» или нечитаем;
-- первые байты `FF FE` (UTF-16 LE) или `FE FF` (UTF-16 BE);
-- в дампе каждый второй байт ASCII-символа — `00`.
+- Read/editor reports that the file is “binary” or unreadable;
+- first bytes are `FF FE` (UTF-16 LE) or `FE FF` (UTF-16 BE);
+- in a byte dump, every other byte of an ASCII character is `00`.
 
-Проверка:
-
-```bat
-python -c "from pathlib import Path; p=Path(r'путь\к\файлу'); b=p.read_bytes()[:4]; print(b)"
-```
-
-Ожидаемо для UTF-8: `b'---'`, `b'// '`, `b'# '` — **без** `b'\xff\xfe'` в начале.
-
-## Как исправить
-
-### Файл пустой или только создан
+Check with:
 
 ```bat
-python -c "from pathlib import Path; p=Path(r'путь'); p.write_text('', encoding='utf-8', newline='\n')"
+python -c "from pathlib import Path; p=Path(r'path\to\file'); b=p.read_bytes()[:4]; print(b)"
 ```
 
-Затем записать содержимое через `write_text(..., encoding='utf-8')` или `StrReplace`.
+Expected for UTF-8: `b'---'`, `b'// '`, `b'# '` — with **no** leading `b'\xff\xfe'`.
 
-### Уже есть содержимое
+## How to fix
+
+### Empty or newly created file
 
 ```bat
-python -c "from pathlib import Path; p=Path(r'путь'); t=p.read_text(encoding='utf-16'); p.write_text(t, encoding='utf-8', newline='\n')"
+python -c "from pathlib import Path; p=Path(r'path'); p.write_text('', encoding='utf-8', newline='\n')"
 ```
 
-Если `utf-16` не читается — остановиться и спросить пользователя.
+Then write the content with `write_text(..., encoding='utf-8')` or StrReplace.
 
-### Новые файлы в `.cursor/`
+### File already has content
 
-Если Write даёт UTF-16: сначала пустой UTF-8 через Python, затем заполнение и повторная проверка байт.
+```bat
+python -c "from pathlib import Path; p=Path(r'path'); t=p.read_text(encoding='utf-16'); p.write_text(t, encoding='utf-8', newline='\n')"
+```
 
-## Чего не делать
+If `utf-16` cannot read the file, stop and ask the user.
 
-- Не оставлять UTF-16 «на потом».
-- Не конвертировать вслепую большой файл, если чтение падает с ошибкой.
-- Не добавлять UTF-8 BOM без необходимости.
+### New files under `.cursor/`
+
+If Write produces UTF-16: first create an empty UTF-8 file with Python, then fill
+it and recheck the bytes.
+
+## Do not
+
+- Leave UTF-16 “for later”.
+- Convert a large file blindly if reading it fails.
+- Add a UTF-8 BOM without a specific need.

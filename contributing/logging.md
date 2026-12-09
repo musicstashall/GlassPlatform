@@ -1,67 +1,79 @@
-# Логирование
+# Logging
 
-**Связанный код:** `GlassShared/include/DebugLog.h`, `LogViewer/`
+**Related code:** `GlassShared/include/DebugLog.h`, `LogViewer/`
 
-## Логирование
+## Logging
 
-Определено в `GlassShared/include/DebugLog.h`. В Release-сборке все вызовы — пустые inline-функции (zero-cost). Активируется в Debug через `#define GLASS_ENABLE_LOGGING`.
+Defined in `GlassShared/include/DebugLog.h`. In Release builds, all calls are
+empty inline functions (zero-cost). Enabled in Debug with
+`#define GLASS_ENABLE_LOGGING`.
 
-### Уровни сообщений
+### Message levels
 
-| Константа | Значение | Когда использовать |
-|-----------------|----------|---------------------------------------------------------|
-| `DBG_NORMAL` | 0 | Обычный информационный поток (вызовы, состояния) |
-| `DBG_IMPORTANT` | 1 | Важные события: инициализация, shutdown, attach/detach |
-| `DBG_WARNING` | 2 | Нештатные ситуации, не являющиеся ошибкой |
-| `DBG_ERROR` | 3 | Ошибки, после которых работа продолжается |
-| `DBG_CRITICAL` | 4 | Критические сбои, дальнейшая работа невозможна |
+| Constant | Value | When to use |
+|---|---:|---|
+| `DBG_NORMAL` | 0 | Normal informational flow (calls, state) |
+| `DBG_IMPORTANT` | 1 | Important events: initialization, shutdown, attach/detach |
+| `DBG_WARNING` | 2 | Abnormal situations that are not errors |
+| `DBG_ERROR` | 3 | Errors after which work continues |
+| `DBG_CRITICAL` | 4 | Critical failures that prevent further work |
 
-### Сигнатуры
+### Signatures
 
 ```cpp
-// С явным уровнем:
-DebugLog(DBG_WARNING, L"[WndCompat][ComboLBox] неожиданный индекс: %d", index);
+// With an explicit level:
+DebugLog(DBG_WARNING, L"[WndCompat][ComboLBox] unexpected index: %d", index);
 
-// Без уровня — подставляется DBG_NORMAL:
+// Without a level — DBG_NORMAL is used:
 DebugLog(L"[GlassCore][IATRegistry] Register: slot=0x%p", slot);
 ```
 
-### Маршрутизация
+### Routing
 
-- **LogViewer.exe** (`GLASS_LOG_SERVER`): `GlassLogServer` принимает подключения → отображает в UI
-- **Инжектированные модули**: `GlassLogClient` (фоновый поток, очередь) → именованный канал `\\.\pipe\GlassPlatform.Log` → LogViewer
-- **После выгрузки модулей** — только `OutputDebugStringW` (сервер может быть уже остановлен):
+- **LogViewer.exe** (`GLASS_LOG_SERVER`): `GlassLogServer` accepts connections and
+  displays them in the UI.
+- **Injected modules:** `GlassLogClient` (background thread, queue) → named pipe
+  `\\.\pipe\GlassPlatform.Log` → LogViewer.
+- **After modules unload:** use only `OutputDebugStringW` (the server may already
+  have stopped):
 
 ```cpp
-OutputDebugStringW(L"[WndCompat] диагностика после shutdown\n");
+OutputDebugStringW(L"[WndCompat] diagnostics after shutdown\n");
 ```
 
-Формат тега: `[Модуль][Подсистема]` — например `[GlassCore][ComboLBox]`, `[WndCompat][Root]`.
+Tag format: `[Module][Subsystem]`, for example `[GlassCore][ComboLBox]`,
+`[WndCompat][Root]`.
 
-### Остановка (`GlassLogClient::Stop`)
+### Shutdown (`GlassLogClient::Stop`)
 
-`Stop()` ждёт воркер **с бюджетом** (~500 мс, `CancelSynchronousIo` по хендлу
-воркера между опросами), а не безграничным `join()`: воркер может сидеть в
-`WriteFile`/`CreateFile` на канал и флаг `m_running` не читает. Возвращает:
+`Stop()` waits for the worker with a **bounded** budget (~500 ms, calling
+`CancelSynchronousIo` on the worker handle between polls), not an unbounded `join()`:
+the worker may be blocked in `WriteFile`/`CreateFile` on the pipe and does not read
+the `m_running` flag. It returns:
 
-- `true` — воркер завершился (обычно после `join()`), модуль можно выгружать;
-- `false` — воркер ещё жив: `Stop()` сделал `detach()`, выгрузку нужно отложить.
+- `true` — the worker exited (usually after `join()`); the module can be unloaded.
+- `false` — the worker is still alive: `Stop()` detached it, so unloading must be
+deferred.
 
-Пока воркер жив, его `WorkerThreadProc` исполняется в образе модуля —
-`FreeLibrary` снимет картину под ним (дамп `ShellExperienceHost.exe.55548.dmp`,
-17.11.2026: c0000005 в `WndCompat!std::thread::join`). Поэтому:
+While the worker is alive, its `WorkerThreadProc` executes inside the module image;
+`FreeLibrary` would unmap the code beneath it (dump
+`ShellExperienceHost.exe.55548.dmp`, 2026-11-17: c0000005 in
+`WndCompat!std::thread::join`). Therefore:
 
-- модули экспортируют `Xxx_IsLogWorkerAlive` (обёртка над `IsWorkerAlive()`);
-- `GlassCompat::ExecuteShutdown` не делает `FreeLibrary`, пока экспорт
-  отвечает `TRUE` (тот же приём, что для stale-колбэков H91);
-- `FreeSelfAndExitThread` GlassCompat аналогично не выгружает себя;
-- слепой `ForceUnloadGlassModules` (unlock/uninstall) откладывается, пока
-  фаза shutdown в `InjectProcessMap` не `None` и не `CompatDone`.
+- modules export `Xxx_IsLogWorkerAlive` (a wrapper around `IsWorkerAlive()`);
+- `GlassCompat::ExecuteShutdown` does not call `FreeLibrary` while the export
+  returns `TRUE` (same approach as stale callbacks H91);
+- `GlassCompat::FreeSelfAndExitThread` likewise does not unload itself;
+- blind `ForceUnloadGlassModules` (unlock/uninstall) is deferred while the
+  `InjectProcessMap` shutdown phase is neither `None` nor `CompatDone`.
 
-Деструктор логгера и CRT-teardown по-прежнему делают только `detach()`
-(join в `DllMain`/CRT — deadlock/abort). В Release `StopImpl` пустой:
-воркера лога там нет.
+The logger destructor and CRT teardown still only call `detach()` (`join` in
+`DllMain`/CRT would deadlock/abort). In Release, `StopImpl` is empty: there is no
+logging worker there.
 
-### Цвета уровней в LogViewer
+### Log-level colors in LogViewer
 
-Константы уровней совпадают с `DBG_NORMAL` … `DBG_CRITICAL` в таблице выше. Цвет текста строки в списке логов и заливка квадратиков фильтра **N / I / W / E / C** на среднем тулбаре задаются одними и теми же `RGB` — единый источник: `LogViewer\LogViewerLevelColors.h` (отрисовка списка: `UiMainWindow.cpp`).
+The level constants match `DBG_NORMAL` … `DBG_CRITICAL` in the table above. The log
+list text color and the fill colors of the **N / I / W / E / C** filter squares in
+the middle toolbar use the same RGB values, from the single source
+`LogViewer\LogViewerLevelColors.h` (list drawing: `UiMainWindow.cpp`).

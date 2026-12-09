@@ -1,23 +1,43 @@
-# Подпись сборок Glass Platform
+# Signing Glass Platform builds
 
-Кратко для страницы репозитория — в [README](../README.md). Здесь — полный состав подписи и то, как она включается при сборке.
+A summary for the repository page is in the [README](../README.md). This document
+covers the full set of signed artifacts and how signing is enabled during builds.
 
-Официальные Release-сборки автор подписывает сертификатом Code Signing **`CN=Stanislav K.`**. Сейчас это **временный self-signed сертификат** (закрытый ключ только на машине автора); переход на SignPath в CI запланирован — точки подписи и способ проверки от этого не изменятся, сменится только отпечаток в таблице ниже. Для self-signed SmartScreen и UAC показывают «Неизвестный издатель» — это ожидаемо: подпись подтверждает **авторство и целостность** файла, а не репутацию издателя.
+The author signs official Release builds with the Code Signing certificate
+**`CN=Stanislav K.`**. It is currently a **temporary self-signed certificate**
+(the private key exists only on the author's machine); migration to SignPath in CI
+is planned. Signing points and verification procedures will remain unchanged; only
+the fingerprint in the table below will change. With a self-signed certificate,
+SmartScreen and UAC show “Unknown publisher”; this is expected. The signature
+confirms the file's **authorship and integrity**, not the publisher's reputation.
 
-**Что подписано:** все DLL/EXE платформы (`Build\x64|x86\Release`), `GlassSettings.exe` (publish, single-file), `GlassSettings.Native.dll`, `GlassUnins.exe`, пять first-party MSI (Glass и GlassSettings x64/x86, OpenGlassResources только x64) и `GlassSetup.exe`. OpenGlass устанавливается официальным upstream EXE, не собственным MSI; SecureUxTheme использует официальный upstream MSI. Эти пакеты не подписываются сертификатом Glass; сторонние файлы внутри пакетов (OpenGlass, SecureUxTheme, WinUI/.NET/CRT) сохраняют подписи своих авторов. Sparse MSIX меню оболочки (`GlassShellSparse\GlassShellSparse.msix`) подписан тем же сертификатом разработчика: Windows 11 регистрирует компактное меню только если этот сертификат есть в «Доверенных лицах» пользователя — иначе пункт «Glass» регистрируется классически (после «Показать дополнительные параметры»). Установщик сертификат **не** добавляет; публичный `DeveloperCodeSigning.cer` и инструкция `DeveloperCodeSigning.txt` лежат в папке установки.
+**Signed artifacts:** all platform DLLs/EXEs (`Build\x64|x86\Release`),
+`GlassSettings.exe` (single-file publish), `GlassSettings.Native.dll`,
+`GlassUnins.exe`, five first-party MSIs (Glass and GlassSettings x64/x86, and
+OpenGlassResources x64 only), and `GlassSetup.exe`. OpenGlass is installed using
+the official upstream EXE, not a custom MSI; SecureUxTheme uses its official
+upstream MSI. These packages are not signed with the Glass certificate; third-party
+files inside them (OpenGlass, SecureUxTheme, WinUI/.NET/CRT) retain their authors'
+signatures. The shell sparse-menu MSIX (`GlassShellSparse\GlassShellSparse.msix`)
+is signed with the same developer certificate. Windows 11 registers the compact
+menu only when this certificate is in the user's Trusted People store; otherwise,
+the “Glass” item is registered as a classic menu item (under “Show more options”).
+The installer does **not** add the certificate; the public
+`DeveloperCodeSigning.cer` and instructions in `DeveloperCodeSigning.txt` are in
+the install directory.
 
-**Официальный сертификат разработчика:**
+**Official developer certificate:**
 
 | | |
 |---|---|
 | Subject | `CN=Stanislav K.` |
 | SHA-1 thumbprint | `A801E5F5F430D6D19164C856F79B8EFD23F83EB8` |
 | SHA-256 fingerprint | `1295F4BD2E1E7D710B380ECE573E8C3C021AE1E21C0E77174E5307E68A7DC93D` |
-| Публичный сертификат | `Shared/certs/DeveloperCodeSigning.cer` |
-| Действителен | 2026-11-01 .. 2031-11-01 |
-| Подписаны сборки | начиная с сборок от 2026-11-01 |
+| Public certificate | `Shared/certs/DeveloperCodeSigning.cer` |
+| Validity | 2026-11-01 .. 2031-11-01 |
+| Builds signed | Builds dated 2026-11-01 and later |
 
-**Проверка файла:**
+**Verify a file:**
 
 ```powershell
 Get-AuthenticodeSignature .\GlassSetup.exe |
@@ -27,19 +47,40 @@ Get-AuthenticodeSignature .\GlassSetup.exe |
     @{n='Timestamp';  e={$_.TimeStamperCertificate.Subject}}
 ```
 
-- Подлинность определяется совпадением **Thumbprint** с таблицей. Для self-signed `Status` будет не `Valid`, а `UnknownError` с сообщением о недоверенном корневом сертификате — это норма: Windows не знает издателя, но подпись цела и принадлежит этому ключу.
-- `HashMismatch` — файл изменён после подписи; `NotSigned` — файл не из авторской сборки. В обоих случаях не запускайте его.
-- Проводник: свойства файла → «Цифровые подписи» → «Сведения» → «Просмотр сертификата» → «Состав» → **Отпечаток**.
-- Устанавливать `.cer` в «Доверенные корневые центры сертификации» **не нужно** и не рекомендуется.
+- Authenticity is determined by matching **Thumbprint** against the table. For a
+  self-signed certificate, `Status` will be `UnknownError`, not `Valid`, with a
+  message about an untrusted root certificate. This is normal: Windows does not
+  trust the publisher, but the signature is intact and belongs to this key.
+- `HashMismatch` means the file was modified after signing; `NotSigned` means the
+  file is not from an author-signed build. Do not run either file.
+- In Explorer: file properties → “Digital Signatures” → “Details” → “View
+  Certificate” → “Details” → **Thumbprint**.
+- Do **not** install the `.cer` in “Trusted Root Certification Authorities”; it
+  is unnecessary and not recommended.
 
-**Как это устроено в сборке:** `Shared/GlassSign.targets` (импорт из `Directory.Build.targets`; `GlassUnins`, где он отключён, импортирует файл напрямую) и `Shared/scripts/Invoke-GlassSign.ps1` — единая точка входа для всех артефактов. Режимы `GlassSign` (свойство MSBuild или переменная окружения `GLASS_SIGN`): `Local` — по умолчанию в Release: подпись, если ключ автора есть в `CurrentUser\My`, иначе предупреждение `GSIGN001` и неподписанная сборка (сборка контрибьютора); `Require` — ключ обязателен; `Skip` — без подписи (Debug всегда `Skip`). При найденном ключе любая ошибка подписи — ошибка сборки, а `GlassSetup` перед встраиванием проверяет подписи MSI и Native DLL. Проверка всего комплекта перед публикацией: `powershell -NoProfile -ExecutionPolicy Bypass -File Shared\scripts\Test-GlassSignatures.ps1`.
+**How build signing works:** `Shared/GlassSign.targets` (imported by
+`Directory.Build.targets`; `GlassUnins`, where that import is disabled, imports the
+file directly) and `Shared/scripts/Invoke-GlassSign.ps1` are the single entry point
+for all artifacts. `GlassSign` modes (MSBuild property or `GLASS_SIGN` environment
+variable): `Local` — default in Release; sign if the author's key is in
+`CurrentUser\My`, otherwise emit warning `GSIGN001` and build unsigned (contributor
+build); `Require` — key is mandatory; `Skip` — do not sign (Debug always uses
+`Skip`). If the key is found, any signing failure fails the build. Before embedding
+artifacts, `GlassSetup` also verifies MSI and Native DLL signatures. Verify the
+complete set before publishing with:
+`powershell -NoProfile -ExecutionPolicy Bypass -File Shared\scripts\Test-GlassSignatures.ps1`.
 
-### Оболочка обслуживания на чистом ПК
+### Maintenance shell on a clean PC
 
-При первом запуске Setup публикует оболочку обслуживания в защищённый каталог,
-даже если локальная и серверная версии совпадают. Для неё применяется тот же
-self-signed контракт, что для first-party MSI: точное совпадение сертификата с
-подписантом запущенного Setup и успешная проверка Authenticode либо только
-`CERT_E_UNTRUSTEDROOT` (`0x800B0109`). Тот же контракт применяется к скачанному обновлению Setup после проверки размера и SHA-256 по release-каталогу; код Authenticode и результат сравнения подписанта записываются в журнал. Отсутствие подписи, повреждение файла,
-другой подписант и прочие ошибки проверки не допускаются. Устанавливать сертификат
-в корневое хранилище для этого не требуется; Эта проверка хранилища не меняет; отдельное явное согласие на TrustedPeople для compact MSIX меню не является её частью.
+On first launch, Setup publishes the maintenance shell to a protected
+directory, even if the local and server versions match. It uses the same
+self-signed contract as first-party MSIs: the certificate must exactly match the
+signer of the running Setup, and Authenticode verification must succeed or return
+only `CERT_E_UNTRUSTEDROOT` (`0x800B0109`). The same contract applies to a
+downloaded Setup update after its size and SHA-256 are checked against the release
+catalog; the Authenticode status and signer-comparison result are logged. Missing
+signatures, corrupted files, a different signer, and all other verification errors
+are rejected. Installing the certificate into the root store is not required for
+this check; the check does not modify the certificate store. Separate explicit
+consent to add the certificate to Trusted People for the compact MSIX menu is not
+part of this process.
