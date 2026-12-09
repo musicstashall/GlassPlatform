@@ -1,11 +1,11 @@
-# Замороженная разработка — Explorer XAML
+# Frozen research — Explorer XAML
 
-**Статус:** архив. Не расширять без явного запроса.
+**Status:** archive. Do not expand without an explicit request.
 
-| Файл | Назначение |
-|------|------------|
-| ExplorerXamlPopupPatchingAttempts.md | Журнал попыток патча popup |
-| ExplorerXamlPopupAttemptMatrix.md | Матрица попыток |
-| IdaMicrosoftUiXamlSystemBackdropCallChain.md | Заметки IDA |
+| File | Purpose |
+|---|---|
+| `ExplorerXamlPopupPatchingAttempts.md` | Popup-patching attempt log |
+| `ExplorerXamlPopupAttemptMatrix.md` | Attempt matrix |
+| `IdaMicrosoftUiXamlSystemBackdropCallChain.md` | IDA analysis notes |
 
-Актуальная архитектура: [ExplorerXamlIslands.md](../../ExplorerXamlIslands.md).
+Current architecture: [ExplorerXamlIslands.md](../../ExplorerXamlIslands.md).
