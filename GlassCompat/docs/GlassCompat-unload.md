@@ -1,29 +1,27 @@
-# GlassCompat — контракт выгрузки (зафиксировано)
+# GlassCompat — unload contract (established)
 
-**Эталон:** `.claude/backups/2026-07-15_1017-glasscore-residual` + H58 (HostShutdown **только** для BlockList).  
-**Код:** `GlassCompat/src/GlassCompat.cpp`, `GlassCompat/src/EntryRundll.cpp`.  
-**Не ломать** без явного запроса и без runtime-доказательства регрессии.
+**Reference:** `.claude/backups/2026-07-15_1017-glasscore-residual` + H58 (HostShutdown is required **only** for BlockList).
+**Code:** `GlassCompat/src/GlassCompat.cpp`, `GlassCompat/src/EntryRundll.cpp`.
+**Do not change** without an explicit request and runtime evidence of a regression.
 
-## Модель refcount
+## Reference-count model
 
-| Шаг | Ref | Кто |
-|-----|-----|-----|
-| INCONTEXT inject | 1 | OS pin (`SetWinEventHook`) |
-| GUI / MinimalUnloadWatcher: `GetModuleHandleEx` | 2 | наш pin |
-| Хост: `UnhookWinEvent` → deferred `FreeLibrary` | 1 | OS pin снят |
-| `FreeLibraryAndExitThread(наш pin)` | 0 | выгрузка |
+| Step | Ref | Owner |
+|---|---:|---|
+| INCONTEXT injection | 1 | OS pin (`SetWinEventHook`) |
+| GUI / MinimalUnloadWatcher: `GetModuleHandleEx` | 2 | Our pin |
+| Host: `UnhookWinEvent` → deferred `FreeLibrary` | 1 | OS pin released |
+| `FreeLibraryAndExitThread(our pin)` | 0 | Unloaded |
 
-Нужны **оба** decrement’а. Один `FreeSelf` при живом OS-pin → DLL остаётся (Unlocker «легко снимает»).
+**Both** decrements are required. A single `FreeSelf` while the OS pin is alive leaves the DLL loaded (Unlocker can “easily remove” it).
 
-## Два пути (разные правила)
+## Two paths (different rules)
 
 ### Event-based shutdown coordination (2026-09)
 
-Порядок выгрузки **фундаментально изменён**: вместо `SendMessage`/`SendMessageTimeout`
-(блокирующий, с таймаутами, потенциальные deadlock’и) — `PostMessage` (неблокирующий) +
-именованные события (детерминированное ожидание `WaitForSingleObject(INFINITE)`).
+The unload order was **fundamentally changed**: instead of blocking `SendMessage` / `SendMessageTimeout` (with timeouts and potential deadlocks), use non-blocking `PostMessage` plus named events and deterministic waits with `WaitForSingleObject(INFINITE)`.
 
-**Ключевой принцип:** каждый поток снимает свои подклассы сам.
+**Key principle:** each thread removes its own subclasses.
 
 #### Flow (path=1)
 
@@ -31,46 +29,46 @@
 GlassCompat::ExecuteShutdown()
   │
   ├─ (explorer) GlassCore_BeginExplorerShellChromeRestore()  — S0: passthrough
-  │    ExtendFrame/DWM до XAML CHROME_REDRAW (glass ON, policy ещё true)
+  │    ExtendFrame/DWM until XAML CHROME_REDRAW (glass ON, policy still true)
   │
   ├─ TrySetShutdownPhase(ShutdownPhaseUiDetaching) → shared memory
-  ├─ UICompat_Shutdown()  ← ПЕРВЫМ до остального XAML (Unadvise XAML до XAML teardown)
+  ├─ UICompat_Shutdown()  ← FIRST, before other XAML teardown (Unadvise XAML first)
   │    ├─ UICompat_StopXamlDiagnostics()
   │    │    ├─ UnhookSearchDeferIfAny()
   │    │    ├─ g_shutdownDone = true
-  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_UI_XAML_SHUTDOWN на UI-поток
-  │    │    ├─ g_ixdeStaMayExit = true (отпускаем STA IXDE-поток)
+  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_UI_XAML_SHUTDOWN to UI thread
+  │    │    ├─ g_ixdeStaMayExit = true (release STA IXDE thread)
   │    │    ├─ WaitForSingleObject(g_installThreadActive, 8s)
   │    │    ├─ WaitForSingleObject(g_objectCount==0 && g_serverLocks==0, 5s)  ← COM drain
-  │    │    └─ return (безопасно: COM callbacks завершены)
+  │    │    └─ return (safe: COM callbacks have completed)
   │    ├─ CoFreeUnusedLibraries()
   │    └─ return
   │
   ├─ TrySetShutdownPhase(ShutdownPhaseUiDone) → shared memory
-  ├─ TaskbarCompat_Shutdown()  ← до ExplorerCompat: Unadvise/RestoreAll на STA трея
-  │    │                          до RedrawWindow(Shell_TrayWnd) в ExplorerCompat_Shutdown
+  ├─ TaskbarCompat_Shutdown()  ← before ExplorerCompat: Unadvise/RestoreAll on tray STA
+  │    │                          before RedrawWindow(Shell_TrayWnd) in ExplorerCompat_Shutdown
   │    ├─ TaskbarCompat_StopXamlDiagnostics()
   │    │    ├─ g_shutdownDone = true
-  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_TASKBAR_XAML_SHUTDOWN на STA
-  │    │    │    ├─ активная сессия (g_activeWatcher): RestoreAllFills + Unadvise + Release
-  │    │    │    └─ брошенная сессия (g_pending* stash после неудачного Advise/SEH):
-  │    │    │         тот же RunShutdownSession; «пустой lParam» = stash не было
+  │    │    ├─ ShutdownActiveWatcher() → marshal WM_GLASS_TASKBAR_XAML_SHUTDOWN to STA
+  │    │    │    ├─ active session (g_activeWatcher): RestoreAllFills + Unadvise + Release
+  │    │    │    └─ abandoned session (g_pending* stash after failed Advise/SEH):
+  │    │    │         same RunShutdownSession; “empty lParam” means no stash existed
   │    │    ├─ g_ixdeStaMayExit = true; drain g_installThreadActive (8s)
-  │    │    └─ COM drain: PeekMessage-pump + CoFreeUnusedLibraries,
-  │    │         ожидание objectCount==0 (~2.5 s, паритет UICompat)
+  │    │    └─ COM drain: PeekMessage pump + CoFreeUnusedLibraries,
+  │    │         wait for objectCount==0 (~2.5 s, same model as UICompat)
   │    ├─ CoFreeUnusedLibraries()
   │    └─ return
   │
-  ├─ ExplorerCompat_Shutdown()  — XAML Restore/Unadvise на STA до снятия Core-хуков
+  ├─ ExplorerCompat_Shutdown()  — XAML Restore/Unadvise on STA before removing Core hooks
   │
   ├─ TrySetShutdownPhase(ShutdownPhaseCoreDetaching) → shared memory
   ├─ GlassCore_Shutdown()
   │    ├─ AnimationWorker::Shutdown()
-  │    │    ├─ Подсчёт PopupIn с валидным m_menuWindow
-  │    │    ├─ PostMessage(WM_GLASS_ANIM_DETACH) → каждому m_menuWindow
+  │    │    ├─ Count PopupIn entries with valid m_menuWindow
+  │    │    ├─ PostMessage(WM_GLASS_ANIM_DETACH) → each m_menuWindow
   │    │    ├─ WaitForSingleObject(g_hAnimDetachDone, INFINITE)
-  │    │    │    └─ GUI-thread → SubclassProc → Detach() → atomic counter → SetEvent
-  │    │    └─ localStorage.clear()  ← безопасно: подклассы уже сняты
+  │    │    │    └─ GUI thread → SubclassProc → Detach() → atomic counter → SetEvent
+  │    │    └─ localStorage.clear()  ← safe: subclasses are already removed
   │    ├─ Hooks::Uninstall()
   │    └─ return
   │
@@ -78,277 +76,208 @@ GlassCompat::ExecuteShutdown()
   ├─ TrySetShutdownPhase(ShutdownPhaseWndDetaching) → shared memory
   ├─ WndCompat_BeginShutdown()
   │    ├─ WinEventHook_Shutdown()
-  │    │    ├─ g_hookInstalled = false  ← ПОСЛЕ DetachAll (prevent re-subclass race)
+  │    │    ├─ g_hookInstalled = false  ← AFTER DetachAll (prevents re-subclass race)
   │    │    ├─ RestoreTrackedControlsWin32Chrome(ShutdownDetach)
-  │    │    │    └─ Каждый *_DetachAll() → PostMessage(WM_GLASS_DETACH_*) → каждое окно
+  │    │    │    └─ Each *_DetachAll() → PostMessage(WM_GLASS_DETACH_*) → each window
   │    │    ├─ WaitForSingleObject(g_hDetachAllDone, INFINITE)
-  │    │    │    └─ Каждый subclass proc → RemoveWindowSubclass → atomic counter → SetEvent
+  │    │    │    └─ Each subclass proc → RemoveWindowSubclass → atomic counter → SetEvent
   │    │    ├─ Providers cleared, g_shutdownComplete = true
   │    │    └─ return
   │
   ├─ TrySetShutdownPhase(ShutdownPhaseWndDone) → shared memory
-  └─ FreeLibrary sequence (безопасно: все подклассы и COM callbacks сняты)
+  └─ FreeLibrary sequence (safe: all subclasses and COM callbacks are removed)
 ```
 
-Порядок модулей в `ExecuteShutdown` (см. `GlassCompat/src/GlassCompat.cpp`): **UICompat → TaskbarCompat → ExplorerCompat → GlassCore → WndCompat**. Шаг TaskbarCompat в этой диаграмме фиксируется впервые (12.12: COM drain + stash брошенных TAP-сессий).
+Module order in `ExecuteShutdown` (see `GlassCompat/src/GlassCompat.cpp`): **UICompat → TaskbarCompat → ExplorerCompat → GlassCore → WndCompat**. The TaskbarCompat step was first recorded in this diagram on 12/12 (COM drain + stash of abandoned TAP sessions).
 
-#### Запрещено
+#### Prohibited
 
-- `SendMessage`/`SendMessageTimeout` в shutdown path — deadlock (GUI-thread внутри GlassCore callback)
-- Таймауты ожидания событий — `INFINITE` детерминировано
-- Снятие подклассов из чужого потока — каждый поток делает это сам
-- `g_hookInstalled=false` **до** DetachAll — race: WinEvent subclass'ит новое окно после снятия snapshot → stale WndProc → CFG crash
-- `FreeLibrary(UICompat)` **до** завершения COM callbacks — callback в unmapped UICompat → c0000005
+- `SendMessage` / `SendMessageTimeout` in the shutdown path — deadlock (GUI thread inside a GlassCore callback).
+- Event-wait timeouts — `INFINITE` provides deterministic waits.
+- Removing subclasses from another thread — each thread does this itself.
+- Setting `g_hookInstalled=false` **before** DetachAll — race: WinEvent subclasses a new window after the snapshot is taken → stale WndProc → CFG crash.
+- `FreeLibrary(UICompat)` **before** COM callbacks complete — callback enters unmapped UICompat → c0000005.
 
-#### ShutdownPhase enum
+#### `ShutdownPhase` enum
 
 ```cpp
 enum ShutdownPhase : uint32_t {
     ShutdownPhaseNone             = 0,
-    ShutdownPhaseCoreDetaching    = 1,  // GlassCore снимает подклассы
-    ShutdownPhaseCoreDone         = 2,  // GlassCore безопасен для FreeLibrary
-    ShutdownPhaseUiDetaching      = 3,  // UICompat останавливает COM callbacks
-    ShutdownPhaseUiDone           = 4,  // UICompat безопасен для FreeLibrary
-    ShutdownPhaseWndDetaching     = 5,  // WndCompat снимает подклассы
-    ShutdownPhaseWndDone          = 6,  // WndCompat безопасен для FreeLibrary
-    ShutdownPhaseCompatDone       = 7,  // ExecuteShutdown ЦЕЛИКОМ завершён
+    ShutdownPhaseCoreDetaching    = 1,  // GlassCore is removing subclasses
+    ShutdownPhaseCoreDone         = 2,  // GlassCore is safe to FreeLibrary
+    ShutdownPhaseUiDetaching      = 3,  // UICompat is stopping COM callbacks
+    ShutdownPhaseUiDone           = 4,  // UICompat is safe to FreeLibrary
+    ShutdownPhaseWndDetaching     = 5,  // WndCompat is removing subclasses
+    ShutdownPhaseWndDone          = 6,  // WndCompat is safe to FreeLibrary
+    ShutdownPhaseCompatDone       = 7,  // ExecuteShutdown is FULLY complete
 };
 ```
 
-Запись в shared memory через `TrySetShutdownPhase()` — для диагностики GlassSettings
-и для гейта слепого `ForceUnloadGlassModules` (CreateRemoteThread(FreeLibrary) из
-unlock/uninstall): при фазе 1..6 выгрузка извне откладывается — иначе FreeLibrary
-снимает образ под выполняющимся потоком (дамп `ShellExperienceHost.exe.55548.dmp`,
-17.11.2026: c0000005 в `WndCompat!std::thread::join+0x81`). Фаза `CompatDone`
-**не публикуется**, если ExecuteShutdown оставил хоть один модуль (stale-колбэки
-или живой воркер лога `Xxx_IsLogWorkerAlive`) — оставленный код выгружать извне
-нельзя.
+`TrySetShutdownPhase()` writes to shared memory for GlassSettings diagnostics and as a gate against blind `ForceUnloadGlassModules` (`CreateRemoteThread(FreeLibrary)` from unlock/uninstall). During phases 1–6, external unload is deferred; otherwise `FreeLibrary` could unmap the image under an executing thread (dump `ShellExperienceHost.exe.55548.dmp`, 2026-11-17: c0000005 in `WndCompat!std::thread::join+0x81`). Phase `CompatDone` is **not published** if `ExecuteShutdown` leaves any module loaded (stale callbacks or a live `Xxx_IsLogWorkerAlive` log worker); external code must not unload the remaining modules.
 
-#### Связанные сообщения
+#### Related messages
 
-- `WM_GLASS_ANIM_DETACH = WM_APP + 0xD00` — GlassCore Animation shutdown
-- `WM_GLASS_DETACH_ROOT` — WndCompat Root subclass detach
-- `WM_GLASS_DETACH_EXPLORERROOT` — WndCompat ExplorerRoot subclass detach
-- `WM_GLASS_DETACH_TOOLTIP` — WndCompat Tooltip subclass detach
-- ... (аналогично для каждого *_DetachAll)
+- `WM_GLASS_ANIM_DETACH = WM_APP + 0xD00` — GlassCore animation shutdown.
+- `WM_GLASS_DETACH_ROOT` — WndCompat Root subclass detach.
+- `WM_GLASS_DETACH_EXPLORERROOT` — WndCompat ExplorerRoot subclass detach.
+- `WM_GLASS_DETACH_TOOLTIP` — WndCompat Tooltip subclass detach.
+- ... (and similarly for each `*_DetachAll`).
 
 ### path=1 — Normal GUI (`GlassGuiThreadProc`)
 
-1. При старте GUI-потока: `OpenEvent(HostShutdown)` **сразу** (как BlockList) — держать handle.
-2. `ExecuteShutdown` (Core / Wnd / Explorer / Taskbar по порядку).
-3. **H71:** `Wait(ранний HostShutdown)` до 30 с — иначе быстрые процессы (`ollama.exe`) делают FreeSelf
-   **до** хостового `UnhookWinEvent` → OS-pin, нет `DLL_PROCESS_DETACH`.
-   **Не** `OpenEvent` после COMPLETE (H70 → `WAIT_FAILED`: хост уже закрыл named event).
-4. **H72:** `PostThreadMessage(WM_NULL)` всем потокам процесса + wake WinEvent-targets + `SleepEx`
-   (без `DispatchMessage` — H68/H69). Иначе FreeSelf при живом OS-pin в idle-процессах
-   (`ollama`/`igfxEM`/`NhNotif`) — HostShutdown уже OK, deferred FreeLibrary не доставлен.
-   `conhost.exe` с 2026-08 в BlockList (path=2), не path=1.
-5. `FreeSelfAndExitThread(hSelf, 1)` — **перед FLAET** ждёт `g_winEventCallbacksInFlight==0`
-   (wake + `SleepEx`, без `DispatchMessage`). Иначе deferred `WinEventProc` после Unhook
-   исполняется в unmapped образе (`<Unloaded_GlassCompat>`, ShellHost/Adobe 18.08).
+1. At GUI-thread startup, call `OpenEvent(HostShutdown)` **immediately** (as for BlockList) and retain the handle.
+2. Run `ExecuteShutdown` (Core / Wnd / Explorer / Taskbar, in order).
+3. **H71:** wait up to 30 seconds for an early `HostShutdown`; otherwise fast processes (`ollama.exe`) may call FreeSelf **before** the host's `UnhookWinEvent` → OS pin remains and there is no `DLL_PROCESS_DETACH`. **Do not** call `OpenEvent` after COMPLETE (H70 → `WAIT_FAILED`: the host has already closed the named event).
+4. **H72:** `PostThreadMessage(WM_NULL)` to all process threads + wake WinEvent targets + `SleepEx` (no `DispatchMessage` — H68/H69). Otherwise FreeSelf can run with the OS pin still alive in idle processes (`ollama` / `igfxEM` / `NhNotif`): HostShutdown is already OK, but deferred FreeLibrary was not delivered. `conhost.exe` has been in BlockList since 2026-08 (path=2), not path=1.
+5. `FreeSelfAndExitThread(hSelf, 1)` waits for `g_winEventCallbacksInFlight==0` **before FLAET** (wake + `SleepEx`, no `DispatchMessage`). Otherwise a deferred `WinEventProc` can run after Unhook in an unmapped image (`<Unloaded_GlassCompat>`, ShellHost/Adobe 08-18).
 
-**Запрещено на path=1:** `ReadHostPid()==0` как «успех» вместо Unhook (H55/H56); EnumWindows-шторм;
-`DispatchMessage` после FreeLibrary Core/Wnd; поздний `OpenEvent(HostShutdown)` после COMPLETE;
-`TerminateThread` GUI из `StartCwUnloadWatcher` (UAF в выгруженном GlassCompat). Watcher
-форсит только `ExecuteShutdown` + `WM_QUIT`/wake; FLAET — из GUI после `shutdownComplete`,
-либо из watcher **только** если `GlassCompat_GuiThreadId==0` и модуль ещё загружен.
+**Prohibited on path=1:** using `ReadHostPid()==0` as “success” instead of Unhook (H55/H56); EnumWindows storms; `DispatchMessage` after FreeLibrary of Core/Wnd; late `OpenEvent(HostShutdown)` after COMPLETE; `TerminateThread` on the GUI thread from `StartCwUnloadWatcher` (UAF in unloaded GlassCompat). The watcher only requests `ExecuteShutdown` + `WM_QUIT`/wake; FLAET is done by the GUI thread after `shutdownComplete`, or by the watcher **only** if `GlassCompat_GuiThreadId==0` and the module is still loaded.
 
-**Не путать с H55:** ждать HostShutdown **после** ExecuteShutdown на **раннем** handle — ок; ждать вместо Unhook / с ложным PID — нет.
+**Do not confuse with H55:** waiting for HostShutdown **after** ExecuteShutdown using the **early** handle is OK; waiting instead of Unhook or with a false PID is not.
 
 ### path=2/3 — ProcessBlockList / Forbidden (`StartMinimalUnloadWatcher`)
 
-Нет GUI / нет `DoInitialize`. Только pin + watcher.
+No GUI / no `DoInitialize`. Only a pin and watcher.
 
 1. `Wait(StopEvent)`.
-2. **H58:** `Wait(HostShutdown)` (до 30 с) — иначе FreeSelf обгоняет Unhook → OS-pin в `svchost` / `msedgewebview2` / `FileCoAuth` / NVIDIA Overlay.
-3. Короткий message pump.
+2. **H58:** `Wait(HostShutdown)` (up to 30 seconds); otherwise FreeSelf can race ahead of Unhook and leave an OS pin in `svchost` / `msedgewebview2` / `FileCoAuth` / NVIDIA Overlay.
+3. Brief message pump.
 4. `FreeSelfAndExitThreadWithProbe(hMod, 2|3)`.
 
-**HostShutdown:** path=2/3 — обязателен; path=1 — **H71** (ранний Open + Wait после COMPLETE), не H55/H56.
+**HostShutdown:** required on paths 2/3; on path=1 use **H71** (open early + wait after COMPLETE), not H55/H56.
 
-INCONTEXT всё равно загружает `GlassCompat.dll` в процесс из BlockList (в т.ч. `taskhostw.exe`, `conhost.exe`, `msedgewebview2.exe`, `Adobe CEF Helper.exe` и любой exe с подстрокой `cef helper`). Полная инъекция (GlassCore / WndCompat / GUI) **не** выполняется: только pin + MinimalUnloadWatcher. `Initialize()` и `DoInitialize()` повторно проверяют BlockList — WinEvent static-классификация не единственный барьер. На path=2 перед FreeSelf — `DrainBeforeFreeSelf` (мин. 8 раундов: wake потоков + **синхронный** `SendMessageTimeout(WM_NULL)` по top-level окнам процесса + `SleepEx`, без `DispatchMessage`; Adobe: deferred Unhook должен снять `__ClientCallWinEventProc` до FLAET). CrashGuard (UEF/VEH) на path=2/3 **не** ставится — системные unhandled C++ EH (например AccountHealth toast) не перехватываются и не пишутся в Glass-дампы.
+INCONTEXT still loads `GlassCompat.dll` into BlockList processes (including `taskhostw.exe`, `conhost.exe`, `msedgewebview2.exe`, `Adobe CEF Helper.exe`, and any exe whose name contains `cef helper`). Full injection (GlassCore / WndCompat / GUI) is **not** performed: only the pin + MinimalUnloadWatcher. `Initialize()` and `DoInitialize()` recheck BlockList; static WinEvent classification is not the only gate. On path=2, `DrainBeforeFreeSelf` runs before FreeSelf (at least 8 rounds: wake threads + **synchronous** `SendMessageTimeout(WM_NULL)` to top-level process windows + `SleepEx`, without `DispatchMessage`; for Adobe, deferred Unhook must remove `__ClientCallWinEventProc` before FLAET). CrashGuard (UEF/VEH) is **not** installed on paths 2/3 — system unhandled C++ EH (for example, an AccountHealth toast) is not caught or written to Glass dumps.
 
-В Debug-сборке `DllMain` ATTACH глушит модальные abort()/assert-диалоги CRT (`_set_abort_behavior(0, _WRITE_ABORT_MSG)` + `_CrtSetReportMode(..., _CRTDBG_MODE_DEBUG)`), чтобы reboot не блокировался в BlockList-процессах. Сообщение остаётся в OutputDebugString. Встроенный BlockList — массив `kBuiltInNames` в `ProcessBlockList.h`; UI GlassSettings читает его через Native, второго списка нет.
+In Debug builds, `DllMain` ATTACH suppresses modal CRT abort()/assert dialogs (`_set_abort_behavior(0, _WRITE_ABORT_MSG)` + `_CrtSetReportMode(..., _CRTDBG_MODE_DEBUG)`) so reboot is not blocked inside BlockList processes. The message remains in OutputDebugString. The built-in BlockList is the `kBuiltInNames` array in `ProcessBlockList.h`; GlassSettings reads it through Native, with no duplicate list.
 
-## Хост (`EntryRundll::Main` → `done:`)
+## Host (`EntryRundll::Main` → `done:`)
 
 1. `UnhookWinEvent` (foreground + global).
-2. `SendNotifyMessageW(HWND_BROADCAST, WM_NULL)` — пнуть deferred FreeLibrary.
-3. `SignalHostShutdownComplete()` — **сразу после Unhook+broadcast** (path=1 / BlockList).
+2. `SendNotifyMessageW(HWND_BROADCAST, WM_NULL)` — kick deferred FreeLibrary.
+3. `SignalHostShutdownComplete()` — **immediately after Unhook + broadcast** (path=1 / BlockList).
 4. Cleanup presence / `ClearHostPid` / StopEvent.
-5. **H71:** не `CloseHostShutdownEvent` на нормальном done — named event живёт до выхода процесса хоста.
+5. **H71:** do not call `CloseHostShutdownEvent` on normal `done`; the named event lives until the host process exits.
 
-Не переносить `SignalHostShutdown` обратно «после всего cleanup» без причины — watcher’ы будут ждать дольше и снова гоняться с FreeSelf.
+Do not move `SignalHostShutdownComplete()` back to “after all cleanup” without a reason — watchers would wait longer and race FreeSelf again.
 
-## Что уже ломало выгрузку (не повторять)
+## What has already broken unload (do not repeat)
 
-| Ошибка | Симптом |
-|--------|---------|
-| `Engine::Initialize` вынести из `DllMain` + SEH (H53) | Полный init после AV → зависание `GlassCore_Shutdown` → нет FreeSelf → Compat в куче процессов |
-| `HostShutdown` на path=1 **вместо** Unhook / `ReadHostPid()==0` как skip wait (H55/H56) | Ложный «успех», гонки |
-| FreeSelf path=1 **до** HostShutdown на быстрых процессах (ollama.exe) | OS-pin, нет Compat DETACH (H70) |
-| path=1 `OpenEvent(HostShutdown)` **после** COMPLETE (H70) | `WAIT_FAILED`, FreeSelf при OS-pin (conhost/сервисы) — нужен ранний Open (H71) |
-| path=1 FreeSelf сразу после HostShutdown без wake чужих потоков | OS-pin жив в idle GUI (H71 OK, нет DETACH) — нужен H72 |
-| path=1 FLAET без drain `g_winEventCallbacksInFlight` | AV `<Unloaded_GlassCompat>` (ShellHost / Adobe CEF Helper) |
-| path=2 `DispatchMessage` в MinimalUnloadWatcher перед FreeSelf | user callback в unmapped GlassCompat (Adobe CEF Helper) |
-| path=2 FreeSelf сразу при inFlight==0 без min wake rounds | KiUserCallbackDispatcher в unmapped GlassCompat (Adobe CEF Helper) |
-| path=2 FLAET до deferred Unhook на UI-потоках | `__ClientCallWinEventProc` при CreateWindowEx после unload (Adobe 18.08) |
-| WakeWinEventCallbackThreads между drain и FLAET | будит потоки, WinEvent после unmap (Adobe CEF Helper) |
-| BlockList только в static WinEvent-классификации | `Initialize()`/`DoInitialize()` всё равно грузят GlassCore — нужна повторная проверка |
-| `TerminateThread(GUI)` в `StartCwUnloadWatcher` | тот же UAF: watcher unmap'ит DLL под живым GUI/WinEvent |
-| Откат H58 с path=2 | BlockList снова держит Compat после Stop |
-| `g_hookInstalled=false` **до** DetachAll в WinEventHook_Shutdown | Очередной WinEvent subclass'ит новое окно после снятия snapshot → stale WndProc → `FAST_FAIL_GUARD_ICALL_CHECK_FAILURE` в CTray::_MessageLoop (Explorer.exe) |
-| UICompat: нет COM drain перед FreeLibrary | COM callback ссылается на выгруженную UICompat.dll → `c0000005` Access Violation в ShellHost.exe |
-| TaskbarCompat: VTC-watcher не учтён в `g_objectCount` + `g_shutdownDone` форсировал `DllCanUnloadNow=S_OK` | XAML LVT держит callback на watcher → после FreeLibrary/residual reclaim `AddElementToLVT` читает vtable в `<Unloaded_TaskbarCompat.dll>` → `c0000005` в explorer.exe (дамп 11524, 25.11.2026). Фикс: watcher в `g_objectCount`, честный `DllCanUnloadNow`, `anyModuleKept` при residual STILL LOADED |
-| ExplorerCompat/UICompat: VTC-watcher не учитывался в `g_objectCount`, а `g_shutdownDone` форсировал `DllCanUnloadNow=S_OK` | XAML LVT мог удержать callback на watcher после Stop → residual reclaim/внешний ForceUnload снимал образ под живым vtable. Фикс: watcher в COM-счётчике, честный `DllCanUnloadNow`, `anyModuleKept` при residual STILL LOADED |
-| FreeLibrary Toolhelp-зомби GlassCore без полного teardown (H60/H61) | Core «уходит», затем AV `<unknown>` / hang HWiNFO |
+| Mistake | Symptom |
+|---|---|
+| Move `Engine::Initialize` out of `DllMain` + SEH (H53) | Full initialization after AV → `GlassCore_Shutdown` hang → no FreeSelf → Compat remains in many processes |
+| Use `HostShutdown` on path=1 **instead of** Unhook / skip wait when `ReadHostPid()==0` (H55/H56) | False “success”, races |
+| FreeSelf on path=1 **before** HostShutdown in fast processes (`ollama.exe`) | OS pin remains; no Compat DETACH (H70) |
+| Call `OpenEvent(HostShutdown)` on path=1 **after** COMPLETE (H70) | `WAIT_FAILED`, FreeSelf with OS pin in conhost/services; open early (H71) |
+| FreeSelf on path=1 immediately after HostShutdown without waking other threads | OS pin remains in idle GUI processes (H71 OK, no DETACH); H72 is required |
+| FLAET on path=1 without draining `g_winEventCallbacksInFlight` | AV `<Unloaded_GlassCompat>` (ShellHost / Adobe CEF Helper) |
+| `DispatchMessage` in MinimalUnloadWatcher on path=2 before FreeSelf | User callback into unmapped GlassCompat (Adobe CEF Helper) |
+| FreeSelf on path=2 immediately when `inFlight==0`, without minimum wake rounds | KiUserCallbackDispatcher enters unmapped GlassCompat (Adobe CEF Helper) |
+| FLAET on path=2 before deferred Unhook on UI threads | `__ClientCallWinEventProc` during CreateWindowEx after unload (Adobe 08-18) |
+| Wake WinEvent callback threads between drain and FLAET | Wakes threads that call WinEvent after unmap (Adobe CEF Helper) |
+| BlockList only in static WinEvent classification | `Initialize()` / `DoInitialize()` still load GlassCore; a second check is required |
+| `TerminateThread(GUI)` in `StartCwUnloadWatcher` | Same UAF: watcher unmaps the DLL under a live GUI/WinEvent thread |
+| Revert H58 on path=2 | BlockList processes retain Compat after Stop |
+| Set `g_hookInstalled=false` **before** DetachAll in WinEventHook_Shutdown | Another WinEvent subclasses a window after the snapshot → stale WndProc → `FAST_FAIL_GUARD_ICALL_CHECK_FAILURE` in CTray::_MessageLoop (Explorer.exe) |
+| UICompat: no COM drain before FreeLibrary | COM callback references unloaded UICompat.dll → `c0000005` Access Violation in ShellHost.exe |
+| TaskbarCompat: VTC watcher not counted in `g_objectCount` + `g_shutdownDone` forced `DllCanUnloadNow=S_OK` | XAML LVT retains callback to watcher → after FreeLibrary/residual reclaim, `AddElementToLVT` reads a vtable in `<Unloaded_TaskbarCompat.dll>` → `c0000005` in explorer.exe (dump 11524, 2026-11-25). Fix: count watcher in `g_objectCount`, honest `DllCanUnloadNow`, `anyModuleKept` when residual is STILL LOADED |
+| ExplorerCompat/UICompat: VTC watcher not counted in `g_objectCount`, while `g_shutdownDone` forced `DllCanUnloadNow=S_OK` | XAML LVT could retain callback to watcher after Stop → residual reclaim/external ForceUnload unmapped the image under a live vtable. Fix: include watcher in COM count, honest `DllCanUnloadNow`, `anyModuleKept` when residual is STILL LOADED |
+| Free a Toolhelp zombie GlassCore without full teardown (H60/H61) | Core unloads, then AV `<unknown>` / HWiNFO hang |
 
-## HWiNFO (связанный баг Core, не ломать Compat)
+## HWiNFO (related Core bug; do not break Compat)
 
-HWiNFO часто = **несколько процессов** `HWiNFO64.exe` (UI + sensors/helper). INCONTEXT грузит GlassCompat в **каждый**. Stop должен выгрузить оба независимо (у каждого свой GUI-поток / FreeSelf).
+HWiNFO often has **multiple** `HWiNFO64.exe` processes (UI + sensors/helper). INCONTEXT loads GlassCompat into **each**. Stop must unload both independently (each has its own GUI thread / FreeSelf).
 
-AV в `DllMain`/`Engine::Initialize` → `LoadLibrary(GlassCore)` NULL при живом Toolhelp-образе. **Нельзя** `FreeLibrary` по Toolhelp-base без доказанно безопасного teardown — см. H60/H61. Residual Core терпим до фикса AV; Compat unload не трогать.
+AV in `DllMain` / `Engine::Initialize` → `LoadLibrary(GlassCore)` returns NULL while the Toolhelp image is still present. **Do not** call `FreeLibrary` by Toolhelp base without a teardown proven safe; see H60/H61. A residual Core module is tolerable until the AV is fixed; do not change Compat unload.
 
-## Loader subsystem (диагностика загрузки/выгрузки модулей)
+## Loader subsystem (module load/unload diagnostics)
 
-Подсистема Loader отслеживает жизненный цикл загрузки и выгрузки peer-модулей
-(GlassCore, WndCompat, ExplorerCompat, TaskbarCompat, UICompat) через shared memory.
+The Loader subsystem tracks the lifecycle of peer modules (GlassCore, WndCompat, ExplorerCompat, TaskbarCompat, UICompat) through shared memory.
 
-### Диагностические биты
+### Diagnostic bits
 
-| Бит | Тип | Значение |
-|-----|-----|----------|
-| `DiagLoader` (1u << 8) | `DiagFlags` | Модули загружены (Running) |
-| `DiagLifecycleLoader` (1u << 8) | `DiagLifecycle` | Фаза загрузки модулей (Starting) |
+| Bit | Type | Meaning |
+|---|---|---|
+| `DiagLoader` (1u << 8) | `DiagFlags` | Modules loaded (Running) |
+| `DiagLifecycleLoader` (1u << 8) | `DiagLifecycle` | Module-loading phase (Starting) |
 
-### Lifecycle-схема
+### Lifecycle diagram
 
 ```
 DoInitialize() BEGIN
-  └─ TrySetDiagLifecycle(DiagLifecycleLoader, true)   → Starting (жёлтый)
+  └─ TrySetDiagLifecycle(DiagLifecycleLoader, true)   → Starting (yellow)
   └─ LoadLibrary(Core, Wnd, Explorer, Taskbar, UICompat)
 DoInitialize() COMPLETE
-  └─ TrySetDiagFlag(DiagLoader, true)                  → Running (зелёный)
+  └─ TrySetDiagFlag(DiagLoader, true)                  → Running (green)
   └─ TrySetDiagLifecycle(DiagLifecycleLoader, false)
 
 ExecuteShutdown() BEGIN
-  └─ TrySetDiagFlag(DiagLoader, false)                 → Stopping (серый через isProcessStopping)
+  └─ TrySetDiagFlag(DiagLoader, false)                 → Stopping (gray via isProcessStopping)
   └─ FreeLibrary sequence
-  └─ TryClearPid()                                     → отсутствие в списке
+  └─ TryClearPid()                                     → removed from list
 ```
 
-**Важно:** lifecycle-бит Loader'а устанавливается **только** при загрузке (`DoInitialize`).
-При выгрузке (`ExecuteShutdown`) lifecycle-бит **не** устанавливается — UI определяет
-серый цвет через `isProcessStopping` (state == Unloading), что исключает жёлтый кружок
-в фазе выгрузки.
+**Important:** the Loader lifecycle bit is set **only** during loading (`DoInitialize`). It is **not** set during unload (`ExecuteShutdown`); the UI uses `isProcessStopping` (state == Unloading) to show gray, avoiding a yellow dot during unload.
 
 ### UICompat COM lifecycle
 
-UICompat использует COM-объекты (IXDE, TAP, visual tree watcher) с callback'ами в XAML-процессах
-(ShellHost.exe, StartMenuExperienceHost). При выгрузке:
+UICompat uses COM objects (IXDE, TAP, visual-tree watcher) with callbacks in XAML processes (`ShellHost.exe`, `StartMenuExperienceHost`). On unload:
 
-1. `UICompat_Shutdown()` → `UICompat_StopXamlDiagnostics()`
-2. `ShutdownActiveWatcher()` — marshal shutdown на UI-поток через `SendMessageTimeoutW`
-3. **COM drain**: ожидание `g_objectCount==0 && g_serverLocks==0` (до 5 с); `g_objectCount` включает TAP и VTC-watcher — критично:
-   иначе `FreeLibrary(UICompat.dll)` выгрузит DLL, пока COM callback ещё ссылается на её код
-4. `CoFreeUnusedLibraries()` — COM выгружает DLL если `DllCanUnloadNow()==S_OK`
+1. `UICompat_Shutdown()` → `UICompat_StopXamlDiagnostics()`.
+2. `ShutdownActiveWatcher()` marshals shutdown to the UI thread through `SendMessageTimeoutW`.
+3. **COM drain:** wait for `g_objectCount==0 && g_serverLocks==0` (up to 5 s). `g_objectCount` includes TAP and the VTC watcher; this is critical. Otherwise `FreeLibrary(UICompat.dll)` can unmap the DLL while a COM callback still references its code.
+4. `CoFreeUnusedLibraries()` lets COM unload the DLL if `DllCanUnloadNow()==S_OK`.
 
-**Без COM drain:** `c0000005` Access Violation в ShellHost.exe (`<Unloaded_UICompat.dll>+0x11eae2`).
+**Without COM drain:** `c0000005` Access Violation in ShellHost.exe (`<Unloaded_UICompat.dll>+0x11eae2`).
 
 ### TaskbarCompat COM lifecycle
 
-Тот же контур, что у UICompat (TAP + visual tree watcher с callback'ами на STA трея), плюс два
-факта из инцидента 12.12 (log explorer PID 9608):
+The same path as UICompat (TAP + visual-tree watcher with callbacks on the tray STA), plus two facts from the 12/12 incident (explorer PID 9608):
 
-1. `TaskbarCompat_Shutdown()` → `TaskbarCompat_StopXamlDiagnostics()`; marshal shutdown на STA
-   (`SendMessageTimeoutW`, 15+30 с) — `ShutdownActiveWatcher` прибирает и активную сессию, и
-   брошенную `g_pending*`-запись (stash неудавшейся SetSite/TAP-сессии: в walk-эвенте
-   `RestoreAllFills` уже прошёл, но `Advise` упал — патчи в реестрах остались, сессии не было);
-   `Unadvise` defensive (return value не критичен), `Release` — в конце `RunShutdownSession`.
-2. **COM drain** (с 12.12): `CoFreeUnusedLibraries` + насос (`PeekMessage`) до `objectCount==0`
-   (~2.5 s), объекты посчитаны через выход `AddRef`/`Release`. До фикса drain был только в
-   UICompat: осиротевший COM-объект под `TryDropIxdeResidualModule` → `FreeLibrary` отменялся
-   («freeing blocked: objectCount=1») и TaskbarCompat оставался загруженным в explorer после
-   стопа платформы (evidence: «DLL already loaded», на повторной загрузке — инжект в explorer).
+1. `TaskbarCompat_Shutdown()` → `TaskbarCompat_StopXamlDiagnostics()`; marshal shutdown to the STA (`SendMessageTimeoutW`, 15+30 s). `ShutdownActiveWatcher` cleans up both the active session and an abandoned `g_pending*` entry (a stashed failed SetSite/TAP session: `RestoreAllFills` already ran in the walk event, but `Advise` failed, leaving registry patches with no active session). `Unadvise` is defensive (return value is not critical); `Release` runs at the end of `RunShutdownSession`.
+2. **COM drain** (since 12/12): `CoFreeUnusedLibraries` + a `PeekMessage` pump until `objectCount==0` (~2.5 s); objects are counted through `AddRef`/`Release` transitions. Before this fix, only UICompat had a drain: `FreeLibrary` was cancelled for an orphaned COM object in `TryDropIxdeResidualModule` (“freeing blocked: objectCount=1”), leaving TaskbarCompat loaded in explorer after platform Stop (evidence: “DLL already loaded”; reloading then injected into explorer).
 
-Маркер в логе стопа, что TAP-сессия не была опубликована (патчи могли остаться):
-`«WM_GLASS_TASKBAR_XAML_SHUTDOWN: пустой lParam, Taskbar TAP отсутствует»` +
-`«Shutdown: nothing to stop»`.
+Stop-log marker indicating that the TAP session was never published (patches may remain):
 
-### Файлы-источники
+- Original log: `WM_GLASS_TASKBAR_XAML_SHUTDOWN: пустой lParam, Taskbar TAP отсутствует` — “empty lParam; Taskbar TAP is absent”.
+- Original log: `Shutdown: nothing to stop` — no active session to stop.
 
-| Файл | Функция |
-|------|---------|
-| `GlassShared/include/InjectProcessMap.h` | `DiagLoader`, `DiagLifecycleLoader` (бит 8) |
+### Source files
+
+| File | Functionality |
+|---|---|
+| `GlassShared/include/InjectProcessMap.h` | `DiagLoader`, `DiagLifecycleLoader` (bit 8) |
 | `GlassCompat/src/GlassCompat.cpp` | `DoInitialize()`, `ExecuteShutdown()`, `RepublishDiagFlagsFromLoadedModules()`, `ClearDiagFlagsInMap()` |
-| `UICompat/xaml/XamlDiagInit.cpp` | `UICompat_StopXamlDiagnostics()`, COM drain (`g_objectCount`/`g_serverLocks`) |
-| `UICompat/xaml/UiTapSite.cpp` | `ShutdownActiveWatcher()`, marshal shutdown на UI-поток |
-| `UICompat/xaml/DllGetClassObject.cpp` | `DllCanUnloadNow()`, `g_objectCount`/`g_serverLocks`/`g_shutdownDone` |
-| `TaskbarCompat/xaml/XamlDiagInit.cpp` | `TaskbarCompat_StopXamlDiagnostics()`, COM drain (12.12) |
-| `TaskbarCompat/xaml/TaskbarTapSite.cpp` | `ShutdownActiveWatcher()`, stash `g_pending*`, `RetryPendingSession` (self-heal TAP/Advise) |
+| `UICompat/xaml/XamlDiagInit.cpp` | `UICompat_StopXamlDiagnostics()`, COM drain (`g_objectCount` / `g_serverLocks`) |
+| `UICompat/xaml/UiTapSite.cpp` | `ShutdownActiveWatcher()`, marshal shutdown to UI thread |
+| `UICompat/xaml/DllGetClassObject.cpp` | `DllCanUnloadNow()`, `g_objectCount` / `g_serverLocks` / `g_shutdownDone` |
+| `TaskbarCompat/xaml/XamlDiagInit.cpp` | `TaskbarCompat_StopXamlDiagnostics()`, COM drain (12/12) |
+| `TaskbarCompat/xaml/TaskbarTapSite.cpp` | `ShutdownActiveWatcher()`, `g_pending*` stash, `RetryPendingSession` (TAP/Advise self-healing) |
 | `GlassSettings/Services/NativeHostInterop.InjectMap.cs` | `InjectDiagFlags.Loader`, `InjectDiagLifecycle.Loader` |
-| `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` | Строка `("Loader", DiagLoader, Compat)` в `DiagMatrixRows` |
+| `GlassSettings/Controls/InjectRuntimeModuleTable.xaml.cs` | `("Loader", DiagLoader, Compat)` row in `DiagMatrixRows` |
 
-## Проверка после правок unload
+## Verification after unload changes
 
-- path=1: `path1 wait HostShutdown` `value1=0`/`value2=1`, затем `path1 wake deferred unload`, затем `FreeSelf` и `GlassCompat DLL_PROCESS_DETACH` (в т.ч. ollama/conhost/igfxEM/NhNotif).
-- path=2: перед FreeSelf есть `BlockList wait HostShutdown`, затем DETACH; после Stop нет Compat в BlockList-процессах.
+- path=1: `path1 wait HostShutdown` `value1=0` / `value2=1`, then `path1 wake deferred unload`, then `FreeSelf` and `GlassCompat DLL_PROCESS_DETACH` (including ollama/conhost/igfxEM/NhNotif).
+- path=2: `BlockList wait HostShutdown` appears before FreeSelf, followed by DETACH; after Stop, Compat is absent from BlockList processes.
 
-## Связанные объекты
+## Related objects
 
-- `GlassPlatform.StopEvent` — выход GUI / watcher.
-- `GlassPlatform.HostShutdown` — «Unhook на хосте выполнен» (path=1 H71 + path=2/3).
-- `GlassPlatform.HostAlive.<arch>` — **dead-man switch**. Мьютекс с DACL `WD+AC`,
-  которым хост владеет всё время работы и **никогда** не освобождает: смерть потока
-  хоста делает его abandoned. В инжектированном процессе любой успешный захват
-  (`WAIT_OBJECT_0` или `WAIT_ABANDONED_0`) = хост мёртв; сразу после захвата —
-  `ReleaseMutex`, чтобы сигнал получили остальные ожидающие процессы.
-  Нужен там, где `StopEvent` не приходит никогда: `TerminateProcess` от Планировщика
-  (переход на батарею, End task) и краш хоста.
-  **Порядок выгрузки не меняет:** это только дополнительный, более ранний повод выйти
-  из ожидания. path=1 по-прежнему ждёт `HostShutdown` после `ExecuteShutdown` (H71),
-  path=2/3 — после `StopEvent` (H58); при доказанной смерти хоста ожидание
-  заканчивается сразу вместо 30-секундного таймаута — конечное состояние то же.
-- `Local\GlassHostPid` — не использовать как замену HostShutdown на path=1.
-- `Local\GlassPlatform.InjectMap.x64` / `.x86` — **только диагностика** для GlassSettings (PID/kind/modules/diag/subclass). Не барьер выгрузки: не ждать карту в FreeSelf / path=1 и не менять порядок HostShutdown ради неё. Legacy `Local\GlassPlatform.InjectMap` — только fallback чтения.
-- `Local\GlassCompat.UnloadRequest.<pid>` — per-PID команда из монитора. **Не** замена глобальному `StopEvent`. Семантика: Alive + хост жив (path=1) → `ExecuteShutdown` модулей, **без** `FreeSelf` Compat, пока жив INCONTEXT-хук; path=2/3 → FreeSelf как после Stop; residual / HostShutdown уже был → teardown + FreeSelf при живом GUI/watcher. Порядок path=1/2/3 при **глобальном** stop не менять.
+- `GlassPlatform.StopEvent` — signals GUI / watcher exit.
+- `GlassPlatform.HostShutdown` — “host Unhook completed” (path=1 H71 + paths 2/3).
+- `GlassPlatform.HostAlive.<arch>` — **dead-man switch**. A mutex with DACL `WD+AC` that the host owns for its entire lifetime and **never** releases; host-thread death abandons it. In an injected process, any successful acquisition (`WAIT_OBJECT_0` or `WAIT_ABANDONED_0`) means the host is dead. Immediately call `ReleaseMutex` after acquiring it so other waiting processes also receive the signal. Needed when `StopEvent` never arrives: `TerminateProcess` from Task Scheduler (battery transition, End task) or host crash. **This does not change unload order:** it is only an additional, earlier reason to stop waiting. Path=1 still waits for `HostShutdown` after `ExecuteShutdown` (H71); paths 2/3 wait after `StopEvent` (H58). If host death is confirmed, the wait ends immediately instead of timing out after 30 seconds; the final state is unchanged.
+- `Local\\GlassHostPid` — do not use as a substitute for HostShutdown on path=1.
+- `Local\\GlassPlatform.InjectMap.x64` / `.x86` — **diagnostics only** for GlassSettings (PID/kind/modules/diag/subclass). Not an unload barrier: do not wait on the map in FreeSelf / path=1 or change HostShutdown order for it. Legacy `Local\\GlassPlatform.InjectMap` is read-only fallback.
+- `Local\\GlassCompat.UnloadRequest.<pid>` — per-PID request from the monitor. **Not** a replacement for global `StopEvent`. Semantics: Alive + host alive (path=1) → `ExecuteShutdown` modules, **without** Compat `FreeSelf` while the INCONTEXT hook is alive; paths 2/3 → FreeSelf as after Stop; residual / HostShutdown already signaled → teardown + FreeSelf while GUI/watcher is alive. Do not change path=1/2/3 order during a **global** stop.
 
-## Диагностика
+## Diagnostics
 
-Диагностика ведётся штатным логом платформы (`GlassLogClient` → общий лог, вывод
-`DebugLog`), отдельного канала инструментации выгрузки нет. Что смотреть при «модули
-выгружаются нестабильно, GlassCompat остаётся загруженной»:
+Diagnostics use the platform's standard log (`GlassLogClient` → shared log, `DebugLog` output); there is no separate unload-instrumentation channel. When modules unload unreliably and GlassCompat remains loaded, inspect:
 
-- **refcount и пины.** Внутри процесса `Shared::ModuleRef::RemoteMask(pid)` показывает,
-  какие из наших модулей ещё отображены (`bit0` — `GlassCompat`). Остаток `mask==1` после
-  `ExecuteShutdown` — норма: это INCONTEXT-ссылка от `SetWinEventHook`, её снимает только
-  сама ОС, когда процесс обработает `UnhookWinEvent`; выгружать модуль в этот момент нельзя
-  и по этой одной ссылке `FreeLibrary` извне не вызывается.
-- **остаток колбэков.** Перед `FreeLibrary` peer-модулей `ExecuteShutdown` сканирует окна
-  процесса (`ScanStaleCallbacksBeforeFree`); если в окнах остались колбэки выгружаемого
-  модуля, строка `[Shutdown] <модуль> kept: stale callbacks in %u windows` показывает,
-  сколько окон это затрагивает, — выгрузка такого модуля откладывается, а не форсируется.
-- **sweep остатков** (`ForceUnloadResiduals` → `SweepCompatLeftoversOnce`): по кандидату
-  с `mask==1` (только `compat`), не числящемуся `Alive` в карте инжекта, выполняется
-  graceful-запрос shutdown и «пинок» окон/потоков с ожиданием 0.6 с; не ушёл — процесс
-  остаётся с модулем до своего завершения.
+- **Refcounts and pins.** Inside a process, `Shared::ModuleRef::RemoteMask(pid)` shows which of our modules remain mapped (`bit0` is `GlassCompat`). A remaining `mask==1` after `ExecuteShutdown` is normal: it is the INCONTEXT reference from `SetWinEventHook`, released only by the OS after the process handles `UnhookWinEvent`. The module must not be unloaded then, and external `FreeLibrary` is never called based on this reference alone.
+- **Stale callbacks.** Before `FreeLibrary` of peer modules, `ExecuteShutdown` scans process windows (`ScanStaleCallbacksBeforeFree`). If callbacks into a module being unloaded remain, `[Shutdown] <module> kept: stale callbacks in %u windows` reports the number of affected windows. Unload is deferred rather than forced.
+- **Residual sweep** (`ForceUnloadResiduals` → `SweepCompatLeftoversOnce`): for a candidate with `mask==1` (Compat only) that is not marked `Alive` in the injection map, request graceful shutdown and “nudge” windows/threads, waiting 0.6 s. If it remains, leave the module loaded until the process exits.
 
-Политика выгрузки (из неё следует всё остальное):
+Unload policy (the rest follows from this):
 
-- в чужих процессах платформа **не вызывает** raw `FreeLibrary` / `CreateRemoteThread(FreeLibrary)`.
-  Ссылку INCONTEXT-хука снаружи снять нельзя: любой внешний `FreeLibrary` — use-after-unmap,
-  user32 продолжает держать указатель на наш код (падение уже после размапливания). Поэтому
-  sweep работает только graceful-путём, а остаток `os_refs=1` считается нормой, а не ошибкой;
-- исключение процесса из доверенных делается **запретом загрузки**, а не инициализации:
-  гейт на `DLL_PROCESS_ATTACH` (`GlassCompat/DllMain.cpp`) читает
-  `%LOCALAPPDATA%\GlassPlatform\attach-gate.txt` и при отказе `DllMain` возвращает `FALSE`.
-  Управление — переменные окружения хоста `GLASS_ATTACH_GATE` (`deny` по умолчанию,
-  `allow` — только доверенные, `0`/`off` — выключен), `GLASS_ATTACH_GATE_EXTRA`
-  (список через `;`) и реестр `HKCU\Software\StanislavKa\GlassPlatform\BlockList`
-  / `AttachList`. Отказ виден в GlassSettings как «отвергнутый» процесс: слот карты
-  инжекта пишет сам `DllMain` (бит `ModuleCompat`), потому что до `Initialize` дело не доходит.
-  Слот публикуется при каждом отказе: карту создаёт хост на старте и обнуляет её, поэтому
-  запись «один раз на процесс» оставляла бы отвергнутые невидимыми после перезапуска платформы.
-  Дополнительно хост на старте (`RepublishCachedAttachDenials`) сам публикует слоты по
-  маркерам `Local\GlassCompatGateDeny_<pid>` — иначе «тихий» процесс, в который user32
-  больше не пытается загрузить DLL, выпадал бы из списка до следующего события в нём.
+- The platform **never calls** raw `FreeLibrary` / `CreateRemoteThread(FreeLibrary)` in foreign processes. The INCONTEXT hook reference cannot be removed externally: an external `FreeLibrary` is a use-after-unmap because user32 still holds a pointer to our code (the crash happens after unmapping). Therefore, residual sweep uses only graceful shutdown; `os_refs=1` is normal, not an error.
+- Exclude a process from trust by **blocking its load**, not its initialization: the `DLL_PROCESS_ATTACH` gate (`GlassCompat/DllMain.cpp`) reads `%LOCALAPPDATA%\\GlassPlatform\\attach-gate.txt`; on denial, `DllMain` returns `FALSE`. Configure through host environment variables `GLASS_ATTACH_GATE` (`deny` by default, `allow` for trusted processes only, `0` / `off` to disable), `GLASS_ATTACH_GATE_EXTRA` (semicolon-separated list), and registry `HKCU\\Software\\StanislavKa\\GlassPlatform\\BlockList` / `AttachList`. GlassSettings shows denied processes as “rejected”: `DllMain` writes the injection-map slot itself (the `ModuleCompat` bit), because execution never reaches `Initialize`. Publish a slot on every denial: the host creates and clears the map on startup, so publishing only once per process would make rejected processes invisible after a platform restart. Additionally, at startup the host (`RepublishCachedAttachDenials`) republishes slots from `Local\\GlassCompatGateDeny_<pid>` markers; otherwise a “quiet” process into which user32 no longer tries to load the DLL would disappear from the list until another event occurs in it.
