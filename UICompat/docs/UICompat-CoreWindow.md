@@ -5,14 +5,14 @@ This document describes `UICompat.dll`: XAML patching for **Notification Center*
 `Windows.UI.Xaml` (UWP). HWNDs: `Windows.UI.Core.CoreWindow` (SEH / SMEH /
 SearchHost) and `ControlCenterWindow` (ShellHost 24H2+).
 
-Brief contract and paint registry: [TaskbarBorders.md](TaskbarBorders.md) (CoreWindow
+Brief contract and paint registry: [TaskbarBorders.md](../../TaskbarCompat/docs/TaskbarBorders.md) (CoreWindow
 section).
 Module: [README.md](../README.md).
-GlassCompat unload: [GlassCompat-unload.md](GlassCompat-unload.md).
+GlassCompat unload: [GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md).
 
 > **Do not confuse:** “NC” here means **Notification Center** (Action Center / Control
 > Center). The flyout **NC border** (non-client GDI) has a separate guide:
-> [FlyoutBorderPaintOrder.md](FlyoutBorderPaintOrder.md).
+> [FlyoutBorderPaintOrder.md](../../GlassCore/docs/FlyoutBorderPaintOrder.md).
 
 ## Зачем отдельная DLL
 
@@ -296,7 +296,7 @@ Windhawk injects at process create (CREATE_SUSPENDED + APC) — без PLM cycle
 - Remote LoadLibrary в PLM-frozen процессе без thaw.
 - `Suspend` пакета до завершения FreeSelf.
 - Hide/cloak surface ради «первого кадра».
-- Ждать HostShutdown в GUI FreeSelf path=1 ([GlassCompat-unload.md](GlassCompat-unload.md)).
+- Ждать HostShutdown в GUI FreeSelf path=1 ([GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md)).
 - FrameworkUdk / Microsoft.UI.Xaml для этих HWND — стек UWP WUX.
 - Поднимать IXDE для Start/Search с чужого потока / без фильтра tid (регрессия H49).
 - Субклассировать CoreWindow ради marshal (только `WH_CALLWNDPROC` / PostMessage).
