@@ -94,7 +94,7 @@ On `WM_NCACTIVATE` and the Explorer-path `CAPTION_COLOR`
 
 1. Reads the current `GradientColor` through
    `GetWindowCompositionAttribute(WCA_ACCENT_POLICY)` (states 3 and 4). If GWCA
-does not return an accent policy (for example, `class="#32770"` on Windows 10
+   does not return an accent policy (for example, `class="#32770"` on Windows 10
    18363, logged as `got=0`), it uses the last applied tint from the
    `GlassPlatform.SwcaTintLast` window property (written in
    `SetWindowBackdrop`/`ApplyRawSwcaAccent` along with the `…SwcaTintCached` marker).
@@ -129,7 +129,7 @@ Frame accent policy:
   `WM_WINDOWPOSCHANGED`/`WM_SIZE` in `RootSubclassProc`) so
   `udwm.dll!CAccentAcrylicBlurBehind` rebuilds the tint without “ears”, moving the
   system buttons, or relaying out the content. The final frame always restores the
-  original height `h`; see `win10-swca-backdrop.md` § 4 / § 4.1.
+  original height `h`; see [the Windows 10 Acrylic section](win10-swca-backdrop.md#acrylic-and-activeinactive-tint).
 
 Hidden and minimized windows are not animated: `PrepareSwcaTintAnimation` logs
 `skip: hidden`, and normal apply immediately sets the target tint. This removes
