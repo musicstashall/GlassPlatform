@@ -11,6 +11,10 @@
 | `InjectProcessMap::Slot` / `TrayXamlPolicy.v4` | **176 B / 108 B** |
 | `WM_APP` message range | **0x200 .. 0xD00** |
 
+## Changelog
+
+Browse the [full change history](Changelog), including [Unreleased changes](Changelog-Unreleased). Short release summaries and downloadable assets are available on [GitHub Releases](https://github.com/musicstashall/GlassPlatform/releases).
+
 ## Sections
 
 | No. | Section | Diagram |

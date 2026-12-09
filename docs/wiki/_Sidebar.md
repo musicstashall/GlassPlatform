@@ -29,3 +29,14 @@
 - [Documentation website](https://glass-platform.ru/docs.html)
 - [Guides](https://glass-platform.ru/help.html)
 - [Source repository](https://github.com/musicstashall/GlassPlatform)
+
+---
+
+**Changelog**
+
+- [All releases](Changelog)
+  - [Unreleased](Changelog-Unreleased)
+  <!-- releases -->
+  - [2.0.0.0133](Changelog-2.0.0.0133)
+  - [2.0.0.0131](Changelog-2.0.0.0131)
+  - [2.0.0.0127](Changelog-2.0.0.0127)
