@@ -1,60 +1,80 @@
-# Отрисовка и альфа (GDI)
+# GDI drawing and alpha
 
-**Связанный код:** `GlassShared/`, `GlassCore/src/Hooks/`
+**Related code:** `GlassShared/`, `GlassCore/src/Hooks/`
 
-### Отрисовка и альфа: обычный GDI, без GDI+
+## Use GDI and DIBs, not GDI+
 
-Платформа **не использует GDI+** (`Gdiplus`) для корректной непрозрачности поверх «стекла». Зависимость от GDI+ в общих утилитах снята (см. комментарий в `GlassShared/include/BitmapUtils.h`). В **BWM** часто встречаются `GdipCreateBitmapAlpha` и другие вызовы GDI+ — при переносе в Glass их **не** воспроизводить; нужна эквивалентная схема на **GDI + DIB**.
+The platform does **not** use GDI+ (`Gdiplus`) to preserve correct opacity over
+glass. The shared utilities have no GDI+ dependency (see the comment in
+`GlassShared/include/Helpers/BitmapUtils.h`). BWM often uses GDI+ calls such as
+`GdipCreateBitmapAlpha`; do **not** reproduce those calls in Glass. Use equivalent
+GDI + DIB processing instead.
 
-**Опорные реализации в репозитории:**
+Reference implementations:
 
-- **`Shared::WinApiUtils::CreateSolidColorBrushWithAlpha`** — [`GlassShared/include/Helpers/WinApiUtils.h`](GlassShared/include/Helpers/WinApiUtils.h), [`GlassShared/src/WinApiUtils.cpp`](GlassShared/src/WinApiUtils.cpp): однопиксельный 32bpp DIB (premultiplied BGRA) и `CreatePatternBrush` — кисть с заданной альфой для заливок на прозрачном фоне.
-- **`Shared::BitmapUtils`** — [`GlassShared/include/BitmapUtils.h`](GlassShared/include/BitmapUtils.h), [`GlassShared/src/BitmapUtils.cpp`](GlassShared/src/BitmapUtils.cpp): `Promise32BPP` (конвертация в 32bpp DIBSECTION с сохранением альфы), `HasAlphaChannel`, `SpriteEffect` / правка пикселей на месте для масок и «вырезания» фона.
-- **Вывод с учётом альфа-канала битмапа** — типично `GdiAlphaBlend` (`msimg32.lib`, `BLENDFUNCTION`), см. поясняющие комментарии в [`GlassCore/src/Hooks/ListViewHooks.cpp`](GlassCore/src/Hooks/ListViewHooks.cpp) (там же зафиксировано отличие от BWM: после конвертации нельзя полагаться на обычный `BitBlt` для премультиплированной альфы).
+- **`Shared::WinApiUtils::CreateSolidColorBrushWithAlpha`** —
+  [`GlassShared/include/Helpers/WinApiUtils.h`](../include/Helpers/WinApiUtils.h),
+  [`GlassShared/src/WinApiUtils.cpp`](../src/WinApiUtils.cpp): creates a one-pixel
+  32-bpp premultiplied-BGRA DIB and a `CreatePatternBrush`, providing a brush with
+  a specified alpha for drawing over a transparent background.
+- **`Shared::BitmapUtils`** — [`GlassShared/include/Helpers/BitmapUtils.h`](../include/Helpers/BitmapUtils.h),
+  [`GlassShared/src/BitmapUtils.cpp`](../src/BitmapUtils.cpp): `Promise32BPP`
+  converts to a 32-bpp DIBSECTION while preserving alpha; `HasAlphaChannel` checks
+  for alpha; `SpriteEffect` and in-place pixel edits support masks and background
+  removal.
+- **Alpha-aware bitmap output** typically uses `GdiAlphaBlend` (`msimg32.lib`,
+  `BLENDFUNCTION`). See the explanatory comments in
+  [`GlassCore/src/Hooks/ListViewHooks.cpp`](../../GlassCore/src/Hooks/ListViewHooks.cpp).
+  They also record a difference from BWM: after conversion, do not rely on normal
+  `BitBlt` for premultiplied alpha.
 
-### Непрозрачный источник для native ROP — не color-key
+## Opaque source for native ROP operations — not a color key
 
 `GlassCore::GdiUtils::OpaqueBitmapSource`
 ([header](../../GlassCore/Include/Subsystems/OpaqueBitmapSource.h),
-[source](../../GlassCore/src/Subsystems/OpaqueBitmapSource.cpp)) используется
-только проверенными VCL-путями `TToolBar!MaskBlt` (импорт в comctl32),
-`TListView/TSystemListView!MaskBlt` (импорт фактического comctl32 paint-caller)
-и EXE `StretchBlt` изображения `TPanel` внутри `TPanel`. Он временно снимает bitmap
-с memory-DC для корректного `GetDIBits`, создаёт top-down 32bpp копию, требует
-полный read и задаёт ей A=255 **без изменения RGB**, включая чёрные пиксели.
-Затем исходный native API получает прежние source DC, mask/ROP/геометрию;
-при выходе исходный bitmap выбран обратно, копия удалена. 1/4-bpp маски и
-stock/OEM не преобразуются.
+[source](../../GlassCore/src/Subsystems/OpaqueBitmapSource.cpp)) is used only by
+verified VCL paths:
 
-Это **отдельная политика opaque-копии**, а не замена preserve-alpha
-`Promise32BPP`, не `ApplyBlackKeyAlpha` и не AlphaBlend произвольного strip.
-Границы class/module/session/DC и исключение клиентского framebuffer задаёт
-вызывающий hook. Нельзя применять этот helper к общему final blit или всему
-окну ради DoubleBuffered. Подробности/ограничения —
-[Delphi VCL](../../GlassCore/docs/Delphi-VCL.md).
+- `TToolBar!MaskBlt` (comctl32 import);
+- `TListView/TSystemListView!MaskBlt` (the import of the actual comctl32 paint
+  caller);
+- the EXE's `StretchBlt` for a `TPanel` image inside a `TPanel`.
 
-Ещё два потребителя — `GlassCore::RestoratorImages` (стартовые подсказки и
-графические ресурсы Restorator в `TResTreeView` и `TImgViewBox`, SRCCOPY
-`BitBlt`/`StretchBlt` из EXE) и `TPanelDraw` для изображений графических
-контролов в `TScrollBox` (SRCCOPY `StretchBlt` из EXE). Helper не менялся и
-по-прежнему отдаёт A=255 с неизменным RGB; копия выводится как есть, вместе со
-всем, на чём приложение собрало картинку. С готовой копией больше ничего не
-делается: маска по яркости (тесты 119–120) и вырез цвета окна от контура
-(тест 131) отменены. Картинка приходит уже сведённой, её сглаженный край —
-смесь с фоном, и ни ключ, ни допуск прозрачность не восстановят.
+It temporarily deselects the bitmap from its memory DC for correct `GetDIBits`,
+creates a top-down 32-bpp copy, requires a complete read, and sets A=255 **without
+changing RGB**, including black pixels. The original native API then receives the
+original source DCs, mask/ROP, and geometry. On exit, the original bitmap is
+selected again and the copy is deleted. 1/4-bpp masks and stock/OEM resources are
+not converted.
 
-Прозрачность такой картинки показывается иначе и не в этом helper:
-`GlassCore::RestoratorCheckerboard` заменяет фон **до** сведения — заливку
-цветом окна, которую EXE кладёт под картинку в memory-DC, — шахматным узором
-(`CreateDIBPatternBrushPt`, без GDI+), и декодер приложения сам смешивает
-картинку с ним. В окно при этом уходит та же непрозрачная копия.
+This is a **separate opaque-copy policy**, not a replacement for alpha-preserving
+`Promise32BPP`, not `ApplyBlackKeyAlpha`, and not AlphaBlend for an arbitrary strip.
+The caller's hook defines class/module/session/DC boundaries and excludes the client
+framebuffer. Do not apply this helper to a general final blit or the whole window
+to address DoubleBuffered rendering. See [Delphi VCL](../../GlassCore/docs/Delphi-VCL.md)
+for scope and constraints.
 
-[`PictureAlpha.h`](../../GlassCore/Include/Subsystems/PictureAlpha.h) теперь
-только про значки: `DrawIconAlpha` — значок или курсор, который приложение
-рисует `DrawIconEx`, рисуется оригиналом в собственные буферы на чёрном и на
-белом, по разнице восстанавливается прозрачность каждого пикселя, и результат
-один раз смешивается `GdiAlphaBlend`. Границы class/module/session/DC задаёт
-вызывающий hook; подробности и пределы —
-[Delphi VCL](../../GlassCore/docs/Delphi-VCL.md).
+Other current consumers are `GlassCore::RestoratorImages` (Restorator startup hints
+and graphics resources in `TResTreeView` and `TImgViewBox`, using SRCCOPY
+`BitBlt`/`StretchBlt` from the EXE) and `TPanelDraw` for graphics-control images in
+`TScrollBox` (SRCCOPY `StretchBlt` from the EXE). The helper remains unchanged and
+returns A=255 with RGB preserved; the copy is drawn as-is, including any background
+already composited into the image. It does not apply luminance masks or color-key
+removal.
 
-При добавлении новых хуков ищи **существующий** паттерн в ближайшем `*Hooks.cpp` или в GlassShared, а не новый стек на GDI+.
+Transparency in such an image is handled separately, not in this helper:
+`GlassCore::RestoratorCheckerboard` replaces the background **before** compositing —
+the window-color fill the EXE places beneath the image in its memory DC — with a
+checkerboard (`CreateDIBPatternBrushPt`, without GDI+). The application's decoder
+then composites the image over it. The window still receives the same opaque copy.
+
+[`PictureAlpha.h`](../../GlassCore/Include/Subsystems/PictureAlpha.h) now covers
+icons only. `DrawIconAlpha` handles an icon or cursor drawn by the application with
+`DrawIconEx`: it draws the original into its own buffers against black and white,
+recovers per-pixel transparency from the difference, and composites the result
+once with `GdiAlphaBlend`. The calling hook defines class/module/session/DC
+boundaries; see [Delphi VCL](../../GlassCore/docs/Delphi-VCL.md) for scope and
+limitations.
+
+When adding hooks, follow an **existing** pattern in the nearest `*Hooks.cpp` or
+in GlassShared; do not add a new GDI+ stack.

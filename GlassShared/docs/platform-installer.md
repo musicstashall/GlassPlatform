@@ -1,97 +1,108 @@
-# Установщик платформы Glass: раскладка и реестр
+# Glass platform installer: layout and registry
 
-**Связанный код:** [`GlassSettings/Core/Platform/GlassModulePath.cs`](../../GlassSettings/Core/Platform/GlassModulePath.cs), [`GlassSettings/Core/Platform/PlatformInstallRegistry.cs`](../../GlassSettings/Core/Platform/PlatformInstallRegistry.cs), [`GlassShared/src/GlassModulePath.cpp`](../../GlassShared/src/GlassModulePath.cpp)
+**Related code:** [`GlassSettings/Core/Platform/GlassModulePath.cs`](../../GlassSettings/Core/Platform/GlassModulePath.cs), [`GlassSettings/Core/Platform/PlatformInstallRegistry.cs`](../../GlassSettings/Core/Platform/PlatformInstallRegistry.cs), [`GlassShared/src/GlassModulePath.cpp`](../src/GlassModulePath.cpp)
 
-Документ описывает раскладку и реестровые ключи, которые используют собранные MSI (`Glass-x64`,
-`Glass-x86`, `GlassSettings-*`, `OpenGlass-x64`) и текущий поиск модулей в GlassSettings.
+This document describes the layout and registry keys used by the built MSIs
+(`Glass-x64`, `Glass-x86`, `GlassSettings-*`, `OpenGlass-x64`) and the current
+module lookup in GlassSettings.
 
-## Раскладка на диске (OS x64)
+## Disk layout on x64 Windows
 
-Два независимых каталога, плоский корень (все exe/DLL своей битности рядом, **без** подкаталогов `Sys32`/`Sys64`):
+The x86 and x64 packages use independent flat directories: binaries of each
+architecture are side by side, with **no** `Sys32`/`Sys64` subdirectories.
 
-| Пакет | Каталог по умолчанию | Содержимое |
-|-------|----------------------|------------|
-| x64 MSI | `%ProgramFiles%\GlassPlatform` | `GlassCompat.dll` и peer x64, `DeveloperCodeSigning.cer`/`.txt`; UI в подкаталоге `GlassSettings\`; меню рабочего стола в подкаталоге `GlassShellSparse\` (`GlassShellExt.dll`, `GlassShellHost.exe`, `GlassShellSparse.msix`, манифесты) |
-| x86 MSI | `%ProgramFiles(x86)%\GlassPlatform` | то же для x86 |
+| Package | Default directory | Contents |
+|---|---|---|
+| x64 MSI | `%ProgramFiles%\GlassPlatform` | `GlassCompat.dll` and x64 peer DLLs, `DeveloperCodeSigning.cer`/`.txt`; UI under `GlassSettings\`; desktop menu under `GlassShellSparse\` (`GlassShellExt.dll`, `GlassShellHost.exe`, `GlassShellSparse.msix`, manifests) |
+| x86 MSI | `%ProgramFiles(x86)%\GlassPlatform` | Same for x86 |
 
-Пользователь может выбрать другой путь при установке. Фактический путь пишется в `InstallPath`.
+The user can choose a different install path. The actual path is written to
+`InstallPath`.
 
 ```
 Program Files\GlassPlatform          ← x64
 Program Files (x86)\GlassPlatform    ← x86
 ```
 
-На OS x86 существует только x86-пакет (`%ProgramFiles%\GlassPlatform`).
+On x86 Windows, only the x86 package exists (`%ProgramFiles%\GlassPlatform`).
 
-## Реестр: `InstallPath` и Wow6432Node
+## Registry: `InstallPath` and Wow6432Node
 
-Ключ: `Software\GlassPlatform`. Актуальные значения — `InstallPathX64` и `InstallPathX86`
-(REG_SZ), основная ветка — **HKLM** в представлении своей разрядности
-(`KEY_WOW64_64KEY` для x64, `KEY_WOW64_32KEY` для x86). Это не ключ настроек
-`Software\StanislavKa\GlassPlatform`.
+Key: `Software\GlassPlatform`. The current values are `InstallPathX64` and
+`InstallPathX86` (REG_SZ) under **HKLM**, in the view matching the package
+architecture (`KEY_WOW64_64KEY` for x64, `KEY_WOW64_32KEY` for x86). This is not
+the settings key `Software\StanislavKa\GlassPlatform`.
 
-### Порядок чтения (`ReadPlatformInstallPath`, `PlatformInstallRegistry`)
+### Read order (`ReadPlatformInstallPath`, `PlatformInstallRegistry`)
 
-| Приоритет | Ветка и значение | Метка в журнале |
+| Priority | Key and value | Log label |
 |---|---|---|
-| 1 | `HKLM\Software\GlassPlatform\InstallPathX64` / `…\InstallPathX86` (view своей разрядности) | `HKLM(64) InstallPathX64` / `HKLM(32) InstallPathX86` |
-| 2 | `HKLM\Software\GlassPlatform\InstallPath` — прежняя схема | `HKLM(64) InstallPath` / `HKLM(32) InstallPath` |
+| 1 | `HKLM\Software\GlassPlatform\InstallPathX64` / `…\InstallPathX86` (matching architecture view) | `HKLM(64) InstallPathX64` / `HKLM(32) InstallPathX86` |
+| 2 | `HKLM\Software\GlassPlatform\InstallPath` — legacy scheme | `HKLM(64) InstallPath` / `HKLM(32) InstallPath` |
 | 3 | `HKCU\Software\GlassPlatform\InstallPathX64` / `…\InstallPathX86` | `HKCU InstallPathX64` / `HKCU InstallPathX86` |
-| 4 | только x86 на OS x64: `HKCU\Software\Wow6432Node\GlassPlatform\InstallPath` | `HKCU Wow6432Node InstallPath` |
+| 4 | x86 on x64 Windows only: `HKCU\Software\Wow6432Node\GlassPlatform\InstallPath` | `HKCU Wow6432Node InstallPath` |
 | 5 | `HKCU\Software\GlassPlatform\InstallPath` | `HKCU InstallPath` |
 
-Правила:
+Rules:
 
-- Машинная ветка всегда проверяется **до** пользовательской; фактические ветка и значение
-  пишутся в журнал (`Startup installation roots: …`), ничего не «исправляется» молча.
-- Признак «платформа arch установлена»: непустой путь и файл `<path>\GlassCompat.dll`.
-- Trailing slash нормализуется.
-- x86-процесс на OS x64 читает 32-битное представление (`KEY_WOW64_32KEY`), без ручного
-  `Wow6432Node` в пути.
+- The machine key is always checked **before** the user key. The actual key/value
+  are logged (`Startup installation roots: …`); no value is silently “fixed”.
+- A platform architecture counts as installed when the path is nonempty and
+  `<path>\GlassCompat.dll` exists.
+- Trailing slashes are normalized.
+- An x86 process on x64 Windows reads the 32-bit view (`KEY_WOW64_32KEY`); do not
+  manually add `Wow6432Node` to the API path.
 
 ### OpenGlass
 
-`HKLM\Software\StanislavKa\GlassPlatform\OpenGlassInstallPath`, затем тот же путь в HKCU,
-затем `HKCU\Software\StanislavKa\OpenGlass\InstallPath` (метка источника — в журнале).
+Check `HKLM\Software\StanislavKa\GlassPlatform\OpenGlassInstallPath`, then the
+same path in HKCU, then `HKCU\Software\StanislavKa\OpenGlass\InstallPath`. The
+selected source is logged.
 
-Поиск модулей Debug и Release одинаковый: GlassCompat / LogViewer / инжект ищут peer-DLL
-**рядом со своим модулем** (свой install root), без реестра.
+Debug and Release module lookup is the same: GlassCompat, LogViewer, and injection
+look for peer DLLs **next to their own module** (their own install root), without
+using the registry.
 
-## MSI: запись реестра
+## MSI registry writes
 
-Два пакета платформы (x86 и x64). Каждый кладёт файлы только своей битности и пишет только
-свой view.
+There are two platform packages (x86 and x64). Each installs files only for its
+own architecture and writes only to its own registry view.
 
-- **x64-пакет:** компонент Registry в 64-bit view (`Win64="yes"`), значения `InstallPathX64`
-  и (для совместимости) прежний `InstallPath`.
-- **x86-пакет на OS x64:** 32-bit MSI, тот же ключ в таблице, значения `InstallPathX86` /
-  `InstallPath`; система сама перенаправляет запись в 32-битное представление. **Не**
-  дублировать `Wow6432Node` руками в таблице Registry.
-- **Uninstall:** каждый MSI удаляет только свои значения/view и свои файлы.
-- Проверка после установки: `regedit` → `HKLM\Software\GlassPlatform` (значения
-  `InstallPathX64`/`InstallPathX86` в представлении своей разрядности).
+- **x64 package:** Registry component in the 64-bit view (`Win64="yes"`), writing
+  `InstallPathX64` and the legacy `InstallPath` for compatibility.
+- **x86 package on x64 Windows:** 32-bit MSI with `InstallPathX86` /
+  `InstallPath` in the same table; Windows redirects the write to the 32-bit view.
+  Do **not** manually duplicate `Wow6432Node` in the Registry table.
+- **Uninstall:** each MSI removes only its own values/view and files.
+- Verify after installation in `regedit` → `HKLM\Software\GlassPlatform`
+  (`InstallPathX64`/`InstallPathX86` in the matching architecture view).
 
-## Задачи планировщика
+## Scheduled tasks
 
-GS создаёт задачу, когда пользователь включает тумблер на странице «Система»; тумблер только создаёт/удаляет задачу, а режим запуска (Авто / Вручную / Отключена) задаётся там же, в меню сплит-кнопки. `/TR`:
+GlassSettings creates a task when the user enables the toggle on the System page.
+The toggle only creates/removes the task; the launch mode (Auto / Manual / Disabled)
+is set in the split-button menu on that page. `/TR` is:
 
 - x64: `"%SystemRoot%\System32\rundll32.exe" "<x64 InstallPath>\GlassCompat.dll",Main /start`
 - x86: `"%SystemRoot%\SysWOW64\rundll32.exe" "<x86 InstallPath>\GlassCompat.dll",Main /start`
 
-Имена: `GlassPlatform.Win32 Autorun Task (x64)` / `(x86)`.
+Names: `GlassPlatform.Win32 Autorun Task (x64)` / `(x86)`.
 
-## MSI: platform и GlassSettings
+## Platform MSI and GlassSettings MSI
 
-В одном каталоге `GlassPlatform` живут **два** скрытых продукта Windows Installer:
+The same `GlassPlatform` directory contains **two** hidden Windows Installer
+products:
 
 | MSI | ProductCode | UpgradeCode | ARP |
-|-----|-------------|-------------|-----|
-| GlassSettings-x64 | `…5074` | `…5040` | `ARPSYSTEMCOMPONENT=1` (скрыт) |
-| GlassSettings-x86 | `…5075` | `…5050` | скрыт |
-| Glass-x64 / x86 | `…5071` / `…5072` | как в wixproj | виден в «Установка и удаление» |
-| OpenGlass-x64 | `…5073` | — | виден |
+|---|---|---|---|
+| GlassSettings-x64 | `…5074` | `…5040` | `ARPSYSTEMCOMPONENT=1` (hidden) |
+| GlassSettings-x86 | `…5075` | `…5050` | Hidden |
+| Glass-x64 / x86 | `…5071` / `…5072` | As in wixproj | Visible in Installed Apps |
+| OpenGlass-x64 | `…5073` | — | Visible |
 
-GlassSettings MSI ставит только дерево `GlassSettings\` (включая `GlassSettings.Native.dll`). Platform MSI — peer DLL, `unins000.exe` / `unins000.dat`, задачи.
+GlassSettings MSI installs only the `GlassSettings\` tree (including
+`GlassSettings.Native.dll`). Platform MSI installs peer DLLs, `unins000.exe` /
+`unins000.dat`, and tasks.
 
 `unins000.dat` (platform x64/x86):
 
@@ -100,22 +111,38 @@ PRODUCT_CODE={…5071}
 SETTINGS_PRODUCT_CODE={…5074}
 ```
 
-(x86: `5072` / `5075`; OpenGlass — только `PRODUCT_CODE`).
+(x86: `5072` / `5075`; OpenGlass has only `PRODUCT_CODE`.)
 
-`GlassUnins` (`/MT`, Common Controls v6): копия в `%WINDIR%\Temp\GlassUnins-<guid>`, запуск
-`/fromtemp "<installDir>"`, остановка платформы через `Shared::GlassStop`
-(`Reason::Uninstaller`), затем `/watchGlassModules` и `MsiConfigureProductExW` ABSENT для
-platform, затем для `SETTINGS_PRODUCT_CODE`. После завершения работы копия и её каталог
-удаляются; хвосты прошлых запусков убираются при следующем старте (`Stale private copies`).
+`GlassUnins` (`/MT`, Common Controls v6) copies itself to
+`%WINDIR%\Temp\GlassUnins-<guid>` and runs as
+`/fromtemp "<installDir>"`. It stops the platform through `Shared::GlassStop`
+(`Reason::Uninstaller`), then uses `/watchGlassModules` and
+`MsiConfigureProductExW` with ABSENT for Platform, followed by
+`SETTINGS_PRODUCT_CODE`. The running copy and directory are removed when finished;
+stale copies are cleaned up on the next launch (`Stale private copies`).
 
-Конечный выход WiX: `Build\GlassSetup\$(Configuration)\$(ProjectName).msi` рядом с Setup, без отдельной post-build публикационной копии. Промежуточные obj/tracking и project-private BaseOutputPath — в `Cache\$(ProjectName)\`; Clean не должен владеть общей выходной папкой.
+Final WiX output is `Build\GlassSetup\$(Configuration)\$(ProjectName).msi`, next
+to Setup, without a separate post-build publishing copy. Intermediate obj/tracking
+and project-private BaseOutputPath are under `Cache\$(ProjectName)`; Clean must not
+own the shared output directory.
 
 ## GlassSettings
 
-- x64 и x86 — отдельные ярлыки. На OS x64 основной UI — GS x64.
-- GS x64 на странице «Система»: если x86 **не** установлена — спойлер «Платформа Glass x86» заблокирован, тумблер OFF. Если установлена — GS x64 владеет модулями x86 и может создать задачу.
-- Dev без установщика: запускать **GS своей разрядности** из `Build\x64\{Config}\` / `Build\Win32\{Config}\`. Cross-arch из GS x64 в dev не поддерживается (нет Wow6432Node).
+- x64 and x86 use separate shortcuts. On x64 Windows, GS x64 is the primary UI.
+- On the System page in GS x64, if x86 is **not** installed, the “Glass x86
+  Platform” section is disabled and its toggle is OFF. If installed, GS x64 manages
+  x86 modules and can create its task.
+- For development without the installer, run **the matching architecture of GS**
+  from `Build\x64\{Config}\` / `Build\Win32\{Config}\`. Cross-architecture
+  development from GS x64 is unsupported (no Wow6432Node registration).
 
 ## GlassShellExt
 
-Регистрируется с x64-пакетом. Управляет **только задачами** (start/stop через Task Scheduler). Пути `GlassCompat.dll` не резолвит. Отключённую задачу (режим «Отключена») меню не запускает и не включает — пункт заблокирован; явно включает только установщик. `GlassSettings.exe` ищет от своего каталога `<root>\GlassShellSparse\` на уровень выше — `<root>\GlassSettings\` (пункт «Настройки»). На Windows 11 без доверия сертификату разработчика регистрируется классический пункт (после «Показать дополнительные параметры»); подробности — `GlassShellExt/README.md`.
+Registered with the x64 package. It manages **tasks only** (start/stop through Task
+Scheduler); it does not resolve `GlassCompat.dll` paths. The shell menu does not
+run or enable a Disabled task; the item is blocked. Only the installer explicitly
+enables a disabled task. `GlassSettings.exe` searches from its own directory to
+`<root>\GlassShellSparse\` one level up from `<root>\GlassSettings\` for the
+“Settings” item. On Windows 11 without a trusted developer certificate, the
+classic menu item is registered (under “Show more options”). See
+[GlassShellExt/README.md](../../GlassShellExt/README.md) for details.
