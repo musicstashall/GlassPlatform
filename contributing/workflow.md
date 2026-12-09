@@ -1,46 +1,71 @@
-# Рабочий процесс
+# Workflow
 
-## Рабочий процесс
+## Workflow
 
-**Стиль взаимодействия: сначала согласование — потом выполнение.**
+**Interaction style: agree on the scope first, then execute.**
 
-1. Получив задачу, ассистент сначала излагает **состав изменений** — какие файлы будут затронуты и что именно изменится.
-2. Приступает к выполнению **только после явного подтверждения** («ок», «давай», «выполняй»).
-3. После каждой согласованной правки — доступные локальные проверки, затем **обязательные коммит и push в текущую ветку до передачи результата на тест пользователю**. Отдельного разрешения на коммит/push и подтверждения визуального результата не ждать. В итоговом сообщении указать хэш коммита, результат push, выполненные проверки и то, что ещё должен проверить пользователь. Недоступность Windows/визуальной проверки обозначить явно; она не причина оставлять готовую согласованную правку неопубликованной.
+1. After receiving a task, the assistant first describes the **change set** — which
+   files will be affected and what will change.
+2. Begin work **only after explicit confirmation** (“ok”, “go ahead”, “do it”).
+3. After each approved change, run available local checks, then **commit and push to
+   the current branch before handing the result to the user for testing**. Do not
+   wait for separate permission to commit/push or for visual approval. In the final
+   report, include the commit hash, push result, checks performed, and anything the
+   user still needs to verify. State clearly when Windows/visual verification is
+   unavailable; that is not a reason to leave an approved, completed change
+   unpublished.
 
-Исключение: мелкие очевидные правки (опечатки, однострочные фиксы) можно вносить без предварительного согласования, если это явно следует из контекста.
+Exception: small, obvious fixes (typos, one-line fixes) may be made without prior
+approval when that clearly follows from context.
 
-### Организация работы с файлами
+### Working with files
 
-**Все изменения вносятся напрямую в рабочий репозиторий** `D:\VS_PROJECT\DWM\GlassProject\` — никаких воркдеревьев.
+**Make all changes directly in the working repository**
+`D:\VS_PROJECT\DWM\GlassProject\` — do not use worktrees.
 
-**Перед началом реализации** ассистент сохраняет оригиналы изменяемых файлов в резервную папку — **только если проект не под Git** (нет рабочего репозитория/коммитов):
+**Before implementation**, save originals of files to be changed in a backup folder
+**only if the project is not under Git** (no working repository/commits):
+
 ```
 D:\VS_PROJECT\DWM\GlassProject\_backups\<YYYY-MM-DD_HHMM>\
 ```
-Если Git подключён (как в этом проекте), бэкапы в `_backups/` **не создавать** — откат через `git diff`/`git checkout`/`git stash`.
-Структура папки повторяет структуру репозитория, например:
+If Git is available (as in this project), **do not** create `_backups/`; use
+`git diff`/`git checkout`/`git stash` to roll back.
+The backup directory mirrors the repository structure, for example:
+
 ```
 _backups\2026-03-14_1530\
   GlassCore\src\Subsystems\Animation.cpp
   WndCompat\Popup\ComboLBox\ComboBoxSubclass.cpp
 ```
 
-**Сборка** — всегда из основного репозитория:
+**Build** from the main repository:
+
 ```bat
 "C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe"
   GlassProject.sln /p:Configuration=Debug /p:Platform=x64
 ```
 
-Выходной каталог для сборки используй указанный в .vcxproj файле проекта. Не используй для сборки выходной каталог в папке проекта.
-Такой порядок позволяет пользователю сразу запустить отладчик в VS и проверить результат, а при необходимости откатиться — скопировав оригиналы из `_backups\` обратно.
+Use the build output directory specified in the project's `.vcxproj`. Do not build
+to an output directory inside the project folder. This lets the user launch the
+Visual Studio debugger and verify the result immediately, and roll back if needed
+by copying originals back from `_backups\`.
 
-**Запуск платформы и тесты** — только пользователь; ассистент не вызывает start/stop и не освобождает DLL за пользователя. См. [build.md](build.md).
+**Only the user starts/stops the platform and runs tests**; the assistant does not
+invoke start/stop or unload DLLs on the user's behalf. See [build.md](build.md).
 
-### Кодировка новых файлов
+### Encoding of new files
 
-После **каждого создания** или полной перезаписи текстового файла — сразу проверить, что на диске **UTF-8 без BOM**, а не UTF-16. При `FF FE` или сообщении «binary» — исправить немедленно; безопаснее, пока файл пустой или короткий. Подробно: [file-encoding.md](file-encoding.md).
+After **each creation** or full overwrite of a text file, immediately verify that
+the on-disk encoding is **UTF-8 without BOM**, not UTF-16. If the file starts with
+`FF FE` or the tool reports “binary”, fix it immediately; it is safer while the
+file is empty or short. Details: [file-encoding.md](file-encoding.md).
 
-### Временные скрипты и порядок в репозитории
+### Temporary scripts and repository hygiene
 
-Не создавать в корне solution и в каталогах исходников (`GlassCore/`, `WndCompat/`, `.cursor/skills/` и т.п.) разовые `.py`, `.ps1`, `.bat` для обхода кодировки или автоматизации. Одноразовые скрипты ассистента — только в **`.claude/tmp/`**; после использования **удалить**. Постоянные утилиты проекта — в **`tools/`** или **`scripts/`**. Подробно: [repo-hygiene.md](repo-hygiene.md).
+Do not create one-off `.py`, `.ps1`, or `.bat` scripts in the solution root or
+source directories (`GlassCore/`, `WndCompat/`, `.cursor/skills/`, etc.) to work
+around encoding or automate tasks. Assistant one-off scripts belong only in
+**`.claude/tmp/`** and must be **deleted** after use. Permanent project utilities
+belong in **`tools/`** or **`scripts/`**. Details:
+[repo-hygiene.md](repo-hygiene.md).
