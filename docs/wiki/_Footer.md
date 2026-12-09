@@ -1,3 +1,3 @@
-GlassPlatform · техническая документация · [исходники](https://github.com/musicstashall/GlassPlatform) · [сайт](https://glass-platform.ru/docs.html)
+GlassPlatform · technical documentation · [source repository](https://github.com/musicstashall/GlassPlatform) · [website](https://glass-platform.ru/docs.html)
 
-Диаграммы — Mermaid. Интерактивные версии схем и симуляторы доступны только на сайте.
+Diagrams use Mermaid. Interactive diagrams and simulators are available on the website only.

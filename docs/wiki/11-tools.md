@@ -1,68 +1,35 @@
-# 11 · GlassShellExt, LogViewer и GlassSettings
+# 11 · GlassShellExt, LogViewer, and GlassSettings
 
-Помимо ядра инжекции в решение входят три пользовательских инструмента: интеграция с
-меню проводника Win11, диагностика в реальном времени и безопасное управление
-настройками.
+The solution includes three user-facing tools alongside the injection core: Windows 11 Explorer menu integration, real-time diagnostics, and safe settings management.
 
-**`GlassShellExt` & Sparse MSIX.** Реализует `IExplorerCommand` для контекстного меню
-Windows 11. Регистрируется классическим `regsvr32` (`DllRegisterServer` /
-`DllUnregisterServer`) либо компактным меню через `GlassShellSparse` MSIX с трамплином
-на `explorer.exe`. Ручная запись ключей `shellex\ContextMenuHandlers`,
-`CLSID\…\InprocServer32` и `ExplorerCommandHandler` запрещена.
+**`GlassShellExt` and Sparse MSIX.** Implements `IExplorerCommand` for the Windows 11 context menu. It can be registered with `regsvr32` (`DllRegisterServer` / `DllUnregisterServer`) or through the compact `GlassShellSparse` MSIX menu, which forwards to `explorer.exe`. Manually writing `shellex\\ContextMenuHandlers`, `CLSID\\…\\InprocServer32`, and `ExplorerCommandHandler` keys is prohibited.
 
-**`LogViewer` (Named Pipe).** Принимает поток структурированных диагностических
-сообщений из `GlassHost`, `GlassCompat` и `UICompat` по каналу
-`\.\pipe\GlassPlatform.Log`, позволяя фильтровать лог по PID и подсистеме.
-Логи платформы — `%LOCALAPPDATA%\GlassPlatform\Logs`, дампы — `Crashes`.
+**`LogViewer` (Named Pipe).** Receives structured diagnostic messages from `GlassHost`, `GlassCompat`, and `UICompat` over `\\.\\pipe\\GlassPlatform.Log`, with filtering by PID and subsystem. Platform logs are stored in `%LOCALAPPDATA%\\GlassPlatform\\Logs`; dumps are in `Crashes`.
 
-**`GlassSettings` (WinUI 3).** Клиент на .NET 9 / WinUI 3: редактирование всех
-параметров (включая индикацию параллельных разделов `Root` / `Popup`), мгновенный
-`WM_GLASS_SYNC_CONFIG`, флаг `NoBackdrop=1`, импорт `.glassbackup v2` (49 OpenGlass-ключей)
-и миграция профилей OpenGlass. На Windows 10 собственные окна приложения (`MainWindow` в
-режимах `Acrylic` ET4 / `Blur` ET3 + слой системного шума WinUI 3 `NoiseAsset_256x256_PNG.png`
-и `TextVisualTuningWindow` в фиксированном `Acrylic` ET4) управляются через нативные экспорты
-`GlassSettings.Native.dll` (`WindowBackdropNative.cpp`) и используют общий механизм плавных
-переходов состояний из `GlassShared` (`Root\StateTintAnimation` и
-`Root\StateTintAnimationDuration`).
+**`GlassSettings` (WinUI 3).** The .NET 9 / WinUI 3 client edits all settings (including parallel `Root` / `Popup` sections), sends immediate `WM_GLASS_SYNC_CONFIG`, supports `NoBackdrop=1`, imports `.glassbackup v2` (49 OpenGlass keys), and migrates OpenGlass profiles. On Windows 10, the app's own windows (`MainWindow` in Acrylic ET4 / Blur ET3 modes with the WinUI 3 system-noise layer `NoiseAsset_256x256_PNG.png`, and `TextVisualTuningWindow` fixed at Acrylic ET4) use native exports from `GlassSettings.Native.dll` (`WindowBackdropNative.cpp`) and the shared state-tint animation mechanism in `GlassShared` (`Root\\StateTintAnimation`, `Root\\StateTintAnimationDuration`).
 
-| Модуль | Артефакт | Роль |
+| Module | Artifact | Role |
 |---|---|---|
-| `GlassShellExt` | COM DLL + `GlassShellSparse.msix` | контекстное меню проводника |
-| `LogViewer` | C# / named pipe UI | журналы в реальном времени |
-| `GlassSettings` | `GlassSettings.exe` + `GlassSettings.Native.dll` | настройки, бэкапы, генерация полотен отражения |
+| `GlassShellExt` | COM DLL + `GlassShellSparse.msix` | Explorer context menu |
+| `LogViewer` | C# / named-pipe UI | Real-time logs |
+| `GlassSettings` | `GlassSettings.exe` + `GlassSettings.Native.dll` | Settings, backups, reflection-canvas generation |
 
-## Службы и задачи: режимы запуска (Авто / Вручную / Отключена)
+## Services and tasks: startup modes (Automatic / Manual / Disabled)
 
-Служба `OpenGlassHost`, legacy-задачи OpenGlass (`OpenGlass Host`, `OpenGlass Legacy Host`)
-и задачи платформы (`GlassPlatform.Win32 Autorun Task (x64)` / `(x86)`) управляются одной
-моделью. Режим — отдельная ось от «работает»: запуск нигде не включает отключённую службу
-или задачу как побочный эффект.
+The `OpenGlassHost` service, legacy OpenGlass tasks (`OpenGlass Host`, `OpenGlass Legacy Host`), and platform tasks (`GlassPlatform.Win32 Autorun Task (x64)` / `(x86)`) use one model. Startup mode is independent of whether the item is currently running: starting it never silently enables a disabled service or task.
 
-| Режим | Служба | Задача | Не запущена | Запущена |
+| Mode | Service | Task | Stopped state | Running state |
 |---|---|---|---|---|
-| Авто | `SERVICE_AUTO_START` | задача и триггеры включены | «Готова», старт | «Работает», стоп |
-| Вручную | `SERVICE_DEMAND_START` | задача включена, все триггеры выключены | «Вручную», старт | «Работает», стоп |
-| Отключена | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | «Отключена», запуск заблокирован | «Работает», стоп |
+| Automatic | `SERVICE_AUTO_START` | Task and triggers enabled | Ready; start | Running; stop |
+| Manual | `SERVICE_DEMAND_START` | Task enabled, all triggers disabled | Manual; start | Running; stop |
+| Disabled | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | Disabled; start blocked | Running; stop |
 
-- **Страница «Системы»:** сплит-кнопка показывает статус по режиму; основная часть
-  блокируется только когда запуск невозможен (нет задачи, «Отключена»), остановка работающей
-  доступна всегда. В меню ровно два пункта — режимы, в которые можно перейти (Авто →
-  «Вручную | Отключить», Вручную → «Авто | Отключить», Отключена → «Авто | Вручную»);
-  «Отключить» сначала останавливает, затем выключает. Пункта «Удалить» нет — удаление
-  остаётся за тумблером установки.
-- **Главная:** тумблеры запускают только из «Готова» в Авто/Вручную, остановка — при работе
-  в любом режиме.
-- **Меню рабочего стола:** пункт заблокирован, если задачи нет или она в «Отключена» и не
-  запущена; старт не включает отключённую задачу.
-- **Явное включение** — только установщик (`StartPlatform(arch, enableIfDisabled)`) и меню
-  «Авто» / «Вручную».
-- **Сторож падений DWM:** карантин не выключает службу и legacy-задачу, а переводит их в
-  «Вручную» (автозапуск снят, ручной запуск остаётся; явная «Отключена» не перетирается).
-  Кнопка уведомления «Включить автозапуск и запустить» снимает карантин, переводит в «Авто»
-  и запускает OpenGlass.
+- **Systems page:** the split button reflects the mode. Its main action is blocked only when startup is impossible (task missing or Disabled); stopping a running item is always available. The menu offers only valid mode changes (Automatic → Manual / Disable; Manual → Automatic / Disable; Disabled → Automatic / Manual). Disable first stops the item, then disables it. Removal remains an installer-toggle operation; there is no Remove menu item.
+- **Home page:** toggles start only from Ready in Automatic/Manual mode; stop is available while running in any mode.
+- **Desktop menu:** disabled when the task is missing or Disabled and stopped; starting never enables a disabled task.
+- **Explicit enablement** is limited to the installer (`StartPlatform(arch, enableIfDisabled)`) and the Automatic / Manual menu actions.
+- **DWM crash watchdog:** quarantine changes the service and legacy task to Manual (disabling autostart but retaining manual launch; an explicit Disabled state is preserved). The notification's “Enable autostart and launch” action clears quarantine, switches to Automatic, and launches OpenGlass.
 
-Подробности на GitHub: [`GlassSettings/docs/GlassSettings-development.md`](https://github.com/musicstashall/GlassPlatform/blob/master/GlassSettings/docs/GlassSettings-development.md),
-[`GlassSettings/docs/GlassSettings-host-glass.md`](https://github.com/musicstashall/GlassPlatform/blob/master/GlassSettings/docs/GlassSettings-host-glass.md),
-[`AGENTS.md`](https://github.com/musicstashall/GlassPlatform/blob/master/AGENTS.md).
+More details: [`GlassSettings/docs/GlassSettings-development.md`](https://github.com/musicstashall/GlassPlatform/blob/master/GlassSettings/docs/GlassSettings-development.md), [`GlassSettings/docs/GlassSettings-host-glass.md`](https://github.com/musicstashall/GlassPlatform/blob/master/GlassSettings/docs/GlassSettings-host-glass.md), and [`AGENTS.md`](https://github.com/musicstashall/GlassPlatform/blob/master/AGENTS.md).
 
-Источник: [docs.html · раздел 11](https://glass-platform.ru/docs.html) · ← [10](10-unload) · → [12](12-build-signing)
+Source: [docs.html · section 11](https://glass-platform.ru/docs.html) · ← [10](10-unload) · → [12](12-build-signing)
