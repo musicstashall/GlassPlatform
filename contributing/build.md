@@ -1,10 +1,10 @@
-# Сборка
+# Build
 
-**Скилл Cursor:** `.cursor/skills/build/SKILL.md`
+**Cursor skill:** `.cursor/skills/build/SKILL.md`
 
-## Сборка
+## Build the solution
 
-**Система:** MSBuild, Visual Studio solution (.sln)
+**System:** MSBuild, Visual Studio solution (`.sln`)
 
 ```bat
 :: Debug
@@ -13,23 +13,26 @@ msbuild GlassProject.sln /p:Configuration=Debug /p:Platform=x64
 :: Release
 msbuild GlassProject.sln /p:Configuration=Release /p:Platform=x64
 
-:: Один проект
+:: One project
 msbuild GlassCore\GlassCore.vcxproj /p:Configuration=Debug /p:Platform=x64
 ```
 
 ## GlassSetup
 
-Окно мастера — проект **`GlassSetup`** в solution (**только x86**, выход `Build\GlassSetup\Debug\` / `Release\`):
+The setup wizard is the **`GlassSetup`** project in the solution (**x86 only**;
+output `Build\GlassSetup\Debug\` / `Release\`):
 
 ```bat
 msbuild GlassProject.sln /t:GlassSetup /p:Configuration=Debug /p:Platform=x86
 ```
 
-См. [GlassSetup/README.md](../GlassSetup/README.md) и [GlassSetup/docs/GlassSetup.md](../GlassSetup/docs/GlassSetup.md).
+See [GlassSetup/README.md](../GlassSetup/README.md) and the
+[GlassSetup build guide](../GlassSetup/docs/build-guide.md).
 
-## Публикация GlassSettings
+## Publish GlassSettings
 
-GlassSettings публикуется отдельно от solution после сборки platform+GlassSettings:
+GlassSettings is published separately from the solution after building the
+platform and GlassSettings:
 
 ```bat
 :: x64
@@ -39,45 +42,65 @@ msbuild GlassSettings\GlassSettings.csproj /p:Configuration=Debug /p:Platform=x6
 msbuild GlassSettings\GlassSettings.csproj /p:Configuration=Debug /p:Platform=x86 /t:Publish /p:PublishProfile=win-x86 /p:GlassSettingsSkipPublishForMsi=true
 ```
 
-Для Release флаг `GlassSettingsSkipPublishForMsi` обязателен: `Build` внутри `Publish` уже вызывает `GlassSettingsPublishForMsi`, а второй проход удаляет нативные DLL WASDK из каталога публикации.
+For Release, `GlassSettingsSkipPublishForMsi` is required: `Build` inside `Publish`
+already invokes `GlassSettingsPublishForMsi`, and the second pass removes native
+WASDK DLLs from the publish directory.
 
-**Результат публикации:**
-- `Build\x64\Debug\GlassSettings\` — single-file exe + WASDK native DLLs
-- `Build\x86\Debug\GlassSettings\` — аналогично для x86
+**Publish output:**
 
-**Профили публикации:** `GlassSettings\Properties\PublishProfiles\win-x64.pubxml`, `win-x86.pubxml`.
+- `Build\x64\Debug\GlassSettings\` — single-file EXE + WASDK native DLLs
+- `Build\x86\Debug\GlassSettings\` — same for x86
 
-## Не удалять WinUI assets из output GlassSettings
+**Publish profiles:** `GlassSettings\Properties\PublishProfiles\win-x64.pubxml`,
+`win-x86.pubxml`.
 
-Папка `Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png` в `GlassSettingsUnpackaged` (и в publish) — шумовая текстура `AcrylicBrush`.
-Без неё composition-кисть не строится и пропадают сразу все acrylic-поверхности: фон диалогов, штора `WindowBusyOverlay`,
-тултипы, дропдауны комбобоксов (ключ `AcrylicInAppFillColorDefaultBrush`). Регрессия 2026-09-08: таргет `RemoveWinUIAssets` удалял
-папку целиком — удалён, `MaterialTextureLoader` (шум из `Windows.UI.Xaml.Controls.dll`) питает только превью материалов
-и кисти не чинит. Контроль после сборки: `Test-Path Build\x64\Debug\GlassSettingsUnpackaged\Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png`.
+## Do not remove WinUI assets from GlassSettings output
 
-## Платформа и тесты — только пользователь
+`Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png` under
+`GlassSettingsUnpackaged` (and in publish output) is the `AcrylicBrush` noise
+texture. Without it, the composition brush cannot be created, and all Acrylic
+surfaces disappear at once: dialog backgrounds, the `WindowBusyOverlay` curtain,
+tooltips, and ComboBox dropdowns (key `AcrylicInAppFillColorDefaultBrush`). The
+2026-09-08 regression was caused by `RemoveWinUIAssets` deleting the entire
+folder; that target was removed. `MaterialTextureLoader` (noise from
+`Windows.UI.Xaml.Controls.dll`) feeds only the material preview and does not fix
+the brushes. Verify after build:
 
-**Запуск, остановка и проверка GlassPlatform** (LogViewer START/STOP, `Rundll32 … Main /start` или `/stop`, `stop.vbs`, отладка в VS, перезапуск explorer и т.п.) выполняет **только пользователь**.
+```powershell
+Test-Path Build\x64\Debug\GlassSettingsUnpackaged\Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png
+```
 
-**Ассистенту запрещено:**
+## Platform and tests — user only
 
-- запускать или останавливать платформу любым способом;
-- вызывать `Rundll32`, `stop.vbs`, скрипты или API «от имени пользователя» для start/stop;
-- завершать процессы (`taskkill`, «освободить DLL» и аналоги), чтобы разблокировать сборку.
+**Only the user starts, stops, and tests GlassPlatform** (LogViewer START/STOP,
+`Rundll32 … Main /start` or `/stop`, `stop.vbs`, debugging in VS, restarting
+Explorer, etc.).
 
-Справка для пользователя (не для выполнения ассистентом): хост — `C:\Windows\System32\Rundll32.exe`, аргументы вида `"<путь>\Build\x64\Debug\GlassCompat.dll",Main /start` и `Main /stop`; остановка — также через LogViewer или `stop.vbs` в каталоге сборки.
+**The assistant must not:**
 
-## Ошибки MSBuild
+- start or stop the platform by any means;
+- invoke `Rundll32`, `stop.vbs`, scripts, or APIs “on behalf of the user” to start/stop;
+- terminate processes (`taskkill`, “free a DLL”, or similar) to unblock a build.
 
-**Обычные ошибки компиляции** (C2065, C2039, C1083 и т.д.) — исправлять в цикле до чистой сборки **без** вмешательства пользователя.
+For the user's reference (not for the assistant to execute): the host is
+`C:\Windows\System32\Rundll32.exe`, with arguments such as
+`"<path>\Build\x64\Debug\GlassCompat.dll",Main /start` and `Main /stop`.
+It can also be stopped through LogViewer or `stop.vbs` in the build directory.
 
-**LNK1168** (не удаётся записать DLL — файл занят/загружен):
+## MSBuild errors
 
-1. **Не** останавливать платформу и **не** трогать процессы самостоятельно.
-2. Сообщить пользователю, какой файл заблокирован и что сборка не прошла. MSBuild не повторять.
-3. Показать вопрос-диалог строго с двумя вариантами (дословно):
-   - `Модули освободил, можно повторить сборку` — после этого ответа один раз повторить ту же команду MSBuild;
-   - `Сборку выполнил сам` — ничего не запускать; ждать, пользователь соберёт вручную и сообщит результат.
-4. **Ждать ответа пользователя** и действовать только согласно выбранному варианту.
+**Ordinary compiler errors** (C2065, C2039, C1083, etc.) should be fixed in a loop
+until the build is clean, without user intervention.
 
-Повторять сборку в цикле при LNK1168 без ответа пользователя **нельзя**.
+**LNK1168** (cannot write DLL — the file is locked/loaded):
+
+1. Do **not** stop the platform or touch processes yourself.
+2. Tell the user which file is locked and that the build failed. Do not rerun MSBuild.
+3. Present a question with exactly these two options (verbatim):
+   - `Модули освободил, можно повторить сборку` (“Modules released; retry the build”)
+     — after this answer, rerun the same MSBuild command once;
+   - `Сборку выполнил сам` (“I built it myself”) — do not run anything; wait for the
+     user to build manually and report the result.
+4. **Wait for the user's response** and act only according to the selected option.
+
+Do not retry builds in a loop on LNK1168 without a user response.
