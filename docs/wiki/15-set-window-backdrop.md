@@ -2,7 +2,7 @@
 
 Implementation: `GlassShared/src/SwcaBackdrop.cpp`; root policy coordination is in `GlassCore/src/Subsystems/RootEvents.cpp`, and owner-thread messages are handled by `WndCompat/Root/RootSubclass.cpp` and `ExplorerRootSubclass.cpp`.
 
-Registry keys: [`docs/registry.md`](../registry.md). Settings hierarchy and `EffectType`: [section 09](09-registry).
+Registry keys: [`docs/registry.md`](https://github.com/musicstashall/GlassPlatform/blob/master/docs/registry.md). Settings hierarchy and `EffectType`: [section 09](09-registry).
 
 ## Selecting the root path
 
@@ -62,7 +62,9 @@ For a top-level root HWND outside the flyout path, with `WS_THICKFRAME` or `WS_D
 
 `ComputeWin10AccentBlurRect` measures physical `GetWindowRect` and `DWMWA_EXTENDED_FRAME_BOUNDS`, caches the frame inset, and builds `rcBlur = {leftInset, 0, width-rightInset, height-bottomInset}` (top inset is always zero). During live size/move it uses the cache when available; after `WM_EXITSIZEMOVE` it synchronizes again. When disabling the blur rect, reset `{-1, 0, 0, 0}` is sent before the SWCA call without `0x200`. The rectangle is not updated for a Windows 10 Explorer root when `ShouldPreserveWin10ExplorerChromeForOpenGlass` is true (`RootBackdropMode=1` or active OpenGlass backdrop pipeline).
 
-Platform limitations and geometry: [`GlassShared/docs/win10-swca-backdrop.md`](../../GlassShared/docs/win10-swca-backdrop.md).
+![Windows 10 SWCA backdrop clipping: the visible blur region avoids protruding “ears” around the window frame.](assets/win10-swca-ears.png)
+
+Platform limitations and geometry: [`GlassShared/docs/win10-swca-backdrop.md`](https://github.com/musicstashall/GlassPlatform/blob/master/GlassShared/docs/win10-swca-backdrop.md).
 
 ### Acrylic kick
 
