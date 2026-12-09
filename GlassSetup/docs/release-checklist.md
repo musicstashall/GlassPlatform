@@ -14,9 +14,9 @@ a new catalog.
       first error.
 - [ ] **Resources is Release|x64 only**: `GlassSetup/msi/OpenGlassResources-x64.wixproj`.
       Never select this project in solution Release|x86. Check graphics-only staging.
-- [ ] After both architectures, build GlassUnins and then GlassSetup
-      (C++ projects Release|Win32, solution-target mapping x86). Package the current
-      Unins.
+- [ ] After building the helpers for both architectures, build GlassUnins and then
+      GlassSetup (C++ projects Release|Win32, solution-target mapping x86). Package
+      the current Unins.
 - [ ] In `Build/GlassSetup/Release`: `GlassSetup.exe`, `Glass-x64.msi`,
       `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`,
       `OpenGlassResources-x64.msi`. Five first-party MSIs, not six; there is no
