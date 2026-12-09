@@ -82,7 +82,7 @@ XAML also places a horizontal divider between rows 1 and 2 when a description or
 
 **Adaptive layout:** body table uses `ResolveInfoContentWidth()`; stack/unstack is based on the LayoutRoot→PickerZone slot and `cachedMin` (captured once when content is created). Unstack when `slot >= cachedMin + 1`. Set `$env:PickerBodyLayoutTrace=1` for diagnostics. See [adaptive layout § 2b](GlassSettings-adaptive-layout.md#2b-с-пикером--settingscolorpickerpanel-body-table).
 
-**References:** [`FlyoutKindDetailPage`](../../GlassSettings/Pages/Glass/FlyoutKindDetailPage.xaml) (gradient + border), [`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml), [`TaskbarFlyoutPage`](../../GlassSettings/Pages/Glass/TaskbarFlyoutPage.xaml), [`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml).
+**References:** [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml) (gradient + border), [`RootWindowsPage`](../../GlassSettings/Pages/Glass/RootWindowsPage.xaml), [`TaskbarFlyoutPage`](../../GlassSettings/Pages/Glass/TaskbarFlyoutPage.xaml), [`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml).
 
 ### Spoiler body without a picker (`SettingsParameterPanel`)
 
@@ -296,7 +296,7 @@ File: [`SpoilerHeaderGrid.xaml`](../../GlassSettings/Controls/SpoilerHeaderGrid.
 | Wrap actions | If row width is less than icon + title (**150**) + actions + toggle, move `HubRowActionsGrid` **below** the header. Use **hysteresis**; do not recalculate from `DesiredSize` after orientation changes |
 | Narrow actions block | Stack combo and slider vertically below 240 px |
 
-References: [`DwmReflectionPickerPage`](../../GlassSettings/Pages/Dwm/DwmReflectionPickerPage.xaml), [`DwmOpacityGroupRow.xaml.cs`](../../GlassSettings/Controls/DwmOpacityGroupRow.xaml.cs).
+References: [`DwmThemeDetailPage`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml), [`DwmOpacityGroupRow.xaml.cs`](../../GlassSettings/Controls/DwmOpacityGroupRow.xaml.cs).
 
 ### Hero preview (340×192)
 
@@ -324,7 +324,7 @@ Shared pattern for explanatory blocks **above** the page's main content (not a s
 | **Control** | `SettingsInfoBlock` |
 | **Use when** | Static explanation, warning, or section context; body may contain hyperlinks |
 | **Files** | [`SettingsInfoBlock.xaml`](../../GlassSettings/Controls/SettingsInfoBlock.xaml), [`.xaml.cs`](../../GlassSettings/Controls/SettingsInfoBlock.xaml.cs) |
-| **References** | [`DwmReflectionPickerPage`](../../GlassSettings/Pages/Dwm/DwmReflectionPickerPage.xaml), title + message; [`SystemPage`](../../GlassSettings/Pages/SystemPage.xaml), rich text with links only |
+| **References** | [`DwmThemeDetailPage`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml), title + message; [`SystemPage`](../../GlassSettings/Pages/SystemPage.xaml), rich text with links only |
 
 ### Appearance
 
