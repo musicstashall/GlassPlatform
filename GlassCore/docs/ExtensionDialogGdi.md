@@ -1,51 +1,50 @@
-# rarext.dll: custom GDI на стекле (WinRAR zip properties)
+# rarext.dll: Custom GDI on Glass (WinRAR ZIP Properties)
 
-График сжатия в свойствах `.zip` (shell extension `rarext.dll`) рисуется векторным GDI,
-не bitmap/chroma. Настройки `Root\Control\{Kind}\ColorTreatAsTransparent*` к нему не применимы.
+The compression graph in `.zip` properties (the `rarext.dll` shell extension) is drawn using vector GDI, not a bitmap/chroma path. The `Root\Control\{Kind}\ColorTreatAsTransparent*` settings do not apply to it.
 
-См. также [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md) (bitmap/chroma для контролов).
+See also [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md) (bitmap/chroma for controls).
 
-## Детект
+## Detection
 
-| Уровень | Условие |
-|---------|---------|
-| Холодный (`ClassifyRootWindow`) | `GetWindowModuleFileNameW` → `rarext.dll` → `PushPaint` IAT |
-| Горячий (тела `Root_My*`) | `CallerBaseIs(caller, L"rarext.dll")` → иначе `orig` |
+| Stage | Condition |
+|---|---|
+| Cold (`ClassifyRootWindow`) | `GetWindowModuleFileNameW` → `rarext.dll` → `PushPaint` IAT |
+| Hot (the `Root_My*` hook bodies) | `CallerBaseIs(caller, L"rarext.dll")` → otherwise `orig` |
 
-Проверка класса окна / `#32770` в hot path **не** используется.
+The window class / `#32770` is **not** checked in the hot path.
 
-## IAT-слоты на `rarext.dll`
+## IAT slots in `rarext.dll`
 
-| API | DLL | Слот |
-|-----|-----|------|
+| API | DLL | Slot |
+|---|---|---|
 | `GradientFill` | MSIMG32 (`GradientFill`) | `OHK_GRADIENTFILL` |
 | `LineTo` | GDI32 | `OHK_LINETO` |
 | `TextOutW` | GDI32 | `OHK_TEXTOUT` |
 
-`SelectObject`, `PatBlt`, `ExtTextOutW` в import table rarext **нет** — не включаются.
+`SelectObject`, `PatBlt`, and `ExtTextOutW` are **not** in rarext's import table and are not hooked.
 
-Подмена кисти/пера — **внутри** draw-хуков (`LayeredStrokePen` в `LineTo`; вершины в `GradientFill`),
-не через `OHK_SELECTOBJECT`.
+Brush/pen substitution is performed **inside** the drawing hooks (`LayeredStrokePen` in `LineTo`; vertices in `GradientFill`),
+not through `OHK_SELECTOBJECT`.
 
-## Поведение хуков
+## Hook behavior
 
-- **GradientFill:** sys-цвета вершин → `PatBlt(BLACKNESS)`; цветные столбцы → offscreen 32bpp + `GdiAlphaBlend`.
-- **LineTo:** `GetCurrentObject(OBJ_PEN)` → `LayeredStrokePen` (как MMC wvc).
-- **TextOutW:** `DrawTextWithAlpha` (+ TextGlow при spread Global).
+- **GradientFill:** system-color vertices → `PatBlt(BLACKNESS)`; colored columns → offscreen 32bpp + `GdiAlphaBlend`.
+- **LineTo:** `GetCurrentObject(OBJ_PEN)` → `LayeredStrokePen` (like MMC wvc).
+- **TextOutW:** `DrawTextWithAlpha` (+ TextGlow when spread is Global).
 
 ## TextGlow
 
-В `Root_OnBeginPaint` для `wndBase == rarext.dll`:
-`TextGlow::RegisterTextGlowClient(hWnd, Global)` (с учётом `IsCategoryAllowedBySpreadMode`).
+In `Root_OnBeginPaint` for `wndBase == rarext.dll`:
+`TextGlow::RegisterTextGlowClient(hWnd, Global)` (respecting `IsCategoryAllowedBySpreadMode`).
 
-## Файлы
+## Files
 
-- `GlassCore/src/Hooks/RootWindowHooks.cpp` — классификация, glow
-- `GlassCore/src/Hooks/RootGdiHooks.cpp` — тела хуков
+- `GlassCore/src/Hooks/RootWindowHooks.cpp` — classification, glow
+- `GlassCore/src/Hooks/RootGdiHooks.cpp` — hook bodies
 - `GlassCore/Include/Hooks/RootGdiHooks.h` — `OHK_GRADIENTFILL`, `OHK_TEXTOUT`
 
-## Тест
+## Test
 
-1. Свойства `.zip` в WinRAR: график + подпись «%» на стекле.
-2. Glow Global — ореол у текста.
-3. Регрессия COMDLG32 / MMC — caller ≠ rarext.
+1. WinRAR `.zip` properties: graph + “%” caption rendered on Glass.
+2. Global Glow — text halo.
+3. COMDLG32 / MMC regression: caller ≠ rarext.
