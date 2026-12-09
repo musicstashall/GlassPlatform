@@ -12,6 +12,7 @@ WinUI applies a theme through `VisualStyleThemeManager.ApplyTheme` → `ThemeMan
 4. After selecting the theme, call `GetCurrentTheme` and `SetCurrentTheme` with `applyNow=1` and the same flags 32/4. Recording the selection alone is insufficient for this maintenance operation. Failure to obtain the index or apply immediately blocks MSI removal.
 5. Only when `EnableSystemFont` is set, call ordinal 65 with flags=65 after ThemeManager succeeds, matching Settings. An ordinal-only fallback is intentionally not used for removal because it previously allowed partial application/errors.
 6. Require success from every call and verify the exact current Windows `aero.msstyles` path. API failure cannot be converted to success just because the path matches.
+7. After path verification, broadcast `WM_THEMECHANGED` and `WM_SYSCOLORCHANGE` with `SendMessageTimeout` / `SMTO_ABORTIFHUNG` so existing windows can invalidate theme and system-color caches. A hung foreign window does not block MSI removal; delivery is not proof of the visible result.
 
 This applies the complete stock `.theme`, including its personalization (wallpaper, colors, sounds), except screensaver. Preservation of custom wallpaper is not promised. On failure/rollback, the previous custom theme is not restored.
 
