@@ -1,25 +1,25 @@
-# GlassSettings — page operation pipeline (serial-конвейер)
+# GlassSettings — Page Operation Pipeline (Serialized Pipeline)
 
-**Для ассистентов:** любая **атомарная** пользовательская операция на detail-странице, которая одновременно трогает **анимацию**, **запись реестра**, **cosmetic UI** (превью, индикаторы) и **notice**, должна идти через этот конвейер — **не** в обход и **не** с переставленными фазами.
+**For assistants:** Every **atomic** user operation on a detail page that touches **animation**, **registry writes**, **cosmetic UI** (preview, indicators), and a **notice** must use this pipeline — do **not** bypass it or reorder its phases.
 
-Связанные документы: [GlassSettings-notices.md](GlassSettings-notices.md) (notice/defer), [DwmColorizationPage.md](DwmColorizationPage.md) (эталон — «Композиция»), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (live-слайдеры **вне** pipeline).
+Related documents: [GlassSettings-notices.md](GlassSettings-notices.md) (notice/defer), [DwmColorizationPage.md](DwmColorizationPage.md) (reference implementation: Composition), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (live sliders are **outside** the pipeline).
 
-Код: [`SettingsPageOperationGate`](../../GlassSettings/Services/SettingsPageOperationGate.cs), [`SettingsPageOperationSequence`](../../GlassSettings/Services/SettingsPageOperationGate.cs), host — [`SettingsPageShell.Operations`](../../GlassSettings/Controls/SettingsPageShell.xaml.cs).
-
----
-
-## Назначение
-
-| Проблема без конвейера | Как решает pipeline |
-|------------------------|---------------------|
-| Notice мигает на каждый `MarkDirty` внутри транзакции | Один `FlushSessionNotice` в **NoticeSync** |
-| RegWatch / external-sync пересекается с нашей записью | Defer evaluate/commit на фазах gate |
-| Превью и pivot-анимация прерывают друг друга | Serial-очередь + явные фазы + defer preview timer |
-| Параллельные pivot/toggle ломают UI | `SemaphoreSlim(1)` — второй `RunSequenceAsync` **ждёт** |
+Code: [`SettingsPageOperationGate`](../../GlassSettings/Services/SettingsPageOperationGate.cs), [`SettingsPageOperationSequence`](../../GlassSettings/Services/SettingsPageOperationGate.cs); host: [`SettingsPageShell.Operations`](../../GlassSettings/Controls/SettingsPageShell.xaml.cs).
 
 ---
 
-## Порядок фаз (обязательный)
+## Purpose
+
+| Problem without the pipeline | Pipeline behavior |
+|---|---|
+| Notice flashes on every `MarkDirty` inside a transaction | One `FlushSessionNotice` in **NoticeSync** |
+| RegWatch / external sync races our write | Defer evaluate/commit during gate phases |
+| Preview and pivot animations interrupt each other | Serial queue + explicit phases + deferred preview timer |
+| Concurrent pivot/toggle operations break the UI | `SemaphoreSlim(1)` — the second `RunSequenceAsync` **waits** |
+
+---
+
+## Required phase order
 
 ```mermaid
 sequenceDiagram
@@ -40,16 +40,16 @@ sequenceDiagram
     Gate->>Idle: finally Phase=Idle Release
 ```
 
-| # | Фаза | Разрешено | Запрещено |
-|---|------|-----------|-----------|
-| 0 | **Idle** | live preview timer, notice, reg watch | — |
-| 1 | **Animating** | pivot transition, collapse expander, **параллельные** UI-анимации (`Task.WhenAll`) | `WriteDwm*` / `DeleteDwm*`, `FlushSessionNotice` |
-| 2 | **RegistryMutation** | `WriteDwm*` / `DeleteDwm*`, `Reload*`, `_loading`, `MarkDirty` | cosmetic preview crossfade как финальный flush notice |
-| 3 | **Cosmetic** | read-only refresh: превью states, indicators, chrome | повторная запись реестра; `FlushSessionNotice` |
-| 4 | **NoticeSync** | **один** `FlushSessionNotice` / `RefreshProgrammatic` | — |
-| 5 | **Idle** | (авто в `finally`) | — |
+| # | Phase | Allowed | Forbidden |
+|---|---|---|---|
+| 0 | **Idle** | Live preview timer, notice, registry watch | — |
+| 1 | **Animating** | Pivot transition, collapse expander, **parallel** UI animations (`Task.WhenAll`) | `WriteDwm*` / `DeleteDwm*`, `FlushSessionNotice` |
+| 2 | **RegistryMutation** | `WriteDwm*` / `DeleteDwm*`, `Reload*`, `_loading`, `MarkDirty` | Cosmetic preview crossfade as the final notice flush |
+| 3 | **Cosmetic** | Read-only refresh: preview states, indicators, chrome | Further registry writes; `FlushSessionNotice` |
+| 4 | **NoticeSync** | **One** `FlushSessionNotice` / `RefreshProgrammatic` | — |
+| 5 | **Idle** | Entered automatically in `finally` | — |
 
-**Пропуск фаз:** допустим (например bool-toggle без Animating). **Перестановка фаз** — нет.
+**Skipping phases** is allowed (e.g. a bool toggle without Animating). **Reordering phases** is not.
 
 ---
 
@@ -58,7 +58,7 @@ sequenceDiagram
 ```csharp
 await PageShell.Operations.RunSequenceAsync(async seq =>
 {
-    // опционально: гасить конкурирующие legacy-timer до фаз
+    // Optionally cancel competing legacy timers before the phases
     CancelExternalPreviewRefresh();
 
     await seq.AnimatingAsync(async () => { /* UI animation */ });
@@ -72,38 +72,38 @@ await PageShell.Operations.RunSequenceAsync(async seq =>
     });
 
     await seq.CosmeticAsync(() => { /* preview, indicators */ });
-    // или await seq.CosmeticAsync(async () => { await LongRunningCosmetic(); });
+    // Or: await seq.CosmeticAsync(async () => { await LongRunningCosmetic(); });
 
     await seq.NoticeSyncAsync(() => PageShell.FlushSessionNotice());
 });
 ```
 
-| Метод | Async удержание очереди |
-|-------|-------------------------|
-| `AnimatingAsync(Func<Task>)` | до завершения `work` |
-| `RegistryMutationAsync` | + 2× `RunAfterUiSettledAsync` + `SyncFingerprintFromSnapshot` |
-| `CosmeticAsync(Action)` | sync, сразу дальше |
-| `CosmeticAsync(Func<Task>)` | до завершения Task (crossfade и т.п.) |
-| `NoticeSyncAsync` | sync |
+| Method | How long the async queue is held |
+|---|---|
+| `AnimatingAsync(Func<Task>)` | Until `work` completes |
+| `RegistryMutationAsync` | Plus 2× `RunAfterUiSettledAsync` + `SyncFingerprintFromSnapshot` |
+| `CosmeticAsync(Action)` | Synchronous; proceeds immediately |
+| `CosmeticAsync(Func<Task>)` | Until the Task completes (crossfade, etc.) |
+| `NoticeSyncAsync` | Synchronous |
 
-`SettingsPageOperationGate.Current` — статический контекст активной транзакции (только внутри `RunSequenceAsync`).
-
----
-
-## Флаги defer (проверять в обработчиках страницы)
-
-| Свойство | true на фазах | Типичное использование на странице |
-|----------|---------------|-------------------------------------|
-| `ShouldDeferNotices` | Animating, RegistryMutation, Cosmetic | не открывать/мигать notice; копить dirty в session |
-| `ShouldDeferRegistryWatch` | Animating … NoticeSync | RegWatch evaluate/commit отложен |
-| `ShouldBlockPageMutation` | Animating, RegistryMutation | `_deferredPreviewRefresh = true` вместо preview timer |
-| `IsBusy` | любая фаза ≠ Idle | guard re-entrancy |
+`SettingsPageOperationGate.Current` is the static context for the active transaction (only inside `RunSequenceAsync`).
 
 ---
 
-## Deferred preview (паттерн «Композиция»)
+## Defer flags (check in page handlers)
 
-`Session_OnDirtyChanged` во время defer:
+| Property | True during phases | Typical page behavior |
+|---|---|---|
+| `ShouldDeferNotices` | Animating, RegistryMutation, Cosmetic | Do not open/flash notices; accumulate dirty state in the session |
+| `ShouldDeferRegistryWatch` | Animating … NoticeSync | Defer RegWatch evaluate/commit |
+| `ShouldBlockPageMutation` | Animating, RegistryMutation | Set `_deferredPreviewRefresh = true` instead of starting the preview timer |
+| `IsBusy` | Any phase other than Idle | Reentrancy guard |
+
+---
+
+## Deferred preview (Composition pattern)
+
+During defer, `Session_OnDirtyChanged`:
 
 ```csharp
 if (SettingsPageOperationGate.Current?.ShouldDeferNotices == true
@@ -113,97 +113,97 @@ else
     ScheduleExternalPreviewRefresh(); // 450 ms debounce, Idle-only path
 ```
 
-**Cosmetic** после RegistryMutation: `FlushDeferredExternalPreviewRefresh()` — **только states** (`RefreshCompositionPreviewStatesFromRegistry`), без повторного mode/crossfade.
+**Cosmetic** after RegistryMutation: `FlushDeferredExternalPreviewRefresh()` — **states only** (`RefreshCompositionPreviewStatesFromRegistry`), with no second mode/crossfade update.
 
-На **входе** в `RunSequenceAsync`: `CancelExternalPreviewRefresh()` — гасит timer из прошлого Idle.
+On entry to `RunSequenceAsync`, call `CancelExternalPreviewRefresh()` to stop a timer from the previous Idle period.
 
-Crossfade guard: `SetCompositionVisibleMode(animate: false)` и timer **не** прерывают активный `UiElementCrossfade` (`IsAnimating`).
+Crossfade guard: `SetCompositionVisibleMode(animate: false)` and the timer do **not** interrupt an active `UiElementCrossfade` (`IsAnimating`).
 
 ---
 
-## Эталон: GlassType pivot ([`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs))
+## Reference: GlassType pivot ([`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs))
 
-Единственная страница с полным набором фаз + параллельная Animating.
+The only page using the complete phase set with parallel animation.
 
-| Фаза | Действия |
-|------|----------|
-| вход | `CancelExternalPreviewRefresh()` |
-| **Animating** | collapse expanders; `Task.WhenAll(PivotTabContentTransition, PrepareCompositionPreviewPivotAsync)` — **states из реестра до crossfade**, не UI gate |
+| Phase | Actions |
+|---|---|
+| Entry | `CancelExternalPreviewRefresh()` |
+| **Animating** | Collapse expanders; `Task.WhenAll(PivotTabContentTransition, PrepareCompositionPreviewPivotAsync)` — read **registry states before crossfade**, not the UI gate |
 | **RegistryMutation** | `CommitGlassTypeFromPivot`, `Reload*` |
-| **Cosmetic** | indicators, `FlushDeferredExternalPreviewRefresh()` |
-| **NoticeSync** | `FlushSessionNotice()` — mirror sync через `EvaluatePinnedMirrorPolicy` (без отдельного dedup) |
+| **Cosmetic** | Indicators, `FlushDeferredExternalPreviewRefresh()` |
+| **NoticeSync** | `FlushSessionNotice()` — mirror sync through `EvaluatePinnedMirrorPolicy` (no separate dedup) |
 
-**NoticeSync** (кнопка «Сохранить», вне `RunSequenceAsync`): [`SaveAsync`](../../GlassSettings/Controls/SettingsSessionNoticeBar.xaml.cs) — retract yellow → commit → `RunAfterUiSettledAsync` ×2 → `InformationalLayoutSettleMs` (400 ms) → green informational mirror. Пока активен informational epoch, `DirtyChanged(!dirty)` **не** вызывает `CloseNoticeImmediate`; pinned `SyncMirror` не деактивирует shared host.
+**NoticeSync** (`Save` button, outside `RunSequenceAsync`): [`SaveAsync`](../../GlassSettings/Controls/SettingsSessionNoticeBar.xaml.cs) retracts yellow → commits → `RunAfterUiSettledAsync` ×2 → `InformationalLayoutSettleMs` (400 ms) → green informational mirror. While an informational epoch is active, `DirtyChanged(!dirty)` does **not** call `CloseNoticeImmediate`; pinned `SyncMirror` does not deactivate the shared host.
 
-**GlassType pivot + unsaved после Save:** pivot `MarkDirty` → `FlushSessionNotice` → Yellow. Coordinator **обязан** retract stale Green MirrorOnly entry **до** `ProjectHostAsync`, иначе flash green→yellow (re-present Green, затем Yellow).
+**GlassType pivot with unsaved changes after Save:** pivot `MarkDirty` → `FlushSessionNotice` → Yellow. The coordinator **must** retract a stale Green MirrorOnly entry **before** `ProjectHostAsync`; otherwise it can briefly present Green and then Yellow.
 
-Programmatic sync (`SyncGlassTypePivotFromRegistry` в `Reload()`): `_lastGlassTypePivotIndex` обновляется **до** `SelectedIndex`; `GlassTypePivot_OnSelectionChanged` выходит при `_loading` — `CommitGlassTypeFromPivot` только при явном переключении пользователем.
+Programmatic sync (`SyncGlassTypePivotFromRegistry` in `Reload()`): update `_lastGlassTypePivotIndex` **before** `SelectedIndex`; `GlassTypePivot_OnSelectionChanged` exits when `_loading` is true. `CommitGlassTypeFromPivot` runs only for an explicit user selection.
 
-Vista inactive split в превью: ключ `ColorizationColorInactive` exists → два tint-rect; gate спойлера для split **не** используется (см. [DwmColorizationPage.md](DwmColorizationPage.md)).
+Vista inactive split in preview: if `ColorizationColorInactive` exists, show two tint rectangles; the split does **not** use the expander gate (see [DwmColorizationPage.md](DwmColorizationPage.md)).
 
-Длительность crossfade превью = `PivotTabContentTransition.TabChangeTotalDuration` (500 ms).
-
----
-
-## Другие транзакции на «Композиции» (без Animating)
-
-| Операция | RegistryMutation | Cosmetic | NoticeSync |
-|----------|------------------|----------|------------|
-| Composition bool toggle | Write/Delete + Reload | preview, chrome | always |
-| Master OFF | Delete keys + Reload | preview, chrome | always |
+Preview crossfade duration is `PivotTabContentTransition.TabChangeTotalDuration` (500 ms).
 
 ---
 
-## Что **не** через pipeline
+## Other Composition transactions (no Animating phase)
 
-| Сценарий | Почему |
-|----------|--------|
-| Live slider / color picker debounce | `SettingsSliderCommit`, `Task.Run` live-write; `MarkDirty` на commit жеста |
-| BaseColor / BaseOpacity pivot | только UI transition + reload, без registry transaction batch |
-| External reg watch → preview timer | Idle path, 450 ms debounce |
-| Navigate away / Reload() страницы | вне пользовательской транзакции |
+| Operation | RegistryMutation | Cosmetic | NoticeSync |
+|---|---|---|---|
+| Composition bool toggle | Write/Delete + Reload | Preview, chrome | Always |
+| Master OFF | Delete keys + Reload | Preview, chrome | Always |
 
-Новая detail-операция с **записью реестра + заметным UI + notice** → добавить `RunSequenceAsync` по шаблону выше.
+---
+
+## What does **not** use the pipeline
+
+| Scenario | Why |
+|---|---|
+| Live slider / color-picker debounce | `SettingsSliderCommit`, `Task.Run` live write; `MarkDirty` on gesture commit |
+| BaseColor / BaseOpacity pivot | UI transition + reload only, no registry transaction batch |
+| External registry watch → preview timer | Idle path, 450 ms debounce |
+| Navigate away / page `Reload()` | Not a user transaction |
+
+A new detail operation combining **registry write + visible UI change + notice** must use `RunSequenceAsync` following the pattern above.
 
 ---
 
 ## Anti-patterns
 
-| Нельзя | Почему |
-|--------|--------|
-| `FlushSessionNotice` в RegistryMutation или Cosmetic | notice до стабилизации UI; мигание |
-| `RefreshCompositionPreviewFromRegistry` (mode) во время crossfade | прерывает Storyboard → «пропадание» превью |
-| `BuildVistaPreviewState` с gate для split при pivot | gate ещё от Win7; скачок после Reload |
-| `ApplyState` на обоих слоях crossfade mid-flight + FlushDeferred | ломает blur pipeline |
-| Второй `RunSequenceAsync` «поверх» без await первого | serial queue ждёт — OK; обход gate через прямой Write — **не OK** |
-| Mix registry write в Cosmetic | нарушает контракт фаз |
-| Yellow upsert на session strip без retract Green MirrorOnly | stale Green entry → `ProjectHostAsync` re-present success перед warning (flash при GlassType pivot) |
+| Do not | Why |
+|---|---|
+| Call `FlushSessionNotice` during RegistryMutation or Cosmetic | Notice appears before UI settles; flicker |
+| Call `RefreshCompositionPreviewFromRegistry` (mode) during crossfade | Interrupts Storyboard; preview disappears |
+| Call `BuildVistaPreviewState` with a gate for split during pivot | Gate still reflects Win7; jump after Reload |
+| Call `ApplyState` on both crossfade layers mid-flight + FlushDeferred | Breaks blur pipeline |
+| Start a second `RunSequenceAsync` “on top” without awaiting the first | Serial queue waits correctly; bypassing the gate with direct Write is **not OK** |
+| Mix registry writes into Cosmetic | Violates phase contract |
+| Upsert Yellow on the session strip without retracting Green MirrorOnly | Stale Green entry is re-presented by `ProjectHostAsync` before warning (flash on GlassType pivot) |
 
 ---
 
-## Расширение на новые страницы
+## Extending to new pages
 
-1. Обернуть handler в `PageShell.Operations.RunSequenceAsync`.
-2. Разнести: animation → registry → cosmetic read-only → notice once.
-3. В `DirtyChanged`/watch проверять `SettingsPageOperationGate.Current?.ShouldDefer*`.
-4. Документировать транзакцию в page-guide (как [DwmColorizationPage.md](DwmColorizationPage.md)).
-5. Добавить строку в таблицу «Adopters» ниже.
+1. Wrap the handler in `PageShell.Operations.RunSequenceAsync`.
+2. Separate animation → registry → read-only cosmetic update → one notice sync.
+3. In `DirtyChanged` / watch handlers, check `SettingsPageOperationGate.Current?.ShouldDefer*`.
+4. Document the transaction in the page guide (as in [DwmColorizationPage.md](DwmColorizationPage.md)).
+5. Add an entry to the “Adopters” table below.
 
-### Adopters (код)
+### Adopters (code)
 
-| Страница | Файл | Транзакции |
-|----------|------|------------|
-| DWM «Композиция» | `DwmColorizationDetailPage.xaml.cs` | GlassType pivot, composition toggles, master OFF |
-| DWM «Внешний вид» | `DwmGlassDetailPage.xaml.cs` | Gate секций General / Window / Caption |
-| DWM hub «Система» | `DwmSettingsHubPage.xaml.cs` | Gate «Общие установки», battery/safety checkboxes, DisabledHooks toggles, hooks «По умолчанию» (RegistryMutation + NoticeSync, без Cosmetic); `IExternalRegistrySyncReloadable`, scope `DwmSystemScopeCatalog.AllScope(Hklm)` / `DwmPlatform` для RegWatch |
-| «Текст и шрифты» | `TextAndFontsPage.xaml.cs` | Pivot системных шрифтов, gate OFF, font pick (RegistryMutation + NoticeSync); pivot change (Animating); SPI apply on Save via `SystemFontsApplyService`; `WindowMetricsRegistryWatchService` |
+| Page | File | Transactions |
+|---|---|---|
+| DWM Composition | `DwmColorizationDetailPage.xaml.cs` | GlassType pivot, composition toggles, master OFF |
+| DWM Appearance | `DwmGlassDetailPage.xaml.cs` | General / Window / Caption section gates |
+| DWM System hub | `DwmSettingsHubPage.xaml.cs` | General settings gate, battery/safety checkboxes, DisabledHooks toggles, Hooks Default (RegistryMutation + NoticeSync, no Cosmetic); `IExternalRegistrySyncReloadable`, scope `DwmSystemScopeCatalog.AllScope(Hklm)` / `DwmPlatform` for RegWatch |
+| Text and Fonts | `TextAndFontsPage.xaml.cs` | System-font pivot, gate OFF, font pick (RegistryMutation + NoticeSync); pivot change (Animating); SPI apply on Save via `SystemFontsApplyService`; `WindowMetricsRegistryWatchService` |
 
-*На момент документа — потребители `RunSequenceAsync`.*
+*These are the current `RunSequenceAsync` consumers.*
 
 ---
 
-## Перекрёстные эффекты
+## Cross-effects
 
-- **External-sync settle** отменяется на фазах pipeline ([GlassSettings-notices.md](GlassSettings-notices.md)).
-- **RegistryMutation** всегда sync fingerprint после settle — логи `SyncFingerprintFromSnapshot: cancel settle` в pivot штатны.
-- После `finally` (Idle): `TryScheduleDeferredRegistryEvaluate()` если watch был отложен.
+- External-sync settling is cancelled during pipeline phases ([GlassSettings-notices.md](GlassSettings-notices.md)).
+- RegistryMutation always syncs the fingerprint after settling — `SyncFingerprintFromSnapshot: cancel settle` logs during pivot are expected.
+- After `finally` returns to Idle, call `TryScheduleDeferredRegistryEvaluate()` if the registry watch was deferred.

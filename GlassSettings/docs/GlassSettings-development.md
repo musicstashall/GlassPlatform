@@ -1,182 +1,184 @@
-# GlassSettings — разработка (WinUI 3)
+# GlassSettings — Development (WinUI 3)
 
-Окно настроек Glass на WinUI 3 + .NET 9 (unpackaged x64).
+Glass settings window built with WinUI 3 + .NET 9 (unpackaged x64).
 
-См. также: [GlassSettings-WinUI.md](GlassSettings-WinUI.md), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (**host-glass, live reload, hub ComboBox**), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (**слайдеры — deferred-commit 250 ms**), [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) (**адаптивная разметка — перенос слайдеров и карточек**), [GlassSettings-localization.md](GlassSettings-localization.md) (**строки UI — только из resw**), [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) (типы карточек, gate, hover), [GlassSettings-tooltips.md](GlassSettings-tooltips.md) (**acrylic ToolTip**), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (подсистема учёта изменений в реестре), [TextVisualTuningWizard.md](TextVisualTuningWizard.md) (**мастер ink — кэш ArN, метки, STA-preview**).
+See also: [GlassSettings-WinUI.md](GlassSettings-WinUI.md), [GlassSettings-host-glass.md](GlassSettings-host-glass.md) (**host-glass, live reload, hub ComboBox**), [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) (**sliders — 250 ms deferred commit**), [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) (**adaptive layout — moving sliders and cards**), [GlassSettings-localization.md](GlassSettings-localization.md) (**UI strings must come from resw**), [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) (card types, gate, hover), [GlassSettings-tooltips.md](GlassSettings-tooltips.md) (**Acrylic ToolTip**), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (registry change tracking), [TextVisualTuningWizard.md](TextVisualTuningWizard.md) (**ink wizard — ArN cache, labels, STA preview**).
 
 ---
 
-## Модули и код
+## Modules and code
 
-| Область | Путь |
-|---------|------|
-| UI, страницы, контролы | `GlassSettings/` |
+| Area | Path |
+|---|---|
+| UI, pages, controls | `GlassSettings/` |
 | Native | `GlassSettings/Native/` |
-| Артефакты | `Build\x64\Debug\GlassSettings.exe` |
+| Artifact | `Build\x64\Debug\GlassSettings.exe` |
 
-Сборка: MSBuild x64 Debug из корня solution — [contributing/build.md](../../contributing/build.md).
-
----
-
-## Навигация: breadcrumb и «Назад»
-
-Три независимых механизма; **не смешивать** их логику.
-
-| Механизм | Где | Назначение |
-|----------|-----|------------|
-| `_trail` / `BreadcrumbBar` | [`SettingsNavigationService`](../../GlassSettings/Navigation/SettingsNavigationService.cs) | **Логический** путь в адресной строке. После `NavigateHomeDrill` hub может быть в trail, но не в истории Frame (пропущенный шаг с Обзора). |
-| `_globalBackStack` | тот же сервис + `RememberForBack` | Только **TitleBar «Назад»**: один pop = фактический предыдущий шаг (sidebar tag + snapshot trail). |
-| `Frame.BackStack` | `NavFrame` | Только цепочка `Push` / `TryPop` внутри секции. |
-
-**Клик по breadcrumb** — [`MainWindow.TrailBreadcrumb_OnItemClicked`](../../GlassSettings/MainWindow.xaml.cs) → `NavigateToIndex(index)`: обрезать `_trail`, `ClearBackStack()`, **прямой** `_frame.Navigate` на `_trail[index]`. Глобальный стек «Назад» **не** менять.
-
-**Клик по пункту боковой панели** — `NavigationView.ItemInvoked` (не `SelectionChanged`): всегда `NavigateTo(tag, force: true)` → корень раздела, даже если пункт уже выделен и открыта дочерняя страница.
-
-**Anti-pattern:** `Frame.GoBack()` в breadcrumb — после drill с Обзора в BackStack лежит `HomePage`, а в trail — hub; клик по hub уводит на Обзор вместо hub-страницы. **`SelectionChanged` для sidebar** — повторный клик по активному разделу не срабатывает.
-
-Ключевые API: `NavigateToRoot`, `Push`, `NavigateHomeDrill`, `TryGoBackGlobal` / `RestoreSnapshot`, `NavigateToIndex`.
+Build: MSBuild x64 Debug from the solution root — [contributing/build.md](../../contributing/build.md).
 
 ---
 
-## Host-glass и live reload
+## Navigation: breadcrumb and Back
 
-Подробно: **[GlassSettings-host-glass.md](GlassSettings-host-glass.md)**.
+There are three independent mechanisms; **do not mix** their behavior.
 
-Кратко:
+| Mechanism | Location | Purpose |
+|---|---|---|
+| `_trail` / `BreadcrumbBar` | [`SettingsNavigationService`](../../GlassSettings/Navigation/SettingsNavigationService.cs) | **Logical** path in the address/breadcrumb bar. After `NavigateHomeDrill`, the hub may be in the trail but not in the Frame history (Overview step was skipped). |
+| `_globalBackStack` | Same service + `RememberForBack` | **TitleBar Back only:** one pop returns to the actual previous step (sidebar tag + trail snapshot). |
+| `Frame.BackStack` | `NavFrame` | Only the `Push` / `TryPop` chain within a section. |
 
-- **Native** — `EnsureGlassRuntime()` при старте `MainWindow`; shutdown перед exit.
-- **Root `\NoBackdrop`** — `RootBackdropLiveReload.NotifyNoBackdropChange(noBackdrop)`; DWM notify только при включении и SWCA (pipeline OG выкл), не `liveFlyout`.
-- **OpenGlass ↔ Root policy** — [GlassSettings-host-glass.md](GlassSettings-host-glass.md#политика-root--openglass); **мульти-notice** — [GlassSettings-notices.md](GlassSettings-notices.md#слоты-notice-settingspagenoticestack).
-- **Flyout / taskbar** — `FlyoutLiveReload.*` или `WriteBwmDword(..., liveFlyout: true)`.
-- **Hub с ComboBox** — флаг `_loading` + отложенный `Loaded` (`DispatcherQueue.TryEnqueue`); эталон — [`GlassSettingsHubPage`](../../GlassSettings/Pages/Glass/GlassSettingsHubPage.xaml.cs).
+**Breadcrumb click** — [`MainWindow.TrailBreadcrumb_OnItemClicked`](../../GlassSettings/MainWindow.xaml.cs) → `NavigateToIndex(index)`: truncate `_trail`, `ClearBackStack()`, then navigate directly with `_frame.Navigate` to `_trail[index]`. Do **not** modify the global Back stack.
 
----
+**Sidebar item click** — `NavigationView.ItemInvoked` (not `SelectionChanged`): always call `NavigateTo(tag, force: true)` to go to the section root, even if that item is already selected and a child page is open.
 
-## Версия продукта и авто-инкремент FileVersion
+**Anti-pattern:** `Frame.GoBack()` from a breadcrumb. After drilling from Overview, `BackStack` contains `HomePage` while the trail contains the hub; clicking the hub would navigate to Overview instead. **Using `SelectionChanged` for the sidebar** also fails because clicking the active section again does not fire it.
 
-**Версия продукта** задаётся **только** в [`Directory.Build.props`](../../Directory.Build.props) — свойство `GlassProductVersion` (Major.Minor.Patch[.0]). Она **одинакова** во всех бинарниках одной сборки (`ProductVersion` / `AssemblyVersion` / `InformationalVersion`).
-
-**Версия файла** (`FileVersion`, 4-е поле) автоинкрементируется при каждой сборке **конкретного** проекта:
-
-- Счётчик — `BuildNumber.txt` в каталоге проекта (коммитится в репозиторий). Единый для Debug/Release и x64/x86 **этого** проекта.
-- `FileVersion` = `<первые 3 поля GlassProductVersion>.<BUILD>` (например `2.0.0.47`).
-- У разных модулей BUILD может отличаться (per-module); пересобирается только тот модуль, который попал в текущую сборку.
-
-Механизм:
-
-- **C++ DLL/EXE** — [`Directory.Build.targets`](../../Directory.Build.targets) генерирует `$(IntDir)GlassBuildVersion.h` и подключает [`Shared/GlassModuleVersion.rc`](../../Shared/GlassModuleVersion.rc).
-- **C#** (`GlassSettings`) — тот же targets генерирует `GlassBuildVersion.g.cs` с `[assembly: AssemblyFileVersion(...)]`; `GenerateAssemblyFileVersionAttribute=false`.
-- Карточка «Компоненты» на Обзоре читает **версию файла** и **версию продукта** через [`PlatformModuleVersions`](../../GlassSettings/Services/PlatformModuleVersions.cs).
-
-Релиз: правка `GlassProductVersion` вручную + пересборка нужных модулей. При запущенной платформе перелинковка загруженных DLL может дать LNK1168 — остановка платформы только пользователем.
-
-**Периодичность проверки обновлений** — единая для Glass и OpenGlass, хранится в `GlassSettingsRegistry.UpdateCheckInterval` (Daily/Weekly/Monthly/Never); контрол — на странице «Система». [`OpenGlassReleaseUpdateService`](../../GlassSettings/Services/OpenGlassReleaseUpdateService.cs) использует интервал как срок годности кэша (`Never` — без авто-запроса).
-
-**Задачи планировщика** ([`PlatformSchedulerRow.cs`](../../GlassSettings/Controls/PlatformSchedulerRow.cs)): тумблер справа создаёт/удаляет задачу; кнопка управления видна всегда (заблокирована без задачи). Старт Glass с главной и со «Системы» не ждёт schtasks, mutex и baseline на UI: диалог подтверждения остаётся на диспетчере, остальное — в фоне. Пока идёт старт или стоп, подпись и тон берутся из снимка `PlatformPresenceService`, а не из прямого опроса планировщика. Кольцо прогресса на сплит-кнопке центрируется по основной секции, без шеврона (`SplitFlyoutPartWidth`).
-
-**Режимы запуска (Авто / Вручную / Отключена)** — единая модель для службы `OpenGlassHost`, legacy-задач OpenGlass и задач платформы (решение 2026-12-03). Режим — отдельная ось от «работает»: `PlatformStartMode` (`GlassSettings/Core/Platform/PlatformStartMode.cs`), нативно `GlassPlatformTask::AutorunMode` и `OpenGlassHostState::StartMode`, кэш TTL 1500 мс, сброс — `InvalidateOGCache()` / `InvalidateGlassAutorunTaskCache()`.
-
-| Режим | Служба | Задача | Не запущена | Запущена |
-|--------|--------|--------|-------------|----------|
-| Авто | `SERVICE_AUTO_START` | задача и триггеры включены | «Готова», старт | «Работает», стоп |
-| Вручную | `SERVICE_DEMAND_START` | задача включена, все триггеры выключены | «Вручную», старт | «Работает», стоп |
-| Отключена | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | «Отключена», заблокирована | «Работает», стоп |
-
-- Меню сплит-кнопки — ровно два пункта, режимы, в которые можно перейти: Авто → «Вручную | Отключить»; Вручную → «Авто | Отключить»; Отключена → «Авто | Вручную». Пункта «Удалить» нет: удаление — только тумблер установки (`ApplyInstallToggleAsync(false)` → `DeleteTask()`).
-- «Отключить» сначала останавливает службу/задачу (`StopForDisableAsync`), затем выключает её. «Авто» для OpenGlass — явное согласие пользователя: снимает карантин «сторожа» (`NotifyUserEnabledAutostart`).
-- Основная часть кнопки блокируется только когда запуск невозможен (`SetPrimaryActionBlocked` — перехват указателя + игнор `Click`); остановка работающей службы/задачи доступна при любом режиме, в т.ч. «Отключена». «Нет задачи» — статус `Status_NoTask`, кнопка и меню заблокированы.
-- Запуск нигде не включает отключённую службу/задачу как побочный эффект: `StartPlatform` / `TryStartup` / `GlassSettings_StartOpenGlassService` возвращают `false` в режиме «Отключена». Явное включение — только установщик (`StartPlatform(arch, enableIfDisabled)`) и меню «Авто»/«Вручную». Тумблеры главной, кнопка «Системы» и меню рабочего стола в «Отключена» заблокированы (остановка работающей — разрешена).
-- При пересоздании задачи режим сохраняется (`TrySyncAutorunTaskActionPath`): `schtasks /Create /F` создаёт задачу с включённым триггером, поэтому режим читается до и возвращается после.
-- Тумблер OpenGlass на главной держит выбранное пользователем положение, пока идёт start/stop (`_openGlassIntent`), иначе снимок presence на середине операции откатывал его назад.
+Key APIs: `NavigateToRoot`, `Push`, `NavigateHomeDrill`, `TryGoBackGlobal` / `RestoreSnapshot`, `NavigateToIndex`.
 
 ---
 
-## Интерфейс (UI)
+## Host-glass and live reload
 
-### Типы карточек (обязательно перед правками detail/hub)
+Details: **[GlassSettings-host-glass.md](GlassSettings-host-glass.md)**.
 
-**[GlassSettings-detail-cards.md](GlassSettings-detail-cards.md)** — канонические виды:
+Summary:
 
-1. `SettingsSystemGateExpander` — спойлер с gate (системный Expander + кастомный шеврон)
-2. `SettingsDividerExpander` — прозрачный разделитель-спойлер без gate (секция «Дополнительно»)
-3. `SettingsNavigateRow` — навигация (шеврон → другая страница)
-4. `SettingsOptionRow` / `DwmOpacityGroupRow` — плоская строка без разворота
+- **Native:** `EnsureGlassRuntime()` at `MainWindow` startup; shut down before exit.
+- **Root `\NoBackdrop`:** `RootBackdropLiveReload.NotifyNoBackdropChange(noBackdrop)`; DWM notification only when enabling and SWCA is active (OG pipeline off), not `liveFlyout`.
+- **OpenGlass ↔ Root policy:** [GlassSettings-host-glass.md](GlassSettings-host-glass.md#политика-root-openglass); **multiple notices:** [GlassSettings-notices.md](GlassSettings-notices.md#слоты-notice-settingspagenoticestack).
+- **Flyout / taskbar:** `FlyoutLiveReload.*` or `WriteBwmDword(..., liveFlyout: true)`.
+- **Hub ComboBox:** `_loading` flag + deferred `Loaded` (`DispatcherQueue.TryEnqueue`); reference: [`GlassSettingsHubPage`](../../GlassSettings/Pages/Glass/GlassSettingsHubPage.xaml.cs).
 
-Эталон всех типов: страница **Colorization**. Информационные блоки — **`SettingsInfoBlock`** ([GlassSettings-detail-cards.md](GlassSettings-detail-cards.md#информационный-блок-settingsinfoblock)).
+---
+
+## Product version and automatic FileVersion increment
+
+The **product version** is set **only** in [`Directory.Build.props`](../../Directory.Build.props), through `GlassProductVersion` (Major.Minor.Patch[.0]). It is **shared** by every binary in a build (`ProductVersion` / `AssemblyVersion` / `InformationalVersion`).
+
+The **file version** (`FileVersion`, fourth field) increments automatically on each build of a **specific** project:
+
+- Counter: `BuildNumber.txt` in the project directory (committed to the repository), shared across Debug/Release and x64/x86 **for that project**.
+- `FileVersion` = `<first 3 fields of GlassProductVersion>.<BUILD>` (for example, `2.0.0.47`).
+- BUILD may differ between modules; only modules included in the current build are rebuilt.
+
+Mechanism:
+
+- **C++ DLL/EXE:** [`Directory.Build.targets`](../../Directory.Build.targets) generates `$(IntDir)GlassBuildVersion.h` and includes [`Shared/GlassModuleVersion.rc`](../../Shared/GlassModuleVersion.rc).
+- **C#** (`GlassSettings`): the same targets generate `GlassBuildVersion.g.cs` with `[assembly: AssemblyFileVersion(...)]`; `GenerateAssemblyFileVersionAttribute=false`.
+- The Overview “Components” card reads **file version** and **product version** through [`PlatformModuleVersions`](../../GlassSettings/Services/PlatformModuleVersions.cs).
+
+For a release, edit `GlassProductVersion` manually and rebuild the required modules. Relinking a loaded DLL while the platform is running may produce LNK1168; only the user should stop the platform.
+
+**Update-check interval** is shared by Glass and OpenGlass and stored in `GlassSettingsRegistry.UpdateCheckInterval` (Daily/Weekly/Monthly/Never); the control is on the System page. [`OpenGlassReleaseUpdateService`](../../GlassSettings/Services/OpenGlassReleaseUpdateService.cs) uses it as cache TTL (`Never` means no automatic request).
+
+**Scheduler tasks** ([`PlatformSchedulerRow.cs`](../../GlassSettings/Controls/PlatformSchedulerRow.cs)): the right-side toggle creates/deletes the task; the management button is always visible (disabled when no task exists). Starting Glass from Overview or System does not block the UI on schtasks, mutex, or baseline work: the confirmation dialog stays on the dispatcher, everything else runs in the background. During start/stop, the label and tone come from the `PlatformPresenceService` snapshot, not direct scheduler polling. The split-button progress ring is centered on the main section, excluding the chevron (`SplitFlyoutPartWidth`).
+
+**Start modes (Automatic / Manual / Disabled)** use one model for the `OpenGlassHost` service, legacy OpenGlass tasks, and platform tasks. Mode is separate from “running”: `PlatformStartMode` (`GlassSettings/Core/Platform/PlatformStartMode.cs`), native `GlassPlatformTask::AutorunMode` and `OpenGlassHostState::StartMode`, 1500 ms cache TTL, invalidated through `InvalidateOGCache()` / `InvalidateGlassAutorunTaskCache()`.
+
+| Mode | Service | Task | Stopped | Running |
+|---|---|---|---|---|
+| Automatic | `SERVICE_AUTO_START` | Task and triggers enabled | “Ready”, Start | “Running”, Stop |
+| Manual | `SERVICE_DEMAND_START` | Task enabled, all triggers disabled | “Manual”, Start | “Running”, Stop |
+| Disabled | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | “Disabled”, blocked | “Running”, Stop |
+
+- The split-button menu has exactly two destinations: Automatic → “Manual | Disable”; Manual → “Automatic | Disable”; Disabled → “Automatic | Manual”. There is no “Delete” item; deletion is only through the installation toggle (`ApplyInstallToggleAsync(false)` → `DeleteTask()`).
+- “Disable” first stops the service/task (`StopForDisableAsync`), then disables it. Choosing “Automatic” for OpenGlass is explicit user consent and removes the watchdog quarantine (`NotifyUserEnabledAutostart`).
+- The primary button is blocked only when startup is impossible (`SetPrimaryActionBlocked` intercepts pointer input and ignores `Click`); stopping a running service/task is allowed in any mode, including Disabled. “No task” uses `Status_NoTask` and disables the button and menu.
+- Starting never enables a disabled service/task as a side effect: `StartPlatform` / `TryStartup` / `GlassSettings_StartOpenGlassService` return `false` in Disabled mode. Explicit enablement is only through the installer (`StartPlatform(arch, enableIfDisabled)`) and the Automatic/Manual menu. Overview toggles, the System button, and the desktop menu are disabled in Disabled mode (stopping a running item remains allowed).
+- When recreating a task, preserve its mode (`TrySyncAutorunTaskActionPath`): `schtasks /Create /F` creates a task with its trigger enabled, so read the mode before creation and restore it afterward.
+- The Overview OpenGlass toggle preserves user intent during start/stop (`_openGlassIntent`); otherwise an intermediate presence snapshot could flip it back.
+
+---
+
+## UI
+
+### Card types (read before changing detail/hub pages)
+
+**[GlassSettings-detail-cards.md](GlassSettings-detail-cards.md)** defines the canonical types:
+
+1. `SettingsSystemGateExpander` — gate-enabled disclosure (system Expander + custom chevron)
+2. `SettingsDividerExpander` — transparent disclosure without a gate (Advanced section)
+3. `SettingsNavigateRow` — navigation row (chevron → another page)
+4. `SettingsOptionRow` / `DwmOpacityGroupRow` — flat row without expansion
+
+Colorization is the reference for all types. Informational blocks use **`SettingsInfoBlock`** ([GlassSettings-detail-cards.md](GlassSettings-detail-cards.md#информационный-блок-settingsinfoblock)).
 
 ### `GlassSettingsLabeledToggleSwitch`
 
-- `StateText` (MinWidth 40) + компактный `ToggleSwitch` **44×44** (`GlassSettingsCompactToggleSwitchStyle`).
-- `Spacing` 6 между текстом и switch.
-- В hub — через `SettingsNavigateRow.TrailingContent`; в спойлерах и opacity-строках — в `Trailing` / `GateSwitch`.
+- `StateText` (MinWidth 40) + compact **44×44** `ToggleSwitch` (`GlassSettingsCompactToggleSwitchStyle`).
+- `Spacing` 6 between text and switch.
+- In the hub, use `SettingsNavigateRow.TrailingContent`; in disclosures and opacity rows, use `Trailing` / `GateSwitch`.
 
-### Shell: backdrop, прокрутка, тултипы
+### Shell: backdrop, scrolling, tooltips
 
-- **Фон окна** — системные Mica/Acrylic-контроллеры на Windows 11; System/Acrylic/Blur через solid/SWCA на Windows 10. Shell остаётся прозрачным для material-режимов. Подробнее: [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md).
-- **Прокрутка** — [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml): composition opacity-mask ([`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs)); маска на viewport; зона fade ~28 px; верхний зазор контента — `SettingsPageShellContentMargin` (32 px, в scroll extent) — [`GlassSettingsScrollFade.xaml`](../../GlassSettings/Themes/GlassSettingsScrollFade.xaml).
-- **Тултипы** — только [`GlassSettingsToolTipService.SetToolTip`](../../GlassSettings/Services/GlassSettingsToolTipService.cs); подробно: **[GlassSettings-tooltips.md](GlassSettings-tooltips.md)**.
+- **Window background:** system Mica/Acrylic controllers on Windows 11; solid/SWCA for System/Acrylic/Blur on Windows 10. Shell remains transparent for material modes. See [GlassSettings-window-backdrop.md](GlassSettings-window-backdrop.md).
+- **Scrolling:** [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml) uses a composition opacity mask ([`SettingsScrollEdgeFade.cs`](../../GlassSettings/Core/Layout/SettingsScrollEdgeFade.cs)); mask on the viewport; fade zone about 28 px; top content gap `SettingsPageShellContentMargin` (32 px, included in scroll extent) — [`GlassSettingsScrollFade.xaml`](../../GlassSettings/Themes/GlassSettingsScrollFade.xaml).
+- **Tooltips:** use only [`GlassSettingsToolTipService.SetToolTip`](../../GlassSettings/Services/GlassSettingsToolTipService.cs); details: **[GlassSettings-tooltips.md](GlassSettings-tooltips.md)**.
 
-### Hosted-диалоги и штора
+### Hosted dialogs and curtain
 
-**[GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md)** — единый паттерн модальных окон:
+**[GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md)** defines the shared modal-window pattern:
 
-- штора — только [`WindowBusyOverlayService`](../../GlassSettings/Services/WindowBusyOverlayService.cs) (`Push` / `Pop` / `Run` / `RunAsync`);
-- диалоги — [`HostedDialogService`](../../GlassSettings/Services/HostedDialogService.cs) + `HostedDialogHost` в `MainWindow`;
-- layout, padding body, bounds при resize — разделы **Layout и отступы** / **Bounds при resize** в том же гайде;
-- не использовать `ContentDialog` для модалок GlassSettings.
+- Curtain: only [`WindowBusyOverlayService`](../../GlassSettings/Services/WindowBusyOverlayService.cs) (`Push` / `Pop` / `Run` / `RunAsync`).
+- Dialogs: [`HostedDialogService`](../../GlassSettings/Services/HostedDialogService.cs) + `HostedDialogHost` in `MainWindow`.
+- Layout, body padding, and resize bounds: see “Layout and spacing” / “Bounds on resize” in that guide.
+- Do not use `ContentDialog` for GlassSettings modals.
 
-### Уведомления о несохранённых изменениях
+### Unsaved-change notices
 
-**[GlassSettings-notices.md](GlassSettings-notices.md)** — единый сценарий notice-полосы: анимации, **зеркало viewport**, programmatic refresh после шторы, scope, baseline снимка, страница «Процессы». Политика severity: Success — информация, **Warning — несохранённые параметры и действия**, Error — сбои. Новые страницы — только по этому документу.
+**[GlassSettings-notices.md](GlassSettings-notices.md)** defines the notice-bar behavior: animations, **viewport mirror**, programmatic refresh after curtain, scope, snapshot baseline, and the Processes page. Severity policy: Success — informational; **Warning — unsaved settings and actions**; Error — failures. New pages must follow this document.
 
-### Baseline реестра (unsaved / revert)
+### Registry baseline (unsaved / revert)
 
-- Снимок: [`SettingsSnapshot`](../../GlassSettings/Core/Snapshot/SettingsSnapshot.cs), фасад [`SettingsSession`](../../GlassSettings/Services/SettingsSession.cs).
-- «Сохранить» обновляет baseline **только затронутого scope** (`CaptureScope` + tracked-параметры).
-- Закрытие окна без сохранения — `Revert()` (см. [GlassSettings-notices.md](GlassSettings-notices.md), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md)).
+- Snapshot: [`SettingsSnapshot`](../../GlassSettings/Core/Snapshot/SettingsSnapshot.cs), facade [`SettingsSession`](../../GlassSettings/Services/SettingsSession.cs).
+- “Save” updates the baseline only for the **affected scope** (`CaptureScope` + tracked parameters).
+- Closing without saving calls `Revert()` (see [GlassSettings-notices.md](GlassSettings-notices.md), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md)).
 
-### Страница «Система» (исключение)
+### System page (exception)
 
-Спойлеры **«Система OpenGlass»** и **«Платформа Glass»**:
+For **OpenGlass System** and **Glass Platform** disclosures:
 
-- **Нет** gate-toggle в шапке; тумблер установки — отдельный `ToggleSwitch` в **`TrailingContent`** (не переносится).
-- **`PlatformSchedulerRow`** — логика; **`PlatformSchedulerStackableActions`** в `HeaderActions`, отдельный `ToggleSwitch` в `TrailingContent`. Паттерн: [GlassSettings-adaptive-layout.md § Паттерн 1b](GlassSettings-adaptive-layout.md#паттерн-1b-platformschedulerrow-на-странице-система).
-- **Dual (GS x64):** две navigate-строки («Платформа Glass x86» / «x64»), у каждой свой split и свой install-gate.
-### Доноры WinUI
+- No gate toggle in the header; the install toggle is a separate `ToggleSwitch` in **`TrailingContent`** (do not move it).
+- **`PlatformSchedulerRow`** owns the logic; **`PlatformSchedulerStackableActions`** is in `HeaderActions`, with a separate `ToggleSwitch` in `TrailingContent`. Pattern: [GlassSettings-adaptive-layout.md § Pattern 1b](GlassSettings-adaptive-layout.md#паттерн-1b-platformschedulerrow-на-странице-система).
+- **Dual (GS x64):** two navigation rows (“Glass Platform x86” / “x64”), each with its own split button and install gate.
 
-- `D:\VS_PROJECT\WinUI-Gallery-2.9.3\WinUIGallery\Pages\SettingsPage.xaml` — ориентир UX (не копировать `SettingsCard` на detail).
-- `App.xaml` — `CommunityToolkit.WinUI.Controls.SettingsControls/Themes/Generic.xaml` (merged; detail-карточки — свои контролы).
+### WinUI donor references
 
-### Отложено
+- `D:\VS_PROJECT\WinUI-Gallery-2.9.3\WinUIGallery\Pages\SettingsPage.xaml` — UX reference (do not copy `SettingsCard` into detail pages).
+- `App.xaml` — `CommunityToolkit.WinUI.Controls.SettingsControls/Themes/Generic.xaml` (merged; detail cards use custom controls).
 
-| Тема | Статус |
-|------|--------|
-| Cap/центрирование контента при ширине окна ≥840 (nav 320px) | не внедрено; откат из чата 2026-06-04 |
-| Миграция `SettingsGateExpander` → `SettingsSystemGateExpander` (Flyout, Taskbar, SWCA) | в очереди |
+### Deferred work
+
+| Topic | Status |
+|---|---|
+| Content cap/centering for window widths ≥840 (320 px navigation) | Not implemented |
+| Migrate `SettingsGateExpander` → `SettingsSystemGateExpander` (Flyout, Taskbar, SWCA) | Queued |
+
 ---
 
 ## Workflow
 
-Backup в `_backups/<дата>/` перед правками UI — [contributing/workflow.md](../../contributing/workflow.md).
+Back up under `_backups/<date>/` before UI changes — [contributing/workflow.md](../../contributing/workflow.md).
 
-**Строки UI:** только `GlassSettings/Strings/*/Resources.resw` и `GlassSettingsResources` — см. **[GlassSettings-localization.md](GlassSettings-localization.md)**. Новый текст без ключей в обоих языках (ru-RU, en-US) не коммитить.
+**UI strings:** only `GlassSettings/Strings/*/Resources.resw` and `GlassSettingsResources`; see **[GlassSettings-localization.md](GlassSettings-localization.md)**. Do not commit new text without keys in both languages (ru-RU, en-US).
 
-Платформу Glass не запускать/останавливать из ассистента. Проверку UI выполняет пользователь (перезапуск `GlassSettings.exe` из `Build\x64\Debug\`).
+Do not start/stop the Glass platform from an assistant. The user performs UI validation (restart `GlassSettings.exe` from `Build\x64\Debug\`).
 
 ---
 
-## Индекс
+## Index
 
-| Документ | Содержание |
-|----------|------------|
-| [GlassSettings-WinUI.md](GlassSettings-WinUI.md) | Краткий обзор проекта |
+| Document | Contents |
+|---|---|
+| [GlassSettings-WinUI.md](GlassSettings-WinUI.md) | Project overview |
 | [GlassSettings-host-glass.md](GlassSettings-host-glass.md) | **Host-glass**, WinEvent, live reload, hub Backdrop |
-| [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) | **Адаптивная разметка** — перенос слайдеров/карточек, симметрия, без таймеров |
-| [GlassSettings-localization.md](GlassSettings-localization.md) | **Строки UI — только resw**, ru-RU / en-US |
-| [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) | **Типы карточек**, ресурсы, gate, анти-паттерны |
-| [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) | **Слайдеры** — deferred-commit 250ms, live preview |
-| [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md) | **Hosted-диалоги**, штора, `ConfirmThenAsync`, Popup / Процессы |
-| [GlassSettings-notices.md](GlassSettings-notices.md) | **Notice**, зеркало viewport, programmatic refresh, baseline |
-| [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) | **Учёт кастомизации**, snapshot/revert, gate → `DeleteSubKeyTree` |
-| [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md) | **Визуальные стили**, ThemeManager, плитки `.theme` |
+| [GlassSettings-adaptive-layout.md](GlassSettings-adaptive-layout.md) | **Adaptive layout** — moving sliders/cards, symmetry, no timers |
+| [GlassSettings-localization.md](GlassSettings-localization.md) | **UI strings only from resw**, ru-RU / en-US |
+| [GlassSettings-detail-cards.md](GlassSettings-detail-cards.md) | **Card types**, resources, gate, anti-patterns |
+| [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md) | **Sliders** — 250 ms deferred commit, live preview |
+| [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md) | **Hosted dialogs**, curtain, `ConfirmThenAsync`, Popup / Processes |
+| [GlassSettings-notices.md](GlassSettings-notices.md) | **Notice**, viewport mirror, programmatic refresh, baseline |
+| [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) | **Customization tracking**, snapshot/revert, gate → `DeleteSubKeyTree` |
+| [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md) | **Visual Styles**, ThemeManager, `.theme` tiles |
 | [GlassSettings-tooltips.md](GlassSettings-tooltips.md) | **Acrylic ToolTip**, `GlassSettingsToolTipService` |
