@@ -4,7 +4,7 @@
 **Binary:** `Microsoft.UI.Xaml.dll` from the **Windows App Runtime** installation (on the investigated machine, the same module found in GlassCore stacks/logs; offsets and names may shift when WASR is updated, though the call-chain logic is typical).
 **Goal:** avoid repeating the investigation from scratch: trace from `put_SystemBackdrop` / Island hosts to `OnTargetConnectedImpl`, and retain practical IDA 9.x notes.
 
-Related documents: [ExplorerXamlPopupPatchingAttempts.md](ExplorerXamlPopupPatchingAttempts.md), [ExplorerXamlIslands.md](ExplorerXamlIslands.md).
+Related documents: [ExplorerXamlPopupPatchingAttempts.md](ExplorerXamlPopupPatchingAttempts.md), [ExplorerXamlIslands.md](../../ExplorerXamlIslands.md).
 
 ---
 
