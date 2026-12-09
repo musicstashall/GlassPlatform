@@ -190,6 +190,6 @@ https://glass-platform.ru/docs.html**. Расхождения Wiki/сайта п
 
 Эти версии правил хранятся в Git; локальные инструкции не могут разрешать обход
 их согласований и проверок. Остальные локальные скиллы:
-`glass-workflow`, `glass-bwm-port`, `crashdump`, `build` — см. `.kilo/skills/`.
+`glass-workflow`, `glass-bwm-port`, `crashdump`, `build`, `glass-release-local` — см. `.kilo/skills/`.
 
 При любом падении/дампе (`.dmp`, WER, `CrashDumps`, FailFast, CFG) — сначала скилл `crashdump`.
