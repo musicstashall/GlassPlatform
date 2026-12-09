@@ -1,74 +1,89 @@
 # AGENTS — GlassProject
 
-Язык ответов: **русский**.
+Response language: **Russian**.
 
-## Облачная ветка Arena
+## Arena cloud branch
 
-В Arena резервные копии `_backups/` и одноразовые HTML-макеты не создавать: изменения сохраняются в отдельной Git-ветке. Локальные требования backup ниже относятся к локальным агентам. Не удалять рабочие HTML-ресурсы приложения. **После каждой согласованной правки, перед тестом со стороны пользователя, обязательны коммит и push в текущую ветку без дополнительного согласования; визуальной приёмки для отправки кода в ветку не ждать. Это не разрешение выпускать GitHub Release или менять Wiki без согласования текста.** В отчёте указывать хэш, результат push и незавершённые проверки. Не останавливаться в ожидании подтверждения без конкретного вопроса.
+Do not create `_backups/` or one-off HTML mockups in Arena: changes are saved in a
+separate Git branch. The local backup requirements below apply to local agents. Do
+not delete working application HTML resources. **After every approved change, before
+user testing, commit and push to the current branch without additional approval; do
+not wait for visual acceptance before pushing code. This does not authorize a GitHub
+Release or Wiki changes without approval of the text.** Report the commit hash, push
+result, and any checks still outstanding. Do not stop and wait for approval unless
+you have a specific question.
 
-После анализа загруженных пользователем файлов журналов сохранять необходимые выводы и удалять исходные файлы логов из каталога входящих вложений. Не накапливать их копии в репозитории. Изображения и другие вложения не считать логами и автоматически по этому правилу не удалять.
+After analyzing user-uploaded log files, preserve necessary findings and delete the
+original log files from the incoming-attachments directory. Do not accumulate
+copies in the repository. Images and other attachments are not logs and must not be
+automatically deleted by this rule.
 
-## Обязательная подготовка перед каждым слиянием
+## Required preparation before every merge
 
-Перед **любым** слиянием PR, без дополнительного напоминания пользователя:
+Before **any** PR merge, without waiting for a user reminder:
 
-**Исключение для некодового PR:** если весь итоговый diff содержит только
-документацию, скиллы, инструкции и прочие файлы вне кода без изменения поведения
-продукта/сборки/установки/публикации, по первому требованию пользователя выполнить
-слияние **без записи в историю и без запроса согласовать её отсутствие**.
-Предслиятельная очистка, проверки и отправка изменений обязательны как обычно.
-Оценивать весь diff по содержимому; смешанные PR с кодом под исключение не подпадают.
-Это исключение имеет приоритет над воротами журнала ниже.
+**Exception for non-code PRs:** if the entire final diff contains only
+documentation, skills, instructions, or other non-code files and does not change
+product/build/installation/publishing behavior, then on the user's first request to
+merge, perform the merge **without a changelog entry and without asking separately
+to approve its omission**. Pre-merge cleanup, checks, and pushing changes remain
+required as usual. Judge the entire diff by its content; mixed PRs containing code
+are not covered. This exception takes precedence over the changelog gate below.
 
-**Ворота журнала:** после приёмки работы пользователем, при подготовке слияния,
-выполнить [glass-changelog](contributing/skills/glass-changelog/SKILL.md):
-составить итоговый текст Unreleased, показать его пользователю и получить явное
-согласование **до записи в Wiki и до слияния**. Разрешение слияния не заменяет
-согласование текста. Для багфикса/рефакторинга этот шаг обязателен всегда; если
-пользовательского результата для записи нет — согласовать отсутствие записи,
-а не засорять журнал перечнем внутренних работ.
+**Changelog gate:** after user acceptance, when preparing to merge, follow
+[glass-changelog](contributing/skills/glass-changelog/SKILL.md): draft the final
+Unreleased text, show it to the user, and obtain explicit approval **before writing
+to the Wiki and before merging**. Merge approval does not approve the wording. This
+step is always required for bug fixes/refactors; if there is no user-facing result
+to record, get approval to omit an entry rather than filling the changelog with
+internal work.
 
-1. Просмотреть весь diff ветки относительно базы. Удалить созданные в ходе работы
-   временные файлы, разовые скрипты, макеты предпросмотра, планы, журналы шагов,
-   промежуточные отчёты и другие служебные следы — включая игнорируемые файлы.
-   Не удалять пользовательские данные, рабочие ресурсы приложения и постоянные тесты.
-2. Остановить запущенные агентом временные предпросмотры и удалить их артефакты.
-   Платформу при этом не запускать и не останавливать.
-3. Удалить временную/избыточную диагностику, отладочные обходы и экспериментальный код.
-   Не убирать необходимые проверки безопасности, сообщения об ошибках и штатные логи.
-4. Привести текущую документацию в соответствие итоговому поведению. Удалить из неё
-   устаревшие планы, описания промежуточных реализаций и историю работы агента;
-   сохранить архитектурные решения, инструкции и честные ограничения проверок.
-5. Выполнить применимые проверки и `git diff --check`, проверить состав изменений
-   и состояние PR/CI. Не выдавать непройденные или незапущенные проверки за успешные.
-6. Закоммитить и отправить очистку в текущую ветку. **Только после этого** выполнять
-   разрешённое пользователем слияние. В отчёте указать результат очистки, проверок
-   и слияния; не менять чужие файлы и не обходить блокировки слияния молча.
+1. Review the complete branch diff against its base. Remove temporary files,
+   one-off scripts, preview mockups, plans, step logs, intermediate reports, and
+   other work artifacts created during the task — including ignored files. Do not
+   remove user data, working application resources, or permanent tests.
+2. Stop temporary previews started by the agent and remove their artifacts. Do not
+   start or stop the platform as part of cleanup.
+3. Remove temporary/excess diagnostics, debugging workarounds, and experimental
+   code. Keep required security checks, error messages, and normal logs.
+4. Bring current documentation into line with final behavior. Remove obsolete plans,
+   descriptions of intermediate implementations, and agent work history; preserve
+   architectural decisions, instructions, and honest testing limitations.
+5. Run applicable checks and `git diff --check`; inspect the change set and PR/CI
+   status. Never report checks that were not run or did not pass as successful.
+6. Commit and push cleanup to the current branch. **Only then** perform a merge
+   authorized by the user. Report cleanup, checks, and merge results. Do not modify
+   unrelated files or silently bypass merge blocks.
 
-## Порядок чтения
+## Reading order
 
-1. [CLAUDE.md](CLAUDE.md) — правила, anti-patterns, workflow (локально; зеркало путей ниже)
-2. [ARCHITECTURE.md](ARCHITECTURE.md) — процессы, mutex/events, InjectMap, линковка peer DLL
-3. Индекс модулей — README в каталоге проекта (см. [Модули](#модули))
-4. Выгрузка GlassCompat: [GlassCompat/docs/GlassCompat-unload.md](GlassCompat/docs/GlassCompat-unload.md) — **не ломать** path=1 vs BlockList
+1. [CLAUDE.md](CLAUDE.md) — rules, anti-patterns, workflow (local; path mirror below)
+2. [ARCHITECTURE.md](ARCHITECTURE.md) — processes, mutexes/events, InjectMap, peer-DLL linking
+3. Module index — project-directory README (see [Modules](#modules))
+4. GlassCompat unload:
+   [GlassCompat/docs/GlassCompat-unload.md](GlassCompat/docs/GlassCompat-unload.md) —
+   **do not break** path=1 vs BlockList
 
-**GlassSettings (detail-страницы, транзакции UI+реестр+notice):** [GlassSettings/docs/GlassSettings-page-pipeline.md](GlassSettings/docs/GlassSettings-page-pipeline.md) — serial-конвейер `RunSequenceAsync`, порядок фаз Animating → RegistryMutation → Cosmetic → NoticeSync.
+**GlassSettings (detail pages, UI+registry+notice transactions):**
+[GlassSettings/docs/GlassSettings-page-pipeline.md](GlassSettings/docs/GlassSettings-page-pipeline.md)
+— serial `RunSequenceAsync` pipeline; phase order Animating → RegistryMutation →
+Cosmetic → NoticeSync.
 
-## Профиль (кратко)
+## Profile (brief)
 
-| Параметр | Значение |
-|----------|----------|
-| Приоритет разработки | 1) GlassCore, 2) WndCompat |
-| Замороженные зоны | `ExplorerCompat/docs/frozen/explorer-xaml/*` — только чтение без явного запроса |
-| Частые задачи | новый/правка `*Hooks.cpp` |
-| План перед кодом | всегда, кроме явных мелочей |
-| Backup | `_backups/<YYYY-MM-DD_HHMM>/` — только если Git недоступен; при подключённом Git не делать (откат через Git) |
-| Сборка | x64 Debug из корня solution → `Build\x64\Debug\` |
+| Setting | Value |
+|---|---|
+| Development priority | 1) GlassCore, 2) WndCompat |
+| Frozen areas | `ExplorerCompat/docs/frozen/explorer-xaml/*` — read-only without an explicit request |
+| Common tasks | Add/edit `*Hooks.cpp` |
+| Plan before coding | Always, except for clearly minor changes |
+| Backup | `_backups/<YYYY-MM-DD_HHMM>/` — only if Git is unavailable; do not create when Git is connected (use Git to roll back) |
+| Build | x64 Debug from solution root → `Build\x64\Debug\` |
 
-## Модули
+## Modules
 
-| Модуль | README | Ключевые гайды |
-|--------|--------|----------------|
+| Module | README | Key guides |
+|---|---|---|
 | GlassCompat | [GlassCompat/README.md](GlassCompat/README.md) | [unload](GlassCompat/docs/GlassCompat-unload.md) |
 | GlassCore | [GlassCore/README.md](GlassCore/README.md) | [hooks-and-paint](GlassCore/docs/hooks-and-paint.md) |
 | WndCompat | [WndCompat/README.md](WndCompat/README.md) | — |
@@ -76,132 +91,205 @@
 | TaskbarCompat | [TaskbarCompat/README.md](TaskbarCompat/README.md) | [TaskbarBorders](TaskbarCompat/docs/TaskbarBorders.md) |
 | UICompat | [UICompat/README.md](UICompat/README.md) | [UICompat-CoreWindow](UICompat/docs/UICompat-CoreWindow.md) |
 | GlassSettings | [GlassSettings/README.md](GlassSettings/README.md) | [WinUI](GlassSettings/docs/GlassSettings-WinUI.md), [page-pipeline](GlassSettings/docs/GlassSettings-page-pipeline.md) |
-| GlassSetup | [GlassSetup/README.md](GlassSetup/README.md) | [публикация](GlassSetup/docs/release-publish.md), [docs](GlassSetup/docs/) |
+| GlassSetup | [GlassSetup/README.md](GlassSetup/README.md) | [publishing](GlassSetup/docs/release-publish.md), [docs](GlassSetup/docs/) |
 | GlassShared | [GlassShared/README.md](GlassShared/README.md) | [gdi-alpha](GlassShared/docs/gdi-alpha.md) |
 | LogViewer | [LogViewer/README.md](LogViewer/README.md) | — |
 | GlassShellExt | [GlassShellExt/README.md](GlassShellExt/README.md) | — |
 
-## Сборка
+## Build
 
-Используй скилл **build** (`.cursor/skills/build/SKILL.md`). Сборка только из корня solution. **Не** запускать/останавливать платформу; при LNK1168 — вопрос пользователю и ждать ответа ([contributing/build.md](contributing/build.md)).
+Use the **build** skill (`.cursor/skills/build/SKILL.md`). Build only from the
+solution root. **Do not** start/stop the platform; for LNK1168, ask the user and
+wait for a response ([contributing/build.md](contributing/build.md)).
 
-Публикация нового полного комплекта локальным Windows-агентом — только запуском
-штатного `GlassSetup/scripts/Publish-GlassBundle.ps1`, по отслеживаемому скиллу
-[glass-release](contributing/skills/glass-release/SKILL.md). Не повторять его шаги
-ручными командами GitHub. Перед **каждой** публикацией сначала проверить весь
-Unreleased на соответствие выпускаемому коду: некоторые изменения могли быть
-отменены, деградировать или изменить смысл. Структурной проверки скрипта недостаточно.
-Перед каждым выпуском также обязательна цепочка: **код → техническая документация
-Решения (сначала актуализировать) → сверка Wiki и страницы «Документация» сайта
-https://glass-platform.ru/docs.html**. Расхождения Wiki/сайта показать пользователю
-с точными предлагаемыми правками и дождаться согласования до редактирования.
-**Сайт правят только локальные агенты**; облачные только проверяют и предлагают
-правки, не меняют исходники/деплой сайта. Непроверенное и невыполненное явно сообщать,
-не продолжать выпуск молча при незавершённой сверке. Полный порядок — в скилле выше.
-Подробности и восстановление — [release-publish.md](GlassSetup/docs/release-publish.md).
-Новую сборку ради публикации не начинать. Изменение assets старого выпуска требует
-отдельного явного поручения и не выполняется скриптом нового комплекта.
+A local Windows agent publishes a new complete bundle only by running the standard
+`GlassSetup/scripts/Publish-GlassBundle.ps1`, following the tracked
+[glass-release](contributing/skills/glass-release/SKILL.md) skill. Do not reproduce
+its steps with manual GitHub commands. **Before every** publication, audit all
+Unreleased entries against the code being released: changes may have been reverted,
+degraded, or changed in meaning. Structural script checks are insufficient.
+Before each release, also follow this sequence: **code → Solution technical
+documentation (update first) → compare with the Wiki and the website's
+“Documentation” page, https://glass-platform.ru/docs.html**. Show discrepancies
+with exact proposed edits and obtain approval before editing. **Only local agents
+may edit the website**; cloud agents may review and propose, but must not change its
+source or deploy it. Explicitly report unchecked/uncompleted work; do not continue
+publishing silently with an incomplete audit. Full procedure is in the skill above.
+Details and recovery: [release-publish.md](GlassSetup/docs/release-publish.md).
+Do not start a new build for publication. Changes to assets in an old release need
+separate explicit authorization and are not handled by the new-bundle script.
 
-## Журнал изменений и описание релизов
+## Changelog and release notes
 
-Подробный журнал опубликованных сборок ведётся только в GitHub Wiki, страница
+The detailed history of published builds is kept only in the GitHub Wiki,
 [Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog).
-Для **всех ИИ-агентов** обязателен отслеживаемый скилл
-[glass-changelog](contributing/skills/glass-changelog/SKILL.md): как определить
-границу последнего опубликованного билда, отобрать и сгруппировать итоговые
-изменения, не повторить уже выпущенное и не засорить журнал внутренними действиями.
+All AI agents must follow the tracked
+[glass-changelog](contributing/skills/glass-changelog/SKILL.md) skill: identify the
+latest published-build boundary, select and group final results, avoid duplicating
+released work, and keep internal activity out of the changelog.
 
-- После принятого исправления бага или рефакторинга при подготовке слияния всегда
-  сформировать адекватный итог. **Любые записи и смысловые исправления журнала —
-  только после согласования точного текста с пользователем.**
-- Не заносить изменения во время промежуточной работы; сначала приёмка, затем
-  предложение текста, согласование и запись. Согласие на код/слияние не равно
-  согласию на текст. При отсутствии согласования задать вопрос и отложить слияние.
-- `Changelog.md` в Wiki — оглавление. Записи — только на отдельной странице
-  `Changelog-Unreleased.md` после маркера `<!-- Unreleased -->`. Выпущенные версии — отдельные
-  `Changelog-<версия>.md`; не создавать их заранее и без запроса не менять.
-  Корневой CHANGELOG не создавать; маркеры навигации `<!-- releases -->` сохранять.
-- Перед публикацией сверить **каждый** пункт с целевым кодом, исключить устаревшие
-  обещания и уже выпущенное; исправления снова согласовать. Краткое UTF-8-резюме
-  Releases из 2–5 пунктов также согласовать, предупреждения оставить в самом резюме.
-- Только после успешного выпуска скрипт создаёт страницу версии, очищает страницу
-  Unreleased и обновляет оглавление/боковое меню одним коммитом. `-CheckOnly` Wiki
-  не меняет. Конфликт Wiki не обходить перезаписью.
+- After accepted bug-fix/refactoring work, prepare an appropriate result when
+  preparing to merge. **Any entry or meaning-level edit requires approval of the
+  exact text from the user.**
+- Do not write entries during intermediate work. First acceptance, then propose,
+  approve, and write. Code/merge approval is not text approval. If wording is not
+  approved, ask and defer the merge.
+- Wiki `Changelog.md` is an index. Entries go only on the separate
+  `Changelog-Unreleased.md` page after `<!-- Unreleased -->`. Released versions use
+  separate `Changelog-<version>.md` pages; do not create these early or edit them
+  without a request. Do not create a root CHANGELOG; preserve `<!-- releases -->`
+  navigation markers.
+- Before publishing, check **every** entry against target code; remove obsolete
+  promises and already-released changes, and get approval for corrections. Also
+  approve the short UTF-8 Releases summary (2–5 items); keep warnings in the summary.
+- Only after successful publication does the script create a version page, clear
+  Unreleased, and update the index/sidebar in one commit. `-CheckOnly` does not
+  modify the Wiki. Do not bypass Wiki conflicts by overwriting.
 
-## Кодировка
+## Encoding
 
-После создания файла — проверить UTF-8 (не UTF-16). Исправлять сразу, пока файл пустой/короткий: [contributing/file-encoding.md](contributing/file-encoding.md).
+After creating a file, verify UTF-8 (not UTF-16). Fix it immediately while empty or
+short: [contributing/file-encoding.md](contributing/file-encoding.md).
 
-## Временные материалы агентских сессий
+## Agent-session temporary materials
 
-Для задач с несколькими этапами агент ведёт краткий журнал выполненных действий и
-результатов, фиксирует техническое обоснование принятых решений (не скрытые
-внутренние рассуждения) и матрицу проверок/тестов в `.agent-temp/<task>/`.
-Каталог предназначен только для рабочих материалов сессии: не класть туда
-пользовательские данные, секреты или единственную копию нужных исходников.
-Содержимое `.agent-temp/` игнорируется Git и **никогда не включается в коммит,
-push, PR или слияние**. Перед завершением задачи сверить матрицу с фактически
-выполненными проверками; постоянные тесты и нужную проектную документацию хранить
-в обычных отслеживаемых каталогах, не во временной папке.
+For multi-stage tasks, keep a brief action/results log, technical rationale for
+decisions (not hidden internal reasoning), and a verification/test matrix in
+`.agent-temp/<task>/`. This directory is only for session work materials: do not put
+user data, secrets, or the only copy of needed source files there. `.agent-temp/` is
+ignored by Git and its contents must **never** be included in a commit, push, PR, or
+merge. Before finishing, reconcile the matrix with checks actually performed; keep
+permanent tests and required project documentation in normal tracked directories,
+not in the temporary folder.
 
-## Порядок в репозитории
+## Repository hygiene
 
-Разовые скрипты — только `.claude/tmp/`, удалять после задачи. Не создавать `_tmp*.py` в корне. См. [contributing/repo-hygiene.md](contributing/repo-hygiene.md).
+One-off scripts belong only in `.claude/tmp/` and must be removed after the task. Do
+not create `_tmp*.py` in the root. See
+[contributing/repo-hygiene.md](contributing/repo-hygiene.md).
 
-## Не трогать без явного запроса
+## Do not touch without an explicit request
 
 - `ExplorerCompat/docs/frozen/**`
 
-## Запрещённые решения (не предлагать повторно)
+## Prohibited approaches (do not suggest again)
 
-- **Пункт контекстного меню рабочего стола — только регистрацией DLL.** Классическое Win32-меню (`IContextMenu`) создаётся/снимается исключительно `DllRegisterServer`/`DllUnregisterServer` `GlassShellExt.dll` через `regsvr32 /s` / `regsvr32 /u /s` (Win10 всегда; Win11 — только fallback, когда sparse-пакет зарегистрировать нельзя). Компактное меню Win11 — только sparse-пакет (`AppxManifest.xml`). Записывать вручную ключи `…\DesktopBackground\shellex\ContextMenuHandlers\…`, `CLSID\…\InprocServer32`, `ExplorerCommandHandler` и подобные из GlassSettings.Native, Setup, GlassUnins или скриптов **запрещено** — такие предложения отклоняются. Подробности: [GlassShellExt/README.md](GlassShellExt/README.md), проверка — `GlassSetup/tests/verify_resources.py`.
-- **Сертификат разработчика — только по явному выбору пользователя.** Единственный код, добавляющий его в `LocalMachine\TrustedPeople`, — `ShellSparsePackage::TrustSparseSigner`; вызывается со страницы «Сертификат разработчика» установщика или по ссылке в GlassSettings → Система. Сборка ничего не создаёт/не экспортирует (`New-SelfSignedCertificate`, `Import-Certificate` и т. п. запрещены), GlassUnins сертификат не удаляет. Пользователю не предлагать ручные шаги (regedit, certlm, PowerShell) там, где есть кнопка.
-- **Единственная папка платформы в профиле — `%LOCALAPPDATA%\GlassPlatform`** (логи — `Logs\`, дампы — `Crashes\`). `AppData\Local\GlassProject` и другие каталоги не создавать.
-- **SecureUxTheme — отдельный per-machine MSI** (System32/SysWOW64, IFEO/COM через custom action пакета). GlassSettings и GlassUnins перед удалением только переключают штатный стиль текущего пользователя (`GlassSettings_SecureUxThemeSetupV1W`); снятие hook и файлов — удалением MSI. Тумблер в GlassSettings ставит/снимает MSI из `%ProgramData%\Packages\GlassPlatform\Current`.
-- **Политика автозапуска OpenGlass в установщике — `autostartAllowed && valid`** (решение пользователя 2026-11-27, отменяет правило 2026-11-03 `!filesPresent || wasRunning`): выбранный OpenGlass запускается и после установки, и после обновления/переустановки, даже если он не был запущен при открытии мастера. Страховка от циклических падений DWM (26H2/26300.9818) — сторож `OpenGlassDwmGuard`, а не запрет запуска. Предыдущее правило отменено явно; возвращающие его предложения отклоняются без нового явного запроса.
+- **Desktop context-menu items must be registered through the DLL.** The classic
+  Win32 menu (`IContextMenu`) is created/removed exclusively by
+  `DllRegisterServer`/`DllUnregisterServer` in `GlassShellExt.dll`, through
+  `regsvr32 /s` / `regsvr32 /u /s` (always on Windows 10; on Windows 11 only as a
+  fallback when sparse registration is unavailable). The Windows 11 compact menu
+  is only the sparse package (`AppxManifest.xml`). Manually writing
+  `…\DesktopBackground\shellex\ContextMenuHandlers\…`,
+  `CLSID\…\InprocServer32`, `ExplorerCommandHandler`, or similar keys from
+  GlassSettings.Native, Setup, GlassUnins, or scripts is **prohibited**; reject
+  such proposals. Details: [GlassShellExt/README.md](GlassShellExt/README.md);
+  verification: `GlassSetup/tests/verify_resources.py`.
+- **Install the developer certificate only with the user's explicit choice.** The
+  only code that adds it to `LocalMachine\TrustedPeople` is
+  `ShellSparsePackage::TrustSparseSigner`, called from Setup's “Developer
+  certificate” page or the GlassSettings → System link. The build must not create
+  or export certificates (`New-SelfSignedCertificate`, `Import-Certificate`, etc.
+  are prohibited); GlassUnins does not remove the certificate. Do not suggest
+  manual steps (regedit, certlm, PowerShell) when a button is available.
+- **The only platform folder in the user profile is `%LOCALAPPDATA%\GlassPlatform`**
+  (logs in `Logs\`, dumps in `Crashes\`). Do not create `AppData\Local\GlassProject`
+  or other directories.
+- **SecureUxTheme is a separate per-machine MSI** (System32/SysWOW64, IFEO/COM via
+  package custom action). Before removal, GlassSettings and GlassUnins only switch
+  the current user's normal style (`GlassSettings_SecureUxThemeSetupV1W`); remove
+  hooks/files by uninstalling the MSI. The GlassSettings toggle installs/removes
+  the MSI from `%ProgramData%\Packages\GlassPlatform\Current`.
+- **Installer OpenGlass autostart policy is `autostartAllowed && valid`** (user
+  decision 2026-11-27, superseding the 2026-11-03 rule
+  `!filesPresent || wasRunning`): selected OpenGlass starts after install and
+  update/reinstall, even if it was not running when the wizard opened. Protection
+  against repeated DWM crashes (26H2/26300.9818) is `OpenGlassDwmGuard`, not a
+  launch prohibition. The previous rule was explicitly superseded; reject proposals
+  to restore it unless the user makes a new explicit request.
 
-## Сторож падений DWM (OpenGlassDwmGuard) — сводка для агентов
+## DWM crash guard (`OpenGlassDwmGuard`) — agent summary
 
-Принято 2026-11-27 (согласованный план). Реализация: `GlassShared/{include/OpenGlassDwmGuard{,Policy}.h, src/OpenGlassDwmGuard.cpp}`; мосты: `GlassSetup` (arm в `LaunchSelectedProducts` до старта OG + в `EnsureOpenGlassBeforePlatform`; подавление по маркеру; ожидание ≤33 с; finish warning) и `GlassSettings` (`Native/OpenGlassDwmGuardNative.cpp`, `Services/OpenGlassDwmGuardService.cs`, уведомления Home/System с действием «Включить автозапуск и запустить»; согласующий пункт «Авто» в меню сплит-кнопки `PlatformSchedulerRow`).
+Accepted 2026-11-27 (approved plan). Implementation:
+`GlassShared/{include/OpenGlassDwmGuard{,Policy}.h, src/OpenGlassDwmGuard.cpp}`.
+Bridges: `GlassSetup` (arm in `LaunchSelectedProducts` before OG startup and in
+`EnsureOpenGlassBeforePlatform`; suppress by marker; wait ≤33 s; finish warning)
+and `GlassSettings` (`Native/OpenGlassDwmGuardNative.cpp`,
+`Services/OpenGlassDwmGuardService.cs`, Home/System notices with “Enable autostart
+and launch” action; corresponding “Auto” item in `PlatformSchedulerRow` split-button
+menu).
 
-Семантика (не менять молча — только новым решением пользователя):
-- сторож вооружается ДО старта OG; базовая идентичность dwm.exe (PID + FILETIME создания) снимается синхронно;
-- второй краш dwm.exe в скользящем окне 30 с → карантин: OG останавливается, автозапуск снимается — служба и legacy-задача переводятся в «Вручную» (служба → DEMAND_START; legacy-задача → триггеры выключены, задача остаётся включённой; явная «Отключена» не перетирается; при сбое COM у legacy-задачи — прежний `schtasks /Change /DISABLE`);
-- мгновенный краш (≤5 с) → режим Danger («самый опасный» сценарий 26H2): следующий краш → тот же карантин; одиночный — Suspect;
-- абсолютный предохранитель: 3-й краш за цикл наблюдения → карантин независимо от окна;
-- сторож живёт до 120 с; без единого краша выходит досрочно за 30 с; `SM_SHUTTINGDOWN` → тихий выход;
-- маркер `HKCU\Software\StanislavKa\GlassPlatform\OpenGlassGuard` переживает выход из системы; карантин снимается строго более новой версией OG (IsVersionStrictlyGreater по OgVersion в маркере) либо вручную в GlassSettings;
-- кросс-процессная единственность — именованный мьютекс `Local\GlassPlatform.OpenGlassDwmGuard.Watch` (watcher = процесс, запустивший OG; фонового процесса нет); смена состояния — событие `Local\GlassPlatform.OpenGlassDwmGuard.StateChanged` (GS поллит маркер по таймеру 500 мс);
-- сторож ручной запуск OG не блокирует; в режиме «Отключена» запуск невозможен, пока пользователь не переведёт службу/задачу в «Авто»/«Вручную»; Setup не стартует OG автоматически при активном карантине;
-- сторож НЕ удаляет службу/задачи/файлы, не трогает DWM-политику, не шлёт телеметрию; OG можно обновить — новая версия снимет карантин автоматически.
+Semantics (do not change silently; only with a new user decision):
 
-Известные границы: второй краш DWM может завершить сеанс до реакции сторожа; ложные срабатывания подавляются только проверкой SM_SHUTTINGDOWN; Setup следит ≤33 с (дальше — GS/маркер); Windows-сборка и VM-приёмка отдельно (g++-мок `openglass_dwm_guard_policy_mock.py` + source-gate `*_mock.py` — не доказательство на Windows).
+- Arm the guard BEFORE starting OG; synchronously capture baseline `dwm.exe`
+  identity (PID + creation FILETIME).
+- A second `dwm.exe` crash in a rolling 30-second window triggers quarantine: stop
+  OG and remove autostart by setting its service and legacy task to Manual (service
+  → DEMAND_START; legacy task triggers disabled, task remains enabled; preserve
+  explicit Disabled; if COM fails for the legacy task, use the existing
+  `schtasks /Change /DISABLE` fallback).
+- An instant crash (≤5 s) enters Danger mode (the highest-risk 26H2 case): the next
+  crash triggers the same quarantine; a single crash is Suspect.
+- Absolute failsafe: the third crash in one watch cycle triggers quarantine
+  regardless of the rolling window.
+- Guard runs for up to 120 s; with no crash it exits early after 30 s;
+  `SM_SHUTTINGDOWN` causes quiet exit.
+- Marker `HKCU\Software\StanislavKa\GlassPlatform\OpenGlassGuard` survives
+  logoff. Clear quarantine only for a strictly newer OG version (`IsVersionStrictlyGreater`
+  against `OgVersion` in the marker) or manually in GlassSettings.
+- Cross-process single instance uses named mutex
+  `Local\GlassPlatform.OpenGlassDwmGuard.Watch` (watcher is the process that
+  launched OG; no background process). State changes use event
+  `Local\GlassPlatform.OpenGlassDwmGuard.StateChanged` (GS polls the marker every
+  500 ms).
+- The guard does not block manual OG startup. In Disabled mode, startup is blocked
+  until the user changes the service/task to Auto/Manual. Setup does not start OG
+  automatically while quarantine is active.
+- The guard does NOT remove services/tasks/files, change DWM policy, or send
+  telemetry. OG can be updated; a newer version clears quarantine automatically.
 
-## Режимы запуска служб и задач (Авто / Вручную / Отключена)
+Known limits: a second DWM crash can end the session before the guard reacts; false
+positives are suppressed only by checking `SM_SHUTTINGDOWN`; Setup watches for ≤33 s
+(then GS/marker remains); Windows build and VM acceptance are separate
+(`openglass_dwm_guard_policy_mock.py` g++ mock + `*_mock.py` source gates do not
+prove Windows behavior).
 
-Решение пользователя 2026-12-03: служба `OpenGlassHost`, legacy-задачи OpenGlass и задачи платформы управляются одной моделью. Режим — отдельная ось от «работает»; запуск нигде не включает отключённую службу/задачу как побочный эффект.
+## Service and task start modes (Auto / Manual / Disabled)
 
-| Режим | Служба | Задача | Не запущена | Запущена |
-|--------|--------|--------|-------------|----------|
-| Авто | `SERVICE_AUTO_START` | задача и триггеры включены | «Готова», старт | «Работает», стоп |
-| Вручную | `SERVICE_DEMAND_START` | задача включена, все триггеры выключены | «Вручную», старт | «Работает», стоп |
-| Отключена | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | «Отключена», запуск заблокирован | «Работает», стоп |
+User decision 2026-12-03: the `OpenGlassHost` service, OpenGlass legacy tasks, and
+platform tasks use one model. Mode is separate from “running”; starting must never
+enable a disabled service/task as a side effect.
 
-- Меню сплит-кнопки на «Системах» — ровно два пункта (режимы, в которые можно перейти); «Удалить» убрано, удаление — только тумблер установки.
-- «Отключить» сначала останавливает службу/задачу, затем выключает её. Остановка работающей доступна при любом режиме.
-- При пересоздании задачи режим сохраняется (`TrySyncAutorunTaskActionPath`). Явно включить отключённую задачу может только установщик (`StartPlatform(arch, enableIfDisabled)`) или меню «Авто»/«Вручную».
-- Нативно: `GlassShared::QueryTaskStartMode` / `SetTaskStartMode`, `GlassPlatformTask::AutorunMode`, `OpenGlassHostState::StartMode`; C#: `PlatformStartMode`. Подробности — `GlassSettings/docs/GlassSettings-development.md`, `GlassSettings/docs/GlassSettings-host-glass.md`.
+| Mode | Service | Task | Not running | Running |
+|---|---|---|---|---|
+| Auto | `SERVICE_AUTO_START` | Task and triggers enabled | “Ready”, Start | “Running”, Stop |
+| Manual | `SERVICE_DEMAND_START` | Task enabled, all triggers disabled | “Manual”, Start | “Running”, Stop |
+| Disabled | `SERVICE_DISABLED` | `ITaskSettings::Enabled = false` | “Disabled”, start blocked | “Running”, Stop |
 
-## Скиллы проекта
+- The System split-button menu has exactly two choices (modes the user can switch
+  to); “Remove” was removed. Removal is only through the install toggle.
+- “Disable” first stops the service/task, then disables it. A running item can be
+  stopped in any mode.
+- Preserve mode when recreating a task (`TrySyncAutorunTaskActionPath`). Only the
+  installer (`StartPlatform(arch, enableIfDisabled)`) or the “Auto”/“Manual” menu
+  can explicitly enable a disabled task.
+- Native: `GlassShared::QueryTaskStartMode` / `SetTaskStartMode`,
+  `GlassPlatformTask::AutorunMode`, `OpenGlassHostState::StartMode`; C#:
+  `PlatformStartMode`. Details: `GlassSettings/docs/GlassSettings-development.md`,
+  `GlassSettings/docs/GlassSettings-host-glass.md`.
 
-Общие отслеживаемые скиллы (читать всем агентам независимо от IDE):
+## Project skills
+
+Shared tracked skills (read by all agents, regardless of IDE):
+
 - [glass-changelog](contributing/skills/glass-changelog/SKILL.md) — Unreleased,
-  согласование при слиянии и аудит перед каждым выпуском;
-- [glass-release](contributing/skills/glass-release/SKILL.md) — публикация локальным
-  Windows-агентом штатным скриптом.
+  merge-time approval, and pre-release audit.
+- [glass-release](contributing/skills/glass-release/SKILL.md) — local Windows-agent
+  publication using the standard script.
 
-Эти версии правил хранятся в Git; локальные инструкции не могут разрешать обход
-их согласований и проверок. Остальные локальные скиллы:
-`glass-workflow`, `glass-bwm-port`, `crashdump`, `build`, `glass-release-local` — см. `.kilo/skills/`.
+These rule versions are stored in Git; local instructions cannot authorize bypassing
+their approvals or checks. Other local skills — `glass-workflow`, `glass-bwm-port`,
+`crashdump`, `build`, `glass-release-local` — are under `.kilo/skills/`.
 
-При любом падении/дампе (`.dmp`, WER, `CrashDumps`, FailFast, CFG) — сначала скилл `crashdump`.
+For any crash/dump (`.dmp`, WER, `CrashDumps`, FailFast, CFG), read the `crashdump`
+skill first.
