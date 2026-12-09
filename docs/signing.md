@@ -70,9 +70,9 @@ artifacts, `GlassSetup` also verifies MSI and Native DLL signatures. Verify the
 complete set before publishing with:
 `powershell -NoProfile -ExecutionPolicy Bypass -File Shared\scripts\Test-GlassSignatures.ps1`.
 
-### Maintenance bootstrap on a clean PC
+### Maintenance shell on a clean PC
 
-On first launch, Setup publishes the maintenance bootstrap to a protected
+On first launch, Setup publishes the maintenance shell to a protected
 directory, even if the local and server versions match. It uses the same
 self-signed contract as first-party MSIs: the certificate must exactly match the
 signer of the running Setup, and Authenticode verification must succeed or return
