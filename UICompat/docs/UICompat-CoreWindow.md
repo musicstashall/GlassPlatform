@@ -1,12 +1,18 @@
 # UICompat — CoreWindow / Notification Center / Start / Search
 
-Документ описывает `UICompat.dll`: XAML-патчинг **Notification Center**, **Quick Settings**, **toast** (SEH), **Пуск** и **Поиск** через IXDE на `Windows.UI.Xaml` (UWP). HWND: `Windows.UI.Core.CoreWindow` (SEH / SMEH / SearchHost) и `ControlCenterWindow` (ShellHost 24H2+).
+This document describes `UICompat.dll`: XAML patching for **Notification Center**,
+**Quick Settings**, **toast** (SEH), **Start**, and **Search** through IXDE on
+`Windows.UI.Xaml` (UWP). HWNDs: `Windows.UI.Core.CoreWindow` (SEH / SMEH /
+SearchHost) and `ControlCenterWindow` (ShellHost 24H2+).
 
-Краткий контракт и реестр paint: [TaskbarBorders.md](TaskbarBorders.md) (секция CoreWindow).  
-Модуль: [README.md](../README.md).  
-Выгрузка GlassCompat: [GlassCompat-unload.md](GlassCompat-unload.md).
+Brief contract and paint registry: [TaskbarBorders.md](../../TaskbarCompat/docs/TaskbarBorders.md) (CoreWindow
+section).
+Module: [README.md](../README.md).
+GlassCompat unload: [GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md).
 
-> **Не путать:** «NC» здесь — **Notification Center** (Action Center / Control Center). Flyout **NC-рамка** (non-client GDI) — отдельный гайд [FlyoutBorderPaintOrder.md](FlyoutBorderPaintOrder.md).
+> **Do not confuse:** “NC” here means **Notification Center** (Action Center / Control
+> Center). The flyout **NC border** (non-client GDI) has a separate guide:
+> [FlyoutBorderPaintOrder.md](../../GlassCore/docs/FlyoutBorderPaintOrder.md).
 
 ## Зачем отдельная DLL
 
@@ -16,7 +22,7 @@
 | ExplorerCompat | Cabinet / popup islands | explorer |
 | **UICompat** | `CoreWindow` / `ControlCenterWindow` | SEH / ShellHost / SMEH / SearchHost |
 
-NC/Start/Search-surface **не** субклассируется. Патч — только Visual Tree (TAP + VTC), как Windhawk NC / Start Menu Styler.
+NC/Start/Search surfaces are **not** subclassed. Patching uses only the Visual Tree (TAP + VTC), as in Windhawk NC / Start Menu Styler.
 
 ## Процессы
 
@@ -290,7 +296,7 @@ Windhawk injects at process create (CREATE_SUSPENDED + APC) — без PLM cycle
 - Remote LoadLibrary в PLM-frozen процессе без thaw.
 - `Suspend` пакета до завершения FreeSelf.
 - Hide/cloak surface ради «первого кадра».
-- Ждать HostShutdown в GUI FreeSelf path=1 ([GlassCompat-unload.md](GlassCompat-unload.md)).
+- Ждать HostShutdown в GUI FreeSelf path=1 ([GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md)).
 - FrameworkUdk / Microsoft.UI.Xaml для этих HWND — стек UWP WUX.
 - Поднимать IXDE для Start/Search с чужого потока / без фильтра tid (регрессия H49).
 - Субклассировать CoreWindow ради marshal (только `WH_CALLWNDPROC` / PostMessage).
