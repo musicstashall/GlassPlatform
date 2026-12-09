@@ -6,13 +6,13 @@ Implementation: `Controls/SettingsSupportSection.xaml(.cs)`, `Services/GlassSupp
 
 ## Support section
 
-The bottom of each page has a shared 2×2 link grid: Get help, Send feedback, Donate, and Report a problem. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`.
+The bottom of each page has the shared **Related support** section with a 2×2 link grid: **Get help**, **Send feedback**, **Make a donation**, and **Report a problem**. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`.
 
 The donation card loads QR images through `DonationQrCache`, caches them for 7 days under `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`, and displays them in a separate window using `DonationQrTiles`. If images cannot be loaded, the website support link remains available.
 
 ## Report-a-problem dialog
 
-The dialog uses one form in both `Enabled` and `Disabled` modes. The preferred “What happened?” field height is 214 px. When vertical space is limited, it shrinks to 100 px; if the body still overflows, the body scrolls through `FeedbackDialogBodyPanel`. The footer remains outside the clipped body. Dialog width and size constraints are retained.
+The dialog uses one form in both `Enabled` and `Disabled` modes. The preferred **“What happened”** field height is 214 px. When vertical space is limited, it shrinks to 100 px; if the body still overflows, the body scrolls through `FeedbackDialogBodyPanel`. The footer remains outside the clipped body. Dialog width and size constraints are retained.
 
 ### Disabled mode
 
@@ -20,7 +20,7 @@ Disabled mode is automatic when `GlassFeedbackEndpoint` is absent, or can be for
 
 - Category, description input, attachment selection/removal, and Submit are disabled. Cancel and the close button remain available.
 - The description field is excluded from Tab navigation and cannot receive focus.
-- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered message “This feature is not implemented yet. Please contact us in the Telegram chat.” The message width is 250 px and wraps to about two lines in Russian. “Telegram chat” remains a clickable link to the same group as Get help.
+- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered `Feedback_Unavailable` text (“This feature is not implemented yet. Please contact us in the”) followed by the clickable `Feedback_TelegramChat` link (“Telegram chat”), which points to the same group as Get help. The message width is 250 px and wraps to about two lines in Russian.
 - Disabled mode does not automatically open Telegram and does not send HTTP requests.
 
 ### Enabled mode and report metadata
@@ -31,11 +31,11 @@ To enable the form, set `ForceDisabled = false` and build with a configured HTTP
 
 ### Attachments UI
 
-The section is titled **Attachments**. It does not show an empty-state message or the former “If sending fails…” hint. Below the description field is a full-row “Attachments:” heading, followed by a Grid with `*` and `Auto` columns: compact attachment cards appear on the left, and the **Choose file** button stays pinned on the right.
+The section is titled **Attachments**. It does not show an empty-state message or the former “If sending fails…” hint. Below the description field is a full-row “Attachments:” heading, followed by a Grid with `*` and `Auto` columns: compact attachment cards appear on the left, and the **Choose file…** button (`Feedback_DumpPick`) stays pinned on the right.
 
 Each card is 20 px high and contains a file-type icon (generic document icon if unavailable), the filename including extension, and a detach button. The icon is 12 px, text 11 px, and the 16×16 px close button uses `SubtleButtonStyle`. Long names are ellipsized and available in a tooltip.
 
-The helper text is: “Attach screenshots, process crash minidumps, or other useful files (size may be limited).” A pinned-in-body warning says: “Attachments may contain personal data. Review files before sending.” The warning is part of the scrollable body, not the hosted dialog's fixed `FooterNotice`. The helper and warning use one TextBlock/paragraph, separated by a space with normal multiline wrapping—no forced line break, single-line truncation, or ellipsis. There is no separate text below the Choose file button.
+The helper text is: “Attach screenshots, process crash minidumps, or other useful files to your message (size may be limited)” (`Feedback_DumpWarning`). A pinned-in-body warning says: “Attachments may contain personal data. Review files before sending.” The warning is part of the scrollable body, not the hosted dialog's fixed `FooterNotice`. The helper and warning use one TextBlock/paragraph, separated by a space with normal multiline wrapping—no forced line break, single-line truncation, or ellipsis. There is no separate text below the Choose file button.
 
 Choosing files appends them rather than replacing the list. Cards flow within the remaining left column and wrap onto additional rows when needed (`FeedbackAttachmentPanel`, 6 px horizontal and 4 px row spacing). Removing a card affects only that file. Re-adding the same path is ignored case-insensitively. The picker defaults to **All files** and permits arbitrary files, including files without extensions. Adding files does not enforce type, count, or size limits, and does not inspect dump signatures. The attachment picker supports extended selection: Ctrl+A selects the current list, Ctrl-click toggles an item, and Shift-click selects a range. Confirming adds all selected files at once; folders remain available for navigation and are not attached. The list persists across picker openings. Adding a file does not automatically search for or read its contents.
 
