@@ -87,23 +87,39 @@ holders. The selected GlassSettings MSI is installed before module monitoring; t
 monitor uses the installed Native DLL of the matching architecture, not a DLL
 embedded in Setup or Unins.
 
-Module release is a two-stage user-confirmed flow. On the held-modules page,
-Retry starts stage 1, releases modules from the holder list, and animates the page.
-If modules remain after a rescan, Setup opens the process list. The user can close
-applications or choose Unlock; then each process receives a normal shutdown
-(WM_CLOSE plus wait), and a hung process may be terminated before a final rescan.
-Both stages use `Shared::GlassModuleRelease` and the Native export
-`GlassSettings_ReleaseHolderStage`, also used by GlassSettings. Explorer is not
-terminated or forcibly unloaded; only a soft request and closing File Manager
-windows are allowed. Other processes are closed only after confirmation. Unsaved
-data in closed applications cannot be recovered. Setup returns to the execution
-page when holders are released.
+Module release is an explicit, user-confirmed two-stage flow:
 
-The x86 Setup uses the existing Native export. For x64 it uses the resident
-`GlassSettings_UnlockerW /watchGlassModulesSetup`, then `/scanGlassModulesSetup`
-for a rescan; `/forceUnload` is available for the confirmed release stage. Legacy
-Native commands without `Setup` remain part of the API. Passive waiting does not
-unload modules or close another process.
+1. On the held-modules page, **Retry** starts the force-release stage for the
+   confirmed holder list. Setup uses `Shared::GlassModuleRelease` through the
+   matching installed Native export where available, with the same linked shared
+   policy as fallback. This is not an automatic side effect of waiting or rescanning.
+2. If a rescan still finds holders, Setup opens the process page. **Unlock** starts
+   the shared graceful-stop stage: send `WM_CLOSE` and wait; a hung eligible process
+   may then be terminated, followed by another scan. The process stage is bounded
+   to two rounds. If modules remain, the modules page becomes risk-only: the user
+   may continue with an explicit warning or cancel. Continuing does not mean the
+   scan succeeded or that modules were released; a restart may be required.
+
+Both stages use `Shared::GlassModuleRelease` and the Native export
+`GlassSettings_ReleaseHolderStage`, also used by GlassSettings. The platform host
+and protected processes are excluded by the shared policy. Explorer is never
+force-unloaded or terminated; it receives only a cooperative request and its File
+Manager windows may be closed. `GlassSettings.exe` is not force-unloaded; its
+windows may be closed in the force stage. Other eligible processes are acted on
+only after the corresponding explicit user action. Unsaved data in closed or
+terminated applications cannot be recovered. Setup returns to the execution page
+when holders are released.
+
+The uninstaller follows the same staged policy. The x86 Setup uses the existing
+Native export. For x64, Setup uses the resident
+`GlassSettings_UnlockerW /watchGlassModulesSetup`, then
+`/scanGlassModulesSetup` for a rescan;
+`/forceUnload` is available for the confirmed release stage. Legacy Native
+commands without `Setup` remain part of the API. If the scanner/helper is
+unavailable, Retry only requests another observation; it does not run either
+release stage. Portable mocks/source-contract checks cover the wiring and shared
+policy, but do not establish Windows VM acceptance. Validate real servicing only in
+an isolated Windows VM.
 
 ## Logs and troubleshooting
 
