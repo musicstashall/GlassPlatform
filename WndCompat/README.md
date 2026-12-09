@@ -1,70 +1,128 @@
 # WndCompat
 
-**Связанный код:** `WndCompat/`
+**Related code:** `WndCompat/`
 
-### Ключевые подсистемы WndCompat
+## Key WndCompat subsystems
 
-- **WndHandler** — начальный скан существующих окон через `WH_GETMESSAGE` + `WM_GLASS_ATTACH_ROOT`; Attach/Detach по событиям из GlassCompat
-- **WindowClassifier** — `ControlKind::WinForms_*` и `ControlKind::Atl_*` / `Wtl_*` отделяют альтернативные имена класса от нативных (в `WinEventHandler` — отдельные `case`, те же `*_Attach`); нестабильный суффикс `ATL:`+hex и прочий непрошитый шум ATL/WTL → `Ignored` (без контейнера 5.5 / `Root_Attach`). Сценарий MMC chart — по родителю `ChartGraphClass` и `wvc` в `RootWindowHooks`, не через произвольные `ATL:+hex`. Поиск `ChartGraphClass` вверх по родителям запоминается на HWND (`GlassPlatform.ChartMemoParent` / `ChartMemoResult`); смена непосредственного родителя сбрасывает память.
-- **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*, синхронизация обрезки Win10 SWCA (`WM_ENTERSIZEMOVE`/`WM_WINDOWPOSCHANGED`/`WM_EXITSIZEMOVE`), диспетчер `WM_GLASS_SWCA_TINT_ANIM`/`WM_TIMER` для интерполяции акрилового тинта Win11
-- **ComboLBoxSubclassProc** — субкласс ComboLBox: WM_PAINT, WM_MOUSEMOVE, WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN
-- **ComboBoxSubclassProc** — субкласс ComboBox: WM_LBUTTONDOWN → AnimateWindow hook
-- **Controls** — `*_Attach` из `WinEventHandler`: `*Subclass` (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar) ставят `SetWindowSubclass`, `*Host` (Button, Edit, ListView, ToolBar, DirectUI и др.) — только `GlassMarkWindow` + учёт HWND
-- **UiDispatcher** — thread-local диспетчер, гарантирует выполнение в GUI-потоке
+- **WndHandler** — initial scan of existing windows through `WH_GETMESSAGE` and
+  `WM_GLASS_ATTACH_ROOT`; Attach/Detach is driven by events from GlassCompat.
+- **WindowClassifier** — `ControlKind::WinForms_*` and
+  `ControlKind::Atl_*` / `Wtl_*` distinguish alternative class names from native
+  ones. `WinEventHandler` uses separate `case` branches with the same `*_Attach`
+  handlers. Unstable `ATL:` + hex suffixes and other unrecognized ATL/WTL noise
+  are classified as `Ignored` (no container 5.5 / `Root_Attach`). The MMC chart
+  scenario is detected in `RootWindowHooks` using the `ChartGraphClass` parent
+  and `wvc`, not arbitrary `ATL:+hex` names. Upward lookup for `ChartGraphClass`
+  is memoized per HWND (`GlassPlatform.ChartMemoParent` /
+  `ChartMemoResult`); changing the immediate parent invalidates the memo.
+- **RootSubclassProc** — root-window subclassing: DWM blur, `WM_ERASEBKGND`,
+  `WM_CTLCOLOR*`, Win10 SWCA clipping synchronization
+  (`WM_ENTERSIZEMOVE` / `WM_WINDOWPOSCHANGED` / `WM_EXITSIZEMOVE`), and dispatch of
+  `WM_GLASS_SWCA_TINT_ANIM` / `WM_TIMER` to interpolate Win11 acrylic tint.
+- **ComboLBoxSubclassProc** — ComboLBox subclassing: `WM_PAINT`, `WM_MOUSEMOVE`,
+  `WM_VSCROLL`, `WM_MOUSEWHEEL`, `WM_KEYDOWN`.
+- **ComboBoxSubclassProc** — ComboBox subclassing: `WM_LBUTTONDOWN` to the
+  `AnimateWindow` hook.
+- **Controls** — `*_Attach` handlers called from `WinEventHandler`:
+  `*Subclass` controls (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar)
+  install `SetWindowSubclass`; `*Host` controls (Button, Edit, ListView, ToolBar,
+  DirectUI, and others) only call `GlassMarkWindow` and track HWNDs.
+- **UiDispatcher** — thread-local dispatcher that guarantees execution on the GUI
+  thread.
 
-**Именование исходников WndCompat — явное правило (`*Host.cpp` vs `*Subclass.cpp`):**
-- **`*Host.cpp`** — окно **без** `SetWindowSubclass`: только `GlassMarkWindow` / учёт HWND / вызовы GlassCore по событию (пример: `ScrollBarHost.cpp`, `IeServerHost.cpp`).
-- **`*Subclass.cpp`** — есть субкласс и своя логика в `SubclassProc` / `DefSubclassProc`.
-Старые файлы в репозитории могут ещё называться иначе; **новые** модули и постепенное выравнивание — строго по этому разделению.
+**Source filename convention (`*Host.cpp` vs. `*Subclass.cpp`):**
 
-### Кросс-поточное снятие субклассов
+- **`*Host.cpp`** — window handling without `SetWindowSubclass`; only
+  `GlassMarkWindow`, HWND tracking, and event-driven GlassCore calls (for example,
+  `ScrollBarHost.cpp`, `IeServerHost.cpp`).
+- **`*Subclass.cpp`** — installs a subclass and implements logic in
+  `SubclassProc` / `DefSubclassProc`.
 
-`RemoveWindowSubclass` **обязательно** вызывать из потока-владельца окна. Для этого определены специальные сообщения:
+Some legacy files may use other names; new files follow this distinction.
 
-| Сообщение | Значение | Кто обрабатывает |
-|-----------|----------|-----------------|
+## Cross-thread subclass removal
+
+`RemoveWindowSubclass` **must be called from the window-owning thread**. Dedicated
+messages are used to request removal from another thread:
+
+| Message | Value | Handler |
+|---|---|---|
 | `WM_GLASS_DETACH_ROOT` | `WM_APP + 0x202` | `RootSubclassProc` |
 | `WM_GLASS_DETACH_COMBOLVOX` | `WM_APP + 0x203` | `ComboLBoxSubclassProc` |
 | `WM_GLASS_DETACH_COMBOBOX` | `WM_APP + 0x204` | `ComboBoxSubclassProc` |
 
-При shutdown: `*_DetachAll()` проверяет поток и для чужих окон вызывает `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
+During shutdown, `*_DetachAll()` checks the calling thread. For windows owned by
+other threads, it uses `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
 
-> **Реестр сообщений:** `GlassShared\include\GlassMessages.h` — единственный файл, где объявляются `WM_APP`-сообщения платформы. Никогда не объявляй такие константы локально в других файлах.
+> **Message registry:** `GlassShared\\include\\GlassMessages.h` is the single
+> declaration point for platform `WM_APP` messages. Do not declare these constants
+> locally in other files.
 
-### WndCompat — на что обращать внимание
+## WndCompat implementation constraints
 
-- **Режим Full — шлюз attach контролов:** `WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd` (`Tracker/GlassAttachGate.*`). Для `HWND` смотрится корень `GetAncestor(..., GA_ROOT)`: если класс корня в списке exempt backdrop (`Shared::RootBackdropPolicy`), поддерево помечается в `Shared::GlassHostRegistry` как без Glass (`MarkSubtreeGlassDisabled` / `IsSubtreeGlassDisabled`) и attach для **обычных** контролов под этим корнем блокируется. Режимы не Full — шлюз всегда пропускает (без реестра).
-- **Исключение — popup списка комбобокса:** окно класса **`ComboLBox`** не наследует этот запрет: для него `ShouldAttachGlassToHwnd` сразу возвращает `true` (список дропдауна привязан к сценарию комбобокса, а не к классу top-level root вроде Rainmeter). Единственный запрет на уровне процесса — нет инжекции / `ProcessBlockList` в GlassCompat, а не шлюз WndCompat.
-- **WinUI host HWND (ExplorerCompat-only):** `Shared::ExplorerCompatHostPolicy` — классы `DesktopChildSiteBridge`, `InputSiteWindowClass`, … обрабатываются WndCompat **только** в `explorer.exe`. **GlassSettings** WndCompat не грузит. См. [ExplorerXamlIslands.md](../ExplorerCompat/docs/ExplorerXamlIslands.md).
-- **Shell LightDismiss (Notification Center):** `Shell_LightDismissMessageWindow` / `Shell_LightDismissOverlay` — в `RootBackdropPolicy::kHardList` (как `Shell_InputSwitch*`); не Root attach, не SWCA/DWM.
-- `RemoveWindowSubclass` вызывать **только с потока-владельца окна** — для чужих потоков использовать `WM_GLASS_DETACH_*` через `SendMessageTimeoutW`
-- Порядок DetachAll при shutdown: `ComboBox_DetachAll` → `ComboLBox_DetachAll` → `Root_DetachAll`
-- Провайдеры (`GetDropDownEventProvider`, `GetRootEventProvider`) проверять на `nullptr` **и** на `IsShuttingDown()` перед вызовом
-- У каждого контрола есть `*_DetachAll` (вызывается при shutdown из `Win32ChromeRestore`): `*Host` сбрасывают учёт HWND и маркеры, `*Subclass` снимают субкласс (`WM_GLASS_DETACH_*` / `RemoveWindowSubclass`); `WM_NCDESTROY` в `*SubclassProc` — только очистка при уничтожении окна, не shutdown
-- **InternetExplorer_Server**: `IeServer_Attach` / `Detach` / `DetachAll` — только учёт HWND + `GlassMarkWindow` / `GlassUnmarkWindow` (субкласс и `WM_APP` для IE не используются); снятие маркера в `EVENT_OBJECT_DESTROY` и в `IeServer_DetachAll` при shutdown.
+- **Full mode attach gate for controls:**
+  `WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd` (`Tracker/GlassAttachGate.*`).
+  For an HWND, it checks the root from `GetAncestor(..., GA_ROOT)`. If the root
+  class is in the exempt-backdrop list (`Shared::RootBackdropPolicy`), the subtree
+  is marked as Glass-disabled in `Shared::GlassHostRegistry`
+  (`MarkSubtreeGlassDisabled` / `IsSubtreeGlassDisabled`) and attachment to
+  **ordinary** controls under that root is blocked. In modes other than Full, the
+  gate always allows attachment (without registry access).
+- **Combo-box list popup exception:** a window of class **`ComboLBox`** does not
+  inherit this restriction: `ShouldAttachGlassToHwnd` immediately returns `true`
+  for it. The drop-down list belongs to the combo-box scenario, rather than to a
+  top-level root class such as Rainmeter. The only process-level restriction is
+  the absence of injection / `ProcessBlockList` in GlassCompat, not the WndCompat
+  gate.
+- **WinUI host HWNDs (ExplorerCompat only):**
+  `Shared::ExplorerCompatHostPolicy` handles classes such as
+  `DesktopChildSiteBridge` and `InputSiteWindowClass` in WndCompat **only** in
+  `explorer.exe`. **GlassSettings does not load WndCompat.** See
+  [Explorer XAML islands](../ExplorerCompat/docs/ExplorerXamlIslands.md).
+- **Shell LightDismiss (Notification Center):**
+  `Shell_LightDismissMessageWindow` / `Shell_LightDismissOverlay` are in
+  `RootBackdropPolicy::kHardList` (like `Shell_InputSwitch*`); they are not Root
+  attach or SWCA/DWM cases.
+- Call `RemoveWindowSubclass` **only from the window-owning thread**; for another
+  thread, use `WM_GLASS_DETACH_*` with `SendMessageTimeoutW`.
+- Shutdown detach order: `ComboBox_DetachAll` → `ComboLBox_DetachAll` →
+  `Root_DetachAll`.
+- Check providers (`GetDropDownEventProvider`, `GetRootEventProvider`) for both
+  `nullptr` and `IsShuttingDown()` before calling them.
+- Every control has `*_DetachAll` (called during shutdown from
+  `Win32ChromeRestore`): `*Host` clears HWND tracking and markers; `*Subclass`
+  removes subclasses (`WM_GLASS_DETACH_*` / `RemoveWindowSubclass`).
+  `WM_NCDESTROY` in `*SubclassProc` is cleanup on window destruction, not a
+  substitute for shutdown.
+- **`InternetExplorer_Server`:** `IeServer_Attach` / `Detach` / `DetachAll` only
+  track HWNDs and call `GlassMarkWindow` / `GlassUnmarkWindow` (no subclass and
+  no `WM_APP` message are used for IE). The marker is removed on
+  `EVENT_OBJECT_DESTROY` and by `IeServer_DetachAll` during shutdown.
 
-## Документация
+## Documentation
 
-| Задача | Документ |
-|--------|----------|
+| Topic | Document |
+|---|---|
 | Flyout / PopupIn (GlassCore) | [GlassCore/docs/FlyoutBorderPaintOrder.md](../GlassCore/docs/FlyoutBorderPaintOrder.md) |
-| Windows 10 + SWCA: обрезка краёв и Acrylic | [GlassShared/docs/win10-swca-backdrop.md](../GlassShared/docs/win10-swca-backdrop.md) |
-| Windows 11 + SWCA: акриловый заголовок и анимация тинта | [GlassShared/docs/win11-swca-acrylic-titlebar.md](../GlassShared/docs/win11-swca-acrylic-titlebar.md) |
-| Live OFF Root backdrop | [GlassSettings/docs/RootBackdropDisableSequence.md](../GlassSettings/docs/RootBackdropDisableSequence.md) |
+| Windows 10 + SWCA: edge clipping and Acrylic | [GlassShared/docs/win10-swca-backdrop.md](../GlassShared/docs/win10-swca-backdrop.md) |
+| Windows 11 + SWCA: acrylic title bar and tint animation | [GlassShared/docs/win11-swca-acrylic-titlebar.md](../GlassShared/docs/win11-swca-acrylic-titlebar.md) |
+| Live OFF for Root backdrop | [GlassSettings/docs/RootBackdropDisableSequence.md](../GlassSettings/docs/RootBackdropDisableSequence.md) |
 | Explorer XAML hosts | [ExplorerCompat/docs/ExplorerXamlIslands.md](../ExplorerCompat/docs/ExplorerXamlIslands.md) |
-| Выгрузка / detach | [GlassCompat/docs/GlassCompat-unload.md](../GlassCompat/docs/GlassCompat-unload.md) |
+| Unload / detach | [GlassCompat/docs/GlassCompat-unload.md](../GlassCompat/docs/GlassCompat-unload.md) |
 
-### Снятие субклассов при остановке платформы
+## Subclass removal during platform shutdown
 
-Порядок: `WndCompat_BeginShutdown` → `ForceDetachAllSubclasses` → `WndCompat_IsShutdownComplete`.
+Order: `WndCompat_BeginShutdown` → `ForceDetachAllSubclasses` →
+`WndCompat_IsShutdownComplete`.
 
-`ForceDetachAllSubclasses` обходит top-level окна и их дочерние окна (`EnumChildWindows`
-вызывается один раз на окно, собственным колбэком — рекурсию по детям делает сама система):
-субклассы снимаются на потоке-владельце окна, чужим потокам уходит `WM_GLASS_DETACH_*`
-через `SendMessageTimeoutW`.
+`ForceDetachAllSubclasses` enumerates top-level windows and their child windows.
+`EnumChildWindows` is called once per top-level window; the system callback
+recurses through descendants. Subclasses are removed on each window's owning
+thread; other threads receive `WM_GLASS_DETACH_*` through `SendMessageTimeoutW`.
 
-Почему обход обязателен перед `FreeLibrary(WndCompat)`: снятый субкласс — это отсутствие
-`GWLP_WNDPROC` на наш код, а оставшийся указатель даёт CFG fail-fast уже после выгрузки
-модуля. Поэтому `GlassCompat::ExecuteShutdown` перед выгрузкой сканирует окна процесса
-(`ScanStaleCallbacksBeforeFree`) и при остатке колбэков модуль не выгружает — строка
-`[Shutdown] <модуль> kept: stale callbacks in %u windows` в общем логе платформы.
+This enumeration is required before `FreeLibrary(WndCompat)`: a removed subclass
+means no `GWLP_WNDPROC` points into this module, while a remaining pointer can
+cause a CFG fail-fast after unload. Therefore, before unloading, `GlassCompat::ExecuteShutdown`
+scans process windows (`ScanStaleCallbacksBeforeFree`). If callbacks remain, the
+module is kept loaded and the shared platform log reports:
+`[Shutdown] <module> kept: stale callbacks in %u windows`.
