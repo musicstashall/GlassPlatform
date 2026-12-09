@@ -46,7 +46,7 @@ Summary:
 
 - **Native:** `EnsureGlassRuntime()` at `MainWindow` startup; shut down before exit.
 - **Root `\NoBackdrop`:** `RootBackdropLiveReload.NotifyNoBackdropChange(noBackdrop)`; DWM notification only when enabling and SWCA is active (OG pipeline off), not `liveFlyout`.
-- **OpenGlass ↔ Root policy:** [GlassSettings-host-glass.md](GlassSettings-host-glass.md#политика-root--openglass); **multiple notices:** [GlassSettings-notices.md](GlassSettings-notices.md#слоты-notice-settingspagenoticestack).
+- **OpenGlass ↔ Root policy:** [GlassSettings-host-glass.md](GlassSettings-host-glass.md#политика-root-openglass); **multiple notices:** [GlassSettings-notices.md](GlassSettings-notices.md#слоты-notice-settingspagenoticestack).
 - **Flyout / taskbar:** `FlyoutLiveReload.*` or `WriteBwmDword(..., liveFlyout: true)`.
 - **Hub ComboBox:** `_loading` flag + deferred `Loaded` (`DispatcherQueue.TryEnqueue`); reference: [`GlassSettingsHubPage`](../../GlassSettings/Pages/Glass/GlassSettingsHubPage.xaml.cs).
 
