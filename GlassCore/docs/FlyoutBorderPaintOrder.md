@@ -145,7 +145,6 @@ Post-uncloak flush:
 
 ## Related files
 
-- [DropDownAnimBorderMatrix.md](DropDownAnimBorderMatrix.md) — matrix of attempted animation-border methods (DropDown / ViewControl / ComboLBox)
 - `GlassCore/src/Subsystems/FlyoutFrame.cpp`
 - `GlassCore/src/Subsystems/MenuEvents.cpp`
 - `GlassCore/src/Subsystems/Animation.cpp` (`MenuPopupIn`, `DropDownPopupIn`)
