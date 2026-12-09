@@ -1,76 +1,59 @@
-# 13 · Формирование текстур стекла OpenGlass: PNG-плитки, SVG и генерация полотна
+# 13 · OpenGlass reflection textures: PNG tiles, SVG, and canvas generation
 
-Исходные отражения хранятся в пакете **OpenGlass Resources**
-(`OpenGlass/Resources/GlassReflection`), но в DWM передаётся не крошечная плитка, а
-полноразмерное straight BGRA PNG-полотно под виртуальный рабочий стол (размер — из
-снимка мониторов), которое `GlassSettings` формирует в
-`%PROGRAMDATA%\OpenGlass\Presets\Textured\<profile>.png`.
+Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass/Resources/GlassReflection`), but DWM receives a full-size straight-BGRA PNG canvas sized for the virtual desktop (based on the monitor snapshot), not a tiny tile. `GlassSettings` generates it at `%PROGRAMDATA%\\OpenGlass\\Presets\\Textured\\<profile>.png`.
 
 ```mermaid
 flowchart LR
-  SRC["Исходник<br/>Textured/*.png · Pattern/*.svg"] --> REC["Рецепт<br/>HKCU · Textured/Profiles/profile<br/>исходник + SHA-256 + параметры"]
-  REC --> CHECK{"Полотно профиля<br/>готово? Ready=1, Version=2,<br/>размеры и OutputHash совпали"}
-  CHECK -->|"нет"| BUILD["ReflectionTextureService.PrepareAsync<br/>1 Окраска RGB<br/>2 Alpha-aware масштаб<br/>3 Периодическое размытие<br/>4 Нативное замощение<br/>5 Шум (весь холст) + альфа цвета"]
-  CHECK -->|"да"| APPLY["CustomThemeReflection → PNG профиля"]
-  BUILD --> TMP["%TEMP% · GlassPlatform-Reflection-*<br/>(удаляется в finally)"]
-  TMP --> PUB["Публикация под mutex<br/>%PROGRAMDATA% · OpenGlass/Presets/Textured"]
+  SRC["Source<br/>Textured/*.png · Pattern/*.svg"] --> REC["Recipe<br/>HKCU · Textured/Profiles/profile<br/>source + SHA-256 + settings"]
+  REC --> CHECK{"Profile canvas<br/>ready? Ready=1, Version=2,<br/>dimensions and OutputHash match"}
+  CHECK -->|"No"| BUILD["ReflectionTextureService.PrepareAsync<br/>1 Colorize RGB<br/>2 Alpha-aware scale<br/>3 Periodic blur<br/>4 Native tiling<br/>5 Noise (whole canvas) + color alpha"]
+  CHECK -->|"Yes"| APPLY["CustomThemeReflection → profile PNG"]
+  BUILD --> TMP["%TEMP% · GlassPlatform-Reflection-*<br/>(removed in finally)"]
+  TMP --> PUB["Publish under mutex<br/>%PROGRAMDATA% · OpenGlass/Presets/Textured"]
   PUB --> APPLY
   APPLY --> NOTIFY["WM_THEMECHANGED (0x031A)"]
-
   classDef key fill:#d299221a,stroke:#d29922;
   class CHECK,PUB key;
 ```
 
-Каталоги исходников:
+## Source categories
 
-| Категория Pivot | Каталог | Принцип генерации полотна |
+| Pivot category | Directory | Canvas-generation method |
 |---|---|---|
-| **Текстуры** | `Textured/*.png` | минимальная RGBA-ячейка замощения, нарисованная чёрным: узор в альфа-канале. При 100 % копируется в нативных пикселях без растяжения; правый/нижний край — частичный повтор |
-| **Рисунок** | `Pattern/*.svg` | векторная композиция `1920×1080`, `preserveAspectRatio="none"`, растеризация `SVG.NET 3.4.7`; масштаб от центра с прозрачными полями |
-| **Другие** | корень `GlassReflection` | готовые растровые картинки passthrough, без генератора и диалога «Настроить» |
+| **Textures** | `Textured/*.png` | Minimal RGBA tile drawn in black; pattern is in alpha. At 100%, copy at native pixels without stretching; right/bottom edges repeat partially |
+| **Patterns** | `Pattern/*.svg` | `1920×1080` vector composition, `preserveAspectRatio="none"`, rasterized by `SVG.NET 3.4.7`; center-scaled with transparent padding |
+| **Other** | `GlassReflection` root | Ready-made raster images passed through, without generator or “Configure” dialog |
 
-## Профиль экрана и синхронизация
+## Display profile and synchronization
 
-Профиль — ключ `<width>x<height>_DPI<first>_<16 hex>`, посчитанный из полных
-прямоугольников и DPI мониторов; порядок и физические ID на ключ не влияют.
-Готовое полотно: PNG, у которого `Ready=1`, `Version=2`, размеры совпадают с профилем,
-а SHA-256 файла равен `OutputHash` из рецепта.
+The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. A ready canvas is a PNG with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`.
 
-| Состояние | Действие |
+| State | Action |
 |---|---|
-| Полотно готово и уже применено | **None** |
-| Полотно готово, применено другое (наш PNG другого профиля или чужое) | **Adopt** |
-| Полотна нет, применён наш PNG, рецепт пригоден | **Regenerate** |
-| Полотна нет, применён наш PNG, рецепта нет или исходник пропал | **Clear** |
-| Ничего не применено, полотна нет | **None** |
-| Применено чужое изображение, полотна нет | **None** (чужой выбор не перезаписывается) |
+| Canvas ready and already applied | **None** |
+| Canvas ready, another image is applied (our PNG for another profile or a foreign image) | **Adopt** |
+| Canvas missing, our PNG applied, recipe valid | **Regenerate** |
+| Canvas missing, our PNG applied, recipe missing or source unavailable | **Clear** |
+| Nothing applied, no canvas | **None** |
+| Foreign image applied, no canvas | **None** (do not overwrite the user's selection) |
 
-Платформенный хелпер следует той же таблице, но рендера в нём нет: в состоянии
-**Regenerate** он только снимает устаревшее значение, полотно строит `GlassSettings`.
+The platform helper follows the same table but does not render: in **Regenerate** it only removes the stale value; `GlassSettings` generates the canvas.
 
-## Шум и лимиты
+## Noise and limits
 
-Каждый узор поставляется одним файлом, нарисованным чёрным (`#000000`): рисунок целиком
-в альфа-канале. Генератор заменяет RGB выбранным цветом и сохраняет альфу; слой шума
-накладывается **после** замощения как детерминированное ахроматическое поле
-`g ∈ [−1, 1]` в режиме `source-over` (straight BGRA).
+Each pattern is supplied as one black (`#000000`) file, with the entire pattern in alpha. The generator replaces RGB with the selected color while preserving alpha. Noise is added **after** tiling as a deterministic achromatic field `g ∈ [−1, 1]` in `source-over` mode (straight BGRA).
 
-| ID | Тип зерна | Распределение |
+| ID | Grain type | Distribution |
 |---|---|---|
-| `−1` | Без шума | пропуск генерации при любых значениях полей |
-| `0` | Мягкое | интерполяция равномерного поля, шаг `2 px` |
-| `1` | Плёночное | масштабы `2 px` и `1 px`, Box–Muller с ограничением `±2.5σ` |
-| `2` | Точечное | круглые зёрна в сетке `3 px`, субпиксельное покрытие `2×2` |
-| `3` | Блочное | квадратные фракции `2×2 px` без размытия границ |
-| `4` | Мелкозернистое | независимые пиксели 6 яркостей, `σ ≈ 52.83` |
+| `−1` | None | Skip generation regardless of field values |
+| `0` | Soft | Interpolated uniform field, `2 px` step |
+| `1` | Film | `2 px` and `1 px` scales; Box–Muller capped at `±2.5σ` |
+| `2` | Dotted | Circular grains on a `3 px` grid, `2×2` subpixel coverage |
+| `3` | Block | Square `2×2 px` fractions without edge blur |
+| `4` | Fine grain | Independent pixels, 6 intensity levels, `σ ≈ 52.83` |
 
-Растеризатор `SVG.NET 3.4.7` принимает только белый список (контуры, фигуры, группы,
-градиенты, `clipPath`); запрещены DTD, CSS, скрипты, шрифты, `image`, `use/href`,
-фильтры. Лимиты: `256 KiB`, 512 элементов, глубина 32; лимит холста — `16384 px` /
-33 554 432 px². В OpenGlass всегда уходит готовый PNG, не SVG.
+`SVG.NET 3.4.7` accepts a whitelist (paths, shapes, groups, gradients, `clipPath`). DTD, CSS, scripts, fonts, `image`, `use/href`, and filters are prohibited. Limits: `256 KiB`, 512 elements, depth 32; canvas limit `16384 px` / 33,554,432 px². OpenGlass always receives a finished PNG, never SVG.
 
-Для записи в общий каталог `Presets\Textured` нужны права **Modify**; установщик
-OpenGlass Resources их не выдаёт, reparse points отвергаются, при чтении рецепта
-проверяется SHA-256 результата.
+Writing to the shared `Presets\\Textured` directory requires **Modify** permission. The OpenGlass Resources installer does not grant it; reparse points are rejected, and the recipe's output SHA-256 is checked on read.
 
-Источник: [docs.html · раздел 13](https://glass-platform.ru/docs.html) · ← [12](12-build-signing) · [Главная](Home)
+Source: [docs.html · section 13](https://glass-platform.ru/docs.html) · ← [12](12-build-signing) · [Home](Home)

@@ -1,91 +1,108 @@
-# Ручной release checklist установщика
+# Manual installer release checklist
 
-Актуальный состав после installer stage PR #8. Это список действий, не отчёт об
-их прохождении. Результаты Windows записывать отдельно с commit/build, версиями
-Windows и продуктов, Setup/MSI/Inno logs. Не публиковать старые MSI с новым catalog.
+Current contents after installer-stage PR #8. This is a list of actions, not a
+report that they passed. Record Windows results separately with commit/build,
+Windows and product versions, and Setup/MSI/Inno logs. Do not publish old MSIs with
+a new catalog.
 
-## 1. Сборка и состав
+## 1. Build and contents
 
-- [ ] Зафиксировать commit, версию bundle и версии каждого MSI/Setup. Очистить
-  неоднозначность старых артефактов: наличие EXE от прошлого build не означает успех.
-- [ ] Собрать необходимые Release Native/platform/Settings x64 и x86, shell DLL/host/MSIX.
-  Использовать зависимости и команды из [README](../README.md). При первой ошибке остановиться.
-- [ ] **Resources — только Release|x64**: `GlassSetup/msi/OpenGlassResources-x64.wixproj`.
-  Никогда не выбирать этот проект в solution Release|x86. Проверить graphics-only staging.
-- [ ] После обеих архитектур helpers собрать GlassUnins, затем GlassSetup
-  (C++ проекты Release|Win32, solution-target mapping x86). Упаковывается актуальный Unins.
-- [ ] В `Build/GlassSetup/Release`: `GlassSetup.exe`, `Glass-x64.msi`, `Glass-x86.msi`,
-  `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `OpenGlassResources-x64.msi`.
-  Пять first-party MSI, не шесть; собственного OpenGlass MSI больше нет.
-- [ ] OG — отдельный официальный `OpenGlassSetup.Signed.exe` из upstream release;
-  SUT — отдельный официальный upstream MSI. Не переподписывать и не включать их
-  в first-party product catalog. VC++/WebView2 prerequisites — отдельные источники.
+- [ ] Record commit, bundle version, and version of each MSI/Setup. Resolve ambiguity
+      from old artifacts: an EXE from a previous build does not indicate success.
+- [ ] Build required Release Native/platform/Settings x64 and x86, shell DLL/host/MSIX.
+      Use dependencies and commands from the [README](../README.md). Stop at the
+      first error.
+- [ ] **Resources is Release|x64 only**: `GlassSetup/msi/OpenGlassResources-x64.wixproj`.
+      Never select this project in solution Release|x86. Check graphics-only staging.
+- [ ] After building the helpers for both architectures, build GlassUnins and then
+      GlassSetup (C++ projects Release|Win32, solution-target mapping x86). Package
+      the current Unins.
+- [ ] In `Build/GlassSetup/Release`: `GlassSetup.exe`, `Glass-x64.msi`,
+      `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`,
+      `OpenGlassResources-x64.msi`. Five first-party MSIs, not six; there is no
+      custom OpenGlass MSI anymore.
+- [ ] OG is the separate official `OpenGlassSetup.Signed.exe` from the upstream
+      release; SUT is a separate official upstream MSI. Do not re-sign or include
+      them in the first-party product catalog. VC++/WebView2 prerequisites use
+      separate sources.
 
-## 2. Подпись и portable regression
+## 2. Signing and portable regression checks
 
-- [ ] Подписать актуальные first-party PE, Unins, Setup, shell MSIX и все пять MSI.
-  Выполнить `Shared/scripts/Test-GlassSignatures.ps1`; дополнительно убедиться,
-  что **Resources MSI** тоже проверен (старый список скрипта описывает четыре MSI).
-- [ ] Проверить совпадение сертификата с [docs/signing.md](../../docs/signing.md),
-  целостность подписей и срок действия. Не считать один CN доказательством.
-- [ ] Self-signed first-party controller/MSI: точный signer запущенного Setup +
-  WinVerifyTrust success или **только** `CERT_E_UNTRUSTEDROOT` (0x800B0109).
-  Отсутствие подписи, bad digest, другой signer, chaining/expiry/revocation запрещены.
-  Для этой проверки не импортировать root и не отключать trust gates.
-- [ ] Не смешивать политику Glass с upstream: скачанный OG EXE требует полноценной
-  доверенной подписи ожидаемого publisher. Ограниченное unsigned-исключение относится
-  только к защищённому зарегистрированному установленному Inno-деинсталлятору;
-  оно не распространяется на downloads или повреждённые подписанные файлы.
-- [ ] `python3 GlassSetup/tests/run_mocks.py` — все portable mocks, отчёт и логи,
-  ненулевой exit при failure/timeout. Затем `python3 GlassSetup/tests/verify_resources.py`
-  и `git diff --check`. Browser/DOM tests выполнить отдельно в подходящей среде.
-  Это не MSVC/WiX/Windows acceptance.
+- [ ] Sign current first-party PEs, Unins, Setup, shell MSIX, and all five MSIs.
+      Run `Shared/scripts/Test-GlassSignatures.ps1`; also verify that the
+      **Resources MSI** is checked (the script's old list covers four MSIs).
+- [ ] Check the certificate thumbprint against [docs/signing.md](../../docs/signing.md),
+      signature integrity, and expiration. A matching CN alone is not proof.
+- [ ] Self-signed first-party controller/MSI: exact signer match with the running
+      Setup plus WinVerifyTrust success, or **only** `CERT_E_UNTRUSTEDROOT`
+      (0x800B0109). Missing signature, bad digest, different signer, chaining,
+      expiry, or revocation failures are forbidden. Do not import the root or disable
+      trust gates for this check.
+- [ ] Do not conflate Glass policy with upstream policy: downloaded OG EXE requires
+      a fully trusted signature from the expected publisher. The limited unsigned
+      exception applies only to a protected, registered installed Inno uninstaller;
+      it does not apply to downloads or damaged signed files.
+- [ ] Run `python3 GlassSetup/tests/run_mocks.py` — all portable mocks; report and
+      logs must be produced, with nonzero exit on failure/timeout. Then run
+      `python3 GlassSetup/tests/verify_resources.py` and `git diff --check`. Run
+      browser/DOM tests separately in a suitable environment. These do not replace
+      MSVC/WiX/Windows acceptance.
 
-## 3. Catalog и публикация
+## 3. Catalog and publication
 
-Порядок загрузки, частичное обновление и заметки релиза —
-[release-publish.md](release-publish.md). `version.json` заливается последним.
+Upload order, partial updates, and release notes are described in
+[release-publish.md](release-publish.md). Upload `version.json` last.
 
-- [ ] Сгенерировать catalog **из финальных подписанных файлов одного build**:
+- [ ] Generate the catalog **from the final signed files of one build**:
 
 ```powershell
 .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag <release-tag> -IncludeSetup `
   -Products platform64,platform32,settings64,settings32,openglassResources
 ```
 
-- [ ] Проверить пять product entries, Setup version, точные filenames, SHA-256,
-  размеры и allowlisted URLs. Resources нужно указать явно: default Products — четыре.
-  Не брать version.json от нового build, а MSI от предыдущего.
-- [ ] Загрузить пять first-party MSI и Setup, затем version.json последним.
-  Для частичной публикации применять `-BaseManifest`, не терять остальные entries.
-  MSI, чей SHA-256 уже совпадает с релизом, повторно не заливать.
-- [ ] Скачать опубликованные файлы и заново сверить bytes/hash/version с catalog.
-  Проверить adjacent/cache/release resolution без подмены local version под remote.
+- [ ] Check the five product entries, Setup version, exact filenames, SHA-256,
+      sizes, and allowlisted URLs. Resources must be specified explicitly: default
+      Products contains four. Do not combine `version.json` from a new build with
+      MSIs from an earlier one.
+- [ ] Upload five first-party MSIs and Setup, then `version.json` last. For partial
+      publication use `-BaseManifest` and retain the other entries. Do not upload an
+      MSI again if its SHA-256 already matches the release.
+- [ ] Download the published files and recheck bytes/hash/version against the
+      catalog. Check adjacent/cache/release resolution without substituting a local
+      version for the remote one.
 
-## 4. Windows gate перед объявлением готовности
+## 4. Windows gate before declaring ready
 
-- [ ] Чистая VM **без доверия self-signed root**: initial controller publication,
-  равные server/local версии, online и offline запуск; нет цикла/двух окон/авто-MSI.
-- [ ] Обновление контроллера, Modify из Installed Apps и Settings, сохранение позиции
-  перемещённого окна, x64/x86 maintenance, отказ чужому/повреждённому controller.
-- [ ] На 26300 выбранный OG 3.0.2.3749: красная карточка/значок/предупреждение;
-  другие builds/версии и removal не получают ложный compatibility risk.
-  Accept all не выбирает OG/Resources, ручной выбор остаётся.
-- [ ] Fresh OG+Resources: Resources **до** запуска официального EXE. Resources
-  maintenance/removal работает и без OG. Одна папка OG не считается installation.
-- [ ] Removal keep/clean, обе архитектуры: shell-unregister barrier **до первого MSI**;
-  воспроизвести последний 45 s hang. No-wait notification — не доказательство исправления.
-- [ ] OG: explicit stop непосредственно перед Inno, подтверждение stopped и закрытие
-  handles. Отдельно 1072, timeout/access denied; при неуспехе Inno не запускать.
-  Default flags `/DELETEPRESETS /NODELETECONFIG`; согласие OG cleanup убирает
-  `/NODELETECONFIG`, Platform cleanup независимо. Без принудительного reboot/kill.
-- [ ] После MSI removal проверить отсутствие all-context MSI и ARP в обеих views,
-  немедленное обновление **уже открытого** Installed Apps, отсутствие рабочих stale
-  Modify/Uninstall. Не выдавать broadcast за доказательство обновления Settings.
-- [ ] Ошибка/отмена mixed plan: честное partial состояние, сохранённый recovery path;
-  успешный rollback не объявлять при sharing violation. Не удалять failed snapshot.
-- [ ] Расширенный fault/reboot/ACL matrix:
-  [controller-windows-acceptance.md](controller-windows-acceptance.md), только VM.
+- [ ] Clean VM **without a trusted self-signed root**: initial controller
+      publication, equal server/local versions, online and offline launch; no loop,
+      duplicate windows, or automatic MSI launch.
+- [ ] Controller update, Modify from Installed Apps and Settings, preservation of
+      moved-window position, x64/x86 servicing, and refusal of foreign/corrupt
+      controllers.
+- [ ] On build 26300, selected OG 3.0.2.3749: red card/icon/warning; other builds,
+      versions, and removal must not get a false compatibility risk. Accept all must
+      not select OG/Resources; manual selection remains available.
+- [ ] Fresh OG+Resources: install Resources **before** running the official EXE.
+      Resources maintenance/removal also works without OG. An OG folder alone is
+      not an installation.
+- [ ] Removal Keep/Clean, both architectures: shell-unregister barrier **before
+      the first MSI**; reproduce the final 45-second hang. A no-wait notification is
+      not proof of a fix.
+- [ ] OG: explicit stop immediately before Inno, confirm stopped state and closed
+      handles. Separately test 1072 and timeout/access denied; do not launch Inno on
+      failure. Default flags `/DELETEPRESETS /NODELETECONFIG`; consent to OG cleanup
+      removes `/NODELETECONFIG`, independently of Platform cleanup. No forced
+      reboot/kill.
+- [ ] After MSI removal, check absence of all-context MSI and ARP in both views,
+      immediate refresh of **already-open** Installed Apps, and no active stale
+      Modify/Uninstall commands. Do not treat a broadcast as proof that Settings
+      refreshed.
+- [ ] Mixed-plan error/cancellation: accurately report partial state and retain
+      the recovery path; do not claim successful rollback after a sharing violation.
+      Do not delete a failed snapshot.
+- [ ] Extended fault/reboot/ACL matrix:
+      [controller-windows-acceptance.md](controller-windows-acceptance.md), VM only.
 
-Доверие для compact shell MSIX — отдельное явное согласие на TrustedPeople.
-Controller self-signed исключение его не подразумевает, root store не меняет.
+Trust for the compact shell MSIX requires separate explicit consent to
+TrustedPeople. The controller's self-signed exception does not imply it and does
+not modify the root store.

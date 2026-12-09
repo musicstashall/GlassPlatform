@@ -1,320 +1,326 @@
 # UICompat — CoreWindow / Notification Center / Start / Search
 
-Документ описывает `UICompat.dll`: XAML-патчинг **Notification Center**, **Quick Settings**, **toast** (SEH), **Пуск** и **Поиск** через IXDE на `Windows.UI.Xaml` (UWP). HWND: `Windows.UI.Core.CoreWindow` (SEH / SMEH / SearchHost) и `ControlCenterWindow` (ShellHost 24H2+).
+This document describes `UICompat.dll`: XAML patching for **Notification Center**,
+**Quick Settings**, **toast** (SEH), **Start**, and **Search** through IXDE on
+`Windows.UI.Xaml` (UWP). HWNDs: `Windows.UI.Core.CoreWindow` (SEH / SMEH /
+SearchHost) and `ControlCenterWindow` (ShellHost 24H2+).
 
-Краткий контракт и реестр paint: [TaskbarBorders.md](TaskbarBorders.md) (секция CoreWindow).  
-Модуль: [README.md](../README.md).  
-Выгрузка GlassCompat: [GlassCompat-unload.md](GlassCompat-unload.md).
+Brief contract and paint registry: [TaskbarBorders.md](../../TaskbarCompat/docs/TaskbarBorders.md) (CoreWindow
+section).
+Module: [README.md](../README.md).
+GlassCompat unload: [GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md).
 
-> **Не путать:** «NC» здесь — **Notification Center** (Action Center / Control Center). Flyout **NC-рамка** (non-client GDI) — отдельный гайд [FlyoutBorderPaintOrder.md](FlyoutBorderPaintOrder.md).
+> **Do not confuse:** “NC” here means **Notification Center** (Action Center / Control
+> Center). The flyout **NC border** (non-client GDI) has a separate guide:
+> [FlyoutBorderPaintOrder.md](../../GlassCore/docs/FlyoutBorderPaintOrder.md).
 
-## Зачем отдельная DLL
+## Why a separate DLL
 
-| Модуль | HWND / surface | Runtime |
+| Module | HWND / surface | Runtime |
 |--------|----------------|---------|
 | TaskbarCompat | `Shell_*TrayWnd` island | explorer, WinUI IXDE |
 | ExplorerCompat | Cabinet / popup islands | explorer |
 | **UICompat** | `CoreWindow` / `ControlCenterWindow` | SEH / ShellHost / SMEH / SearchHost |
 
-NC/Start/Search-surface **не** субклассируется. Патч — только Visual Tree (TAP + VTC), как Windhawk NC / Start Menu Styler.
+NC/Start/Search surfaces are **not** subclassed. Patching uses only the Visual Tree (TAP + VTC), as in Windhawk NC / Start Menu Styler.
 
-## Процессы
+## Processes
 
-| Exe | HWND | Surface | Remote inject (хост) |
+| Exe | HWND | Surface | Remote injection (host) |
 |-----|------|---------|----------------------|
-| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | NC / Calendar / Control / toast | **да** (PLM thaw) |
-| `ShellHost.exe` | `ControlCenterWindow` | Quick Settings / Control (Win11 24H2+) | **да** (без PLM thaw) |
-| `StartMenuExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | Start | **да** (PLM thaw; TAP на UI-потоке) |
-| `SearchHost.exe` / `SearchApp.exe` | `Windows.UI.Core.CoreWindow` | Search | **да** (PLM thaw; TAP на UI-потоке, defer PostMessage) |
+| `ShellExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | NC / Calendar / Control / toast | **yes** (PLM thaw) |
+| `ShellHost.exe` | `ControlCenterWindow` | Quick Settings / Control (Win11 24H2+) | **yes** (no PLM thaw) |
+| `StartMenuExperienceHost.exe` | `Windows.UI.Core.CoreWindow` | Start | **yes** (PLM thaw; TAP on the UI thread) |
+| `SearchHost.exe` / `SearchApp.exe` | `Windows.UI.Core.CoreWindow` | Search | **yes** (PLM thaw; TAP on the UI thread, defer via PostMessage) |
 
-Список remote inject: `IsCoreWindowHostExe` в `GlassCompat/src/CoreWindowHostInject.cpp`.  
+Remote-injection list: `IsCoreWindowHostExe` in `GlassCompat/src/CoreWindowHostInject.cpp`.
 PLM-freezable: `IsPlmFreezableCwHostExe` (SEH + SMEH + SearchHost + SearchApp).
 
-Windhawk-parity: SEH → `CoreWindow`, ShellHost → `ControlCenterWindow`, Start/Search → `CoreWindow`; все — IXDE из `Windows.UI.Xaml.dll` (не FrameworkUdk / не Microsoft.UI.Xaml).
+Windhawk parity: SEH → `CoreWindow`, ShellHost → `ControlCenterWindow`, Start/Search → `CoreWindow`; all use IXDE from `Windows.UI.Xaml.dll` (not FrameworkUdk or Microsoft.UI.Xaml).
 
-## Threading-контракт TAP (критично)
+## TAP threading contract (critical)
 
-Два пути IXDE — **не смешивать**:
+There are two IXDE paths — **do not mix them**:
 
-| Путь | Процессы | Где IXDE | Advise | VTC фильтр |
+| Path | Processes | IXDE location | Advise | VTC filter |
 |------|----------|----------|--------|------------|
-| **NC** | SEH / ShellHost | **UI-поток** окна (`RunFromWindowThread`, как ShellSurface) | inline retry ×8 | `GetCurrentThreadId() == g_shellSurfaceThreadId` |
-| **ShellSurface** | SMEH / SearchHost / SearchApp | **UI-поток CoreWindow** (`UICompat_NotifyShellSurfaceWindow`) | **короткоживущий поток** | `GetCurrentThreadId() == g_shellSurfaceThreadId` |
+| **NC** | SEH / ShellHost | the window’s **UI thread** (`RunFromWindowThread`, as for ShellSurface) | inline retry ×8 | `GetCurrentThreadId() == g_shellSurfaceThreadId` |
+| **ShellSurface** | SMEH / SearchHost / SearchApp | **UI thread CoreWindow** (`UICompat_NotifyShellSurfaceWindow`) | **short-lived thread** | `GetCurrentThreadId() == g_shellSurfaceThreadId` |
 
-### Почему прежняя регрессия Start/Search закрыта
+### How the previous Start/Search regression was fixed
 
-Раньше Start/Search шли через NC-путь: `NotifyCoreWindow` с GlassGuiThread → IXDE на чужом STA → `OnVisualTreeChange` без фильтра tid → AV `0xC0000005` в `Windows.UI.Xaml.dll` + WerFault / PID-churn.
+Previously, Start/Search used the NC path: `NotifyCoreWindow` from GlassGuiThread → IXDE on another STA → `OnVisualTreeChange` without a thread-ID filter → AV `0xC0000005` in `Windows.UI.Xaml.dll` + WerFault / PID-churn.
 
-Исправление (модель Windhawk Start Menu Styler):
+Fix (following the Windhawk Start Menu Styler model):
 
-1. Marshal на поток CoreWindow: `WH_CALLWNDPROC` + `SendMessageTimeoutW` с приватным зарегистрированным сообщением (`RunFromWindowThread`).
-2. **SearchHost**: синхронный init слишком ранний — defer через `PostMessage` + `WH_GETMESSAGE`.
-3. CAS `g_shellSurfaceThreadId` → `InitializeXamlDiagnosticsEx` **на этом же потоке**; endpoint: `VisualDiagConnection1`, при `ERROR_NOT_FOUND` — перебор `VisualDiagConnection2..N`.
-4. `AdviseVisualTreeChange` с отдельного потока (иначе hang в `Advising::RunOnUIThread`).
-5. VTC: чужой tid → `S_OK` без `FromHandle`.
+1. Marshal to the CoreWindow thread: `WH_CALLWNDPROC` + `SendMessageTimeoutW` with a private registered message (`RunFromWindowThread`).
+2. **SearchHost**: synchronous initialization is too early — defer it using `PostMessage` + `WH_GETMESSAGE`.
+3. CAS `g_shellSurfaceThreadId` → `InitializeXamlDiagnosticsEx` **on this same thread**; endpoint: `VisualDiagConnection1`, on `ERROR_NOT_FOUND` — try each in turn `VisualDiagConnection2..N`.
+4. `AdviseVisualTreeChange` from a separate thread (otherwise it hangs in `Advising::RunOnUIThread`).
+5. VTC: a foreign thread ID → `S_OK` without `FromHandle`.
 
-NC (SEH/ShellHost) переведён на тот же UI-thread IXDE: иначе `CatchUpExistingNcPanels` на STA видел `Window::Current()==nullptr` → патч QS только со 2-го показа.
+NC (SEH/ShellHost) also uses UI-thread IXDE; otherwise `CatchUpExistingNcPanels` on the STA would see `Window::Current()==nullptr` → QS would be patched only on the second display.
 
-### Pre-show NC (SEH) и ранний QS (ShellHost)
+### Pre-show NC (SEH) and early QS (ShellHost)
 
-Цель: Apply **до** первого пользовательского SHOW (cloaked OK), первый кадр уже с кастомом.
+Goal: apply **before** the first user-visible SHOW (cloaked is OK), so the first frame already has the customization.
 
-| Поверхность | Триггер | Defer / retry |
+| Surface | Trigger | Defer / retry |
 |-------------|---------|----------------|
-| **NC (SEH)** | HR16 `PostRemoteAttachExisting` → `AttachExisting` (HWND сортируются по `cy` desc) → UI-thread IXDE → CatchUp + Apply | `cy < 600` (toast/1×1) → Defer; затем поиск tall `CoreWindow` (`cy ≥ 600`) и retry. **Не** `Sleep(500)` на Advise (давал late custom после uncloak). |
-| **QS (ShellHost)** | тот же HR16 / Attach; IXDE **только** с `ControlCenterWindow` | sibling `CoreWindow` и `ControlCenterWindow` с `cx/cy ≤ 0` → Defer; retry на sized `ControlCenterWindow` (LOCATIONCHANGE / SHOW / delayed enum). |
+| **NC (SEH)** | HR16 `PostRemoteAttachExisting` → `AttachExisting` (HWNDs are sorted by descending `cy`) → UI-thread IXDE → CatchUp + Apply | `cy < 600` (toast/1×1) → Defer; then search for a tall `CoreWindow` (`cy ≥ 600`) and retry. Do **not** use `Sleep(500)` for Advise (caused late customization after uncloaking). |
+| **QS (ShellHost)** | the same HR16 / Attach; IXDE **only** with `ControlCenterWindow` | a sibling `CoreWindow` or `ControlCenterWindow` with `cx/cy ≤ 0` → Defer; retry when `ControlCenterWindow` has a nonzero size (LOCATIONCHANGE / SHOW / delayed enum). |
 
-- EffectType **не** подменять (Acrylic `4` остаётся AcrylicBrush; не форсировать Blur).
-- Host `CatchUpCoreWindowsForPids` под H47 (`if (false)`) — **не** включать вслепую (storm / host AV).
-- SEH delayed CatchUp после Advise: короткий повтор **50 ms** (CATCHUP+REAPPLY), не 500.
+- Do **not** substitute EffectType (Acrylic `4` remains AcrylicBrush; do not force Blur).
+- Host `CatchUpCoreWindowsForPids` under H47 (`if (false)`) — do **not** enable blindly (storm / host AV).
+- SEH delayed CatchUp after Advise: short retry **50 ms** (CATCHUP+REAPPLY), not 500 ms.
 
-### Конфликт XAML Diagnostics
+### XAML Diagnostics conflict
 
-Потребитель IXDE в процессе — **один**. Одновременный Windhawk Start Menu Styler / TranslucentTB / другой TAP в том же SMEH/SearchHost → конфликт (как у Taskbar Styler).
+There can be only **one** IXDE consumer in a process. Running Windhawk Start Menu Styler / TranslucentTB / another TAP in the same SMEH/SearchHost causes a conflict (as with Taskbar Styler).
 
-## Слои (сверху вниз)
+## Layers (top to bottom)
 
 ```
 GlassCompat host (rundll32)
   ├── ACL peer DLL (ALL APPLICATION PACKAGES)
   ├── CoreWindowHostInject::Refresh
-  │     ├── SEH не CreateProcess (AppX cold-start → FailFast); inject при живом SEH
+  │     ├── SEH not CreateProcess (AppX cold-start → FailFast); inject while SEH is running
   │     ├── PLM thaw: IPackageDebugSettings EnableDebugging + Resume
   │     ├── CreateRemoteThread(LoadLibrary GlassCompat)
   │     ├── RemoteBootstrap → GlassGuiThread (+ UICompat eager)
   │     ├── process-wide SetWinEventHook(INCONTEXT, pid)
   │     └── Post AttachExisting / REMOTE_SHOW (cloaked OK)
   └── Stop: Unhook → HostShutdown → ForceUnloadResiduals
-        ├── remote UICompat_Shutdown только если schedulable (thaw+probe)
+        ├── remote UICompat_Shutdown only if schedulable (thaw+probe)
         ├── PLM Resume
         ├── Signal unload
-        └── DisableDebugging только если DLL уже снята
+        └── DisableDebugging only if the DLL has already been unloaded
 
 WndCompat
   ├── WindowClassifier: CoreWindow → ShellNotificationCore | ShellStartMenuCore
-  ├── GlassAttachGate: surface только в host-процессе
+  ├── GlassAttachGate: surface only in the host process
   └── CoreWindowHost_Attach → NotifyCoreWindow | NotifyShellSurfaceWindow
 
 UICompat
-  ├── NC: NotifyCoreWindow → UI-thread IXDE (как ShellSurface) → TAP
-  ├── ShellSurface: NotifyShellSurfaceWindow → IXDE на UI-потоке → TAP
+  ├── NC: NotifyCoreWindow → UI-thread IXDE (as for ShellSurface) → TAP
+  ├── ShellSurface: NotifyShellSurfaceWindow → IXDE on the UI thread → TAP
   ├── UiVisualTreeWatcher → panel registries
   ├── NotificationCenterPanelRegistry
-  ├── NcMenuFlyoutPanelRegistry (контекстное меню NC/QS + Пуск + Поиск)
-  ├── JumpListPanelRegistry (Jump List кнопок трея в SEH)
-  └── ShellSurfacePanelRegistry (Пуск + Поиск)
+  ├── NcMenuFlyoutPanelRegistry (context menu NC/QS + Start + Search)
+  ├── JumpListPanelRegistry (Jump List taskbar buttons in SEH)
+  └── ShellSurfacePanelRegistry (Start + Search)
 ```
 
-## Notification Center — что патчится
+## Notification Center — patched elements
 
-| Элемент | Патч |
+| Element | Patch |
 |---------|------|
 | `NotificationCenterGrid` | `Background`, `BorderBrush` / `BorderThickness`, `CornerRadius` |
-| `CalendarCenterGrid` | то же |
-| `ControlCenterRegion` | то же (Quick Settings в ShellHost) |
-| `MediaTransportControlsRegion` | Backdrop + Border*/CornerRadius (видимый бэкдроп медиа-карточки) |
-| `MediaTransportControlsRoot` | Background → Transparent (Windhawk); рамка/углы на Region, не на Root |
-| L1 outer `Border` | Visibility Collapsed при borderless (если найден `L1Grid`; на части сборок отсутствует) |
-| `MenuFlyoutPresenter` (popup host) | дочерний `Border`: Backdrop + Border* + CornerRadius; Presenter Background → Transparent |
+| `CalendarCenterGrid` | same |
+| `ControlCenterRegion` | same (Quick Settings in ShellHost) |
+| `MediaTransportControlsRegion` | Backdrop + Border*/CornerRadius (visible backdrop of the media card) |
+| `MediaTransportControlsRoot` | Background → Transparent (Windhawk); border/corners on Region, not Root |
+| L1 outer `Border` | Visibility Collapsed for borderless mode (if found `L1Grid`; absent in some builds) |
+| `MenuFlyoutPresenter` (popup host) | child `Border`: Backdrop + Border* + CornerRadius; Presenter Background → Transparent |
 | `Border#JumpListRestyledAcrylic` | Backdrop + Border* + CornerRadius; companion `JumpListAcrylic` → Transparent |
 
-### Apply / Reapply (NC·QS) — не плодить Acrylic и не «залипать» на stock
+### Apply / Reapply (NC·QS) — avoid duplicate Acrylic and getting stuck with stock styling
 
-| Правило | Зачем |
+| Rule | Reason |
 |---------|--------|
-| `keepExistingBg`: повторный Register/Reload **не** создаёт новый `AcrylicBrush`, если effect/tint те же | иначе compositor Backdrop reconnect → поздний визуальный кастом |
-| **Исключение:** `MediaTransportControlsRegion` — keep **выкл.** (shell часто перетирает BG) | иначе карточка остаётся stock при живом `bgPatched` |
-| `PropertyChanged(Background)` на `NotificationCenterGrid` / `CalendarCenterGrid` / `ControlCenterRegion` / `MediaTransportControlsRegion`: чужой сброс → сброс keep + `PostReapplyIfActive` | shell overwrite (QS / календарь после темы) |
-| Reload UICompat: только `UpdateSettings` / Reapply — **без** ClearValue-Recapture | Recapture на общем Reload ломает Binding/originals → залипший QS, Stop `noOrig`, Search Invisible |
-| Theme (`UiThemeBrushRefresh`): `RefreshBrushesAfterThemeChange` — invalidate keep + новый brush; **не** live ClearValue | live кастом после visual style |
-| Theme → Stop: NC `clearOnRestore=true` на BG/BorderBrush; ShellSurface VTS3 ClearProperty BG; Menu ClearValue BG | иначе Stop `SetValue` concrete brush **старой** темы (лог clearOnRestore=0 после theme) |
+| `keepExistingBg`: repeated Register/Reload **does not** create a new `AcrylicBrush`, when the effect/tint are unchanged | otherwise, a compositor Backdrop reconnect causes late visual customization |
+| **Exception:** `MediaTransportControlsRegion` — keep **disabled** (the shell often overwrites the background) | otherwise, the card remains stock despite `bgPatched` being set |
+| `PropertyChanged(Background)` on `NotificationCenterGrid` / `CalendarCenterGrid` / `ControlCenterRegion` / `MediaTransportControlsRegion`: external reset → reset keep + `PostReapplyIfActive` | shell overwrite (QS / calendar after a theme change) |
+| UICompat Reload: only `UpdateSettings` / Reapply — **no** ClearValue-Recapture | Recapture during a general Reload breaks bindings/original values → QS stuck in the customized state, Stop `noOrig`, Search Invisible |
+| Theme (`UiThemeBrushRefresh`): `RefreshBrushesAfterThemeChange` — invalidate keep + new brush; **not** live ClearValue | live customization after visual-style change |
+| Theme → Stop: NC `clearOnRestore=true` for BG/BorderBrush; ShellSurface VTS3 ClearProperty BG; Menu ClearValue BG | otherwise Stop `SetValue` concrete brush from the **old** theme (log shows clearOnRestore=0 after the theme change) |
 
 ### Context menu / MenuFlyout (NC/QS/Start) + Search WebView menus
 
-Контекстные меню центра уведомлений, Quick Settings и Пуска (напр. «Выключение») живут в HWND `Xaml_WindowedPopupClass` (заголовок часто `PopupHost`). Патч — **XAML** `CreateBackdropBrush` / `Tray\Xaml\EffectType` через `NcMenuFlyoutPanelRegistry` (донор: `MenuFlyoutPresenter > Border`).
+Context menus for Notification Center, Quick Settings, and Start (for example, “Power”) live in the HWND `Xaml_WindowedPopupClass` (the window title is often `PopupHost`). Patching uses **XAML** `CreateBackdropBrush` / `Tray\Xaml\EffectType` through `NcMenuFlyoutPanelRegistry` (source: `MenuFlyoutPresenter > Border`).
 
-Меню **Поиска** — не `MenuFlyoutPresenter`, а DOM в WebView2 (`.contextMenu` / `#menuContainer`). Системная acrylic/blur-кисть над WebView2 не сэмплит swapchain (MS #7796/#8267); tint без blur делает меню нечитаемыми. Glass: `SearchWebViewPanelRegistry` — CSS `border` / `border-radius` из `Tray\Xaml\*`; системный контур снимается (`box-shadow:none`, чужой `border` → наш или `none`); фон и frosted fill (`::before` background) не трогаем, у `::before` синхронизируем radius.
+The **Search** menu is not `MenuFlyoutPresenter`, but a DOM in WebView2 (`.contextMenu` / `#menuContainer`). The system Acrylic/blur brush over WebView2 does not sample the swapchain (MS #7796/#8267); tint without blur makes the menu unreadable. Glass: `SearchWebViewPanelRegistry` — CSS `border` / `border-radius` from `Tray\Xaml\*`; remove the system outline (`box-shadow:none`, foreign `border` → ours or `none`); the background and frosted fill (`::before` background) are left untouched, on `::before` synchronize the radius.
 
-| Слой | Роль |
+| Layer | Role |
 |------|------|
-| `kHardList` | `Xaml_WindowedPopupClass` остаётся exempt (без Root/SWCA / DWM). |
+| `kHardList` | `Xaml_WindowedPopupClass` remains exempt (without Root/SWCA or DWM). |
 | VTC (NC/QS/Start) | `MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`. |
 | VTC (Search) | `HostedWebView*` / `WebView2` → `SearchWebViewPanelRegistry` (CSS). |
-| Цели XAML | Дочерний `Border`: Background / Border* / CornerRadius; **не** `GetElementVisual` на Presenter. |
-| Настройки | Общие `Tray\BorderDrawMode` + `Tray\Xaml\*`. |
-| Out of scope | Карточка пользователя (`FlyoutPresenter` / `UserTileButton`); системный blur внутри WebView-меню. |
+| XAML targets | Child `Border`: Background / Border* / CornerRadius; **not** `GetElementVisual` on Presenter. |
+| Settings | Shared `Tray\BorderDrawMode` + `Tray\Xaml\*`. |
+| Out of scope | User card (`FlyoutPresenter` / `UserTileButton`); system blur inside WebView menus. |
 | Restore | Stop / `paintPathXaml==false`; WebView — clear CSS. |
 
-Не путать с Tray MenuFlyout в explorer (`TaskbarCompat` / `TrayMenuFlyoutPanelRegistry`) и с toast (отключены).
+Do not confuse with the Explorer Tray MenuFlyout (`TaskbarCompat` / `TrayMenuFlyoutPanelRegistry`) or toast (disabled).
 
-**Исправления NcMenuFlyout (2026-08-20):**
+**NcMenuFlyout fixes (2026-08-20):**
 
-1. **Убран гейт canPatchBg** — кисть применяется всегда при `paintPathXaml`, независимо от наличия оригинального Background через VTS3.
-2. **Reuse слота при повторном handle** — RegisterPanel повторно использует существующий слот вместо создания нового, исправляет баг потери backdrop при втором показе меню "Выключение".
-3. **RestoreBackgroundVts3 в Unregister** — при hide (Remove VTC event) восстанавливается Background через VTS3 (SMEH), не только через ClearValue.
+1. **Removed the canPatchBg gate** — the brush is always applied when `paintPathXaml` is set, regardless of whether VTS3 captured an original Background.
+2. **Reuse the slot on a repeated handle** — RegisterPanel reuses the existing slot instead of creating one, fixes a backdrop-loss bug on the second display of the “Power” menu.
+3. **RestoreBackgroundVts3 in Unregister** — when hidden (Remove VTC event) restores Background through VTS3 (SMEH), not only through ClearValue.
 
 ### ToolTip (Start/Search)
 
-Тултипы в окне Пуска и Поиска живут в HWND `Xaml_WindowedPopupClass` (WUX `ToolTip`). Патч через `ShellTooltipPanelRegistry` (донор: `TrayTooltipPanelRegistry` из TaskbarCompat).
+Tooltips in Start and Search live in the HWND `Xaml_WindowedPopupClass` (WUX `ToolTip`). Patched through `ShellTooltipPanelRegistry` (source: `TrayTooltipPanelRegistry` from TaskbarCompat).
 
-| Слой | Роль |
+| Layer | Role |
 |------|------|
 | VTC | `Windows.UI.Xaml.Controls.ToolTip` → `ShellTooltipPanelRegistry`. |
-| Цели | ToolTip: Background / Border* / CornerRadius / Shadow=null; innerBorder (первый Border в шаблоне) → Transparent (анти-двойной blur). |
-| VTS3 | SMEH: CornerRadius через `IVisualTreeService3` (WinRT get → fail-fast); SearchHost — WinRT напрямую. |
-| Настройки | `Tray\BorderDrawMode` + `Tray\Xaml\Tooltip\*` (fallback на `Tray\Xaml\*`). AppContainer: snapshot `Local\GlassPlatform.TrayXamlPolicy.v4` (v3→v4: +20 байт tooltip slot, 88→108). |
-| Углы | `XamlPopupCornerRadiusDip` + толщина панели; CornerRadius после `TipLayoutReady`. |
-| Tid | Add на том же UI-потоке, что Start/Search ShellSurface. |
+| Targets | ToolTip: Background / Border* / CornerRadius / Shadow=null; innerBorder (the first Border in the template) → Transparent (to prevent double blur). |
+| VTS3 | SMEH: CornerRadius via `IVisualTreeService3` (WinRT get → fail-fast); SearchHost uses WinRT directly. |
+| Settings | `Tray\BorderDrawMode` + `Tray\Xaml\Tooltip\*` (fall back to `Tray\Xaml\*`). AppContainer: snapshot `Local\GlassPlatform.TrayXamlPolicy.v4` (v3→v4: +20 bytes for the tooltip slot, 88→108). |
+| Corners | `XamlPopupCornerRadiusDip` + panel thickness; CornerRadius after `TipLayoutReady`. |
+| Thread ID | Add on the same UI thread as Start/Search ShellSurface. |
 
-**Требует перезапуска GlassPlatform после сборки:** v4 mapping создаётся только при старте хоста; старый v3 mapping без tooltip slot отклоняется клиентом по несовпадению версии.
+**Restart GlassPlatform after building:** v4 mapping is created only when the host starts; the old v3 mapping without a tooltip slot is rejected by the client due to a version mismatch.
 
-### Jump List (кнопки панели задач, SEH)
+### Jump List (taskbar buttons, SEH)
 
-ПКМ по кнопкам приложений на трее — Jump List в `ShellExperienceHost.exe` (`CoreWindow`). Донор: Windhawk NC Styler / TranslucentShell (`Border#JumpListRestyledAcrylic`). Только chrome (backdrop / углы / тинт / бордюр); item/hover/`JumpViewUI.*` VisualState не патчатся. Не путать с Tray MenuFlyout в explorer.
+Right-clicking taskbar app buttons opens the Jump List in `ShellExperienceHost.exe` (`CoreWindow`). Source: Windhawk NC Styler / TranslucentShell (`Border#JumpListRestyledAcrylic`). Chrome only (backdrop / corners / tint / border); item/hover/`JumpViewUI.*` VisualState are not patched. Do not confuse with the Explorer Tray MenuFlyout.
 
-| Слой | Роль |
+| Layer | Role |
 |------|------|
 | VTC | `Border#JumpListRestyledAcrylic` → `JumpListPanelRegistry`. |
-| Цели | Background / Border* / CornerRadius / Shadow=null; companion `Border#JumpListAcrylic` → Transparent. |
-| Tid | Add на чужом STA (относительно NC tid) — **без** adopt NC tid. |
-| Настройки | Общие `Tray\BorderDrawMode` + `Tray\Xaml\*` (без новых ключей). |
-| Углы | `XamlPopupCornerRadiusDip` + толщина панели; CornerRadius после `SizeChanged`. |
-| IXDE | Process-wide VTC после подъёма с NC-sized CoreWindow (`ShouldDeferSehToastSizedIxde` не меняем). |
+| Targets | Background / Border* / CornerRadius / Shadow=null; companion `Border#JumpListAcrylic` → Transparent. |
+| Thread ID | Add on another STA (relative to the NC thread ID) — do **not** adopt the NC thread ID. |
+| Settings | Shared `Tray\BorderDrawMode` + `Tray\Xaml\*` (without new keys). |
+| Corners | `XamlPopupCornerRadiusDip` + panel thickness; CornerRadius after `SizeChanged`. |
+| IXDE | Process-wide VTC after initialization with an NC-sized CoreWindow (`ShouldDeferSehToastSizedIxde` do not change). |
 
-### Toast (всплывающее уведомление приложения, SEH)
+### Toast (app notification, SEH)
 
-**Статус Glass: кастомизация toast отменена** (2026-08-01). VTC съедает toast-имена (`toast_disabled`) без registry/apply — чтобы не ломать NC/QS и Stop SEH. Паритет с донором TranslucentShell / WindhawkBlur на toast **не** поддерживается. `ShouldDeferSehToastSizedIxde` остаётся: IXDE только с NC-sized CoreWindow, не с toast/1×1.
+**Glass status: toast customization was discontinued** (2026-08-01). VTC consumes toast names (`toast_disabled`) without registry/apply, to avoid breaking NC/QS or Stop SEH. Parity with TranslucentShell / WindhawkBlur for toast is **not** supported. `ShouldDeferSehToastSizedIxde` remains: IXDE only with an NC-sized CoreWindow, not with toast/1×1.
 
-### MediaTransport (QS) — Apply и Stop
+### MediaTransport (QS) — Apply and Stop
 
-**Apply (Windhawk-паритет):**
+**Apply (Windhawk parity):**
 
-- `MediaTransportControlsRoot` — только Transparent Background (не Blur/Acrylic на Root).
-- `MediaTransportControlsRegion` — кастомный Backdrop (`CreateBackdropBrush` / EffectType из `Tray\Xaml\*`).
-- Не писать `BorderThickness{0}` поверх Unset/Binding у media (ломает layout после Stop).
+- `MediaTransportControlsRoot` — Transparent Background only (not Blur/Acrylic on Root).
+- `MediaTransportControlsRegion` — custom Backdrop (`CreateBackdropBrush` / EffectType from `Tray\Xaml\*`).
+- Do not write `BorderThickness{0}` over Unset/Binding for media (breaks layout after Stop).
 
-**Restore Stop:**
+**Stop restoration:**
 
-- Снять chrome/backdrop; `InvalidateMeasure` / `InvalidateArrange` / `UpdateLayout` на Root и Region (и sibling).
-- `clearOnRestore` → `ClearValue(Background)`. Если у **Region** после ClearValue кисти нет / Solid A=0 (дыра вместо theme acrylic) — fallback `AcrylicBrush` с tint из реестра (лучше дыры).
-- Stop и live `paintPathXaml=false` — `RestoreSlotOnUiThread` (Win32 `ControlCenterWindow`), не только `CoreDispatcher.RunAsync` (закрытый QS не качает очередь). Live keepAlive: `clearRefs=false`. Перед restore на DWM — без `CaptureChrome`.
+- Remove chrome/backdrop; `InvalidateMeasure` / `InvalidateArrange` / `UpdateLayout` on Root and Region (and sibling).
+- `clearOnRestore` → `ClearValue(Background)`. If **Region** has no brush after ClearValue, or Solid A=0 (a hole instead of theme Acrylic), fall back `AcrylicBrush` using the registry tint (preferable to a hole).
+- Stop and live `paintPathXaml=false` — `RestoreSlotOnUiThread` (Win32 `ControlCenterWindow`), not only `CoreDispatcher.RunAsync` (a closed QS does not pump its queue). Live keepAlive: `clearRefs=false`. Before restoring to DWM — without `CaptureChrome`.
 
-### ShellHost QS — IXDE только с ControlCenterWindow
+### ShellHost QS — IXDE only with ControlCenterWindow
 
-В `ShellHost.exe` sibling `Windows.UI.Core.CoreWindow` (часто 1×1) **не** поднимает IXDE: иначе CAS tid крадётся при нулевом `ControlCenterWindow`, Advise идёт на пустое дерево, кастом QS — со 2-го SHOW.
+In `ShellHost.exe`, the sibling `Windows.UI.Core.CoreWindow` (often 1×1) **does not** initialize IXDE; otherwise CAS tid is captured when `ControlCenterWindow`, Advise runs against an empty tree, QS customization appears only on the second SHOW.
 
-IXDE стартует с **sized** `ControlCenterWindow` (`cx/cy > 1`): SHOW / `EVENT_OBJECT_LOCATIONCHANGE` / delayed retry после Defer на нулевом размере (см. Pre-show выше). AttachExisting при `cx/cy=0` сам по себе IXDE не поднимает.
+IXDE starts with **sized** `ControlCenterWindow` (`cx/cy > 1`): SHOW / `EVENT_OBJECT_LOCATIONCHANGE` / delayed retry after deferring at zero size (see Pre-show above). AttachExisting when `cx/cy=0` does not initialize IXDE by itself.
 
-### SEH AppContainer — host OOC forward
+### SEH AppContainer — host OOC forwarding
 
-Глобальный INCONTEXT часто доставляет CREATE/SHOW/FOREGROUND/**UNCLOAKED** CoreWindow в процесс хоста. Хост вызывает `NotifyRemoteCoreWindowShow` → post GUI Attach/Reapply в SEH (не early-return без forward).
+Global INCONTEXT often delivers CREATE/SHOW/FOREGROUND/**UNCLOAKED** CoreWindow to the host process. The host calls `NotifyRemoteCoreWindowShow` → posts GUI Attach/Reapply to SEH (do not return early without forwarding).
 
-## Start / Search — что патчится
+## Start / Search — patched elements
 
-Watcher обрабатывает только `Windows.UI.Xaml.Controls.Border` (или короткий тип `Border`) с точным именем из allow-list. Регистрация идёт по событиям VTC `Add`; если TAP подключился после построения дерева, выполняется catch-up обход `Window.Current`.
+The watcher handles only `Windows.UI.Xaml.Controls.Border` (or the short type `Border`) with an exact allow-list name. Registration occurs on VTC `Add`; if TAP connects after the tree is built, a catch-up traversal is performed over `Window.Current`.
 
-| Элемент | Роль | Патч |
+| Element | Role | Patch |
 |---------|------|------|
-| `Border#AcrylicBorder` | основной фон Пуск | Background + Border* + CornerRadius (на месте) |
-| `Border#AcrylicOverlay` | штатный overlay Пуск | `Visibility=Collapsed` |
-| `Border#AppBorder` | основной фон/рамка Поиск | Background + Border* + CornerRadius (на месте) |
-| `Border#LayerBorder` | штатный слой Поиск | `Visibility=Collapsed` |
-| `Border#DropShadow`, `dropshadow`, `RootGridDropShadow`, `StartDropShadow` | штатная тень | `Opacity=0` |
+| `Border#AcrylicBorder` | main Start background | Background + Border* + CornerRadius (in place) |
+| `Border#AcrylicOverlay` | default Start overlay | `Visibility=Collapsed` |
+| `Border#AppBorder` | main Search background/border | Background + Border* + CornerRadius (in place) |
+| `Border#LayerBorder` | default Search layer | `Visibility=Collapsed` |
+| `Border#DropShadow`, `dropshadow`, `RootGridDropShadow`, `StartDropShadow` | default shadow | `Opacity=0` |
 
-`Grid#BorderGrid`, `Grid#OuterBorderGrid` и `Border#AccentAppBorder` в текущий allow-list **не входят**. Их упоминание в прежней редакции документа было предварительной гипотезой; фактический дамп 24H2 показал рабочие Border-цели выше. Не добавлять Grid в этот путь без отдельного runtime proof: обращение к ним через текущую схему ранее давало AV/hang.
+`Grid#BorderGrid`, `Grid#OuterBorderGrid` and `Border#AccentAppBorder` are **not** in the current allow-list. Their mention in a previous version of this document was a preliminary hypothesis; the actual 24H2 dump confirmed the working Border targets listed above. Do not add Grid to this path without separate runtime proof: accessing them through the current approach previously caused AV/hang.
 
-### Версионная совместимость имён
+### Version compatibility of names
 
-Имена XAML не являются публичным контрактом Windows. Текущая реализация намеренно fail-closed:
+XAML names are not a public Windows contract. The current implementation intentionally fails closed:
 
-- известные имена и варианты регистра патчатся;
-- неизвестное имя или другой тип элемента пропускается без изменения дерева;
-- при переименовании `AcrylicBorder`/`AppBorder` в новой Windows кастом для соответствующей поверхности не применится, но UICompat не должен угадывать роль по произвольному соседнему Border;
-- parent-path сейчас не проверяется: если новый XAML-макет добавит другой `Border` с тем же известным именем, потребуется проверить дамп и сузить matcher, а не полагаться только на совпадение имени;
-- известные варианты имени тени уже перечислены отдельно.
+- known names and casing variants are patched;
+- unknown names or other element types are skipped without modifying the tree;
+- if `AcrylicBorder`/`AppBorder` is renamed in a newer Windows version, customization will not apply to the corresponding surface, UICompat must not guess the role from an arbitrary neighboring Border;
+- the parent path is not currently checked: if a new XAML layout adds another `Border` with the same known name, inspect a dump and narrow the matcher rather than relying on the name alone;
+- known shadow-name variants are already listed separately.
 
-Для поддержки нового build временно добавить узкий дамп `type + name + tid` в `OnVisualTreeChangeImpl` только для Start/Search, открыть Пуск и Поиск, зафиксировать реальные цели и их роли, затем:
+To support a new build, temporarily add a narrow dump `type + name + tid` in `OnVisualTreeChangeImpl` for Start/Search only, open Start and Search, record the actual targets and their roles, then:
 
-1. добавить подтверждённые имена в `IsShellSurfaceTargetName`;
-2. обновить `ShellSurfacePanelRegistry::ClassifyBorder`;
-3. проверить apply и Stop/DWM restore;
-4. удалить временный дамп до завершения задачи.
+1. add verified names to `IsShellSurfaceTargetName`;
+2. update `ShellSurfacePanelRegistry::ClassifyBorder`;
+3. verify apply and Stop/DWM restoration;
+4. remove the temporary dump before completing the task.
 
-**Ограничение Поиска:** XAML chrome — `AppBorder` / `LayerBorder` / тени + in-tree `MenuFlyoutPresenter > Border`; основное содержимое — WebView (CSS вне UICompat).
+**Search limitation:** XAML chrome — `AppBorder` / `LayerBorder` / shadows + in-tree `MenuFlyoutPresenter > Border`; the main content is WebView (CSS is outside UICompat).
 
-Источник настроек: `Tray\BorderDrawMode == XAML` + `Tray\Xaml\Popup\*` (NC/QS/Start/Search) / `Tray\Xaml\Menu\*` (MenuFlyout/JumpList) / `Tray\Xaml\Tooltip\*` (Start/Search ToolTip); отсутствие value → fallback на `Tray\Xaml\*`. AppContainer: snapshot `Local\GlassPlatform.TrayXamlPolicy.v4` (v3→v4: +20 байт tooltip slot, 88→108 байт).
+Settings source: `Tray\BorderDrawMode == XAML` + `Tray\Xaml\Popup\*` (NC/QS/Start/Search) / `Tray\Xaml\Menu\*` (MenuFlyout/JumpList) / `Tray\Xaml\Tooltip\*` (Start/Search ToolTip); missing value → fall back to `Tray\Xaml\*`. AppContainer: snapshot `Local\GlassPlatform.TrayXamlPolicy.v4` (v3→v4: +20 bytes for the tooltip slot, 88→108 bytes).
 
-Reload: `kReloadRenderFlagTaskbarXaml` → `UICompat_ReloadSettingsAndReapply` (`UpdateSettings` / Reapply). Visual style: `+ kReloadRenderFlagUiThemeBrushRefresh` → `UICompat_RefreshBrushesAfterThemeChange` (без ClearValue). Спящий процесс не обслужит семафор — при следующем SHOW Attach → reapply читает свежий map (**eventual consistency**, отдельный wake на reload не добавляем).
+Reload: `kReloadRenderFlagTaskbarXaml` → `UICompat_ReloadSettingsAndReapply` (`UpdateSettings` / Reapply). Visual style: `+ kReloadRenderFlagUiThemeBrushRefresh` → `UICompat_RefreshBrushesAfterThemeChange` (without ClearValue). A sleeping process will not service the semaphore — on the next SHOW Attach → reapply reads the latest map (**eventual consistency**, do not add a separate wake on reload).
 
-Перед первым патчем `ShellSurfacePanelRegistry` получает индексы свойств из `IVisualTreeService3::GetPropertyValuesChain`, сохраняет исходные значения через `GetProperty` + удерживаемый `IInspectable`. `chromeCaptured` ставится **только** если захвачено обязательное свойство (для `AppBorder`/`AcrylicBorder` — Background); иначе capture повторяется, Apply фона не выполняется. Restore — WinRT с captured `IInspectable` (тот же канал, что Apply). Опасные WinRT-геттеры свойств и `ClearProperty` здесь не использовать.
+Before the first patch `ShellSurfacePanelRegistry` gets property indices from `IVisualTreeService3::GetPropertyValuesChain`, saves original values using `GetProperty` + retained `IInspectable`. `chromeCaptured` is set **only** if the required property was captured (for `AppBorder`/`AcrylicBorder` — Background); otherwise capture is retried and background Apply is skipped. Restore uses WinRT with the captured `IInspectable` (the same channel as Apply). Do not use unsafe WinRT property getters or `ClearProperty` here.
 
 ## Attach / first frame
 
-1. Хост видит SEH/SMEH/SearchHost (часто **Paused** = PLM suspend) или ShellHost.
-2. PLM-freezable: `EnableDebugging` + `Resume` → Sleep-probe → remote LoadLibrary. ShellHost — без PLM thaw.
+1. The host detects SEH/SMEH/SearchHost (often **Paused**, meaning PLM-suspended) or ShellHost.
+2. PLM-freezable: `EnableDebugging` + `Resume` → Sleep-probe → remote LoadLibrary. ShellHost does not require PLM thaw.
 3. Bootstrap / DoInitialize: UICompat eager; **GlassCore skip**.
-4. `WM_GLASS_COREWINDOW_ATTACH_EXISTING` / OOC SHOW → `CoreWindowHost_Attach` (cloaked OK). Attach на **SHOW/FOREGROUND** (Create для `ControlCenterWindow` слишком ранний).
-5. NC (SEH/ShellHost): `UICompat_NotifyCoreWindow` → UI-thread IXDE (`RunFromWindowThread`, как ShellSurface) → TAP → VTC + catch-up на UI-потоке (`Window::Current` валиден).  
+4. `WM_GLASS_COREWINDOW_ATTACH_EXISTING` / OOC SHOW → `CoreWindowHost_Attach` (cloaked OK). Attach on **SHOW/FOREGROUND** (Create is too early for `ControlCenterWindow`).
+5. NC (SEH/ShellHost): `UICompat_NotifyCoreWindow` → UI-thread IXDE (`RunFromWindowThread`, as for ShellSurface) → TAP → VTC + catch-up on the UI thread (`Window::Current` is valid).
    Start/Search: `UICompat_NotifyShellSurfaceWindow` → UI-thread IXDE → TAP → VTC.
 
-Скрывать surface (`SW_HIDE` / `DWMWA_CLOAK`) **запрещено**.
+Hiding the surface (`SW_HIDE` / `DWMWA_CLOAK`) is **prohibited**.
 
 ## PLM / unload
 
-| Действие | API | Заметки |
+| Action | API | Notes |
 |----------|-----|---------|
 | Thaw | `IPackageDebugSettings::EnableDebugging` + `Resume` | SEH + SMEH + SearchHost/SearchApp |
-| Rest после inject | держать EnableDebugging до stop | иначе PLM снова freeze |
-| Rest после unload | `DisableDebugging` **только** если DLL снята | `Suspend` при stillLoaded замораживает FreeSelf |
-| ShellHost | без PLM pause/thaw | residual: Unhook → WM_NULL wake |
-| ForceUnload remote UICompat_Shutdown | thaw + `IsRemoteProcessSchedulable` (≤150 ms); не schedulable → **skip** remote (restore на path=1 StopEvent) | не раздувать бюджет 20s×N |
+| State after injection | keep EnableDebugging until stop | otherwise PLM freezes the process again |
+| State after unload | `DisableDebugging` **only** if the DLL has been unloaded | `Suspend` when stillLoaded freezes FreeSelf |
+| ShellHost | without PLM pause/thaw | residual: Unhook → WM_NULL wake |
+| ForceUnload remote UICompat_Shutdown | thaw + `IsRemoteProcessSchedulable` (≤150 ms); not schedulable → **skip** remote (restore on the path=1 StopEvent) | do not inflate the budget 20s×N |
 
-Windhawk injects at process create (CREATE_SUSPENDED + APC) — без PLM cycle. Glass — remote LoadLibrary в уже живущий процесс → нужен thaw.
+Windhawk injects at process creation (CREATE_SUSPENDED + APC) — without a PLM cycle. Glass uses remote LoadLibrary into an already-running process → thaw is required.
 
-## Shutdown UICompat
+## UICompat shutdown
 
-На CoreWindow-хостах:
+On CoreWindow hosts:
 
-1. `UICompat_Shutdown` (Unadvise panels, stop TAP), в конце `UICompat_StopXamlDiagnostics` — `ModuleThread::JoinAll(8000)`: ждём выхода всех фоновых потоков модуля (IXDE-install STA, retry SEH tall / ShellHost sized, Advise и delayed CatchUp из `UiTapSite`). Retry-потоки спят в `InterruptibleSleepMs` и просыпаются по `g_xamlStopRequested` за ≤50 мс.
-2. `FreeLibrary(UICompat)` без долгого `CoFreeUnusedLibraries`.
-3. При residual — `TryDropIxdeResidualModule`: GlassCompat пинит модуль на время опроса `UICompat_DebugComState` и **не** снимает остаточную ссылку, пока установлен бит 33 (живые `ModuleThread`) — каждый такой поток держит свою ссылку и снимет её сам через `FreeLibraryAndExitThread`.
-4. GlassCompat FreeSelf path=1 (GUI) **без** ожидания HostShutdown.
+1. `UICompat_Shutdown` (Unadvise panels, stop TAP), at the end `UICompat_StopXamlDiagnostics` — `ModuleThread::JoinAll(8000)`: wait for all module background threads to exit (IXDE-install STA, retry SEH tall / ShellHost sized, Advise and delayed CatchUp from `UiTapSite`). Retry threads sleep in `InterruptibleSleepMs` and wake on `g_xamlStopRequested` within ≤50 ms.
+2. `FreeLibrary(UICompat)` without a long `CoFreeUnusedLibraries`.
+3. If residual references remain — `TryDropIxdeResidualModule`: GlassCompat pins the module while polling `UICompat_DebugComState` and **does not** release the residual reference while bit 33 is set (live `ModuleThread` instances) — each such thread holds its own reference and releases it itself through `FreeLibraryAndExitThread`.
+4. GlassCompat FreeSelf path=1 (GUI) without waiting for HostShutdown.
 
-Фон: дамп ShellExperienceHost 26100 (01.11.2026) — retry-поток `ScheduleSehTallIxdeRetry` (`CreateThread`+`CloseHandle`, `Sleep(3000)`) проснулся после `FreeLibrary(UICompat)` → c0000005 по RIP в выгруженном образе. Stop ждал только флаг `g_installThreadActive` и не видел retry-потоки.
+Background: a dump ShellExperienceHost 26100 (01.11.2026) — retry thread `ScheduleSehTallIxdeRetry` (`CreateThread`+`CloseHandle`, `Sleep(3000)`) woke after `FreeLibrary(UICompat)` → c0000005 with RIP in the unloaded image. Stop waited only for the flag `g_installThreadActive` and did not account for retry threads.
 
 ## Anti-patterns
 
-- Root_Attach / SWCA на CoreWindow / ControlCenterWindow (держать exempt в `kHardList`).
-- GlassCore в SEH/ShellHost/SMEH/SearchHost.
-- `TerminateProcess` целевых процессов на stop.
-- Remote LoadLibrary в PLM-frozen процессе без thaw.
-- `Suspend` пакета до завершения FreeSelf.
-- Hide/cloak surface ради «первого кадра».
-- Ждать HostShutdown в GUI FreeSelf path=1 ([GlassCompat-unload.md](GlassCompat-unload.md)).
-- FrameworkUdk / Microsoft.UI.Xaml для этих HWND — стек UWP WUX.
-- Поднимать IXDE для Start/Search с чужого потока / без фильтра tid (регрессия H49).
-- Субклассировать CoreWindow ради marshal (только `WH_CALLWNDPROC` / PostMessage).
-- `Sleep(500)` в Advise / «подождать дерево» — late custom после uncloak; использовать tall HWND + короткий CatchUp (50 ms).
-- Голый `CreateThread`+`CloseHandle` в UICompat — поток переживает `FreeLibrary` (дамп SEH 26100). Только `ModuleThread::Start`; в retry-циклах `InterruptibleSleepMs` + `ShouldAbortInstall()` вместо `Sleep`.
-- Подмена EffectType Acrylic→Blur «ради первого кадра».
-- ClearValue-Recapture на UICompat Reload (общий TaskbarXaml) — только TaskbarCompat; UICompat = UpdateSettings/Reapply.
-- Вешать `UiThemeBrushRefresh` на GS commit / обычный XAML reload — theme force-rebrush только с host visual-style debounce.
-- IXDE с 1×1 `CoreWindow` sibling в ShellHost или с `ControlCenterWindow` нулевого размера.
-- `keepExistingBg` на `MediaTransportControlsRegion` — shell overwrite залипает; Region всегда переустанавливает brush.
+- Root_Attach / SWCA on CoreWindow / ControlCenterWindow (keep exempt in `kHardList`).
+- GlassCore in SEH/ShellHost/SMEH/SearchHost.
+- `TerminateProcess` target processes on stop.
+- Remote LoadLibrary into a PLM-frozen process without thaw.
+- `Suspend` the package until FreeSelf completes.
+- Hide/cloak surface for the sake of the “first frame”.
+- Wait for HostShutdown in GUI FreeSelf path=1 ([GlassCompat-unload.md](../../GlassCompat/docs/GlassCompat-unload.md)).
+- FrameworkUdk / Microsoft.UI.Xaml for these HWNDs — the UWP WUX stack.
+- Initialize IXDE for Start/Search from a foreign thread / without a thread-ID filter (regression H49).
+- Subclass CoreWindow for marshaling (only `WH_CALLWNDPROC` / PostMessage).
+- `Sleep(500)` in Advise / “wait for the tree” — late customization after uncloaking; use a tall HWND + short CatchUp (50 ms).
+- A bare `CreateThread`+`CloseHandle` in UICompat — the thread outlives `FreeLibrary` (the SEH 26100 dump). Use only `ModuleThread::Start`; in retry loops `InterruptibleSleepMs` + `ShouldAbortInstall()` instead of `Sleep`.
+- Do not substitute EffectType Acrylic→Blur “for the sake of the first frame”.
+- ClearValue-Recapture on UICompat Reload (shared TaskbarXaml) — TaskbarCompat only; UICompat = UpdateSettings/Reapply.
+- Do not attach `UiThemeBrushRefresh` to a GS commit or ordinary XAML reload — force a theme brush refresh only with the host visual-style debounce.
+- Do not initialize IXDE from a 1×1 `CoreWindow` sibling in ShellHost or from a zero-sized `ControlCenterWindow`.
+- Do not use `keepExistingBg` on `MediaTransportControlsRegion`: shell overwrites can leave it stuck; Region must always reapply the brush.
 
-## Связанный код
+## Related code
 
-| Путь | Роль |
+| Path | Role |
 |------|------|
 | `UICompat/xaml/NotificationCenterPanelRegistry.*` | NC apply/restore |
 | `UICompat/xaml/NcMenuFlyoutPanelRegistry.*` | NC/QS/Start/Search MenuFlyout apply/restore |
 | `UICompat/xaml/JumpListPanelRegistry.*` | Jump List chrome apply/restore |
 | `UICompat/xaml/ShellSurfacePanelRegistry.*` | Start/Search apply/restore |
-| `UICompat/xaml/ShellTooltipPanelRegistry.*` | Start/Search ToolTip apply/restore (VTS3 углы для SMEH) |
+| `UICompat/xaml/ShellTooltipPanelRegistry.*` | Start/Search ToolTip apply/restore (VTS3 corners for SMEH) |
 | `UICompat/xaml/SearchWebViewPanelRegistry.*` | Search WebView2 context menu CSS apply/restore |
-| `UICompat/xaml/UiVisualTreeWatcher.*` | обнаружение Grid/Border |
+| `UICompat/xaml/UiVisualTreeWatcher.*` | Grid/Border detection |
 | `UICompat/xaml/XamlDiagInit.*` | Notify NC / ShellSurface / IXDE |
-| `WndCompat/WinUiBridge/CoreWindowHost.*` | Attach без subclass |
+| `WndCompat/WinUiBridge/CoreWindowHost.*` | Attach without subclass |
 | `GlassCompat/src/CoreWindowHostInject.cpp` | remote inject / PLM / ForceUnload |
 | `GlassShared/.../RootBackdropPolicy` | host-process helpers / `kHardList` |
 | `GlassShared/include/GlassMessages.h` | `WM_GLASS_COREWINDOW_*` |

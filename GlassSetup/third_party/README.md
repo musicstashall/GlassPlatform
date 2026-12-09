@@ -1,6 +1,8 @@
 # SecureUxTheme (Glass payload)
 
-Бинарники из официального MSI [namazso/SecureUxTheme](https://github.com/namazso/SecureUxTheme) (x86/x64), для каталога `SecureUxTheme\` в MSI платформы. Обновление — распаковка `/a` соответствующего MSI в `SecureUxTheme\x86\` / `x64\`.
+Binaries from the official [namazso/SecureUxTheme](https://github.com/namazso/SecureUxTheme)
+MSIs (x86/x64), for the `SecureUxTheme\` directory in the platform MSI. To update,
+extract the corresponding MSI with `/a` into `SecureUxTheme\x86\` / `x64\`.
 
 # WebView2 SDK
 
@@ -13,6 +15,10 @@ Vendored from the official NuGet package:
 - `WebView2LoaderStatic.lib`: `build/native/x86/WebView2LoaderStatic.lib`
 - `LICENSE.txt`: the package license, unchanged.
 
-GlassSetup — **только x86 (Win32)**. Loader статически линкуется; `WebView2Loader.dll` рядом с exe не нужна.
+GlassSetup is **x86 (Win32) only**. The loader is statically linked;
+`WebView2Loader.dll` is not required beside the executable.
 
-The Microsoft Edge WebView2 **Runtime** is not vendored here. The current setup offers an online download when it is missing; it does **not** yet meet the original offline-Runtime goal. For current behaviour, build requirements and known gaps, see [GlassSetup/README.md](../README.md).
+The Microsoft Edge WebView2 **Runtime** is not vendored here. The current setup
+offers an online download when it is missing; it does **not** yet meet the original
+offline-Runtime goal. For current behavior, build requirements, and known gaps, see
+[GlassSetup/README.md](../README.md).

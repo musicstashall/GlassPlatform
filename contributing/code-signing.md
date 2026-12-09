@@ -1,119 +1,156 @@
-# Подпись сборок: ключ автора, смена ПК, восстановление
+# Build signing: author key, PC migration, and recovery
 
-Контракт для пользователей (что подписано, как проверить) — корневой `README.md`, раздел «Подпись сборок».
-Механика сборки — `Shared/GlassSign.targets` и `GlassSetup/README.md`. Здесь — действия владельца ключа.
+The user-facing contract (what is signed and how to verify it) is in the root
+`README.md`, “Build signing” section. Build mechanics are in
+`Shared/GlassSign.targets` and `GlassSetup/README.md`. This document covers
+operations by the key owner.
 
-## Что где лежит
+## What is stored where
 
 | | |
 |---|---|
-| Сертификат | `CN=Stanislav K.`, SHA-1 `A801E5F5F430D6D19164C856F79B8EFD23F83EB8`, действует до 2031-11-01 |
-| Закрытый ключ | только в хранилище Windows машины автора: `Cert:\CurrentUser\My\A801E5F5…3EB8` |
-| Резервная копия ключа | `DeveloperCodeSigning.pfx` (зашифрован паролем) — вне репозитория, на внешнем носителе/облаке; пароль хранится отдельно |
-| Публичная часть | `Shared/certs/DeveloperCodeSigning.cer` — в репозитории, секретов не содержит |
-| Пин отпечатка | `Shared/GlassSign.targets` → `<GlassSignThumbprint>` и таблица в `README.md` |
+| Certificate | `CN=Stanislav K.`, SHA-1 `A801E5F5F430D6D19164C856F79B8EFD23F83EB8`, valid through 2031-11-01 |
+| Private key | Only in the author's Windows machine certificate store: `Cert:\CurrentUser\My\A801E5F5…3EB8` |
+| Key backup | `DeveloperCodeSigning.pfx` (password-protected), outside the repository on external media/cloud; store the password separately |
+| Public certificate | `Shared/certs/DeveloperCodeSigning.cer` — in the repository; contains no secrets |
+| Thumbprint pin | `Shared/GlassSign.targets` → `<GlassSignThumbprint>` and the table in `README.md` |
 
-Файлов `*.pfx` в рабочей копии быть не должно (`.gitignore` их отбрасывает, но и класть не нужно).
+There must be no `*.pfx` files in the working copy (`.gitignore` excludes them, but
+do not put them there in the first place).
 
-Этим же сертификатом подписан sparse MSIX контекстного меню (`GlassShellSparse\GlassShellSparse.msix`), и его Subject
-**равен** `Identity@Publisher` обоих `GlassShellExt/Package/AppxManifest*.xml` (`CN=Stanislav K.`) — правило MSIX.
-Отсюда семейство пакета `GlassProject.GlassShellMenu_83517z3ecdax2` (`GlassShellMenuConstants.h`); проверка —
-`python GlassSetup/tests/sparse_identity_mock.py`. Отдельного «dev»-сертификата для MSIX нет; сборка без ключа автора
-даёт неподписанный msix (на Win11 — классический fallback меню).
+The same certificate signs the shell context-menu sparse MSIX
+(`GlassShellSparse\GlassShellSparse.msix`), and its Subject **must equal**
+`Identity@Publisher` in both `GlassShellExt/Package/AppxManifest*.xml`
+(`CN=Stanislav K.`), as required by MSIX. This determines package family
+`GlassProject.GlassShellMenu_83517z3ecdax2` (`GlassShellMenuConstants.h`); verify
+with `python GlassSetup/tests/sparse_identity_mock.py`. There is no separate
+“dev” certificate for MSIX. Without the author's key, the MSIX is unsigned
+(classic menu fallback on Windows 11).
 
-## Компактное меню Windows 11: сертификат разработчика на машине пользователя
+## Windows 11 compact menu: developer certificate on the user's machine
 
-Windows регистрирует sparse-пакет только от издателя, сертификат которого есть в «Доверенных лицах»
-(`LocalMachine\TrustedPeople`). Установка сертификата — всегда осознанный выбор пользователя:
+Windows registers the sparse package only if its publisher's certificate is in
+`LocalMachine\TrustedPeople`. Installing the certificate is always an explicit
+user choice:
 
-- **Установщик** (Win11 x64) показывает отдельную страницу «Сертификат разработчика» с объяснением, что это и зачем;
-  её можно пропустить. При согласии helper (`GlassSettings_ShellSignerTrustSetupV1W`) добавляет сертификат
-  из подписи `GlassShellSparse.msix` в `LocalMachine\TrustedPeople` — единственное место записи
-  (`ShellSparsePackage::TrustSparseSigner`). Отказ — обычный сценарий: меню остаётся классическим.
-- **GlassSettings** → Система: уведомление о непринятом сертификате со ссылкой «Установить сертификат разработчика
-  и включить компактное меню» и ссылкой на папку с файлом сертификата.
-- **EULA** (RU/EN, раздел «Сертификат разработчика») описывает сертификат, его назначение и право не устанавливать его.
-- **GlassUnins сертификат никогда не удаляет** — это явное решение пользователя (остаётся в хранилище до ручного
-  удаления через `certlm.msc` → «Доверенные лица»).
-- Сборка ничего не создаёт и не экспортирует (`New-SelfSignedCertificate`, `Import-Certificate` и т. п. запрещены).
+- **Setup** (Windows 11 x64) displays a separate “Developer certificate” page
+  explaining what the certificate is and why it is needed; the user can decline.
+  With consent, the helper (`GlassSettings_ShellSignerTrustSetupV1W`) adds the
+  certificate from the `GlassShellSparse.msix` signature to
+  `LocalMachine\TrustedPeople` — the only code path that writes it
+  (`ShellSparsePackage::TrustSparseSigner`). If declined, normal operation
+  continues with the classic menu.
+- **GlassSettings → System:** an untrusted-certificate notice has a link to “Install
+  developer certificate and enable compact menu” and a link to the folder
+  containing the certificate file.
+- **EULA** (RU/EN, “Developer certificate” section) explains the certificate, its
+  purpose, and the right not to install it.
+- **GlassUnins never removes the certificate** — it remains in the store until the
+  user manually removes it through `certlm.msc` → Trusted People.
+- The build does not create or export certificates (`New-SelfSignedCertificate`,
+  `Import-Certificate`, etc. are prohibited).
 
-Ручной путь (резервный, для автора) — тот же файл:
+Manual fallback procedure (for the author only) uses the same file:
 
 ```powershell
 Import-Certificate -FilePath .\Shared\certs\DeveloperCodeSigning.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
 ```
 
-Инструкция для пользователей — `Shared/certs/DeveloperCodeSigning.txt` (ставится в корень платформы рядом с `.cer`).
+User instructions are in `Shared/certs/DeveloperCodeSigning.txt` (installed in the
+platform root next to the `.cer`).
 
-## Смена ПК или переустановка ОС
+## Moving to a new PC or reinstalling Windows
 
-Нужны: `DeveloperCodeSigning.pfx`, его пароль, клон репозитория. Больше ничего из старой системы не требуется.
+Required: `DeveloperCodeSigning.pfx`, its password, and a repository clone. Nothing
+else from the old system is needed.
 
-1. Установить Visual Studio с рабочей нагрузкой C++ и Windows SDK (в SDK входит `signtool.exe`), WiX — как для обычной сборки.
-2. Импортировать ключ в хранилище текущего пользователя (без прав администратора):
+1. Install Visual Studio with the C++ workload and Windows SDK (`signtool.exe` is
+   included in the SDK), and WiX as for a normal build.
+2. Import the key into the current user's store (no administrator privileges):
 
    ```powershell
-   Import-PfxCertificate -FilePath <путь>\DeveloperCodeSigning.pfx `
+   Import-PfxCertificate -FilePath <path>\DeveloperCodeSigning.pfx `
      -CertStoreLocation Cert:\CurrentUser\My -Exportable -Password (Read-Host -AsSecureString 'PFX password')
    ```
 
-   `-Exportable` оставляет возможность снова снять резервную копию с этой машины.
-3. Проверить, что ключ на месте и это тот самый сертификат:
+   `-Exportable` allows creating another backup from this machine.
+3. Verify that the key is present and is the expected certificate:
 
    ```powershell
    Get-Item Cert:\CurrentUser\My\A801E5F5F430D6D19164C856F79B8EFD23F83EB8 | Format-List Subject, HasPrivateKey, NotAfter
    ```
 
-   Ожидается `HasPrivateKey : True`. Если `Get-Item` ничего не находит — импорт прошёл в другое хранилище (например, под другим пользователем или с правами администратора в `LocalMachine`).
-4. **Rebuild** Release|x64, затем Release|x86. В Output должны быть строки `GlassSign: [Проект] signed (timestamp …)`.
-5. Контроль комплекта:
+   Expected: `HasPrivateKey : True`. If `Get-Item` finds nothing, the import went
+   to another store (for example, under another user or with administrator
+   privileges into `LocalMachine`).
+4. **Rebuild** Release|x64, then Release|x86. Output should contain lines such as
+   `GlassSign: [Project] signed (timestamp …)`.
+5. Verify the complete artifact set:
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Shared\scripts\Test-GlassSignatures.ps1
    ```
 
-   Итоговая строка должна быть `RESULT: all first-party artifacts are signed by the expected certificate.`
+   The final line should be
+   `RESULT: all first-party artifacts are signed by the expected certificate.`
 
-Скрипт `New-GlassSelfSignedCert.ps1` при переезде **не запускать**: он создаёт новый ключ с новым отпечатком.
+Do **not** run `New-GlassSelfSignedCert.ps1` when migrating: it creates a new key
+with a different thumbprint.
 
-## Старый ПК
+## Old PC
 
-Если старая система остаётся в работе, но подписывать с неё больше не планируется — удалить ключ вместе с закрытой частью:
+If the old system will remain in use but no longer needs to sign builds, remove the
+key and private portion:
 
 ```powershell
 Remove-Item Cert:\CurrentUser\My\A801E5F5F430D6D19164C856F79B8EFD23F83EB8 -DeleteKey
 ```
 
-Перед этим убедиться, что `.pfx` открывается паролем (например, `Get-PfxCertificate <путь>\DeveloperCodeSigning.pfx`).
+Before doing so, verify that the `.pfx` opens with its password (for example,
+`Get-PfxCertificate <path>\DeveloperCodeSigning.pfx`).
 
-## Ключ утерян (нет ни хранилища, ни `.pfx`)
+## Key lost (neither store nor `.pfx` available)
 
-Восстановить ключ невозможно; выпускается новый сертификат, и это видимое для пользователей событие.
+The key cannot be recovered; issue a new certificate. This is a user-visible event.
 
-1. `powershell -NoProfile -ExecutionPolicy Bypass -File .\Shared\scripts\New-GlassSelfSignedCert.ps1` (на машине без старого ключа `-Force` не нужен).
-2. Сразу сделать резервную копию нового ключа (команда печатается скриптом).
-3. Обновить пин: `Shared/GlassSign.targets` → `<GlassSignThumbprint>`; `README.md` → таблица сертификата. Старый отпечаток из README не удалять, а перенести в строку «предыдущие сертификаты» с датами — опубликованные ранее сборки подписаны именно им.
-4. Закоммитить новый `Shared/certs/DeveloperCodeSigning.cer` (старый `.cer` можно оставить рядом с суффиксом даты) и обновить отпечаток/срок в `Shared/certs/DeveloperCodeSigning.txt`.
-5. Если изменился Subject — обновить `Publisher` обоих `AppxManifest*.xml`, `kSparsePublisher` и `kSparsePackageFamilyName` в `GlassShellMenuConstants.h` (новое семейство печатает `sparse_identity_mock.py`); прежний sparse-пакет у пользователей не мигрируется.
-6. Rebuild обеих фаз и `Test-GlassSignatures.ps1`.
+1. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Shared\scripts\New-GlassSelfSignedCert.ps1` (`-Force` is not needed on a machine without the old key).
+2. Immediately back up the new key (the script prints the command).
+3. Update the pin in `Shared/GlassSign.targets` → `<GlassSignThumbprint>` and the
+   certificate table in `README.md`. Do not remove the old thumbprint from README;
+   move it to “previous certificates” with dates, since previously published builds
+   are signed with it.
+4. Commit the new `Shared/certs/DeveloperCodeSigning.cer` (the old `.cer` may be
+   kept alongside with a date suffix) and update the thumbprint/validity in
+   `Shared/certs/DeveloperCodeSigning.txt`.
+5. If the Subject changed, update `Publisher` in both `AppxManifest*.xml` files,
+   `kSparsePublisher`, and `kSparsePackageFamilyName` in
+   `GlassShellMenuConstants.h` (the new family is printed by
+   `sparse_identity_mock.py`). Existing sparse-package registrations are not
+   migrated.
+6. Rebuild both architectures and run `Test-GlassSignatures.ps1`.
 
-## Истечение срока (2031-11-01)
+## Expiration (2031-11-01)
 
-Подписи с меткой времени остаются действительными после истечения срока сертификата — старые выпуски не «ломаются».
-Для новых сборок за 1–2 месяца до даты выпустить новый сертификат по сценарию «Ключ утерян» (старый ключ при этом можно удалить после первого успешного выпуска).
+Timestamped signatures remain valid after the certificate expires; old releases do
+not “break”. Issue a new certificate 1–2 months before that date for new builds,
+following “Key lost” above. The old key can be removed after the first successful
+release.
 
-## Если сборка ругается
+## Build-signing errors
 
-| Сообщение | Причина | Действие |
+| Message | Cause | Action |
 |---|---|---|
-| `warning GSIGN001` | ключ с пином не найден в `CurrentUser\My` / `LocalMachine\My` | шаги 2–3 выше; сборка при этом собирается без подписи |
-| `error GSIGN107` | в хранилище есть ключ `CN=Stanislav K.`, но с другим отпечатком | импортирован не тот `.pfx`, либо случайно создан новый ключ — удалить лишний (`Remove-Item … -DeleteKey`) |
-| `error GSIGN101` | не найден `signtool.exe` | доустановить Windows SDK или задать переменную окружения `GLASS_SIGNTOOL` с полным путём |
-| `warning GSIGN002` | ни один сервер меток времени не ответил | нет сети; для осознанной офлайн-сборки `GlassSignNoTimestamp=true`, иначе повторить позже |
-| `error GSIGN106` в GlassSetup | в payload попал неподписанный MSI/DLL | Rebuild фазы, которая его собирает (x64 для `*-x64.msi`, x86 для `*-x86.msi`) |
+| `warning GSIGN001` | Pinned key not found in `CurrentUser\My` / `LocalMachine\My` | Follow steps 2–3 above; the build proceeds unsigned |
+| `error GSIGN107` | Store contains a `CN=Stanislav K.` key with a different thumbprint | Wrong `.pfx` imported, or a new key was created accidentally — remove the extra key (`Remove-Item … -DeleteKey`) |
+| `error GSIGN101` | `signtool.exe` not found | Install Windows SDK or set `GLASS_SIGNTOOL` to its full path |
+| `warning GSIGN002` | No timestamp server responded | Network unavailable; for a deliberate offline build use `GlassSignNoTimestamp=true`, otherwise retry later |
+| `error GSIGN106` in GlassSetup | Unsigned MSI/DLL was included in the payload | Rebuild the phase that creates it (x64 for `*-x64.msi`, x86 for `*-x86.msi`) |
 
-## Переход на SignPath (или любой внешний подписант)
+## Migrating to SignPath (or another external signer)
 
-Точки подписи и проверка не меняются: сборка CI идёт с `GlassSign=Skip`, подписант подписывает те же файлы в том же порядке
-(PE и MSI, затем `GlassSetup.exe`), после чего `Test-GlassSignatures.ps1 -Thumbprint <новый>` проверяет комплект.
-В репозитории меняются только пин в `GlassSign.targets`, таблица README, `.cer`/`.txt` и — при другом Subject — Publisher/семейство sparse-пакета (см. выше).
+Signing points and verification remain unchanged: CI builds with `GlassSign=Skip`,
+the signer signs the same files in the same order (PE and MSI, then
+`GlassSetup.exe`), and `Test-GlassSignatures.ps1 -Thumbprint <new>` verifies the
+bundle. Repository changes are limited to the pin in `GlassSign.targets`, README
+table, `.cer`/`.txt`, and — if the Subject changes — Publisher/package family for
+the sparse package (see above).

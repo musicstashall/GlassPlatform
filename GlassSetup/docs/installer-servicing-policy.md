@@ -1,125 +1,137 @@
-# Обслуживание и жизненный цикл controller
+# Controller servicing and lifecycle
 
-Ниже описана реализация в исходниках. Portable mock-тесты не заменяют сборку и проверку на Windows по [матрице приёмки](controller-windows-acceptance.md).
+The source implementation is described below. Portable mock tests do not replace
+building and testing on Windows according to the
+[acceptance matrix](controller-windows-acceptance.md).
 
 ## Runtime controller
 
-- До продуктовых действий Checking выбирает максимальную доверенную совместимую
-  версию self/Active/download. При равенстве остаётся установленный Active.
-  Повреждённый существующий Active и недоверенный скачанный EXE — отказ, а не downgrade.
-- Защищённый `Installer/<SetupSHA256>` содержит только Setup и извлечённый из его
-  ресурса Unins. Оба проходят hash/publisher/Authenticode и проверку архитектуры.
-  `Active`, `Previous`, `Pending` — строгие 128 ASCII hex (два SHA256), атомарная
-  публикация через flush + rename. MSI Current/Retained и receipts независимы.
-- Новый процесс запускается только из store, через CreateProcess с whitelist трёх
-  inherited handles. Проверяются реальный родитель, его publisher, canonical self,
-  handles и record. READY означает созданное окно; родитель ждёт до 30 секунд,
-  публикует Active и разрешает COMMIT. До COMMIT message loop не запускается.
-  После COMMIT READY сбрасывается и используется для второго, startup-success ACK.
-  Родитель ждёт ещё до 30 секунд, сохраняет Confirmed и только после этого
-  повторным COMMIT разрешает child дальнейшую продуктовую работу.
-- В child передаются только служебный протокол, разрешённый modify/product intent,
-  no-self-update и source-layout hint. Согласие EULA и продуктовые действия не
-  пересылаются. Hint не отменяет независимую проверку каждого MSI.
-- Cache resolver, ARP refresh и Settings используют независимый Active; legacy
-  Current допускается только при отсутствии Active. Старые entrypoint EXE
-  удаляются после успешного ARP refresh; MSI/CAB/receipts не удаляются этой очисткой.
-- Успешный canonical startup удаляет старые плоские code directories; занятые
-  файлы получают CleanupPending и повторную попытку при следующем запуске.
-  При startup failure восстанавливается проверенный Confirmed (или Previous при
-  миграции). Finalizer ожидает освобождения controller lock до 5 секунд, после
-  чего при занятости оставляет очистку следующему запуску.
-- Offline работает с доверенным локальным controller; доверие к сертификату должно
-  быть уже установлено. Authenticode использует cache-only chain retrieval без
-  сетевой revocation проверки. Автоматического добавления сертификатов нет.
-- Успешное удаление последнего продукта через cache-parent пытается освободить
-  controller; отдельный `GlassUnins.exe --remove-controller` повторяет эту очистку
-  без удаления продуктов/профилей. При registrations, ошибке discovery, активном
-  Setup/Unins или reboot pin — отказ от очистки. Занятый старый launcher остаётся
-  инертным CleanupPending без Active, без kill и reboot-delete scheduling.
+- Before product operations, Checking selects the highest trusted compatible
+  version among self/Active/download. On a tie, the installed Active is retained.
+  A corrupt existing Active and an untrusted downloaded EXE cause refusal, not a
+  downgrade.
+- The protected `Installer/<SetupSHA256>` contains only Setup and Unins extracted
+  from its resource. Both are checked for hash/publisher/Authenticode and
+  architecture. `Active`, `Previous`, and `Pending` are strict 128 ASCII hex (two
+  SHA256 hashes), published atomically through flush + rename. MSI Current/Retained
+  and receipts are independent.
+- A new process is launched only from the store, through CreateProcess with a
+  whitelist of three inherited handles. The real parent, its publisher, canonical
+  self, handles, and record are checked. READY means the window was created; the
+  parent waits up to 30 seconds, publishes Active, and permits COMMIT. The message
+  loop does not start before COMMIT. After COMMIT, READY is reset and reused for a
+  second startup-success ACK. The parent waits up to another 30 seconds, saves
+  Confirmed, and only then sends a second COMMIT to allow the child to continue
+  product work.
+- The child receives only the servicing protocol, permitted modify/product intent,
+  no-self-update, and source-layout hint. EULA consent and product operations are
+  not forwarded. The hint does not bypass independent validation of each MSI.
+- The cache resolver, ARP refresh, and Settings use an independent Active; legacy
+  Current is allowed only when Active is absent. Old entrypoint EXEs are removed
+  after successful ARP refresh; MSI/CAB/receipts are not removed by this cleanup.
+- Successful canonical startup removes old flat code directories; locked files are
+  marked CleanupPending and retried on the next launch. On startup failure, verified
+  Confirmed (or Previous during migration) is restored. The finalizer waits up to
+  five seconds for the controller lock; if it remains held, cleanup is deferred to
+  the next launch.
+- Offline operation uses a trusted local controller; certificate trust must already
+  be established. Authenticode uses cache-only chain retrieval without network
+  revocation checking. Certificates are never added automatically.
+- Removing the last product successfully through the cache-parent triggers an
+  attempt to retire the controller. `GlassUnins.exe --remove-controller` retries
+  that cleanup without removing products/profiles. Cleanup is refused if
+  registrations remain, discovery fails, Setup/Unins is active, or a reboot pin is
+  present. A locked old launcher remains inert as CleanupPending, without Active,
+  process termination, or reboot-delete scheduling.
 
-Проверено actual-source mock-тестами с поддельными Win32 API, включая staging,
-atomic pointers, handoff, child barrier, trust gate, rollback и locked-code GC.
-Это **не** Windows/MSVC/WiX/.NET сборка и **не** проверка реальных ACL/AuthentiCode,
-UAC, process races, reboot/crash recovery или MSI acceptance. Полную политику
-нельзя считать принятой до выполнения [Windows-матрицы](controller-windows-acceptance.md).
+Verified by actual-source mock tests using simulated Win32 APIs, including staging,
+atomic pointers, handoff, child barrier, trust gate, rollback, and locked-code GC.
+This is **not** a Windows/MSVC/WiX/.NET build and does **not** validate real ACLs,
+Authenticode, UAC, process races, reboot/crash recovery, or MSI acceptance. Do not
+consider the full policy accepted until the
+[Windows matrix](controller-windows-acceptance.md) has been completed.
 
+## Sources, recovery, and cleanup
 
-## Источники, восстановление и очистка
+- Handoff v3 is marked by a separate data-only RCDATA resource. A new parent checks
+  support before launch: v1/v2 Active at an equal or lower version migrates to a
+  suitable new controller; a newer unsupported version is not downgraded. A new
+  child launched by a verified v1 parent retains the old initial COMMIT barrier
+  and confirms startup itself; the second ACK is required for a new parent; legacy
+  parent compatibility is retained.
+- `Confirmed` is the durable startup-success record, `Pending` is intent, and
+  `Rejected` is the digest of a rejected candidate. Records use the same protected
+  atomic-write format. If a transition to an unconfirmed Active is interrupted,
+  verified Confirmed is restored; a rejected self/download is not selected again
+  in place of a working installed controller. If no rollback target ever existed,
+  only another verified forward attempt is possible; do not claim a rollback that
+  cannot happen. A crash after writing Confirmed but before deleting Pending keeps
+  the confirmed Active. A journal read/validation failure is not reported as a
+  successful rollback.
+- All new Setup/Unins processes hold a shared kernel file lease while running,
+  including during MSI work and handoff. Retirement requires an exclusive lease in
+  all sessions, the cache mutex, and absence of every managed/legacy registration.
+  Active is revoked before best-effort code GC to avoid a reference to an incomplete
+  pair. Old binaries without a lease do not gain new serialization guarantees.
+- Before rotating Current, enumerate **all** its MSIs, not only products in the new
+  plan. Exact originals are retained as `Retained/<distributionSHA256>.msi`; an
+  existing digest target is revalidated. Retain only actual registrations or reboot
+  pins; an unknown registration blocks release. A receipt stays with its MSI and
+  is checked against distribution and LocalPackage digests. A legacy candidate
+  without binding is never trusted automatically.
+- GC re-enumerates context/SID/package identities for each source. If there is no
+  registration, the MSI and sidecar may be deleted; if registration is unknown,
+  retain them. On removal, source GC uses the same cache mutex as publication.
+  SourceList is updated through the MSI API; the system Windows Installer cache is
+  untouched.
+- MSI 3010/1641 and SUT restart set a protected volatile HKLM reboot pin (single
+  64-bit view). Sources/controller cannot be released before reboot. The volatile
+  key disappears on reboot and does not depend on wall-clock time or process
+  lifetime.
+- Before launch, Settings checks owner/DACL/reparse/hash for the Active path; the
+  legacy fallback also requires protected objects. The Native controller also
+  checks publisher/Authenticode.
 
-- Handoff v3 помечен отдельным data-only RCDATA resource. Новый parent проверяет
-  поддержку до запуска: v1/v2 Active равной/меньшей версии мигрирует на подходящий
-  новый controller, более новая неподдерживаемая версия не понижается.
-  Новый child от проверенного v1 parent сохраняет старый initial COMMIT barrier
-  и сам подтверждает startup; второй ACK обязателен для нового parent; legacy-parent compatibility сохраняется.
-- `Confirmed` — durable startup-success record, `Pending` — intent, `Rejected` —
-  digest отказавшего кандидата. Записи используют тот же защищённый atomic-write
-  формат. При незавершённом переходе на неподтверждённый Active восстанавливается
-  проверенный Confirmed; отказавший self/download не выбирается снова вместо
-  рабочего installed controller. Если rollback-target никогда не существовал,
-  возможна только повторная проверенная forward-попытка, а не выдуманный rollback.
-  Сбой после записи Confirmed, но до удаления Pending сохраняет подтверждённый Active.
-  Ошибка чтения/проверки journal не объявляется успешным rollback.
-- Все новые процессы Setup/Unins удерживают shared kernel file lease на время
-  работы, включая MSI и handoff. Retirement требует exclusive lease во всех
-  сессиях плюс cache mutex и отсутствие любых managed/legacy registrations.
-  Active отзывается до best-effort code GC, чтобы не оставлять ссылку на неполную
-  пару. Старые бинарники без lease не получают новых гарантий сериализации.
-- Перед ротацией Current обходятся **все** его MSI, а не только продукты нового
-  плана. Exact originals сохраняются как Retained/<distributionSHA256>.msi;
-  существующий digest-target повторно проверяется. Сохраняются только реальные
-  registrations либо reboot pins; неизвестная регистрация блокирует release.
-  Receipt следует за своим MSI, проверяется по distribution и LocalPackage digest.
-  Legacy-кандидат без binding никогда автоматически не получает доверие.
-- GC повторно перечисляет context/SID/package identities для каждого source;
-  нет регистрации — можно удалить MSI и sidecar, неизвестно — удерживать.
-  При removal source GC использует тот же cache mutex, что publication.
-  SourceList обновляется через MSI API, системный Windows Installer cache не трогается.
-- MSI 3010/1641 и SUT restart устанавливают защищённый volatile HKLM reboot pin
-  (единый 64-bit view). До reboot release source/controller запрещён. Volatile
-  key исчезает при reboot, не зависит от настенных часов и времени жизни процесса.
-- Settings до запуска проверяет owner/DACL/reparse/hash для Active-пути; legacy
-  fallback также требует защищённых объектов. Native controller дополнительно
-  проверяет publisher/Authenticode.
+Limits: cleanup may remain Pending because of locks/unknown state; products are not
+rolled back for that reason. The implementation performs bounded replay of its own
+controller journal, not a universal Windows Installer crash transaction. Repair
+capabilities are limited to complete original payloads actually retained. Failure
+to write the reboot pin to the registry aborts the current cleanup; persistence
+reliability when all system writes fail requires separate Windows fault-injection
+testing.
 
-Границы: cleanup может остаться Pending при locks/неизвестном state; продукты
-из-за этого не откатываются. Выполняется bounded replay собственного controller
-journal, а не универсальная crash-транзакция Windows Installer. Возможности
-repair ограничены фактически сохранёнными полными original payloads. Сбой записи
-reboot pin в реестре — отказ текущей очистки; надёжность persistence при отказе
-всех системных записей требует отдельной Windows fault-injection проверки.
+## Catalog in the launch chain
 
+Protocol resource v3 adds a per-launch `Catalog-<GUID>` snapshot to the protected
+Installer store. It passes raw catalog bytes (up to 1 MiB), not an installation
+decision. The child reads the snapshot only after validating the real parent and
+canonical self; it accepts only a protected, non-reparse Catalog path and parses
+the schema again with the same parser. Packages continue to be independently
+checked for signature/hash/identity. If the received snapshot is empty or corrupt,
+the final controller may make one bounded recovery request; explicit Retry starts
+another check. The parent deletes the file after startup ACK; the finalizer removes
+crash leftovers. The snapshot is not a permanent global cache shared by independent
+launches.
 
-## Каталог в цепочке запуска
+FetchCatalog is serialized and uses an immutable result within the process;
+inspection does not request `version.json` again. The bootstrapper hands off to the
+final controller before expensive product-source inspection and does not transfer
+an inventory report. After handoff, the child shows product inspection, not another
+Setup update check. Native loading continues until WebView is ready; native
+Checking is fallback only.
 
-Protocol resource v3 добавляет per-launch `Catalog-<GUID>` snapshot в protected
-Installer store. Передаются raw catalog bytes (до 1 MiB), не готовое разрешение
-установки. Child читает snapshot только после проверки реального parent и
-canonical self; принимает только protected non-reparse Catalog path, повторно
-разбирает schema тем же parser. Пакеты по-прежнему независимо проверяются по
-signature/hash/identity. Если полученный snapshot пуст или повреждён, конечный controller может выполнить один ограниченный запрос восстановления; явный Retry запускает повторную проверку.
-Файл удаляется parent после startup ACK; crash leftovers удаляются finalizer.
-Snapshot не используется как глобальный бессрочный cache между независимыми запусками.
+## Sources and product-update checks
 
-FetchCatalog сериализован и использует неизменяемый результат внутри процесса;
-inspection не запрашивает version.json повторно. Bootstrapper переходит в final
-controller до дорогого product-source inspection, не переносит inventory report.
-После handoff child показывает анализ продуктов, а не повторный Setup update.
-Native loading сохраняется до WebView ready, native Checking — только fallback.
+A missing `<source>.sha256` (Win32 file/path-not-found) by itself indicates an
+unbound candidate, not a publication error. Check for absence before diagnostic
+TrustedPath: otherwise an opportunistic probe can poison publication context even
+when rotate/register/GC succeeds. Other errors, unsafe ACL/reparse points, or
+incorrect binding do not turn a legacy source into a trusted one.
 
-
-## Источники и проверка обновления продуктов
-
-Отсутствие `<source>.sha256` (Win32 file/path-not-found) само по себе означает
-unbound candidate, а не ошибку публикации. Проверять отсутствие до диагностического
-TrustedPath: иначе opportunistic probe отравляет publication context даже при
-успешных rotate/register/GC. Иные ошибки, unsafe ACL/reparse или неверная binding
-не превращаются в доверие к legacy source.
-
-Пользовательский прогон четырёх MSI Settings/Platform x64/x86 завершился code0,
-но автоматическая выгрузка не принята: потребовалась помощь Settings. В Watch
-добавлены периодические cooperative queue wakes для реально найденных holders и
-PID/module logging. Это не скрытие держателей и не доказательство устранения всех
-зависаний на Windows, но и не единственный механизм: по явному согласию пользователя
-установщик выполняет двухэтапное освобождение (выгрузка, затем штатная остановка с
-завершением зависших процессов; explorer не завершается), см. README Setup.
+The user's update run for four Settings/Platform x64/x86 MSIs completed with code 0,
+but automatic module release was not accepted: Settings assistance was required.
+Periodic cooperative queue wakes for actually detected holders and PID/module
+logging were added to Watch. This neither hides holders nor proves that all Windows
+hangs are fixed, and it is not the only mechanism: with explicit user consent, the
+installer performs a two-stage release (unload, then normal shutdown with
+termination of hung processes; Explorer is not terminated). See the Setup README.

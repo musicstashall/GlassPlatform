@@ -1,172 +1,118 @@
-# ExplorerCompat — XAML / WinUI «острова» (текущее состояние)
+# ExplorerCompat — XAML / WinUI Islands (current state)
 
-Документ описывает подсистему `ExplorerCompat` в `explorer.exe`, связанную с XAML
-Diagnostics (TAP), WinUI «островами» (`DesktopWindowXamlSource`,
-`DesktopChildSiteBridge`) и popup-островами (`PopupWindowSiteBridge`), а также
-ограничения по восстановлению chrome после Stop.
+This document describes the `ExplorerCompat` subsystem inside `explorer.exe`: XAML Diagnostics (TAP), WinUI Islands (`DesktopWindowXamlSource`, `DesktopChildSiteBridge`), popup Islands (`PopupWindowSiteBridge`), and limitations on restoring the Explorer chrome after Stop.
 
-> **Зона 1 (taskbar) больше не входит в ExplorerCompat.** Её UWP/WinUI-патчи
-> вынесены в отдельную DLL `TaskbarCompat.dll` со своим жизненным циклом.
+> **Zone 1 (taskbar) is no longer part of ExplorerCompat.** Its UWP/WinUI patches have moved to the separate `TaskbarCompat.dll`, which has its own lifecycle.
 
-**Загрузка ExplorerCompat:** только **Win11**, лениво по аттачу `FileExplorerShellRoot`
-(`CabinetWClass` / `ExploreWClass` → `ExplorerRoot::Attach` →
-`GlassCompat_EnsureExplorerCompatLoaded`). Не на каждый `explorer.exe` в
-`DoInitialize`. Нет DLL в каталоге — soft skip. Shell-only explorer без окна
-папки модуль не грузит.
+**ExplorerCompat loading:** Windows 11 only, lazy-loaded when a `FileExplorerShellRoot` attaches (`CabinetWClass` / `ExploreWClass` → `ExplorerRoot::Attach` → `GlassCompat_EnsureExplorerCompatLoaded`). It is not loaded for every `explorer.exe` by `DoInitialize`. If the DLL is absent from the installation directory, loading is skipped. A shell-only Explorer process with no folder window does not load the module.
 
-## Термины
+## Terminology
 
-- **Остров (island)**: WinUI-контент в `explorer.exe`, обычно через
-  `Microsoft.UI.Xaml.Hosting.DesktopWindowXamlSource`.
-- **Мост (bridge)**: HWND-обёртки `Microsoft.UI.Content.DesktopChildSiteBridge`
-  и `Microsoft.UI.Content.PopupWindowSiteBridge`.
-- **TAP / XAML Diagnostics**: подключение диагностики через
-  `InitializeXamlDiagnosticsEx` и `IXamlDiagnostics` / `IVisualTreeService*`.
-- **VTS3**: `IVisualTreeService3`, используется для
-  `GetPropertyIndex` / `SetProperty` / `ClearProperty` / `CreateInstance`.
+- **Island:** WinUI content inside `explorer.exe`, usually hosted by `Microsoft.UI.Xaml.Hosting.DesktopWindowXamlSource`.
+- **Bridge:** HWND wrappers `Microsoft.UI.Content.DesktopChildSiteBridge` and `Microsoft.UI.Content.PopupWindowSiteBridge`.
+- **TAP / XAML Diagnostics:** Diagnostics connection through `InitializeXamlDiagnosticsEx` and `IXamlDiagnostics` / `IVisualTreeService*`.
+- **VTS3:** `IVisualTreeService3`, used for `GetPropertyIndex` / `SetProperty` / `ClearProperty` / `CreateInstance`.
 
-## Runtime-архитектура
+## Runtime architecture
 
 ```
 ExplorerCompat_Initialize()
 │
-└── WinUI сессия (CLSID_GlassXamlTapSite)
+└── WinUI session (CLSID_GlassXamlTapSite)
     ├── InitializeXamlDiagnosticsEx (FrameworkUdk) → XamlTapSite
     ├── XamlVisualTreeWatcher (IVisualTreeServiceCallback2)
-    └── ЗОНЫ 2, 3, 4: popup-остров, шапка проводника, FolderViewIsland
+    └── ZONES 2, 3, 4: popup Island, Explorer header, FolderViewIsland
 ```
 
-`ExplorerCompat.dll` поднимает **одну** WinUI IXDE-сессию через FrameworkUdk
-(WinUI 3). Прежний UWP IXDE-контур и весь связанный с ним код (donor-order
-gate, Phase A/B/C, runtime-gate `UnsupportedRuntime_WindowsUiXamlSystem32`)
-полностью удалены и больше **не** используются — taskbar обслуживает
-изолированный модуль `TaskbarCompat.dll`.
+`ExplorerCompat.dll` creates **one** WinUI IXDE session through FrameworkUdk (WinUI 3). The former UWP IXDE path and all related code (donor-order gate, Phase A/B/C, runtime gate `UnsupportedRuntime_WindowsUiXamlSystem32`) have been completely removed and are no longer used; the isolated `TaskbarCompat.dll` module handles the taskbar.
 
-## Активные зоны патчинга
+## Active patching zones
 
-| Зона | Что патчится | TU |
-|------|--------------|----|
-| 3 | шапка проводника (host bars: navigation, address, tabs, command bar) | `xaml/Patcher/XamlHostBarPatcher.cpp` |
-| 4 | FolderViewIsland (диагностический чёрный фон до загрузки контента) | `xaml/Patcher/XamlHostBarPatcher.cpp` |
+| Zone | What is patched | Translation unit |
+|---|---|---|
+| 3 | Explorer header (host bars: navigation, address, tabs, command bar) | `xaml/Patcher/XamlHostBarPatcher.cpp` |
+| 4 | FolderViewIsland (diagnostic black background before content loads) | `xaml/Patcher/XamlHostBarPatcher.cpp` |
 
-Компактные WinUI-меню (бывшая зона 2) **удалены** из ExplorerCompat.
-Win32-меню (`Menu\EffectType` и т.п.) — Popup hub / WndCompat, не этот гайд.
+Compact WinUI menus (former Zone 2) have been **removed** from ExplorerCompat. Win32 menus (`Menu\\EffectType`, etc.) belong to the Popup hub / WndCompat, not this guide.
 
-Общие хелперы (VTS3, parent/name walk, BFS) — в
-`xaml/Patcher/XamlHostBarPatcherCommon.cpp` (namespace `XamlHostBarPatcher::Detail`).
-DWXS-gate (explorer vs non-explorer island) — `XamlHostBarPatcherPopupDwxs.cpp`.
+Shared helpers (VTS3, parent/name traversal, BFS) are in `xaml/Patcher/XamlHostBarPatcherCommon.cpp` (`XamlHostBarPatcher::Detail` namespace). The DWXS gate (Explorer vs. non-Explorer Island) is in `XamlHostBarPatcherPopupDwxs.cpp`.
 
-## Где в коде искать
+## Where to look in the code
 
-| Файл | Роль |
-|------|------|
-| `ExplorerCompat/ExplorerCompat.cpp` | Initialize/Shutdown, маршрутизация WinEvent |
-| `ExplorerCompat/xaml/XamlTapSite.cpp` | WinUI TAP-сайт, таймеры (Tray redraw, repatch) |
+| File | Role |
+|---|---|
+| `ExplorerCompat/ExplorerCompat.cpp` | Initialize/Shutdown and WinEvent routing |
+| `ExplorerCompat/xaml/XamlTapSite.cpp` | WinUI TAP site and timers (tray redraw, repatch) |
 | `ExplorerCompat/xaml/XamlVisualTreeWatcher.cpp` | `OnVisualTreeChange` (Add/Remove) |
-| `ExplorerCompat/xaml/XamlShutdownMarshal.cpp` | HWND_MESSAGE для shutdown |
-| `ExplorerCompat/xaml/XamlClassFactory.cpp` | `IClassFactory` для WinUI TAP |
-| `ExplorerCompat/xaml/DllGetClassObject.cpp` | роутинг WinUI CLSID |
-| `ExplorerCompat/xaml/XamlGlassIds.hpp` | `CLSID_GlassXamlTapSite` (WinUI; UWP CLSID удалён) |
-| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcher.{h,cpp}` | фасад + ЗОНЫ 3, 4 |
-| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherCommon.{h,cpp}` | общие VTS3 / parent / BFS-хелперы (`Detail`) |
-| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherPopupDwxs.cpp` | DWXS-gate (`Detail::DwxsShouldSkipMarkingAsPopupRoot`) |
-| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherState.{h,cpp}` | глобальное состояние chrome / FolderView Diag |
-| `GlassShared/include/GlassMessages.h` | WM_APP для XAML shutdown |
+| `ExplorerCompat/xaml/XamlShutdownMarshal.cpp` | `HWND_MESSAGE` for shutdown |
+| `ExplorerCompat/xaml/XamlClassFactory.cpp` | `IClassFactory` for WinUI TAP |
+| `ExplorerCompat/xaml/DllGetClassObject.cpp` | WinUI CLSID routing |
+| `ExplorerCompat/xaml/XamlGlassIds.hpp` | `CLSID_GlassXamlTapSite` (WinUI; UWP CLSID removed) |
+| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcher.{h,cpp}` | Facade + Zones 3 and 4 |
+| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherCommon.{h,cpp}` | Shared VTS3 / parent / BFS helpers (`Detail`) |
+| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherPopupDwxs.cpp` | DWXS gate (`Detail::DwxsShouldSkipMarkingAsPopupRoot`) |
+| `ExplorerCompat/xaml/Patcher/XamlHostBarPatcherState.{h,cpp}` | Global chrome state / FolderView diagnostics |
+| `GlassShared/include/GlassMessages.h` | `WM_APP` messages for XAML shutdown |
 
-## Что происходит на Stop (`RestoreExplorerChrome(Full)`)
+## What happens on Stop (`RestoreExplorerChrome(Full)`)
 
 `XamlVisualTreeWatcher::ShutdownVisualTreeWatcher` → `RestoreExplorerChrome(Full)`:
 
-1. `RestoreHostBarPropertyPatches(diag)` — снимает host bar патчи (ЗОНА 3).
-2. `RestoreDiagBackgrounds(diag)` — диагностические фоны FolderView (ЗОНА 4).
-3. Восстановление `IShape::put_Fill` / `IBorder::put_Background` из локальных
-   карт оригиналов.
+1. `RestoreHostBarPropertyPatches(diag)` — removes host-bar patches (Zone 3).
+2. `RestoreDiagBackgrounds(diag)` — restores diagnostic FolderView backgrounds (Zone 4).
+3. Restores `IShape::put_Fill` / `IBorder::put_Background` from local maps of original values.
 
-## Live NoBackdrop OFF vs Stop (шапка проводника)
+## Live NoBackdrop OFF vs. Stop (Explorer header)
 
 | | Stop / shutdown | Live `NoBackdrop=1` (toggle OFF) |
-|---|-----------------|----------------------------------|
-| TAP | `UnadviseVisualTreeChange` | остаётся активным |
-| Шапка (ЗОНА 3+4) | `RestoreExplorerChrome(Full)` | `RestoreExplorerHostBarChrome` → `RestoreExplorerChrome(HostBarOnly)` |
-| Полный `RestoreExplorerChrome(Full)` | да | **нет** |
-| `g_disableHostBarPatching` | временно при restore | `true` при OFF; сброс в `ExplorerCompat_OnRootBackdropPolicyChanged(TRUE)` и `ApplyExplorerHostBarChrome` до FullReplay |
+|---|---|---|
+| TAP | `UnadviseVisualTreeChange` | Remains active |
+| Header (Zones 3+4) | `RestoreExplorerChrome(Full)` | `RestoreExplorerHostBarChrome` → `RestoreExplorerChrome(HostBarOnly)` |
+| Full `RestoreExplorerChrome(Full)` | Yes | **No** |
+| `g_disableHostBarPatching` | Temporarily during restore | `true` while OFF; cleared by `ExplorerCompat_OnRootBackdropPolicyChanged(TRUE)` and `ApplyExplorerHostBarChrome` before FullReplay |
 
-Entry: `ExplorerCompat_OnRootBackdropPolicyChanged(FALSE)` →
-`XamlTapSite::OnRootBackdropDisabled` → **`RestoreExplorerHostBarChrome`** (restore ЗОНЫ 3+4, paint pump,
-**без** GDI undo/redraw). Win32 redraw — позже через **`ExplorerCompat_PostLiveDisableChromeRedraw`**
-(GDI undo + CHROME + SizeToggle). При ON: `OnRootBackdropEnabled` → **`ApplyExplorerHostBarChrome`**
-(`ApplyExplorerChrome(FullReplay)`, prime, `CHROME_REDRAW`).
+Entry point: `ExplorerCompat_OnRootBackdropPolicyChanged(FALSE)` → `XamlTapSite::OnRootBackdropDisabled` → **`RestoreExplorerHostBarChrome`** (restores Zones 3+4, runs paint pump, **without** GDI undo/redraw). Win32 redraw happens later through **`ExplorerCompat_PostLiveDisableChromeRedraw`** (GDI undo + CHROME + SizeToggle). When enabled: `OnRootBackdropEnabled` → **`ApplyExplorerHostBarChrome`** (`ApplyExplorerChrome(FullReplay)`, prime, `CHROME_REDRAW`).
 
-Подробнее: [RootBackdropDisableSequence.md](RootBackdropDisableSequence.md) § Explorer.
+More details: [RootBackdropDisableSequence.md](../../GlassSettings/docs/RootBackdropDisableSequence.md), Explorer section.
 
-## Важные ограничения / наблюдения
+## Important limitations and observations
 
-### 1) Restore шапки (live OFF) — первый toggle OK, повторный OFF ломается
+### 1) Restoring the header after live OFF: first toggle works; repeated OFF fails
 
-**Симптом:** после **первого** `NoBackdrop=OFF` в процессе шапка визуально
-восстанавливается; после **повторного** toggle ON→OFF — снова частичный провал
-(средний ряд, неактивные вкладки, фоны полос).
+**Symptom:** after the **first** `NoBackdrop=OFF`, the header appears restored. After another ON→OFF toggle, restoration is partial again (middle row, inactive tabs, and bar backgrounds).
 
-**Механизм (подтверждено логами `RestoreHostBar`):**
+**Mechanism (confirmed by `RestoreHostBar` logs):**
 
-| Цикл | `restoredByOriginal` | Путь restore | Визуально |
-|------|----------------------|--------------|-----------|
-| 1-й OFF | > 0 | `SetProperty(original IInspectable)` + `ClearProperty` + sync UI `ClearValue` | OK |
-| 2-й OFF | 0 | только `ClearProperty` + UI `ClearValue` | провал |
+| Cycle | `restoredByOriginal` | Restore path | Visual result |
+|---|---:|---|---|
+| First OFF | > 0 | `SetProperty(original IInspectable)` + `ClearProperty` + sync UI `ClearValue` | OK |
+| Second OFF | 0 | `ClearProperty` + UI `ClearValue` only | Failure |
 
-При **первом** патче `TrySetHostBarBrushProperty` сохраняет theme-кисть в
-`g_hostBarOriginalInspectables` (если `GetProperty` вернул handle). При restore
-COM-ссылки **освобождаются**. При **повторном** патче `GetProperty` на VTC-потоке
-часто возвращает **0** (значение из Style/Default, не Local) → оригиналы не
-захватываются → restore деградирует до ClearProperty, чего недостаточно для
-полного theme re-apply.
+On the first patch, `TrySetHostBarBrushProperty` saves the theme brush in `g_hostBarOriginalInspectables` if `GetProperty` returns a handle. The COM references are released during restore. On a later patch, `GetProperty` on the VTC thread often returns **0** (the value comes from Style/Default, not Local), so no original value is captured. Restore then degrades to `ClearProperty`, which is insufficient for a complete theme reapply.
 
-`ClearProperty` / `DependencyObject.ClearValue` **не бесполезны** — они работают
-в связке с `restoredByOriginal` на первом цикле. Ошибочный вывод «ClearProperty
-никогда не восстанавливает» — артефакт одноразового capture.
+`ClearProperty` / `DependencyObject.ClearValue` are **not useless**: they work together with `restoredByOriginal` on the first cycle. The conclusion “ClearProperty never restores” is an artifact of the one-time capture.
 
-**Код:** `XamlHostBarPatcherRestoreHostBar.cpp` (`RestoreHostBarPropertyPatches`),
-`XamlHostBarPatcherPatch.cpp` (`TrySetHostBarBrushProperty`). Внутренний API:
-`XamlHostBarPatcherPrivate.h`.
+**Code:** `XamlHostBarPatcherRestoreHostBar.cpp` (`RestoreHostBarPropertyPatches`), `XamlHostBarPatcherPatch.cpp` (`TrySetHostBarBrushProperty`). Internal API: `XamlHostBarPatcherPrivate.h`.
 
-**Следующий шаг (не реализован):** pinned originals на lifetime процесса или
-snapshot effective brush через `GetPropertyValuesChain` на UI-очереди при
-`oldValue==0`.
+**Next step (not implemented):** pin originals for the process lifetime, or snapshot the effective brush through `GetPropertyValuesChain` on the UI queue when `oldValue==0`.
 
-### 2) Нельзя делать синхронные ожидания на UI-очереди при Stop
+### 2) Avoid synchronous waits on the UI queue during Stop
 
-UI DispatcherQueue острова во время Stop дренируется нестабильно. Любые
-дополнительные действия должны быть **батчированы** или **fire-and-forget** —
-критично избегать многократных `WaitForSingleObject` на каждое свойство.
+The Island DispatcherQueue drains unreliably during Stop. Additional work must be **batched** or **fire-and-forget**; avoid repeated `WaitForSingleObject` calls for each property.
 
-### 3) Нельзя делать синхронные вызовы на UI-очередь во время патча
+### 3) Avoid synchronous UI-queue calls during patching
 
-Попытки «поймать оригинальные значения» через синхронный маршалинг на
-UI-очередь в момент Add-событий ухудшают UX (заметные задержки/подвисания
-при создании окна). На этапе патча допускаются только быстрые операции.
+Attempts to capture original values through synchronous marshaling to the UI queue during Add events degrade UX, causing noticeable delays or hangs while creating a window. Only fast operations are allowed during patching.
 
-### 4) SWCA / DwmSetWindowAttribute(SystemBackdrop) на popup HWND
+### 4) SWCA / DwmSetWindowAttribute(SystemBackdrop) on popup HWNDs
 
-Host bar / chrome ExplorerCompat не вызывает `SetWindowCompositionAttribute` или
-`DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` на HWND
-`PopupWindowSiteBridge` ради меню — отдельный WinUI menu-патчер удалён.
+ExplorerCompat's host-bar/chrome code does not call `SetWindowCompositionAttribute` or `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` on a `PopupWindowSiteBridge` HWND for menus; the separate WinUI menu patcher has been removed.
 
-## Диагностика падений explorer.exe (faulting module / стек)
+## Diagnosing `explorer.exe` crashes (faulting module / stack)
 
-Для фиксации **модуля и смещения** при AV (в т.ч. меню шапки / WinUI):
+To identify the **module and offset** for an access violation (including header menus / WinUI):
 
-1. **Без дампа — Журнал событий:** `eventvwr.msc` → Журналы Windows →
-   **Приложение** — записи с источником *Application Error* / *Windows Error
-   Reporting* по `explorer.exe`; в тексте события обычно указаны *Faulting
-   application name*, *Faulting module name*, *Fault offset*.
-2. **Дамп CrashGuard:** платформа сама пишет минидампы процессов, в которые
-   внедрена, в `%LOCALAPPDATA%\GlassPlatform\Crashes\{exe}.{pid}.dmp`
-   (ключ `HKCU\Software\StanislavKa\GlassPlatform\Crashes`: `DumpFolder`,
-   `MiniDumpWithFullMemory=1` для полного дампа — см. `GlassCompat/Include/CrashGuard.h`
-   и корневой `README.md`). После воспроизведения откройте `.dmp` в Visual Studio
-   (**Открыть → файл**) или WinDbg Preview — стек вызовов и загрузочный модуль
-   будут в отчёте об исключении.
-3. **Живой отладчик:** присоединиться к `explorer.exe` в Visual Studio,
-   включить остановку при необработанных исключениях, воспроизвести сценарий —
-   окно исключения покажет IP и стек (удобно для одноразового подтверждения).
-4. **Отключить LocalDumps:** тот же скрипт с `-Action Disable`.
+1. **Without a dump — Event Viewer:** `eventvwr.msc` → Windows Logs → **Application**. Find entries from *Application Error* / *Windows Error Reporting* for `explorer.exe`; the event usually lists *Faulting application name*, *Faulting module name*, and *Fault offset*.
+2. **CrashGuard dump:** the platform writes minidumps for injected processes to `%LOCALAPPDATA%\\GlassPlatform\\Crashes\\{exe}.{pid}.dmp` (registry key `HKCU\\Software\\StanislavKa\\GlassPlatform\\Crashes`: `DumpFolder`; set `MiniDumpWithFullMemory=1` for a full dump — see `GlassCompat/Include/CrashGuard.h` and the root `README.md`). After reproducing the issue, open the `.dmp` in Visual Studio (**Open → File**) or WinDbg Preview; the exception report contains the call stack and faulting module.
+3. **Live debugger:** attach Visual Studio to `explorer.exe`, enable breaking on unhandled exceptions, and reproduce the issue. The exception dialog shows the instruction pointer and stack; useful for one-off confirmation.
+4. **Disable LocalDumps:** run the same script with `-Action Disable`.
