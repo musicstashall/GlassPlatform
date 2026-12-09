@@ -14,8 +14,8 @@ Keep internal reasoning in English and do not expose private reasoning. Write
 scripts and tests in English, including their names, comments, descriptions, and
 messages. Preserve exact existing identifiers, commands, and localized product
 strings when a test or script must refer to them. Plans shown to the user and all
-user-facing responses must be **in Russian only**. Changelog entries remain in
-Russian as required below.
+user-facing responses must be **in Russian only**. Changelog entries must be written
+in English, as required below.
 
 ## Temporary notes and verification matrices
 
@@ -44,8 +44,8 @@ rather than automatically treating it as non-code.
 
 Cleanup, documentation updates, applicable checks, commit/push, CI review, and the
 prohibition against bypassing merge blocks remain required. This is not permission
-to merge without the user's request or to publish a release. Briefly report in Russian:
-«Изменения только в документации и инструкциях; запись в журнал не требуется.»
+to merge without the user's request or to publish a release. Briefly report in Russian
+that the changes are limited to documentation/instructions and need no changelog entry.
 
 ## Commit message language
 
@@ -158,14 +158,14 @@ improvement or a fix without evidence.
 
 Examples:
 
-| Плохо | Хорошо, если подтверждено |
+| Poor | Good, if verified |
 |---|---|
-| Исправлен InstallEngine.cpp, добавлен тест | После сетевой ошибки загрузку пакета можно повторить без перезапуска установщика. |
-| Добавлен скрипт символов | Символы отладки платформы доступны отдельными необязательными пакетами x64 и x86. |
-| Рефакторинг и повышение стабильности | При отмене обновления восстанавливается предыдущий комплект, а не остаётся смесь версий. |
-| Добавлена инструкция публикации | Не включать отдельным пунктом; отдельно описать существенный эффект автоматизации, если он есть. |
+| Fixed InstallEngine.cpp and added a test | After a network error, package download can be retried without restarting the installer. |
+| Added a symbols script | Platform debug symbols are available as separate optional x64 and x86 packages. |
+| Refactoring and improved stability | Cancelling an update restores the previous bundle instead of leaving a mixture of versions. |
+| Added publishing instructions | Do not list as a separate item; describe a substantial automation benefit separately, if there is one. |
 
-Write entries in Russian, briefly and concretely. Mention Windows/architecture/mode
+Write entries in English, briefly and concretely. Mention Windows/architecture/mode
 when relevant. Do not promise that “all issues are fixed.” Preserve material
 warnings. Do not attribute OpenGlass/SecureUxTheme changes to the platform: separate
 our integration behavior from fixes made by third-party authors.
@@ -179,8 +179,8 @@ non-code exception above):
 2. Show the user the **exact proposed wording** and explicitly list existing entries
    to replace, combine, or remove. For purely internal work, propose omitting an
    entry and explain why.
-3. Спросить: «Согласуете этот текст для Unreleased?» Дождаться явного согласия.
-   Silence or a request to continue other work is not approval.
+3. Ask the user to approve the exact wording for Unreleased, in Russian. Wait for
+   explicit consent. Silence or a request to continue other work is not approval.
 4. Write only what was approved. Do not add other discoveries “while there”. If the
    code or meaning changes after approval, obtain approval for the wording again.
 5. Verify and push the Wiki change, perform required source pre-merge cleanup and
