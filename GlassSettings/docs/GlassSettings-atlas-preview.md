@@ -65,11 +65,11 @@ Formula: `stretchFill = (topOff ≤ 2) && (botSkirt·5 ≤ sliceH·2)`. Center t
 **Horizontal sizing:** `cxLeft` / `cxRight` margins for caption parts are unreliable (they falsely stretch side edges and crop window corners), so width is based on the actual slice width instead:
 
 - **Wide title bar** (`sw > outWidth`, VistaAero/Win7 = 827 px): three-slice. Copy left/right corners, each about the slice height, **1:1** (rounded window corners and active edge); take the center from the **middle of the source at 1:1 (crop)** to keep highlights and 3D edges crisp.
-- **Narrow title bar** (`sw ≤ outWidth`): copy left and right halves **1:1**, stretching a single center pixel between them. This preserves edge/corner artwork (winxp rounding, Version 2 “П” lines).
+- **Narrow title bar** (`sw ≤ outWidth`): copy left and right halves **1:1**, stretching a single center pixel between them. This preserves edge/corner artwork (WinXP rounding, Version 2 inverted-U-shaped lines).
 
 The preview shows **only actual atlas content**. Nothing is simulated: if an atlas has a square title bar (Bupa Dark 3 has square `FRAMETOP`; Windows 11 creates rounded corners in the actual window), the thumbnail is square too.
 
-The caption strip is `FRAMETOP`'s narrow colored “П”-shaped lines in themes without a drawn title bar (Version 2 and most themes); the window body remains transparent.
+The caption strip is `FRAMETOP`'s narrow colored inverted-U-shaped lines in themes without a drawn title bar (Version 2 and most themes); the window body remains transparent.
 
 `captionHeight = max(button-cell heights, FRAMETOP height)`, capped at the canvas height. The title bar fills the strip and aligns with the buttons.
 
