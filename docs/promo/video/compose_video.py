@@ -47,7 +47,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 W, H, FPS = 1920, 1080, 30
-DURATION = 18.0
+DURATION = 20.75
 
 # Every take is shown as the complete screen.  The recording is 1916x1078
 # (Windows screen capture loses a couple of pixels); it is scaled to PLATE_W x
@@ -284,13 +284,24 @@ class Caption:
 
 
 @dataclass
-class Shot:
-    """One take in the cut.
+class Cam:
+    """A camera key in source-pixel coordinates (1916x1078 reference)."""
 
-    Footage shots always show the *entire* desktop: ``src_t0``..``src_t1`` is
-    played at ``speed`` (below 1 = slow motion) and scaled to the plate.  There
-    is no crop rectangle anywhere — a demo is only worth showing if the thing
-    being demonstrated stays in frame.
+    t: float
+    zoom: float = 1.0
+    cx: float = 958.0
+    cy: float = 539.0
+
+
+@dataclass
+class Shot:
+    """One take in the cut, with an animated camera.
+
+    The camera is a window on the source frame: ``zoom`` 1.0 shows the whole
+    desktop, 2.0 shows half of it.  Keys are eased with smoothstep, so pushes,
+    pans and pull-backs move like a lens, not like a crop that jumps.  Nothing
+    is cropped without the camera moving there and back: every close-up ends
+    with a pull-back to the whole screen.
     """
 
     name: str
@@ -302,6 +313,7 @@ class Shot:
     speed: float = 1.0
     target_w: float = 1500
     top: float = 90
+    cams: list[Cam] = field(default_factory=list)
     captions: list[Caption] = field(default_factory=list)
 
     def local(self, global_t: float) -> float:
@@ -311,6 +323,25 @@ class Shot:
         local = self.local(global_t)
         t = min(self.src_t1, self.src_t0 + local * self.speed)
         return sources.frame(self._tag, t)
+
+    def camera(self, local: float) -> tuple[float, float, float]:
+        keys = self.cams
+        if not keys:
+            return 1.0, 958.0, 539.0
+        if local <= keys[0].t:
+            return keys[0].zoom, keys[0].cx, keys[0].cy
+        if local >= keys[-1].t:
+            return keys[-1].zoom, keys[-1].cx, keys[-1].cy
+        for a, b in zip(keys, keys[1:]):
+            if a.t <= local <= b.t:
+                p = smooth((local - a.t) / max(1e-6, b.t - a.t))
+                return (
+                    lerp(a.zoom, b.zoom, p),
+                    lerp(a.cx, b.cx, p),
+                    lerp(a.cy, b.cy, p),
+                )
+        last = keys[-1]
+        return last.zoom, last.cx, last.cy
 
     def _ensure(self, sources: Sources):
         if not hasattr(self, "_tag"):
@@ -322,39 +353,69 @@ class Shot:
 SHOTS: list[Shot] = [
     Shot("intro", 0.0, 2.0, target_w=1400, top=80),
     Shot(
-        "explorer", 2.0, 4.8,
-        source="104131", src_t0=0.6, src_t1=3.4,
+        "explorer", 2.0, 5.6,
+        source="104131", src_t0=0.6, src_t1=4.2,
+        cams=[
+            Cam(0.00, 1.00),
+            Cam(0.85, 1.32, 1040, 560),
+            Cam(1.85, 1.95, 1150, 625),
+            Cam(2.90, 2.05, 1175, 650),
+            Cam(3.60, 1.48, 1080, 610),
+        ],
         captions=[
-            Caption(0.05, 1.40, "01 / ПРОВОДНИК", "ЭТО ВСЁ ОКНО",
+            Caption(0.05, 1.55, "01 / ПРОВОДНИК", "ЭТО ВСЁ ОКНО",
                     "рамка, фон, контролы и текст — один материал"),
-            Caption(1.55, 2.70, "01 / ИНТЕГРАЦИЯ", "МЕНЮ И ПОДСКАЗКИ",
-                    "единый стиль без исключений"),
+            Caption(1.80, 3.40, "01 / ИНТЕГРАЦИЯ", "МЕНЮ И ПОДСКАЗКИ",
+                    "меню Glass живёт внутри контекстного меню Windows"),
         ],
     ),
     Shot(
-        "start", 4.8, 6.5,
-        source="104703", src_t0=6.0, src_t1=7.7,
-        captions=[Caption(0.05, 1.55, "02 / ПУСК", "ПАНЕЛЬ ЗАДАЧ И «ПУСК»",
-                          "Windows 11 · стекло на всей оболочке")],
+        "start", 5.6, 7.5,
+        source="104703", src_t0=5.9, src_t1=7.8,
+        cams=[
+            Cam(0.00, 1.00),
+            Cam(0.55, 1.30, 1000, 700),
+            Cam(1.20, 1.55, 1055, 800),
+            Cam(1.90, 1.40, 1080, 780),
+        ],
+        captions=[Caption(0.10, 1.75, "02 / ПУСК", "ПАНЕЛЬ ЗАДАЧ И «ПУСК»",
+                          "одно стекло на всей оболочке")],
     ),
     Shot(
-        "settings", 6.5, 9.3,
-        source="111202", src_t0=9.3, src_t1=12.1,
-        captions=[Caption(0.05, 2.70, "03 / GLASSSETTINGS", "НАСТРОЙКИ GLASS",
-                          "изменения применяются без перезапуска")],
+        "settings", 7.5, 10.5,
+        source="111202", src_t0=10.0, src_t1=13.0,
+        cams=[
+            Cam(0.00, 1.00),
+            Cam(0.80, 1.34, 980, 590),
+            Cam(1.90, 1.62, 1040, 585),
+            Cam(3.00, 1.50, 1030, 590),
+        ],
+        captions=[Caption(0.05, 2.85, "03 / GLASSSETTINGS", "ВЫБОР СКРУГЛЕНИЯ",
+                          "прямые · мягкие · крупные · максимальные углы")],
     ),
     Shot(
-        # The actual switch, in full frame: at ~23.8 s of the take the taskbar
-        # corners round off, at ~24.0 s it splits into segments.  Nothing is
-        # cropped, so the toggle and the taskbar are in the same shot.
-        "corners", 9.3, 15.0,
-        source="111202", src_t0=22.0, src_t1=27.7,
+        # Camera: wide -> push to the toggles -> tighter on the taskbar end,
+        # where at ~23.6 s the corners round off and the bar splits into
+        # segments -> hold -> pull back out to the whole desktop.
+        "corners", 10.5, 17.75,
+        source="111202", src_t0=20.6, src_t1=29.8, speed=0.8,
+        cams=[
+            Cam(0.00, 1.00),
+            Cam(0.90, 1.30, 1050, 690),
+            Cam(1.90, 1.70, 1110, 760),
+            Cam(2.80, 1.92, 1180, 795),
+            Cam(3.30, 2.28, 1150, 845),
+            Cam(3.70, 2.38, 1160, 860),
+            Cam(5.30, 2.42, 1170, 872),
+            Cam(6.40, 1.55, 1100, 820),
+            Cam(7.25, 1.05, 980, 690),
+        ],
         captions=[
-            Caption(0.10, 5.55, "04 / ПАНЕЛЬ ЗАДАЧ", "РАДИУС УГЛОВ",
-                    "крупное скругление и сегменты — вживую"),
+            Caption(0.15, 7.10, "04 / ПАНЕЛЬ ЗАДАЧ", "РАДИУС УГЛОВ",
+                    "одна настройка — и панель собирается из сегментов"),
         ],
     ),
-    Shot("outro", 15.0, 18.0, target_w=1320, top=160),
+    Shot("outro", 17.75, 20.75, target_w=1320, top=160),
 ]
 
 
@@ -638,11 +699,13 @@ class Plate:
 
 
 def build_plate(im: Image.Image, pw: int, ph: int, radius: int, margin: int,
-                sweep_p: float | None) -> Plate:
+                sweep_p: float | None, sharpen: float = 1.0) -> Plate:
     im = im.resize((pw, ph), Image.LANCZOS)
     im = ImageEnhance.Contrast(im).enhance(1.045)
     im = ImageEnhance.Color(im).enhance(1.04)
-    im = im.filter(ImageFilter.UnsharpMask(radius=1.6, percent=58, threshold=2))
+    im = im.filter(
+        ImageFilter.UnsharpMask(radius=1.6, percent=int(58 * sharpen), threshold=2)
+    )
 
     if sweep_p is not None:
         arr = np.asarray(im, dtype=np.float32)
@@ -705,6 +768,26 @@ def ambient_glow(frame: Image.Image, size: tuple[int, int]) -> Image.Image:
     return glow
 
 
+_FOCUS_MASK = None
+
+
+def focus_vignette(zoom: float) -> Image.Image:
+    """Soft darkening towards the plate edges when the camera is close."""
+    global _FOCUS_MASK
+    if _FOCUS_MASK is None:
+        yy, xx = np.mgrid[0:PLATE_H, 0:PLATE_W]
+        d = np.sqrt(
+            ((xx - PLATE_W / 2) / (PLATE_W * 0.56)) ** 2
+            + ((yy - PLATE_H / 2) / (PLATE_H * 0.60)) ** 2
+        )
+        m = np.clip((d - 0.62) / 0.55, 0, 1) ** 1.5
+        _FOCUS_MASK = Image.fromarray((m * 255).astype(np.uint8), "L")
+    amt = min(0.38, 0.22 * (zoom - 1.0))
+    layer = Image.new("RGBA", (PLATE_W, PLATE_H), (0, 0, 0, 0))
+    layer.putalpha(_FOCUS_MASK.point(lambda v: int(v * amt)))
+    return layer
+
+
 # --------------------------------------------------------------------------
 # camera
 # --------------------------------------------------------------------------
@@ -747,16 +830,23 @@ def flash_layer():
     return FLASH
 
 
-CUTS = [2.0, 4.8, 6.5, 9.3, 15.0]
+CUTS = [2.0, 5.6, 7.5, 10.5, 17.75]
+
+# one-off light accents: (time, strength, decay)
+ACCENTS = [(14.55, 0.26, 0.22)]
 
 
 def flash_strength(t: float) -> float:
     v = 0.0
-    for i, c in enumerate(CUTS):
+    for c in CUTS:
         dt = t - c
         if -0.03 <= dt <= 0.30:
-            amp = 0.50 if c in (2.0, 9.3) else 0.34
+            amp = 0.50 if c in (2.0, 10.5) else 0.34
             v = max(v, amp * max(0.0, 1.0 - dt / 0.30))
+    for c, amp, decay in ACCENTS:
+        dt = t - c
+        if 0.0 <= dt <= decay:
+            v = max(v, amp * (1.0 - dt / decay) ** 2)
     return v
 
 
@@ -787,23 +877,35 @@ def render_frame(t: float, sources: Sources) -> Image.Image:
         warped = warp_card(card, quad)
         bg.alpha_composite(warped)
     else:
-        # Whole desktop, flat: no crop, no perspective, just a slow push-in.
-        frame = shot.source_frame(t, sources)
+        # Camera: a window on the source frame that pushes, pans and pulls back.
         local = shot.local(t)
+        full = shot.source_frame(t, sources)
+        frame = full
+        sw, sh = frame.size
+        zoom, ccx, ccy = shot.camera(local)
+        zoom = max(1.0, min(2.25, zoom))
+        cw, ch = sw / zoom, sh / zoom
+        left = min(max(0.0, ccx - cw / 2), sw - cw)
+        top = min(max(0.0, ccy - ch / 2), sh - ch)
+        frame = frame.crop(
+            (int(round(left)), int(round(top)),
+             int(round(left + cw)), int(round(top + ch)))
+        )
         sweep = local / 0.85 if local < 0.85 else None
         card = build_plate(
-            frame, PLATE_W, PLATE_H, radius=16, margin=PLATE_MARGIN, sweep_p=sweep
+            frame, PLATE_W, PLATE_H, radius=16, margin=PLATE_MARGIN,
+            sweep_p=sweep, sharpen=1.0 + 0.85 * (zoom - 1.0),
         ).card
-        push = 1.0 + 0.018 * smooth(local / max(0.01, shot.end - shot.start))
-        if push > 1.0005:
-            card = card.resize(
-                (int(round(card.width * push)), int(round(card.height * push))),
-                Image.BICUBIC,
-            )
+
         cx, cy = W / 2, PLATE_TOP + PLATE_H / 2
-        glow = ambient_glow(frame, (int(PLATE_W * push), int(PLATE_H * push)))
-        bg.alpha_composite(glow, (int(cx - glow.width / 2), int(cy - glow.height / 2)))
+        # the glow lags behind the camera, which reads as depth
+        glow = ambient_glow(full, (PLATE_W, PLATE_H))
+        gx = int(cx - glow.width / 2 - (ccx - sw / 2) * 0.035)
+        gy = int(cy - glow.height / 2 - (ccy - sh / 2) * 0.035)
+        bg.alpha_composite(glow, (gx, gy))
         bg.alpha_composite(card, (int(cx - card.width / 2), int(cy - card.height / 2)))
+        if zoom > 1.12:
+            bg.alpha_composite(focus_vignette(zoom), (int(cx - PLATE_W / 2), PLATE_TOP))
 
     draw_particles(bg, t, front=True)
 
@@ -854,7 +956,7 @@ def build_audio(path: str, duration: float):
 
     rng = np.random.default_rng(21)
     # gentle low-passed whooshes on the cuts
-    for i, c in enumerate([2.0, 4.8, 9.3, 15.0]):
+    for i, c in enumerate([2.0, 5.6, 10.5, 17.75]):
         ln = int(0.55 * sr)
         start = int((c - 0.28) * sr)
         if start < 0:
@@ -870,8 +972,21 @@ def build_audio(path: str, duration: float):
         end = min(need, start + ln)
         data[start:end] += whoosh[: end - start]
 
+    # small tick exactly when the taskbar corners change
+    for c, amp in ((14.55, 0.05),):
+        ln = int(0.18 * sr)
+        start = int(c * sr)
+        tt = np.arange(ln) / sr
+        env = np.exp(-tt * 45.0)
+        tick = (
+            np.sin(2 * math.pi * 1250 * tt) * 0.6
+            + np.sin(2 * math.pi * 640 * tt) * 0.4
+        ) * env * amp
+        end = min(need, start + ln)
+        data[start:end] += tick[: end - start, None]
+
     # sub hit at the start and before the outro
-    for c in (0.35, 15.1):
+    for c in (0.35, 17.85):
         ln = int(1.1 * sr)
         start = int(c * sr)
         t = np.arange(ln) / sr
