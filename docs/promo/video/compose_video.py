@@ -2,10 +2,12 @@
 """Compose the Glass Platform promo from the raw screen recordings.
 
 The old ``make_video.py`` cut four clips together with plain cross-fades.  This
-script instead treats every window as a glass plate: it crops the recording,
-masks it with rounded corners, puts it on a dark animated background and moves
-it through a real perspective projection.  Close-ups are simple crop
-animations, so the "3D" look comes from the camera, not from fake mockups.
+script instead treats the whole desktop as a glass plate: every take is shown
+as a complete, uncropped 1920x1080 screen — nothing is cut off, so a setting
+that changes in one part of the screen (taskbar corners) stays visible together
+with the control that changes it.  The plate sits on a dark animated background
+with an ambient glow behind it and a slow push-in, so the "3D" feel comes from
+the camera, not from fake mockups or crops.
 
 Input
 -----
@@ -15,7 +17,7 @@ used; the unused ones are file dialogs and plain Windows settings pages.
 
 Output
 ------
-1920x1080, 30 fps, H.264/AAC, 20 s, no voice.
+1920x1080, 30 fps, H.264/AAC, 18 s, no voice.
 
 Usage
 -----
@@ -45,7 +47,14 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 W, H, FPS = 1920, 1080, 30
-DURATION = 20.0
+DURATION = 18.0
+
+# Every take is shown as the complete screen.  The recording is 1916x1078
+# (Windows screen capture loses a couple of pixels); it is scaled to PLATE_W x
+# PLATE_H with a 0.02% aspect difference, so no frame content is ever cropped.
+PLATE_W, PLATE_H = 1584, 891
+PLATE_TOP = 28
+PLATE_MARGIN = 54
 
 INK = (238, 243, 251)
 MUTED = (154, 170, 193)
@@ -276,35 +285,31 @@ class Caption:
 
 @dataclass
 class Shot:
+    """One take in the cut.
+
+    Footage shots always show the *entire* desktop: ``src_t0``..``src_t1`` is
+    played at ``speed`` (below 1 = slow motion) and scaled to the plate.  There
+    is no crop rectangle anywhere — a demo is only worth showing if the thing
+    being demonstrated stays in frame.
+    """
+
     name: str
     start: float
     end: float
     source: str | None = None
     src_t0: float = 0.0
     src_t1: float = 0.0
-    crop0: tuple[float, float, float, float] = (0, 0, 0, 0)
-    crop1: tuple[float, float, float, float] | None = None
-    plate_w: int = 0
-    plate_h: int = 0
+    speed: float = 1.0
     target_w: float = 1500
     top: float = 90
     captions: list[Caption] = field(default_factory=list)
-    zoom_at: float | None = None
-    zoom_len: float = 1.4
-    still_t: float | None = None
-    sweep: bool = True
-    macro_blur: bool = False
-    radius: int = 18
 
     def local(self, global_t: float) -> float:
         return max(0.0, min(self.end - self.start, global_t - self.start))
 
     def source_frame(self, global_t: float, sources: Sources) -> Image.Image:
-        if self.still_t is not None:
-            t = self.still_t
-        else:
-            local = self.local(global_t)
-            t = min(self.src_t1, self.src_t0 + local)
+        local = self.local(global_t)
+        t = min(self.src_t1, self.src_t0 + local * self.speed)
         return sources.frame(self._tag, t)
 
     def _ensure(self, sources: Sources):
@@ -317,61 +322,39 @@ class Shot:
 SHOTS: list[Shot] = [
     Shot("intro", 0.0, 2.0, target_w=1400, top=80),
     Shot(
-        "explorer", 2.0, 5.4,
-        source="104131", src_t0=0.6, src_t1=4.0,
-        crop0=(250, 122, 1435, 743),
-        plate_w=1435, plate_h=743, target_w=1400, top=90,
+        "explorer", 2.0, 4.8,
+        source="104131", src_t0=0.6, src_t1=3.4,
         captions=[
-            Caption(0.05, 1.35, "01 / ПРОВОДНИК", "ОКНО ЦЕЛИКОМ",
-                    "рамка, фон, контролы и текст"),
-            Caption(1.55, 3.30, "01 / ИНТЕГРАЦИЯ", "МЕНЮ И ПОДСКАЗКИ",
+            Caption(0.05, 1.40, "01 / ПРОВОДНИК", "ЭТО ВСЁ ОКНО",
+                    "рамка, фон, контролы и текст — один материал"),
+            Caption(1.55, 2.70, "01 / ИНТЕГРАЦИЯ", "МЕНЮ И ПОДСКАЗКИ",
                     "единый стиль без исключений"),
         ],
     ),
     Shot(
-        "start", 5.4, 7.0,
-        source="104703", src_t0=6.0, src_t1=7.5,
-        crop0=(635, 265, 778, 800),
-        plate_w=778, plate_h=800, target_w=760, top=65, radius=12,
-        captions=[Caption(0.05, 1.50, "02 / ПУСК", "ПАНЕЛЬ ЗАДАЧ И «ПУСК»",
-                          "Windows 11 · стекло на всём")],
+        "start", 4.8, 6.5,
+        source="104703", src_t0=6.0, src_t1=7.7,
+        captions=[Caption(0.05, 1.55, "02 / ПУСК", "ПАНЕЛЬ ЗАДАЧ И «ПУСК»",
+                          "Windows 11 · стекло на всей оболочке")],
     ),
     Shot(
-        "taskbar", 7.0, 8.4,
-        source="111202", src_t0=12.8, src_t1=13.2, still_t=13.0,
-        crop0=(520, 1028, 930, 50),
-        plate_w=930, plate_h=50, target_w=1500, top=640, radius=12,
-        captions=[Caption(0.05, 1.35, "02 / ПАНЕЛЬ ЗАДАЧ", "СВЕТЛАЯ ТЕМА",
-                          "панель задач и «Пуск» · Windows 11")],
+        "settings", 6.5, 9.3,
+        source="111202", src_t0=9.3, src_t1=12.1,
+        captions=[Caption(0.05, 2.70, "03 / GLASSSETTINGS", "НАСТРОЙКИ GLASS",
+                          "изменения применяются без перезапуска")],
     ),
     Shot(
-        "settings", 8.4, 12.4,
-        source="111202", src_t0=9.8, src_t1=12.4,
-        crop0=(380, 225, 1153, 650),
-        plate_w=1153, plate_h=650, target_w=1340, top=60, radius=10,
+        # The actual switch, in full frame: at ~23.8 s of the take the taskbar
+        # corners round off, at ~24.0 s it splits into segments.  Nothing is
+        # cropped, so the toggle and the taskbar are in the same shot.
+        "corners", 9.3, 15.0,
+        source="111202", src_t0=22.0, src_t1=27.7,
         captions=[
-            Caption(0.05, 3.75, "03 / GLASSSETTINGS", "GLASSSETTINGS",
-                    "настройка в реальном времени"),
+            Caption(0.10, 5.55, "04 / ПАНЕЛЬ ЗАДАЧ", "РАДИУС УГЛОВ",
+                    "крупное скругление и сегменты — вживую"),
         ],
     ),
-    Shot(
-        "detail", 12.4, 13.6,
-        source="111202", src_t0=12.7, src_t1=13.1, still_t=12.8,
-        crop0=(650, 700, 875, 90),
-        plate_w=875, plate_h=90, target_w=1500, top=590, radius=8,
-        captions=[Caption(0.05, 1.15, "03 / ДЕТАЛИ", "УГЛЫ · ГРАНИ · ДЕТАЛИ",
-                          "мелкое скругление")],
-        sweep=True,
-    ),
-    Shot(
-        "processes", 13.6, 17.4,
-        source="112002", src_t0=19.2, src_t1=21.9,
-        crop0=(950, 410, 750, 560),
-        plate_w=750, plate_h=560, target_w=1040, top=70, radius=12,
-        captions=[Caption(0.15, 3.65, "04 / ПРОЦЕССЫ", "ПРОЦЕССЫ",
-                          "стекло для каждого приложения")],
-    ),
-    Shot("outro", 17.4, 20.0, target_w=1320, top=160),
+    Shot("outro", 15.0, 18.0, target_w=1320, top=160),
 ]
 
 
@@ -414,7 +397,7 @@ def caption_layer(cap: Caption) -> Image.Image:
 
 def paste_caption(base: Image.Image, cap: Caption, local: float):
     x0 = 96
-    y0 = 892
+    y0 = 930
     fade_in, fade_out = 0.38, 0.28
     a = 1.0
     if local < cap.start:
@@ -712,32 +695,14 @@ def apply_macro_blur(im: Image.Image, amount: float) -> Image.Image:
     return Image.composite(im, blurred, focus_mask(im.size))
 
 
-def plate_for_shot(shot: Shot, t: float, sources: Sources) -> Plate:
-    local = shot.local(t)
-    frame = shot.source_frame(t, sources)
-    crop = shot.crop0
-    if shot.crop1 is not None and shot.zoom_at is not None:
-        p = ease_out((local - shot.zoom_at) / max(0.01, shot.zoom_len))
-        crop = lerp_rect(shot.crop0, shot.crop1, p)
-    l, tp, w, h = crop
-    frame = frame.crop((int(round(l)), int(round(tp)), int(round(l + w)), int(round(tp + h))))
-
-    sweep = None
-    if shot.sweep and local < 0.85:
-        sweep = local / 0.85
-    if shot.zoom_at is not None:
-        zp = (local - shot.zoom_at) / max(0.01, shot.zoom_len)
-        if 0.0 < zp < 1.0:
-            sweep = max(sweep or 0.0, 1.0 - abs(zp - 0.35)) if sweep is not None else None
-    radius = shot.radius
-    margin = 54 if shot.plate_w > 1000 else 34
-    plate = build_plate(frame, shot.plate_w, shot.plate_h, radius, margin, sweep)
-
-    if shot.macro_blur and shot.zoom_at is not None:
-        p = (local - shot.zoom_at) / max(0.01, shot.zoom_len)
-        if p > 0.35:
-            plate.card = apply_macro_blur(plate.card, smooth((p - 0.35) / 0.65))
-    return plate
+def ambient_glow(frame: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Cheap blurred echo of the screen, used as a soft light behind the plate."""
+    sw, sh = max(1, size[0] // 8), max(1, size[1] // 8)
+    small = frame.resize((sw, sh), Image.BILINEAR).filter(ImageFilter.GaussianBlur(9))
+    small = ImageEnhance.Brightness(small).enhance(0.55)
+    glow = small.resize((int(size[0] * 1.18), int(size[1] * 1.18)), Image.BICUBIC).convert("RGBA")
+    glow.putalpha(96)
+    return glow
 
 
 # --------------------------------------------------------------------------
@@ -745,86 +710,24 @@ def plate_for_shot(shot: Shot, t: float, sources: Sources) -> Plate:
 # --------------------------------------------------------------------------
 
 def camera_for_shot(shot: Shot, t: float):
+    """Camera for the type cards only.  Footage plates stay flat: any tilt
+
+    would move the screen edges out of frame, and a screen that is cropped is
+    exactly what this cut is not doing."""
     local = shot.local(t)
     dur = shot.end - shot.start
     p = ease_out(local / max(0.01, min(1.4, dur * 0.55)))
-    breathe = 0.9 * math.sin(local * 0.7 + 0.4) + 0.5 * math.sin(local * 1.31 + 1.7)
 
     if shot.name == "intro":
-        yaw = -24 * (1 - p)
-        pitch = 7 * (1 - p)
-        roll = -2.2 * (1 - p)
-        center = (960, 540)
-    elif shot.name == "explorer":
-        yaw = -13 * (1 - p) + 1.1 * breathe
-        pitch = 4.5 * (1 - p) + 0.5 * breathe
-        roll = -1.2 * (1 - p)
-        center = (960, 540)
-        if shot.zoom_at is not None and local > shot.zoom_at:
-            zp = ease_out((local - shot.zoom_at) / shot.zoom_len)
-            yaw = lerp(yaw, 7.0, zp * 0.65)
-            pitch = lerp(pitch, -2.2, zp * 0.65)
-            center = (lerp(960, 930, zp), lerp(540, 520, zp))
-    elif shot.name == "start":
-        yaw = 19 * (1 - p) + 0.8 * breathe
-        pitch = -5 * (1 - p)
-        roll = 1.4 * (1 - p)
-        center = (960, 530)
-    elif shot.name == "taskbar":
-        yaw = -9 * (1 - p) + 0.8 * breathe
-        pitch = 4.0 * (1 - p)
-        roll = 0.0
-        center = (960, 650)
-    elif shot.name == "settings":
-        yaw = 13 * (1 - p) + 0.8 * breathe
-        pitch = -3.2 * (1 - p)
-        roll = 0.7 * (1 - p)
-        center = (960, 520)
-    elif shot.name == "detail":
-        yaw = -11 * (1 - p) + 0.8 * breathe
-        pitch = 5.5 * (1 - p)
-        roll = -1.0 * (1 - p)
-        center = (960, 500)
-    elif shot.name == "processes":
-        yaw = -14 * (1 - p) + 0.9 * breathe
-        pitch = 4.0 * (1 - p)
-        roll = -0.8 * (1 - p)
-        center = (960, 540)
-        if shot.zoom_at is not None and local > shot.zoom_at:
-            zp = ease_out((local - shot.zoom_at) / shot.zoom_len)
-            yaw = lerp(yaw, 5.5, zp * 0.7)
-            pitch = lerp(pitch, -2.0, zp * 0.7)
-            center = (lerp(960, 975, zp), lerp(540, 530, zp))
-    elif shot.name == "outro":
-        yaw = 10 * (1 - p)
-        pitch = -3 * (1 - p)
-        roll = 0.8 * (1 - p)
-        center = (960, 540)
-    else:
-        yaw = pitch = roll = 0
-        center = (960, 540)
-
-    return yaw, pitch, roll, center
+        return -24 * (1 - p), 7 * (1 - p), -2.2 * (1 - p), (960, 540)
+    if shot.name == "outro":
+        return 10 * (1 - p), -3 * (1 - p), 0.8 * (1 - p), (960, 540)
+    return 0.0, 0.0, 0.0, (W / 2, PLATE_TOP + PLATE_H / 2)
 
 
 # --------------------------------------------------------------------------
 # frame assembly
 # --------------------------------------------------------------------------
-
-BOTTOM_SCRIM = None
-
-
-def bottom_scrim():
-    global BOTTOM_SCRIM
-    if BOTTOM_SCRIM is None:
-        a = np.zeros((H, W, 4), dtype=np.uint8)
-        for y in range(760, H):
-            p = (y - 760) / (H - 760)
-            a[y, :, 3] = int(170 * (p ** 1.6))
-        a[:, :, 0:3] = 0
-        BOTTOM_SCRIM = Image.fromarray(a, "RGBA")
-    return BOTTOM_SCRIM
-
 
 FLASH = None
 
@@ -844,7 +747,7 @@ def flash_layer():
     return FLASH
 
 
-CUTS = [2.0, 5.4, 7.0, 8.4, 12.4, 13.6, 17.4]
+CUTS = [2.0, 4.8, 6.5, 9.3, 15.0]
 
 
 def flash_strength(t: float) -> float:
@@ -852,9 +755,7 @@ def flash_strength(t: float) -> float:
     for i, c in enumerate(CUTS):
         dt = t - c
         if -0.03 <= dt <= 0.30:
-            amp = 0.62 if c in (8.4, 13.2) else 0.38
-            if i == 0:
-                amp = 0.55
+            amp = 0.50 if c in (2.0, 9.3) else 0.34
             v = max(v, amp * max(0.0, 1.0 - dt / 0.30))
     return v
 
@@ -886,18 +787,25 @@ def render_frame(t: float, sources: Sources) -> Image.Image:
         warped = warp_card(card, quad)
         bg.alpha_composite(warped)
     else:
-        plate = plate_for_shot(shot, t, sources)
-        yaw, pitch, roll, center = camera_for_shot(shot, t)
-        push = 1.0 + 0.045 * smooth(shot.local(t) / (shot.end - shot.start))
-        quad, _, _ = project_card(
-            plate.card.width, plate.card.height,
-            plate.plate_rect, yaw, pitch, roll, shot.target_w * push, center,
-        )
-        warped = warp_card(plate.card, quad)
-        bg.alpha_composite(warped)
+        # Whole desktop, flat: no crop, no perspective, just a slow push-in.
+        frame = shot.source_frame(t, sources)
+        local = shot.local(t)
+        sweep = local / 0.85 if local < 0.85 else None
+        card = build_plate(
+            frame, PLATE_W, PLATE_H, radius=16, margin=PLATE_MARGIN, sweep_p=sweep
+        ).card
+        push = 1.0 + 0.018 * smooth(local / max(0.01, shot.end - shot.start))
+        if push > 1.0005:
+            card = card.resize(
+                (int(round(card.width * push)), int(round(card.height * push))),
+                Image.BICUBIC,
+            )
+        cx, cy = W / 2, PLATE_TOP + PLATE_H / 2
+        glow = ambient_glow(frame, (int(PLATE_W * push), int(PLATE_H * push)))
+        bg.alpha_composite(glow, (int(cx - glow.width / 2), int(cy - glow.height / 2)))
+        bg.alpha_composite(card, (int(cx - card.width / 2), int(cy - card.height / 2)))
 
     draw_particles(bg, t, front=True)
-    bg.alpha_composite(bottom_scrim(), (0, 0))
 
     for cap in shot.captions:
         paste_caption(bg, cap, shot.local(t))
@@ -946,7 +854,7 @@ def build_audio(path: str, duration: float):
 
     rng = np.random.default_rng(21)
     # gentle low-passed whooshes on the cuts
-    for i, c in enumerate([2.0, 5.4, 8.4, 13.2, 17.4]):
+    for i, c in enumerate([2.0, 4.8, 9.3, 15.0]):
         ln = int(0.55 * sr)
         start = int((c - 0.28) * sr)
         if start < 0:
@@ -963,7 +871,7 @@ def build_audio(path: str, duration: float):
         data[start:end] += whoosh[: end - start]
 
     # sub hit at the start and before the outro
-    for c in (0.35, 17.5):
+    for c in (0.35, 15.1):
         ln = int(1.1 * sr)
         start = int(c * sr)
         t = np.arange(ln) / sr

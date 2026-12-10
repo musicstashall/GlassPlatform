@@ -104,3 +104,6 @@ __pycache__/
 # Frozen experimental journals
 ExplorerCompat/docs/frozen/explorer-xaml/ExplorerXamlPopupAttemptMatrix.md
 ExplorerCompat/docs/frozen/explorer-xaml/ExplorerXamlPopupPatchingAttempts.md
+
+# raw screen recordings pulled from Google Drive for the promo build
+google_drive/
