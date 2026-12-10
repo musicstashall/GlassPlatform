@@ -1,0 +1,8 @@
+# Личные записи экрана и готовые рендеры не коммитим.
+input/*
+out/*
+test/*
+!input/.gitkeep
+
+# rendered promo + cached source frames
+render/
