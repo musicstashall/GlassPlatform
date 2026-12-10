@@ -3,3 +3,6 @@ input/*
 out/*
 test/*
 !input/.gitkeep
+
+# rendered promo + cached source frames
+render/
