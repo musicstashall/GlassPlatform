@@ -60,8 +60,6 @@ public static class ReflectionTextureService
         source = ResolveSource(source);
         var isSvg = SvgReflectionRenderer.IsPattern(source);
         settings = (settings ?? ReflectionRenderState.Settings).Normalize();
-        System.Diagnostics.Debug.WriteLine(
-            $"[ReflectionTheme] prepare recipe: ColorRgb=0x{settings.ColorRgb:X8} usesTheme={settings.UsesThemeColor}");
         await Gate.WaitAsync();
         string? stagingDirectory = null;
         try

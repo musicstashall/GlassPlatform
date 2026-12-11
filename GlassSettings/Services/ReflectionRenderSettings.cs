@@ -332,15 +332,6 @@ public static class ReflectionRenderState
             : (bool?)null;
         Write(new(2, true, source, Path.GetFullPath(output), width, height, sourceHash, outputHash,
             normalized, profileKey, accentRgb, themeIsDark));
-        var readBack = ReadProfileRecord();
-        string persistedColorRgb = readBack is { } current && current.Profile == profileKey
-            ? $"0x{current.Settings.ColorRgb:X8}"
-            : "unavailable";
-        string renderedThemeStamp = themeIsDark?.ToString() ?? "null";
-        System.Diagnostics.Debug.WriteLine(
-            $"[ReflectionTheme] registry State saved ColorRgb=0x{normalized.ColorRgb:X8} " +
-            $"readBack={persistedColorRgb} usesTheme={normalized.UsesThemeColor} " +
-            $"themeStamp={renderedThemeStamp}");
     }
 
     public static bool IsManagedOutput(string? output)

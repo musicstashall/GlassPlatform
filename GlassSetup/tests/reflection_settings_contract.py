@@ -33,7 +33,6 @@ assert 'private const int ReflectionOtherCategory = 2;' in page
 assert 'if (path == DefaultReflectionTilePath) return ReflectionOtherCategory;' in page
 assert 'ReflectionSettingsDialog.ShowAsync(source)' in page
 assert 'if (settings is not null)' in page and 'await ApplyReflectionSourceAsync(source, settings, profile);' in page
-assert '[ReflectionTheme] configure returned ColorRgb=0x{settings.Normalize().ColorRgb:X8}' in page
 assert 'ReflectionRenderState.Save' not in dialog and 'WriteDwm' not in dialog
 assert 'source, texture ? width : preview.DesktopWidth,' in dialog
 assert 'texture ? height : preview.DesktopHeight, Values()' in dialog
@@ -147,10 +146,8 @@ assert 'settings.Enabled && settings.UsesAccentColor ? ReadCurrentAccentColorRgb
 assert 'settings.Enabled && settings.UsesThemeColor' in service
 assert '!WindowsPersonalizationService.ReadAppsUseLightTheme()' in service
 assert 'ThemePreviewChromeModeResolver.ResolveIsDarkMode()' not in service
-assert '[ReflectionTheme] prepare recipe: ColorRgb=0x{settings.ColorRgb:X8}' in service
 assert 'private enum ReflectionColorMode { FixedRgb, Accent, Theme }' in dialog
 assert 'ReflectionColorMode.Theme => ReflectionRenderSettings.ThemeColorSentinel' in dialog
-assert '[ReflectionTheme] registry State saved ColorRgb=' in state
 assert 'RenderedAccentRgb' in state and 'RenderedThemeIsDark' in state and 'key.SetValue("State"' in state
 assert 'normalized, profileKey, accentRgb, themeIsDark));' in state
 assert 'normalized.Enabled && normalized.UsesAccentColor && renderedAccentRgb.HasValue' in state
@@ -163,7 +160,6 @@ assert 'colorMode == ReflectionColorMode.FixedRgb && !IsBuiltInColor(color)' in 
 assert 'colorMode == ReflectionColorMode.FixedRgb && !IsBuiltInColor(appliedColor)' in dialog
 assert 'currentRgb != lastPickerRgb' in dialog
 assert 'SetPickerColor(argb, ReflectionColorMode.Accent)' in dialog and '_ = RefreshAsync();' in dialog
-assert '[ReflectionTheme] dialog Apply: mode={colorMode} ColorRgb=0x{appliedSettings.ColorRgb:X8}' in dialog
 assert 'void ApplyThemePreset()' in dialog
 assert 'darkPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog
 assert 'lightPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog

@@ -31,8 +31,6 @@ assert 'IsWow64Process' in host and '|| wow)' in host
 assert 'LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32' in host
 assert 'FILE_ATTRIBUTE_REPARSE_POINT' in host and 'if (!module)' in host
 assert 'optional helper load failed' in host and 'helper ready:' in host
-assert 'host loop alive; optional helper=' in host
-assert 'nextStatus = now + 30000' in host
 # Debug prefers authoritative flat VC output over potentially stale Settings copy.
 flat_start = host.index("// Native.vcxproj's authoritative Debug output")
 assert host.rfind('#ifdef _DEBUG', 0, flat_start) > host.index('std::wstring target')
@@ -50,7 +48,7 @@ assert 'ReflectionProfilePolicy.IsLegacyRepairCandidate(activeAtSignal)' in page
 assert 'ReflectionProfilePolicy.IsPublishedCanvas(active)' in page
 assert 'ReadRecipeForOutput(_currentReflectionPath)' in page
 assert 'SamePath(state.Output, fullOutput)' in state
-assert 'synchronised:' in native and 'reconcile action=%d active=%ls output=%ls recipe=%d' in native
+assert 'reconcile action=%d active=%ls output=%ls recipe=%d' in native
 assert 'WM_THEMECHANGED posted=%d error=%lu' in native
 assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in native
 assert 'EnvironmentThemeChanged' in api and 'EnvironmentAccentChanged' in api
@@ -66,7 +64,6 @@ assert 'if (oldColorKnown) ShiftCanvasRgb' in native and 'else SetCanvasRgb(pixe
 assert 'ReplaceJsonString(updatedState, L"OutputHash"' in native
 assert 'WriteDword(profile.value, L"Ready", 0)' in native
 assert 'GlassShared::GlassPlatformTask::SignalReloadRender(kReloadRenderFlagGlassCore)' in native
-assert 'dynamic canvas live reload:' in native
 native_tick = native[native.index('GlassSettings_TickReflectionProfilesV1()'):]
 assert native_tick.index('RefreshDynamicCanvas(environmentChanges, canvasUpdated)') < native_tick.index('reconcileResult = Synchronize()')
 assert 'if (reconcileDue || environmentIsDue)' in native_tick
@@ -148,9 +145,6 @@ assert 'if (e.ThemeChanged || e.AccentChanged)' in page
 assert 'await RefreshDynamicColorCanvasIfStaleAsync(profile);' in page
 assert '_ = SynchronizeReflectionProfileAsync();' in page
 assert 'TimeSpan.FromMilliseconds(250)' in page
-assert '[ReflectionTheme] environment changed:' in page
-assert '[ReflectionTheme] stale check:' in page
-assert '[ReflectionTheme] published dynamic canvas' in page
 color_refresh = page[page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync'):page.index('private async Task<bool> RegenerateProfileCanvasAsync')]
 assert 'ReflectionTextureService.IsDynamicColorCanvasStale(ready)' in color_refresh
 assert 'await ReflectionTextureService.PrepareAsync(' in color_refresh
@@ -161,8 +155,6 @@ assert 'refreshed.RenderedAccentRgb == previousAccentRgb' in color_refresh
 assert 'refreshed.RenderedThemeIsDark == previousThemeIsDark' in color_refresh
 assert 'refreshed.Settings.Normalize() != ready.Settings.Normalize()' in color_refresh
 assert 'SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output)' in color_refresh
-assert 'output is the applied profile canvas, requesting live reload' in color_refresh
-assert 'canvas published for current profile but is not the active DWM path; live reload skipped' in color_refresh
 assert color_refresh.index('PrepareAsync(') < color_refresh.index('refreshed.RenderedThemeIsDark == previousThemeIsDark') < color_refresh.index('NotifyThemeChangedNow')
 sync = page[page.index('private async Task SynchronizeReflectionProfileAsync'):page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync')]
 none_start = sync.index('if (decision.Action == ReflectionProfileAction.None)')

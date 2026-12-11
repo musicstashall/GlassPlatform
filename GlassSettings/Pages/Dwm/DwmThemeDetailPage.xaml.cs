@@ -438,11 +438,6 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (!IsLoaded)
             return;
 
-        if (e.ThemeChanged || e.AccentChanged)
-            System.Diagnostics.Debug.WriteLine(
-                $"[ReflectionTheme] environment changed: theme={e.ThemeChanged} accent={e.AccentChanged} " +
-                $"display={e.DisplayChanged} appsDark={ReflectionTextureService.ReadCurrentThemeIsDark()}");
-
         if (e.DisplayChanged)
             _ = RebindReflectionToDisplayAsync();
         if (e.ThemeChanged || e.AccentChanged)
@@ -549,21 +544,8 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             if (_hive != DwmRegistryHive.Hkcu || !IsLoaded
                 || ReflectionDisplayProfile.Capture().Key != profile) return;
             var ready = ReflectionRenderState.ReadReadyProfile();
-            if (ready is null || ready.Profile != profile)
-            {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReflectionTheme] stale check skipped: no ready canvas for profile={profile}");
-                return;
-            }
-            bool stale = ReflectionTextureService.IsDynamicColorCanvasStale(ready);
-            string renderedTheme = ready.RenderedThemeIsDark?.ToString() ?? "null";
-            string currentTheme = ready.Settings.UsesThemeColor
-                ? (ReflectionTextureService.ReadCurrentThemeIsDark() ? "dark" : "light")
-                : "n/a";
-            System.Diagnostics.Debug.WriteLine(
-                $"[ReflectionTheme] stale check: mode=0x{ready.Settings.ColorRgb:X8} " +
-                $"themeStamp={renderedTheme} currentTheme={currentTheme} stale={stale}");
-            if (!stale) return;
+            if (ready is null || ready.Profile != profile) return;
+            if (!ReflectionTextureService.IsDynamicColorCanvasStale(ready)) return;
 
             var previousAccentRgb = ready.RenderedAccentRgb;
             var previousThemeIsDark = ready.RenderedThemeIsDark;
@@ -595,22 +577,11 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
                 || ReflectionTextureService.IsDynamicColorCanvasStale(refreshed)) return;
 
             if (SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output))
-            {
-                string refreshedTheme = refreshed.RenderedThemeIsDark?.ToString() ?? "null";
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReflectionTheme] published dynamic canvas, themeStamp={refreshedTheme}; " +
-                    "output is the applied profile canvas, requesting live reload");
                 Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();
-            }
-            else
-            {
-                System.Diagnostics.Debug.WriteLine(
-                    "[ReflectionTheme] canvas published for current profile but is not the active DWM path; live reload skipped");
-            }
         }
         catch (OperationCanceledException)
         {
-            System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] Dynamic-color refresh superseded by a newer recipe.");
+            // A newer recipe or color update won the publication race; no retry is needed here.
         }
         catch (Exception error)
         {
@@ -1161,17 +1132,12 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_currentReflectionPath is null) return;
         var source = ReflectionTextureService.ResolveSource(_currentReflectionPath);
         if (!ReflectionTextureService.IsTexture(source) && !SvgReflectionRenderer.IsPattern(source)) return;
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] click: opening dialog");
         try
         {
             var settings = await ReflectionSettingsDialog.ShowAsync(source);
             string profile = ReflectionDisplayProfile.Capture().Key;
-            System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: closed");
             if (settings is not null)
             {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReflectionTheme] configure returned ColorRgb=0x{settings.Normalize().ColorRgb:X8} " +
-                    $"usesTheme={settings.Normalize().UsesThemeColor}");
                 await ApplyReflectionSourceAsync(source, settings, profile);
             }
         }
