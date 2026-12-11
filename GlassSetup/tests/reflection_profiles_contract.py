@@ -50,11 +50,15 @@ assert 'ReadRecipeForOutput(_currentReflectionPath)' in page
 assert 'SamePath(state.Output, fullOutput)' in state
 assert 'synchronised:' in native and 'reconcile action=%d active=%ls output=%ls recipe=%d' in native
 assert 'WM_THEMECHANGED posted=%d error=%lu' in native
+assert 'if (!output.empty() && matches)' in native
+assert 'refreshed already-applied canvas' in native
+assert 'ready is not null && SamePath(active, ready.Output)' in page
 assert '_wcsicmp(path, target.c_str())' in host
 assert 'ReflectionProfileHost::OnMessage(msg);' in entry  # sent as well as posted messages
 assert 'ReflectionProfileHost::Start(hSelf)' in entry and 'ReflectionProfileHost::Poll()' in entry
 assert 'ReflectionProfileHost::Stop()' in entry
 assert 'signal(); // Initial reconcile' in host
+assert 'message == WM_THEMECHANGED' in host
 assert 'GetTickCount64() + 750' in native
 assert 'SetThreadDpiAwarenessContext' in native and 'GetDpiForMonitor' in native
 assert 'm.x -= left; m.y -= top;' in native

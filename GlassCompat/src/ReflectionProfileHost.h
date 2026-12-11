@@ -111,7 +111,8 @@ namespace ReflectionProfileHost
     }
     inline void OnMessage(UINT message) noexcept
     {
-        if (signal && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE || message == WM_DEVICECHANGE
+        if (signal && (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE
+            || message == WM_DEVICECHANGE || message == WM_THEMECHANGED
             || message == RegisterWindowMessageW(L"GlassPlatform.ReflectionProfileChanged.V1")))
         {
             DebugLog(DBG_NORMAL, L"[GlassCompat][ReflectionProfiles] signal message=0x%04X; reconcile debounced", message);
