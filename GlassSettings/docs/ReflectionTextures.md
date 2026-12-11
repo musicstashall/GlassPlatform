@@ -115,11 +115,15 @@ Published canvases use `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>
 `ResolveSource` maps one back to a gallery source only through an exact current-user
 HKCU profile record. Output bytes are independently accepted only after PNG/header,
 dimension and SHA256 validation. Color comes from ColorRgb, not the filename. Values
-`0x000000`–`0xFFFFFF` are fixed RGB; the reserved `0x01000000` sentinel means
-“use the current Windows accent.” The sentinel remains in the HKCU recipe while
-rendering resolves it to live RGB. `RenderedAccentRgb` records that resolved value
-for cache invalidation, so an accent/theme change regenerates only a stale accent-mode
-canvas. Existing DWM paths are not rewritten based on a filename or directory alone.
+`0x000000`–`0xFFFFFF` are fixed RGB; reserved `0x01000000` and `0x02000000` sentinels
+mean “follow current Windows accent” and “follow current light/dark app theme,” respectively.
+The symbolic mode stays in the HKCU recipe. Accent renders with the live accent; theme
+mode follows the live `AppsUseLightTheme` value and resolves to #000000 for dark or
+#A0A0A0 for light (a static `AppMode` in a `.theme` file does not override it).
+`RenderedAccentRgb` and
+`RenderedThemeIsDark` stamp the values used by the canvas so only a stale dynamic-color
+canvas is rebuilt. Fixed custom RGB is not changed by theme/accent events. Existing
+DWM paths are not rewritten based on a filename or directory alone.
 A legacy flat `%PROGRAMDATA%\OpenGlass\Presets\Textured\<profile>.png` is a
 migration candidate only when the current user's HKCU profile record names that exact
 path. Its bytes are copied only if PNG dimensions and the recorded SHA256 match;
@@ -171,11 +175,17 @@ Below, the **Image** and **Noise** Pivot groups are on the left, and **Color** i
 on the right: four `AccentRecentColorSwatch` preset tiles (the same control used
 on the Colors page: dark, light, current Windows accent, and custom color), color
 history, and a **View Colors** button. Choosing the Windows-accent tile stores the
-symbolic `0x01000000` mode, not a snapshot of its current RGB. Theme/accent watcher
-events update that swatch, the picker RGB, and the live preview while the mode is
-selected. Editing RGB in the picker switches to a fixed color; alpha-only edits keep
-the accent mode. Other swatches and recent colors remain fixed RGB. The picker opens
-the standard `GlassAlphaColorPicker` Flyout (hue, brightness, HEX, and alpha). At
+symbolic `0x01000000` mode; choosing either dark/light tile stores the symbolic
+`0x02000000` theme-following mode, not an RGB snapshot. The current theme determines
+which matching dark/light swatch is selected and whether the mode resolves to #000000
+or #A0A0A0. Theme/accent watcher events update the corresponding dynamic swatch, picker
+RGB, and live preview. Editing RGB in the picker switches to fixed color; alpha-only
+edits keep either dynamic mode. Other swatches and recent colors remain fixed RGB.
+After a custom picker gesture ends, one dialog-local draft tile shows its color; later
+custom picker gestures update that same tile. It is added to persistent recent/custom
+history only when that custom color is still selected at Apply; otherwise the draft is
+discarded. The picker opens the standard `GlassAlphaColorPicker` Flyout (hue, brightness,
+HEX, and alpha). At
 body widths of at least 960 DIP, the button is hidden and the same picker instance
 moves into the right column beside vertical presets; at narrower widths it returns
 to the Flyout. Picker dimensions/template are unchanged. The Flyout closes with the
@@ -200,9 +210,11 @@ without additional effects. The **Dark theme** and **Light theme** swatches repl
 a separate Default action: they enable processing and restore the full recipe
 (scale 100%, softness/noise 0, no noise, density 50) with #000000/#A0A0A0 and 100%
 alpha. They remain available as reset actions during bypass; picker/tab editing is
-disabled while bypass is active. **Cancel/X** publishes nothing. **Apply** passes
-settings to the existing serialized page pipeline. The dialog itself does not
-publish a recipe or PNG; Apply also persists the bounded color history.
+disabled while bypass is active. **Cancel/X** discards the preview and draft tile,
+without changing the published canvas or persistent color history. **Apply** is the
+sole commit point: the dialog persists the bounded color history and returns the
+symbolic recipe to the existing serialized page pipeline, which generates and
+publishes the canvas.
 
 ### Virtual Desktop and Wallpaper Preview
 
@@ -324,14 +336,15 @@ set is included in the hash; the first DPI is not treated as a common DPI.
 
 HKCU path: `Software\StanislavKa\GlassPlatform\GlassSettings\Textured\Profiles\<profile>`.
 Values: `State` (JSON: Version=2, Ready, Source, Output, Width, Height, SourceHash,
-OutputHash, Settings, Profile, and optional RenderedAccentRgb), `Ready` (DWORD),
-`Output`, and `OutputHash` (REG_SZ). Settings includes ScalePercent, OpacityPercent,
-Softness, NoisePercent, NoiseType, NoiseDensity, Enabled, and ColorRgb.
-`ColorRgb=0x01000000` means “follow Windows accent”; other values are 24-bit fixed
-RGB. `RenderedAccentRgb` is the 24-bit accent used for the current PNG (or null for
-fixed-color/disabled recipes). Older records without this optional stamp remain
-readable and will be rebuilt if they use the accent sentinel. NoiseSize is ignored
-and normalized to 1.
+OutputHash, Settings, Profile, and optional RenderedAccentRgb / RenderedThemeIsDark),
+`Ready` (DWORD), `Output`, and `OutputHash` (REG_SZ). Settings includes ScalePercent,
+OpacityPercent, Softness, NoisePercent, NoiseType, NoiseDensity, Enabled, and ColorRgb.
+`ColorRgb=0x01000000` means “follow Windows accent”; `0x02000000` means “follow the
+current Windows theme” (dark → #000000, light → #A0A0A0); other values are 24-bit
+fixed RGB. The optional render stamps record the accent RGB or light/dark boolean used
+for the current PNG. Older records without a matching stamp remain readable and are
+rebuilt if they use the corresponding dynamic sentinel. NoiseSize is ignored and
+normalized to 1.
 Read-time validation checks the current SID path, readiness, key, dimensions, PNG
 signature/IHDR and SHA256. A legacy flat output is copied only when the current user's
 exact per-profile HKCU record points to it and its PNG and hash validate. If validation
@@ -371,14 +384,15 @@ sends no refresh merely because the same canvas is already applied.
 GS uses the existing DesktopEnvironmentWatcher for display, theme, accent, and
 wallpaper signals. An open Configure dialog **stays open** when the profile key
 changes: the preview is rebuilt in place, and editor values remain unapplied drafts.
-When the selected color is Windows accent, accent/theme events also update the picker
-and preview while preserving the symbolic mode. On the DWM page, a ready accent-mode
-canvas is re-rendered only when its `RenderedAccentRgb` stamp differs from the live
-accent. If that updated file is the currently applied path, GS notifies OpenGlass
-after publication; unchanged/already-applied canvases are not refreshed. The next
-dialog opening reads the profile recipe. Additional key checks at Primary,
-generation, and Apply close race windows. A subdued resolution/DPI-set badge appears
-at the preview's bottom right.
+Theme/accent events refresh the matching dynamic mode in the picker and preview; a
+fixed custom RGB stays unchanged. On the DWM page, a ready dynamic-color canvas is
+re-rendered only when its stored accent or theme stamp is stale. The watcher already
+debounces/fingerprints the event for 110 ms, so canvas regeneration starts immediately
+after that signal; a 250 ms settle retry catches a Windows value that finishes updating
+later. This removes the former one-second pre-render wait. If the updated file is the
+currently applied path, GS notifies OpenGlass after publication; unchanged canvases are
+not refreshed. Additional key checks at Primary, generation, and Apply close race
+windows. A subdued resolution/DPI-set badge appears at the preview's bottom right.
 
 ## Permissions and ProgramData Security
 

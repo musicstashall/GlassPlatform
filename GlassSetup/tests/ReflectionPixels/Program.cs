@@ -54,9 +54,41 @@ Check(accentSettings.NeedsAccentRefresh(0x00112233u, 0x00445566u)
     && !accentSettings.NeedsAccentRefresh(0xFF123456u, 0x00123456u)
     && !fixedColorSettings.NeedsAccentRefresh(0x00112233u, 0x00445566u),
     "theme accent changes stale only a mismatched accent-mode canvas");
+var themeSettings = new ReflectionRenderSettings(
+    ColorRgb: ReflectionRenderSettings.ThemeColorSentinel).Normalize();
+Check(themeSettings.UsesThemeColor
+    && themeSettings.ColorRgb == ReflectionRenderSettings.ThemeColorSentinel,
+    "theme-following mode keeps its symbolic sentinel through normalization");
+var themeJson = System.Text.Json.JsonSerializer.Serialize(themeSettings);
+var restoredThemeSettings = System.Text.Json.JsonSerializer.Deserialize<ReflectionRenderSettings>(themeJson)!;
+Check(restoredThemeSettings.UsesThemeColor && themeJson.Contains("\"ColorRgb\":33554432")
+    && !themeJson.Contains("UsesThemeColor"),
+    "registry JSON stores the symbolic theme sentinel, not a resolved RGB snapshot");
+Check(themeSettings.ResolveColorRgb(0x00123456u, currentThemeIsDark: true)
+    == ReflectionRenderSettings.DarkThemeColorRgb
+    && themeSettings.ResolveColorRgb(0x00123456u, currentThemeIsDark: false)
+    == ReflectionRenderSettings.LightThemeColorRgb,
+    "theme-following preset resolves to the current dark/light theme color");
+Check(fixedColorSettings.ResolveColorRgb(0x00ABCDEFu, currentThemeIsDark: true)
+    == fixedColorSettings.ResolveColorRgb(0x00123456u, currentThemeIsDark: false),
+    "fixed RGB remains unchanged across theme switches");
+Check(themeSettings.NeedsThemeRefresh(true, currentThemeIsDark: false)
+    && themeSettings.NeedsThemeRefresh(null, currentThemeIsDark: true)
+    && !themeSettings.NeedsThemeRefresh(false, currentThemeIsDark: false)
+    && !fixedColorSettings.NeedsThemeRefresh(true, currentThemeIsDark: false),
+    "only a stale theme-following canvas is rebuilt after a theme switch");
+var themeState = new ReflectionRenderState.State(2, true, "source.png", "canvas.png", 1, 1,
+    "source-hash", "output-hash", themeSettings, "profile", RenderedThemeIsDark: true);
+var restoredThemeState = System.Text.Json.JsonSerializer.Deserialize<ReflectionRenderState.State>(
+    System.Text.Json.JsonSerializer.Serialize(themeState))!;
+Check(restoredThemeState.Settings.UsesThemeColor && restoredThemeState.RenderedThemeIsDark == true,
+    "profile registry state round-trips the theme-following mode and render stamp");
 Check(new ReflectionRenderSettings(Enabled: false, ColorRgb: ReflectionRenderSettings.AccentColorSentinel)
     .Normalize().ResolveColorRgb(0x00123456u) == 0,
     "disabled accent mode stays stored but renders neutral");
+Check(new ReflectionRenderSettings(Enabled: false, ColorRgb: ReflectionRenderSettings.ThemeColorSentinel)
+    .Normalize().ResolveColorRgb(0x00123456u, currentThemeIsDark: true) == 0,
+    "disabled theme-following mode stays stored but renders neutral");
 Console.WriteLine("Registry and WinUI are not exercised by these pixel tests.");
 var grainA = Enumerable.Repeat((byte)160, 256 * 4).ToArray();
 var grainB = (byte[])grainA.Clone();

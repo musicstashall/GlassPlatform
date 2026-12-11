@@ -78,7 +78,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private bool _reflectionUiReady;
     private int _themeReloadGeneration;
     private int _displayReflectionRevision;
-    private readonly SemaphoreSlim _accentProfileRefreshGate = new(1, 1);
+    private readonly SemaphoreSlim _dynamicColorProfileRefreshGate = new(1, 1);
     private string? _pendingDisplayReflectionSource;
     private int _reflectionApplyDepth;
     private bool _reflectionCanvasMissing;
@@ -438,10 +438,22 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (!IsLoaded)
             return;
 
+        if (e.ThemeChanged || e.AccentChanged)
+            System.Diagnostics.Debug.WriteLine(
+                $"[ReflectionTheme] environment changed: theme={e.ThemeChanged} accent={e.AccentChanged} " +
+                $"display={e.DisplayChanged} appsDark={ReflectionTextureService.ReadCurrentThemeIsDark()}");
+
         if (e.DisplayChanged)
             _ = RebindReflectionToDisplayAsync();
         if (e.ThemeChanged || e.AccentChanged)
+        {
             ScheduleThemeChangeReload();
+            // The watcher has already debounced and fingerprinted this event. Start
+            // color regeneration now instead of waiting for the UI reload timer; a
+            // display rebind owns synchronization when topology changed at the same time.
+            if (!e.DisplayChanged)
+                _ = SynchronizeReflectionProfileAsync();
+        }
 
         if (e.WallpaperChanged)
             ScheduleWallpaperLayerRefresh();
@@ -483,7 +495,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             profile = ReflectionDisplayProfile.Capture().Key;
             record = ReflectionRenderState.ReadProfileRecord();
             ready = ReflectionRenderState.ReadReadyProfile();
-            await RefreshAccentCanvasIfStaleAsync(profile);
+            await RefreshDynamicColorCanvasIfStaleAsync(profile);
             record = ReflectionRenderState.ReadProfileRecord();
             ready = ReflectionRenderState.ReadReadyProfile();
             var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
@@ -524,42 +536,87 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     }
 
     /// <summary>
-    /// Rebuilds only a current, ready accent-mode canvas whose stored render stamp no
-    /// longer matches Windows. The reload is sent only when the published file changed
-    /// and that exact output is currently applied.
+    /// Rebuilds a current, ready accent- or theme-following canvas when its render
+    /// stamp no longer matches Windows. The reload is sent only after publication and
+    /// only when that exact output is currently applied.
     /// </summary>
-    private async Task RefreshAccentCanvasIfStaleAsync(string profile)
+    private async Task RefreshDynamicColorCanvasIfStaleAsync(string profile)
     {
         if (_hive != DwmRegistryHive.Hkcu) return;
-        await _accentProfileRefreshGate.WaitAsync();
+        await _dynamicColorProfileRefreshGate.WaitAsync();
         try
         {
             if (_hive != DwmRegistryHive.Hkcu || !IsLoaded
                 || ReflectionDisplayProfile.Capture().Key != profile) return;
             var ready = ReflectionRenderState.ReadReadyProfile();
-            if (ready is null || ready.Profile != profile || !ReflectionTextureService.IsAccentCanvasStale(ready))
+            if (ready is null || ready.Profile != profile)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[ReflectionTheme] stale check skipped: no ready canvas for profile={profile}");
                 return;
+            }
+            bool stale = ReflectionTextureService.IsDynamicColorCanvasStale(ready);
+            string renderedTheme = ready.RenderedThemeIsDark?.ToString() ?? "null";
+            string currentTheme = ready.Settings.UsesThemeColor
+                ? (ReflectionTextureService.ReadCurrentThemeIsDark() ? "dark" : "light")
+                : "n/a";
+            System.Diagnostics.Debug.WriteLine(
+                $"[ReflectionTheme] stale check: mode=0x{ready.Settings.ColorRgb:X8} " +
+                $"themeStamp={renderedTheme} currentTheme={currentTheme} stale={stale}");
+            if (!stale) return;
 
             var previousAccentRgb = ready.RenderedAccentRgb;
+            var previousThemeIsDark = ready.RenderedThemeIsDark;
             var output = ready.Output;
-            await ReflectionTextureService.PrepareAsync(ready.Source, ready.Settings, profile);
+            bool RecipeIsStillCurrent()
+            {
+                var current = ReflectionRenderState.ReadProfileRecord();
+                return current is { Version: 2, Ready: true }
+                    && current.Profile == ready.Profile
+                    && current.Width == ready.Width && current.Height == ready.Height
+                    && SamePath(current.Output, ready.Output)
+                    && SamePath(current.Source, ready.Source)
+                    && current.SourceHash == ready.SourceHash
+                    && current.OutputHash == ready.OutputHash
+                    && current.Settings.Normalize() == ready.Settings.Normalize()
+                    && current.RenderedAccentRgb == ready.RenderedAccentRgb
+                    && current.RenderedThemeIsDark == ready.RenderedThemeIsDark;
+            }
+            await ReflectionTextureService.PrepareAsync(
+                ready.Source, ready.Settings, profile, canPublish: RecipeIsStillCurrent);
             if (_hive != DwmRegistryHive.Hkcu || ReflectionDisplayProfile.Capture().Key != profile) return;
 
             var refreshed = ReflectionRenderState.ReadReadyProfile();
             if (refreshed is null || refreshed.Profile != profile || !SamePath(refreshed.Output, output)
                 || !SamePath(refreshed.Source, ready.Source)
                 || refreshed.Settings.Normalize() != ready.Settings.Normalize()
-                || refreshed.RenderedAccentRgb == previousAccentRgb
-                || ReflectionTextureService.IsAccentCanvasStale(refreshed)) return;
+                || (refreshed.RenderedAccentRgb == previousAccentRgb
+                    && refreshed.RenderedThemeIsDark == previousThemeIsDark)
+                || ReflectionTextureService.IsDynamicColorCanvasStale(refreshed)) return;
 
             if (SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output))
+            {
+                string refreshedTheme = refreshed.RenderedThemeIsDark?.ToString() ?? "null";
+                System.Diagnostics.Debug.WriteLine(
+                    $"[ReflectionTheme] published dynamic canvas, themeStamp={refreshedTheme}; " +
+                    "output is the applied profile canvas, requesting live reload");
                 Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();
+            }
+            else
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    "[ReflectionTheme] canvas published for current profile but is not the active DWM path; live reload skipped");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] Dynamic-color refresh superseded by a newer recipe.");
         }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.TraceWarning("Accent reflection canvas refresh failed: {0}", error);
+            System.Diagnostics.Trace.TraceWarning("Dynamic-color reflection canvas refresh failed: {0}", error);
         }
-        finally { _accentProfileRefreshGate.Release(); }
+        finally { _dynamicColorProfileRefreshGate.Release(); }
     }
 
     /// <summary>
@@ -638,7 +695,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private void ScheduleThemeChangeReload()
     {
         _themeReloadTimer ??= DispatcherQueue.CreateTimer();
-        _themeReloadTimer.Interval = TimeSpan.FromMilliseconds(1000);
+        // DesktopEnvironmentWatcher already applies a 110 ms fingerprint debounce;
+        // this short coalescing timer is a settle retry, not the render's start delay.
+        _themeReloadTimer.Interval = TimeSpan.FromMilliseconds(250);
         _themeReloadTimer.IsRepeating = false;
         _themeReloadGeneration++;
         _themeReloadTimer.Tick -= OnThemeReloadTick;
@@ -661,7 +720,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
             _lastThemeFilePath = TryGetCurrentThemeRegistryPathNormalized();
             Reload();
-            _ = SynchronizeReflectionProfileAsync(); // Re-color accent-mode canvases from the settled system accent.
+            _ = SynchronizeReflectionProfileAsync(); // Retry once against settled theme/accent values.
             RefreshPolicyUnsavedIndicator();
             PageShell.RefreshSessionNoticeProgrammatic();
         }
@@ -1108,7 +1167,13 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             var settings = await ReflectionSettingsDialog.ShowAsync(source);
             string profile = ReflectionDisplayProfile.Capture().Key;
             System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: closed");
-            if (settings is not null) await ApplyReflectionSourceAsync(source, settings, profile);
+            if (settings is not null)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[ReflectionTheme] configure returned ColorRgb=0x{settings.Normalize().ColorRgb:X8} " +
+                    $"usesTheme={settings.Normalize().UsesThemeColor}");
+                await ApplyReflectionSourceAsync(source, settings, profile);
+            }
         }
         catch (Exception error)
         {

@@ -26,7 +26,7 @@ flowchart LR
 
 ## Display profile and synchronization
 
-The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. The canonical Windows SID scopes each published file, while recipes remain in that user's HKCU. A ready canvas is a PNG in that SID directory with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`. In `Settings.ColorRgb`, `0x01000000` is a reserved sentinel for “follow current Windows accent”; it remains in the recipe, while `RenderedAccentRgb` records the 24-bit resolved color used for the canvas.
+The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. The canonical Windows SID scopes each published file, while recipes remain in that user's HKCU. A ready canvas is a PNG in that SID directory with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`. In `Settings.ColorRgb`, `0x01000000` means “follow current Windows accent” and `0x02000000` means “follow current Windows app theme” from the live `AppsUseLightTheme` value (dark → #000000, light → #A0A0A0). Both sentinels remain symbolic in the recipe; `RenderedAccentRgb` / `RenderedThemeIsDark` record the values used for the PNG.
 
 | State | Action |
 |---|---|
@@ -37,12 +37,16 @@ The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full 
 | Nothing applied, no canvas | **None** |
 | Foreign image applied, no canvas | **None** (do not overwrite the user's selection) |
 
-If the recipe uses the accent sentinel and its `RenderedAccentRgb` no longer matches
-Windows, GlassSettings rebuilds that profile canvas from the stored source. When the
-same output path is currently applied, it notifies OpenGlass only after the new PNG
-has been published. A ready, already-applied canvas with no stale accent stamp still
-gets **no** no-op refresh. The platform helper recognizes only the current process
-user's SID directory and does not render or migrate legacy flat files. In
+If the recipe uses either dynamic sentinel, GlassSettings rebuilds the profile
+canvas when the stored accent/theme stamp no longer matches Windows. A theme-following
+color resolves to #000000 in dark mode and #A0A0A0 in light mode; fixed custom RGB is
+unchanged. When the same output path is currently applied, it notifies OpenGlass only
+after the new PNG is published. A ready, already-applied canvas with current stamps
+gets **no** no-op refresh. The page starts regeneration as soon as the watcher has
+completed its 110 ms debounce/fingerprint, then retries after a short 250 ms settle
+window (instead of waiting one second before starting). The platform helper recognizes
+only the current process user's SID directory and does not render or migrate legacy
+flat files. In
 **Regenerate** it removes the stale value; `GlassSettings` generates the canvas.
 Legacy flat canvases are copied only by GS after the exact HKCU profile reference and
 PNG/hash validate.

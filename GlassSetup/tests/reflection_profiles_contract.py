@@ -115,17 +115,33 @@ assert '!ReferenceEquals(treeAtStart, previewTree)' in dialog
 assert 'initialProfile = replacement.ProfileKey' in dialog
 assert 'ReflectionDisplayProfile.Capture().Key == initialProfile' in dialog
 
-# Theme/accent changes re-render only an accent-mode recipe with a stale RGB stamp.
+# Personalize registry changes drive ThemeChanged, the page synchronizes immediately,
+# and stale dynamic-color output is published/reloaded only when its profile path is applied.
+assert 'AppsUseLightThemeValueName = "AppsUseLightTheme"' in watcher
+assert 'AppsUseLightThemeValueName,\n            SystemUsesLightThemeValueName' in watcher
+assert 'TryReadPersonalizeDword(AppsUseLightThemeValueName)' in watcher
+assert 'ThemeChanged = themeChanged' in watcher
 assert 'if (e.ThemeChanged || e.AccentChanged)' in page
-assert 'await RefreshAccentCanvasIfStaleAsync(profile);' in page
-accent_refresh = page[page.index('private async Task RefreshAccentCanvasIfStaleAsync'):page.index('private async Task<bool> RegenerateProfileCanvasAsync')]
-assert 'ReflectionTextureService.IsAccentCanvasStale(ready)' in accent_refresh
-assert 'await ReflectionTextureService.PrepareAsync(ready.Source, ready.Settings, profile);' in accent_refresh
-assert 'refreshed.RenderedAccentRgb == previousAccentRgb' in accent_refresh
-assert 'refreshed.Settings.Normalize() != ready.Settings.Normalize()' in accent_refresh
-assert 'SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output)' in accent_refresh
-assert accent_refresh.index('PrepareAsync(ready.Source, ready.Settings, profile)') < accent_refresh.index('refreshed.RenderedAccentRgb == previousAccentRgb') < accent_refresh.index('NotifyThemeChangedNow')
-sync = page[page.index('private async Task SynchronizeReflectionProfileAsync'):page.index('private async Task RefreshAccentCanvasIfStaleAsync')]
+assert 'await RefreshDynamicColorCanvasIfStaleAsync(profile);' in page
+assert '_ = SynchronizeReflectionProfileAsync();' in page
+assert 'TimeSpan.FromMilliseconds(250)' in page
+assert '[ReflectionTheme] environment changed:' in page
+assert '[ReflectionTheme] stale check:' in page
+assert '[ReflectionTheme] published dynamic canvas' in page
+color_refresh = page[page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync'):page.index('private async Task<bool> RegenerateProfileCanvasAsync')]
+assert 'ReflectionTextureService.IsDynamicColorCanvasStale(ready)' in color_refresh
+assert 'await ReflectionTextureService.PrepareAsync(' in color_refresh
+assert 'ready.Source, ready.Settings, profile, canPublish: RecipeIsStillCurrent' in color_refresh
+assert 'current.OutputHash == ready.OutputHash' in color_refresh
+assert 'current.Settings.Normalize() == ready.Settings.Normalize()' in color_refresh
+assert 'refreshed.RenderedAccentRgb == previousAccentRgb' in color_refresh
+assert 'refreshed.RenderedThemeIsDark == previousThemeIsDark' in color_refresh
+assert 'refreshed.Settings.Normalize() != ready.Settings.Normalize()' in color_refresh
+assert 'SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output)' in color_refresh
+assert 'output is the applied profile canvas, requesting live reload' in color_refresh
+assert 'canvas published for current profile but is not the active DWM path; live reload skipped' in color_refresh
+assert color_refresh.index('PrepareAsync(') < color_refresh.index('refreshed.RenderedThemeIsDark == previousThemeIsDark') < color_refresh.index('NotifyThemeChangedNow')
+sync = page[page.index('private async Task SynchronizeReflectionProfileAsync'):page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync')]
 none_start = sync.index('if (decision.Action == ReflectionProfileAction.None)')
 none_branch = sync[none_start:sync.index('bool changed;', none_start)]
 assert 'NotifyThemeChangedNow' not in none_branch
