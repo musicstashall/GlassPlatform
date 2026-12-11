@@ -99,6 +99,7 @@ assert 'PublishedDirectory()' in native and 'InsidePublishedDirectory(active)' i
 assert 'const std::wstring expectedName = std::wstring(current.key) + L".png";' in native
 assert '_wcsicmp(name.c_str(), expectedName.c_str()) == 0' in native
 assert 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;' in directory_security
+assert '(A;OICI;GRGX;;;S-1-5-90-0)' in directory_security
 assert 'ProtectedDaclSecurityInformation' in directory_security and 'SetFileSecurity' in directory_security
 assert 'EnsurePrivateDirectory(directory, PlatformPaths.CurrentUserSid)' in service
 assert 'sid' not in api.lower().split('struct Snapshot', 1)[-1].split('};', 1)[0]

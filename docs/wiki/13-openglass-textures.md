@@ -1,6 +1,6 @@
 # 13 · OpenGlass reflection textures: PNG tiles, SVG, and canvas generation
 
-Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass/Resources/GlassReflection`), but DWM receives a full-size straight-BGRA PNG canvas sized for the virtual desktop (based on the monitor snapshot), not a tiny tile. `GlassSettings` generates it at `%PROGRAMDATA%\\OpenGlass\\Presets\\Textured\\<profile>.png`.
+Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass/Resources/GlassReflection`), but DWM receives a full-size straight-BGRA PNG canvas sized for the virtual desktop (based on the monitor snapshot), not a tiny tile. `GlassSettings` generates it at `%PROGRAMDATA%\\OpenGlass\\Presets\\Textured\\<SID>\\<profile>.png`.
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
   CHECK -->|"No"| BUILD["ReflectionTextureService.PrepareAsync<br/>1 Colorize RGB<br/>2 Alpha-aware scale<br/>3 Periodic blur<br/>4 Native tiling<br/>5 Noise (whole canvas) + color alpha"]
   CHECK -->|"Yes"| APPLY["CustomThemeReflection → profile PNG"]
   BUILD --> TMP["%TEMP% · GlassPlatform-Reflection-*<br/>(removed in finally)"]
-  TMP --> PUB["Publish under mutex<br/>%PROGRAMDATA% · OpenGlass/Presets/Textured"]
+  TMP --> PUB["Publish under mutex<br/>%PROGRAMDATA% · OpenGlass/Presets/Textured/<SID>/<profile>.png"]
   PUB --> APPLY
   APPLY --> NOTIFY["WM_THEMECHANGED (0x031A)"]
   classDef key fill:#d299221a,stroke:#d29922;
@@ -26,7 +26,7 @@ flowchart LR
 
 ## Display profile and synchronization
 
-The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. A ready canvas is a PNG with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`.
+The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. The canonical Windows SID scopes each published file, while recipes remain in that user's HKCU. A ready canvas is a PNG in that SID directory with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`.
 
 | State | Action |
 |---|---|
@@ -37,7 +37,7 @@ The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full 
 | Nothing applied, no canvas | **None** |
 | Foreign image applied, no canvas | **None** (do not overwrite the user's selection) |
 
-The platform helper follows the same table but does not render: in **Regenerate** it only removes the stale value; `GlassSettings` generates the canvas.
+The platform helper recognizes only the current process user's SID directory and does not render or migrate legacy flat files. In **Regenerate** it removes the stale value; `GlassSettings` generates the canvas. Legacy flat canvases are copied only by GS after the exact HKCU profile reference and PNG/hash validate.
 
 ## Noise and limits
 
@@ -54,6 +54,6 @@ Each pattern is supplied as one black (`#000000`) file, with the entire pattern 
 
 `SVG.NET 3.4.7` accepts a whitelist (paths, shapes, groups, gradients, `clipPath`). DTD, CSS, scripts, fonts, `image`, `use/href`, and filters are prohibited. Limits: `256 KiB`, 512 elements, depth 32; canvas limit `16384 px` / 33,554,432 px². OpenGlass always receives a finished PNG, never SVG.
 
-Writing to the shared `Presets\\Textured` directory requires **Modify** permission. The OpenGlass Resources installer does not grant it; reparse points are rejected, and the recipe's output SHA-256 is checked on read.
+GlassSettings creates `Presets\\Textured\\<SID>` with a protected DACL: that SID, SYSTEM, and Administrators have Full Control, while the Window Manager group (`S-1-5-90-0`) has Read/Execute so injected OpenGlass DWM can load the PNG. The shared `Presets\\Textured` root must still permit safe child creation and traversal; the installer does not explicitly configure that directory. Reparse points are rejected and the recipe's output SHA-256 is checked on read. Legacy flat files are copied only after an exact per-user HKCU profile reference and hash validation.
 
 Source: [docs.html · section 13](https://glass-platform.ru/docs.html) · ← [12](12-build-signing) · [Home](Home)

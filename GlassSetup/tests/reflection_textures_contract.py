@@ -106,6 +106,7 @@ assert 'profile.Key + ".png"' in service
 assert service.index('File.Copy(cachedImage, temporary') < service.index('File.Move(temporary, target', service.index('private static string Publish'))
 assert 'EnsureNoReparsePoints' in canvas_path and 'FileAttributes.ReparsePoint' in canvas_path
 assert 'EnsurePrivateDirectory' in service and 'ProtectedDaclSecurityInformation' in directory_security
+assert '(A;OICI;GRGX;;;S-1-5-90-0)' in directory_security
 assert 'Directory.Delete(directory' not in service
 assert 'preparationError = error' in page
 for language in ('ru-RU', 'en-US'):

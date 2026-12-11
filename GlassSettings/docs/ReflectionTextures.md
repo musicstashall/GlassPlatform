@@ -305,7 +305,9 @@ set is included in the hash; the first DPI is not treated as a common DPI.
    directory, removed in `finally`. The output is
    `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png`: one canvas per
    display profile per user. Other SID directories and profiles are never cleaned up.
-   Each SID directory gets a protected DACL for that SID, SYSTEM, and Administrators.
+   Each SID directory gets a protected DACL granting Full Control to that SID,
+   SYSTEM, and Administrators, plus Read/Execute to Window Manager (`S-1-5-90-0`)
+   so the injected OpenGlass DWM process can open the PNG.
 4. Under mutex `Local\GlassPlatform.ReflectionProfiles`, topology is rechecked,
    the current profile's Ready state is cleared while preserving its recipe, and the
    PNG is atomically replaced. State is saved and Ready=1 is set last. Failure never
@@ -364,10 +366,11 @@ bottom right.
 
 GlassSettings **does not elevate automatically**. It creates each user's
 `Presets\Textured\<SID>` directory with a protected DACL granting Full Control to
-that SID, SYSTEM, and Administrators; newly published PNGs inherit that DACL. It does
-not change the common `Textured` root's ACL or any other user's directory. Failure to
-create or secure the SID directory is a normal generation error; there is no
-LocalAppData fallback or hidden UAC launch.
+that SID, SYSTEM, and Administrators, and Read/Execute to Window Manager
+(`S-1-5-90-0`). Newly published PNGs inherit those rights so the injected OpenGlass
+DWM process can read them. It does not change the common `Textured` root's ACL or
+any other user's directory. Failure to create or secure the SID directory is a
+normal generation error; there is no LocalAppData fallback or hidden UAC launch.
 
 Generation requires the process account to have:
 
@@ -377,8 +380,9 @@ Generation requires the process account to have:
   subdirectory under `Textured` (or to create the missing `Textured` root).
 - For an existing SID directory, permission to publish/replace its own canvas and
   protect that directory's DACL. A foreign or reparse-point directory is not used.
-- OpenGlass/DWM processes reading the output need Read and traverse access; the
-  per-user DACL includes SYSTEM for system components.
+- OpenGlass/DWM processes reading the output need Read and traverse access. The
+  SID-directory DACL grants Read/Execute to the Window Manager group (`S-1-5-90-0`)
+  and Full Control to SYSTEM for system components.
 
 The common root's permissions still matter: it must not grant untrusted users broad
 Modify or `DELETE_CHILD` access that would let them replace another SID directory.

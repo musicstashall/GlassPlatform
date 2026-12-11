@@ -3,7 +3,7 @@ namespace GlassSettings.Services;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-/// <summary>Creates and seals each user's ProgramData canvas directory to that SID, SYSTEM and Administrators.</summary>
+/// <summary>Creates each user's ProgramData canvas directory, granting OpenGlass DWM read access.</summary>
 internal static class ReflectionCanvasDirectorySecurity
 {
     private const uint DaclSecurityInformation = 0x00000004;
@@ -41,7 +41,11 @@ internal static class ReflectionCanvasDirectorySecurity
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         ArgumentException.ThrowIfNullOrWhiteSpace(userSid);
 
-        var securityDescriptorText = $"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{userSid})";
+        // OpenGlass is injected into DWM, whose Window Manager SID needs RX on
+        // Presets assets (the OpenGlass installer grants this on its Presets tree).
+        // Keep other users out of this SID-scoped directory.
+        var securityDescriptorText =
+            $"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{userSid})(A;OICI;GRGX;;;S-1-5-90-0)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor(
                 securityDescriptorText, SddlRevision1, out var descriptor, out _))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the reflection-directory security descriptor.");
