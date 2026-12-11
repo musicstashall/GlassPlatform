@@ -736,10 +736,8 @@ namespace
                     throw;
                 }
                 canvasUpdated = true;
-                DebugLog(DBG_IMPORTANT,
-                    L"[GlassSettings][ReflectionProfiles] refreshed dynamic canvas mode=%ls profile=%ls oldRgb=0x%06lX newRgb=0x%06lX output=%ls hash=%ls",
-                    usesTheme ? L"theme" : L"accent", current.key, oldColor & 0x00FFFFFFu,
-                    publishedColor & 0x00FFFFFFu, output.c_str(), newHash.c_str());
+                DebugLog(DBG_NORMAL, L"[GlassSettings][ReflectionProfiles] refreshed dynamic canvas mode=%ls profile=%ls",
+                    usesTheme ? L"theme" : L"accent", current.key);
                 return S_OK;
             }();
         }
@@ -754,17 +752,16 @@ namespace
         const bool signaled = GlassShared::GlassPlatformTask::SignalReloadRender(kReloadRenderFlagGlassCore);
         HWND window = FindWindowW(L"Dwm", nullptr);
         const BOOL posted = window ? PostMessageW(window, WM_THEMECHANGED, 0, 0) : FALSE;
-        DebugLog(signaled && posted ? DBG_IMPORTANT : DBG_WARNING,
-            L"[GlassSettings][ReflectionProfiles] dynamic canvas live reload: GlassCore signaled=%d Dwm=%p WM_THEMECHANGED posted=%d",
-            signaled, window, posted);
+        if (!signaled || !posted)
+            DebugLog(DBG_WARNING,
+                L"[GlassSettings][ReflectionProfiles] dynamic canvas live reload: incomplete GlassCore signal=%d Dwm=%p post=%d",
+                signaled, window, posted);
     }
     HRESULT Synchronize()
     {
         Snapshot current{}; current.size = sizeof(current);
         HRESULT result = CaptureSnapshot(&current);
         if (FAILED(result)) return result;
-        DebugLog(DBG_IMPORTANT, L"[GlassSettings][ReflectionProfiles] reconcile profile=%ls canvas=%ldx%ld monitors=%lu",
-            current.key, current.width, current.height, current.count);
         if (lastKey == current.key) return S_FALSE;
         HANDLE mutex = CreateMutexW(nullptr, FALSE, MutexName);
         if (!mutex) return HRESULT_FROM_WIN32(GetLastError());
@@ -780,10 +777,7 @@ namespace
                 ReleaseMutex(mutex); CloseHandle(mutex); return S_FALSE;
             }
             if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", 0, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY, &dwm.value)) throw static_cast<DWORD>(ERROR_NOT_FOUND);
-            auto owned = ReadString(root.value, L"ManagedOutput");
             auto active = ReadString(dwm.value, L"CustomThemeReflection");
-            DWORD managed = 0, bytes = sizeof(managed);
-            RegGetValueW(root.value, nullptr, L"Managed", RRF_RT_REG_DWORD, nullptr, &managed, &bytes);
             // Same ABI decision table as GlassSettings: never a second rule set.
             const auto published = PublishedDirectory();
             const std::wstring expectedName = std::wstring(current.key) + L".png";
@@ -793,7 +787,7 @@ namespace
             auto subkey = std::wstring(L"Profiles\\") + current.key;
             if (!RegOpenKeyExW(root.value, subkey.c_str(), 0, KEY_READ, &profile.value))
             {
-                DWORD ready = 0; bytes = sizeof(ready);
+                DWORD ready = 0, bytes = sizeof(ready);
                 RegGetValueW(profile.value, nullptr, L"Ready", RRF_RT_REG_DWORD, nullptr, &ready, &bytes);
                 auto candidate = ReadString(profile.value, L"Output");
                 auto name = candidate.size() > published.size() + 1 ? candidate.substr(published.size() + 1) : L"";
@@ -811,8 +805,6 @@ namespace
                 !output.empty(), recipe);
             if (decision.action == Action::None)
             {
-                DebugLog(DBG_IMPORTANT, L"[GlassSettings][ReflectionProfiles] synchronised: Managed=%lu active=%ls owned=%ls ready=%d recipe=%d",
-                    managed, active.c_str(), owned.c_str(), output.empty() ? 0 : 1, recipe ? 1 : 0);
                 lastKey = current.key; result = S_FALSE;
             }
             else

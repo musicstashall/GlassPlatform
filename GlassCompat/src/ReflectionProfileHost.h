@@ -144,31 +144,12 @@ namespace ReflectionProfileHost
                     | Shared::ReflectionProfiles::EnvironmentAccentChanged
                 : 0;
         if (profileSignal && signal)
-        {
-            DebugLog(DBG_NORMAL, L"[GlassCompat][ReflectionProfiles] signal message=0x%04X; reconcile debounced", message);
             signal();
-        }
         if (environmentChanges && environmentSignal)
-        {
-            DebugLog(DBG_NORMAL, L"[GlassCompat][ReflectionProfiles] environment signal message=0x%04X flags=0x%08lX; theme/accent refresh debounced",
-                message, environmentChanges);
             environmentSignal(environmentChanges);
-        }
     }
     inline void Poll() noexcept
     {
-#if defined(_DEBUG) && defined(GLASS_ENABLE_LOGGING)
-        // Startup diagnostics can precede LogViewer capture. Keep a bounded
-        // host-thread heartbeat; no extra observer, timer or DLL load attempt.
-        static ULONGLONG nextStatus = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (now >= nextStatus)
-        {
-            DebugLog(DBG_NORMAL, L"[GlassCompat][ReflectionProfiles] host loop alive; optional helper=%ls",
-                tick ? L"ready" : L"inactive (absent/incompatible or non-native architecture); see startup log");
-            nextStatus = now + 30000;
-        }
-#endif
         if (tick) (void)tick();
     }
 }

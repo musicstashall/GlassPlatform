@@ -17,7 +17,6 @@ public static class ReflectionSettingsDialog
 
     public static async Task<ReflectionRenderSettings?> ShowAsync(string source)
     {
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: read settings");
         string initialProfile;
         HostedDialogHostContext? dialogContext = null;
         var initial = ReflectionRenderState.Settings;
@@ -32,7 +31,6 @@ public static class ReflectionSettingsDialog
             _ => initial.ColorRgb
         };
         var scale = Number("Reflection_SettingScale", 25, 200, initial.ScalePercent);
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: create picker");
         var picker = new GlassAlphaColorPicker { IsAlphaVisible = true, UseLivePreview = true };
         picker.SetColor(((uint)Math.Round(initial.OpacityPercent * 255.0 / 100) << 24) | initialColorRgb);
         uint lastPickerRgb = initialColorRgb;
@@ -80,10 +78,8 @@ public static class ReflectionSettingsDialog
         {
             Header = GlassSettingsResources.Get("Reflection_EnableProcessing"), IsOn = initial.Enabled
         };
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: create desktop preview");
         var preview = new ReflectionDesktopPreview();
         initialProfile = preview.ProfileKey;
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: desktop preview ready");
         var renderGate = new SemaphoreSlim(1, 1);
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var body = new StackPanel { Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
@@ -226,7 +222,6 @@ public static class ReflectionSettingsDialog
             try
             {
                 if (closed || current != revision) return;
-                System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] reflection render: begin");
                 var treeAtStart = previewTree;
                 double rasterScale = preview.XamlRoot?.RasterizationScale ?? 1;
                 double factor = Math.Min(1, Math.Min(
@@ -241,7 +236,6 @@ public static class ReflectionSettingsDialog
                     source, texture ? width : preview.DesktopWidth,
                     texture ? height : preview.DesktopHeight, Values());
                 if (closed || current != revision || !ReferenceEquals(treeAtStart, previewTree)) return;
-                System.Diagnostics.Debug.WriteLine($"[ReflectionConfigure] reflection render: complete, bytes={png.Length}");
                 using var stream = new MemoryStream(png);
                 using var random = stream.AsRandomAccessStream();
                 // SVG is filtered down; texture is already rendered at display size.
@@ -512,12 +506,10 @@ public static class ReflectionSettingsDialog
         {
             if (!closed) _ = RefreshAsync();
         };
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: start reflection render");
         _ = RefreshAsync();
         double dialogWidth = GetDialogWidth(preview.DesktopWidth, preview.DesktopHeight, preview.MonitorCount);
         try
         {
-            System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: show hosted dialog");
             var result = await HostedDialogService.ShowAsync(new HostedDialogSpec
             {
                 Title = GlassSettingsResources.Get("Reflection_Configure"), Body = HostedDialogLayout.WrapBodyWithContentPadding(layout),
@@ -543,10 +535,7 @@ public static class ReflectionSettingsDialog
                 recentValues.RemoveAll(IsBuiltInColor);
                 if (recentValues.Count > 4) recentValues.RemoveRange(4, recentValues.Count - 4);
                 ReflectionColorHistory.Save(recentValues, customColor);
-                var appliedSettings = Values().Normalize();
-                System.Diagnostics.Debug.WriteLine(
-                    $"[ReflectionTheme] dialog Apply: mode={colorMode} ColorRgb=0x{appliedSettings.ColorRgb:X8}");
-                return appliedSettings;
+                return Values().Normalize();
             }
             return null;
         }
