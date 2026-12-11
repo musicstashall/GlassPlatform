@@ -1224,6 +1224,7 @@
   <data name="Reflection_SetColor" xml:space="preserve"><value>View colors</value></data>
   <data name="Reflection_PresetAccent" xml:space="preserve"><value>Windows accent color</value></data>
   <data name="Reflection_PresetCustom" xml:space="preserve"><value>Choose a custom color</value></data>
+  <data name="Reflection_PresetTemporary" xml:space="preserve"><value>Draft color — saved only when you click Apply</value></data>
   <data name="WindowsUpgrade_Notice" xml:space="preserve"><value>Windows has been upgraded; the installed platform needs to be updated or repaired.</value></data>
   <data name="WindowsUpgrade_Action" xml:space="preserve"><value>Open Setup</value></data>
   <data name="WindowsUpgrade_ListsReview" xml:space="preserve"><value>SearchHost.exe, ShellExperienceHost.exe, ShellHost.exe or StartMenuExperienceHost.exe is in the blocked list. To use Windows 11 features, review and change your process lists manually. </value></data>

@@ -19,8 +19,11 @@ assert 'RegistryHive.CurrentUser' in state and 'RegistryValueKind.String' in sta
 assert 'key.SetValue("State"' in state and 'SHA256.HashData(image)' in state
 assert service.index('ReflectionRenderState.Invalidate(profile.Key);') < service.index('var output = Publish(target);')
 assert service.index('var output = Publish(target);') < service.index('ReflectionRenderState.Save(')
-assert 'var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);' in service
-assert 'if (!IsTexture(source) && !isSvg) return source;' in service
+assert 'ReflectionCanvasPath.ForCurrentUserProfile(profileKey)' in service
+assert 'EnsurePrivateOutputDirectory();' in service
+assert 'if (!IsTexture(source) && !isSvg)' in service
+assert 'expectedProfile is not null || ReflectionCanvasPath.IsUnderPublishedRoot(source)' in service
+assert 'return source;' in service
 assert 'settings with { NoisePercent = 0, OpacityPercent = 100 }, wrap: true)' in service
 assert 'ReflectionPixelEffects.ApplyAlpha(repeated, width, height,' in service
 assert 'ReflectionPixelEffects.ApplyAlpha(pixels, width, height, settings, wrap: false)' in service
@@ -29,7 +32,8 @@ assert '.Where(item => ReflectionCategory(item.FilePath) == category)' in page
 assert 'private const int ReflectionOtherCategory = 2;' in page
 assert 'if (path == DefaultReflectionTilePath) return ReflectionOtherCategory;' in page
 assert 'ReflectionSettingsDialog.ShowAsync(source)' in page
-assert 'if (settings is not null) await ApplyReflectionSourceAsync(source, settings, profile)' in page
+assert 'if (settings is not null)' in page and 'await ApplyReflectionSourceAsync(source, settings, profile);' in page
+assert '[ReflectionTheme] configure returned ColorRgb=0x{settings.Normalize().ColorRgb:X8}' in page
 assert 'ReflectionRenderState.Save' not in dialog and 'WriteDwm' not in dialog
 assert 'source, texture ? width : preview.DesktopWidth,' in dialog
 assert 'texture ? height : preview.DesktopHeight, Values()' in dialog
@@ -126,8 +130,47 @@ assert 'NumberBoxSpinButtonPlacementMode.Inline' in number_factory
 assert 'Width = 128' not in number_factory and 'NumberBoxSpinButtonPlacementMode.Compact' not in number_factory
 print('PASS: reflection numeric inputs reuse popup Animation NumberBox style and inline steppers')
 
-assert 'GlassAlphaColorPicker' in dialog and 'IsAlphaVisible = true' in dialog
-assert 'ColorRgb' in state and 'Colorize(pixels, settings.ColorRgb)' in service
+assert 'GlassAlphaColorPicker' in dialog and 'IsAlphaVisible = true, UseLivePreview = true' in dialog
+assert 'AccentColorSentinel = 0x01000000u' in state
+assert 'ThemeColorSentinel = 0x02000000u' in state
+assert 'UsesAccentColor ? AccentColorSentinel' in state and 'UsesThemeColor ? ThemeColorSentinel' in state
+assert 'public uint ResolveColorRgb(uint currentAccentRgb, bool currentThemeIsDark = false)' in state
+assert 'public bool NeedsAccentRefresh(uint? renderedAccentRgb, uint currentAccentRgb)' in state
+assert 'public bool NeedsThemeRefresh(bool? renderedThemeIsDark, bool currentThemeIsDark)' in state
+assert 'Colorize(pixels, renderColorRgb)' in service and 'settings.ResolveColorRgb(' in service
+assert 'RenderedAccentRgb == renderedAccentRgb' in service
+assert 'RenderedThemeIsDark == renderedThemeIsDark' in service
+assert 'Func<bool>? canPublish = null' in service
+assert 'if (canPublish is not null && !canPublish())' in service
+assert '!settings.UsesThemeColor && legacy is not null' in service
+assert 'settings.Enabled && settings.UsesAccentColor ? ReadCurrentAccentColorRgb()' in service
+assert 'settings.Enabled && settings.UsesThemeColor' in service
+assert '!WindowsPersonalizationService.ReadAppsUseLightTheme()' in service
+assert 'ThemePreviewChromeModeResolver.ResolveIsDarkMode()' not in service
+assert '[ReflectionTheme] prepare recipe: ColorRgb=0x{settings.ColorRgb:X8}' in service
+assert 'private enum ReflectionColorMode { FixedRgb, Accent, Theme }' in dialog
+assert 'ReflectionColorMode.Theme => ReflectionRenderSettings.ThemeColorSentinel' in dialog
+assert '[ReflectionTheme] registry State saved ColorRgb=' in state
+assert 'RenderedAccentRgb' in state and 'RenderedThemeIsDark' in state and 'key.SetValue("State"' in state
+assert 'normalized, profileKey, accentRgb, themeIsDark));' in state
+assert 'normalized.Enabled && normalized.UsesAccentColor && renderedAccentRgb.HasValue' in state
+assert 'normalized.Enabled && normalized.UsesThemeColor' in state
+assert 'initial.UsesAccentColor' in dialog and 'initial.UsesThemeColor' in dialog
+assert 'ReflectionColorMode.Accent => ReflectionRenderSettings.AccentColorSentinel' in dialog
+assert 'ReflectionColorMode.Theme => ReflectionRenderSettings.ThemeColorSentinel' in dialog
+assert 'colorMode == ReflectionColorMode.Accent' in dialog
+assert 'colorMode == ReflectionColorMode.FixedRgb && !IsBuiltInColor(color)' in dialog
+assert 'colorMode == ReflectionColorMode.FixedRgb && !IsBuiltInColor(appliedColor)' in dialog
+assert 'currentRgb != lastPickerRgb' in dialog
+assert 'SetPickerColor(argb, ReflectionColorMode.Accent)' in dialog and '_ = RefreshAsync();' in dialog
+assert '[ReflectionTheme] dialog Apply: mode={colorMode} ColorRgb=0x{appliedSettings.ColorRgb:X8}' in dialog
+assert 'void ApplyThemePreset()' in dialog
+assert 'darkPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog
+assert 'lightPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog
+assert 'ReflectionRenderSettings.DarkThemeColorRgb' in dialog
+assert 'ReflectionRenderSettings.LightThemeColorRgb' in dialog
+assert 'darkPreset.IsSelected = colorMode == ReflectionColorMode.Theme && currentThemeIsDark' in dialog
+assert 'lightPreset.IsSelected = colorMode == ReflectionColorMode.Theme && !currentThemeIsDark' in dialog
 assert 'Reflection_PresetDark' in dialog and 'Reflection_PresetLight' in dialog
 assert 'MaxWidth = dialogWidth' in dialog and 'Grid.SetColumn(pickerRail, 1)' in dialog
 assert 'ReflectionDisplayProfile.Capture()' in desktop_preview
@@ -167,8 +210,10 @@ assert 'ReflectionCacheDirectory' not in paths + service
 assert 'ReflectionPatternAppliedDirectory' not in paths + service
 assert 'ReflectionSourceNaming' not in service
 assert '_Lite' not in state and 'uint ColorRgb = 0' in state
-assert 'state.Source' in service and 'state.Output' in service
-print('PASS: only current publication resolves its explicit source; no legacy paths, filename aliases or color migration')
+assert 'state.Source' in service and 'record.Output' in service
+assert 'TryMigrateLegacyCanvas' in service and 'ReadRecipeForOutput' in state
+assert 'ReflectionCanvasPath.IsUnderPublishedRoot(path)' in service
+print("PASS: source resolution uses the current user's recorded recipe; legacy bytes require exact HKCU path and hash")
 
 assert 'var displays = DisplayArea.FindAll();' not in desktop_preview
 assert 'new Windows.Graphics.RectInt32(m.X, m.Y, m.Width, m.Height)' in desktop_preview
@@ -194,17 +239,21 @@ assert 'scale.Value = 100; softness.Value = 0;' in dialog
 assert 'darkPreset.IsEnabled = enabled.IsOn' not in dialog
 print('PASS: compact preview-above-editors layout, full recipe presets and filtered desktop-scale thumbnail')
 
-assert 'darkPreset.Clicked += (_, _) => ApplyPreset(0xFF000000u);' in dialog
-assert 'lightPreset.Clicked += (_, _) => ApplyPreset(0xFFA0A0A0u);' in dialog
+assert 'darkPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog
+assert 'lightPreset.Clicked += (_, _) => ApplyThemePreset();' in dialog
 assert 'Height = 176, VerticalAlignment = VerticalAlignment.Top' in dialog
 assert 'UseCompactLayout' not in dialog
 picker_code = (root / 'GlassSettings/Controls/GlassAlphaColorPicker.xaml.cs').read_text()
 assert 'ResizeSpectrum' not in picker_code
+assert 'if (!UseLivePreview || !_pointerActive || _liveGestureActive)' in picker_code
+assert 'if (UseLivePreview && _pointerActive)' in picker_code
+assert 'HEX/alpha text and keyboard edits are discrete commits' in picker_code
 assert 'new AccentRecentColorSwatch' in dialog
-assert 'darkPreset.IsSelected = argb == 0xFF000000u' in dialog
-assert 'lightPreset.IsSelected = argb == 0xFFA0A0A0u' in dialog
+assert 'darkPreset.IsSelected = colorMode == ReflectionColorMode.Theme && currentThemeIsDark' in dialog
+assert 'lightPreset.IsSelected = colorMode == ReflectionColorMode.Theme && !currentThemeIsDark' in dialog
+assert 'accentPreset.IsSelected = colorMode == ReflectionColorMode.Accent' in dialog
 assert 'new Flyout { Content = picker' in dialog and 'colorFlyout.ShowAt(customPreset)' in dialog
-assert 'setColor' not in dialog
+assert 'setColor =' not in dialog
 assert '_wallpaperReady || !_reflectionReady' in desktop_preview
 assert '_desktopView.Opacity = 1' in desktop_preview and 'Opacity = 0' in desktop_preview
 print('PASS: shared checked swatches, standard flyout picker, pixel-scale texture vs desktop-scale SVG, loading readiness gate')
@@ -215,7 +264,18 @@ assert 'bool inline = width >= parameterBudget + cell + 2 * gap + pickerWidth' i
 assert 'colorFlyout.Content = null' in dialog and 'colorFlyout.Content = picker' in dialog
 assert 'inlinePicker.Children.Add(picker)' in dialog and 'inlinePicker.Children.Clear()' in dialog
 assert 'ReadUserAccentColor()' in dialog and 'accentPreset.Clicked +=' in dialog
+assert 'if (args.AccentChanged || args.ThemeChanged)' in dialog
+assert 'accentPreset.SwatchColor = liveAccent;' in dialog
+assert 'ThemeAccentColorHelper.ToArgbDword(liveAccent)' in dialog
 assert 'watcher.Changed += OnDesktopChanged' in dialog and 'watcher.Changed -= OnDesktopChanged' in dialog
+assert 'if (e.ThemeChanged || e.AccentChanged)' in page
+assert 'await RefreshDynamicColorCanvasIfStaleAsync(profile);' in page
+assert 'state.Settings.NeedsAccentRefresh(' in service and 'ReadCurrentAccentColorRgb()' in service
+assert 'state.Settings.NeedsThemeRefresh(' in service and 'ReadCurrentThemeIsDark()' in service
+assert 'RenderedThemeIsDark' in service
+assert '_ = SynchronizeReflectionProfileAsync();' in page
+assert 'TimeSpan.FromMilliseconds(250)' in page
+assert 'Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();' in page
 assert 'ReflectionColorHistory.Read()' in dialog and 'ReflectionColorHistory.Save' in dialog
 assert 'preview.SetSourceLabel(' in dialog and 'body.Children.Add(new TextBlock' not in dialog
 assert '_sourceBadge' in desktop_preview and 'CornerRadius = new CornerRadius(6)' in desktop_preview
@@ -227,7 +287,9 @@ assert 'presets.Children.Add(customPreset)' in dialog
 assert 'customPreset.Click +=' in dialog
 assert 'recentValues.RemoveAll(IsBuiltInColor)' in dialog
 assert 'ReadRecentAccentColors()' not in dialog
-assert 'customColor = color;' in dialog and 'recentValues.Insert(0, appliedColor)' in dialog
+assert 'pendingCustomColor = color;' in dialog and 'customColor = appliedColor;' in dialog
+assert 'customColor = pendingCustomColor' not in dialog
+assert 'recentValues.Insert(0, appliedColor)' in dialog
 assert 'ReflectionColorHistory.Save(recentValues, customColor)' in dialog
 assert 'ReadCustom()' in history and '"CustomColor"' in history
 print('PASS: fourth custom preset, previous custom enters history, all preset duplicates excluded, no imported Windows colors')
@@ -260,15 +322,26 @@ assert 'customPreset.SwatchColor' not in dialog
 assert 'recentValues.Count > 4' in dialog and '.Take(8)' not in history
 print('PASS: neutral icon picker launcher stays last in unified grid, max four custom history colors, stable flyout anchor')
 
-pending_color = dialog[dialog.index('void UpdatePendingColor()'):dialog.index('void ApplyPreset')]
+pending_color = dialog[dialog.index('void UpdatePendingColor()'):dialog.index('void OnPickerColorUpdated(')]
 assert 'recentValues.' not in pending_color and 'PopulateRecentColors()' not in pending_color
-assert 'UpdatePendingColor(); _ = RefreshAsync();' in pending_color
+assert 'UpdatePendingColor();' in pending_color and '_ = RefreshAsync();' in pending_color
+assert 'pendingCustomColor = color;' in pending_color
+assert 'customColor = color;' not in pending_color
+temporary_tile = dialog[dialog.index('void UpdateDraftColorTile()'):dialog.index('void SetPickerColor(')]
+assert 'AccentRecentColorSwatch? draftColorSwatch = null;' in dialog
+assert 'presets.Children.Insert(presets.Children.Count - 1, swatch)' in temporary_tile
+assert 'draftColorSwatch.SwatchColor = Windows.UI.Color.FromArgb' in temporary_tile
+assert 'recentValues.' not in temporary_tile and 'ReflectionColorHistory.Save' not in temporary_tile
+assert 'picker.LiveGestureEnded +=' in dialog and 'picker.ColorLivePreview +=' in dialog
 apply_block = dialog[dialog.index('if (result == HostedDialogResult.Primary'):dialog.index('return null;')]
 assert 'recentValues.Insert(0, appliedColor)' in apply_block
 assert 'ReflectionColorHistory.Save(recentValues, customColor)' in apply_block
+assert 'customColor = appliedColor;' in apply_block
+assert 'pendingCustomColor' not in apply_block[apply_block.index('ReflectionColorHistory.Save'):]
 assert dialog.count('recentValues.Insert(0, appliedColor)') == 1
+assert dialog.count('ReflectionColorHistory.Save') == 1
 assert 'RememberLocalColor' not in dialog
-print('PASS: picker edits do not mutate/rebuild history; only explicit Apply records the final selected color')
+print('PASS: live picker keeps one dialog-local draft tile; only explicit Apply records the final selected color')
 
 assert 'SettingsSession.Current.DirtyChanged += OnSessionChanged' in desktop_preview
 assert 'SettingsSession.Current.DirtyChanged -= OnSessionChanged' in desktop_preview

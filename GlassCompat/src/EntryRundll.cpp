@@ -87,7 +87,7 @@ namespace
     {
         // Broadcast display/settings messages may be sent synchronously and never
         // appear in PeekMessage. Observe them in the existing top-level sink.
-        ReflectionProfileHost::OnMessage(msg);
+        ReflectionProfileHost::OnMessage(msg, wParam, lParam);
         switch (msg)
         {
         case WM_CLOSE:

@@ -110,10 +110,25 @@ Tile construction and validation methods (rules):
    the lettering more conspicuous. Either accept weak modulation deliberately or
    obtain a clean source and rebuild the texture through the same pipeline.
 
-Legacy directories and Dark/Lite or 01/02 names are not mapped or migrated.
-`ResolveSource` recognizes only the currently published PNG in `Presets\Textured`,
-based on a valid State record and its exact Source path. Color comes from ColorRgb,
-not from the filename. Existing DWM paths are not rewritten automatically.
+Legacy source-catalog directories and Dark/Lite or 01/02 names are not mapped.
+Published canvases use `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png`;
+`ResolveSource` maps one back to a gallery source only through an exact current-user
+HKCU profile record. Output bytes are independently accepted only after PNG/header,
+dimension and SHA256 validation. Color comes from ColorRgb, not the filename. Values
+`0x000000`–`0xFFFFFF` are fixed RGB; reserved `0x01000000` and `0x02000000` sentinels
+mean “follow current Windows accent” and “follow current light/dark app theme,” respectively.
+The symbolic mode stays in the HKCU recipe. Accent renders with the live accent; theme
+mode follows the live `AppsUseLightTheme` value and resolves to #000000 for dark or
+#A0A0A0 for light (a static `AppMode` in a `.theme` file does not override it).
+`RenderedAccentRgb` and
+`RenderedThemeIsDark` stamp the values used by the canvas so only a stale dynamic-color
+canvas is rebuilt. Fixed custom RGB is not changed by theme/accent events. Existing
+DWM paths are not rewritten based on a filename or directory alone.
+A legacy flat `%PROGRAMDATA%\OpenGlass\Presets\Textured\<profile>.png` is a
+migration candidate only when the current user's HKCU profile record names that exact
+path. Its bytes are copied only if PNG dimensions and the recorded SHA256 match;
+otherwise GlassSettings renders a replacement from the valid saved recipe. Unrecorded
+or hash-mismatched legacy bytes are never used as a source.
 
 ### Vector Patterns
 
@@ -159,13 +174,22 @@ top (up to 280 DIP high), with the master toggle below it.
 Below, the **Image** and **Noise** Pivot groups are on the left, and **Color** is
 on the right: four `AccentRecentColorSwatch` preset tiles (the same control used
 on the Colors page: dark, light, current Windows accent, and custom color), color
-history, and a **View Colors** button. A swatch is checked only when the selected ARGB exactly matches a preset or a
-history color. The picker button opens the standard `GlassAlphaColorPicker` Flyout
-(hue, brightness, HEX, and alpha). At body widths of at least 960 DIP, the button
-is hidden and the same picker instance moves into the right column beside vertical
-presets; at narrower widths it returns to the Flyout. Picker dimensions/template
-are unchanged. The Flyout closes with the parent dialog; changes persist only on
-**Apply**. Pivot headings use size 14. The selected group is remembered for the
+history, and a **View Colors** button. Choosing the Windows-accent tile stores the
+symbolic `0x01000000` mode; choosing either dark/light tile stores the symbolic
+`0x02000000` theme-following mode, not an RGB snapshot. The current theme determines
+which matching dark/light swatch is selected and whether the mode resolves to #000000
+or #A0A0A0. Theme/accent watcher events update the corresponding dynamic swatch, picker
+RGB, and live preview. Editing RGB in the picker switches to fixed color; alpha-only
+edits keep either dynamic mode. Other swatches and recent colors remain fixed RGB.
+After a custom picker gesture ends, one dialog-local draft tile shows its color; later
+custom picker gestures update that same tile. It is added to persistent recent/custom
+history only when that custom color is still selected at Apply; otherwise the draft is
+discarded. The picker opens the standard `GlassAlphaColorPicker` Flyout (hue, brightness,
+HEX, and alpha). At
+body widths of at least 960 DIP, the button is hidden and the same picker instance
+moves into the right column beside vertical presets; at narrower widths it returns
+to the Flyout. Picker dimensions/template are unchanged. The Flyout closes with the
+parent dialog; changes persist only on **Apply**. Pivot headings use size 14. The selected group is remembered for the
 process lifetime, including after cancel or closing with the X, and restored after
 Pivot Loaded. Numeric fields use `GlassSettingsNumberBoxStyle` and inline −/+ controls.
 
@@ -186,9 +210,11 @@ without additional effects. The **Dark theme** and **Light theme** swatches repl
 a separate Default action: they enable processing and restore the full recipe
 (scale 100%, softness/noise 0, no noise, density 50) with #000000/#A0A0A0 and 100%
 alpha. They remain available as reset actions during bypass; picker/tab editing is
-disabled while bypass is active. **Cancel/X** publishes nothing. **Apply** passes
-settings to the existing serialized page pipeline. The dialog itself does not
-publish a recipe or PNG; Apply also persists the bounded color history.
+disabled while bypass is active. **Cancel/X** discards the preview and draft tile,
+without changing the published canvas or persistent color history. **Apply** is the
+sole commit point: the dialog persists the bounded color history and returns the
+symbolic recipe to the existing serialized page pipeline, which generates and
+publishes the canvas.
 
 ### Virtual Desktop and Wallpaper Preview
 
@@ -291,26 +317,39 @@ set is included in the hash; the first DPI is not treated as a common DPI.
 
 1. `PrepareAsync` serializes generation with SemaphoreSlim. Size comes from the
    shared Native snapshot; each side is limited to 16384 and area to 33554432 pixels.
-2. The source SHA256 is checked before and after rendering. If the current profile
-   has the same source/hash/recipe/dimensions and a validated PNG, it is reused.
+   The profile key remains geometry/DPI-only; SID is not added to it or the ABI.
+2. The source SHA256 is checked before and after rendering. A current SID canvas is
+   reused only when its HKCU record, recipe, dimensions and output hash match.
 3. Temporary files are confined to a unique `%TEMP%\GlassPlatform-Reflection-*`
    directory, removed in `finally`. The output is
-   `%PROGRAMDATA%\OpenGlass\Presets\Textured\<profile>.png`. **One PNG per profile**;
-   the shared directory and other profiles are not cleaned up.
+   `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png`: one canvas per
+   display profile per user. Other SID directories and profiles are never cleaned up.
+   Each SID directory gets a protected DACL granting Full Control to that SID,
+   SYSTEM, and Administrators, plus Read/Execute to Window Manager (`S-1-5-90-0`)
+   so the injected OpenGlass DWM process can open the PNG.
 4. Under mutex `Local\GlassPlatform.ReflectionProfiles`, topology is rechecked,
-   the current profile's Ready state is cleared, and the PNG is replaced using a
-   temporary file/rename. State is saved and Ready=1 is set last. Failure never
+   the current profile's Ready state is cleared while preserving its recipe, and the
+   PNG is atomically replaced. State is saved and Ready=1 is set last. Failure never
    marks the profile ready. Previous profiles remain stored.
 5. Explicit Apply writes to DWM through the page operation pipeline under the same
    mutex and revalidates that the published PNG matches the current profile.
 
 HKCU path: `Software\StanislavKa\GlassPlatform\GlassSettings\Textured\Profiles\<profile>`.
 Values: `State` (JSON: Version=2, Ready, Source, Output, Width, Height, SourceHash,
-OutputHash, Settings, Profile), `Ready` (DWORD), `Output`, and `OutputHash` (REG_SZ).
-Settings includes ScalePercent, OpacityPercent, Softness, NoisePercent, NoiseType,
-NoiseDensity, Enabled, and ColorRgb. NoiseSize is ignored and normalized to 1.
-Read-time validation checks readiness, key, dimensions, and SHA256; legacy global
-records are not migrated. A missing or corrupt profile yields default settings.
+OutputHash, Settings, Profile, and optional RenderedAccentRgb / RenderedThemeIsDark),
+`Ready` (DWORD), `Output`, and `OutputHash` (REG_SZ). Settings includes ScalePercent,
+OpacityPercent, Softness, NoisePercent, NoiseType, NoiseDensity, Enabled, and ColorRgb.
+`ColorRgb=0x01000000` means “follow Windows accent”; `0x02000000` means “follow the
+current Windows theme” (dark → #000000, light → #A0A0A0); other values are 24-bit
+fixed RGB. The optional render stamps record the accent RGB or light/dark boolean used
+for the current PNG. Older records without a matching stamp remain readable and are
+rebuilt if they use the corresponding dynamic sentinel. NoiseSize is ignored and
+normalized to 1.
+Read-time validation checks the current SID path, readiness, key, dimensions, PNG
+signature/IHDR and SHA256. A legacy flat output is copied only when the current user's
+exact per-profile HKCU record points to it and its PNG and hash validate. If validation
+fails, a usable saved recipe is rendered again; an unrecorded common-root file is
+never adopted. The ABI and profile-key format are unchanged.
 
 ### Automatic Switching When GS Is Not Running
 
@@ -322,71 +361,105 @@ instances do not perform switching. Missing, incompatible, or unloadable Native
 is a normal soft-skip: platform installation without GS remains supported, and
 installer dependencies/policy are unchanged.
 
-Startup always schedules reconciliation, including when OG is already running.
-The existing top-level host window receives display/DPI/device/settings messages
-(including synchronously delivered ones). Native's 750 ms debounce runs on the
-next host tick (existing wait, up to 2 s). The host does not create a registry
-watcher. The helper and GS use the same rule; see
-[“OpenGlass Synchronization: One Rule for Startup, Hot-Plug, and Apply”](#openglass-synchronization-one-rule-for-startup-hot-plug-and-apply).
-The current profile's ready canvas is applied only after validating its path,
-Ready state, PNG signature/IHDR/dimensions, and SHA256. If no canvas exists for the
-current configuration but our value is applied, the helper clears it so OpenGlass
-uses the system reflection. A third-party image (outside
-`ProgramData\OpenGlass\Presets\Textured`) is neither overwritten nor deleted.
-Rendering belongs to GS: the helper does not run `Regenerate`; it only clears our
-stale value. Explicitly selecting Default in GS relinquishes management.
-Before writing, Native captures the display snapshot again. Refresh uses targeted
-WM_THEMECHANGED to the Dwm window, without restarting OG or broadcasting a
-colorization wave.
+Startup schedules both reconciliation and a theme/accent refresh, including when OG
+is already running. The existing top-level host window forwards display/DPI/device,
+`WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`, `WM_SETTINGCHANGE`,
+`WM_DWMCOLORIZATIONCOLORCHANGED`, and the profile-changed message (including
+synchronously delivered messages). The Native helper debounces each signal for 750 ms
+and processes it on the next existing host tick (normally within 2 s); the host does
+not create a registry watcher. The helper and GS use the same profile decision rule;
+see [“OpenGlass Synchronization: One Rule for Startup, Hot-Plug, and Apply”](#openglass-synchronization-one-rule-for-startup-hot-plug-and-apply).
 
-GS uses the existing DesktopEnvironmentWatcher for display signals. An open
-Configure dialog **stays open** when the profile key changes: the preview is rebuilt
-in place, and editor values remain unapplied drafts. The next opening rebuilds the
-layout and reads the new profile recipe. Additional key checks at Primary, generation, and Apply
-close race windows. A subdued resolution/DPI-set badge appears at the preview's
-bottom right.
+The current profile's ready canvas is accepted only from the current process user's
+SID directory, after validating its path, Ready state, PNG signature/IHDR/dimensions,
+and SHA256. The Native helper never recognizes or adopts the old flat shared path;
+legacy migration is performed by GlassSettings only from the exact HKCU profile
+record and verified bytes. Other-user SID paths and unrecorded legacy files are never
+treated as ours. Explicitly selecting Default in GS relinquishes management.
+
+When a ready, verified canvas has `Settings.ColorRgb` equal to the accent or theme
+sentinel, Native reads the current value (`AccentPalette[3]` with the same registry
+fallback order as GS, or `AppsUseLightTheme`). If its render stamp is stale, it uses
+WIC to recolor the current PNG while preserving its alpha/texture, stages and hashes
+a replacement, and under `Local\\GlassPlatform.ReflectionProfiles` updates both
+`OutputHash` copies and the relevant render stamp with `Ready=0` during publication.
+It only handles enabled dynamic modes: fixed custom RGB, `CustomColor`, and color
+history are untouched. After publication, the helper reconciles the DWM value and
+signals `kReloadRenderFlagGlassCore` plus targeted `WM_THEMECHANGED` to DWM; it does
+not restart OG or broadcast a colorization wave. Thus the host can update the applied
+canvas while the GlassSettings UI is closed.
+
+This host path refreshes an existing verified profile canvas; it does not invoke the
+full Settings source renderer when a profile has no ready PNG or its source canvas is
+corrupt. In that case the existing reconcile policy still clears an owned stale DWM
+value rather than adopting unverified bytes, and GS can regenerate from the saved
+source recipe when opened. A no-op `None` decision does not trigger a reload unless
+the dynamic PNG was actually republished.
+
+GS uses the existing DesktopEnvironmentWatcher for display, theme, accent, and
+wallpaper signals. An open Configure dialog **stays open** when the profile key
+changes: the preview is rebuilt in place, and editor values remain unapplied drafts.
+Theme/accent events refresh the matching dynamic mode in the picker and preview; a
+fixed custom RGB stays unchanged. On the DWM page, a ready dynamic-color canvas is
+re-rendered only when its stored accent or theme stamp is stale. The watcher already
+debounces/fingerprints the event for 110 ms, so canvas regeneration starts immediately
+after that signal; a 250 ms settle retry catches a Windows value that finishes updating
+later. This removes the former one-second pre-render wait. If the updated file is the
+currently applied path, GS notifies OpenGlass after publication; unchanged canvases are
+not refreshed. Additional key checks at Primary, generation, and Apply close race
+windows. A subdued resolution/DPI-set badge appears at the preview's bottom right.
 
 ## Permissions and ProgramData Security
 
-GlassSettings **does not elevate automatically or change ACLs**. The ProgramData
-path alone does not guarantee ordinary write access to an existing directory.
+GlassSettings **does not elevate automatically**. It creates each user's
+`Presets\Textured\<SID>` directory with a protected DACL granting Full Control to
+that SID, SYSTEM, and Administrators, and Read/Execute to Window Manager
+(`S-1-5-90-0`). Newly published PNGs inherit those rights so the injected OpenGlass
+DWM process can read them. It does not change the common `Textured` root's ACL or
+any other user's directory. Failure to create or secure the SID directory is a
+normal generation error; there is no LocalAppData fallback or hidden UAC launch.
+
 Generation requires the process account to have:
 
 - Read access to source resources and write/delete access to the user's TEMP.
 - Permission to create/write State under the specified section of its **own HKCU**.
-- Traverse/read access to ProgramData/OpenGlass/Presets parent directories.
-- Permission to create a subdirectory in Presets if Textured does not exist.
-- For an existing Textured directory, read, create/write, and atomic replacement of
-  its own profile file (Modify); deleting other profiles is not required.
-- OpenGlass/DWM processes reading the output need Read and traverse access to the
-  final PNG.
+- Traverse access to ProgramData/OpenGlass/Presets and permission to create its SID
+  subdirectory under `Textured` (or to create the missing `Textured` root).
+- For an existing SID directory, permission to publish/replace its own canvas and
+  protect that directory's DACL. A foreign or reparse-point directory is not used.
+- OpenGlass/DWM processes reading the output need Read and traverse access. The
+  SID-directory DACL grants Read/Execute to the Window Manager group (`S-1-5-90-0`)
+  and Full Control to SYSTEM for system components.
 
-Full control/ownership changes/DACL changes are not needed for ordinary rendering.
-Do not grant write access to all of ProgramData, OpenGlass binaries, Setup package
-directories, or the entire source collection. If ordinary users need ACL changes,
-limit them to the dedicated generated-output directory and manage them through
-installation/administration. The current OpenGlass Resources MSI does not explicitly
-configure ACLs for `Presets\Textured`: **do not claim that the installer already
-grants Modify**. Check inherited permissions for each installation. Running from a
-build does not remove these requirements. AccessDenied is reported as a normal
-generation error; there is no LocalAppData fallback or hidden UAC launch.
+The common root's permissions still matter: it must not grant untrusted users broad
+Modify or `DELETE_CHILD` access that would let them replace another SID directory.
+The current OpenGlass Resources MSI does not explicitly configure ACLs for
+`Presets\Textured`: **do not assume the installer grants the required create access
+or protects sibling directories**. Check inherited permissions for each installation
+and provision the shared root appropriately. The app changes only the current SID
+child DACL, never the shared root, binaries, Setup directories, or source collection.
+Running from a build does not remove these requirements.
 
-ProgramData is shared among users; HKCU is per-user. One user can replace another
-user's latest PNG. Hash validation detects a mismatch but does not provide user
-isolation. SemaphoreSlim protects only this process; inter-process/inter-user
-locking is not implemented. A new PNG also replaces the previous one for other DWM
-partitions. Rolling back a DWM snapshot does not restore the old canvas. If monitor
-topology changes while the page is open, the canvas is generated automatically from
-the last-applied recipe. When the page is closed, GS generates nothing: it only
-reconciles the value using the shared decision table (see “OpenGlass
-Synchronization”); a missing canvas is generated using **Generate Canvas**.
+The common ProgramData root remains shared, but newly published canvases are separate
+by canonical SID and display-profile key; different users no longer replace one
+another's canvases. Profiles and recipes remain in each user's HKCU. The old flat
+shared directory is left untouched except for a verified per-user copy; unverified
+files are not assigned or deleted. The named mutex serializes publication and Native
+reconciliation within a logon session; atomic replacement and hashes protect readers
+from partial files. Rolling back a DWM snapshot does not restore an old canvas. If
+topology changes while the page is open, GS regenerates from the last-applied recipe.
+When the page is closed, Native only reconciles canvases in the current SID directory;
+it does not render or migrate legacy flat outputs. A verified legacy profile is
+migrated by GS when the reflection page opens. Without a matching HKCU record, a flat
+file remains an external path and is not adopted, rewritten, or deleted.
 
 ## Code and Verification
 
 Key files: `DwmThemeDetailPage.xaml(.cs)`, `ReflectionSettingsDialog.cs`,
 `ReflectionTextureService.cs`, `ReflectionRenderSettings.cs`,
-`ReflectionProfilePolicy.cs`, `ReflectionPixelEffects.cs`, `SvgReflectionRenderer.cs`,
-`ReflectionDesktopPreview.cs`, `PlatformPaths.cs`, shared ABI
+`ReflectionProfilePolicy.cs`, `ReflectionCanvasPath.cs`,
+`ReflectionCanvasDirectorySecurity.cs`, `ReflectionPixelEffects.cs`,
+`SvgReflectionRenderer.cs`, `ReflectionDesktopPreview.cs`, `PlatformPaths.cs`, shared ABI
 `GlassShared/include/ReflectionProfileApi.h`, and native helper
 `GlassSettings/Native/ReflectionProfilesNative.cpp`.
 
@@ -408,7 +481,7 @@ project and the Windows runtime were not run in the current environment, which
 has no .NET SDK. Release validation still requires Windows x64/x86 builds, SVG.NET
 restore, preview/PNG checks in OpenGlass, header resize, reopening the dialog,
 cancel behavior, HKCU, AccessDenied/deletion/cleanup, PNG and SVG limits,
-multiple monitors, and replacement of output by another user/process.
+multiple monitors, SID-directory ACLs (including attempted cross-user replacement), and same-user concurrent publication.
 
 ### Runtime behavior and operational limits
 
@@ -447,19 +520,23 @@ Terms:
   rectangles and DPI. Monitor order and physical IDs do not affect the key.
 - **Current configuration**: the profile key freshly captured using
   `EnumDisplayMonitors` in a PMv2 context.
-- **Recipe**: HKCU `Textured\Profiles\<key>` record containing source, source
-  SHA256, processing settings, and the generated PNG for that profile.
-- **Ready canvas**: a PNG passing validation (`Ready=1`, `Version=2`, dimensions
-  match the profile, and file SHA256 matches `OutputHash`).
+- **Recipe**: the current user's HKCU `Textured\Profiles\<key>` record containing
+  source, source SHA256, processing settings, and the generated PNG for that profile.
+- **Ready canvas**: a PNG in `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>`
+  passing validation (`Ready=1`, `Version=2`, dimensions match the profile, and file
+  SHA256 matches `OutputHash`). SID is not part of `<key>` or the Native ABI.
 
 | State | Action |
 |---|---|
-| Current profile canvas is ready and already applied | **None**; nothing to synchronize |
-| Current profile canvas is ready but another image is applied | **Adopt** the current profile canvas |
-| No canvas exists, our PNG is applied, and a valid current recipe exists | **Regenerate** from that recipe and apply |
-| No canvas exists, our PNG is applied, but recipe/source is unavailable | **Clear** our value; OpenGlass uses system reflection |
-| Nothing is applied and no canvas exists | **None**; do not generate |
-| A third-party image is applied and no canvas exists | **None**; do not overwrite or remove it |
+| Current-SID profile canvas is ready and already applied | **None**; nothing to synchronize |
+| Current-SID profile canvas is ready but another image is applied | **Adopt** the current profile canvas |
+| No current-SID canvas exists, our current-SID PNG is applied, and a valid current recipe exists | **Regenerate** from that recipe and apply |
+| No current-SID canvas exists, our current-SID PNG is applied, but recipe/source is unavailable | **Clear** our value; OpenGlass uses system reflection |
+| Nothing is applied and no current-SID canvas exists | **None**; do not generate |
+| A third-party image is applied and no current-SID canvas exists | **None**; do not overwrite or remove it |
+| A flat legacy path has an exact HKCU profile record and its PNG/hash validate | GS copies it into this SID directory; Native does not adopt the flat file |
+| The flat path is recorded but its bytes fail validation and the recipe is usable | GS renders from the recipe; the legacy bytes are discarded from consideration |
+| A flat legacy file has no exact HKCU profile record | Treat it as external; never adopt, copy, or delete it by filename/location |
 
 The target state is the validated canvas for the current profile, unless that exact
 canvas is already applied. Our stale value is cleared when regeneration is
@@ -473,20 +550,25 @@ baseline is synchronized so automatic Adopt/Clear/Regenerate is not shown as an
 unsaved edit. DWM is written first, then ownership (`Managed`, `ManagedOutput`), so
 the next `Read()` resolves against the new profile.
 
-If the current profile has no canvas, the page shows that OpenGlass uses system
-reflection and offers **Generate Canvas** when a valid recipe exists; otherwise it
-reports that the source is unavailable. Page startup does not generate a missing
-canvas. The button calls `ReflectionTextureService.PrepareAsync` with the saved
-recipe and then runs the same synchronization policy.
+On page startup, GS processes a current profile's recorded legacy flat output: it
+copies it only after the exact HKCU record, PNG dimensions and output hash validate;
+otherwise it renders again from a usable recipe. It can also regenerate a missing
+current-SID canvas when that canvas is the active value. For other missing canvases,
+the page offers **Generate Canvas** when a valid recipe exists and otherwise reports
+that the source is unavailable. The button calls `ReflectionTextureService.PrepareAsync`
+with the saved recipe and then runs the same synchronization policy.
 
 GS entry points include `SynchronizeReflectionProfileAsync` (used by `OnLoaded` and
 `RebindReflectionToDisplayAsync`), `ReflectionRenderState.ReadProfileRecord`,
-`CanRegenerate`, `AdoptReadyProfile()`, and `ClearAppliedProfile(active)`. The Native
-helper uses the same policy but does not render: if it cannot find a current canvas,
-it clears our stale value rather than leaving OpenGlass on an obsolete image.
-`Clear` does not delete published PNGs or other profile recipes. This synchronization
-does not cancel manual texture selection or Apply; it only adopts a ready profile
-canvas.
+`ReadForOutput`, `ReadRecipeForOutput`, `CanRegenerate`, `AdoptReadyProfile()`, and
+`ClearAppliedProfile(active)`. Native uses the shared decision table and recognizes
+only the current SID directory. It can recolor and republish an existing verified
+canvas for dynamic accent/theme modes without GS, but it does not run the full source
+renderer or migrate legacy flat files. It clears a stale current-SID value when a
+verified canvas is unavailable; an old flat path remains external until GS verifies
+its HKCU record. `Clear` does not delete published PNGs or other profile recipes.
+This synchronization does not cancel manual texture selection or Apply; it only adopts
+a ready profile canvas.
 
 ### Raster Textured Categories (Name Prefixes)
 

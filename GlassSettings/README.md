@@ -45,9 +45,9 @@ Both Settings payloads are built in the product-set session: **Release|x64: Glas
 
 ## OpenGlass reflections
 
-The collection is divided into tiled PNGs, vector SVG artwork, and unprocessed legacy images. For tiles/SVGs, the dialog lets users adjust scale, color/brightness/hue, and opacity in a shared picker, softness from 0–20 px, and noise; noise or all processing can be disabled. Each pattern has one source instead of Dark/Lite pairs; themed presets are selected in the dialog. Preview mirrors monitor layout and uses the shared live wallpaper cache with crossfade. Applying creates one final PNG for the virtual desktop under `%PROGRAMDATA%\OpenGlass\Presets\Textured`, after first clearing **only that dedicated folder**. The last recipe is stored in HKCU, not in JSON files.
+The collection is divided into tiled PNGs, vector SVG artwork, and unprocessed legacy images. For tiles/SVGs, the dialog lets users adjust scale, color/brightness/hue, and opacity in a shared picker, softness from 0–20 px, and noise; noise or all processing can be disabled. Each pattern has one source instead of Dark/Lite pairs; themed presets are selected in the dialog. Preview mirrors monitor layout and uses the shared live wallpaper cache with crossfade. Applying creates one final PNG per display profile under `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<displayProfileKey>.png`; the canonical Windows SID scopes files, while profile recipes remain in HKCU and the geometry-based profile key is unchanged.
 
-Writing and cleanup require **Modify permission on the output folder**; OpenGlass needs read access to the PNG. The app does not elevate or change ACLs; required permissions must not be inferred solely from the location under ProgramData. Details, shared-file limitations, and the validation checklist: [Reflections](docs/ReflectionTextures.md).
+GlassSettings protects each SID output directory with a per-user DACL; it does not elevate or change the shared root's ACL. The root still needs suitable create/traverse permissions, and must not grant untrusted users broad sibling-delete/modify rights. Old flat canvases are only copied after an exact per-user HKCU record and file hash check; otherwise a valid recipe is rendered again. Details and the validation checklist: [Reflections](docs/ReflectionTextures.md).
 
 ## Process list and platform stop
 

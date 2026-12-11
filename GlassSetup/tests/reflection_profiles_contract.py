@@ -16,6 +16,9 @@ dialog = read('GlassSettings/Services/ReflectionSettingsDialog.cs')
 page = read('GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs')
 watcher = read('GlassSettings/Services/DesktopEnvironmentWatcher.cs')
 wrapper = read('GlassSettings/Services/ReflectionDisplayProfile.cs')
+canvas_path = read('GlassSettings/Services/ReflectionCanvasPath.cs')
+platform_paths = read('GlassSettings/Core/Platform/PlatformPaths.cs')
+directory_security = read('GlassSettings/Services/ReflectionCanvasDirectorySecurity.cs')
 
 assert 'Snapshot' in api and 'monitors[32]' in api and 'key[128]' in api
 assert 'SizeConst = 32' in wrapper and 'SizeConst = 128' in wrapper
@@ -39,16 +42,39 @@ assert 'buildAttributes != INVALID_FILE_ATTRIBUTES' in flat and 'target = buildT
 assert 'error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND' in flat
 assert flat_end < host.index('std::wstring probe = target') < host.index('LoadLibraryExW')
 assert 'missing V1 exports path=%ls capture=%d signal=%d tick=%d' in host
+assert 'older helper loaded without theme/accent refresh export' in host
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in host and 'environmentSignal' in host
 assert 'RebindReflectionToDisplayAsync' in page and 'var recipe = matching ?? previous;' in page
 assert '_pendingDisplayReflectionSource' in page and 'canApply: canApply' in page
-assert 'ReflectionRenderState.IsManagedOutput(active)' in page
+assert 'ReflectionProfilePolicy.IsLegacyRepairCandidate(activeAtSignal)' in page
 assert 'ReflectionProfilePolicy.IsPublishedCanvas(active)' in page
-assert 'ReadForOutput(_currentReflectionPath)' in page
-assert 'state.Output, output, StringComparison.OrdinalIgnoreCase' in state
+assert 'ReadRecipeForOutput(_currentReflectionPath)' in page
+assert 'SamePath(state.Output, fullOutput)' in state
 assert 'synchronised:' in native and 'reconcile action=%d active=%ls output=%ls recipe=%d' in native
 assert 'WM_THEMECHANGED posted=%d error=%lu' in native
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in native
+assert 'EnvironmentThemeChanged' in api and 'EnvironmentAccentChanged' in api
+assert 'ThemeColorSentinel = 0x02000000u' in api
+assert 'AccentColorSentinel = 0x01000000u' in api
+assert 'usesTheme = colorRgb == ThemeColorSentinel' in native
+assert 'usesAccent = colorRgb == AccentColorSentinel' in native
+assert 'RenderedThemeIsDark' in native and 'RenderedAccentRgb' in native
+assert 'ReadCurrentThemeIsDark' in native and 'ReadCurrentAccentRgb' in native
+assert 'AccentPalette' in native and 'ColorHistory0' in native
+assert 'LoadCanvasPixels' in native and 'WriteCanvasPixels' in native
+assert 'if (oldColorKnown) ShiftCanvasRgb' in native and 'else SetCanvasRgb(pixels, publishedColor)' in native
+assert 'ReplaceJsonString(updatedState, L"OutputHash"' in native
+assert 'WriteDword(profile.value, L"Ready", 0)' in native
+assert 'GlassShared::GlassPlatformTask::SignalReloadRender(kReloadRenderFlagGlassCore)' in native
+assert 'dynamic canvas live reload:' in native
+native_tick = native[native.index('GlassSettings_TickReflectionProfilesV1()'):]
+assert native_tick.index('RefreshDynamicCanvas(environmentChanges, canvasUpdated)') < native_tick.index('reconcileResult = Synchronize()')
+assert 'if (reconcileDue || environmentIsDue)' in native_tick
+assert 'if (canvasUpdated) RequestOpenGlassReflectionReload();' in native_tick
+assert 'pendingEnvironmentChanges |= environmentChanges;' in native_tick
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in host
 assert '_wcsicmp(path, target.c_str())' in host
-assert 'ReflectionProfileHost::OnMessage(msg);' in entry  # sent as well as posted messages
+assert 'ReflectionProfileHost::OnMessage(msg, wParam, lParam);' in entry  # sent as well as posted messages
 assert 'ReflectionProfileHost::Start(hSelf)' in entry and 'ReflectionProfileHost::Poll()' in entry
 assert 'ReflectionProfileHost::Stop()' in entry
 assert 'signal(); // Initial reconcile' in host
@@ -71,6 +97,36 @@ assert 'Directory.Enumerate' not in service and 'Inventory(' not in service
 assert 'saved.Profile == profile.Key' in service and 'saved.SourceHash == sourceHash' in service
 assert 'ReflectionRenderState.ReleaseManagement()' in page and 'ReflectionRenderState.MarkManaged' in page
 assert 'expectedProfile != profile.Key' in service
+# Per-user namespace: SID scopes files while the ABI/profile key stays geometry-only.
+assert 'WindowsIdentity.GetCurrent()' in platform_paths and 'new SecurityIdentifier(userSid).Value' in platform_paths
+assert 'GetReflectionAppliedDirectory(CurrentUserSid)' in platform_paths
+assert '"OpenGlass", "Presets", "Textured"' in platform_paths
+assert 'ForCurrentUserProfile(string profileKey)' in canvas_path
+assert 'IsCurrentUserCanvasForProfile' in canvas_path and 'IsLegacyCanvasForProfile' in canvas_path
+assert 'ReadRecipeForOutput' in state and 'IsLegacyProfileOutputReference' in state
+assert 'HasValidCanvasFile(state.Output, state.OutputHash' in state
+assert state.count('if (!Path.IsPathFullyQualified(output)) return null;') == 2
+assert 'stored.Settings.Normalize() == record.Settings.Normalize()' in state
+assert 'TryMigrateLegacyCanvas' in service and 'IsCurrentProfileLegacyRecord' in service
+assert 'actualHash, record.OutputHash' in service
+assert 'ReadRecipeForOutput(full)' in service
+assert 'expectedProfile is not null || ReflectionCanvasPath.IsUnderPublishedRoot(source)' in service
+assert 'if (ReflectionRenderState.AdoptReadyProfile()) return true;' in page
+assert 'HasValidSourceRecipe(record) || CanMigrateLegacyCanvas(record)' in state
+assert 'IsCurrentUserCanvas(string? path)' in canvas_path
+assert 'IsPublishedCanvas(string? path) => IsCurrentUserCanvas(path)' in read('GlassSettings/Services/ReflectionProfilePolicy.cs')
+assert 'File.Move(temporary, target, overwrite: true)' in service
+assert 'ReflectionCanvasPath.IsUnderPublishedRoot(path)' in service
+assert 'TryGetUserSidString(sid, ARRAYSIZE(sid))' in native and 'return root + L"\\\\" + sid;' in native
+assert 'PublishedDirectory()' in native and 'InsidePublishedDirectory(active)' in native
+assert 'const std::wstring expectedName = std::wstring(current.key) + L".png";' in native
+assert '_wcsicmp(name.c_str(), expectedName.c_str()) == 0' in native
+assert 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;' in directory_security
+assert '(A;OICI;GRGX;;;S-1-5-90-0)' in directory_security
+assert 'ProtectedDaclSecurityInformation' in directory_security and 'SetFileSecurity' in directory_security
+assert 'EnsurePrivateDirectory(directory, PlatformPaths.CurrentUserSid)' in service
+assert 'sid' not in api.lower().split('struct Snapshot', 1)[-1].split('};', 1)[0]
+assert 'ReflectionRenderState.IsLegacyProfileOutputReference(legacyRecord.Output)' in page
 assert 'args.DisplayChanged' in dialog and 'var replacement = new ReflectionDesktopPreview()' in dialog
 assert 'CloseDismissed()' not in dialog
 assert 'old.Dispose()' in dialog and 'preview.Dispose()' in dialog
@@ -81,6 +137,46 @@ assert dialog.index('body.Children.Move(') < dialog.index('body.Children.Remove(
 assert '!ReferenceEquals(treeAtStart, previewTree)' in dialog
 assert 'initialProfile = replacement.ProfileKey' in dialog
 assert 'ReflectionDisplayProfile.Capture().Key == initialProfile' in dialog
+
+# Personalize registry changes drive ThemeChanged, the page synchronizes immediately,
+# and stale dynamic-color output is published/reloaded only when its profile path is applied.
+assert 'AppsUseLightThemeValueName = "AppsUseLightTheme"' in watcher
+assert 'AppsUseLightThemeValueName,\n            SystemUsesLightThemeValueName' in watcher
+assert 'TryReadPersonalizeDword(AppsUseLightThemeValueName)' in watcher
+assert 'ThemeChanged = themeChanged' in watcher
+assert 'if (e.ThemeChanged || e.AccentChanged)' in page
+assert 'await RefreshDynamicColorCanvasIfStaleAsync(profile);' in page
+assert '_ = SynchronizeReflectionProfileAsync();' in page
+assert 'TimeSpan.FromMilliseconds(250)' in page
+assert '[ReflectionTheme] environment changed:' in page
+assert '[ReflectionTheme] stale check:' in page
+assert '[ReflectionTheme] published dynamic canvas' in page
+color_refresh = page[page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync'):page.index('private async Task<bool> RegenerateProfileCanvasAsync')]
+assert 'ReflectionTextureService.IsDynamicColorCanvasStale(ready)' in color_refresh
+assert 'await ReflectionTextureService.PrepareAsync(' in color_refresh
+assert 'ready.Source, ready.Settings, profile, canPublish: RecipeIsStillCurrent' in color_refresh
+assert 'current.OutputHash == ready.OutputHash' in color_refresh
+assert 'current.Settings.Normalize() == ready.Settings.Normalize()' in color_refresh
+assert 'refreshed.RenderedAccentRgb == previousAccentRgb' in color_refresh
+assert 'refreshed.RenderedThemeIsDark == previousThemeIsDark' in color_refresh
+assert 'refreshed.Settings.Normalize() != ready.Settings.Normalize()' in color_refresh
+assert 'SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output)' in color_refresh
+assert 'output is the applied profile canvas, requesting live reload' in color_refresh
+assert 'canvas published for current profile but is not the active DWM path; live reload skipped' in color_refresh
+assert color_refresh.index('PrepareAsync(') < color_refresh.index('refreshed.RenderedThemeIsDark == previousThemeIsDark') < color_refresh.index('NotifyThemeChangedNow')
+sync = page[page.index('private async Task SynchronizeReflectionProfileAsync'):page.index('private async Task RefreshDynamicColorCanvasIfStaleAsync')]
+none_start = sync.index('if (decision.Action == ReflectionProfileAction.None)')
+none_branch = sync[none_start:sync.index('bool changed;', none_start)]
+assert 'NotifyThemeChangedNow' not in none_branch
+native_sync = native[native.index('HRESULT Synchronize()'):native.index('extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_CaptureReflectionProfileV1')]
+native_none_start = native_sync.index('if (decision.action == Action::None)')
+native_none_branch = native_sync[native_none_start:native_sync.index('else', native_none_start)]
+assert 'PostMessageW' not in native_none_branch
+assert 'message == WM_THEMECHANGED' in host
+assert 'message == WM_SETTINGCHANGE' in host
+assert 'message == WM_DWMCOLORIZATIONCOLORCHANGED' in host
+assert 'environmentSignal(environmentChanges)' in host
+assert 'EnvironmentStartupRefresh' in host
 assert '_pendingDisplay' in watcher and 'DisplayChanged = displayChanged' in watcher
 assert 'new RegistryValueChangeWatcher' not in wrapper
 project = ET.parse(root / 'GlassSettings/Native/GlassSettings.Native.vcxproj')
@@ -135,7 +231,7 @@ assert 'public static State? ReadProfileRecord()' in state
 assert 'public static bool CanRegenerate(State? record)' in state
 assert 'public static bool ClearAppliedProfile(string? active)' in state
 assert 'private static bool ApplyAppliedValue(string? output)' in state
-assert 'ReflectionProfilePolicy.IsPublishedCanvas(state.Output)' in state
+assert 'ReflectionCanvasPath.IsCurrentUserCanvasForProfile(state.Output, profile)' in state
 assert 'key.SetValue("ManagedOutput", state.Output, RegistryValueKind.String);' in state
 assert 'ClearStaleProfileCanvas' not in state and 'IsManaged()' not in state
 assert 'MarkManaged(string output, bool notify)' not in state
