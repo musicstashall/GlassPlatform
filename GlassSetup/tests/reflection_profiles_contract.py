@@ -42,6 +42,8 @@ assert 'buildAttributes != INVALID_FILE_ATTRIBUTES' in flat and 'target = buildT
 assert 'error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND' in flat
 assert flat_end < host.index('std::wstring probe = target') < host.index('LoadLibraryExW')
 assert 'missing V1 exports path=%ls capture=%d signal=%d tick=%d' in host
+assert 'older helper loaded without theme/accent refresh export' in host
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in host and 'environmentSignal' in host
 assert 'RebindReflectionToDisplayAsync' in page and 'var recipe = matching ?? previous;' in page
 assert '_pendingDisplayReflectionSource' in page and 'canApply: canApply' in page
 assert 'ReflectionProfilePolicy.IsLegacyRepairCandidate(activeAtSignal)' in page
@@ -50,8 +52,29 @@ assert 'ReadRecipeForOutput(_currentReflectionPath)' in page
 assert 'SamePath(state.Output, fullOutput)' in state
 assert 'synchronised:' in native and 'reconcile action=%d active=%ls output=%ls recipe=%d' in native
 assert 'WM_THEMECHANGED posted=%d error=%lu' in native
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in native
+assert 'EnvironmentThemeChanged' in api and 'EnvironmentAccentChanged' in api
+assert 'ThemeColorSentinel = 0x02000000u' in api
+assert 'AccentColorSentinel = 0x01000000u' in api
+assert 'usesTheme = colorRgb == ThemeColorSentinel' in native
+assert 'usesAccent = colorRgb == AccentColorSentinel' in native
+assert 'RenderedThemeIsDark' in native and 'RenderedAccentRgb' in native
+assert 'ReadCurrentThemeIsDark' in native and 'ReadCurrentAccentRgb' in native
+assert 'AccentPalette' in native and 'ColorHistory0' in native
+assert 'LoadCanvasPixels' in native and 'WriteCanvasPixels' in native
+assert 'if (oldColorKnown) ShiftCanvasRgb' in native and 'else SetCanvasRgb(pixels, publishedColor)' in native
+assert 'ReplaceJsonString(updatedState, L"OutputHash"' in native
+assert 'WriteDword(profile.value, L"Ready", 0)' in native
+assert 'GlassShared::GlassPlatformTask::SignalReloadRender(kReloadRenderFlagGlassCore)' in native
+assert 'dynamic canvas live reload:' in native
+native_tick = native[native.index('GlassSettings_TickReflectionProfilesV1()'):]
+assert native_tick.index('RefreshDynamicCanvas(environmentChanges, canvasUpdated)') < native_tick.index('reconcileResult = Synchronize()')
+assert 'if (reconcileDue || environmentIsDue)' in native_tick
+assert 'if (canvasUpdated) RequestOpenGlassReflectionReload();' in native_tick
+assert 'pendingEnvironmentChanges |= environmentChanges;' in native_tick
+assert 'GlassSettings_SignalReflectionEnvironmentChangeV1' in host
 assert '_wcsicmp(path, target.c_str())' in host
-assert 'ReflectionProfileHost::OnMessage(msg);' in entry  # sent as well as posted messages
+assert 'ReflectionProfileHost::OnMessage(msg, wParam, lParam);' in entry  # sent as well as posted messages
 assert 'ReflectionProfileHost::Start(hSelf)' in entry and 'ReflectionProfileHost::Poll()' in entry
 assert 'ReflectionProfileHost::Stop()' in entry
 assert 'signal(); // Initial reconcile' in host
@@ -149,7 +172,11 @@ native_sync = native[native.index('HRESULT Synchronize()'):native.index('extern 
 native_none_start = native_sync.index('if (decision.action == Action::None)')
 native_none_branch = native_sync[native_none_start:native_sync.index('else', native_none_start)]
 assert 'PostMessageW' not in native_none_branch
-assert 'message == WM_THEMECHANGED' not in host
+assert 'message == WM_THEMECHANGED' in host
+assert 'message == WM_SETTINGCHANGE' in host
+assert 'message == WM_DWMCOLORIZATIONCOLORCHANGED' in host
+assert 'environmentSignal(environmentChanges)' in host
+assert 'EnvironmentStartupRefresh' in host
 assert '_pendingDisplay' in watcher and 'DisplayChanged = displayChanged' in watcher
 assert 'new RegistryValueChangeWatcher' not in wrapper
 project = ET.parse(root / 'GlassSettings/Native/GlassSettings.Native.vcxproj')

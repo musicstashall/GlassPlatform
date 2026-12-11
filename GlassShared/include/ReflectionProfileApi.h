@@ -19,7 +19,18 @@ namespace Shared::ReflectionProfiles
     };
     using Capture = HRESULT (WINAPI*)(Snapshot*);
     using Signal = void (WINAPI*)();
+    using EnvironmentSignal = void (WINAPI*)(DWORD changes);
     using Tick = HRESULT (WINAPI*)();
+
+    inline constexpr DWORD AccentColorSentinel = 0x01000000u;
+    inline constexpr DWORD ThemeColorSentinel = 0x02000000u;
+    inline constexpr DWORD DarkThemeColorRgb = 0x00000000u;
+    inline constexpr DWORD LightThemeColorRgb = 0x00A0A0A0u;
+
+    // Coalesced by the host and consumed by the Native helper's existing Poll/Tick.
+    inline constexpr DWORD EnvironmentThemeChanged = 0x00000001;
+    inline constexpr DWORD EnvironmentAccentChanged = 0x00000002;
+    inline constexpr DWORD EnvironmentStartupRefresh = 0x00000004;
 
     // One decision table shared by GlassSettings and the optional platform helper.
     // Both sides must reach the same conclusion for the same registry state, so the

@@ -361,25 +361,40 @@ instances do not perform switching. Missing, incompatible, or unloadable Native
 is a normal soft-skip: platform installation without GS remains supported, and
 installer dependencies/policy are unchanged.
 
-Startup always schedules reconciliation, including when OG is already running.
-The existing top-level host window receives display/DPI/device/settings messages
-(including synchronously delivered ones). Native's 750 ms debounce runs on the
-next host tick (existing wait, up to 2 s). The host does not create a registry
-watcher. The helper and GS use the same rule; see
-[“OpenGlass Synchronization: One Rule for Startup, Hot-Plug, and Apply”](#openglass-synchronization-one-rule-for-startup-hot-plug-and-apply).
-The current profile's ready canvas is applied only from the current process user's
+Startup schedules both reconciliation and a theme/accent refresh, including when OG
+is already running. The existing top-level host window forwards display/DPI/device,
+`WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`, `WM_SETTINGCHANGE`,
+`WM_DWMCOLORIZATIONCOLORCHANGED`, and the profile-changed message (including
+synchronously delivered messages). The Native helper debounces each signal for 750 ms
+and processes it on the next existing host tick (normally within 2 s); the host does
+not create a registry watcher. The helper and GS use the same profile decision rule;
+see [“OpenGlass Synchronization: One Rule for Startup, Hot-Plug, and Apply”](#openglass-synchronization-one-rule-for-startup-hot-plug-and-apply).
+
+The current profile's ready canvas is accepted only from the current process user's
 SID directory, after validating its path, Ready state, PNG signature/IHDR/dimensions,
 and SHA256. The Native helper never recognizes or adopts the old flat shared path;
 legacy migration is performed by GlassSettings only from the exact HKCU profile
-record and verified bytes. If no current-SID canvas exists but a current-SID output
-is applied, the helper clears it so OpenGlass uses the system reflection. Other-user
-SID paths and unrecorded legacy files are never treated as ours. The helper does not
-run `Regenerate`; it only clears a stale current-user value. Explicitly selecting
-Default in GS relinquishes management.
-Before an actual DWM registry write, Native captures the display snapshot again;
-after that value changes it sends targeted `WM_THEMECHANGED` to the Dwm window,
-without restarting OG or broadcasting a colorization wave. The no-op `None` case
-sends no refresh merely because the same canvas is already applied.
+record and verified bytes. Other-user SID paths and unrecorded legacy files are never
+treated as ours. Explicitly selecting Default in GS relinquishes management.
+
+When a ready, verified canvas has `Settings.ColorRgb` equal to the accent or theme
+sentinel, Native reads the current value (`AccentPalette[3]` with the same registry
+fallback order as GS, or `AppsUseLightTheme`). If its render stamp is stale, it uses
+WIC to recolor the current PNG while preserving its alpha/texture, stages and hashes
+a replacement, and under `Local\\GlassPlatform.ReflectionProfiles` updates both
+`OutputHash` copies and the relevant render stamp with `Ready=0` during publication.
+It only handles enabled dynamic modes: fixed custom RGB, `CustomColor`, and color
+history are untouched. After publication, the helper reconciles the DWM value and
+signals `kReloadRenderFlagGlassCore` plus targeted `WM_THEMECHANGED` to DWM; it does
+not restart OG or broadcast a colorization wave. Thus the host can update the applied
+canvas while the GlassSettings UI is closed.
+
+This host path refreshes an existing verified profile canvas; it does not invoke the
+full Settings source renderer when a profile has no ready PNG or its source canvas is
+corrupt. In that case the existing reconcile policy still clears an owned stale DWM
+value rather than adopting unverified bytes, and GS can regenerate from the saved
+source recipe when opened. A no-op `None` decision does not trigger a reload unless
+the dynamic PNG was actually republished.
 
 GS uses the existing DesktopEnvironmentWatcher for display, theme, accent, and
 wallpaper signals. An open Configure dialog **stays open** when the profile key
@@ -546,12 +561,14 @@ with the saved recipe and then runs the same synchronization policy.
 GS entry points include `SynchronizeReflectionProfileAsync` (used by `OnLoaded` and
 `RebindReflectionToDisplayAsync`), `ReflectionRenderState.ReadProfileRecord`,
 `ReadForOutput`, `ReadRecipeForOutput`, `CanRegenerate`, `AdoptReadyProfile()`, and
-`ClearAppliedProfile(active)`. Native uses the shared decision table but recognizes
-only the current SID directory and does not render or migrate. It clears a stale
-current-SID value; an old flat path remains external until GS verifies its HKCU
-record. `Clear` does not delete published PNGs or other profile recipes. This
-synchronization does not cancel manual texture selection or Apply; it only adopts a
-ready profile canvas.
+`ClearAppliedProfile(active)`. Native uses the shared decision table and recognizes
+only the current SID directory. It can recolor and republish an existing verified
+canvas for dynamic accent/theme modes without GS, but it does not run the full source
+renderer or migrate legacy flat files. It clears a stale current-SID value when a
+verified canvas is unavailable; an old flat path remains external until GS verifies
+its HKCU record. `Clear` does not delete published PNGs or other profile recipes.
+This synchronization does not cancel manual texture selection or Apply; it only adopts
+a ready profile canvas.
 
 ### Raster Textured Categories (Name Prefixes)
 

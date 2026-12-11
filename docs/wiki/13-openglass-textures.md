@@ -40,14 +40,20 @@ The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full 
 If the recipe uses either dynamic sentinel, GlassSettings rebuilds the profile
 canvas when the stored accent/theme stamp no longer matches Windows. A theme-following
 color resolves to #000000 in dark mode and #A0A0A0 in light mode; fixed custom RGB is
-unchanged. When the same output path is currently applied, it notifies OpenGlass only
-after the new PNG is published. A ready, already-applied canvas with current stamps
-gets **no** no-op refresh. The page starts regeneration as soon as the watcher has
-completed its 110 ms debounce/fingerprint, then retries after a short 250 ms settle
-window (instead of waiting one second before starting). The platform helper recognizes
-only the current process user's SID directory and does not render or migrate legacy
-flat files. In
-**Regenerate** it removes the stale value; `GlassSettings` generates the canvas.
+unchanged. The existing page watcher still starts its full source render after its
+110 ms debounce/fingerprint and retries after a short 250 ms settle window.
+
+Independently of the page, the native GlassCompat host forwards theme, system-color,
+settings, DWM colorization, display/DPI/device and profile-change messages to
+`GlassSettings.Native`. On startup and those signals, Native checks a verified ready
+canvas for an enabled accent/theme sentinel. If its stamp is stale, WIC updates RGB in
+the existing PNG while preserving its alpha/texture, then re-hashes and atomically
+publishes it under the same profile mutex, updating the JSON `OutputHash` and render
+stamp. It then reconciles `CustomThemeReflection`, signals the GlassCore live-reload
+path, and posts targeted `WM_THEMECHANGED` to DWM; the UI may stay closed. `CustomColor`
+and color history are not mode switches and are never rewritten. The host path only
+recolors a verified existing profile canvas; a missing/corrupt canvas still follows
+**Regenerate/Clear** policy, and full source rendering remains in GlassSettings.
 Legacy flat canvases are copied only by GS after the exact HKCU profile reference and
 PNG/hash validate.
 
