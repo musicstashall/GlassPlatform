@@ -4,7 +4,7 @@ Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass
 
 ```mermaid
 flowchart LR
-  SRC["Source<br/>Textured/*.png · Pattern/*.svg"] --> REC["Recipe<br/>HKCU · Textured/Profiles/profile<br/>source + SHA-256 + settings + accent mode"]
+  SRC["Source<br/>Textured/*.png · Pattern/*.svg"] --> REC["Recipe<br/>HKCU · Textured/Profiles/profile<br/>source + SHA-256 + settings + accent/theme mode"]
   REC --> CHECK{"Profile canvas<br/>ready? Ready=1, Version=2,<br/>dimensions and OutputHash match"}
   CHECK -->|"No"| BUILD["ReflectionTextureService.PrepareAsync<br/>1 Colorize RGB<br/>2 Alpha-aware scale<br/>3 Periodic blur<br/>4 Native tiling<br/>5 Noise (whole canvas) + color alpha"]
   CHECK -->|"Yes"| APPLY["CustomThemeReflection → profile PNG"]
