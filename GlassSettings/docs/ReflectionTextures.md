@@ -477,7 +477,7 @@ Terms:
 
 | State | Action |
 |---|---|
-| Current-SID profile canvas is ready and already applied | **None**; no registry write, but send `WM_THEMECHANGED` so a newly loaded OpenGlass refreshes its in-memory image |
+| Current-SID profile canvas is ready and already applied | **None**; nothing to synchronize |
 | Current-SID profile canvas is ready but another image is applied | **Adopt** the current profile canvas |
 | No current-SID canvas exists, our current-SID PNG is applied, and a valid current recipe exists | **Regenerate** from that recipe and apply |
 | No current-SID canvas exists, our current-SID PNG is applied, but recipe/source is unavailable | **Clear** our value; OpenGlass uses system reflection |
@@ -493,14 +493,11 @@ impossible; third-party images are preserved until a current-profile canvas is
 ready. Once it is ready, it takes precedence so OpenGlass does not display an image
 that GS cannot account for.
 
-After a value changes, `ReloadRenderService.NotifyThemeChanged` refreshes OpenGlass.
-If startup reconciliation finds the verified current canvas already applied, GS and
-Native still send targeted `WM_THEMECHANGED` to the `Dwm` window: the registry can be
-correct while a newly loaded OpenGlass instance still has its default image cached.
-If the DWM notification window is not yet available, Native retries reconciliation.
-The reflection baseline is synchronized after an automatic Adopt/Clear/Regenerate so
-it is not shown as an unsaved edit. DWM is written first, then ownership (`Managed`,
-`ManagedOutput`), so the next `Read()` resolves against the new profile.
+After a value changes, `ReloadRenderService.NotifyThemeChanged` refreshes OpenGlass
+(Native sends targeted `WM_THEMECHANGED` to the `Dwm` window). The reflection
+baseline is synchronized so automatic Adopt/Clear/Regenerate is not shown as an
+unsaved edit. DWM is written first, then ownership (`Managed`, `ManagedOutput`), so
+the next `Read()` resolves against the new profile.
 
 On page startup, GS processes a current profile's recorded legacy flat output: it
 copies it only after the exact HKCU record, PNG dimensions and output hash validate;

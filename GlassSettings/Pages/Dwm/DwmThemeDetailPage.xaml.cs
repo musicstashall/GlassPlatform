@@ -485,14 +485,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
             var decision = ReflectionProfilePolicy.DecideForRegistry(
                 active, ready?.Output, record is not null && ReflectionRenderState.CanRegenerate(record));
-            if (decision.Action == ReflectionProfileAction.None)
-            {
-                // The registry can already name the verified current canvas while a
-                // newly started/restarted OpenGlass has not loaded it into memory yet.
-                if (ready is not null && SamePath(active, ready.Output))
-                    Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();
-                return;
-            }
+            if (decision.Action == ReflectionProfileAction.None) return;
 
             bool changed;
             using (var publication = new Mutex(false, ReflectionDisplayProfile.PublicationMutex))

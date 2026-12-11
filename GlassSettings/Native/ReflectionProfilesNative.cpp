@@ -262,34 +262,7 @@ namespace
             {
                 DebugLog(DBG_IMPORTANT, L"[GlassSettings][ReflectionProfiles] synchronised: Managed=%lu active=%ls owned=%ls ready=%d recipe=%d",
                     managed, active.c_str(), owned.c_str(), output.empty() ? 0 : 1, recipe ? 1 : 0);
-                if (!output.empty() && matches)
-                {
-                    // The registry may already be correct while a newly loaded OG has
-                    // not read CustomThemeReflection yet. Refresh even without a write.
-                    HWND window = FindWindowW(L"Dwm", nullptr);
-                    SetLastError(ERROR_SUCCESS);
-                    const BOOL posted = window ? PostMessageW(window, WM_THEMECHANGED, 0, 0) : FALSE;
-                    if (!posted)
-                    {
-                        DWORD error = window ? GetLastError() : ERROR_NOT_FOUND;
-                        if (!error) error = ERROR_GEN_FAILURE;
-                        DebugLog(DBG_WARNING,
-                            L"[GlassSettings][ReflectionProfiles] ready canvas refresh could not be posted; Dwm=%p error=%lu; retry scheduled",
-                            window, error);
-                        result = HRESULT_FROM_WIN32(error);
-                    }
-                    else
-                    {
-                        DebugLog(DBG_IMPORTANT,
-                            L"[GlassSettings][ReflectionProfiles] refreshed already-applied canvas; Dwm=%p WM_THEMECHANGED posted=1",
-                            window);
-                        lastKey = current.key; result = S_FALSE;
-                    }
-                }
-                else
-                {
-                    lastKey = current.key; result = S_FALSE;
-                }
+                lastKey = current.key; result = S_FALSE;
             }
             else
             {
