@@ -8,9 +8,25 @@ using System.Text.Json;
 // NoiseSize is retained only to read older registry recipes; rendering ignores it.
 public sealed record ReflectionRenderSettings(int ScalePercent = 100, int OpacityPercent = 100, int Softness = 0, int NoisePercent = 0, int NoiseSize = 1, int NoiseType = -1, int NoiseDensity = 50, bool Enabled = true, uint ColorRgb = 0)
 {
+    // Outside the 24-bit RGB range; a recipe stores this marker instead of snapshotting Accent.
+    public const uint AccentColorSentinel = 0x01000000u;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesAccentColor => ColorRgb == AccentColorSentinel;
+
+    public uint ResolveColorRgb(uint currentAccentRgb) => !Enabled ? 0u
+        : UsesAccentColor ? currentAccentRgb & 0x00FFFFFFu
+        : ColorRgb & 0x00FFFFFFu;
+
+    public bool NeedsAccentRefresh(uint? renderedAccentRgb, uint currentAccentRgb) =>
+        Enabled && UsesAccentColor
+        && (!renderedAccentRgb.HasValue
+            || (renderedAccentRgb.Value & 0x00FFFFFFu) != (currentAccentRgb & 0x00FFFFFFu));
+
     public ReflectionRenderSettings Normalize() => new(
         Math.Clamp(ScalePercent, 25, 200), Math.Clamp(OpacityPercent, 0, 100), Math.Clamp(Softness, 0, 20),
-        Math.Clamp(NoisePercent, 0, 100), 1, Math.Clamp(NoiseType, -1, 4), Math.Clamp(NoiseDensity, 0, 100), Enabled, ColorRgb & 0x00FFFFFFu);
+        Math.Clamp(NoisePercent, 0, 100), 1, Math.Clamp(NoiseType, -1, 4), Math.Clamp(NoiseDensity, 0, 100), Enabled,
+        UsesAccentColor ? AccentColorSentinel : ColorRgb & 0x00FFFFFFu);
 }
 
 /// <summary>Independent recipes and verified publications per native display configuration.</summary>
@@ -20,7 +36,7 @@ public static class ReflectionRenderState
     private const string AppliedKey = @"Software\Microsoft\Windows\DWM";
     private const string AppliedValueName = "CustomThemeReflection";
     public sealed record State(int Version, bool Ready, string Source, string Output, int Width, int Height,
-        string SourceHash, string OutputHash, ReflectionRenderSettings Settings, string Profile = "");
+        string SourceHash, string OutputHash, ReflectionRenderSettings Settings, string Profile = "", uint? RenderedAccentRgb = null);
 
     public static State? Read()
     {
@@ -287,13 +303,17 @@ public static class ReflectionRenderState
     }
 
     public static void Save(string source, string output, int width, int height, string sourceHash,
-        string outputHash, ReflectionRenderSettings settings, string? profile = null)
+        string outputHash, ReflectionRenderSettings settings, string? profile = null, uint? renderedAccentRgb = null)
     {
         var profileKey = profile ?? ReflectionDisplayProfile.Capture().Key;
         if (!ReflectionCanvasPath.IsCurrentUserCanvasForProfile(output, profileKey))
             throw new ArgumentException("Reflection output must use the current user's SID directory and profile key.", nameof(output));
+        var normalized = settings.Normalize();
+        var accentRgb = normalized.Enabled && normalized.UsesAccentColor && renderedAccentRgb.HasValue
+            ? renderedAccentRgb.Value & 0x00FFFFFFu
+            : (uint?)null;
         Write(new(2, true, source, Path.GetFullPath(output), width, height, sourceHash, outputHash,
-            settings.Normalize(), profileKey));
+            normalized, profileKey, accentRgb));
     }
 
     public static bool IsManagedOutput(string? output)

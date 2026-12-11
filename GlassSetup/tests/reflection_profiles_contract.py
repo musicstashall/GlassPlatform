@@ -114,6 +114,26 @@ assert dialog.index('body.Children.Move(') < dialog.index('body.Children.Remove(
 assert '!ReferenceEquals(treeAtStart, previewTree)' in dialog
 assert 'initialProfile = replacement.ProfileKey' in dialog
 assert 'ReflectionDisplayProfile.Capture().Key == initialProfile' in dialog
+
+# Theme/accent changes re-render only an accent-mode recipe with a stale RGB stamp.
+assert 'if (e.ThemeChanged || e.AccentChanged)' in page
+assert 'await RefreshAccentCanvasIfStaleAsync(profile);' in page
+accent_refresh = page[page.index('private async Task RefreshAccentCanvasIfStaleAsync'):page.index('private async Task<bool> RegenerateProfileCanvasAsync')]
+assert 'ReflectionTextureService.IsAccentCanvasStale(ready)' in accent_refresh
+assert 'await ReflectionTextureService.PrepareAsync(ready.Source, ready.Settings, profile);' in accent_refresh
+assert 'refreshed.RenderedAccentRgb == previousAccentRgb' in accent_refresh
+assert 'refreshed.Settings.Normalize() != ready.Settings.Normalize()' in accent_refresh
+assert 'SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output)' in accent_refresh
+assert accent_refresh.index('PrepareAsync(ready.Source, ready.Settings, profile)') < accent_refresh.index('refreshed.RenderedAccentRgb == previousAccentRgb') < accent_refresh.index('NotifyThemeChangedNow')
+sync = page[page.index('private async Task SynchronizeReflectionProfileAsync'):page.index('private async Task RefreshAccentCanvasIfStaleAsync')]
+none_start = sync.index('if (decision.Action == ReflectionProfileAction.None)')
+none_branch = sync[none_start:sync.index('bool changed;', none_start)]
+assert 'NotifyThemeChangedNow' not in none_branch
+native_sync = native[native.index('HRESULT Synchronize()'):native.index('extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_CaptureReflectionProfileV1')]
+native_none_start = native_sync.index('if (decision.action == Action::None)')
+native_none_branch = native_sync[native_none_start:native_sync.index('else', native_none_start)]
+assert 'PostMessageW' not in native_none_branch
+assert 'message == WM_THEMECHANGED' not in host
 assert '_pendingDisplay' in watcher and 'DisplayChanged = displayChanged' in watcher
 assert 'new RegistryValueChangeWatcher' not in wrapper
 project = ET.parse(root / 'GlassSettings/Native/GlassSettings.Native.vcxproj')

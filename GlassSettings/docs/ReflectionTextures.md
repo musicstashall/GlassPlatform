@@ -114,8 +114,12 @@ Legacy source-catalog directories and Dark/Lite or 01/02 names are not mapped.
 Published canvases use `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png`;
 `ResolveSource` maps one back to a gallery source only through an exact current-user
 HKCU profile record. Output bytes are independently accepted only after PNG/header,
-dimension and SHA256 validation. Color comes from ColorRgb, not the filename. Existing
-DWM paths are not rewritten based on a filename or directory alone.
+dimension and SHA256 validation. Color comes from ColorRgb, not the filename. Values
+`0x000000`–`0xFFFFFF` are fixed RGB; the reserved `0x01000000` sentinel means
+“use the current Windows accent.” The sentinel remains in the HKCU recipe while
+rendering resolves it to live RGB. `RenderedAccentRgb` records that resolved value
+for cache invalidation, so an accent/theme change regenerates only a stale accent-mode
+canvas. Existing DWM paths are not rewritten based on a filename or directory alone.
 A legacy flat `%PROGRAMDATA%\OpenGlass\Presets\Textured\<profile>.png` is a
 migration candidate only when the current user's HKCU profile record names that exact
 path. Its bytes are copied only if PNG dimensions and the recorded SHA256 match;
@@ -166,13 +170,16 @@ top (up to 280 DIP high), with the master toggle below it.
 Below, the **Image** and **Noise** Pivot groups are on the left, and **Color** is
 on the right: four `AccentRecentColorSwatch` preset tiles (the same control used
 on the Colors page: dark, light, current Windows accent, and custom color), color
-history, and a **View Colors** button. A swatch is checked only when the selected ARGB exactly matches a preset or a
-history color. The picker button opens the standard `GlassAlphaColorPicker` Flyout
-(hue, brightness, HEX, and alpha). At body widths of at least 960 DIP, the button
-is hidden and the same picker instance moves into the right column beside vertical
-presets; at narrower widths it returns to the Flyout. Picker dimensions/template
-are unchanged. The Flyout closes with the parent dialog; changes persist only on
-**Apply**. Pivot headings use size 14. The selected group is remembered for the
+history, and a **View Colors** button. Choosing the Windows-accent tile stores the
+symbolic `0x01000000` mode, not a snapshot of its current RGB. Theme/accent watcher
+events update that swatch, the picker RGB, and the live preview while the mode is
+selected. Editing RGB in the picker switches to a fixed color; alpha-only edits keep
+the accent mode. Other swatches and recent colors remain fixed RGB. The picker opens
+the standard `GlassAlphaColorPicker` Flyout (hue, brightness, HEX, and alpha). At
+body widths of at least 960 DIP, the button is hidden and the same picker instance
+moves into the right column beside vertical presets; at narrower widths it returns
+to the Flyout. Picker dimensions/template are unchanged. The Flyout closes with the
+parent dialog; changes persist only on **Apply**. Pivot headings use size 14. The selected group is remembered for the
 process lifetime, including after cancel or closing with the X, and restored after
 Pivot Loaded. Numeric fields use `GlassSettingsNumberBoxStyle` and inline −/+ controls.
 
@@ -317,9 +324,14 @@ set is included in the hash; the first DPI is not treated as a common DPI.
 
 HKCU path: `Software\StanislavKa\GlassPlatform\GlassSettings\Textured\Profiles\<profile>`.
 Values: `State` (JSON: Version=2, Ready, Source, Output, Width, Height, SourceHash,
-OutputHash, Settings, Profile), `Ready` (DWORD), `Output`, and `OutputHash` (REG_SZ).
-Settings includes ScalePercent, OpacityPercent, Softness, NoisePercent, NoiseType,
-NoiseDensity, Enabled, and ColorRgb. NoiseSize is ignored and normalized to 1.
+OutputHash, Settings, Profile, and optional RenderedAccentRgb), `Ready` (DWORD),
+`Output`, and `OutputHash` (REG_SZ). Settings includes ScalePercent, OpacityPercent,
+Softness, NoisePercent, NoiseType, NoiseDensity, Enabled, and ColorRgb.
+`ColorRgb=0x01000000` means “follow Windows accent”; other values are 24-bit fixed
+RGB. `RenderedAccentRgb` is the 24-bit accent used for the current PNG (or null for
+fixed-color/disabled recipes). Older records without this optional stamp remain
+readable and will be rebuilt if they use the accent sentinel. NoiseSize is ignored
+and normalized to 1.
 Read-time validation checks the current SID path, readiness, key, dimensions, PNG
 signature/IHDR and SHA256. A legacy flat output is copied only when the current user's
 exact per-profile HKCU record points to it and its PNG and hash validate. If validation
@@ -351,16 +363,22 @@ is applied, the helper clears it so OpenGlass uses the system reflection. Other-
 SID paths and unrecorded legacy files are never treated as ours. The helper does not
 run `Regenerate`; it only clears a stale current-user value. Explicitly selecting
 Default in GS relinquishes management.
-Before writing, Native captures the display snapshot again. Refresh uses targeted
-WM_THEMECHANGED to the Dwm window, without restarting OG or broadcasting a
-colorization wave.
+Before an actual DWM registry write, Native captures the display snapshot again;
+after that value changes it sends targeted `WM_THEMECHANGED` to the Dwm window,
+without restarting OG or broadcasting a colorization wave. The no-op `None` case
+sends no refresh merely because the same canvas is already applied.
 
-GS uses the existing DesktopEnvironmentWatcher for display signals. An open
-Configure dialog **stays open** when the profile key changes: the preview is rebuilt
-in place, and editor values remain unapplied drafts. The next opening rebuilds the
-layout and reads the new profile recipe. Additional key checks at Primary, generation, and Apply
-close race windows. A subdued resolution/DPI-set badge appears at the preview's
-bottom right.
+GS uses the existing DesktopEnvironmentWatcher for display, theme, accent, and
+wallpaper signals. An open Configure dialog **stays open** when the profile key
+changes: the preview is rebuilt in place, and editor values remain unapplied drafts.
+When the selected color is Windows accent, accent/theme events also update the picker
+and preview while preserving the symbolic mode. On the DWM page, a ready accent-mode
+canvas is re-rendered only when its `RenderedAccentRgb` stamp differs from the live
+accent. If that updated file is the currently applied path, GS notifies OpenGlass
+after publication; unchanged/already-applied canvases are not refreshed. The next
+dialog opening reads the profile recipe. Additional key checks at Primary,
+generation, and Apply close race windows. A subdued resolution/DPI-set badge appears
+at the preview's bottom right.
 
 ## Permissions and ProgramData Security
 

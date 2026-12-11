@@ -11,6 +11,13 @@ public static class ReflectionTextureService
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
+    public static uint ReadCurrentAccentColorRgb() =>
+        ThemeAccentColorHelper.ToArgbDword(WindowsPersonalizationService.ReadUserAccentColor()) & 0x00FFFFFFu;
+
+    public static bool IsAccentCanvasStale(ReflectionRenderState.State? state) =>
+        state is not null && state.Settings.Enabled && state.Settings.UsesAccentColor
+        && state.Settings.NeedsAccentRefresh(state.RenderedAccentRgb, ReadCurrentAccentColorRgb());
+
     /// <summary>Whether a source image belongs to the raster Textured gallery.</summary>
     public static bool IsTexture(string path)
     {
@@ -53,10 +60,17 @@ public static class ReflectionTextureService
                 (long)width * height > 33554432)
                 throw new InvalidOperationException("Unsupported reflection canvas size.");
 
+            // Persist the mode sentinel in the recipe, but render with the live accent.
+            // The resolved value is also a cache stamp, so a theme change invalidates the PNG.
+            uint? renderedAccentRgb = settings.Enabled && settings.UsesAccentColor
+                ? ReadCurrentAccentColorRgb()
+                : null;
+            uint renderColorRgb = settings.ResolveColorRgb(renderedAccentRgb ?? 0);
+
             // A pre-SID canvas is copied only from the exact ready HKCU profile record,
             // with its original PNG hash verified while the bytes are copied.
             var legacy = ReflectionRenderState.ReadCurrentLegacyProfileRecord(profile.Key);
-            if (legacy is not null
+            if (!settings.UsesAccentColor && legacy is not null
                 && SamePath(legacy.Source, source)
                 && legacy.Settings.Normalize() == settings)
             {
@@ -98,9 +112,10 @@ public static class ReflectionTextureService
             if (saved is not null && saved.Profile == profile.Key
                 && ReflectionCanvasPath.IsCurrentUserCanvasForProfile(saved.Output, profile.Key)
                 && saved.Source == source && saved.SourceHash == sourceHash
-                && saved.Width == width && saved.Height == height && saved.Settings.Normalize() == settings)
+                && saved.Width == width && saved.Height == height && saved.Settings.Normalize() == settings
+                && saved.RenderedAccentRgb == renderedAccentRgb)
                 return saved.Output;
-            var png = await RenderConfiguredAsync(source, width, height, settings);
+            var png = await RenderConfiguredAsync(source, width, height, settings, renderColorRgb);
             if (sourceHash != Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(source))))
                 throw new IOException("Reflection source changed during generation.");
             var directory = Directory.CreateTempSubdirectory("GlassPlatform-Reflection-").FullName;
@@ -127,7 +142,7 @@ public static class ReflectionTextureService
                 ReflectionRenderState.Invalidate(profile.Key);
                 var output = Publish(target);
                 ReflectionRenderState.Save(source, output, width, height, sourceHash,
-                    Convert.ToHexString(SHA256.HashData(png)), settings, profile.Key);
+                    Convert.ToHexString(SHA256.HashData(png)), settings, profile.Key, renderedAccentRgb);
                 return output;
             }
             finally { publication.ReleaseMutex(); }
@@ -146,9 +161,11 @@ public static class ReflectionTextureService
     }
 
     public static async Task<byte[]> RenderConfiguredAsync(string source, int width, int height,
-        ReflectionRenderSettings settings)
+        ReflectionRenderSettings settings, uint? resolvedColorRgb = null)
     {
         settings = settings.Normalize();
+        uint renderColorRgb = settings.ResolveColorRgb(
+            resolvedColorRgb ?? (settings.Enabled && settings.UsesAccentColor ? ReadCurrentAccentColorRgb() : 0));
         // Keep the disabled recipe in HKCU, but generate a neutral native canvas.
         if (!settings.Enabled) settings = new ReflectionRenderSettings();
         bool isSvg = SvgReflectionRenderer.IsPattern(source);
@@ -171,7 +188,7 @@ public static class ReflectionTextureService
             ColorManagementMode.DoNotColorManage)).DetachPixelData();
         var canvas = await Task.Run(() =>
         {
-            ReflectionPixelEffects.Colorize(pixels, settings.ColorRgb);
+            ReflectionPixelEffects.Colorize(pixels, renderColorRgb);
             if (isSvg)
             {
                 if (settings.ScalePercent != 100)

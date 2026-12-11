@@ -78,6 +78,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private bool _reflectionUiReady;
     private int _themeReloadGeneration;
     private int _displayReflectionRevision;
+    private readonly SemaphoreSlim _accentProfileRefreshGate = new(1, 1);
     private string? _pendingDisplayReflectionSource;
     private int _reflectionApplyDepth;
     private bool _reflectionCanvasMissing;
@@ -439,7 +440,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
         if (e.DisplayChanged)
             _ = RebindReflectionToDisplayAsync();
-        if (e.ThemeChanged)
+        if (e.ThemeChanged || e.AccentChanged)
             ScheduleThemeChangeReload();
 
         if (e.WallpaperChanged)
@@ -482,6 +483,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             profile = ReflectionDisplayProfile.Capture().Key;
             record = ReflectionRenderState.ReadProfileRecord();
             ready = ReflectionRenderState.ReadReadyProfile();
+            await RefreshAccentCanvasIfStaleAsync(profile);
+            record = ReflectionRenderState.ReadProfileRecord();
+            ready = ReflectionRenderState.ReadReadyProfile();
             var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
             var decision = ReflectionProfilePolicy.DecideForRegistry(
                 active, ready?.Output, record is not null && ReflectionRenderState.CanRegenerate(record));
@@ -517,6 +521,45 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         {
             System.Diagnostics.Trace.TraceWarning("Reflection profile synchronize: {0}", error);
         }
+    }
+
+    /// <summary>
+    /// Rebuilds only a current, ready accent-mode canvas whose stored render stamp no
+    /// longer matches Windows. The reload is sent only when the published file changed
+    /// and that exact output is currently applied.
+    /// </summary>
+    private async Task RefreshAccentCanvasIfStaleAsync(string profile)
+    {
+        if (_hive != DwmRegistryHive.Hkcu) return;
+        await _accentProfileRefreshGate.WaitAsync();
+        try
+        {
+            if (_hive != DwmRegistryHive.Hkcu || !IsLoaded
+                || ReflectionDisplayProfile.Capture().Key != profile) return;
+            var ready = ReflectionRenderState.ReadReadyProfile();
+            if (ready is null || ready.Profile != profile || !ReflectionTextureService.IsAccentCanvasStale(ready))
+                return;
+
+            var previousAccentRgb = ready.RenderedAccentRgb;
+            var output = ready.Output;
+            await ReflectionTextureService.PrepareAsync(ready.Source, ready.Settings, profile);
+            if (_hive != DwmRegistryHive.Hkcu || ReflectionDisplayProfile.Capture().Key != profile) return;
+
+            var refreshed = ReflectionRenderState.ReadReadyProfile();
+            if (refreshed is null || refreshed.Profile != profile || !SamePath(refreshed.Output, output)
+                || !SamePath(refreshed.Source, ready.Source)
+                || refreshed.Settings.Normalize() != ready.Settings.Normalize()
+                || refreshed.RenderedAccentRgb == previousAccentRgb
+                || ReflectionTextureService.IsAccentCanvasStale(refreshed)) return;
+
+            if (SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output))
+                Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Trace.TraceWarning("Accent reflection canvas refresh failed: {0}", error);
+        }
+        finally { _accentProfileRefreshGate.Release(); }
     }
 
     /// <summary>
@@ -618,6 +661,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
             _lastThemeFilePath = TryGetCurrentThemeRegistryPathNormalized();
             Reload();
+            _ = SynchronizeReflectionProfileAsync(); // Re-color accent-mode canvases from the settled system accent.
             RefreshPolicyUnsavedIndicator();
             PageShell.RefreshSessionNoticeProgrammatic();
         }

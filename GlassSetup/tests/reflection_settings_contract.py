@@ -130,7 +130,22 @@ assert 'Width = 128' not in number_factory and 'NumberBoxSpinButtonPlacementMode
 print('PASS: reflection numeric inputs reuse popup Animation NumberBox style and inline steppers')
 
 assert 'GlassAlphaColorPicker' in dialog and 'IsAlphaVisible = true' in dialog
-assert 'ColorRgb' in state and 'Colorize(pixels, settings.ColorRgb)' in service
+assert 'AccentColorSentinel = 0x01000000u' in state
+assert 'UsesAccentColor ? AccentColorSentinel : ColorRgb & 0x00FFFFFFu' in state
+assert 'public uint ResolveColorRgb(uint currentAccentRgb)' in state
+assert 'public bool NeedsAccentRefresh(uint? renderedAccentRgb, uint currentAccentRgb)' in state
+assert 'Colorize(pixels, renderColorRgb)' in service and 'settings.ResolveColorRgb(' in service
+assert 'RenderedAccentRgb == renderedAccentRgb' in service
+assert 'settings.Enabled && settings.UsesAccentColor ? ReadCurrentAccentColorRgb()' in service
+assert 'RenderedAccentRgb' in state and 'key.SetValue("State"' in state
+assert 'normalized, profileKey, accentRgb));' in state
+assert 'normalized.Enabled && normalized.UsesAccentColor && renderedAccentRgb.HasValue' in state
+assert 'initial.UsesAccentColor' in dialog and 'useAccentColor ? ReflectionRenderSettings.AccentColorSentinel' in dialog
+assert 'accentMode: true' in dialog and 'if (useAccentColor)' in dialog
+assert 'if (!useAccentColor && !IsBuiltInColor(color)) customColor = color;' in dialog
+assert 'if (!useAccentColor && !IsBuiltInColor(appliedColor))' in dialog
+assert 'currentRgb != lastPickerRgb' in dialog
+assert 'SetPickerColor(argb, accentMode: true)' in dialog and '_ = RefreshAsync();' in dialog
 assert 'Reflection_PresetDark' in dialog and 'Reflection_PresetLight' in dialog
 assert 'MaxWidth = dialogWidth' in dialog and 'Grid.SetColumn(pickerRail, 1)' in dialog
 assert 'ReflectionDisplayProfile.Capture()' in desktop_preview
@@ -206,8 +221,9 @@ assert 'UseCompactLayout' not in dialog
 picker_code = (root / 'GlassSettings/Controls/GlassAlphaColorPicker.xaml.cs').read_text()
 assert 'ResizeSpectrum' not in picker_code
 assert 'new AccentRecentColorSwatch' in dialog
-assert 'darkPreset.IsSelected = argb == 0xFF000000u' in dialog
-assert 'lightPreset.IsSelected = argb == 0xFFA0A0A0u' in dialog
+assert 'darkPreset.IsSelected = !useAccentColor && argb == 0xFF000000u' in dialog
+assert 'lightPreset.IsSelected = !useAccentColor && argb == 0xFFA0A0A0u' in dialog
+assert 'accentPreset.IsSelected = useAccentColor' in dialog
 assert 'new Flyout { Content = picker' in dialog and 'colorFlyout.ShowAt(customPreset)' in dialog
 assert 'setColor' not in dialog
 assert '_wallpaperReady || !_reflectionReady' in desktop_preview
@@ -220,7 +236,14 @@ assert 'bool inline = width >= parameterBudget + cell + 2 * gap + pickerWidth' i
 assert 'colorFlyout.Content = null' in dialog and 'colorFlyout.Content = picker' in dialog
 assert 'inlinePicker.Children.Add(picker)' in dialog and 'inlinePicker.Children.Clear()' in dialog
 assert 'ReadUserAccentColor()' in dialog and 'accentPreset.Clicked +=' in dialog
+assert 'if (args.AccentChanged || args.ThemeChanged)' in dialog
+assert 'accentPreset.SwatchColor = liveAccent;' in dialog
+assert 'ThemeAccentColorHelper.ToArgbDword(liveAccent)' in dialog
 assert 'watcher.Changed += OnDesktopChanged' in dialog and 'watcher.Changed -= OnDesktopChanged' in dialog
+assert 'if (e.ThemeChanged || e.AccentChanged)' in page
+assert 'await RefreshAccentCanvasIfStaleAsync(profile);' in page
+assert 'state.Settings.NeedsAccentRefresh(state.RenderedAccentRgb, ReadCurrentAccentColorRgb())' in service
+assert 'Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();' in page
 assert 'ReflectionColorHistory.Read()' in dialog and 'ReflectionColorHistory.Save' in dialog
 assert 'preview.SetSourceLabel(' in dialog and 'body.Children.Add(new TextBlock' not in dialog
 assert '_sourceBadge' in desktop_preview and 'CornerRadius = new CornerRadius(6)' in desktop_preview
@@ -267,7 +290,7 @@ print('PASS: neutral icon picker launcher stays last in unified grid, max four c
 
 pending_color = dialog[dialog.index('void UpdatePendingColor()'):dialog.index('void ApplyPreset')]
 assert 'recentValues.' not in pending_color and 'PopulateRecentColors()' not in pending_color
-assert 'UpdatePendingColor(); _ = RefreshAsync();' in pending_color
+assert 'UpdatePendingColor();' in pending_color and '_ = RefreshAsync();' in pending_color
 apply_block = dialog[dialog.index('if (result == HostedDialogResult.Primary'):dialog.index('return null;')]
 assert 'recentValues.Insert(0, appliedColor)' in apply_block
 assert 'ReflectionColorHistory.Save(recentValues, customColor)' in apply_block

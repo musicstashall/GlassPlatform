@@ -19,10 +19,16 @@ public static class ReflectionSettingsDialog
         string initialProfile;
         HostedDialogHostContext? dialogContext = null;
         var initial = ReflectionRenderState.Settings;
+        bool useAccentColor = initial.UsesAccentColor;
+        uint initialColorRgb = useAccentColor
+            ? ReflectionTextureService.ReadCurrentAccentColorRgb()
+            : initial.ColorRgb;
         var scale = Number("Reflection_SettingScale", 25, 200, initial.ScalePercent);
         System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: create picker");
         var picker = new GlassAlphaColorPicker { IsAlphaVisible = true };
-        picker.SetColor(((uint)Math.Round(initial.OpacityPercent * 255.0 / 100) << 24) | initial.ColorRgb);
+        picker.SetColor(((uint)Math.Round(initial.OpacityPercent * 255.0 / 100) << 24) | initialColorRgb);
+        uint lastPickerRgb = initialColorRgb;
+        bool changingPickerProgrammatically = false;
         var presets = new Grid { ColumnSpacing = 8, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
         var darkPreset = new AccentRecentColorSwatch { SwatchColor = Windows.UI.Color.FromArgb(255, 0, 0, 0) };
         var lightPreset = new AccentRecentColorSwatch { SwatchColor = Windows.UI.Color.FromArgb(255, 160, 160, 160) };
@@ -38,7 +44,7 @@ public static class ReflectionSettingsDialog
             ?? (savedColors.Count > 0 ? savedColors[0] : picker.GetColorArgb());
         bool IsBuiltInColor(uint color) => color == 0xFF000000u || color == 0xFFA0A0A0u
             || color == ThemeAccentColorHelper.ToArgbDword(accentPreset.SwatchColor);
-        if (!IsBuiltInColor(picker.GetColorArgb())) customColor = picker.GetColorArgb();
+        if (!useAccentColor && !IsBuiltInColor(picker.GetColorArgb())) customColor = picker.GetColorArgb();
         var customPreset = new Button
         {
             Width = 48, Height = 48, Padding = new Thickness(0),
@@ -193,7 +199,8 @@ public static class ReflectionSettingsDialog
             double.IsFinite(softness.Value) ? (int)softness.Value : 0,
             double.IsFinite(noise.Value) ? (int)noise.Value : 0,
             1, Math.Clamp(noiseType.SelectedIndex - 1, -1, 4),
-            double.IsFinite(noiseDensity.Value) ? (int)noiseDensity.Value : 50, enabled.IsOn, picker.GetColorArgb() & 0x00FFFFFFu);
+            double.IsFinite(noiseDensity.Value) ? (int)noiseDensity.Value : 50, enabled.IsOn,
+            useAccentColor ? ReflectionRenderSettings.AccentColorSentinel : picker.GetColorArgb() & 0x00FFFFFFu);
         async Task RefreshAsync()
         {
             int current = ++revision;
@@ -252,11 +259,12 @@ public static class ReflectionSettingsDialog
         void SyncColorSelection()
         {
             uint argb = picker.GetColorArgb();
-            darkPreset.IsSelected = argb == 0xFF000000u;
-            lightPreset.IsSelected = argb == 0xFFA0A0A0u;
-            accentPreset.IsSelected = argb == ThemeAccentColorHelper.ToArgbDword(accentPreset.SwatchColor);
+            darkPreset.IsSelected = !useAccentColor && argb == 0xFF000000u;
+            lightPreset.IsSelected = !useAccentColor && argb == 0xFFA0A0A0u;
+            accentPreset.IsSelected = useAccentColor;
             foreach (var swatch in recentSwatches)
-                swatch.IsSelected = argb == ThemeAccentColorHelper.ToArgbDword(swatch.SwatchColor, swatch.SwatchColor.A);
+                swatch.IsSelected = !useAccentColor
+                    && argb == ThemeAccentColorHelper.ToArgbDword(swatch.SwatchColor, swatch.SwatchColor.A);
         }
         void PopulateRecentColors()
         {
@@ -276,7 +284,7 @@ public static class ReflectionSettingsDialog
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch, $"#{color:X8}");
                 swatch.Clicked += (_, _) =>
                 {
-                    picker.SetColor(color); UpdatePendingColor(); _ = RefreshAsync();
+                    SetPickerColor(color, accentMode: false); _ = RefreshAsync();
                 };
                 presets.Children.Insert(presets.Children.Count - 1, swatch);
                 recentSwatches.Add(swatch);
@@ -287,25 +295,43 @@ public static class ReflectionSettingsDialog
         void UpdatePendingColor()
         {
             uint color = picker.GetColorArgb();
-            if (!IsBuiltInColor(color)) customColor = color;
+            if (!useAccentColor && !IsBuiltInColor(color)) customColor = color;
             // Editing updates only the pending color and preview, never the history tiles.
             SyncColorSelection();
         }
-        picker.ColorChanged += (_, _) => { UpdatePendingColor(); _ = RefreshAsync(); };
-        void ApplyPreset(uint argb)
+        void SetPickerColor(uint color, bool accentMode)
+        {
+            changingPickerProgrammatically = true;
+            try { picker.SetColor(color); }
+            finally { changingPickerProgrammatically = false; }
+            useAccentColor = accentMode;
+            lastPickerRgb = picker.GetColorArgb() & 0x00FFFFFFu;
+            UpdatePendingColor();
+        }
+        picker.ColorChanged += (_, _) =>
+        {
+            uint currentRgb = picker.GetColorArgb() & 0x00FFFFFFu;
+            if (!changingPickerProgrammatically && useAccentColor && currentRgb != lastPickerRgb)
+                useAccentColor = false; // Alpha edits keep Accent mode; RGB edits become a fixed color.
+            lastPickerRgb = currentRgb;
+            UpdatePendingColor();
+            _ = RefreshAsync();
+        };
+        void ApplyPreset(uint argb, bool accentMode = false)
         {
             enabled.IsOn = true;
             scale.Value = 100; softness.Value = 0;
             noise.Value = 0; noiseDensity.Value = 50; noiseType.SelectedIndex = 0;
-            picker.SetColor(argb); SyncColorSelection(); _ = RefreshAsync();
+            SetPickerColor(argb, accentMode); SyncColorSelection(); _ = RefreshAsync();
         }
         darkPreset.Clicked += (_, _) => ApplyPreset(0xFF000000u);
         lightPreset.Clicked += (_, _) => ApplyPreset(0xFFA0A0A0u);
-        accentPreset.Clicked += (_, _) => ApplyPreset(ThemeAccentColorHelper.ToArgbDword(accentPreset.SwatchColor));
+        accentPreset.Clicked += (_, _) => ApplyPreset(
+            ThemeAccentColorHelper.ToArgbDword(accentPreset.SwatchColor), accentMode: true);
         customPreset.Click += (_, _) =>
         {
             enabled.IsOn = true;
-            if (customColor is { } color) picker.SetColor(color);
+            if (customColor is { } color) SetPickerColor(color, accentMode: false);
             SyncColorSelection(); _ = RefreshAsync();
             if (inlinePicker.Children.Count != 0) picker.Focus(FocusState.Programmatic);
             else colorFlyout.ShowAt(customPreset);
@@ -314,6 +340,20 @@ public static class ReflectionSettingsDialog
         void OnDesktopChanged(object? sender, DesktopEnvironmentChangedEventArgs args)
         {
             if (closed) return;
+            if (args.AccentChanged || args.ThemeChanged)
+            {
+                var liveAccent = WindowsPersonalizationService.ReadUserAccentColor();
+                accentPreset.SwatchColor = liveAccent;
+                if (useAccentColor)
+                {
+                    byte opacity = (byte)(picker.GetColorArgb() >> 24);
+                    uint argb = ((uint)opacity << 24)
+                        | (ThemeAccentColorHelper.ToArgbDword(liveAccent) & 0x00FFFFFFu);
+                    SetPickerColor(argb, accentMode: true);
+                    _ = RefreshAsync();
+                }
+                PopulateRecentColors();
+            }
             if (args.DisplayChanged)
             {
                 ++revision; // Retire pending decodes before replacing the old visual tree.
@@ -356,9 +396,6 @@ public static class ReflectionSettingsDialog
                 }
                 return;
             }
-            if (!args.AccentChanged && !args.ThemeChanged) return;
-            accentPreset.SwatchColor = WindowsPersonalizationService.ReadUserAccentColor();
-            PopulateRecentColors();
         }
         if (watcher is not null) watcher.Changed += OnDesktopChanged;
         PopulateRecentColors();
@@ -410,7 +447,7 @@ public static class ReflectionSettingsDialog
                 && ReflectionDisplayProfile.Capture().Key == initialProfile)
             {
                 uint appliedColor = picker.GetColorArgb();
-                if (!IsBuiltInColor(appliedColor))
+                if (!useAccentColor && !IsBuiltInColor(appliedColor))
                 {
                     customColor = appliedColor;
                     recentValues.Remove(appliedColor);

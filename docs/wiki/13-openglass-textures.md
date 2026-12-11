@@ -4,14 +4,14 @@ Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass
 
 ```mermaid
 flowchart LR
-  SRC["Source<br/>Textured/*.png · Pattern/*.svg"] --> REC["Recipe<br/>HKCU · Textured/Profiles/profile<br/>source + SHA-256 + settings"]
+  SRC["Source<br/>Textured/*.png · Pattern/*.svg"] --> REC["Recipe<br/>HKCU · Textured/Profiles/profile<br/>source + SHA-256 + settings + accent mode"]
   REC --> CHECK{"Profile canvas<br/>ready? Ready=1, Version=2,<br/>dimensions and OutputHash match"}
   CHECK -->|"No"| BUILD["ReflectionTextureService.PrepareAsync<br/>1 Colorize RGB<br/>2 Alpha-aware scale<br/>3 Periodic blur<br/>4 Native tiling<br/>5 Noise (whole canvas) + color alpha"]
   CHECK -->|"Yes"| APPLY["CustomThemeReflection → profile PNG"]
   BUILD --> TMP["%TEMP% · GlassPlatform-Reflection-*<br/>(removed in finally)"]
   TMP --> PUB["Publish under mutex<br/>%PROGRAMDATA% · OpenGlass/Presets/Textured/<SID>/<profile>.png"]
   PUB --> APPLY
-  APPLY --> NOTIFY["WM_THEMECHANGED (0x031A)"]
+  APPLY -->|"DWM path changed"| NOTIFY["WM_THEMECHANGED (0x031A)"]
   classDef key fill:#d299221a,stroke:#d29922;
   class CHECK,PUB key;
 ```
@@ -26,7 +26,7 @@ flowchart LR
 
 ## Display profile and synchronization
 
-The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. The canonical Windows SID scopes each published file, while recipes remain in that user's HKCU. A ready canvas is a PNG in that SID directory with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`.
+The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full monitor rectangles and DPI; monitor order and physical IDs do not affect the key. The canonical Windows SID scopes each published file, while recipes remain in that user's HKCU. A ready canvas is a PNG in that SID directory with `Ready=1`, `Version=2`, matching profile dimensions, and a file SHA-256 equal to the recipe's `OutputHash`. In `Settings.ColorRgb`, `0x01000000` is a reserved sentinel for “follow current Windows accent”; it remains in the recipe, while `RenderedAccentRgb` records the 24-bit resolved color used for the canvas.
 
 | State | Action |
 |---|---|
@@ -37,11 +37,19 @@ The profile key is `<width>x<height>_DPI<first>_<16 hex>`, calculated from full 
 | Nothing applied, no canvas | **None** |
 | Foreign image applied, no canvas | **None** (do not overwrite the user's selection) |
 
-The platform helper recognizes only the current process user's SID directory and does not render or migrate legacy flat files. In **Regenerate** it removes the stale value; `GlassSettings` generates the canvas. Legacy flat canvases are copied only by GS after the exact HKCU profile reference and PNG/hash validate.
+If the recipe uses the accent sentinel and its `RenderedAccentRgb` no longer matches
+Windows, GlassSettings rebuilds that profile canvas from the stored source. When the
+same output path is currently applied, it notifies OpenGlass only after the new PNG
+has been published. A ready, already-applied canvas with no stale accent stamp still
+gets **no** no-op refresh. The platform helper recognizes only the current process
+user's SID directory and does not render or migrate legacy flat files. In
+**Regenerate** it removes the stale value; `GlassSettings` generates the canvas.
+Legacy flat canvases are copied only by GS after the exact HKCU profile reference and
+PNG/hash validate.
 
 ## Noise and limits
 
-Each pattern is supplied as one black (`#000000`) file, with the entire pattern in alpha. The generator replaces RGB with the selected color while preserving alpha. Noise is added **after** tiling as a deterministic achromatic field `g ∈ [−1, 1]` in `source-over` mode (straight BGRA).
+Each pattern is supplied as one black (`#000000`) file, with the entire pattern in alpha. The generator replaces RGB with the selected color while preserving alpha. The accent preset stores the symbolic sentinel instead of snapshotting its current RGB; other preset/history colors are fixed. Noise is added **after** tiling as a deterministic achromatic field `g ∈ [−1, 1]` in `source-over` mode (straight BGRA).
 
 | ID | Grain type | Distribution |
 |---|---|---|
