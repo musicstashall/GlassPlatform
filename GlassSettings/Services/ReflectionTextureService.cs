@@ -6,25 +6,30 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using GlassSettings.Core.Platform;
 using Windows.Graphics.Imaging;
 
-/// <summary>Renders PNG tiles/SVG to one published canvas per display profile; native tile pixels unless explicitly scaled.</summary>
+/// <summary>Renders PNG tiles/SVG to one published canvas per user SID and display profile.</summary>
 public static class ReflectionTextureService
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    public static bool IsTexture(string path) => string.Equals(
-        Path.GetFileName(Path.GetDirectoryName(path)), "Textured", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether a source image belongs to the raster Textured gallery.</summary>
+    public static bool IsTexture(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || ReflectionCanvasPath.IsUnderPublishedRoot(path))
+            return false;
+        return string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "Textured", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static string ResolveSource(string path)
     {
         if (!Path.IsPathFullyQualified(path)) return path;
         var full = Path.GetFullPath(path);
-        var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);
-        if (!string.Equals(Path.GetDirectoryName(full), directory, StringComparison.OrdinalIgnoreCase))
+        if (!ReflectionCanvasPath.IsCurrentUserCanvas(full) && !ReflectionCanvasPath.IsLegacyCanvas(full))
             return path;
-        var state = ReflectionRenderState.Read();
-        if (state is null || !string.Equals(Path.GetFullPath(state.Output), full, StringComparison.OrdinalIgnoreCase))
+        var state = ReflectionRenderState.ReadRecipeForOutput(full);
+        if (state is null)
             return path;
-        // Only the current publication's explicit source; no legacy paths or filename aliases.
+        // Resolve from the exact per-user recipe even if its output bytes are missing/corrupt;
+        // those bytes are separately validated before they can be migrated or adopted.
         return ThemeImageCatalog.LoadReflectionImages().FirstOrDefault(item =>
             string.Equals(Path.GetFullPath(item.FilePath), Path.GetFullPath(state.Source),
                 StringComparison.OrdinalIgnoreCase))?.FilePath ?? path;
@@ -35,7 +40,6 @@ public static class ReflectionTextureService
         // Resolve the current published canvas back to its recorded source.
         source = ResolveSource(source);
         var isSvg = SvgReflectionRenderer.IsPattern(source);
-        if (!IsTexture(source) && !isSvg) return source;
         settings = (settings ?? ReflectionRenderState.Settings).Normalize();
         await Gate.WaitAsync();
         string? stagingDirectory = null;
@@ -48,9 +52,52 @@ public static class ReflectionTextureService
             if (width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
                 (long)width * height > 33554432)
                 throw new InvalidOperationException("Unsupported reflection canvas size.");
+
+            // A pre-SID canvas is copied only from the exact ready HKCU profile record,
+            // with its original PNG hash verified while the bytes are copied.
+            var legacy = ReflectionRenderState.ReadCurrentLegacyProfileRecord(profile.Key);
+            if (legacy is not null
+                && SamePath(legacy.Source, source)
+                && legacy.Settings.Normalize() == settings)
+            {
+                using var migrationMutex = new Mutex(false, ReflectionDisplayProfile.PublicationMutex);
+                bool migrationHeld;
+                try { migrationHeld = migrationMutex.WaitOne(TimeSpan.FromSeconds(10)); }
+                catch (AbandonedMutexException) { migrationHeld = true; }
+                if (!migrationHeld) throw new IOException("Reflection profile publication is busy.");
+                try
+                {
+                    if (ReflectionDisplayProfile.Capture().Key == profile.Key)
+                    {
+                        try
+                        {
+                            if (TryMigrateLegacyCanvas(legacy, profile.Key) is { } migrated)
+                                return migrated;
+                        }
+                        catch (IOException error)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("Legacy reflection canvas could not be migrated; trying its recipe: {0}", error);
+                        }
+                        catch (UnauthorizedAccessException error)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("Legacy reflection canvas could not be read; trying its recipe: {0}", error);
+                        }
+                    }
+                }
+                finally { migrationMutex.ReleaseMutex(); }
+            }
+
+            if (!IsTexture(source) && !isSvg)
+            {
+                if (expectedProfile is not null || ReflectionCanvasPath.IsUnderPublishedRoot(source))
+                    throw new InvalidOperationException("A profile recipe cannot use an unsupported or published reflection path as its source.");
+                return source;
+            }
             var sourceHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(source)));
             var saved = ReflectionRenderState.Read();
-            if (saved is not null && saved.Profile == profile.Key && saved.Source == source && saved.SourceHash == sourceHash
+            if (saved is not null && saved.Profile == profile.Key
+                && ReflectionCanvasPath.IsCurrentUserCanvasForProfile(saved.Output, profile.Key)
+                && saved.Source == source && saved.SourceHash == sourceHash
                 && saved.Width == width && saved.Height == height && saved.Settings.Normalize() == settings)
                 return saved.Output;
             var png = await RenderConfiguredAsync(source, width, height, settings);
@@ -188,23 +235,77 @@ public static class ReflectionTextureService
         return result;
     }
 
-    private static string Publish(string cachedImage)
+    /// <summary>Copy a legacy canvas only after the exact current-HKCU record and file hash are revalidated.</summary>
+    private static string? TryMigrateLegacyCanvas(ReflectionRenderState.State record, string profileKey)
     {
-        // Check the encoded size before replacing this profile’s canvas.
-        if (new FileInfo(cachedImage).Length is <= 0 or > 67108864)
-            throw new InvalidOperationException("Reflection PNG exceeds the OpenGlass file size limit.");
-        var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);
-        var target = Path.Combine(directory, Path.GetFileName(cachedImage));
+        if (!ReflectionRenderState.IsCurrentProfileLegacyRecord(record, profileKey))
+            return null;
+
+        var sourcePath = Path.GetFullPath(record.Output);
+        ReflectionCanvasPath.EnsureNoReparsePoints(sourcePath);
+        using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 65536, FileOptions.SequentialScan);
+        if (source.Length is < 24 or > 67108864)
+            return null;
+
+        Span<byte> header = stackalloc byte[24];
+        source.ReadExactly(header);
+        if (!HasPngHeader(header, record.Width, record.Height))
+            return null;
+        source.Position = 0;
+
+        EnsurePrivateOutputDirectory();
+        var target = ReflectionCanvasPath.ForCurrentUserProfile(profileKey);
         if (target.Length >= 260)
             throw new IOException("Reflection output path exceeds the OpenGlass MAX_PATH limit.");
-        // Never follow junctions/symlinks in a shared, writable directory.
-        for (var parent = new DirectoryInfo(directory); parent is not null; parent = parent.Parent)
-            if (parent.Exists && (parent.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new IOException("Reflection output directory must not be a reparse point.");
-        Directory.CreateDirectory(directory);
-        // Other profiles own their own PNGs. Never inventory/delete them here.
-        if (File.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
-            throw new IOException("Reflection target must not be a reparse point.");
+        ReflectionCanvasPath.EnsureNoReparsePoints(target);
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 65536, FileOptions.WriteThrough);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[65536];
+            long copied = 0;
+            int read;
+            while ((read = source.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                copied += read;
+                if (copied > 67108864) return null;
+                hash.AppendData(buffer, 0, read);
+                destination.Write(buffer, 0, read);
+            }
+            destination.Flush(flushToDisk: true);
+            var actualHash = Convert.ToHexString(hash.GetHashAndReset());
+            if (copied != source.Length
+                || !string.Equals(actualHash, record.OutputHash, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            File.Move(temporary, target, overwrite: true);
+            ReflectionRenderState.Save(record.Source, target, record.Width, record.Height,
+                record.SourceHash, record.OutputHash, record.Settings, profileKey);
+            return target;
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private static string Publish(string cachedImage)
+    {
+        // Check the encoded size before replacing this profile's canvas.
+        if (new FileInfo(cachedImage).Length is <= 0 or > 67108864)
+            throw new InvalidOperationException("Reflection PNG exceeds the OpenGlass file size limit.");
+        var profileKey = Path.GetFileNameWithoutExtension(cachedImage);
+        var target = ReflectionCanvasPath.ForCurrentUserProfile(profileKey);
+        if (target.Length >= 260)
+            throw new IOException("Reflection output path exceeds the OpenGlass MAX_PATH limit.");
+        EnsurePrivateOutputDirectory();
+        ReflectionCanvasPath.EnsureNoReparsePoints(target);
+
+        // The SID directory has a protected DACL; temporary files inherit it. Other
+        // users and display profiles have separate paths and are never inventoried.
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -218,4 +319,34 @@ public static class ReflectionTextureService
         return target;
     }
 
+    private static void EnsurePrivateOutputDirectory()
+    {
+        var root = Path.GetFullPath(PlatformPaths.ReflectionAppliedRootDirectory);
+        ReflectionCanvasPath.EnsureNoReparsePoints(root);
+        Directory.CreateDirectory(root);
+        ReflectionCanvasPath.EnsureNoReparsePoints(root);
+
+        var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);
+        ReflectionCanvasDirectorySecurity.EnsurePrivateDirectory(directory, PlatformPaths.CurrentUserSid);
+        ReflectionCanvasPath.EnsureNoReparsePoints(directory);
+    }
+
+    private static bool HasPngHeader(ReadOnlySpan<byte> header, int width, int height)
+    {
+        ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
+        return header.Length >= 24 && header[..8].SequenceEqual(signature)
+            && System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[8..12]) == 13
+            && header[12..16].SequenceEqual("IHDR"u8)
+            && System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[16..20]) == (uint)width
+            && System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[20..24]) == (uint)height;
+    }
+
+    private static bool SamePath(string first, string second)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return string.Equals(first, second, StringComparison.OrdinalIgnoreCase); }
+    }
 }

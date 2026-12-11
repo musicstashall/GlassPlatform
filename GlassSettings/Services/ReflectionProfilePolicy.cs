@@ -28,9 +28,9 @@ internal readonly record struct ReflectionProfileDecision(ReflectionProfileActio
 internal static class ReflectionProfilePolicy
 {
     /// <param name="activeEmpty">CustomThemeReflection отсутствует или пуст.</param>
-    /// <param name="activeWasOurs">значение указывает на опубликованное полотно
-    /// (ProgramData\OpenGlass\Presets\Textured); любой другой путь — чужое
-    /// изображение, его нельзя ни перезаписывать, ни удалять.</param>
+    /// <param name="activeWasOurs">значение указывает на полотно в SID-каталоге текущего
+    /// пользователя либо является legacy repair-кандидатом с точной ссылкой в его HKCU.
+    /// Любой другой путь не считается нашим для Clear/Regenerate.</param>
     /// <param name="activeMatchesProfile">применено уже полотно, записанное для
     /// текущего профиля: синхронизировать нечего.</param>
     /// <param name="readyProfile">для текущего профиля есть проверенное полотно.</param>
@@ -54,20 +54,20 @@ internal static class ReflectionProfilePolicy
         return new(ReflectionProfileAction.None);
     }
 
-    /// <summary>Путь внутри каталога опубликованных полотен и без выхода из него.</summary>
-    public static bool IsPublishedCanvas(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        try
-        {
-            var directory = Path.GetFullPath(Core.Platform.PlatformPaths.ReflectionAppliedDirectory);
-            var full = Path.GetFullPath(path);
-            if (!string.Equals(Path.GetDirectoryName(full), directory, StringComparison.OrdinalIgnoreCase)) return false;
-            var name = Path.GetFileName(full);
-            return name.Length > 0 && !name.Contains("..", StringComparison.Ordinal);
-        }
-        catch { return false; }
-    }
+    /// <summary>Полотно текущего пользователя в каноническом каталоге SID.</summary>
+    public static bool IsCurrentUserCanvas(string? path) =>
+        ReflectionCanvasPath.IsCurrentUserCanvas(path);
+
+    /// <summary>Published output recognition shared with Native: only the current user's SID directory.</summary>
+    public static bool IsPublishedCanvas(string? path) => IsCurrentUserCanvas(path);
+
+    /// <summary>
+    /// A flat legacy path is only a managed repair candidate when an exact per-profile
+    /// record in this user's HKCU points to it. Its bytes are trusted only after PNG/hash validation.
+    /// </summary>
+    public static bool IsLegacyRepairCandidate(string? path) =>
+        ReflectionCanvasPath.IsLegacyCanvas(path)
+        && ReflectionRenderState.IsLegacyProfileOutputReference(path);
 
     /// <summary>Входные данные политики для текущего состояния реестра.</summary>
     public static ReflectionProfileDecision DecideForRegistry(
@@ -83,7 +83,8 @@ internal static class ReflectionProfilePolicy
             }
             catch { matches = string.Equals(active, readyOutput, StringComparison.OrdinalIgnoreCase); }
         }
-        return Decide(string.IsNullOrWhiteSpace(active), IsPublishedCanvas(active), matches,
+        return Decide(string.IsNullOrWhiteSpace(active),
+            IsPublishedCanvas(active) || IsLegacyRepairCandidate(active), matches,
             !string.IsNullOrWhiteSpace(readyOutput), recipeProfile);
     }
 }

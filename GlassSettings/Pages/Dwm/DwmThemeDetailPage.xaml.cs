@@ -459,14 +459,34 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_hive != DwmRegistryHive.Hkcu) return;
         try
         {
-            var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
-            var ready = ReflectionRenderState.ReadReadyProfile();
+            string profile = ReflectionDisplayProfile.Capture().Key;
             var record = ReflectionRenderState.ReadProfileRecord();
+            var ready = ReflectionRenderState.ReadReadyProfile();
+            if (ready is null && record is { } legacyRecord
+                && legacyRecord.Profile == profile
+                && ReflectionCanvasPath.IsLegacyCanvasForProfile(legacyRecord.Output, profile)
+                && ReflectionRenderState.IsLegacyProfileOutputReference(legacyRecord.Output)
+                && ReflectionRenderState.CanRegenerate(legacyRecord))
+            {
+                // Migrate a verified legacy PNG, or rebuild from the recorded source if
+                // its hash is no longer valid. No filename/location-only adoption.
+                try { await ReflectionTextureService.PrepareAsync(legacyRecord.Source, legacyRecord.Settings, profile); }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Legacy reflection migration failed: {0}", error);
+                }
+            }
+
+            // The display topology may have changed while the legacy canvas was checked
+            // or rebuilt; make the decision from a fresh profile/state snapshot.
+            profile = ReflectionDisplayProfile.Capture().Key;
+            record = ReflectionRenderState.ReadProfileRecord();
+            ready = ReflectionRenderState.ReadReadyProfile();
+            var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
             var decision = ReflectionProfilePolicy.DecideForRegistry(
                 active, ready?.Output, record is not null && ReflectionRenderState.CanRegenerate(record));
             if (decision.Action == ReflectionProfileAction.None) return;
 
-            string profile = ReflectionDisplayProfile.Capture().Key;
             bool changed;
             using (var publication = new Mutex(false, ReflectionDisplayProfile.PublicationMutex))
             {
@@ -517,7 +537,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             return ReflectionRenderState.ClearAppliedProfile(
                 DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
         }
-        return ReflectionRenderState.AdoptReadyProfile();
+        if (ReflectionRenderState.AdoptReadyProfile()) return true;
+        return ReflectionRenderState.ClearAppliedProfile(
+            DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
     }
 
     private async Task RebindReflectionToDisplayAsync()
@@ -525,12 +547,12 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_hive != DwmRegistryHive.Hkcu) { Reload(); return; }
         int revision = ++_displayReflectionRevision;
         var activeAtSignal = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
-        // Ownership by the shared rule: a published canvas or a ready record is ours,
-        // so the recipe is transferred instead of being dropped on a hot-plug.
-        if (!ReflectionRenderState.IsManagedOutput(activeAtSignal)
-            && !ReflectionProfilePolicy.IsPublishedCanvas(activeAtSignal)
+        // Transfer only a current-SID canvas or an exact per-user legacy profile
+        // reference; legacy bytes themselves are trusted only by the migration hash check.
+        if (!ReflectionProfilePolicy.IsPublishedCanvas(activeAtSignal)
+            && !ReflectionProfilePolicy.IsLegacyRepairCandidate(activeAtSignal)
             && ReflectionRenderState.ReadReadyProfile() is null) { Reload(); return; }
-        var previous = ReflectionRenderState.ReadForOutput(_currentReflectionPath) ?? _lastAppliedReflectionRecipe;
+        var previous = ReflectionRenderState.ReadRecipeForOutput(_currentReflectionPath) ?? _lastAppliedReflectionRecipe;
         if (previous is null) { Reload(); return; }
         string? selectedPath = _currentReflectionPath;
         try
@@ -546,8 +568,8 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
                 var active = NormalizePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
                 // Host may already have restored this profile, or selected default
                 // while GS builds the missing canvas. Never replace an external image.
-                return (ReflectionRenderState.IsManagedOutput(active)
-                        || ReflectionProfilePolicy.IsPublishedCanvas(active))
+                return (ReflectionProfilePolicy.IsPublishedCanvas(active)
+                        || ReflectionProfilePolicy.IsLegacyRepairCandidate(active))
                     && (SamePath(active, selectedPath) || (matching is not null && SamePath(active, matching.Output))
                         || string.IsNullOrWhiteSpace(active));
             }
@@ -874,7 +896,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         _loading = true;
         UpdateReflectionSyncBanner();
         _currentReflectionPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, ReflectionRegistryKey));
-        var appliedRecipe = ReflectionRenderState.ReadForOutput(_currentReflectionPath);
+        var appliedRecipe = ReflectionRenderState.ReadRecipeForOutput(_currentReflectionPath);
         if (appliedRecipe is not null) _lastAppliedReflectionRecipe = appliedRecipe;
         _currentMaterialPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, MaterialRegistryKey));
         _currentAtlasPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, AtlasRegistryKey));
@@ -1506,7 +1528,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         try
         {
             if (canApply is not null && !canApply()) return;
-            if (SamePath(Path.GetDirectoryName(filePath), GlassSettings.Core.Platform.PlatformPaths.ReflectionAppliedDirectory)
+            if (ReflectionProfilePolicy.IsCurrentUserCanvas(filePath)
                 && !SamePath(ReflectionRenderState.Read()?.Output, filePath))
                 throw new IOException("Display profile changed before Apply; reopen reflection settings.");
             SelectCustomImageCore(registryKey, filePath, refreshNotice);

@@ -19,8 +19,11 @@ assert 'RegistryHive.CurrentUser' in state and 'RegistryValueKind.String' in sta
 assert 'key.SetValue("State"' in state and 'SHA256.HashData(image)' in state
 assert service.index('ReflectionRenderState.Invalidate(profile.Key);') < service.index('var output = Publish(target);')
 assert service.index('var output = Publish(target);') < service.index('ReflectionRenderState.Save(')
-assert 'var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);' in service
-assert 'if (!IsTexture(source) && !isSvg) return source;' in service
+assert 'ReflectionCanvasPath.ForCurrentUserProfile(profileKey)' in service
+assert 'EnsurePrivateOutputDirectory();' in service
+assert 'if (!IsTexture(source) && !isSvg)' in service
+assert 'expectedProfile is not null || ReflectionCanvasPath.IsUnderPublishedRoot(source)' in service
+assert 'return source;' in service
 assert 'settings with { NoisePercent = 0, OpacityPercent = 100 }, wrap: true)' in service
 assert 'ReflectionPixelEffects.ApplyAlpha(repeated, width, height,' in service
 assert 'ReflectionPixelEffects.ApplyAlpha(pixels, width, height, settings, wrap: false)' in service
@@ -167,8 +170,10 @@ assert 'ReflectionCacheDirectory' not in paths + service
 assert 'ReflectionPatternAppliedDirectory' not in paths + service
 assert 'ReflectionSourceNaming' not in service
 assert '_Lite' not in state and 'uint ColorRgb = 0' in state
-assert 'state.Source' in service and 'state.Output' in service
-print('PASS: only current publication resolves its explicit source; no legacy paths, filename aliases or color migration')
+assert 'state.Source' in service and 'record.Output' in service
+assert 'TryMigrateLegacyCanvas' in service and 'ReadRecipeForOutput' in state
+assert 'ReflectionCanvasPath.IsUnderPublishedRoot(path)' in service
+print("PASS: source resolution uses the current user's recorded recipe; legacy bytes require exact HKCU path and hash")
 
 assert 'var displays = DisplayArea.FindAll();' not in desktop_preview
 assert 'new Windows.Graphics.RectInt32(m.X, m.Y, m.Width, m.Height)' in desktop_preview

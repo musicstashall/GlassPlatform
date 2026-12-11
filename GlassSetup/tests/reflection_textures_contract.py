@@ -92,15 +92,20 @@ print('PASS: unified source/preset colors, 02 minimal 8x8 cell and 160% canvas r
 
 paths = (ROOT / 'GlassSettings/Core/Platform/PlatformPaths.cs').read_text()
 service = (ROOT / 'GlassSettings/Services/ReflectionTextureService.cs').read_text()
+canvas_path = (ROOT / 'GlassSettings/Services/ReflectionCanvasPath.cs').read_text()
+directory_security = (ROOT / 'GlassSettings/Services/ReflectionCanvasDirectorySecurity.cs').read_text()
 page = (ROOT / 'GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs').read_text()
 assert 'SpecialFolder.CommonApplicationData' in paths
 assert '"OpenGlass", "Presets", "Textured"' in paths
 assert 'var output = Publish(target);' in service
 assert 'PlatformPaths.ReflectionAppliedDirectory' in service
+assert 'GetReflectionAppliedDirectory(CurrentUserSid)' in paths
+assert 'ForCurrentUserProfile(string profileKey)' in canvas_path
 assert 'Inventory(directory)' not in service and 'File.Delete(file)' not in service
 assert 'profile.Key + ".png"' in service
 assert service.index('File.Copy(cachedImage, temporary') < service.index('File.Move(temporary, target', service.index('private static string Publish'))
-assert 'FileAttributes.ReparsePoint' in service
+assert 'EnsureNoReparsePoints' in canvas_path and 'FileAttributes.ReparsePoint' in canvas_path
+assert 'EnsurePrivateDirectory' in service and 'ProtectedDaclSecurityInformation' in directory_security
 assert 'Directory.Delete(directory' not in service
 assert 'preparationError = error' in page
 for language in ('ru-RU', 'en-US'):

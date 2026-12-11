@@ -26,7 +26,8 @@ assert 'profile.Key + ".png"' in service
 assert 'Path.GetFullPath(state.Source)' in service
 assert 'ReflectionPatternAppliedDirectory' not in service
 assert '"OpenGlass", "Presets", "Pattern"' not in paths
-assert 'var directory = Path.GetFullPath(PlatformPaths.ReflectionAppliedDirectory);' in service
+assert 'ReflectionCanvasPath.ForCurrentUserProfile(profileKey)' in service
+assert 'EnsurePrivateOutputDirectory();' in service
 assert 'DtdProcessing.Prohibit' in renderer and 'XmlResolver = null' in renderer
 assert 'OfType<XProcessingInstruction>()' in renderer
 assert 'nodes.Length > 512' in renderer and 'MaximumSourceBytes = 262144' in renderer

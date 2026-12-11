@@ -3,6 +3,7 @@
 #include <bcrypt.h>
 #include <ReflectionProfileApi.h>
 #include <DebugLog.h>
+#include <Helpers/RealUserReg.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -58,8 +59,8 @@ namespace
         }
         return true;
     }
-    // Directory GlassSettings publishes canvases into; also proves earlier ownership.
-    std::wstring PublishedDirectory()
+    // Shared ProgramData root. Each user writes only to its SID child directory.
+    std::wstring PublishedRootDirectory()
     {
         std::wstring directory;
         PWSTR programData = nullptr;
@@ -70,6 +71,38 @@ namespace
         }
         return directory;
     }
+    std::wstring PublishedDirectory()
+    {
+        const auto root = PublishedRootDirectory();
+        wchar_t sid[128]{};
+        if (root.empty() || !Shared::RealUserReg::TryGetUserSidString(sid, ARRAYSIZE(sid))) return {};
+        return root + L"\\" + sid;
+    }
+    bool IsProfileCanvasName(const std::wstring& name)
+    {
+        if (name.size() < 4 || _wcsicmp(name.c_str() + name.size() - 4, L".png")) return false;
+        const auto key = name.substr(0, name.size() - 4);
+        const auto first = key.find(L'_');
+        const auto second = first == std::wstring::npos ? std::wstring::npos : key.find(L'_', first + 1);
+        if (first == std::wstring::npos || second == std::wstring::npos
+            || key.find(L'_', second + 1) != std::wstring::npos) return false;
+        const auto resolution = key.substr(0, first);
+        const auto x = resolution.find(L'x');
+        if (x == std::wstring::npos || resolution.find(L'x', x + 1) != std::wstring::npos) return false;
+        const auto isDigitRange = [](const std::wstring& value, size_t begin, size_t end)
+        {
+            return begin < end && std::all_of(value.begin() + begin, value.begin() + end,
+                [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+        };
+        if (!isDigitRange(resolution, 0, x) || !isDigitRange(resolution, x + 1, resolution.size())) return false;
+        const auto dpi = key.substr(first + 1, second - first - 1);
+        if (dpi.size() <= 3 || _wcsnicmp(dpi.c_str(), L"DPI", 3) || !isDigitRange(dpi, 3, dpi.size())) return false;
+        const auto hash = key.substr(second + 1);
+        return hash.size() == 16 && std::all_of(hash.begin(), hash.end(), [](wchar_t c)
+        {
+            return (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f');
+        });
+    }
     bool InsidePublishedDirectory(const std::wstring& path)
     {
         const auto directory = PublishedDirectory();
@@ -77,7 +110,9 @@ namespace
         if (_wcsnicmp(path.c_str(), directory.c_str(), directory.size()) != 0) return false;
         if (path[directory.size()] != L'\\') return false;
         const auto name = path.substr(directory.size() + 1);
-        return name.find_first_of(L"\\/:") == std::wstring::npos && name.find(L"..") == std::wstring::npos;
+        return name.find_first_of(L"\\/:") == std::wstring::npos
+            && name.find(L"..") == std::wstring::npos
+            && IsProfileCanvasName(name);
     }
     bool ValidHash(const std::wstring& path, const std::wstring& expected, LONG width, LONG height)
     {
@@ -200,6 +235,7 @@ namespace
             RegGetValueW(root.value, nullptr, L"Managed", RRF_RT_REG_DWORD, nullptr, &managed, &bytes);
             // Same ABI decision table as GlassSettings: never a second rule set.
             const auto published = PublishedDirectory();
+            const std::wstring expectedName = std::wstring(current.key) + L".png";
             std::wstring output;
             bool recipe = false;
             Key profile;
@@ -211,7 +247,7 @@ namespace
                 auto candidate = ReadString(profile.value, L"Output");
                 auto name = candidate.size() > published.size() + 1 ? candidate.substr(published.size() + 1) : L"";
                 if (ready && InsidePublishedDirectory(candidate)
-                    && name.find(current.key) != std::wstring::npos
+                    && _wcsicmp(name.c_str(), expectedName.c_str()) == 0
                     && ValidHash(candidate, ReadString(profile.value, L"OutputHash"), current.width, current.height)) output = candidate;
                 // A recipe that can be rendered again: source present and belonging to
                 // this profile. Generation itself belongs to GS (SVG/PNG pipeline).

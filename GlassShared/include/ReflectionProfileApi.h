@@ -45,9 +45,9 @@ namespace Shared::ReflectionProfiles
     };
 
     /// <param name="activeEmpty">CustomThemeReflection absent or empty.</param>
-    /// <param name="activeWasOurs">active points at a canvas published for some profile
-    /// (inside ProgramData\OpenGlass\Presets\Textured); any other image is external
-    /// and is never rewritten or removed.</param>
+    /// <param name="activeWasOurs">active points at a canvas in this user's SID directory
+    /// under ProgramData\OpenGlass\Presets\Textured. Other paths are external for
+    /// stale-value Clear/Regenerate decisions; a verified ready profile is still Adopted.</param>
     /// <param name="activeMatchesProfile">active is already the canvas recorded for the
     /// current profile, so there is nothing to reconcile.</param>
     /// <param name="readyProfile">a verified ready canvas exists for the current profile.</param>
