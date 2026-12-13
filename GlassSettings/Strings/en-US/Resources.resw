@@ -1321,9 +1321,10 @@
   <data name="Support_Glass_Set2" xml:space="preserve"><value>The three rules behind locked controls</value></data>
   <data name="Support_Root_How1" xml:space="preserve"><value>Full glass and the NoBackdrop parameter</value></data>
   <data name="Support_Root_How2" xml:space="preserve"><value>The window effect pipeline from transparent to Mica</value></data>
+  <data name="Support_Root_How3" xml:space="preserve"><value>How DrawTheme element alpha transparency works</value></data>
   <data name="Support_Root_Set1" xml:space="preserve"><value>Make windows fully glass</value></data>
   <data name="Support_Root_Set2" xml:space="preserve"><value>Acrylic or Mica without OpenGlass</value></data>
-  <data name="Support_Root_Set3" xml:space="preserve"><value>Coloured squares behind icons inside windows</value></data>
+  <data name="Support_Root_Set4" xml:space="preserve"><value>Set the opacity of buttons, tabs and combo boxes</value></data>
   <data name="Support_Popup_How1" xml:space="preserve"><value>Shared appearance parameters for menus and lists</value></data>
   <data name="Support_Popup_How2" xml:space="preserve"><value>Pop-in animation and its timings</value></data>
   <data name="Support_Popup_Set1" xml:space="preserve"><value>Frosted menus with smooth animation</value></data>
