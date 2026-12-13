@@ -3,7 +3,6 @@
 function Get-GlassReleaseNotes {
     param(
         [Parameter(Mandatory = $true)][string]$BuildNumber,
-        [Parameter(Mandatory = $true)][string]$Summary,
         [Parameter(Mandatory = $true)][string]$WikiText,
         [string]$PreviousTag = '',
         [string]$Repository = 'musicstashall/GlassPlatform'
@@ -11,13 +10,8 @@ function Get-GlassReleaseNotes {
     if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Invalid release-note version.' }
     if ($Repository -ne 'musicstashall/GlassPlatform') { throw 'Unexpected release-note repository.' }
     if ($PreviousTag -and $PreviousTag -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw 'Invalid previous release tag.' }
-    $Summary = $Summary.Trim()
-    $points = [regex]::Matches($Summary, '(?m)^[-*][ \t]+\S')
-    if ($Summary.Length -gt 3000 -or $points.Count -lt 2 -or $points.Count -gt 5) {
-        throw 'Summary must contain 2..5 top-level bullet points and at most 3000 characters. Include important warnings here.'
-    }
-    $null = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $WikiText
-    $notes = $Summary + "`n`n[Detailed changelog](https://github.com/$Repository/wiki/Changelog-$BuildNumber)"
+    $details = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $WikiText
+    $notes = $details.TrimEnd() + "`n`n[Detailed changelog](https://github.com/$Repository/wiki/Changelog-$BuildNumber)"
     if ($PreviousTag) {
         $notes += "`n`n[Full comparison](https://github.com/$Repository/compare/${PreviousTag}...v$BuildNumber)"
     }

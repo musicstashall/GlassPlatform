@@ -28,9 +28,23 @@ class PublishBundleContract(unittest.TestCase):
             self.assertIsNone(re.search(pattern, text))
         self.assertIn('$sections.Count -ne 1', helper)
         self.assertIn('if (-not $body)', helper)
-        self.assertIn('$points.Count -lt 2 -or $points.Count -gt 5', helper)
+        self.assertNotIn('$Summary', helper)
+        self.assertIn('$details = Convert-GlassUnreleased', helper)
+        self.assertIn('$notes = $details.TrimEnd()', helper)
         self.assertFalse((ROOT / 'CHANGELOG.md').exists())
         self.assertIn('/wiki/Changelog', (ROOT / 'README.md').read_text())
+
+    def test_full_wiki_body_without_summary_limits(self):
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
+        self.assertIn('$details = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $WikiText', helper)
+        self.assertIn('$notes = $details.TrimEnd()', helper)
+        for old_limit in ('$Summary', '$points', '3000', 'Substring(0, 3000)'):
+            self.assertNotIn(old_limit, helper)
+        for name in ('GlassSetup/docs/release-publish.md',
+                     'contributing/skills/glass-release/SKILL.md'):
+            text = (ROOT / name).read_text()
+            self.assertNotIn('-SummaryFile', text)
+            self.assertNotIn('release-summary.md', text)
 
     def test_no_duplicate_wiki_page_titles(self):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
@@ -67,9 +81,10 @@ class PublishBundleContract(unittest.TestCase):
         self.assertIn('refusing overwrite', finalizer)
         self.assertIn('foreach ($file in $pages.Keys)', finalizer)
 
-    def test_wiki_and_summary_before_remote_mutation(self):
+    def test_wiki_is_only_notes_source_before_remote_mutation(self):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        self.assertIn('[Parameter(Mandatory = $true)][string]$SummaryFile', source)
+        self.assertNotIn('$SummaryFile', source)
+        self.assertNotIn('$summaryPath', source)
         self.assertIn('[Text.UTF8Encoding]::new($false, $true)', source)
         self.assertIn('GlassPlatform.wiki.git', source)
         self.assertIn("'--quiet','--depth','1'", source)
@@ -124,7 +139,7 @@ class PublishBundleContract(unittest.TestCase):
                      "'--draft'", "'--draft=false'", '[switch]$CheckOnly',
                      'Bundle/MSI version mismatch', 'Get-FileHash',
                      'already exists', 'Working tree must be clean',
-                     'New-ReleaseCatalog.ps1', '$SummaryFile'):
+                     'New-ReleaseCatalog.ps1', 'Get-GlassReleaseNotes'):
             self.assertIn(text, source)
         packages = source.index('Send-ReleaseAsset -Path $uploadPath')
         catalog = source.index('$uploadPaths = @($snapshotPaths) + @($manifestPath)')

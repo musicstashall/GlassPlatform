@@ -26,7 +26,7 @@ individual files. Manual build, signing, and Windows gates are in the
   user; do not change the Wiki until the exact text is explicitly approved.
 - Before **every** publication, compare the entire changelog with the latest
   published tag and target commit. Cancelled, regressed, or changed results must
-  not be published as previous promises. Agree on changelog fixes and summary in
+  not be published as previous promises. Agree on the full changelog text and corrections in
   advance. The script checks structure, not whether descriptions are true.
 
 The instructions below for individual files/manual operations are technical
@@ -196,33 +196,28 @@ which is now only an index. Unreleased changes belong on the separate
 page (`Changelog-Unreleased.md`), after the single `<!-- Unreleased -->` marker.
 The section must contain a nonempty description, not just subheadings/comments.
 Do not create the new version page in advance; the script creates it after
-publication. Retain significant compatibility warnings in the short release notes
-as well.
-
-Prepare a UTF-8 short-summary file: 2–5 top-level bullets (`- ` or `* `), up to
-3000 characters, without repeating the version heading. For example, save it as
-`.claude/tmp/release-summary.md` (or outside the repository) and delete it after
-publication. There is no root CHANGELOG file; the README links to the single
-changelog.
+publication. Retain significant compatibility warnings in Unreleased: its full
+validated content becomes the release description, with headings and bullets
+preserved. There is no separate summary file and no fixed bullet-count limit.
+There is no root CHANGELOG file; the README links to the Wiki index.
 
 Interactive run (enter either `134` or `2.0.0.0134`):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\scripts\Publish-GlassBundle.ps1 `
-    -SummaryFile .\.claude\tmp\release-summary.md
+powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\scripts\Publish-GlassBundle.ps1
 ```
 
 Check without uploading to GitHub:
 
 ```powershell
-.\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 134 -SummaryFile .\.claude\tmp\release-summary.md -CheckOnly
+.\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 134 -CheckOnly
 ```
 
 By default, files come from `Build\GlassSetup\Release`, and the tag points to the
 current `HEAD`. Other paths and a commit can be specified explicitly:
 
 ```powershell
-.\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 2.0.0.0134 -SummaryFile .\.claude\tmp\release-summary.md `
+.\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 2.0.0.0134 `
     -PackageDirectory D:\Releases\0134 -TargetCommit <full-commit-hash>
 ```
 
@@ -236,14 +231,15 @@ update the script's thumbprint together with the documentation.
 Before upload, the script reads the current Wiki through a temporary Git clone,
 checks that Unreleased is nonempty and the selected version page does not exist,
 and reports the verified Wiki revision and a recovery command. A missing
-page/section, access error, or invalid summary stops publication before creating a
+page/section, access error, or empty/invalid Unreleased content stops publication before creating a
 draft. `-CheckOnly` does not change the Wiki or releases.
 
-Release notes contain a short summary, a link to the version's Wiki page, and a
-comparison with the highest published bundle version preceding the new one (not
-API response order). The package table and detailed history are not copied into
-the release: exact versions and hashes remain in `version.json`. Put warnings
-straight into the summary. The script shows the prepared notes and asks for the
+Release notes contain the full checked Unreleased description, including warnings,
+a link to the version's Wiki page, and a comparison with the highest published
+bundle version preceding the new one (not API response order). The script does not
+select key points, truncate the description, or read a local summary file. The
+package-version table is not generated; exact versions and hashes remain in
+`version.json`. The script shows the complete prepared notes and asks for the
 full tag as confirmation. It creates a **draft**, uploads eight files and then
 `version.json`, downloads them back, verifies SHA-256, and only then publishes the
 release as Latest. OpenGlass and SecureUxTheme installers are not uploaded to our
@@ -324,7 +320,7 @@ section, without a duplicate GlassPlatform heading.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\release_notes_tests.ps1
 ```
 
-The test checks summary, Unreleased validation, version-page/navigation creation,
+The test checks full Unreleased content, warnings, long descriptions, validation, version-page/navigation creation,
 empty/duplicate sections, pages, links, warnings, and Unicode without network or
 publication. Portable source-contract checks:
 `python3 GlassSetup/tests/publish_bundle_contract_test.py`. These do not replace a

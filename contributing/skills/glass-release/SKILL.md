@@ -94,10 +94,9 @@ Complete the documentation review above, then:
 3. Confirm Windows checks of the ready, signed bundle were performed. Otherwise
    report the gap and ask for a decision; do not claim verification. The working
    tree must be clean and the target commit available on GitHub.
-4. Prepare an approved UTF-8 summary of 2–5 bullets, at most 3000 characters, for
-   example `.claude/tmp/release-summary.md`. Keep important warnings in the summary,
-   not just Wiki. `Changelog-Unreleased.md` must be nonempty; do not pre-create
-   `Changelog-<version>.md`.
+4. Verify that the approved detailed description, including all important warnings,
+   is present on `Changelog-Unreleased.md`. This Wiki page is the only release-notes
+   source. Do not prepare a separate summary file or pre-create `Changelog-<version>.md`.
 5. Windows PowerShell 5.1+, Git, and authenticated GitHub CLI with release/Wiki
    write access are required. If access is unavailable, stop; do not request secrets in chat.
 
@@ -105,7 +104,8 @@ Complete the documentation review above, then:
 
 See the [complete bundle publication commands](../../../GlassSetup/docs/release-publish.md#automated-publication-of-a-new-full-bundle):
 run `-CheckOnly`, then the same invocation without that flag. Parameters include
-`-BuildNumber`, `-SummaryFile`, `-PackageDirectory`, and `-TargetCommit`.
+`-BuildNumber`, `-PackageDirectory`, and `-TargetCommit`. Full Unreleased content
+is copied into the release body without summarization or a 2–5 bullet limit.
 The interactive form is `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
 
 Confirm the displayed full tag only if it matches the request.
@@ -138,7 +138,7 @@ do not automatically apply historical asset-replacement instructions.
 
 Finally report the release link, tag/target commit, check results, Wiki finalization
 status, and separate solution/Wiki/website documentation-review results. Remove
-only agent-created temporary summaries, clones, and downloads. Preserve user
+only agent-created temporary clones and downloads. Preserve user
 artifacts and necessary logs.
 
 ## Local execution on Windows
