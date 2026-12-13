@@ -1651,7 +1651,6 @@ private:
                         result.openGlassDir,startupRoots.x64,result.openGlass.filesPresent);
                     result.openGlass.valid=runningKnown && filesKnown;
                 }
-                result.openGlass.autostartAllowed=GlassProducts::OpenGlassAutostartAllowed(GlassInstallUtil::WindowsBuildNumber());
             }
             // This is the first logger user on the successful startup path.
             // UI interactions are locked until this worker has been joined.
@@ -1665,9 +1664,9 @@ private:
                 if (result.os64) InstallLog::LineFormat(L"Startup OpenGlass root: %s (%s)",
                     startupRoots.openGlass.c_str(),startupRoots.sourceOpenGlass.c_str());
             }
-            if (result.os64) InstallLog::LineFormat(L"OpenGlass at wizard startup: valid=%d files=%d running=%d autostart=%d dir=%s",
+            if (result.os64) InstallLog::LineFormat(L"OpenGlass at wizard startup: valid=%d files=%d running=%d dir=%s",
                 result.openGlass.valid ? 1 : 0, result.openGlass.filesPresent ? 1 : 0,
-                result.openGlass.wasRunning ? 1 : 0, result.openGlass.autostartAllowed ? 1 : 0, result.openGlassDir.c_str());
+                result.openGlass.wasRunning ? 1 : 0, result.openGlassDir.c_str());
 #ifdef _DEBUG
             if (slowStartup) {
                 for (int i=0;i<80 && !startupStop_.load(std::memory_order_acquire);++i) Sleep(50);
@@ -2470,7 +2469,9 @@ private:
         if(selection_.openGlass&&!selection_.Removes(3)) {
             std::lock_guard<std::mutex> lock(inspectMutex_);
             const unsigned build=GlassInstallUtil::WindowsBuildNumber();
-            if(GlassOpenGlassRelease::ApplyRisk(build,inspect_.og.remotePayloadVersion))
+            const auto offeredVersion=GlassOpenGlassRelease::OfferedVersion(inspect_.og.remotePayloadVersion,
+                inspect_.og.sourceVerified,inspect_.og.targetPayloadVersion);
+            if(GlassOpenGlassRelease::ApplyRisk(build,offeredVersion))
                 add(GlassOpenGlassRelease::KnownPublishedReleaseRiskText(ru,build));
             else if(GlassOpenGlassRelease::OlderThan23H2(build))
                 add(GlassOpenGlassRelease::OlderThan23H2RiskText(ru));
@@ -2527,9 +2528,11 @@ private:
             if(settings&&catalogIndex>=0&&releaseCatalog_.products[catalogIndex])
                 remotePayloadVersion=GlassReleaseClient::Wide(releaseCatalog_.products[catalogIndex]->payloadVersion);
             if(openGlass) {
-                // Upstream file product: a missing Glass MSI catalogue row is
-                // expected, not a reason to permanently disable the card.
-                targetVersion=remotePayloadVersion.empty()&&rep&&rep->sourceVerified?rep->targetPayloadVersion:remotePayloadVersion;
+                // Upstream file product: use a verified local payload as the offer
+                // only when discovery is unavailable; a stale display fallback must
+                // never describe a known 3.0.2.4276 offer as 3.0.2.3749.
+                targetVersion=GlassOpenGlassRelease::OfferedVersion(remotePayloadVersion,
+                    rep&&rep->sourceVerified,rep?rep->targetPayloadVersion:L"");
             }
             // A local MSI's DLL version belongs only to that exact offer, not a
             // newer remote MSI whose payload has not been inspected yet.
@@ -3247,7 +3250,8 @@ private:
                     return slot==4?rep->installedPayloadVersion:rep->installedPackageVersion;
                 };
                 const auto offerOf=[&](std::size_t slot)->std::wstring {
-                    if(slot==4)return inspect_.og.remotePayloadVersion.empty()?inspect_.og.targetPayloadVersion:inspect_.og.remotePayloadVersion;
+                    if(slot==4)return GlassOpenGlassRelease::OfferedVersion(inspect_.og.remotePayloadVersion,
+                        inspect_.og.sourceVerified,inspect_.og.targetPayloadVersion);
                     if(slot==5) {
                         const auto& offer=inspect_.secureUxOffer;
                         if(!offer.releaseVersion.empty()&&(offer.localVersion.empty()||VersionOlder(offer.localVersion,offer.releaseVersion)))

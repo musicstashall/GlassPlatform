@@ -2687,9 +2687,9 @@ bool InstallEngine::RegisterSelectedProducts() noexcept {
         }
         if (!prior_.ogServiceExisted && !prior_.ogLegacyTaskExisted) {
             // Files without orchestration may have been run manually. Do not
-            // introduce automatic startup for that existing installation.
-            // Older than Windows 11 23H2: register a manual service and do not start it.
-            const DWORD startType=openGlassStartup_.autostartAllowed&&!openGlassStartup_.filesPresent ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
+            // introduce automatic startup for that existing installation; the
+            // selected plan still starts it after apply when its state is valid.
+            const DWORD startType=!openGlassStartup_.filesPresent ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
             if (!GlassInstallHost::EnsureOpenGlassService(openGlassDir_, startType)) {
                 SetFailure(labels_.ogServiceFailed.empty()
                     ? L"Could not register the OpenGlassHost service." : labels_.ogServiceFailed,0);
@@ -2842,11 +2842,11 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
         InstallLog::LineFormat(L"Autostart: platform running arch %d", static_cast<int>(arch));
     };
 
-    // Policy 2026-11-27: the chosen OpenGlass is started after install AND after an
-    // update/reinstall (autostartAllowed && valid). Insurance against cyclic DWM
-    // crashes is the OpenGlassDwmGuard (two dwm.exe crashes within 30 s of the start
-    // → stop OG + disable autostart). An active quarantine marker suppresses the
-    // automatic start here; the user can still start OG manually from GlassSettings.
+    // Policy 2026-12-13: the selected OpenGlass is started after install AND after
+    // update/reinstall whenever the startup snapshot is valid, including Windows below
+    // 11 23H2. Insurance against cyclic DWM crashes is OpenGlassDwmGuard (repeated
+    // dwm.exe crashes → stop OG + disable autostart). An active quarantine marker
+    // suppresses the automatic start here; the user can still start OG manually.
     // A product outside this plan is neither stopped nor started.
     bool shouldStartOg=false;
     if (is64 && selection_.openGlass) {

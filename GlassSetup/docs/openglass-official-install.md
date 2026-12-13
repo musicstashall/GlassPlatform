@@ -40,14 +40,17 @@ success. The order and validity of each combination are rechecked before system
 changes. Cancellation cannot guarantee recovery of unsaved data in unrelated
 processes.
 
-After a selected install/update, Setup may launch OpenGlass if its state is known
-and autostart is permitted. If a quarantine marker is active, automatic startup is
+After a selected install/update, Setup starts OpenGlass when its startup snapshot is
+valid and its install paths pass validation. This policy has no Windows build/23H2
+gate, and the start does not depend on whether OpenGlass was running before Setup.
+If a quarantine marker still applies to the installed version, automatic startup is
 skipped and a notice is shown. Before startup, `OpenGlassDwmGuard` is armed: after
 repeated DWM crashes it attempts to stop OpenGlass and set the service and legacy
 task to Manual (autostart disabled, manual start retained; an explicitly Disabled
-state is not overwritten); the user can clear quarantine in Settings. This is a
-safeguard against recurrence, not a guarantee that a crash or session termination
-will be prevented. For limitations, see the
+state is not overwritten); the user can clear quarantine in Settings. A newer
+OpenGlass version can clear the old quarantine. This is a safeguard against
+recurrence, not a guarantee that a crash or session termination will be prevented.
+For limitations, see the
 [README](../README.md#сторож-падений-dwm-openglassdwmguard).
 
 ## Validation

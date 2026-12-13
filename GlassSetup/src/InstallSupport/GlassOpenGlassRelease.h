@@ -22,6 +22,13 @@ inline bool CanPlanApply(const std::wstring& installed,const std::wstring& offer
 inline std::wstring DisplayVersion(const std::wstring& discovered) {
     return discovered.empty()?L"3.0.2.3749":discovered;
 }
+// Prefer the discovered upstream offer; when discovery is unavailable, a verified
+// local package is still the version actually offered to the user. Use the reviewed
+// display fallback only when neither source identifies an offer.
+inline std::wstring OfferedVersion(const std::wstring& remote,bool localVerified,const std::wstring& local) {
+    if(!remote.empty())return remote;
+    return localVerified?local:std::wstring{};
+}
 // Upstream v3.0.2.3749 warns about 26H2; 25H2 has DWM crash reports
 // (#362/#387) and local Explorer crash evidence. Scope to this release, not
 // future fixed releases or all Windows 11. This is a warning, not a trust gate.
@@ -32,19 +39,20 @@ inline bool KnownPublishedReleaseRisk(unsigned windowsBuild,const std::wstring& 
     return GlassPackageRules::ParseVersion(std::string(offered.begin(),offered.end()),version)&&
         GlassPackageRules::ParseVersion("3.0.2.3749",affected)&&GlassPackageRules::Compare(version,affected)==0;
 }
-// Unknown upstream metadata must not silence the known-build safety warning.
+// With no known remote or verified-local offer, retain the reviewed fallback
+// warning on affected Windows builds; never apply it over a known offered version.
 inline bool ApplyRisk(unsigned build,const std::wstring& offered) {
     return KnownPublishedReleaseRisk(build,DisplayVersion(offered));
 }
-// Windows 11 23H2 is build 22631. Older systems can still receive OpenGlass,
-// but the published builds are not treated as safe to start there.
+// Windows 11 23H2 is build 22631. Older systems receive an advisory only; the
+// selected OpenGlass is still launched under the DWM guard when startup is valid.
 inline bool OlderThan23H2(unsigned windowsBuild) {
     return windowsBuild!=0&&windowsBuild<22631;
 }
 inline std::wstring OlderThan23H2RiskText(bool russian) {
     return russian?
-        L"Ваша Windows старше версии 11 23H2. На ней OpenGlass может нарушать отображение окон, работу Проводника и всего сеанса. OpenGlass будет установлен, но не будет запущен.":
-        L"Your Windows is older than version 11 23H2. On it OpenGlass can break window display, Explorer and the whole session. OpenGlass will be installed but not started.";
+        L"Ваша Windows старше версии 11 23H2. На ней OpenGlass может нарушить отображение окон, работу Проводника или сеанс. После выбранной установки или обновления Setup попытается запустить OpenGlass с заранее включённым сторожем DWM; активный карантин или отказ проверки безопасности может отменить автозапуск. При повторных сбоях сторож попытается остановить OpenGlass и отключить автозапуск. Это снижает риск, но не гарантирует сохранение сеанса.":
+        L"Your Windows is older than version 11 23H2. OpenGlass may disrupt window display, Explorer, or the session. After a selected install or update, Setup attempts to start OpenGlass with the DWM guard armed first; active quarantine or a failed safety check can prevent automatic startup. Repeated crashes trigger the guard to attempt to stop OpenGlass and disable autostart. This reduces risk but cannot guarantee the session will remain available.";
 }
 inline std::wstring KnownPublishedReleaseRiskText(bool russian,unsigned windowsBuild=26300) {
     if(windowsBuild==26200)return russian?

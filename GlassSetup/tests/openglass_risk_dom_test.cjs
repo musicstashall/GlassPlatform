@@ -19,6 +19,12 @@ for(const locale of ['ru','en']){
  assert.ok(!ogAlias.classList.contains('compatibility-risk'));
  assert.ok(!ogAlias.classList.contains('has-warning'));
  assert.ok(d.querySelector('#components-installed-grid [data-product="openglass"]').classList.contains('compatibility-risk'));
+ // Stable offered payload 3.0.2.4276 must not inherit the older installed
+ // release's risk decoration while updating from 3.0.2.3749.
+ const stableUpdate={...og,installed:true,operation:'update',installedPayloadVersion:'3.0.2.3749',
+  targetVersion:'3.0.2.4276',targetPayloadVersion:'3.0.2.4276',compatibilityRisk:false,offerWarning:'',warning:''};
+ send([stableUpdate],locale);
+ assert.ok(!d.querySelector('#components-installed-grid [data-product="openglass"]').classList.contains('compatibility-risk'));
  const resources={id:'openglassResources',title:'Resources',installed:false,checked:false,applySupported:true,dependencyMissing:true,operation:'install'};
  send([resources],locale);
  let resourceCard=d.querySelector('#components-grid [data-product="openglassResources"]');
@@ -38,7 +44,7 @@ for(const locale of ['ru','en']){
  const metadataRetry=forbiddenCard.querySelector('.download-retry');assert.ok(metadataRetry);
  const retryStyle=dom.window.getComputedStyle(metadataRetry);
  assert.equal(retryStyle.left,'50%');assert.equal(retryStyle.top,'50%');
- assert.equal(retryStyle.transform,'translate(-50%,-50%)');assert.equal(retryStyle.width,'38px');
+ assert.equal(retryStyle.transform,'translate(-50%, -50%)');assert.equal(retryStyle.width,'44px');
  assert.ok(forbiddenCard.textContent.includes('403'));
  assert.equal(forbiddenCard.querySelector('.comp-decision').disabled,false);
  const prior=messages.length;metadataRetry.click();assert.equal(messages.at(-1),'metadata-retry:openglass');assert.equal(messages.length,prior+1);
