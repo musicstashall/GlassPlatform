@@ -8,7 +8,8 @@ description: Публикация штатным скриптом после с�
 Для **нового полного комплекта** вся техническая публикация выполняется
 `GlassSetup/scripts/Publish-GlassBundle.ps1`. Не воспроизводить его шаги вручную.
 Применять при явном поручении пользователя выпустить уже собранный комплект.
-Само слияние PR не разрешает публикацию.
+Само слияние PR не разрешает публикацию. Процедура PR и слияния находится только
+в [glass-merge](../glass-merge/SKILL.md); этот скилл не заменяет её ворота.
 
 ## Обязательная сверка документации перед каждой публикацией
 
@@ -86,7 +87,7 @@ description: Публикация штатным скриптом после с�
 
 ## Запуск
 
-См. [GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта](GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта)
+См. [GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта](../../../GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта)
 для полных команд: `-CheckOnly` проверка, затем запуск без флага, параметры
 `-BuildNumber`, `-SummaryFile`, `-PackageDirectory`, `-TargetCommit`.
 Интерактивный вариант: `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
@@ -96,7 +97,7 @@ description: Публикация штатным скриптом после с�
 
 ## Что НЕ делать вручную
 
-См. [GlassSetup/docs/release-publish.md](GlassSetup/docs/release-publish.md) (разделы
+См. [GlassSetup/docs/release-publish.md](../../../GlassSetup/docs/release-publish.md) (разделы
 «Каталог», «Порядок загрузки», «Автоматическая публикация»): не создавать
 черновик/тег через `gh release create`, не загружать файлы по одному, не обходить
 проверки подписей/версий/SHA-256/чистоты дерева/Wiki, не собирать/подписывать/
@@ -127,4 +128,4 @@ Wiki (завершена / нужна синхронизация), а также
 ## Локальное исполнение (Windows)
 
 Полные шаги выполнения на Windows см. в локальном скилле:
-[.kilo/skills/glass-release-local/SKILL.md](.kilo/skills/glass-release-local/SKILL.md)
+[.kilo/skills/glass-release-local/SKILL.md](../../../.kilo/skills/glass-release-local/SKILL.md)
