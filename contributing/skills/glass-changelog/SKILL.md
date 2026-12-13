@@ -1,158 +1,151 @@
 ---
 name: glass-changelog
-description: Ведение Unreleased в Wiki всеми ИИ-агентами: граница релиза, отбор результатов, согласование текста перед слиянием и сверка перед публикацией.
+description: Shared Unreleased maintenance, release boundaries, outcome selection, exact-text approval before merging, and pre-publication review.
 ---
 
-# Unreleased: обязательный порядок для всех агентов
+# Unreleased: mandatory procedure for every agent
 
-Применяется к локальным и облачным агентам, любой IDE и любому модулю.
-Это постоянная инструкция, а не план конкретной задачи.
+Applies to local and cloud agents, every IDE, and every module. These are permanent
+instructions, not a task-specific plan.
 
-## Вход через процедуру слияния
+## Enter through the merge procedure
 
-При запросе PR или слияния сначала перечитать [glass-merge](../glass-merge/SKILL.md).
-Только он определяет ворота слияния, некодовое исключение, согласованное отсутствие
-записи и явный отказ пользователя от неё. Этот скилл описывает содержание журнала,
-а не альтернативную процедуру merge. Не считать последний коммит составом всего PR.
+For a PR or merge request, first reread [glass-merge](../glass-merge/SKILL.md).
+Only that skill defines merge gates, the non-code exception, approved omissions,
+and explicit user exclusions. This skill governs changelog content, not an
+alternative merge procedure. The last commit is not the scope of the entire PR.
 
-Когда по glass-merge запись требуется, готовить её после приёмки работы, при
-подготовке слияния, а не на каждой промежуточной правке. До явного согласования
-точного текста Wiki не менять; согласие на код/план/слияние не заменяет согласование
-текста. Если код изменился и смысл записи больше не соответствует результату,
-согласовать новый текст. Не выдумывать пользу ради обязательного пункта.
+When glass-merge requires an entry, prepare it after user acceptance while
+preparing the merge, not after every intermediate edit. Do not edit Wiki before
+explicit approval of the exact text. Code/plan/merge approval is not text approval.
+If subsequent code changes invalidate the entry's meaning, obtain approval again.
+Do not invent benefits just to fill an entry.
 
-## Где журнал и что можно менять
+## Location and editing scope
 
-Единственный журнал: [Wiki / Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog).
-`Changelog.md` — только оглавление, не место для записей. Новые записи — только
-на странице [Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
-(`Changelog-Unreleased.md`), после единственного служебного маркера `<!-- Unreleased -->`.
-Каждый опубликованный выпуск хранится отдельно: `Changelog-<версия>.md`, например
-`Changelog-2.0.0.0133.md`. Не создавать будущую страницу версии заранее, корневой
-CHANGELOG или второй журнал. Страницы выпущенных версий без отдельного запроса не менять.
-Не складывать историю обратно в оглавление. Сохранять маркер `<!-- releases -->`
-в оглавлении и боковом меню: скрипт добавляет туда ссылки новых выпусков.
+The only changelog is [Wiki / Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog).
+`Changelog.md` is an index, not an entry destination. Add entries only to
+[Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
+(`Changelog-Unreleased.md`), after the single `<!-- Unreleased -->` marker.
+Each published release has `Changelog-<version>.md`, for example
+`Changelog-2.0.0.0133.md`. Do not pre-create future release pages, a root CHANGELOG,
+or a second log. Do not edit published pages without a separate explicit request.
+Do not move detailed history back into the index. Preserve `<!-- releases -->`
+markers in the index and sidebar: publication inserts new links there.
 
-Wiki — отдельный Git-репозиторий `https://github.com/musicstashall/GlassPlatform.wiki.git`.
-Коммит исходников не сохраняет Wiki. Временный клон — только в `.claude/tmp/`,
-удалить после задачи. Сохранять все чужие страницы и записи. Перед push проверить
-diff: только согласованный текст в нужном разделе. Без force-push. При конфликте
-перечитать актуальную страницу; не затирать и не дублировать чужие записи.
-Если новое объединение меняет согласованный смысл — согласовать его заново.
-Если запись не удалось сохранить, честно сообщить и не объявлять цикл завершённым.
+Wiki is a separate Git repository: `https://github.com/musicstashall/GlassPlatform.wiki.git`.
+A source commit does not save Wiki. Put temporary clones only in `.claude/tmp/`
+and remove them after the task. Preserve other pages and entries. Before pushing,
+inspect the diff: only approved text in the intended section. Never force-push.
+On conflicts, reread the current page; do not overwrite or duplicate others' entries.
+If consolidation changes the approved meaning, seek approval again. Report failed
+persistence honestly; do not claim completion.
 
-## Шаг 1. Зафиксировать границу: что ещё НЕ выпущено
+## Step 1. Establish what has NOT been released
 
-1. Получить актуальные опубликованные релизы и теги. Не считать черновик или
-   просто существующий тег опубликованным выпуском. Для обычного нового комплекта
-   определить максимальную опубликованную числовую версию `v2.0.0.NNNN`, а не брать
-   первый элемент ответа API. При неоднозначности канала/версии спросить пользователя.
-2. Разрешить тег этого выпуска в коммит (`git rev-parse <tag>^{commit}`). Это
-   граница опубликованного кода. Не подменять её текущим master, датой файла,
-   TargetCommitish из API без проверки тега или номером локальной сборки.
-3. Для текущей задачи читать **итоговый diff PR относительно его базы**, а не
-   собирать каждое действие из чата. Для проверки, не выпускалось ли это раньше,
-   сопоставить с границей релиза и существующим Unreleased.
-4. Для первоначального наполнения или аудита всего Unreleased смотреть разницу
-   `<последний опубликованный тег>.. <целевой коммит выпуска>` и итоговые файлы.
-   История коммитов — навигация, не доказательство текущего поведения.
-5. Если нет доступа к релизам/тегу, история неполная или граница неясна — остановиться
-   с конкретным вопросом. **Не сканировать всю историю проекта «на всякий случай».**
+1. Retrieve current published releases and tags. A draft or an existing tag alone
+   is not a published release. For a normal bundle, identify the highest published
+   numeric `v2.0.0.NNNN` version, not the first API result. Ask if channel/version is ambiguous.
+2. Resolve that release's tag to a commit: `git rev-parse <tag>^{commit}`. This is
+   the published-code boundary. Do not substitute current master, file dates,
+   an unchecked API TargetCommitish, or a local build number.
+3. For the current task, inspect the **final PR diff against its base**, not every
+   action in the chat. Compare against the release boundary and existing Unreleased
+   to determine whether an outcome has already shipped.
+4. For initial population or a full Unreleased audit, inspect
+   `<last-published-tag>..<target-release-commit>` and final files. Commit history
+   helps navigation; it is not proof of current behavior.
+5. If releases/tags are inaccessible, history is incomplete, or the boundary is
+   unclear, stop with a specific question. **Do not scan all project history just in case.**
 
-Не переносить заново возможности из уже опубликованных версий. Старый баг может
-быть исправлен сейчас: записывать новое исправление, а не старую возможность.
-Номер собранных файлов сам по себе не доказывает факт публикации.
+Do not re-list shipped features. An old bug may be fixed now: describe the new
+fix, not the old feature. Artifact version numbers alone do not prove publication.
 
-## Шаг 2. Собрать только итоговые, подтверждённые результаты
+## Step 2. Collect only final, supported outcomes
 
-Для каждого кандидата ответить себе:
+For every candidate, establish:
 
-- Какой пользовательский сценарий, компонент и условия затронуты?
-- Что было не так и как теперь должно работать? Для функции — что стало доступно?
-- Присутствует ли это в итоговом коде, а не только в раннем коммите/плане?
-- Чем подтверждено: приёмкой, тестом, проверкой реализации? Какие ограничения остались?
-- Не отменено ли исправление последующими правками? Нет ли уже такого пункта?
+- Which user scenario, component, and conditions are affected?
+- What was wrong and how does it work now? For a feature, what became available?
+- Is it present in the final code, not just an earlier commit or plan?
+- What supports it: acceptance, tests, implementation review? What limitations remain?
+- Was it reverted by later edits? Does an equivalent entry already exist?
 
-Один результат — один пункт. Несколько попыток исправления одного бага объединить
-в один итог. Общий эффект для нескольких компонентов группировать вместе; разные
-условия/ограничения не смешивать. Тест на исходники не называть проверкой в Windows.
-Не выдавать намерение, частичное исправление или непроверенное обещание за результат.
+One outcome per bullet. Consolidate repeated attempts at fixing the same bug into
+one final result. Group shared effects across components, but do not conflate
+different conditions or limitations. Source tests are not Windows validation.
+Do not present intentions, partial fixes, or unverified promises as completed results.
 
-## Шаг 3. Отобрать и сгруппировать
+## Step 3. Select and group
 
-Обычные группы: `### Добавлено`, `### Исправлено и улучшено`,
-`### Совместимость и ограничения`. Добавлять только непустые нужные группы.
-Значимые изменения установки/обновления можно объединить под `### Установка и обновление`.
+Typical groups: `### Added`, `### Fixed and improved`, and
+`### Compatibility and limitations`. Include only relevant nonempty groups.
+Significant installation/update outcomes may use `### Installation and updates`.
 
-Журнал — не протокол работы агента, не git log и не список PR/файлов.
-Не заносить отдельными пунктами:
+The changelog is not an agent activity log, git log, or list of PRs/files.
+Do not add standalone entries such as:
 
-- «внесена правка в документацию», «обновлён README», «добавлено правило для ИИ»;
-- «написан новый скрипт», «создан класс/файл», «переименована переменная»;
-- «добавлены тесты», «выполнен push», «слит PR», «убраны временные файлы»;
-- промежуточные решения, неудачные попытки, планы и переписку о реализации.
+- "edited documentation", "updated README", "added an AI rule";
+- "wrote a script", "created a class/file", "renamed a variable";
+- "added tests", "pushed commits", "merged PR", "removed temporary files";
+- intermediate solutions, failed attempts, plans, or implementation discussions.
 
-Документация, тесты и скрипты могут сопровождать значимый результат, но сами по себе
-не делают его записью для пользователя. Инфраструктурные изменения допустимы,
-если существенно меняют реальный процесс сборки/доставки/диагностики: описать
-**эффект**, а не имя нового инструмента. Чистый внутренний рефакторинг не называть
-ускорением, повышением надёжности или исправлением без оснований.
+Documentation, tests, and scripts may support a meaningful outcome, but do not
+make one by themselves. Infrastructure entries are appropriate when they materially
+change the actual build, delivery, or diagnostic workflow: describe the **effect**,
+not the new tool's filename. Do not call internal refactoring a performance,
+reliability, or bug fix without evidence.
 
-Примеры:
-
-| Плохо | Хорошо, если подтверждено |
+| Poor entry | Appropriate entry, if supported |
 |---|---|
-| Исправлен InstallEngine.cpp, добавлен тест | После сетевой ошибки загрузку пакета можно повторить без перезапуска установщика. |
-| Записан новый скрипт символов | Символы отладки платформы доступны отдельными необязательными пакетами x64 и x86. |
-| Рефакторинг и улучшение стабильности | При отмене обновления восстанавливается предыдущий комплект, а не смесь версий. |
-| Добавлена инструкция публикации | Пропустить как самостоятельный пункт; значимый эффект автоматизации описать отдельно, если он есть. |
+| Changed InstallEngine.cpp and added a test | Package downloads can be retried after a network failure without restarting Setup. |
+| Added a symbol script | Platform debug symbols are available as optional x64 and x86 packages. |
+| Refactoring and stability improvements | Cancelling an update restores the previous bundle instead of leaving mixed versions. |
+| Added publication instructions | Omit as a standalone entry; describe a meaningful automation outcome separately if one exists. |
 
-Писать по-русски, коротко, конкретно. Указать Windows/архитектуру/режим, когда это
-важно. Не обещать «исправлены все проблемы». Сохранять существенные предупреждения.
-Изменения OpenGlass/SecureUxTheme не приписывать платформе: отделять поведение нашей
-интеграции от исправлений авторов стороннего продукта.
+Write concise, specific English. Include Windows version, architecture, or mode
+when relevant. Do not promise "all issues fixed". Retain important warnings.
+Do not attribute OpenGlass/SecureUxTheme changes to the platform: distinguish our
+integration behavior from the third-party authors' fixes.
 
-## Шаг 4. Согласовать и записать при подготовке слияния
+## Step 4. Approve and save during merge preparation
 
-Если [glass-merge](../glass-merge/SKILL.md) определил, что запись требуется:
+If [glass-merge](../glass-merge/SKILL.md) determines that an entry is required:
 
-1. Проверить финальный diff и актуальный Unreleased.
-2. Показать пользователю **точный предлагаемый текст** и явно перечислить, какие
-   существующие пункты заменяются/объединяются/удаляются.
-3. Спросить: «Согласуете этот текст для Unreleased?» Дождаться явного согласия.
-   Не считать молчание или просьбу продолжить другую работу согласием.
-4. Записать только согласованное. Не добавлять «заодно» другие найденные изменения.
-   Если код или смысл изменились после согласования — повторно согласовать текст.
-5. Проверить и отправить Wiki, подтвердить сохранение и вернуться в glass-merge
-   для оставшихся ворот. Ошибка сохранения не считается выполнением записи.
+1. Check the final diff and current Unreleased.
+2. Show the **exact proposed text** and identify entries being replaced, combined, or removed.
+3. Ask whether the user approves that text for Unreleased. Wait for explicit
+   approval; silence or a request to continue another task is not approval.
+4. Save only approved text. Do not add unrelated discoveries. Reapprove if code
+   or meaning changes after approval.
+5. Inspect and push Wiki, verify persistence, then return to glass-merge for the
+   remaining gates. A failed save does not satisfy this step.
 
-Согласование правил ведения журнала не является согласованием будущих записей.
+Approval of changelog rules does not approve future entries.
 
-## Шаг 5. Обязательный аудит ПЕРЕД КАЖДОЙ публикацией
+## Step 5. Mandatory audit BEFORE EVERY publication
 
-Запрос «опубликуй» не означает «поверь старому Unreleased». Сначала:
+A publication request does not mean trusting old Unreleased text. First:
 
-1. Сверить **каждый пункт** с целевым коммитом выпуска и границей последнего
-   опубликованного тега. Не ограничиваться diff последнего PR.
-2. Найти дубликаты уже выпущенного, отменённые изменения, регрессии, изменившийся
-   смысл и обещания, которых нет в выпускаемом коде. Проверить, что принятые и
-   согласованные результаты не потерялись. Отдельно проверить ограничения.
-3. При расхождении показать предлагаемые исправления пользователю, согласовать
-   точный новый текст, обновить Wiki. До устранения расхождений не публиковать.
-   При сомнениях запросить проверку, а не молча удалить пункт или написать «исправлено».
-4. Подготовить из проверенного журнала краткое резюме Releases (2–5 пунктов),
-   оставить важные предупреждения прямо в резюме и согласовать его текст.
-5. Только затем перейти к скиллу [glass-release](../glass-release/SKILL.md).
+1. Check **every entry** against the target release commit and last published tag.
+   Do not limit the review to the latest PR.
+2. Find duplicates of shipped work, reversions, regressions, changed meanings,
+   and promises not implemented in the release code. Check that accepted, approved
+   outcomes have not been lost. Review limitations separately.
+3. Show discrepancies and exact proposed corrections to the user, obtain approval,
+   then update Wiki. Do not publish with unresolved discrepancies. When uncertain,
+   request verification instead of silently deleting an entry or declaring a fix.
+4. Prepare and approve a short Releases summary of 2–5 bullets from the verified
+   log. Keep important warnings directly in the summary.
+5. Only then proceed to [glass-release](../glass-release/SKILL.md).
 
-Скрипт проверяет структуру и наличие текста, **не правдивость обещаний**.
-Аудит содержимого — обязанность агента. После публикации не переименовывать
-Unreleased вручную: скрипт создаёт отдельную страницу версии, очищает страницу
-Unreleased и обновляет оглавление с боковым меню одним коммитом с защитой от
-параллельных правок. В релизе ссылка ведёт на страницу, не на якорь оглавления.
+The script validates structure and text presence, **not the truth of claims**.
+The content audit is the agent's responsibility. Do not manually rename Unreleased
+after publication: the script creates the version page, clears Unreleased, and
+updates the index/sidebar in one commit with concurrent-edit protection.
+Release links point to individual pages, not index anchors.
 
-GitHub Wiki не поддерживает пользовательский CSS для размера шрифта. Использовать
-обычные Markdown-списки и подзаголовки; не оборачивать текст в `sub`/`sup` ради
-мелкого шрифта и не добавлять фильтруемые HTML-стили.
-
-Название страницы уже отображает GitHub Wiki: не дублировать его заголовком в тексте.
-На Unreleased сохранять невидимый маркер `<!-- Unreleased -->`; это не видимый заголовок.
+GitHub Wiki does not support custom font-size CSS. Use normal Markdown lists and
+subheadings; do not misuse `sub`/`sup` for small text or add filtered HTML styles.
+GitHub already displays the page title: do not duplicate it in the body.
+Preserve the invisible `<!-- Unreleased -->` marker; it is not a visible heading.

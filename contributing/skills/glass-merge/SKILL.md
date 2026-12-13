@@ -1,152 +1,152 @@
 ---
 name: glass-merge
-description: Обязательная общая процедура по запросу PR, подготовки или выполнения слияния: весь diff, ворота Unreleased, очистка, проверки, CI и подтверждение MERGED.
+description: Mandatory shared PR and merge procedure covering the full diff, Unreleased approval, cleanup, checks, CI, and MERGED verification.
 ---
 
-# PR и слияние: единая процедура для всех агентов
+# PRs and merges: one procedure for every agent
 
-Общий скилл для локальных и облачных агентов независимо от IDE. Каноническая
-версия хранится здесь, в Git; локальные симлинки — только точки подключения.
-Не менять их и не создавать независимые копии правил. Если локальный скилл
-недоступен, читать этот файл напрямую, а не действовать по памяти.
+This skill applies to local and cloud agents, regardless of IDE. The canonical
+version is tracked here in Git; local symlinks are entry points only. Do not
+modify those connections or create independent copies of the rules. If a local
+skill is unavailable, read this file directly rather than acting from memory.
 
-## Когда читать и что разрешено
+## When to read and what is authorized
 
-**При каждом запросе «PR», «подготовь слияние», «слей», «PR и слияние» перечитать
-этот файл с диска ДО действий с PR.** Не полагаться на память предыдущего диалога.
-Ссылка из AGENTS.md обязательна к исполнению, даже если среда не обнаружила скилл.
+**On every request to create a PR, prepare a merge, merge, or create and merge a
+PR, reread this file from disk BEFORE PR operations.** Do not rely on a previous
+conversation. The AGENTS.md link is mandatory even if skill discovery missed it.
 
-Запрос только PR разрешает создать PR, но не слить его. Подготовка не разрешает
-само слияние. Прямой запрос слияния разрешает его выполнение без повторного
-вопроса «точно слить?», но не отменяет ни одни ворота ниже. Если недостаёт
-согласования Unreleased, задать именно вопрос о тексте, а не о слиянии.
-Согласование плана/кода/инструкций не равно разрешению слить PR или выпустить релиз.
+A PR-only request authorizes creation, not merging. Preparation does not authorize
+merging. An explicit merge request authorizes the operation without asking again
+whether to merge, but does not waive any gate below. If Unreleased approval is
+missing, ask about the exact text, not about permission to merge again. Approval
+of a plan, code, or instructions is not permission to merge or publish a release.
 
-При запросе только PR выполнить доступные подготовительные проверки, создать PR
-и явно сообщить о незакрытых воротах. Создание PR не подтверждает готовность к
-слиянию. При последующем запросе слияния пройти процедуру заново.
+For a PR-only request, perform available preparation checks, create the PR, and
+explicitly report open gates. PR creation does not establish merge readiness.
+Repeat this procedure when a subsequent merge request arrives.
 
-## 1. Установить границы и проверить ВЕСЬ итоговый diff
+## 1. Establish scope and inspect the ENTIRE final diff
 
-- Проверить текущую ветку, рабочее дерево и запрос пользователя. Не переключать
-  ветку и не затрагивать чужие незакоммиченные изменения.
-- Получить актуальные base/head нужного PR; если PR ещё нет — определить целевую
-  ветку и базу сравнения. Проверить весь PR diff (например, `git diff <base>...<head>`),
-  список файлов и локальные несохранённые изменения. Если база/история недоступны,
-  не гадать: получить недостающую историю или остановиться с конкретным вопросом.
-- Прочитать содержание diff, не только stat. Последний коммит, заголовок PR,
-  расширения файлов и факт прошлой приёмки не определяют состав всего PR.
-- Зафиксировать проверяемый SHA head. Если head или база изменилась, перепроверить
-  затронутые выводы и применимость проверок до слияния.
+- Check the current branch, working tree, and user request. Do not switch branches
+  or interfere with someone else's uncommitted changes.
+- Obtain the PR's current base/head. If no PR exists, establish the target branch
+  and comparison base. Inspect the full PR diff, for example
+  `git diff <base>...<head>`, its file list, and uncommitted local changes. If the
+  base/history is unavailable, retrieve it or stop with a specific question.
+- Read the diff, not just its statistics. The last commit, PR title, file
+  extensions, and earlier acceptance do not establish the scope of the full PR.
+- Record the head SHA under review. If head or base changes, recheck affected
+  conclusions and the applicability of previous checks before merging.
 
-## 2. Обязательные ворота Unreleased
+## 2. Mandatory Unreleased gate
 
-Выбрать ровно одно основание по **всему** diff:
+Choose exactly one basis using the **entire** diff:
 
-| Состав/решение | Что сделать до слияния |
+| Scope or decision | Required action before merging |
 |---|---|
-| Только документация, скиллы, инструкции и прочие некодовые изменения без изменения поведения продукта, сборки, установки или публикации | Не писать Unreleased, не спрашивать согласование отсутствия записи. По первому запросу слияния продолжить остальные проверки. |
-| Кодовый или смешанный PR | После приёмки работы предложить точный итоговый текст, дождаться явного согласования и сохранить его в Wiki. |
-| Изменения кода полностью внутренние, достойной записи нет | Объяснить это и получить явное согласование отсутствия записи. Не выдумывать пользу. |
-| Пользователь явно решил не включать именно эти изменения в историю | Не добавлять запись, указать это решение как основание и продолжить проверки. Не распространять отказ на другие задачи. |
+| Documentation, skills, instructions, and other non-code files only, with no product, build, installation, or publication behavior changes | Do not write Unreleased or request approval to omit an entry. Continue the remaining checks on the first merge request. |
+| Code or mixed PR | After user acceptance, propose the exact final entry, obtain explicit approval, and save it to Wiki. |
+| Entirely internal code changes with no worthwhile entry | Explain why and obtain explicit approval to omit the entry. Do not invent benefits. |
+| The user explicitly excludes these particular changes from history | Do not add an entry. Record that decision as the basis and continue checks; do not extend it to other tasks. |
 
-Исполняемые скрипты, тестовый код, конфигурация, ресурсы и проекты сборки,
-меняющие поведение, не являются документацией из-за названия. Смешанный PR
-не подпадает под некодовое исключение. При сомнении изучить diff глубже.
+Executable scripts, test code, configuration, resources, and build projects that
+change behavior are not documentation merely because of their names. Mixed PRs
+do not qualify for the non-code exception. Investigate the diff when in doubt.
 
-Для записи использовать [glass-changelog](../glass-changelog/SKILL.md):
+Use [glass-changelog](../glass-changelog/SKILL.md) when an entry is required:
 
-1. Убедиться, что работа принята пользователем. Проверить актуальный Unreleased.
-2. Показать **точный текст**, включая замены/объединения/удаления существующих пунктов.
-3. Дождаться явного согласования этого текста. «Слей», «продолжай», приёмка кода,
-   одобрение плана и старое согласование другой формулировки его не заменяют.
-4. До согласования Wiki не менять и слияние не выполнять. Задать конкретный вопрос
-   и остановиться, не переходить к команде merge.
-5. Записать только согласованное, проверить diff Wiki, отправить его и подтвердить
-   сохранение. Коммит исходников не сохраняет отдельный Wiki-репозиторий.
-   Если Wiki недоступна или push не прошёл — слияние отложить, сообщить причину.
-6. Если после согласования изменился смысл результата, заново согласовать текст.
-   После возобновления работы не считать прежнюю проверку актуальной автоматически.
+1. Confirm user acceptance of the work. Read the current Unreleased page.
+2. Show the **exact text**, including replacements, consolidations, and deletions.
+3. Wait for explicit approval of that text. A merge/continue request, acceptance
+   of code, plan approval, or approval of a different wording is not sufficient.
+4. Before approval, do not edit Wiki or merge. Ask a specific question and stop;
+   do not proceed to the merge command.
+5. Save only approved text, inspect the Wiki diff, push, and verify persistence.
+   A source commit does not save the separate Wiki repository. If Wiki is
+   inaccessible or its push fails, postpone merging and explain the reason.
+6. If the outcome's meaning changes after approval, obtain approval again. After
+   resuming work, do not assume earlier validation is still current.
 
-Если PR заблокирован после записи, сообщить: запись Wiki сохранена, код ещё не
-слит. Не редактировать старые опубликованные версии и не переносить Unreleased
-под номер будущего выпуска: это отдельная процедура публикации.
+If the PR is blocked after the entry is saved, report that Wiki was updated but
+code was not merged. Do not edit historical releases or move Unreleased under a
+future version: that belongs to the separate publication procedure.
 
-## 3. Предслиятельная очистка и документация
+## 3. Pre-merge cleanup and documentation
 
-Без дополнительного напоминания:
+Without waiting for a reminder:
 
-- Просмотреть весь diff и созданные агентом файлы, включая игнорируемые. Удалить
-  временные скрипты, макеты, планы, историю шагов, промежуточные отчёты и артефакты.
-  Не удалять пользовательские данные, симлинки общих скиллов, локальные настройки,
-  рабочие ресурсы, постоянные тесты и необходимые логи. Не применять слепой
-  `git clean -fdx` ко всему репозиторию. Детали: [repo-hygiene](../../repo-hygiene.md).
-- Остановить запущенные агентом временные предпросмотры и удалить их артефакты.
-  Платформу не запускать/не останавливать, пользовательские процессы не трогать.
-- Убрать временную диагностику, экспериментальные обходы и отладочный код, но
-  сохранить необходимые проверки безопасности и штатные сообщения об ошибках.
-- Привести документацию к итоговой реализации. Удалить из постоянных инструкций
-  устаревшие планы и промежуточные решения; сохранить архитектурные основания и
-  честные ограничения проверок. Замороженные зоны без разрешения не редактировать.
+- Inspect the full diff and agent-created files, including ignored artifacts.
+  Remove temporary scripts, mockups, plans, step histories, intermediate reports,
+  and generated scratch files. Preserve user data, shared-skill symlinks, local
+  settings, working resources, permanent tests, and necessary logs. Do not blindly
+  run `git clean -fdx` over the repository. See [repo-hygiene](../../repo-hygiene.md).
+- Stop temporary previews started by the agent and remove their artifacts. Do not
+  start/stop the platform or interfere with user processes.
+- Remove temporary diagnostics, experimental workarounds, and debugging code;
+  retain security checks and required operational error messages.
+- Reconcile documentation with the final implementation. Remove obsolete plans
+  and intermediate solutions from permanent instructions; preserve architectural
+  rationale and honest testing limitations. Do not edit frozen areas without permission.
 
-## 4. Проверки, сохранение и PR
+## 4. Checks, persistence, and PR
 
-- Выполнить применимые к diff проверки и `git diff --check` (в том числе всего PR).
-  Документация: UTF-8, ссылки, непротиворечивость правил. Код: профильные тесты и
-  доступная сборка. Не выдавать source-contract тест за проверку Windows/GUI.
-- Исправить относящиеся к задаче ошибки. Не маскировать ненулевой код команды.
-  Незапущенную проверку и её причину сообщить явно. При неизвестном влиянии
-  провала на безопасность слияния остановиться и запросить решение.
-- Закоммитить необходимые изменения и отправить в текущую ветку; если правок
-  очистки нет, пустой коммит не нужен. Проверить чистоту дерева и совпадение
-  отправленного SHA с head PR. Чужие изменения не включать в коммит молча.
-- Создать/обновить PR с верными base/head и честным описанием объёма, проверок и
-  ограничений. Проверить актуальные CI, reviews, конфликты и ограничения GitHub.
-- Обязательные pending/failed checks, конфликты и блокировки не обходить. Pending
-  дождаться; failures исследовать. Отсутствие checks не называть успешным CI,
-  сбой внешнего сервиса не называть найденной ошибкой кода. Не использовать admin
-  bypass или снимать защиты. Если состояние не позволяет слияние — сообщить причину.
+- Run checks applicable to the diff and `git diff --check`, including the whole
+  PR. For documentation, check UTF-8, links, and rule consistency. For code, run
+  relevant tests and available builds. A source-contract test is not Windows/GUI validation.
+- Fix relevant failures. Do not mask command failure exit codes. Report skipped
+  checks and reasons. If the impact of a failure on merge safety is unknown,
+  stop and ask for a decision.
+- Commit necessary changes and push the current branch; no empty cleanup commit
+  is needed. Check tree cleanliness and that the pushed SHA matches the PR head.
+  Do not silently commit other people's changes.
+- Create/update the PR with correct base/head, scope, checks, and limitations.
+  Inspect current CI, reviews, conflicts, and GitHub restrictions.
+- Do not bypass required pending/failed checks, conflicts, or merge restrictions.
+  Wait for pending checks and investigate failures. No checks is not successful
+  CI; an external-service failure is not a code finding. Do not use admin bypass
+  or remove protection. Report the blocker if merging is not allowed.
 
-## 5. Обязательный отчёт ПЕРЕД командой merge
+## 5. Mandatory report BEFORE the merge command
 
-Кратко сообщить пользователю (это не повторный запрос разрешения):
+Briefly tell the user (this is not another request for merge permission):
 
-- номер PR, base/head и проверенный SHA;
-- категория всего diff: некодовый / кодовый / смешанный;
-- основание Unreleased: согласованный текст и сохранённая Wiki / согласованное
-  отсутствие / некодовое исключение / явный отказ пользователя от записи;
-- результат очистки, документации, проверок, push и актуальное состояние CI;
-- известные ограничения и незавершённые проверки.
+- PR number, base/head, and checked SHA;
+- entire-diff category: non-code, code, or mixed;
+- Unreleased basis: approved text saved to Wiki, approved omission, non-code
+  exception, or explicit user exclusion;
+- cleanup, documentation, checks, push results, and current CI status;
+- known limitations and outstanding checks.
 
-Если хотя бы одни обязательные ворота не закрыты, **не выполнять слияние**.
-Отчёт — проверяемые факты, а не шаблон «всё готово». Файл отчёта в репозитории
-создавать не нужно. После новых изменений актуализировать отчёт и проверки.
+If any mandatory gate remains open, **do not merge**. Report verifiable facts, not
+an automatic "everything ready" statement. Do not create a report file in the
+repository. Refresh the report and checks after further changes.
 
-## 6. Слияние и подтверждение
+## 6. Merge and verify
 
-Только после всех ворот и при разрешении пользователя выполнить слияние нужного
-PR по явному номеру. В Arena — `gh pr merge <номер> --merge` (либо явно выбранная
-допустимая стратегия). Не подменять это локальным merge/push в целевую ветку.
-Не использовать `--auto`, не скрывать exit code; команда merge должна быть
-последней в цепочке, без пайпа/редиректа и операторов, маскирующих ошибку.
+Only after all gates and user authorization, merge the intended PR by explicit
+number. In Arena use `gh pr merge <number> --merge`, or an explicitly selected
+permitted strategy. Do not substitute a local merge/push to the target branch.
+Do not use `--auto` or hide the exit code. The merge command must be last in the
+command chain, without a pipe, redirection, or operators that mask failure.
 
-Проверить через GitHub состояние **MERGED** и SHA коммита слияния. Успех создания
-PR, push, отсутствие вывода или принятие команды не заменяют этой проверки.
-В финале сообщить ссылку PR, SHA слияния, результат очистки/проверок и ограничения.
-Слияние не разрешает публикацию релиза: для неё отдельный запрос и
-[glass-release](../glass-release/SKILL.md).
+Verify **MERGED** status and the merge commit SHA through GitHub. PR creation,
+push success, empty output, or command acceptance does not replace verification.
+Finally report the PR link, merge SHA, cleanup/check results, and limitations.
+Merging does not authorize release publication: that requires a separate request
+and [glass-release](../glass-release/SKILL.md).
 
-## Контрольные сценарии применения
+## Decision scenarios
 
-| Ситуация | Правильное действие |
+| Situation | Correct action |
 |---|---|
-| Весь PR — только документация | Очистка/проверки, без записи и вопроса о ней; слить по запросу. |
-| Код и документация | Ворота согласования Unreleased обязательны. |
-| Последний коммит — README, но ранее в PR менялся код | Оценить весь diff; некодовое исключение не применять автоматически. |
-| Есть разрешение слить, но текст не согласован | Показать текст и остановиться до ответа. |
-| Текст согласован, затем реализация изменилась | Проверить смысл; при изменении согласовать заново. |
-| Пользователь явно отказался от записи этих изменений | Не писать Wiki; остальные ворота сохраняются. |
-| Wiki недоступна, запись обязательна | Остановиться, не объявлять запись сохранённой. |
-| Обязательный CI упал или ещё идёт | Не сливать, не обходить; разобраться/дождаться. |
-| Windows-проверка не запускалась | Явно указать, оценить риск; при обязательности/неясном риске остановиться, не объявлять PASS. |
-| Запрошен только PR | Создать PR, сообщить оставшиеся ворота; не сливать. |
+| Entire PR is documentation only | Clean/check; no entry or omission question; merge when requested. |
+| Code and documentation | Unreleased approval gate applies. |
+| Last commit is README, but earlier PR changes include code | Assess the entire diff; do not automatically apply the non-code exception. |
+| Merge is authorized, text is not approved | Propose exact text and stop for approval. |
+| Approved text, then implementation changes | Recheck meaning and request approval again if changed. |
+| User explicitly excludes these changes from history | Do not write Wiki; all remaining gates apply. |
+| Wiki unavailable and an entry is required | Stop; do not claim persistence. |
+| Required CI fails or is pending | Do not merge or bypass; investigate or wait. |
+| Windows check was not run | Report it, assess risk; stop if required or risk is unclear; do not claim PASS. |
+| Only a PR was requested | Create it and report open gates; do not merge. |
