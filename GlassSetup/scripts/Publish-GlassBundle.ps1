@@ -67,15 +67,19 @@ function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePat
 }
 if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows (MSI inspection and Authenticode required).' }
 Get-Command gh, git, powershell.exe, curl.exe -ErrorAction Stop | Out-Null
-if (-not $BuildNumber) { $BuildNumber = Read-Host 'Build number (e.g. 132 or 2.0.0.0132)' }
-$BuildNumber = $BuildNumber.Trim()
-if ($BuildNumber -match '^\d{1,5}$') {
-    $BuildNumber = '2.0.0.{0:D4}' -f [int]$BuildNumber
+. (Join-Path $PSScriptRoot 'PublishVersion.ps1')
+if ($PSBoundParameters.ContainsKey('BuildNumber')) {
+    $BuildNumber = Resolve-GlassPublishVersion -Value $BuildNumber
+} else {
+    $BuildNumber = Read-GlassPublishCounter -Root $root
+    if (-not $CheckOnly) {
+        $answer = Read-Host "Bundle version [$BuildNumber]: Enter to accept, or type another build/version (Ctrl+C to cancel)"
+        if (-not [string]::IsNullOrWhiteSpace($answer)) {
+            $BuildNumber = Resolve-GlassPublishVersion -Value $answer
+        }
+    }
 }
-$numberMatch = [regex]::Match($BuildNumber, '^2\.0\.0\.(\d{4,5})$')
-if (-not $numberMatch.Success -or [int]$numberMatch.Groups[1].Value -gt 65535 -or [int]$numberMatch.Groups[1].Value -lt 1) {
-    throw 'Expected build 1..65535 or full version 2.0.0.NNNN.'
-}
+Write-Host "Selected bundle version: $BuildNumber"
 $tag = "v$BuildNumber"
 $version = [version]$BuildNumber
 $directory = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
@@ -158,7 +162,6 @@ try {
     $hashes = @{}
     foreach ($file in $allFiles) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash }
     if ($CheckOnly) { Write-Host 'Checks passed. Nothing uploaded.'; return }
-    if ((Read-Host "Type $tag to publish this complete bundle") -cne $tag) { throw 'Publication cancelled.' }
     Invoke-Gh @('release','create',$tag,'--repo',$repo,'--target',$sha,'--draft','--title',"GlassPlatform $BuildNumber",'--notes-file',$notesPath) | Out-Host
     $created = $true
     $releaseId = [long](Invoke-Gh @('api',"repos/$repo/releases/tags/$tag",'--jq','.id'))
