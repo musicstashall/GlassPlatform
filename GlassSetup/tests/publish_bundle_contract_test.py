@@ -22,7 +22,7 @@ class PublishBundleContract(unittest.TestCase):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
         self.assertIn("$PSBoundParameters.ContainsKey('BuildNumber')", source)
         self.assertIn('Read-GlassPublishCounter -Root $root', source)
-        self.assertEqual(source.count('Read-Host'), 1)
+        self.assertEqual(source.count('Read-Host'), 2)  # Version selection and destructive replacement only
         prompt = source.index('$answer = Read-Host')
         self.assertLess(source.index('if (-not $CheckOnly)'), prompt)
         self.assertIn('if (-not [string]::IsNullOrWhiteSpace($answer))', source)
@@ -34,6 +34,25 @@ class PublishBundleContract(unittest.TestCase):
         self.assertNotIn('WriteAllText', helper)
         self.assertNotIn('Set-Content', helper)
         self.assertIn('65535', helper)
+
+    def test_confirmed_replacement_after_validation(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        delete = source.index("'--method','DELETE'")
+        self.assertLess(source.index('if ($CheckOnly)'), delete)
+        self.assertLess(source.index('Get-FileHash'), delete)
+        self.assertLess(source.index('$confirmDelete = Read-Host'), delete)
+        self.assertLess(source.index("$confirmDelete.Trim() -ine 'y'"), delete)
+        self.assertLess(source.index('-cne $replacementSnapshot'), delete)
+        self.assertLess(delete, source.index("Invoke-Gh @('release','create'"))
+        self.assertIn('$null -eq $replacement -and -not $hasExistingTag -and $existing -match', source)
+        self.assertIn('[version]$Matches[1] -lt $version', source)
+        self.assertIn('Existing tag points to a different commit', source)
+        self.assertNotIn('git/refs/tags/', source)
+        self.assertNotIn("'--cleanup-tag'", source)
+        self.assertIn('$newRelease = Get-ExistingRelease -TagName $tag', source)
+        self.assertNotIn('"repos/$repo/releases/tags/$tag"', source)
+        self.assertIn('if ($reuseWikiPage)', source)
+        self.assertIn('Existing version Wiki page retained; Unreleased unchanged.', source)
 
     def test_unreleased_contract(self):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()

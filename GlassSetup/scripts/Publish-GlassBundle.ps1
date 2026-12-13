@@ -29,6 +29,21 @@ function Invoke-Git([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "git failed: $($Arguments -join ' ')" }
     return $result
 }
+function Get-ExistingRelease([string]$TagName) {
+    # Drafts may return 404 from releases/tags; resolve their ID through the list.
+    # Avoid embedded native-argument quotes, which Windows PowerShell 5.1 can strip.
+    $rows = @(Invoke-Gh @('api','--paginate',"repos/$repo/releases?per_page=100",'--jq','.[] | [.id, .tag_name] | @tsv'))
+    $ids = @($rows | ForEach-Object {
+        $fields = $_ -split "`t", 2
+        if ($fields.Count -eq 2 -and $fields[1] -ceq $TagName) {
+            if ($fields[0] -notmatch '^\d+$') { throw 'Invalid release ID from GitHub.' }
+            $fields[0]
+        }
+    })
+    if ($ids.Count -gt 1) { throw 'Multiple releases match the selected tag.' }
+    if ($ids.Count -eq 0) { return $null }
+    return ((Invoke-Gh @('api',"repos/$repo/releases/$($ids[0])")) -join "`n") | ConvertFrom-Json
+}
 function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePath) {
     $name = [IO.Path]::GetFileName($Path)
     $url = "https://uploads.github.com/repos/$repo/releases/$ReleaseId/assets?name=$([uri]::EscapeDataString($name))"
@@ -97,14 +112,29 @@ Invoke-Gh @('api', "repos/$repo/commits/$sha", '--jq', '.sha') | Out-Null
 $releases = (Invoke-Gh @('api', '--paginate', "repos/$repo/releases?per_page=100", '--jq', '.[].tag_name'))
 $publishedReleases = (Invoke-Gh @('api', '--paginate', "repos/$repo/releases?per_page=100", '--jq', '.[] | select(.draft == false) | .tag_name'))
 $tags = (Invoke-Gh @('api', '--paginate', "repos/$repo/git/matching-refs/tags/", '--jq', '.[].ref'))
-if ($tag -in @($releases) -or "refs/tags/$tag" -in @($tags)) { throw "Tag/release $tag already exists; this script never overwrites releases." }
+$replacement = Get-ExistingRelease -TagName $tag
+$replacementSnapshot = ''
+if ($null -ne $replacement) {
+    $replacementSnapshot = $replacement | ConvertTo-Json -Depth 100 -Compress
+    Write-Warning "Existing release: $($replacement.html_url); draft=$($replacement.draft); assets=$(@($replacement.assets).Count). Replacement requires deletion approval."
+}
+$hasExistingTag = "refs/tags/$tag" -in @($tags)
+if ($hasExistingTag) {
+    $tagSha = (Invoke-Gh @('api',"repos/$repo/commits/$tag",'--jq','.sha')).Trim()
+    if ($tagSha -ne $sha) { throw 'Existing tag points to a different commit. Tags are never moved or deleted; select the correct TargetCommit.' }
+}
 $previousTag = ''
 $previousVersion = [version]'0.0.0.0'
+$makeLatest = 'true'
 foreach ($existing in @($releases)) {
-    if ($existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $version) {
+    if ($existing -eq $tag) { continue }
+    if ($existing -in @($publishedReleases) -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt $version) {
+        $makeLatest = 'false'
+    }
+    if ($null -eq $replacement -and -not $hasExistingTag -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $version) {
         throw "New version must be newer than existing release $existing."
     }
-    if ($existing -in @($publishedReleases) -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt $previousVersion) {
+    if ($existing -in @($publishedReleases) -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -lt $version -and [version]$Matches[1] -gt $previousVersion) {
         $previousVersion = [version]$Matches[1]
         $previousTag = $existing
     }
@@ -123,16 +153,23 @@ try {
     # Validation is read-only; Wiki finalization runs only after public release.
     $wikiDirectory = Join-Path $work 'wiki'
     Invoke-Git @('clone','--quiet','--depth','1','https://github.com/musicstashall/GlassPlatform.wiki.git',$wikiDirectory) | Out-Host
-    $wikiPath = Join-Path $wikiDirectory 'Changelog-Unreleased.md'
-    if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Unreleased page is missing.' }
-    $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
-    if (Test-Path -LiteralPath (Join-Path $wikiDirectory "Changelog-$BuildNumber.md")) { throw 'Version page already exists in Wiki.' }
-    $indexText = [IO.File]::ReadAllText((Join-Path $wikiDirectory 'Changelog.md'), $utf8)
-    $sidebarText = [IO.File]::ReadAllText((Join-Path $wikiDirectory '_Sidebar.md'), $utf8)
-    $null = Get-GlassChangelogPages -BuildNumber $BuildNumber -WikiText $wikiText -IndexText $indexText -SidebarText $sidebarText
+    $versionWikiPath = Join-Path $wikiDirectory "Changelog-$BuildNumber.md"
+    $reuseWikiPage = Test-Path -LiteralPath $versionWikiPath -PathType Leaf
+    if ($reuseWikiPage) {
+        if ($null -eq $replacement -and -not $hasExistingTag) { throw 'Version page already exists in Wiki without a matching release/tag; inspect manually.' }
+        # Replacing a published release must not consume the next release's Unreleased.
+        $wikiText = "<!-- Unreleased -->`n" + [IO.File]::ReadAllText($versionWikiPath, $utf8).TrimStart([char]0xFEFF)
+    } else {
+        $wikiPath = Join-Path $wikiDirectory 'Changelog-Unreleased.md'
+        if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Unreleased page is missing.' }
+        $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
+        $indexText = [IO.File]::ReadAllText((Join-Path $wikiDirectory 'Changelog.md'), $utf8)
+        $sidebarText = [IO.File]::ReadAllText((Join-Path $wikiDirectory '_Sidebar.md'), $utf8)
+        $null = Get-GlassChangelogPages -BuildNumber $BuildNumber -WikiText $wikiText -IndexText $indexText -SidebarText $sidebarText
+    }
     $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -WikiText $wikiText -PreviousTag $previousTag
     $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
-    Write-Host "Wiki Unreleased checked at revision $wikiRevision"
+    Write-Host "Wiki release-note source checked at revision $wikiRevision"
     Write-Host "Recovery after publication: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
     # Snapshot artifacts so a concurrent local rebuild cannot change uploaded bytes.
     foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $work }
@@ -161,10 +198,23 @@ try {
     $allFiles = @($files) + @('version.json')
     $hashes = @{}
     foreach ($file in $allFiles) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash }
-    if ($CheckOnly) { Write-Host 'Checks passed. Nothing uploaded.'; return }
+    if ($CheckOnly) { Write-Host 'Checks passed. Nothing deleted, uploaded or published.'; return }
+    if ($null -ne $replacement) {
+        Write-Warning "DELETE release $tag (ID $($replacement.id)), including ALL $(@($replacement.assets).Count) assets. Deletion cannot be undone. A failure afterwards may leave no release. Git tag is retained."
+        $confirmDelete = Read-Host 'Delete this release and its assets, then publish the checked bundle? [y/N]'
+        if ($confirmDelete.Trim() -ine 'y') { throw 'Replacement cancelled. Existing release unchanged.' }
+        $currentRelease = Get-ExistingRelease -TagName $tag
+        if ($null -eq $currentRelease -or ($currentRelease | ConvertTo-Json -Depth 100 -Compress) -cne $replacementSnapshot) {
+            throw 'Release changed since validation. Nothing deleted; rerun and review.'
+        }
+        Invoke-Gh @('api',"repos/$repo/releases/$($replacement.id)",'--method','DELETE') | Out-Host
+        Write-Warning "Old release deleted. If creation/upload fails, rerun after inspecting GitHub; deleted assets cannot be restored automatically."
+    }
     Invoke-Gh @('release','create',$tag,'--repo',$repo,'--target',$sha,'--draft','--title',"GlassPlatform $BuildNumber",'--notes-file',$notesPath) | Out-Host
     $created = $true
-    $releaseId = [long](Invoke-Gh @('api',"repos/$repo/releases/tags/$tag",'--jq','.id'))
+    $newRelease = Get-ExistingRelease -TagName $tag
+    if ($null -eq $newRelease -or -not $newRelease.draft) { throw 'Cannot resolve the newly created draft safely.' }
+    $releaseId = [long]$newRelease.id
     $responsePath = Join-Path $work 'upload-response.json'
     $uploadPaths = @($snapshotPaths) + @($manifestPath)
     # The catalog must be the last uploaded asset.
@@ -182,10 +232,14 @@ try {
         $actual = (Get-FileHash -LiteralPath (Join-Path $download $file) -Algorithm SHA256).Hash
         if ($actual -ne $hashes[$file]) { throw "Uploaded SHA-256 mismatch: $file" }
     }
-    Invoke-Gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--latest') | Out-Host
+    Invoke-Gh @('release','edit',$tag,'--repo',$repo,'--draft=false',"--latest=$makeLatest") | Out-Host
     $published = $true
     Write-Host "Published: https://github.com/$repo/releases/tag/$tag"
-    & (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1') -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision
+    if ($reuseWikiPage) {
+        Write-Host 'Existing version Wiki page retained; Unreleased unchanged.'
+    } else {
+        & (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1') -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision
+    }
 
 } catch {
     if ($published) { Write-Warning "Release is published. Wiki finalization failed; do NOT republish. Run Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision after inspecting Wiki." }
