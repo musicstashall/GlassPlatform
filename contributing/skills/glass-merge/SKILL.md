@@ -62,13 +62,29 @@ Choose exactly one basis using the **entire** diff:
 | Scope or decision | Required action before merging |
 |---|---|
 | Documentation, skills, instructions, and other non-code files only, with no product, build, installation, or publication behavior changes | Do not write Unreleased or request approval to omit an entry. Continue the remaining checks on the first merge request. |
-| Code or mixed PR | After user acceptance, propose the exact final entry, obtain explicit approval, and save it to Wiki. |
-| Entirely internal code changes with no worthwhile entry | Explain why and obtain explicit approval to omit the entry. Do not invent benefits. |
+| Code or mixed PR with a meaningful outcome requiring an Unreleased change | After user acceptance, propose the exact final entry, obtain explicit approval, and save it to Wiki. |
+| Internal changes with no worthwhile changelog outcome, or approved text already covers the final outcome without edits | Briefly state why no Unreleased change is needed and continue. Do not request approval to omit an entry or reconfirm unchanged approved text. Do not invent benefits. |
 | The user explicitly excludes these particular changes from history | Do not add an entry. Record that decision as the basis and continue checks; do not extend it to other tasks. |
 
 Executable scripts, test code, configuration, resources, and build projects that
 change behavior are not documentation merely because of their names. Mixed PRs
 do not qualify for the non-code exception. Investigate the diff when in doubt.
+
+**If no Unreleased change is required, do not stop or ask the user for confirmation.**
+This applies to internal tooling/process fixes as well as documentation-only work,
+and to an outcome already accurately covered by approved text. Determine this from
+the full diff and, when relying on existing coverage, the current Unreleased page.
+State the reason briefly and continue all remaining merge gates under the existing
+merge authorization. Do not ask "may I omit an entry?" or "shall I merge now?".
+This rule supersedes any earlier requirement to obtain approval for an omission.
+If no substantive outcome needs a new entry, do not create artificial wording.
+
+If an entry must be added, removed, or changed in meaning, exact-text approval is
+still mandatory before editing Wiki or merging. Never classify user-facing fixes
+or new functionality as internal merely to avoid approval. If it is genuinely
+unclear whether existing text remains accurate, resolve that factual uncertainty;
+do not silently skip a necessary changelog change. A no-change decision does not
+waive cleanup, checks, CI restrictions, or the requirement for merge authorization.
 
 Use [glass-changelog](../glass-changelog/SKILL.md) when an entry is required:
 
@@ -129,7 +145,7 @@ Briefly tell the user (this is not another request for merge permission):
 
 - PR number, base/head, and checked SHA;
 - entire-diff category: non-code, code, or mixed;
-- Unreleased basis: approved text saved to Wiki, approved omission, non-code
+- Unreleased basis: approved text saved to Wiki, no change needed (with reason), non-code
   exception, or explicit user exclusion;
 - cleanup, changed documentation scope, English review/helper results and exceptions,
   other checks, push results, and current CI status;
@@ -158,10 +174,12 @@ and [glass-release](../glass-release/SKILL.md).
 | Situation | Correct action |
 |---|---|
 | Entire PR is documentation only | Clean/check; no entry or omission question; merge when requested. |
-| Code and documentation | Unreleased approval gate applies. |
+| Code and documentation with a changelog-worthy outcome | Approve any required Unreleased edits. |
 | Last commit is README, but earlier PR changes include code | Assess the entire diff; do not automatically apply the non-code exception. |
 | Merge is authorized, text is not approved | Propose exact text and stop for approval. |
 | Approved text, then implementation changes | Recheck meaning and request approval again if changed. |
+| Internal tooling fix needs no Unreleased change | State why and continue without an omission-approval question. |
+| Current approved entry already covers the result | Verify coverage and continue without reconfirmation. |
 | User explicitly excludes these changes from history | Do not write Wiki; all remaining gates apply. |
 | Wiki unavailable and an entry is required | Stop; do not claim persistence. |
 | Required CI fails or is pending | Do not merge or bypass; investigate or wait. |

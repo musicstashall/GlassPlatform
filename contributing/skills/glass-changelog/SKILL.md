@@ -31,7 +31,7 @@ inspection verified local-only symlink targets. Do not bulk-translate legacy fil
 ## Enter through the merge procedure
 
 For a PR or merge request, first reread [glass-merge](../glass-merge/SKILL.md).
-Only that skill defines merge gates, the non-code exception, approved omissions,
+Only that skill defines merge gates, the non-code exception, no-change decisions,
 and explicit user exclusions. This skill governs changelog content, not an
 alternative merge procedure. The last commit is not the scope of the entire PR.
 
