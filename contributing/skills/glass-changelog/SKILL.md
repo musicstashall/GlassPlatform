@@ -8,6 +8,16 @@ description: Shared Unreleased maintenance, release boundaries, outcome selectio
 Applies to local and cloud agents, every IDE, and every module. These are permanent
 instructions, not a task-specific plan.
 
+## Temporary notes and verification matrices
+
+For multi-stage changes, keep a brief action/results log, technical decision
+rationale, and test matrix in `.agent-temp/<task>/`. Record verifiable facts and
+engineering rationale, not hidden internal reasoning. `.agent-temp/` is ignored by
+Git and must never be included in a commit, push, PR, or merge. Before finishing,
+reconcile the matrix with checks actually performed; permanent tests and project
+documents belong outside the temporary directory.
+
+
 ## Documentation language prerequisite
 
 Before creating or editing documentation, read the shared

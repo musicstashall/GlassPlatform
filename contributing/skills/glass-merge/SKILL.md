@@ -36,6 +36,12 @@ For a PR-only request, perform available preparation checks, create the PR, and
 explicitly report open gates. PR creation does not establish merge readiness.
 Repeat this procedure when a subsequent merge request arrives.
 
+For multi-stage work, keep factual action/results notes, technical rationale,
+and a verification matrix in `.agent-temp/<task>/`, as required by AGENTS.md.
+Never store private reasoning, secrets, or the only source copy there. Reconcile
+checks actually performed, then remove task-created temporary materials before
+merging; never commit or push them. Preserve permanent tests and required documents.
+
 ## 1. Establish scope and inspect the ENTIRE final diff
 
 - Check the current branch, working tree, and user request. Do not switch branches
@@ -90,7 +96,7 @@ Without waiting for a reminder:
   Remove temporary scripts, mockups, plans, step histories, intermediate reports,
   and generated scratch files. Preserve user data, shared-skill symlinks, local
   settings, working resources, permanent tests, and necessary logs. Do not blindly
-  run `git clean -fdx` over the repository. See [repo-hygiene](../../repo-hygiene.md).
+  run `git clean -fdx` over the repository. Follow the cleanup rules in this section; do not restore removed legacy workflow documents.
 - Stop temporary previews started by the agent and remove their artifacts. Do not
   start/stop the platform or interfere with user processes.
 - Remove temporary diagnostics, experimental workarounds, and debugging code;

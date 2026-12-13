@@ -11,6 +11,16 @@ Apply this skill when the user explicitly requests publication of an already-bui
 bundle. Merging a PR does not authorize publication. PR and merge procedures
 belong exclusively to [glass-merge](../glass-merge/SKILL.md); this skill does not replace its gates.
 
+## Temporary notes and verification matrices
+
+For multi-stage tasks, keep a brief action/results log, technical decision rationale,
+and verification matrix in `.agent-temp/<task>/`. Record facts and engineering
+rationale, not hidden internal reasoning. The directory is ignored by Git; do not
+include its contents in a commit, push, PR, or merge. Before finishing, reconcile
+the matrix with checks actually performed; keep permanent tests/documents outside
+the temporary directory.
+
+
 ## Documentation language prerequisite
 
 Before creating or editing documentation, read the shared
@@ -93,7 +103,7 @@ Complete the documentation review above, then:
 
 ## Execution
 
-See the [complete bundle publication commands](../../../GlassSetup/docs/release-publish.md#автоматическая-публикация-нового-полного-комплекта):
+See the [complete bundle publication commands](../../../GlassSetup/docs/release-publish.md#automated-publication-of-a-new-full-bundle):
 run `-CheckOnly`, then the same invocation without that flag. Parameters include
 `-BuildNumber`, `-SummaryFile`, `-PackageDirectory`, and `-TargetCommit`.
 The interactive form is `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
@@ -121,7 +131,7 @@ If the release is public but Wiki finalization failed, use only the printed
 For Wiki conflicts, inspect changes and obtain approval for manual text corrections;
 do not substitute a newer SHA blindly or force-push.
 
-See [recovery instructions](../../../GlassSetup/docs/release-publish.md#завершение-предрелизного-журнала-и-восстановление).
+See [recovery instructions](../../../GlassSetup/docs/release-publish.md#completing-the-prerelease-changelog-and-recovery).
 Servicing individual assets of an **existing** release is a separate task, not
 supported by the new-bundle script. Stop and clarify explicit authorization;
 do not automatically apply historical asset-replacement instructions.

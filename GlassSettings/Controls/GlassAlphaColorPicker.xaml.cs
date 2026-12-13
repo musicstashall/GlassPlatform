@@ -100,7 +100,7 @@ public sealed partial class GlassAlphaColorPicker : UserControl
 
     private void BeginLiveGestureIfNeeded()
     {
-        if (!UseLivePreview || _liveGestureActive)
+        if (!UseLivePreview || !_pointerActive || _liveGestureActive)
             return;
 
         _liveGestureActive = true;
@@ -111,7 +111,7 @@ public sealed partial class GlassAlphaColorPicker : UserControl
     private void EndLiveGestureAndCommit()
     {
         StopGestureRenderPoll();
-        if (UseLivePreview && _liveGestureActive)
+        if (_liveGestureActive)
         {
             _liveGestureActive = false;
             SettingsInteractionDeferral.ExitSliderGesture(notifyShell: true, this);
@@ -188,7 +188,7 @@ public sealed partial class GlassAlphaColorPicker : UserControl
             return;
 
         var argb = GetColorArgb();
-        if (UseLivePreview)
+        if (UseLivePreview && _pointerActive)
         {
             BeginLiveGestureIfNeeded();
             if (_lastLivePreviewArgb == argb)
@@ -199,6 +199,8 @@ public sealed partial class GlassAlphaColorPicker : UserControl
             return;
         }
 
+        // HEX/alpha text and keyboard edits are discrete commits, not pointer gestures.
+        // Do not leave SettingsInteractionDeferral open waiting for a pointer release.
         CommitColor();
     }
 

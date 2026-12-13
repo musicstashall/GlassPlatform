@@ -1,135 +1,128 @@
-# IDA: цепочка `SystemBackdrop::OnTargetConnected` в `Microsoft.UI.Xaml.dll`
+# IDA: `SystemBackdrop::OnTargetConnected` call chain in `Microsoft.UI.Xaml.dll`
 
-**Дата:** 2026-05-08  
-**Бинарь:** `Microsoft.UI.Xaml.dll` из установки **Windows App Runtime** (на исследуемой машине тот же модуль, что в стеках/логах GlassCore; при обновлении WASR смещения и имена могут сдвинуться — логика цепочки типична).  
-**Цель:** не повторять разведку с нуля: от `put_SystemBackdrop` / island-хостов до `OnTargetConnectedImpl`, плюс практические заметки по IDA 9.x.
+**Date:** 2026-05-08
+**Binary:** `Microsoft.UI.Xaml.dll` from the **Windows App Runtime** installation (on the investigated machine, the same module found in GlassCore stacks/logs; offsets and names may shift when WASR is updated, though the call-chain logic is typical).
+**Goal:** avoid repeating the investigation from scratch: trace from `put_SystemBackdrop` / Island hosts to `OnTargetConnectedImpl`, and retain practical IDA 9.x notes.
 
-Связанные документы: [ExplorerXamlPopupPatchingAttempts.md](ExplorerXamlPopupPatchingAttempts.md), [ExplorerXamlIslands.md](ExplorerXamlIslands.md).
-
----
-
-## 1. Заметки по IDA (чтобы не теряться)
-
-| Ситуация | Действие |
-|----------|----------|
-| Список из **60k+** функций | Не листать **Functions**. Использовать **View → Names** (**Shift+F4**), **Ctrl+F** по подстроке (`OnTargetConnected`, `SystemBackdrop`, `interface_forwarder`). |
-| Нет **левой колонки адресов** | Часто открыт **Graph** (**Space**). **Space** ещё раз → **текстовый** листинг, адреса слева. |
-| Функция **схлопнута** в одну строку `COLLAPSED FUNCTION` | Указать на строку → **Ctrl+NumPad+** раскрыть; без NumPad — **ПКМ** на строке, **Expand** / аналог. |
-| **`X` «не то» / пусто** | В этой среде перекрёстные ссылки — **Ctrl+X** (а не одиночное **X**). Курсор — на **адресе** первой инструкции (колонка `.text:…`), не на операнде **`arg_0`** и не только на **`arg_0`**: иначе IDA показывает **ссылки на стековый слот** внутри функции. |
-| Нужны **все входы в символ** | **Names** → **ПКМ** по имени → cross-references / jump to xref (формулировка зависит от версии). |
-| Из **диалога xref** перейти к caller | **Двойной клик** или **Enter** по строке с **`call` / `jmp`** → курсор в листинге на соответствующей инструкции. |
-| Вернуться назад | **Alt+Left** (история навигации). |
-| **Ctrl+X** показывает только **`.rdata` / `vftable` / `dd rva`** | Это **указатели и vtable**, не прямые **`call`**. Публичный WinRT часто бьёт **косвенно** по vtable — искать **code**-строки (**`p`**) или подниматься от **`…::put_*Impl`**, где **`call`’ы в `.text`** уже есть. |
+Related documents: [ExplorerXamlPopupPatchingAttempts.md](ExplorerXamlPopupPatchingAttempts.md), [ExplorerXamlIslands.md](../../ExplorerXamlIslands.md).
 
 ---
 
-## 2. Цепочка вызовов (сверху вниз)
+## 1. IDA navigation notes
 
-Уровни **от публичного задания backdrop** до реализации:
-
-0. **Кто зовёт `DesktopWindowXamlSource::put_SystemBackdropImpl` (DWXS):**  
-   - **`ctl::interface_forwarder<… IDesktopWindowXamlSource, DesktopWindowXamlSourceGenerated>::put_SystemBackdrop`** (**+0x13**) — путь **WinRT/COM** (внешний **`put_SystemBackdrop`** на интерфейсе).  
-   - **`DirectUI::DesktopWindowImpl::put_SystemBackdropImpl`** (**+0x1C**) — обобщённая реализация для «десктопного» окна **делегирует** в **`DesktopWindowXamlSource::put_SystemBackdropImpl`**.
-
-1. **`DirectUI::DesktopWindowXamlSource::put_SystemBackdropImpl`**  
-   и параллельно **`DirectUI::XamlIsland::put_SystemBackdropImpl`**  
-   — оба около **+0x163** от входа вызывают **`InvokeOnTargetConnected`** (похожий сгенерированный шаблон).
-
-2. **`DirectUI::SystemBackdrop::InvokeOnTargetConnectedFromCore`** (**+0x7D**)  
-   — внутренний путь из ядра XAML (**`CDependencyObject*`** в сигнатуре), тоже зовёт **`InvokeOnTargetConnected`**.
-
-3. **`DirectUI::SystemBackdrop::InvokeOnTargetConnected`**  
-   — тонкая обёртка: **`OnTargetConnectedProtected`** → проверка **`HRESULT`**, **`OnFailure_404_`** при ошибке.
-
-4. **`DirectUI::SystemBackdropGenerated::OnTargetConnectedProtected`**  
-   — развилка **`ctl::ComBase::IsComposed`**:  
-   - **true:** **`QueryInterface`** → **`ISystemBackdropOverrides`** → **`pVirtuals->OnTargetConnected`** (vtable → **`interface_forwarder`**);  
-   - **false:** прямой **`SystemBackdropGenerated::OnTargetConnected`**.
-
-5. **`ctl::interface_forwarder<… ISystemBackdropOverrides, SystemBackdropGenerated>::OnTargetConnected`**  
-   — thunk: подправка **`this`** (в т.ч. null-aware маска) и **`jmp`** на п.6.
-
-6. **`DirectUI::SystemBackdropGenerated::OnTargetConnected`**  
-   — телеметрия при **`Microsoft_Windows_XAMLEnableBits`**, проверки **`target` / `xamlRoot`**, **`DependencyObject::CheckThread`**, затем **`DirectUI::SystemBackdrop::OnTargetConnectedImpl`**.
-
-7. **`DirectUI::SystemBackdrop::OnTargetConnectedImpl`**  
-   — дальнейшая логика привязки (следующий уровень для IDA при необходимости).
+| Situation | Action |
+|---|---|
+| List contains **60k+** functions | Do not browse **Functions**. Use **View → Names** (**Shift+F4**) and **Ctrl+F** for a substring (`OnTargetConnected`, `SystemBackdrop`, `interface_forwarder`). |
+| **Address column on the left is missing** | The **Graph** view may be open (**Space**). Press **Space** again for the **text** listing, with addresses on the left. |
+| Function is **collapsed** to one `COLLAPSED FUNCTION` line | Hover the line and press **Ctrl+NumPad+** to expand. Without a numpad, right-click the line and choose **Expand** or the equivalent command. |
+| **`X` gives the wrong result or nothing** | In this environment, cross-references use **Ctrl+X**, not bare **X**. Put the cursor on the **address** of the first instruction (the `.text:…` column), not on operand **`arg_0`** or only on **`arg_0`**; otherwise IDA shows references to a stack slot inside the function. |
+| Need **all references to a symbol** | **Names** → right-click the name → cross-references / jump to xref (wording depends on version). |
+| Move from the **xref dialog** to a caller | Double-click or press **Enter** on a row containing **`call` / `jmp`**; the listing cursor moves to that instruction. |
+| Go back | **Alt+Left** (navigation history). |
+| **Ctrl+X** shows only **`.rdata` / `vftable` / `dd rva`** | These are pointers and vtables, not direct `call`s. Public WinRT code often calls indirectly through a vtable; look for **code** references (`p`) or start from a `…::put_*Impl` method where `.text` calls are visible. |
 
 ---
 
-## 3. Зафиксированные xref’ы (эталонный срез)
+## 2. Call chain (top to bottom)
 
-- **`SystemBackdropGenerated::OnTargetConnected` (entry):**  
-  - **`interface_forwarder::OnTargetConnected` +0x10:** **`jmp`** (tail-call).  
-  - **`OnTargetConnectedProtected` +0x85:** **`call`**.
+Levels from the **public backdrop setter** down to the implementation:
 
-- **`SystemBackdropGenerated::OnTargetConnectedProtected` (entry):**  
-  - **`SystemBackdrop::InvokeOnTargetConnected` +0x6:** **`call`**.
+0. **Who calls `DesktopWindowXamlSource::put_SystemBackdropImpl` (DWXS):**
+   - **`ctl::interface_forwarder<… IDesktopWindowXamlSource, DesktopWindowXamlSourceGenerated>::put_SystemBackdrop`** (**+0x13**) — the **WinRT/COM** path (external `put_SystemBackdrop` on the interface).
+   - **`DirectUI::DesktopWindowImpl::put_SystemBackdropImpl`** (**+0x1C**) — the generic implementation for a “desktop” window delegates to `DesktopWindowXamlSource::put_SystemBackdropImpl`.
 
-- **`SystemBackdrop::InvokeOnTargetConnected` (entry):**  
-  - **`DesktopWindowXamlSource::put_SystemBackdropImpl` +0x163:** **`call`**.  
-  - **`XamlIsland::put_SystemBackdropImpl` +0x163:** **`call`**.  
-  - **`InvokeOnTargetConnectedFromCore` +0x7D:** **`call`**.
+1. **`DirectUI::DesktopWindowXamlSource::put_SystemBackdropImpl`** and, in parallel, **`DirectUI::XamlIsland::put_SystemBackdropImpl`** both call **`InvokeOnTargetConnected`** around **+0x163** from entry (a similar generated pattern).
 
-- **`DesktopWindowXamlSource::put_SystemBackdropImpl` (entry), 2026-05-08:**  
-  - **`ctl::interface_forwarder<ABI::Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSource, DirectUI::DesktopWindowXamlSourceGenerated>::put_SystemBackdrop` +0x13:** **`call`** — публичный путь **vtable / WinRT ABI** для **`IDesktopWindowXamlSource::put_SystemBackdrop`**, дальше сразу **`put_SystemBackdropImpl`**.  
-  - **`DirectUI::DesktopWindowImpl::put_SystemBackdropImpl` +0x1C:** **`call`** — общая реализация «десктопного» окна передаёт работу конкретному **`DesktopWindowXamlSource::put_SystemBackdropImpl`**.
+2. **`DirectUI::SystemBackdrop::InvokeOnTargetConnectedFromCore`** (**+0x7D**) — an internal path from the XAML core (`CDependencyObject*` in the signature), also calling `InvokeOnTargetConnected`.
 
-**Примеры VA на снимке сессии:**  
-`OnTargetConnected` — **`0x1805B44E8`**; **`InvokeOnTargetConnected`** — **`0x180695990`**; **`call OnTargetConnectedProtected`** с листинга — **`0x1805B4689`**. На других сборках **не опираться на адрес**, только на **имена** и **смещения внутри функции** как ориентир.
+3. **`DirectUI::SystemBackdrop::InvokeOnTargetConnected`** — a thin wrapper: `OnTargetConnectedProtected` → check `HRESULT`; call `OnFailure_404_` on failure.
+
+4. **`DirectUI::SystemBackdropGenerated::OnTargetConnectedProtected`** — branches on `ctl::ComBase::IsComposed`:
+   - **true:** `QueryInterface` → `ISystemBackdropOverrides` → `pVirtuals->OnTargetConnected` (vtable → `interface_forwarder`);
+   - **false:** direct call to `SystemBackdropGenerated::OnTargetConnected`.
+
+5. **`ctl::interface_forwarder<… ISystemBackdropOverrides, SystemBackdropGenerated>::OnTargetConnected`** — thunk adjusts `this` (including a null-aware mask) and `jmp`s to step 6.
+
+6. **`DirectUI::SystemBackdropGenerated::OnTargetConnected`** — telemetry when `Microsoft_Windows_XAMLEnableBits` is set, checks `target` / `xamlRoot`, calls `DependencyObject::CheckThread`, then `DirectUI::SystemBackdrop::OnTargetConnectedImpl`.
+
+7. **`DirectUI::SystemBackdrop::OnTargetConnectedImpl`** — remaining connection logic (next level to investigate in IDA if needed).
 
 ---
 
-## 4. Смысл псевдокода (Hex-Rays), кратко
+## 3. Recorded cross-references (reference snapshot)
+
+- **`SystemBackdropGenerated::OnTargetConnected` (entry):**
+  - `interface_forwarder::OnTargetConnected` +0x10: **`jmp`** (tail call).
+  - `OnTargetConnectedProtected` +0x85: **`call`**.
+
+- **`SystemBackdropGenerated::OnTargetConnectedProtected` (entry):**
+  - `SystemBackdrop::InvokeOnTargetConnected` +0x6: **`call`**.
+
+- **`SystemBackdrop::InvokeOnTargetConnected` (entry):**
+  - `DesktopWindowXamlSource::put_SystemBackdropImpl` +0x163: **`call`**.
+  - `XamlIsland::put_SystemBackdropImpl` +0x163: **`call`**.
+  - `InvokeOnTargetConnectedFromCore` +0x7D: **`call`**.
+
+- **`DesktopWindowXamlSource::put_SystemBackdropImpl` (entry), 2026-05-08:**
+  - `ctl::interface_forwarder<ABI::Microsoft::UI::Xaml::Hosting::IDesktopWindowXamlSource, DirectUI::DesktopWindowXamlSourceGenerated>::put_SystemBackdrop` +0x13: **`call`** — public **vtable / WinRT ABI** path for `IDesktopWindowXamlSource::put_SystemBackdrop`, followed directly by `put_SystemBackdropImpl`.
+  - `DirectUI::DesktopWindowImpl::put_SystemBackdropImpl` +0x1C: **`call`** — the generic desktop-window implementation forwards to the concrete `DesktopWindowXamlSource::put_SystemBackdropImpl`.
+
+**Example VAs from the session snapshot:** `OnTargetConnected` — **`0x1805B44E8`**; `InvokeOnTargetConnected` — **`0x180695990`**; listing address of `call OnTargetConnectedProtected` — **`0x1805B4689`**. Do **not** rely on these addresses on other builds; use names and in-function offsets only as guides.
+
+---
+
+## 4. Hex-Rays pseudocode, summarized
 
 ### `interface_forwarder::OnTargetConnected`
 
-Возврат **`SystemBackdropGenerated::OnTargetConnected(adjustedThis, …)`**, где **`adjustedThis`** — **`this`** со сдвигом к базе **`SystemBackdropGenerated`** и обнулением при **`this == nullptr`** (эквивалент **`neg/sbb/and`** в asm).
+Returns **`SystemBackdropGenerated::OnTargetConnected(adjustedThis, …)`**, where `adjustedThis` is `this` adjusted to the `SystemBackdropGenerated` base and nulled when `this == nullptr` (equivalent to `neg/sbb/and` in assembly).
 
 ### `SystemBackdropGenerated::OnTargetConnected`
 
-- Опционально **`XamlTelemetry::PublicApiCall`** при бите **`Microsoft_Windows_XAMLEnableBits`** (в образце проверка **`& 0x8000000`**).  
-- **`OriginateError`** при **`nullptr`** для **`connectedTarget`** / **`xamlRoot`** (код в духе **E_INVALIDARG**, **`0x80070057`**).  
-- **`DependencyObject::CheckThread`**.  
-- **`SystemBackdrop::OnTargetConnectedImpl`**.  
-- Ошибки → **`OnFailure_404_`**.  
-- Повтор телеметрии на выходе при том же бите.
+- Optionally calls `XamlTelemetry::PublicApiCall` when the `Microsoft_Windows_XAMLEnableBits` bit is set (the sample checks `& 0x8000000`).
+- Calls `OriginateError` when `connectedTarget` / `xamlRoot` is `nullptr` (an `E_INVALIDARG`-style code, `0x80070057`).
+- Calls `DependencyObject::CheckThread`.
+- Calls `SystemBackdrop::OnTargetConnectedImpl`.
+- Errors go to `OnFailure_404_`.
+- Repeats telemetry on exit when the same bit is set.
 
 ### `SystemBackdropGenerated::OnTargetConnectedProtected`
 
-- Ветка **composed:** **`do_query_interface<ISystemBackdropOverrides>`** → **`Release`** в конце при ненулевом **`pVirtuals`**.  
-- Ветка **не composed:** прямой вызов **`OnTargetConnected`**.  
-- **`_mm_lfence`** перед **`OnFailure_404_`** на ошибочных путях (типичный mitigation-паттерн).
+- **Composed branch:** `do_query_interface<ISystemBackdropOverrides>` → `Release` at the end when `pVirtuals` is non-null.
+- **Non-composed branch:** calls `OnTargetConnected` directly.
+- `_mm_lfence` precedes `OnFailure_404_` on error paths (a typical mitigation pattern).
 
 ### `SystemBackdrop::InvokeOnTargetConnected`
 
-Один вызов **`OnTargetConnectedProtected`**, **`HRESULT`**, **`OnFailure_404_`** при отрицательном коде.
+One call to `OnTargetConnectedProtected`, followed by `HRESULT` handling and `OnFailure_404_` for a negative result.
 
 ### `DesktopWindowImpl::put_SystemBackdropImpl`
 
-- **`DesktopWindowXamlSource::put_SystemBackdropImpl(this->m_desktopWindowXamlSource.ptr_, systemBackdrop)`** — та же цепочка, что уже разобрана (**`InvokeOnTargetConnected`** и ниже), но **`this`** острова/DWXS берётся из поля **`m_desktopWindowXamlSource`**.  
-- **`_mm_lfence`**, при ошибке **`OnFailure_404_`**.  
-- При успехе дополнительно **`DesktopWindowImpl::SetXamlIslandRootBackground(this, nullptr, systemBackdrop)`** — связывает **фон корня острова** с установленным **`ISystemBackdrop`**; при сбое — снова **`OnFailure_404_`**.  
-- Итог: ветка **`DesktopWindowImpl`** — не отдельная реализация backdrop, а **обёртка: DWXS `put_SystemBackdropImpl` + правка root background**.
+- `DesktopWindowXamlSource::put_SystemBackdropImpl(this->m_desktopWindowXamlSource.ptr_, systemBackdrop)` follows the chain already described (`InvokeOnTargetConnected` and below), but obtains the Island/DWXS `this` pointer from `m_desktopWindowXamlSource`.
+- `_mm_lfence`; on error, `OnFailure_404_`.
+- On success, it also calls `DesktopWindowImpl::SetXamlIslandRootBackground(this, nullptr, systemBackdrop)` to associate the Island root background with the supplied `ISystemBackdrop`; failure again calls `OnFailure_404_`.
+- **Conclusion:** the `DesktopWindowImpl` path is not a separate backdrop implementation; it wraps DWXS `put_SystemBackdropImpl` and updates the root background.
 
 ### `DesktopWindowImpl::SetXamlIslandRootBackground`
 
-- Вызывается **с двух путей** (входящие **`call` в `.text`**):  
-  **`DesktopWindowImpl::put_SystemBackdropImpl(MS.UI… ISystemBackdrop *)` +0x32** и **`DesktopWindowImpl::put_SystemBackdrop(Windows… ICompositionBrush *)` +0x3F** — общая точка для **нового** (`ISystemBackdrop`) и **старого/кистевого** (`ICompositionBrush`) сценария фона.  
-- Логика (фрагмент Hex-Rays): взять **`m_pDO`** корня острова; при отсутствии **backdrop и brush** — сброс внутреннего флага и **`CPanel::NWSetBackgroundDirty`**; иначе **`Theming_TryEnableHostBackdropBrush(this->m_hwnd)`** и правка флага на **`m_pDO`**; ошибки — **`OnFailure_404_`**; финальный **`ComPtr::InternalRelease`** / **`Release`** по **`xamlIslandRoot`**.  
-- **Вывод:** после успешного **`DWXS::put_SystemBackdropImpl`** хост **дополнительно** синхронизирует **Win32 HWND** (**`Theming_TryEnableHostBackdropBrush`**) и **dirty** панели корня острова.
+- Has two incoming `.text` call paths:
+  - `DesktopWindowImpl::put_SystemBackdropImpl(MS.UI… ISystemBackdrop *)` +0x32;
+  - `DesktopWindowImpl::put_SystemBackdrop(Windows… ICompositionBrush *)` +0x3F.
+  This is the shared point for the new `ISystemBackdrop` and legacy/brush (`ICompositionBrush`) background paths.
+- Hex-Rays logic: get the Island root's `m_pDO`; if both backdrop and brush are absent, clear an internal flag and call `CPanel::NWSetBackgroundDirty`. Otherwise call `Theming_TryEnableHostBackdropBrush(this->m_hwnd)` and update the flag on `m_pDO`. Errors go to `OnFailure_404_`; finally release `xamlIslandRoot` via `ComPtr::InternalRelease` / `Release`.
+- **Conclusion:** after `DWXS::put_SystemBackdropImpl` succeeds, the host also synchronizes the Win32 HWND (`Theming_TryEnableHostBackdropBrush`) and marks the Island root panel dirty.
 
-**Импорт:** **`__imp_Theming_TryEnableHostBackdropBrush`** — функция **из внешней DLL** (IAT); в **`Microsoft.UI.Xaml.dll`** по **`Ctrl+X`** на импорте обычно видны **две строки на один и тот же `call`** (**`r`** / **`p`** — чтение слота IAT и сам вызов). Других caller’ов в этом модуле часто **нет** — смотреть **какой модуль экспортирует** символ: **`dumpbin /imports Microsoft.UI.Xaml.dll`** или точка останова в отладчике.
+**Import:** `__imp_Theming_TryEnableHostBackdropBrush` is a function from an external DLL (IAT). In `Microsoft.UI.Xaml.dll`, **Ctrl+X** on the import usually shows two rows for the same `call` (`r` / `p`: reading the IAT slot and the call itself). This module often has no other callers; check which module exports the symbol with `dumpbin /imports Microsoft.UI.Xaml.dll` or set a debugger breakpoint.
 
-## 5. Что делать «дальше» при новом расследовании
+## 5. What to do next in a new investigation
 
-1. Для **`DesktopWindowImpl` / `interface_forwarder::put_SystemBackdrop`:** **`Ctrl+X`** на entry часто даёт **только `.rdata` / vtable** — полный сценарий смотри **`F5`** (см. **`DesktopWindowImpl::put_SystemBackdropImpl`** выше). Дальше — искать property/сгенерированные вызовы или **`Ctrl+X`** у методов с **`call`** в **`.text`**.  
-2. **`InvokeOnTargetConnectedFromCore`:** **F5** + **Ctrl+X** с entry — откуда дергает ядро (повторное подключение, смена root и т.д.).  
-3. **`OnTargetConnectedImpl`:** **F5** и внутренние **`call`** — связка с **Composition** / **BackdropLink** (корреляция с логами GlassCore `defer-pre` / **`ContentExternalBackdropLink`**).
-4. Аналогично для **`XamlIsland::put_SystemBackdropImpl`:** **Ctrl+X** с entry — обычно **`interface_forwarder`** для острова + свой **`…Impl`** родитель.
+1. For `DesktopWindowImpl` / `interface_forwarder::put_SystemBackdrop`, **Ctrl+X** on entry may show only `.rdata` / vtable references; use **F5** for the full path (see `DesktopWindowImpl::put_SystemBackdropImpl` above). Then search for property/generated calls or use **Ctrl+X** on methods that have `.text` calls.
+2. For `InvokeOnTargetConnectedFromCore`, use **F5** and **Ctrl+X** from entry to find callers in the XAML core (reconnection, root changes, etc.).
+3. For `OnTargetConnectedImpl`, use **F5** and inspect internal calls for Composition / BackdropLink (correlate with GlassCore logs `defer-pre` / `ContentExternalBackdropLink`).
+4. Repeat for `XamlIsland::put_SystemBackdropImpl`: **Ctrl+X** from entry usually finds the Island's `interface_forwarder` and its own parent `…Impl`.
 
 ---
 
-## 6. Вне репозитория
+## 6. Outside the repository
 
-Скрипты отчёта по **MUX/WASR** (пример): `C:\Users\<user>\Documents\IDA-test\mux_ida_collect.py`, **`mux_ida_report.txt`** — не часть GlassProject; при переносе машины пути обновить вручную.
+Example MUX/WASR report scripts: `C:\\Users\\<user>\\Documents\\IDA-test\\mux_ida_collect.py`, `mux_ida_report.txt`. These are not part of GlassProject; update paths manually when moving to another machine.

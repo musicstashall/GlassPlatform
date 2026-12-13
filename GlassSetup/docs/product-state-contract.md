@@ -1,12 +1,30 @@
-# Состояния и действия продуктов в Setup
+# Product states and actions in Setup
 
-Setup отдельно показывает установленные и доступные продукты Platform x64/x86, Settings x64/x86, OpenGlass, OpenGlass Resources x64 и SecureUxTheme. Источник правил — `GlassSetup/src/GlassProductPlan.h`; обнаружение, источник пакета и право выполнения повторно проверяются перед изменениями, независимо от состояния UI.
+Setup displays installed and available products separately: Platform x64/x86,
+Settings x64/x86, OpenGlass, OpenGlass Resources x64, and SecureUxTheme. Rules come
+from `GlassSetup/src/GlassProductPlan.h`; discovery, package source, and execution
+authorization are rechecked before changes, independently of UI state.
 
-- Установленный продукт без выбранного действия остаётся без изменений (Keep). Снятие выбора не означает удаление; Remove выбирается явно.
-- Install/Update/Repair и Remove относятся к отдельным продуктам и архитектурам. Операции и их зависимости показаны в сводке; наличие продукта не означает согласие на изменение. Необходимые предупреждения не добавляют продукт автоматически.
-- Resources — отдельный MSI x64 с графическими файлами, не сам OpenGlass. Применение Resources требует подходящего состояния OpenGlass; удаление осиротевшего Resources возможно отдельно. Состав, источник и ограничения проверяются планировщиком.
-- OpenGlass обслуживается официальным EXE, SecureUxTheme — собственным vendor-маршрутом; их транзакции не являются атомарной частью first-party MSI. Частичный успех и предупреждения необходимо показывать, а не представлять как общий откат. Подробности — [OpenGlass](openglass-official-install.md).
-- Опциональная общая очистка настроек предлагается отдельно и по умолчанию не выбрана. Очистка профилей и подготовка стиля при удалении SecureUxTheme — разные процедуры: [кэш и профили](cache-profile-maintenance-contract.md).
-- Расположение и обслуживание исходных MSI, controller handoff и границы доверия описаны в [политике обслуживания](installer-servicing-policy.md). MSI и Windows Installer cache не должны считаться взаимозаменяемыми.
+- An installed product with no selected action remains unchanged (Keep). Clearing a
+  selection does not mean removal; Remove must be selected explicitly.
+- Install/Update/Repair and Remove apply to individual products and architectures.
+  Operations and dependencies appear in the summary; the presence of a product is
+  not consent to modify it. Required warnings do not add a product automatically.
+- Resources is a separate x64 MSI containing graphics files, not OpenGlass itself.
+  Installing Resources requires a suitable OpenGlass state; orphaned Resources can
+  be removed separately. The planner validates contents, source, and constraints.
+- OpenGlass is serviced through the official EXE, and SecureUxTheme through its
+  vendor-specific path; their transactions are not atomic parts of first-party
+  MSI operations. Partial success and warnings must be shown, not presented as a
+  single rollback. See [OpenGlass](openglass-official-install.md) for details.
+- Optional global settings cleanup is offered separately and is unchecked by
+  default. Profile cleanup and visual-style preparation during SecureUxTheme
+  removal are different procedures: [cache and profiles](cache-profile-maintenance-contract.md).
+- Original MSI locations and servicing, controller handoff, and trust boundaries
+  are described in the [servicing policy](installer-servicing-policy.md). MSIs and
+  the Windows Installer cache must not be treated as interchangeable.
 
-План действий продукта (`GlassProductPlan` / `GlassProcedurePlan`) — часть работающего мастера, не документ разработки. Реальный MSI, vendor-инсталлятор, ACL, профили и отмена требуют [проверки в Windows VM](controller-windows-acceptance.md); portable mocks моделируют API и не доказывают их работу в Windows.
+The product action plan (`GlassProductPlan` / `GlassProcedurePlan`) is part of the
+running wizard, not a development document. Actual MSI/vendor-installer behavior,
+ACLs, profiles, and cancellation require [Windows VM testing](controller-windows-acceptance.md);
+portable mocks simulate APIs and do not prove Windows behavior.

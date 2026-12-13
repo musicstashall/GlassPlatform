@@ -1,211 +1,211 @@
-# GlassSettings — страница Colorization (паритет OpenGlassGUI «Glass colors»)
+# GlassSettings — Colorization Page (OpenGlassGUI “Glass colors” parity)
 
-Страница [`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml) воспроизводит вкладку **Glass colors** из OpenGlassGUI. Источник истины — `MainFrame.Tabs.cpp::CreateGlassColorsTab` и `MainFrame.State.cpp::UpdateUIVisibility`, семантика ключей — [OpenGlass README](https://github.com/ALTaleX531/OpenGlass).
+[`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml) reproduces the **Glass colors** tab from OpenGlassGUI. Sources of truth: `MainFrame.Tabs.cpp::CreateGlassColorsTab` and `MainFrame.State.cpp::UpdateUIVisibility`; key semantics: [OpenGlass README](https://github.com/ALTaleX531/OpenGlass).
 
-**Page operation pipeline:** эталонная реализация serial-конвейера — [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md) (GlassType pivot, composition toggles, master OFF).
+**Page operation pipeline:** reference implementation for the serialized pipeline is [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md) (GlassType pivot, Composition toggles, master OFF).
 
-## Структура (сверху вниз)
+## Layout (top to bottom)
 
-| Секция | Контрол | Ключ(и) |
-|--------|---------|---------|
-| Верхний блок «Композиция» | hero-layout: миниатюра слева (вне карточки) + карточка контролов справа | live-миниатюра слоёв + `GlassOverrideAccent`, `ColorizationOpaqueBlend` |
+| Section | Control | Key(s) |
+|---|---|---|
+| Top “Composition” block | Hero layout: thumbnail on the left (outside the card) + controls card on the right | Live layer thumbnail + `GlassOverrideAccent`, `ColorizationOpaqueBlend` |
 | Glass type | `Pivot` (Vista / Win7) + `GlassTypeTabHost` | `GlassType` |
-| Цвет стекла (активный) | `ActiveColorExpander` в TabHost; `FooterContent`: **Blur radius** (Vista+Win7) → **Blur balance** (только Win7) | `ColorizationColor(Override)` + Vista: `GlassOpacity` / Win7: `ColorizationColorBalance(Override)`, `ColorizationBlurBalance(Override)` + `BlurDeviation` (gate OFF delete; «По умолчанию» — write 30 только если ключ уже есть) |
-| Вторичный цвет | `SecondaryColorExpander` в TabHost | Vista: `ColorizationColorInactive` + `GlassOpacityInactive`; Win7: `ColorizationAfterglow(Override)` + `ColorizationAfterglowBalance(Override)` |
-| Advanced (разделитель-спойлер) | `SettingsDividerExpander` | `ColorizationBase*`, приоритет базового цвета (`ColorizationOpaqueBlendPriority`), `ColorizationOpacity*` |
+| Active glass color | `ActiveColorExpander` in TabHost; `FooterContent`: **Blur radius** (Vista+Win7) → **Blur balance** (Win7 only) | `ColorizationColor(Override)` + Vista: `GlassOpacity` / Win7: `ColorizationColorBalance(Override)`, `ColorizationBlurBalance(Override)` + `BlurDeviation` (gate OFF deletes; “Default” writes 30 only if key already exists) |
+| Secondary color | `SecondaryColorExpander` in TabHost | Vista: `ColorizationColorInactive` + `GlassOpacityInactive`; Win7: `ColorizationAfterglow(Override)` + `ColorizationAfterglowBalance(Override)` |
+| Advanced (disclosure divider) | `SettingsDividerExpander` | `ColorizationBase*`, base-color priority (`ColorizationOpaqueBlendPriority`), `ColorizationOpacity*` |
 
-Верхний control-stack (справа от превью) фиксирован в порядке:
-1) `Override accent`, 2) `Непрозрачно`.
+The top control stack (right of the preview) has a fixed order:
+1) `Override accent`, 2) `Opaque`.
 
-**Blur radius** (`BlurDeviation`) — в footer спойлера active color; **не** часть master-карточки. Подчиняется gate/«По умолчанию» спойлера (enable: gate ON + `!D3D`).
+**Blur radius** (`BlurDeviation`) is in the active-color expander footer; it is **not** part of the master card. It follows the expander gate / Default behavior (enabled when gate is ON and `!D3D`).
 
-Адаптив верхнего блока:
+Top-block adaptive layout:
 
-- сжимается колонка контролов карточки в диапазоне **120–200 px** (метрики `GlassSettingsSliderMetrics`);
-- после достижения минимума (`120`) карточка контролов переносится на следующую строку под превью;
-- при расширении возвращается рядом с превью по симметричному порогу.
+- The controls column in the card shrinks within **120–200 px** (`GlassSettingsSliderMetrics`).
+- Once it reaches the minimum (`120`), the controls card moves to a new row below the preview.
+- When the window widens, it returns beside the preview at a symmetric threshold.
 
-При смене вкладки Glass type — через [`RunSequenceAsync`](GlassSettings-page-pipeline.md#эталон-glasstype-pivot-dwmcolorizationdetailpage): Animating (pivot + preview crossfade) → RegistryMutation (`CommitGlassTypeFromPivot`, reload) → Cosmetic → NoticeSync. Programmatic sync pivot при `Reload()` (`SyncGlassTypePivotFromRegistry`) **не** коммитит `GlassType`: `_loading` + `_lastGlassTypePivotIndex` до `SelectedIndex`.
+Changing the Glass type tab uses [`RunSequenceAsync`](GlassSettings-page-pipeline.md#reference-glasstype-pivot-dwmcolorizationdetailpage): Animating (pivot + preview crossfade) → RegistryMutation (`CommitGlassTypeFromPivot`, reload) → Cosmetic → NoticeSync. Programmatic pivot sync during `Reload()` (`SyncGlassTypePivotFromRegistry`) does **not** commit `GlassType`: `_loading` and `_lastGlassTypePivotIndex` are set before `SelectedIndex`.
 
-## Правило: «По умолчанию» vs gate
+## “Default” vs gate behavior
 
-- **Gate OFF** — **удаляет** `*Override` active/afterglow (Win7) / Vista `GlassOpacity`+Override и **`BlurDeviation`** (если есть). Платформа и GS синхронизируют popup Menu gradient в **`ColorizationColor`** (Primary), пока `ColorizationColorOverride` absent. После записи — reload OG.
-- **Gate ON** — **создаёт** Override (`Apply*Defaults`); дальше только update существующих Override. **`BlurDeviation` при ON не создаёт** (только пользовательский слайдер).
-- **«По умолчанию»** на спойлерах с пикером — **записывает** OG-дефолты (`Apply*Defaults`, чёрный цвет + balance); gate остаётся ON. См. `DwmColorRegistry.Apply*Defaults`. Для **`BlurDeviation`**: писать default **30** только если ключ уже есть; absent не создавать (`ApplyBlurDeviationDefaultIfPresent`).
+- **Gate OFF** — **deletes** active/afterglow `*Override` values (Win7), Vista `GlassOpacity` + override, and **`BlurDeviation`** (if present). The platform and GS synchronize the popup Menu gradient to **`ColorizationColor`** (Primary) while `ColorizationColorOverride` is absent. Then reload OG.
+- **Gate ON** — **creates** overrides (`Apply*Defaults`); afterward, update existing overrides only. It does **not** create **`BlurDeviation`** when enabled (only the user slider does that).
+- **“Default”** on picker expanders **writes** OG defaults (`Apply*Defaults`, black color + balance); the gate remains ON. See `DwmColorRegistry.Apply*Defaults`. For **`BlurDeviation`**, write default **30** only if the key already exists; do not create an absent key (`ApplyBlurDeviationDefaultIfPresent`).
 
-### Три семантики (не смешивать)
+### Three distinct states (do not conflate)
 
-| Ситуация | Реестр | Пикер / превью | Запись |
-|----------|--------|----------------|--------|
-| **Gate OFF** | нет `*Override`; `ColorizationColor` = popup gradient | factual absent в пикере (RGB `0`) / OG effective из Primary | Primary sync (host/GS), не Override |
-| **Gate ON** | `*Override` present | из реестра / live picker | по действию пользователя |
-| **Absent keys** (legacy) | ключей нет | OG factual defaults | нет (до Primary sync) |
+| State | Registry | Picker / preview | Writes |
+|---|---|---|---|
+| **Gate OFF** | No `*Override`; `ColorizationColor` is popup gradient | Factual absence in picker (RGB `0`) / OG effective value from Primary | Primary sync (host/GS), not an override |
+| **Gate ON** | `*Override` present | From registry / live picker | On user action |
+| **Keys absent** (legacy) | No keys | OG factual defaults | None (until Primary sync) |
 
-### Смена темы / accent
+### Theme / accent changes
 
-**Gate:** [`ShouldApplyDwmCompositionPolicy`](../../GlassShared/src/OpenGlassDwmPolicy.cpp) — pipeline/модуль OpenGlass **или** зарегистрированы служба/задача OG. Иначе **никаких** записей/delete в `HKCU\...\DWM` (в т.ч. inactive reset).
+**Gate:** [`ShouldApplyDwmCompositionPolicy`](../../GlassShared/src/OpenGlassDwmPolicy.cpp) — OpenGlass pipeline/module **or** registered OG service/task. Otherwise, perform **no** writes/deletes in `HKCU\...\DWM` (including inactive reset).
 
-**Запись в реестр** (delete Override → Primary sync → update Override / afterglow←accent):
+**Registry writes** (delete override → Primary sync → update existing overrides / afterglow←accent):
 
-- **Внешняя смена темы** (Параметры Windows и т.п.) — только **GlassCompat host** ([`EntryRundll.cpp`](../../GlassCompat/src/EntryRundll.cpp): `WM_THEMECHANGED`, `ImmersiveColorSet`, `WM_DWMCOLORIZATIONCOLORCHANGED` → debounce 300 ms → `ApplyDwmPolicyOnVisualStyleChange`, жёсткий Phase1).
-- **Плитка GS** — native policy только если host **не** Running; иначе host = writer.
+- **External theme change** (Windows Settings, etc.) — **GlassCompat host only** ([`EntryRundll.cpp`](../../GlassCompat/src/EntryRundll.cpp): `WM_THEMECHANGED`, `ImmersiveColorSet`, `WM_DWMCOLORIZATIONCOLORCHANGED` → 300 ms debounce → `ApplyDwmPolicyOnVisualStyleChange`, hard Phase1).
+- **GS tile** — native policy only if host is **not** Running; otherwise host is the writer.
 
-**GlassSettings** при открытом окне — **reader**: [`DesktopEnvironmentWatcher`](../../GlassSettings/Services/DesktopEnvironmentWatcher.cs) (`ThemeChanged` / `AccentChanged`) → [`ThemeDwmBaselineSync`](../../GlassSettings/Services/ThemeDwmBaselineSync.cs) (suppress + fingerprint settle + baseline) + [`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs) `Reload()` пикеров. Не поднимать жёлтое «Сохранить» на промежуточный drift.
+With the Settings window open, **GlassSettings is a reader**: [`DesktopEnvironmentWatcher`](../../GlassSettings/Services/DesktopEnvironmentWatcher.cs) (`ThemeChanged` / `AccentChanged`) → [`ThemeDwmBaselineSync`](../../GlassSettings/Services/ThemeDwmBaselineSync.cs) (suppress + fingerprint settle + baseline) + [`DwmColorizationDetailPage`](../../GlassSettings/Pages/Dwm/DwmColorizationDetailPage.xaml.cs) picker `Reload()`. Do not show a yellow Save warning for intermediate drift.
 
-Порядок фаз policy (строго): **1)** theme-branch / visual-style → удалить `ColorizationColorOverride` (+ Vista inactive); Menu-ключ по `COLOR_WINDOW` (`IsRegistryDarkModeFromColorWindow`); **2)** Primary sync `ColorizationColor` ← Menu gradient; **3)** update существующих Override / afterglow. Один `NotifyDwmColorizationChanged` после всех фаз.
+Policy phases (strict): **1)** theme branch / visual style → remove `ColorizationColorOverride` (+ Vista inactive); select Menu key from `COLOR_WINDOW` (`IsRegistryDarkModeFromColorWindow`); **2)** Primary sync `ColorizationColor` ← Menu gradient; **3)** update existing overrides / afterglow. Send one `NotifyDwmColorizationChanged` after all phases.
 
 ### Vista: gate OFF
 
-| Состояние реестра | Gate | Пикер | Tint миниатюры |
-|-------------------|:----:|-------|----------------|
-| Нет `ColorizationColorOverride` | OFF | OG factual / Primary | compositor |
-| `ColorizationColorOverride` present | ON | из реестра | live picker |
+| Registry state | Gate | Picker | Thumbnail tint |
+|---|:---:|---|---|
+| No `ColorizationColorOverride` | OFF | OG factual / Primary | Compositor |
+| `ColorizationColorOverride` present | ON | From registry | Live picker |
 
-### Win7: gate OFF vs gate ON (UI и превью)
+### Win7: gate OFF vs gate ON (UI and preview)
 
-| Состояние реестра | Gate | Пикер / превью |
-|-------------------|:----:|----------------|
-| Нет active `*Override` | OFF | Factual absent: RGB `0`, balance `0` |
-| `*Override` present | ON | Из реестра / live picker |
+| Registry state | Gate | Picker / preview |
+|---|:---:|---|
+| No active `*Override` | OFF | Factual absence: RGB `0`, balance `0` |
+| `*Override` present | ON | From registry / live picker |
 
-**Gate state:** `Is*GateOn` = наличие соответствующих Override-ключей (`Win7GlassColorPolicy` / `VistaGlassColorPolicy`).
+**Gate state:** `Is*GateOn` means the corresponding override keys exist (`Win7GlassColorPolicy` / `VistaGlassColorPolicy`).
 
-При **AccentChanged** / **ThemeChanged**: Primary sync + theme-branch drop `ColorizationColorOverride`; Win7 `ColorizationAfterglowOverride` (если есть) → system accent.
+On **AccentChanged** / **ThemeChanged**: perform Primary sync and drop the theme-branch `ColorizationColorOverride`; if present, set Win7 `ColorizationAfterglowOverride` to the system accent.
 
-## Правило: видимость по `GlassType`
+## Visibility by `GlassType`
 
 `GlassType`: `0x0` = Vista Aero (default), `0x1` = Windows 7 Aero.
 
-| Элемент | Vista (0) | Win7 (1) |
-|--------|:--------:|:--------:|
-| Active color title | «… и параметры размытия» | «… и параметры размытия» |
+| Element | Vista (0) | Win7 (1) |
+|---|:---:|:---:|
+| Active color title | “… and blur settings” | “… and blur settings” |
 | Secondary color | Inactive (gate + picker) | Afterglow (gate + picker) |
-| Альфа пикера active | `GlassOpacity` | `ColorizationColorBalance` |
-| Альфа пикера secondary | `GlassOpacityInactive` | `ColorizationAfterglowBalance` |
-| Blur radius (footer) | `BlurDeviation` (radius↔deviation), enable = gate ON + `!D3D` | то же |
-| Blur balance (footer) | скрыт | после радиуса; `Dwm_BlurLevelTitle`; enable = gate ON |
+| Active picker alpha | `GlassOpacity` | `ColorizationColorBalance` |
+| Secondary picker alpha | `GlassOpacityInactive` | `ColorizationAfterglowBalance` |
+| Blur radius (footer) | `BlurDeviation` (radius ↔ deviation), enabled when gate ON + `!D3D` | Same |
+| Blur balance (footer) | Hidden | After radius; `Dwm_BlurLevelTitle`; enabled when gate ON |
 
-### Два параметра blur (не путать)
+### Two blur settings (do not confuse)
 
-| UI | Реестр | Режим | Назначение |
-|----|--------|-------|------------|
-| **Blur radius** (footer Active color, первый) | `BlurDeviation` | Vista + Win7 | Сила **гауссова** размытия фона |
-| **Blur balance** (footer Active color, второй) | `ColorizationBlurBalance(Override)` | **только Win7** | Вклад уже размытого backdrop в Aero shader; **не** радиус гаусса |
+| UI | Registry | Mode | Purpose |
+|---|---|---|---|
+| **Blur radius** (first in Active color footer) | `BlurDeviation` | Vista + Win7 | Strength of Gaussian background blur |
+| **Blur balance** (second in Active color footer) | `ColorizationBlurBalance(Override)` | **Win7 only** | Contribution of the already-blurred backdrop to the Aero shader; **not** the Gaussian radius |
 
-Tooltip слайдера blur balance: `Dwm_BlurBalanceDescription`.
+Blur-balance slider tooltip: `Dwm_BlurBalanceDescription`.
 
-## Win7 Aero shader (превью и реальный композит)
+## Win7 Aero shader (preview and actual composition)
 
-Формула OpenGlass (`AeroColorizationEffect.hlsl`, pre-scale в `GlassRenderer.cpp`):
+OpenGlass formula (`AeroColorizationEffect.hlsl`, pre-scale in `GlassRenderer.cpp`):
 
 ```
-luminance = dot(gaussian, gray)          // до blurBalance
+luminance = dot(gaussian, gray)          // before blurBalance
 result = blurBalance * gaussian(wallpaper)
 result = luminance * afterglow + result
 result = color + result
 ```
 
-- `blurBalance`, `colorBalance`, `afterglowBalance` — 0..100 → /100.
-- Гаусс всегда на полную силу по `BlurDeviation`; blur balance только масштабирует вклад размытого слоя.
-- При `blurBalance = 0` и `afterglowBalance = 0` — `IsGlassFullyOpaque`: backdrop blur не рисуется; область стекла остаётся opaque (solid tint поверх нулевого blur).
+- `blurBalance`, `colorBalance`, `afterglowBalance` are 0..100 → /100.
+- Gaussian blur always uses full `BlurDeviation`; blur balance only scales the blurred-layer contribution.
+- At `blurBalance = 0` and `afterglowBalance = 0`, `IsGlassFullyOpaque` applies: backdrop blur is not drawn; the glass area remains opaque (solid tint over zero blur).
 
-Blur-слой **каскадного превью** ([`Win7AeroPreviewCompositor`](../../GlassSettings/Core/Dwm/Win7AeroPreviewCompositor.cs)): **opaque** BGRA (`alpha = 255`); при `blurBalance = 0` — чёрный прямоугольник (вклад backdrop = 0), не просвет обоев; при росте balance — linear `gaussian × balance`. **Glow** — `BuildAfterglowStage`: **`(1 − luminance(gaussian)) × afterglow`**, premultiplied BGRA (OG literal — `luminance × afterglow`; в превью — perceptual parity: **темнее фон → ярче glow**, белый фон → прозрачно); при `afterglowBalance = 0` — прозрачный слой. **Tint** — flat brush поверх glow (`ColorizationColorBalance` маскирует свечение, без spatial map).
+The cascade preview's blur layer ([`Win7AeroPreviewCompositor`](../../GlassSettings/Core/Dwm/Win7AeroPreviewCompositor.cs)) is **opaque** BGRA (`alpha = 255`); at `blurBalance = 0` it is a black rectangle (backdrop contribution = 0), not transparent wallpaper; as balance rises, it is linear `gaussian × balance`. **Glow** uses `BuildAfterglowStage`: **`(1 − luminance(gaussian)) × afterglow`**, premultiplied BGRA (OG literal is `luminance × afterglow`; preview uses perceptual parity: **darker background → brighter glow**, white background → transparent); at `afterglowBalance = 0`, it is transparent. **Tint** is a flat brush over glow (`ColorizationColorBalance` masks glow; there is no spatial map).
 
-## `Blur radius` (донорская конверсия)
+## `Blur radius` (donor conversion)
 
-Паритет OpenGlassGUI (`MainFrame.Core.cpp`):
+OpenGlassGUI parity (`MainFrame.Core.cpp`):
 
 - `radius -> deviation`: `deviation = clamp((radius * 10 + 2) / 3, 0..100)`
 - `deviation -> radius`: `radius = clamp((deviation * 3 + 5) / 10, 0..30)`
-- значение `deviation = 30` считается дефолтом и удаляется из реестра (`DeleteDwmValue*`), а не записывается.
+- `deviation = 30` is treated as default and deleted from the registry (`DeleteDwmValue*`), not written.
 
-### Ограничение `UseDirect3DRendering=1`
+### `UseDirect3DRendering=1` limitation
 
-- верхний `Blur radius` блокируется (`IsEnabled = false`);
-- в UI принудительно показывается радиус `3` (как в доноре).
+- The top **Blur radius** control is disabled (`IsEnabled = false`).
+- The UI forcibly displays radius `3` (as in the donor).
 
-## Протокол RGB / альфа пикера
+## Picker RGB / alpha protocol
 
-Два независимых канала (паритет OpenGlass `colorToDwordIgnoreAlpha`):
+Two independent channels (OpenGlass `colorToDwordIgnoreAlpha` parity):
 
-- **Запись цвета** — только RGB/BGR через `DwmMirrorRegistry.ToDwordPreserveAlpha`; байт альфы в DWORD цвета не перезаписывается из пикера.
-- **Альфа-слайдер пикера** — отдельный ключ opacity/balance (0–100), линейный масштаб `percent = round(alpha × 100 / 255)`.
-- **Загрузка** — RGB из цветового DWORD; альфа пикера из balance/opacity (не из alpha-byte DWORD).
+- **Color write** — RGB/BGR only through `DwmMirrorRegistry.ToDwordPreserveAlpha`; the picker's alpha does not overwrite the alpha byte in the color DWORD.
+- **Picker alpha slider** — separate opacity/balance key (0–100), linear scale `percent = round(alpha × 100 / 255)`.
+- **Load** — RGB from color DWORD; picker alpha from balance/opacity (not from the color DWORD alpha byte).
 
-При gate ON — запись только RGB; balance/opacity пишется при изменении пользователем. При gate OFF — Vista: **запись SWCA** preset (`ColorizationColor` + `GlassOpacity`); Win7: SWCA BGR + balance **35**, blur **50**, afterglow **20**.
+When gate is ON, write RGB only; write balance/opacity when the user changes it. When gate is OFF, Vista writes an SWCA preset (`ColorizationColor` + `GlassOpacity`); Win7 writes SWCA BGR + balance **35**, blur **50**, afterglow **20**.
 
-**Read vs write defaults:** UI и каскадное превью при **отсутствии** ключей читают OG factual (`Win7GlassColorPolicy.ReadFactual*`, `VistaGlassColorPolicy.ReadOgFactual*`) — без подстановки write-defaults GlassSettings (black, blur 50 и т.д.). Запись preset — только gate OFF и «По умолчанию» (`ApplyActiveGateOff*`, `DwmColorRegistry.ApplyActiveColorDefaults`).
+**Read vs write defaults:** when keys are **absent**, UI and cascade preview read OG factual values (`Win7GlassColorPolicy.ReadFactual*`, `VistaGlassColorPolicy.ReadOgFactual*`) without substituting GlassSettings write defaults (black, blur 50, etc.). Presets are written only for gate OFF and “Default” (`ApplyActiveGateOff*`, `DwmColorRegistry.ApplyActiveColorDefaults`).
 
 ## Advanced: base color / base opacity
 
-- **Base color:** Pivot (Transparent / Maximized / Opaque) → `BaseColorTabHost` → expander + picker, mode в header; при «Авто»/«Из темы» expander визуально disabled (`IsExpansionEnabled=false`).
-- **Base opacity:** Pivot (Обычное / Развёрнутое окно) → `BaseOpacityTabHost` → два [`DwmOpacityGroupRow`](../../GlassSettings/Controls/DwmOpacityGroupRow.xaml) (`UseOpenGlassModeWithoutGate`).
+- **Base color:** Pivot (Transparent / Maximized / Opaque) → `BaseColorTabHost` → expander + picker; mode in header. In Auto / From theme, the expander is visually disabled (`IsExpansionEnabled=false`).
+- **Base opacity:** Pivot (Normal / Maximized window) → `BaseOpacityTabHost` → two [`DwmOpacityGroupRow`](../../GlassSettings/Controls/DwmOpacityGroupRow.xaml) controls (`UseOpenGlassModeWithoutGate`).
 
-## Матрица «По умолчанию»
+## “Default” behavior matrix
 
-| Секция | Действие |
-|--------|----------|
-| Active color | Gate OFF: clear Overrides (+ Vista `GlassOpacity`) + delete `BlurDeviation` if present; «По умолчанию» (gate ON): OG black + balances + `BlurDeviation`=30 **только если ключ уже был** |
-| Secondary (Vista) | Gate ON: armed без записи (как afterglow Win7); gate OFF: `DeleteDwmValue` inactive + `GlassOpacityInactive`; «По умолчанию»: OG defaults |
-| Secondary (Win7) | Gate OFF: accent + afterglow balance **20**; «По умолчанию»: OG black + afterglow balance |
-| Blur radius | Gate OFF → delete; «По умолчанию» → write 30 if present; master OFF карточки **не** трогает |
-| Base color (вкладка) | `DeleteDwmValue` текущего `ColorizationBase*` |
+| Section | Action |
+|---|---|
+| Active color | Gate OFF: clear overrides (+ Vista `GlassOpacity`) + delete `BlurDeviation` if present; “Default” (gate ON): OG black + balances + `BlurDeviation=30` **only if the key already existed** |
+| Secondary (Vista) | Gate ON: armed without a write (like Win7 afterglow); gate OFF: `DeleteDwmValue` inactive + `GlassOpacityInactive`; “Default”: OG defaults |
+| Secondary (Win7) | Gate OFF: accent + afterglow balance **20**; “Default”: OG black + afterglow balance |
+| Blur radius | Gate OFF → delete; “Default” → write 30 if present; master OFF on the card does **not** affect it |
+| Base color (tab) | `DeleteDwmValue` for current `ColorizationBase*` |
 
-## Правило: слайдеры и пикеры (live-preview)
+## Sliders and pickers (live preview)
 
-Паритет [`DwmThemeDetailPage`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs) (Интенсивность / Параллакс) и пикеров на этой странице:
+Parity with [`DwmThemeDetailPage`](../../GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs) (Intensity / Parallax) and the pickers on this page:
 
-- `SettingsSliderCommit.Attach(..., CommitMode.LiveImmediate)`; на странице «Композиция» для **Blur radius** и **Blur balance** — `liveDebounceMs: 100` (`SettingsSliderCommit.LivePreviewDebounceMs`).
-- Debounced live: после 100 ms на **UI-потоке** перечитывается `Slider.Value` и `canCommit`, затем `Task.Run` → `Write*LivePreview` / `WriteBalancePairLivePreview` + `NotifyDwmColorizationNow` (без `MarkDirty`).
-- Пикеры: `UseLivePreview` + `ColorLivePreview` — gate/значение на UI, реестр в `Task.Run`; `RefreshCompositionPreview(LiveSlider)` сразу (тинт/glow без blur); `MarkDirty` — в конце жеста (`ColorChanged` / `Commit*Gesture`).
-- Blur radius: `CommitBlurRadiusGesture` + `LostFocus` — финальный flush и `MarkDirty` (в т.ч. ввод с клавиатуры без pointer-gesture); `CancelExternalPreviewRefresh` перед commit, иначе deferred `RefreshCompositionPreviewFromRegistry` откатывает миниатюру.
-- Blur balance: `CommitBlurBalanceGesture` + `LostFocus` — финальный flush перед `MarkDirty` (как blur radius), иначе `RefreshCompositionPreviewFromRegistry` откатывает миниатюру к старому реестру.
-- См. [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md).
+- Use `SettingsSliderCommit.Attach(..., CommitMode.LiveImmediate)`; on Composition, **Blur radius** and **Blur balance** use `liveDebounceMs: 100` (`SettingsSliderCommit.LivePreviewDebounceMs`).
+- Debounced live update: after 100 ms, read `Slider.Value` and `canCommit` on the **UI thread**, then `Task.Run` → `Write*LivePreview` / `WriteBalancePairLivePreview` + `NotifyDwmColorizationNow` (no `MarkDirty`).
+- Pickers: `UseLivePreview` + `ColorLivePreview` — gate/value on UI thread, registry write in `Task.Run`; call `RefreshCompositionPreview(LiveSlider)` immediately (tint/glow without blur); call `MarkDirty` at gesture end (`ColorChanged` / `Commit*Gesture`).
+- Blur radius: `CommitBlurRadiusGesture` + `LostFocus` performs final flush and `MarkDirty` (including keyboard edits without a pointer gesture); call `CancelExternalPreviewRefresh` before commit or deferred `RefreshCompositionPreviewFromRegistry` will revert the thumbnail.
+- Blur balance: `CommitBlurBalanceGesture` + `LostFocus` performs final flush before `MarkDirty` (as for blur radius), or `RefreshCompositionPreviewFromRegistry` will revert the thumbnail to the old registry value.
+- See [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md).
 
-## Каскадное live-превью (верхний блок)
+## Cascading live preview (top block)
 
-- Контрол: два [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml) в `CompositionPreviewHost` на странице + [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) (**500 ms** = `PivotTabContentTransition.TabChangeTotalDuration`, только при смене вкладки `GlassType` pivot Vista↔Win7; crossfade **параллелен** slide/fade контента pivot в фазе Animating; перед crossfade — `RefreshCompositionPreviewStatesFromRegistry`; слайдеры/gate/reload — без crossfade, только заливки).
-- **Vista** (3 слоя): `Wallpaper` → `Blur` → `Tint` — tint через [`VistaGlassPreviewCompositor`](../../GlassSettings/Core/Dwm/VistaGlassPreviewCompositor.cs) (`BuildActiveTintArgb` / `BuildInactiveTintArgb`). Без inactive: один tint = blur − **Inset (24 px)** справа/снизу (тот же шаг каскада, что обои→blur; не inset×3).
-- **Vista inactive split** (gate ON / ключ в реестре): общие обои + цельный blur; два независимых tint-rect (`CornerRadius=6`, `ThemeShadow`); ширина каждого = `tintWidth/2 + 20 px`; высота = `blurHeight − 48 px` (`Inset × 2`); active сверху blur; inactive: `Y = +24 px` от верха blur, правая кромка = `blurWidth − 24 px`; подписи снизу — «Тинт активного» / «Тинт неактивного». **Триггер split:** live (`BuildVistaPreviewState`) — `IsInactiveGateOn()` (armed или ключ); load/pivot (`RefreshCompositionPreviewStatesFromRegistry`) — только наличие ключа `ColorizationColorInactive`. **Gate inactive ON/OFF** — [`ApplyInactiveSplitLayout`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs): только split-host + tint (snap, без 150 ms fade); обои/blur pipeline не пересобираются.
-- **Win7** (4 слоя): `Wallpaper` → `Blur` → `Glow` → `Tint` (afterglow под tint, как в Aero shader).
-- Blur-слой: sharp-кэш обоев (async, `kernelRadius=0`) + sync `ApplyBlurLayerSync` на tick `ApplyState` (кроме скрытого каскада при drag слайдера — см. ниже). **Смена обоев** (identity): фоновый pipeline sharp→gaussian→blur/glow bitmap в `Task.Run`, старые слои остаются видимыми до готовности; в **одном** [`ApplyPipelineSnapshot`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) — crossfade blur → glow → `DisplayWallpaper` **500 ms** ([`WallpaperPreviewCrossfade.DefaultCrossfadeDurationMs`](../../GlassSettings/Controls/WallpaperPreviewCrossfade.cs) + [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs)); первый показ — без анимации; слайдеры blur radius/balance — только front brush, без crossfade. Подробнее: [GlassSettings-wallpaper-preview-crossfade.md](GlassSettings-wallpaper-preview-crossfade.md).
-- **Deferred blur (скрытый каскад):** при drag **Blur radius** / **Blur balance** видимый каскад пересчитывает blur на лету; скрытый — только tint/glow/wallpaper (`skipBlurRecompute`, crossfade обоев без blur/glow); полный blur — на отпускании thumb (`Commit*Gesture` / `LostFocus`, scope `Full`).
+- Control: two [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml) instances in the page's `CompositionPreviewHost` + [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) (**500 ms** = `PivotTabContentTransition.TabChangeTotalDuration`, only when switching the GlassType pivot Vista↔Win7; crossfade runs **in parallel** with the pivot content slide/fade during Animating; before crossfade call `RefreshCompositionPreviewStatesFromRegistry`; sliders/gates/reload do not crossfade, only update fills).
+- **Vista** (3 layers): `Wallpaper` → `Blur` → `Tint`; tint uses [`VistaGlassPreviewCompositor`](../../GlassSettings/Core/Dwm/VistaGlassPreviewCompositor.cs) (`BuildActiveTintArgb` / `BuildInactiveTintArgb`). Without inactive color: one tint inset from blur by **24 px** on right/bottom (same cascade step as wallpaper→blur; not inset×3).
+- **Vista inactive split** (gate ON / registry key exists): shared wallpaper + single blur; two independent tint rectangles (`CornerRadius=6`, `ThemeShadow`); each width = `tintWidth/2 + 20 px`; height = `blurHeight − 48 px` (`Inset × 2`); active above blur; inactive at `Y = +24 px` from blur top, right edge = `blurWidth − 24 px`; labels below: “Active tint” / “Inactive tint”. **Split trigger:** live (`BuildVistaPreviewState`) uses `IsInactiveGateOn()` (armed or key); load/pivot (`RefreshCompositionPreviewStatesFromRegistry`) checks only whether `ColorizationColorInactive` exists. **Inactive gate ON/OFF** uses [`ApplyInactiveSplitLayout`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs): split host + tint only (snap, no 150 ms fade); wallpaper/blur pipeline is not rebuilt.
+- **Win7** (4 layers): `Wallpaper` → `Blur` → `Glow` → `Tint` (afterglow below tint, as in the Aero shader).
+- Blur layer: sharp wallpaper cache (async, `kernelRadius=0`) + synchronous `ApplyBlurLayerSync` on each `ApplyState` tick (except hidden cascade during slider drag — see below). **Wallpaper change** (identity): background sharp→gaussian→blur/glow bitmap pipeline on `Task.Run`; old layers remain visible until ready; one [`ApplyPipelineSnapshot`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) crossfades blur → glow → `DisplayWallpaper` **500 ms** ([`WallpaperPreviewCrossfade.DefaultCrossfadeDurationMs`](../../GlassSettings/Controls/WallpaperPreviewCrossfade.cs) + [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs)); first display is instant; blur sliders update only the front brush, without crossfade. See [GlassSettings-wallpaper-preview-crossfade.md](GlassSettings-wallpaper-preview-crossfade.md).
+- **Deferred blur (hidden cascade):** while dragging **Blur radius** / **Blur balance**, the visible cascade recomputes blur live; the hidden cascade updates tint/glow/wallpaper only (`skipBlurRecompute`, wallpaper crossfade without blur/glow); full blur is computed on thumb release (`Commit*Gesture` / `LostFocus`, scope `Full`).
 - **Win7 compositor** (`Win7AeroPreviewCompositor`):
-  - **Blur** — `gaussian × (balance / 100)` linear, opaque BGRA; gaussian из sharp-кэша по обои+radius; balance = 0 → чёрный opaque (backdrop = 0);
-  - **Glow** — `(1 − dot(gaussian, gray)) × afterglow` (afterglow RGB уже × balance); luminance из **полного** gaussian до blurBalance; premultiplied BGRA; balance = 0 → **прозрачный**; `ImageBrush`, не flat picker;
-  - **Tint** — flat `SolidColorBrush` = active color RGB × alpha из `ColorizationColorBalance` (поверх glow; additive step в OG, в UI — alpha-over).
-- Страница передаёт raw BGR + balance percents (как `GlassRenderer` pre-scale), не ARGB пикера.
-- Live-синхронизация: `GlassType`, active/afterglow BGR + balances, `ColorizationOpaqueBlend`, `GlassOverrideAccent`, `BlurDeviation`, `ColorizationBlurBalance`.
-- Подписи слоёв не наследуют opacity/tint визуального содержимого.
-- Ветка HKLM/HKCU conflict-notice — intentional warning.
+  - **Blur** — linear `gaussian × (balance / 100)`, opaque BGRA; gaussian comes from the sharp cache keyed by wallpaper + radius; balance 0 → opaque black (backdrop = 0).
+  - **Glow** — `(1 − dot(gaussian, gray)) × afterglow` (afterglow RGB already multiplied by balance); luminance from the **full** gaussian before blurBalance; premultiplied BGRA; balance 0 → **transparent**; uses `ImageBrush`, not a flat picker color.
+  - **Tint** — flat `SolidColorBrush` = active color RGB × alpha from `ColorizationColorBalance` (over glow; additive in OG, alpha-over in the UI).
+- The page passes raw BGR + balance percentages (like `GlassRenderer` pre-scale), not picker ARGB.
+- Live synchronization: `GlassType`, active/afterglow BGR + balances, `ColorizationOpaqueBlend`, `GlassOverrideAccent`, `BlurDeviation`, `ColorizationBlurBalance`.
+- Layer labels do not inherit opacity/tint from visual content.
+- HKLM/HKCU conflict notice is intentional.
 
-### Внешние обновления превью
+### External preview updates
 
-- Подписка построена единым паттерном `DwmThemeDetailPage`: `Hook/Unhook` в `Loaded/Unloaded`, `DesktopEnvironmentWatcher` + debounce timers.
-- `WallpaperChanged` → `RefreshWallpaperLayer` на каскаде (identity обоев, не только path); blur/glow + обои — sync snapshot + crossfade **500 ms**, без полного reload и без flash пустого blur.
-- `ThemeChanged` делает отложенный `Reload()` страницы.
-- Внешние изменения DWM (через snapshot-watch → `SettingsSession.DirtyChanged`) обновляют превью от реестра без ручного poll.
+- Subscription follows the shared `DwmThemeDetailPage` pattern: `Hook/Unhook` in `Loaded/Unloaded`, `DesktopEnvironmentWatcher` + debounce timers.
+- `WallpaperChanged` → `RefreshWallpaperLayer` on the cascade (wallpaper identity, not just path); blur/glow + wallpaper use one synchronized snapshot and **500 ms** crossfade, without full reload or empty-blur flash.
+- `ThemeChanged` schedules a page `Reload()`.
+- External DWM changes (snapshot watch → `SettingsSession.DirtyChanged`) refresh preview from registry without manual polling.
 
-## Индикаторы несохранённых изменений
+## Unsaved-change indicators
 
-- Спойлеры — scope по активной вкладке Glass type (`ActiveColorWin7Scope` / `ActiveColorVistaScope` в `DwmColorizationScopeCatalog`), включая **`BlurDeviation`**. Ключи верхней карточки (`GlassOverrideAccent`, `ColorizationOpaqueBlend`) — отдельные точки на строках (`CompositionCardScope`).
-- Карточка «Композиция»: строки accent / opaque — точка по своему ключу; master-тумблер OFF удаляет **только** эти два ключа. **`BlurDeviation` master не трогает** (радиус ушёл в спойлер). **Master ON:** `armed` **или** хотя бы один ключ карточки в реестре (`_compositionMasterArmed` / `IsCompositionCardActive()`); armed без записи — как gate ON у спойлеров.
-- Dirty-tracking для delete-on-default ключей: **absent ≡ default DWORD** (напр. `GlassOverrideAccent=0` в snapshot и absent после OFF считаются равными; паритет OpenGlassGUI). Тумблеры composition (`WriteCompositionBoolToggle`) после OFF вызывают `RefreshSessionNoticeProgrammatic()` — session notice гаснет при чистом scope; `ReloadCompositionMaster` не re-enter master-handler (`_loading`).
-- Вкладка Glass type — точка **только** при несохранённом ключе `GlassType`, на вкладке с **текущим** значением (Vista = ключ отсутствует/0, Win7 = `1`). После Apply/Revert — как у спойлеров.
+- Expanders use scope for the active Glass type tab (`ActiveColorWin7Scope` / `ActiveColorVistaScope` in `DwmColorizationScopeCatalog`), including **`BlurDeviation`**. Top-card keys (`GlassOverrideAccent`, `ColorizationOpaqueBlend`) have separate indicators on their rows (`CompositionCardScope`).
+- Composition card: accent / opaque rows track their own keys; master toggle OFF deletes **only** these two keys. It does **not** affect **`BlurDeviation`** (radius is in the expander). **Master ON:** `armed` **or** at least one card key exists in registry (`_compositionMasterArmed` / `IsCompositionCardActive()`); armed without a write behaves like an expander gate ON.
+- Dirty tracking for delete-on-default keys: **absent ≡ default DWORD** (e.g. `GlassOverrideAccent=0` in the snapshot and absent after OFF compare equal; OpenGlassGUI parity). After Composition toggles switch OFF, `WriteCompositionBoolToggle` calls `RefreshSessionNoticeProgrammatic()` so a clean scope clears its notice; `ReloadCompositionMaster` does not re-enter the master handler (`_loading`).
+- The Glass type tab shows a dot **only** for an unsaved `GlassType` key, on the tab matching the **current** value (Vista = key absent/0, Win7 = `1`). After Apply/Revert, it behaves like the expanders.
 
-## Чек-лист ручной проверки
+## Manual validation checklist
 
-- Верхний блок: миниатюра располагается вне карточки (как в `DwmThemeDetailPage`), карточка контролов (accent / opaque) стоит справа и переносится вниз только после сжатия колонки контролов до min.
-- Blur radius в footer спойлера: master OFF **не** трогает; gate OFF **удаляет**; «По умолчанию» пишет 30 **только если ключ уже был**; enable при gate ON + `!D3D`.
-- В превью Win7: `Wallpaper`, `Blur`, `Glow`, `Tint` (glow под tint); Vista — без `Glow`.
-- Подписи слоёв остаются читаемыми и не меняют прозрачность вместе со слоем.
-- Win7 blur balance = 0 + чёрный active color → тёмное/чёрное стекло в миниатюре (паритет shader @ 0).
-- Win7 blur balance 10–50%: blur-слой светлее linear (preview gamma), tooltip показывает реальный %.
-- Непрерывный drag **Blur radius** и **Blur balance** (Win7): blur-слой **видимого** каскада следует за thumb; скрытый догоняет после отпускания.
-- Vista inactive split: gate ON (armed) → сразу два tint в live-превью; после pivot/reload — split только при ключе `ColorizationColorInactive` в реестре; inactive rect ниже active на **24 px**; live-picker inactive — при gate ON.
-- Win7 glow: darkWeight-map afterglow (темнее фон обоев → ярче); tint поверх glow маскирует через color balance.
-- `Непрозрачно` больше не размещается в header `ActiveColorExpander`.
-- `Blur radius` live-пишет `BlurDeviation`; при `UseDirect3DRendering=1` слайдер заблокирован и показывает `3`.
-- `Override accent` live-пишет/удаляет `GlassOverrideAccent`.
-- При изменениях цвета/opacity/secondary/blur balance слои миниатюры обновляются без перезагрузки страницы.
-- Кейс `ColorizationColor` (без `Override`) отражается в hub-override бейдже и в подсчёте кастомизации раздела «Композиция».
+- Top block: thumbnail is outside the card (as in `DwmThemeDetailPage`); controls card (accent / opaque) sits to its right and moves below only after the controls column reaches minimum width.
+- Blur radius in expander footer: master OFF does **not** affect it; gate OFF **deletes** it; Default writes 30 **only if the key already existed**; enabled when gate ON + `!D3D`.
+- Win7 preview layers: `Wallpaper`, `Blur`, `Glow`, `Tint` (glow below tint); Vista has no `Glow`.
+- Layer labels stay readable and do not change opacity with their layer.
+- Win7 blur balance 0 + black active color → dark/black glass in thumbnail (shader parity at 0).
+- Win7 blur balance 10–50%: blur layer is brighter due to linear preview gamma; tooltip shows the actual percentage.
+- Continuous drag of **Blur radius** and **Blur balance** (Win7): blur follows the thumb in the **visible** cascade; hidden cascade catches up on release.
+- Vista inactive split: gate ON (armed) → two tints immediately in live preview; after pivot/reload, split only if `ColorizationColorInactive` exists in registry; inactive rect is **24 px** below active; inactive live picker is enabled when gate is ON.
+- Win7 glow: dark-weight map afterglow (darker wallpaper → brighter); tint overlays glow according to color balance.
+- `Opaque` is no longer placed in the `ActiveColorExpander` header.
+- **Blur radius** writes `BlurDeviation` live; with `UseDirect3DRendering=1`, the slider is disabled and displays `3`.
+- `Override accent` writes/deletes `GlassOverrideAccent` live.
+- Color/opacity/secondary/blur-balance changes update thumbnail layers without reloading the page.
+- `ColorizationColor` (without Override) is reflected in the hub override badge and in the Composition customization count.

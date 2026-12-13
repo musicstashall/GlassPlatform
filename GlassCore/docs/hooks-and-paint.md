@@ -1,35 +1,35 @@
-# IAT, PaintDispatcher и узкие хуки
+# IAT, PaintDispatcher, and Narrow Hooks
 
-**Код:** `GlassCore/src/Subsystems/PaintDispatcher.cpp`, `GlassCore/src/Hooks/RootWindowHooks.cpp`, `GlassCore/src/Hooks/RootGdiHooks.cpp`.
+**Code:** `GlassCore/src/Subsystems/PaintDispatcher.cpp`, `GlassCore/src/Hooks/RootWindowHooks.cpp`, `GlassCore/src/Hooks/RootGdiHooks.cpp`.
 
-## Архитектура
+## Architecture
 
-`RootWindowHooks::ClassifyRootWindow` при attach классифицирует импорты окна и сохраняет отдельные наборы хуков для трёх каналов:
+On attach, `RootWindowHooks::ClassifyRootWindow` classifies a window's imports and stores separate hook sets for three channels:
 
-| Канал | Начало / завершение | Назначение |
+| Channel | Begin / end | Purpose |
 |---|---|---|
-| Paint | `BeginPaint` / `EndPaint` | Рисование в обычной paint-сессии |
-| DC | `GetDC` / `ReleaseDC` | Рисование, выполняемое вне `WM_PAINT` |
-| Совместимый DC | `CreateCompatibleDC` / `DeleteDC` | Временные memory-DC |
+| Paint | `BeginPaint` / `EndPaint` | Drawing in a regular paint session |
+| DC | `GetDC` / `ReleaseDC` | Drawing performed outside `WM_PAINT` |
+| Compatible DC | `CreateCompatibleDC` / `DeleteDC` | Temporary memory DCs |
 
-`PaintDispatcher` вызывает зарегистрированные провайдеры соответствующего канала. IAT-слоты регистрируются через `IATRegistry` и `HookDispatcher`; хуки передают неподдерживаемые вызовы оригиналу. Списки провайдеров и завершение их сессий независимы друг от друга.
+`PaintDispatcher` calls the providers registered for the corresponding channel. IAT slots are registered through `IATRegistry` and `HookDispatcher`; hooks pass unsupported calls through to the original. Provider lists and the completion of their sessions are independent.
 
-## Фон пунктов меню-баров Windows 10
+## Windows 10 menu-bar item backgrounds
 
-`UxThemeHooks` обрабатывает меню-бар в ограниченной сессии рисования. Для темы `Menu` перехват `GetThemeColor` подменяет `TMT_FILLCOLOR` на чёрный только для фона и обычных/неактивных состояний menu-bar item; горячие и нажатые состояния остаются на штатном пути темы.
+`UxThemeHooks` handles the menu bar within a bounded drawing session. For the `Menu` theme, the `GetThemeColor` hook substitutes black for `TMT_FILLCOLOR` only for the background and normal/inactive states of a menu-bar item; hot and pressed states remain on the standard theme path.
 
-В Windows 10 build `18363` x64 для повторной фоновой операции UxTheme используется `GdiDrawStream`. Detour включён только для x64 build `18363`; обработка требует активного menu-bar scope, включённого UxTheme hook, caller `uxtheme.dll`, читаемого 96-байтового payload с ожидаемым заголовком и DC, совпадающим с его владельцем. Проверяются `MM_TEXT`, origin DC и window/viewport origin, destination из `GetMenuBarInfo` и clip, точно совпадающий с прямоугольником одного пункта из `GetMenuItemRect`. Если clip охватывает весь destination (неоднозначный случай), любой guard не совпадает или `PatBlt(BLACKNESS)` завершается неудачно, вызывается оригинальный `GdiDrawStream`. Payload не изменяется.
+On Windows 10 build `18363` x64, UxTheme uses `GdiDrawStream` for a repeated background operation. The detour is enabled only on x64 build `18363`. Handling requires an active menu-bar scope, an enabled UxTheme hook, caller `uxtheme.dll`, a readable 96-byte payload with the expected header, and a DC matching its owner. It validates `MM_TEXT`, the DC origin and window/viewport origins, the destination from `GetMenuBarInfo`, and a clip exactly matching one item's rectangle from `GetMenuItemRect`. If the clip covers the entire destination (ambiguous case), any guard does not match, or `PatBlt(BLACKNESS)` fails, the original `GdiDrawStream` is called. The payload is not modified.
 
-Layout `GdiDrawStream` недокументирован, поэтому этот путь ограничен Windows 10 build `18363` x64. В остальных конфигурациях перехват не устанавливается.
+The `GdiDrawStream` layout is undocumented, so this path is limited to Windows 10 build `18363` x64. The hook is not installed on other configurations.
 
-## Полупрозрачный фон нативных кнопок
+## Semi-transparent native button backgrounds
 
-В `ButtonHooks::InvokeButtonDrawThemeBackgroundImpl` для themed push-button с промежуточной альфой перед source-over отрисовкой очищается текущая область рисования на чёрную Glass-базу. Это применяется только к нативному `Button`, части `BP_PUSHBUTTON` и alpha `1..254`. Если `PatBlt` не удался, вызов передаётся исходному theme draw. Повторный одинаковый draw нативной кнопки отсекается ключом HWND, темы, части, состояния и прямоугольника.
+In `ButtonHooks::InvokeButtonDrawThemeBackgroundImpl`, a themed push button with intermediate alpha has its current drawing area cleared to a black Glass base before source-over drawing. This applies only to the native `Button`, part `BP_PUSHBUTTON`, and alpha `1..254`. If `PatBlt` fails, the call is passed to the original theme draw. An identical repeated draw of a native button is suppressed using an HWND, theme, part, state, and rectangle key.
 
-## Нижняя полоса стандартного диалога
+## Bottom strip of a standard dialog
 
-В `Root_MyRectangle` распознаётся узкий вызов USER32 для Glass-allowed top-level окна класса `#32770`: `MM_TEXT`, прямоугольник идёт от внутренней точки клиента до его нижнего края и охватывает ширину клиента, выбрана patterned brush и null pen. Такой `Rectangle` пропускается с возвратом `TRUE`, оставляя установленную Glass-чёрную базу. Все остальные вызовы выполняются оригинальной функцией.
+`Root_MyRectangle` recognizes a narrow USER32 call for a Glass-allowed top-level window of class `#32770`: `MM_TEXT`; the rectangle runs from an interior client point to the bottom edge and spans the client width; a patterned brush and null pen are selected. Such a `Rectangle` call is skipped and returns `TRUE`, leaving the established Glass-black base. All other calls go to the original function.
 
-## Отладочные перехваты
+## Debug detours
 
-`DebugDetourHooks` — отдельный набор opt-in перехватов только для Debug-сборки. `DDH_GdiDrawStream` — самостоятельный диагностический detour; его нельзя включать одновременно с рабочим detour того же экспорта. В частности, это относится к Windows 10 build `18363` x64, где экспорт удерживает `UxThemeHooks`.
+`DebugDetourHooks` is a separate set of opt-in detours for Debug builds only. `DDH_GdiDrawStream` is an independent diagnostic detour; it must not be enabled alongside the production detour for the same export. This notably applies to Windows 10 build `18363` x64, where `UxThemeHooks` owns that export.

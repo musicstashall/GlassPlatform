@@ -1,72 +1,124 @@
 # TaskbarCompat
 
-**Связанный код:** `TaskbarCompat/`  
-**Гайд:** [docs/TaskbarBorders.md](docs/TaskbarBorders.md)
+**Related code:** `TaskbarCompat/`
 
-## Назначение
+**Guide:** [docs/TaskbarBorders.md](docs/TaskbarBorders.md)
 
-`TaskbarCompat.dll` — XAML-патчинг панели задач Win11 в `explorer.exe` (lazy по Tray-аттачу) и смежных окон (выбор раскладки, переполнение области уведомлений, тултипы).
+## Purpose
 
-| Surface | HWND / элемент | Статус |
-|---------|----------------|--------|
-| Taskbar | `Shell_*TrayWnd` island (`BackgroundFill` / `BackgroundStroke`) | активен |
-| InputSwitcher | `Shell_InputSwitchTopLevelWindow` → тип `…TextInput.Common.InputSwitcher` | активен (v1) |
-| Tray overflow | `TopLevelWindowForOverflowXamlIsland` → `SystemTray.NotificationAreaOverflow` / `Border#OverflowFlyoutBackgroundBorder` | активен (v1) |
-| HoverFlyout | `XamlExplorerHostIslandWindow` → `HoverFlyoutBackgroundControl` / `Border#HoverFlyoutBackground` | активен; только XAML |
-| Taskbar ToolTip | `Xaml_WindowedPopupClass` → тип `Windows.UI.Xaml.Controls.ToolTip` | активен; R от трея; только XAML |
-| Taskbar MenuFlyout | `Xaml_WindowedPopupClass` → тип `MenuFlyoutPresenter` → Border | активен; SizeChanged; только XAML |
+`TaskbarCompat.dll` patches the Windows 11 taskbar XAML in `explorer.exe` (loaded
+lazily on Tray attach) and related surfaces, including layout selection,
+notification-area overflow, and tooltips.
 
-Модель как у Windhawk Taskbar Styler: **одна** DLL, один WUX IXDE (`VisualDiagConnection1`). UICompat в explorer не грузится.
+| Surface | HWND / element | Status |
+|---|---|---|
+| Taskbar | `Shell_*TrayWnd` island (`BackgroundFill` / `BackgroundStroke`) | Active |
+| InputSwitcher | `Shell_InputSwitchTopLevelWindow` → type `…TextInput.Common.InputSwitcher` | Active (v1) |
+| Tray overflow | `TopLevelWindowForOverflowXamlIsland` → `SystemTray.NotificationAreaOverflow` / `Border#OverflowFlyoutBackgroundBorder` | Active (v1) |
+| HoverFlyout | `XamlExplorerHostIslandWindow` → `HoverFlyoutBackgroundControl` / `Border#HoverFlyoutBackground` | Active; XAML only |
+| Taskbar ToolTip | `Xaml_WindowedPopupClass` → type `Windows.UI.Xaml.Controls.ToolTip` | Active; R from tray; XAML only |
+| Taskbar MenuFlyout | `Xaml_WindowedPopupClass` → type `MenuFlyoutPresenter` → Border | Active; SizeChanged; XAML only |
 
-## Структура (ключевое)
+The model follows Windhawk Taskbar Styler: **one** DLL and one WUX IXDE
+(`VisualDiagConnection1`). UICompat is not loaded into Explorer.
 
-| Папка / файл | Роль |
-|--------------|------|
-| `config/TaskbarRegistry.*` | `Tray\` / `Tray\Xaml\*` |
-| `xaml/XamlDiagInit.*` | IXDE / TAP schedule |
-| `xaml/TaskbarTapSite.*` | TAP site + marshal shutdown/reapply |
+## Key structure
+
+| Directory / file | Role |
+|---|---|
+| `config/TaskbarRegistry.*` | `Tray\\` / `Tray\\Xaml\\*` settings |
+| `xaml/XamlDiagInit.*` | IXDE / TAP scheduling |
+| `xaml/TaskbarTapSite.*` | TAP site and marshaled shutdown/reapply |
 | `xaml/TaskbarVisualTreeWatcher.*` | VTC → registries |
-| `xaml/TaskbarBackgroundRegistry.*` | фон/бордюр/зоны трея |
-| `xaml/InputSwitchPanelRegistry.*` | backdrop/углы/бордюр InputSwitcher |
-| `xaml/TrayOverflowPanelRegistry.*` | backdrop/углы/бордюр tray overflow; theme-Stop: Neutral только на Border, Root = ClearValue |
-| `xaml/TrayHoverFlyoutPanelRegistry.*` | backdrop/углы/бордюр HoverFlyout (превью приложений) |
-| `xaml/TrayTooltipPanelRegistry.*` | backdrop/углы/бордюр taskbar ToolTip; theme-Stop: без SetValue(stale) Background |
-| `xaml/TrayMenuFlyoutPanelRegistry.*` | backdrop/углы/бордюр MenuFlyout (Border chrome) |
-| `xaml/brushes/*`, `xaml/effects/*` | Backdrop / blur; Neutral = ThemeResource Acrylic (`XamlReader`) |
+| `xaml/TaskbarBackgroundRegistry.*` | Background, border, and tray zones |
+| `xaml/InputSwitchPanelRegistry.*` | InputSwitcher backdrop/corners/border |
+| `xaml/TrayOverflowPanelRegistry.*` | Tray overflow backdrop/corners/border; on theme Stop, Neutral applies only to the Border and Root uses ClearValue |
+| `xaml/TrayHoverFlyoutPanelRegistry.*` | HoverFlyout backdrop/corners/border (app previews) |
+| `xaml/TrayTooltipPanelRegistry.*` | Taskbar ToolTip backdrop/corners/border; on theme Stop, do not SetValue a stale Background |
+| `xaml/TrayMenuFlyoutPanelRegistry.*` | MenuFlyout backdrop/corners/border (Border chrome) |
+| `xaml/brushes/*`, `xaml/effects/*` | Backdrop / blur; Neutral uses a ThemeResource Acrylic brush (`XamlReader`) |
 
-**Потоки:** apply InputSwitch / Overflow / HoverFlyout / Tooltip / MenuFlyout — sync на VTC UI; reload — `RunAsync` + `weak_ptr`/`shutdown`; restore — heap-payload ≤250 мс. Без `Loaded`/`DispatcherTimer` в чужом XAML.
+**Threading:** InputSwitch / Overflow / HoverFlyout / Tooltip / MenuFlyout apply
+synchronously on the VTC UI thread. Reload uses `RunAsync` with `weak_ptr` and a
+shutdown guard. Restore uses a heap payload and waits at most 250 ms. Do not use
+`Loaded` or `DispatcherTimer` in another component's XAML.
 
-**Theme → Stop (Overflow / Tooltip):** см. [TaskbarBorders.md](docs/TaskbarBorders.md) — Neutral ThemeResource только на flyout Border / ToolTip Background; не RootGrid; не `SetValue(original)` Background после epoch. Баровый `TaskbarBackgroundRegistry` для этих симптомов не трогать.
+**Theme → Stop (Overflow / Tooltip):** see [TaskbarBorders.md](docs/TaskbarBorders.md).
+A Neutral ThemeResource is used only on the flyout Border / ToolTip Background,
+not on Root. After a theme epoch, do not restore `Background` with
+`SetValue(original)`, which may retain a brush from the old theme. Do not modify
+the bar's `TaskbarBackgroundRegistry` for these related-surface cases.
 
-## Выгрузка
+## Unload
 
-`TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → `RestoreAllFills` (tray + InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → Unadvise. Без отдельных Wait под смежные панели.
+`TaskbarCompat_Shutdown` → `ShutdownActiveWatcher` → `RestoreAllFills` (tray +
+InputSwitch + Overflow + HoverFlyout + Tooltip + MenuFlyout) → Unadvise. Do not add
+separate waits for related surfaces.
 
-`ShutdownActiveWatcher` прибирает **оба** комплекта: активную сессию (`g_activeWatcher`) и брошенную (`g_pending*`, см. ниже). На Stop — ещё и COM-drain в `TaskbarCompat_StopXamlDiagnostics` (паритет UICompat: PeekMessage-pump + `CoFreeUnusedLibraries`, ожидание `objectCount==0` до ~2.5 с) — иначе residual-гейт `TryDropIxdeResidualModule` в GlassCompat сразу читал `objectCount=1` и оставлял `TaskbarCompat.dll` загруженным в explorer.
+`ShutdownActiveWatcher` cleans up both the active session (`g_activeWatcher`) and
+any pending session (`g_pending*`). On Stop,
+`TaskbarCompat_StopXamlDiagnostics` also drains COM, matching UICompat:
+`PeekMessage` pump + `CoFreeUnusedLibraries`, waiting for `objectCount == 0` for up
+to about 2.5 s. Otherwise GlassCompat's `TryDropIxdeResidualModule` can observe
+`objectCount == 1` and leave `TaskbarCompat.dll` loaded in Explorer.
 
-## Повтор TAP/Advise после неудачного старта (self-heal)
+## TAP/Advise retry after an unsuccessful start
 
-Сценарий (инцидент 2026-12-04, Win11, лог LogViewer): платформа стартовала, IXDE поднимался (`InitializeXamlDiagnosticsEx OK`), VTC-walk внутри `AdviseVisualTreeChange` уже патчил MenuFlyout/HoverFlyout, но сам Advise не проходил (`E_UNEXPECTED`, раса с XAML-хостом при старте explorer) — `SetSiteImpl` выходил до постановки таймеров патча и до публикации `g_activeWatcher`. Последствия: таскбар без патчей (pending-Rectangle никто не ретраил), на стопе `ShutdownActiveWatcher` видел «nothing to stop» (пустой `lParam` у `WM_GLASS_TASKBAR_XAML_SHUTDOWN`) — стеклянные меню оставались применёнными, Unadvise не выполнялся, `objectCount≠0` → модуль не выгружался. Повтор `kTrayIxdeRetryTimerId`, созданный для такого случая, был мёртв: у таймера не было `WM_TIMER`-обработчика.
+If `AdviseVisualTreeChange` fails or SEH occurs during `SetSite`, the visual-tree
+walk may already have patched MenuFlyout/HoverFlyout while the Advise session has
+not been published as active. The watcher and VTS3 are retained in a pending slot
+so later retry or Stop can unadvise and restore the partial session.
 
-Теперь:
+- **Pending session (`g_pendingWatcher` / `g_pendingVts`):** the watcher and VTS3
+  are retained from creation. Failure paths do not lose the objects. Existing
+  visual-tree patches remain associated with the session; retry or Stop performs
+  Unadvise/Restore through `ResolvePendingSessionIfStopping` /
+  `ShutdownActiveWatcher`. A defensive `UnadviseVisualTreeChange` on failure
+  prevents LVT from retaining the callback.
+- **Advise retry:** `TaskbarTapSite::RetryPendingSession` is SEH-protected and runs
+  from `WM_TIMER(kTrayIxdeRetryTimerId)` or `WM_GLASS_TASKBAR_IXDE_RETRY`. Backoff
+  is 2, 4, 8, 16, then 20 seconds. On success, the session is published and patch
+  timers are scheduled at 1.2, 2.8, and 5.2 seconds to catch pending rectangles and
+  reapply patches. Without a pending session, the existing IXDE burst retry is
+  scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
+- **Replacement by a new SetSite session:** the new session replaces the pending
+  one; `RunShutdownSession` cleans up the old session. This also recovers when the
+  XAML host rebuilds its TAP without a timer retry.
+- **Diagnostics:** quiet SetSite/Retry paths are written to LogViewer through
+  `SafeDebugLog`. `DebugLog` is SEH-protected so a logger access violation does not
+  terminate Explorer; the text is also sent to `OutputDebugString`.
 
-- **stash (`g_pendingWatcher`/`g_pendingVts`)** — watcher+vts3 живут в нём с момента создания; fail-ветки (неудачный Advise / SEH в SetSite) больше не теряют объекты: патчи walk-а остаются в registries сессии, а Unadvise/Restore делает либо повтор, либо Stop (`ResolvePendingSessionIfStopping` / `ShutdownActiveWatcher`). Defensive `UnadviseVisualTreeChange` на fail (parity UiTapSite) — LVT не держит callback.
-- **повтор Advise** — `TaskbarTapSite::RetryPendingSession` (SEH-обёртка, из `WM_TIMER(kTrayIxdeRetryTimerId)` и `WM_GLASS_TASKBAR_IXDE_RETRY`): бэкофф 2→4→8→16→20 с; успех публикует сессию и ставит таймеры патча (1.2/2.8/5.2 с) — pending-Rectangle и перепатч добираются ими. Без stash — прежний перезапуск бёрста IXDE (`TaskbarCompat_ScheduleIxdeRetry`).
-- **новая сессия SetSite** заменяет stash (старую прибирает `RunShutdownSession`) — восстановление возможно и без таймера, если XAML-хост сам переделал TAP.
-- **логи** — «тихие» ветки SetSite/Retry пишутся в LogViewer через `SafeDebugLog` (DebugLog под SEH: AV логгера не валит explorer, текст дублируется в OutputDebugString).
+`g_setSiteBusy` serializes SetSite/Retry with `ShutdownActiveWatcher`. The thread
+holding the pending session does not have it cleaned up concurrently; that thread
+performs store-then-check cleanup through `ResolvePendingSessionIfStopping`.
 
-Гонки: `g_setSiteBusy` сериализует SetSite/Retry со `ShutdownActiveWatcher` (stash в руках потока не трогается — его приберёт сам поток через store-then-check `ResolvePendingSessionIfStopping`).
+## Startup ordering: WndCompat and TaskbarCompat
 
-## Особенности старта (race WndCompat ↔ TaskbarCompat)
+`WndCompat.dll` loads before `TaskbarCompat.dll` during `explorer.exe` startup and
+may scan tray bridges before `TaskbarCompat_PrepareXamlDiagnostics()` sets
+`g_tapPathReady`. The exports `TaskbarCompat_NotifyTrayTrackBarHwnd` and
+`TaskbarCompat_NotifyContentBridgeWindow` accept notifications before TAP is ready.
+IXDE interest is accumulated independently of `g_tapPathReady`, and
+`PrepareXamlDiagnostics()` calls `ScheduleIxdeThreadIfPossible()` at the end so
+IXDE starts immediately when interest is already present.
 
-`WndCompat.dll` грузится раньше `TaskbarCompat.dll` при старте `explorer.exe` и сканирует мосты трея уже до того, как `TaskbarCompat_PrepareXamlDiagnostics()` поднимет `g_tapPathReady`. Экспорты `TaskbarCompat_NotifyTrayTrackBarHwnd` / `TaskbarCompat_NotifyContentBridgeWindow` принимают уведомления **до** готовности TAP — интерес IXDE накапливается независимо от `g_tapPathReady`, и `PrepareXamlDiagnostics()` вызывает `ScheduleIxdeThreadIfPossible()` в конце, чтобы IXDE стартовал сразу, если интерес уже набит.
+If a notification is dropped because `!g_tapPathReady`, IXDE may never start and
+the taskbar remains unpatched until the next platform cycle.
 
-Если уведомление отбрасывать из-за `!g_tapPathReady`, IXDE никогда не стартует и панель задач остаётся без патчей до следующего цикла платформы.
+## Shutdown ordering
 
-## Особенности выгрузки (shutdown)
+`SetSiteImpl(nullptr)` calls `TaskbarTapSite::ShutdownActiveWatcher()` **before**
+releasing `m_site`:
 
-`SetSiteImpl(nullptr)` вызывает `TaskbarTapSite::ShutdownActiveWatcher()` **до** выпуска `m_site`:
-- `g_activeVts` указывает на `m_site`, а `RunShutdownSession()` вызывает `UnadviseVisualTreeChange` через него.
-- Без предварительного `ShutdownActiveWatcher()` watcher остаётся advisen в LVT после отключения IXDE, `objectCount` не обнуляется, `TaskbarCompat` не выгружается после стопа, а `RestoreAllFills` не отрабатывает — патчи трея (меню/тултипы) остаются применёнными в выгружающемся образе.
+- `g_activeVts` points to `m_site`, and `RunShutdownSession()` calls
+  `UnadviseVisualTreeChange` through it.
+- Without the prior `ShutdownActiveWatcher()`, the watcher can remain advised in
+  LVT after IXDE disconnects. `objectCount` then stays nonzero, TaskbarCompat is
+  not unloaded after Stop, `RestoreAllFills` does not complete, and tray patches
+  (menus/tooltips) can remain applied in the image being unloaded.
 
-`WM_GLASS_TASKBAR_XAML_SHUTDOWN` с пустым `lParam` означает, что `ShutdownActiveWatcher()` попал в ветку «нет активного watcher» и не выполнил `Unadvise`/`Release` watcher/VTS. Пара строк «`пустой lParam`» + «`Shutdown: nothing to stop`» в логе стопа — маркер брошенной TAP-сессии (Advise не прошёл / SEH в SetSite): см. раздел «Повтор TAP/Advise после неудачного старта (self-heal)».
+An empty `lParam` in `WM_GLASS_TASKBAR_XAML_SHUTDOWN` means
+`ShutdownActiveWatcher()` took the “no active watcher” branch and did not Unadvise
+or Release the watcher/VTS. The Stop log messages `empty lParam` and
+`Shutdown: nothing to stop` indicate a pending TAP session (Advise failed or SEH
+occurred in SetSite); see [TAP/Advise retry after an unsuccessful start](#tapadvise-retry-after-an-unsuccessful-start).

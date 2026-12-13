@@ -1,272 +1,331 @@
-# Публикация релиза GlassPlatform
+# Publishing a GlassPlatform release
 
-Инструкция для агента, когда пользователь просит опубликовать уже собранный комплект или отдельные его файлы. Ручные ворота сборки, подписи и проверки на Windows — [release-checklist.md](release-checklist.md). Смысл версий — [msi-product-versions.md](msi-product-versions.md). Подпись — [docs/signing.md](../../docs/signing.md).
+Instructions for an agent when the user asks to publish an already-built bundle or
+individual files. Manual build, signing, and Windows gates are in the
+[release checklist](release-checklist.md). Version semantics are in
+[msi-product-versions.md](msi-product-versions.md). Signing is covered by
+[docs/signing.md](../../docs/signing.md).
 
-## Обязательные правила для ИИ-агентов
+## Required rules for AI agents
 
-- Локальный агент публикует **новый полный комплект только штатным скриптом**:
-  [glass-release](../../contributing/skills/glass-release/SKILL.md). Не повторять
-  создание черновика, загрузки и выпуск вручную по разделам этой справки.
-- Перед каждым выпуском сначала сверить техническую документацию Решения с кодом
-  и актуализировать её, затем по ней проверить документацию Wiki и страницу
-  [«Документация» сайта](https://glass-platform.ru/docs.html). Расхождения и точные
-  предлагаемые изменения Wiki/сайта показать пользователю и согласовать **до правок**.
-  Сайт редактируют только локальные агенты; облачный агент ограничивается проверкой
-  и предложениями. Недоступные источники и ожидающие правки не выдавать за проверенные;
-  при незавершённой сверке приостановить выпуск и запросить решение пользователя.
-  Подробный порядок и формат отчёта — в скилле glass-release выше. Скрипт этого не проверяет.
-- Все агенты ведут Unreleased по [glass-changelog](../../contributing/skills/glass-changelog/SKILL.md).
-  После приёмки багфикса/рефакторинга, при подготовке слияния, предложить итоговый
-  текст пользователю; до явного согласования точного текста Wiki не менять.
-- Перед **каждой** публикацией сверить весь журнал с последним опубликованным тегом
-  и целевым коммитом. Отменённые, деградировавшие или изменившиеся результаты нельзя
-  выпускать как прежние обещания. Исправления журнала и резюме согласовать заранее.
-  Скрипт проверяет структуру, но не истинность описаний.
+- A local agent publishes a **new full bundle only with the standard script**:
+  [glass-release](../../contributing/skills/glass-release/SKILL.md). Do not recreate
+  the draft, uploads, and release manually by following sections of this guide.
+- Before each release, first compare the solution's technical documentation with
+  the code and update it; then use it to verify the Wiki documentation and the
+  site's [Documentation page](https://glass-platform.ru/docs.html). Show the user
+  discrepancies and exact proposed Wiki/site changes and obtain agreement **before
+  editing**. Only local agents edit the site; a cloud agent is limited to review
+  and proposals. Do not report unavailable sources or pending edits as verified;
+  if reconciliation is incomplete, pause the release and ask the user how to
+  proceed. The glass-release skill above contains the detailed procedure and
+  report format. The script does not perform these checks.
+- All agents maintain Unreleased according to
+  [glass-changelog](../../contributing/skills/glass-changelog/SKILL.md). After bug
+  fix/refactor acceptance and when preparing a merge, propose the final text to the
+  user; do not change the Wiki until the exact text is explicitly approved.
+- Before **every** publication, compare the entire changelog with the latest
+  published tag and target commit. Cancelled, regressed, or changed results must
+  not be published as previous promises. Agree on changelog fixes and summary in
+  advance. The script checks structure, not whether descriptions are true.
 
-Нижеследующие сведения об отдельных файлах/ручных операциях — техническая справка
-и восстановление, не альтернативный маршрут обычной публикации. Замена assets
-старого релиза требует отдельного явного разрешения; при сомнении остановиться.
+The instructions below for individual files/manual operations are technical
+reference and recovery guidance, not an alternative path for routine publication.
+Replacing assets in an old release requires separate explicit permission; stop if
+in doubt.
 
-Скрипт каталога только читает файлы и пишет `version.json`. Он ничего не заливает на GitHub.
+The catalog script only reads files and writes `version.json`. It does not upload
+to GitHub.
 
-## Когда применять
+## When to use
 
-- «опубликуй установщик», «опубликуй пакеты», «замени файлы в релизе»;
-- новый комплект, если пользователь прямо просит выпустить его и номер комплекта уже есть в сборке.
+- “Publish the installer”, “publish the packages”, “replace files in the release”;
+- a new bundle, when the user explicitly asks to release it and the bundle number
+  is already in the build.
 
-Платформу не запускать и не останавливать. Процессы не завершать. Новую сборку не начинать: публикуются файлы, которые пользователь уже собрал и подписал. Коммит и push — по действующим правилам AGENTS.md; разрешение отправки кода не разрешает публикацию релиза или несогласованную запись Wiki.
+Do not start or stop the platform. Do not terminate processes. Do not start a new
+build: publish files the user has already built and signed. Commit/push follows the
+current AGENTS.md rules; permission to send code does not grant permission to
+publish a release or make unapproved Wiki changes.
 
-## Куда публикуется
+## Publication destination
 
 | | |
 |---|---|
-| Репозиторий | `musicstashall/GlassPlatform` |
-| Каталог файлов | `Build\GlassSetup\Release\` |
-| Наши файлы | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `OpenGlassResources-x64.msi`, `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi`, `GlassSetup.exe`, `version.json` |
+| Repository | `musicstashall/GlassPlatform` |
+| File directory | `Build\GlassSetup\Release\` |
+| Our files | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `OpenGlassResources-x64.msi`, `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi`, `GlassSetup.exe`, `version.json` |
 
-Официальные установщики OpenGlass и SecureUxTheme в этот каталог и в список файлов релиза не входят. В заметках на них остаются ссылки на релизы авторов.
+Official OpenGlass and SecureUxTheme installers are not included in this directory
+or the release asset list. Release notes link to their authors' releases.
 
-Пока пользователь говорит, что версия комплекта не меняется, тег и заголовок остаются прежними. Их берёт текущий релиз на GitHub, а не следующий свободный номер. Новую сборку Release|x64 ради следующего номера комплекта не запускать.
+As long as the user says the bundle version is unchanged, keep the existing tag and
+title. Get them from the current GitHub release, not the next available number. Do
+not run a Release|x64 build just to get the next bundle number.
 
-Новый тег создаётся только по прямой просьбе выпустить новый комплект. Если `gh release create` отвечает, что тег уже есть, релиз не создают второй раз. Поле `isLatest` у `gh release view --json` не существует; список релизов — `gh release list`. Старый релиз удаляется только по прямой просьбе.
+Create a new tag only when the user directly asks to release a new bundle. If
+`gh release create` reports that the tag already exists, do not create the release
+again. `gh release view --json` has no `isLatest` field; use `gh release list` for
+the release list. Delete an old release only on direct request.
 
-## Что писать версией
+## Which version to use
 
-| Место | Откуда число |
+| Location | Version source |
 |---|---|
-| Заголовок релиза и первая строка заметок | комплект GlassPlatform, как в теге: `GlassPlatform 2.0.0.0115` |
-| `GlassSetup.exe`, поля `setup` и `setupPackage.version` | числовой FileVersion EXE (`FileMajorPart`…`FilePrivatePart`), не ProductVersion |
-| `Glass-x64.msi`, `Glass-x86.msi` | ProductVersion MSI |
-| `GlassSettings-*.msi` в таблице заметок | `payloadVersion`: FileVersion `GlassSettings.exe` из таблицы File MSI. x64 и x86 могут различаться. ProductVersion MSI в эту ячейку не писать |
-| `OpenGlassResources-x64.msi` | ProductVersion MSI |
-| `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi` | ProductVersion MSI; в полном комплекте совпадает с номером сборки платформы |
+| Release title and first line of notes | GlassPlatform bundle version, matching the tag: `GlassPlatform 2.0.0.0115` |
+| `GlassSetup.exe`, `setup` and `setupPackage.version` fields | Numeric EXE FileVersion (`FileMajorPart`…`FilePrivatePart`), not ProductVersion |
+| `Glass-x64.msi`, `Glass-x86.msi` | MSI ProductVersion |
+| `GlassSettings-*.msi` in the release-notes table | `payloadVersion`: FileVersion of `GlassSettings.exe` from the MSI File table. x64 and x86 may differ. Do not put MSI ProductVersion in this cell. |
+| `OpenGlassResources-x64.msi` | MSI ProductVersion |
+| `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi` | MSI ProductVersion; in a full bundle it matches the platform build number |
 
-`version.json` вручную не править. Одинаковый размер файла не доказывает, что каталог прежний: строки версий и хешей одной длины.
+Do not edit `version.json` manually. Equal file size does not prove the catalog is
+unchanged: version and hash strings have the same length.
 
-## Сборка установщика меняет пакеты x86
+## Building Setup changes x86 packages
 
-Сборка solution для `GlassSetup` идёт как Release|x86 и пересобирает зависимости Win32, включая `Glass-x86.msi` и `GlassSettings-x86.msi`. Просьба опубликовать только установщик этого не отменяет. Перед каталогом сравнить SHA-256 каждого локального MSI с уже загруженным файлом. Отличающийся подписанный MSI залить в том же релизе. Иначе установщик отклонит пакет после скачивания: `MSI SHA-256 differs from release metadata (23)`.
+The solution build for `GlassSetup` runs as Release|x86 and rebuilds Win32
+dependencies, including `Glass-x86.msi` and `GlassSettings-x86.msi`. A request to
+publish only the installer does not change that. Before generating the catalog,
+compare SHA-256 for every local MSI with the already uploaded file. Upload any
+changed signed MSI to the same release. Otherwise Setup rejects the package after
+download: `MSI SHA-256 differs from release metadata (23)`.
 
-Хеш MSI может смениться, а FileVersion `GlassSettings.exe` — нет. В заметках число Settings меняют только вместе с `payloadVersion`.
+An MSI hash may change while the `GlassSettings.exe` FileVersion stays the same.
+Update the Settings number in the release notes only when `payloadVersion` changes.
 
-## Подпись
+## Signing
 
-Перед загрузкой у каждого нашего файла сверить отпечаток подписанта с таблицей в [docs/signing.md](../../docs/signing.md). `NotSigned` и `HashMismatch` не публиковать. `UnknownError` из-за недоверенного самоподписанного корня при том же отпечатке допустим: так описано в документе подписи. На машине автора подпись обычно даёт `Valid`.
+Before upload, compare the signing thumbprint for each of our files with the table
+in [docs/signing.md](../../docs/signing.md). Do not publish `NotSigned` or
+`HashMismatch`. `UnknownError` caused by an untrusted self-signed root is acceptable
+when the thumbprint matches; this is documented in the signing guide. On the
+publisher's machine, signing usually reports `Valid`.
 
-## Каталог
+## Catalog
 
-Команду выполнять в текущем сеансе PowerShell. Один аргумент `-Products` в кавычках, переданный в `powershell -File`, ломает `ValidateSet`.
+Run the command in the current PowerShell session. Passing a single quoted
+`-Products` argument through `powershell -File` breaks `ValidateSet`.
 
-Полный каталог из семи MSI и установщика, когда все эти файлы лежат в `Build\GlassSetup\Release\` и именно их байты должны остаться в релизе:
+Full catalog of seven MSIs and Setup, when all these files are in
+`Build\GlassSetup\Release\` and those exact bytes are to remain in the release:
 
 ```powershell
-& .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<комплект> -IncludeSetup `
+& .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<bundle> -IncludeSetup `
   -Products platform64,platform32,settings64,settings32,openglassResources,symbols64,symbols32
 ```
 
-`openglassResources`, `symbols64` и `symbols32` указывают явно: без `-Products` в каталог попадают только четыре продукта. Каталог строится после подписи и из тех файлов, которые будут загружены. Нельзя оставить в нём хеш нового установщика и хеши MSI от предыдущей публикации, если локальные MSI уже другие.
+Specify `openglassResources`, `symbols64`, and `symbols32` explicitly: without
+`-Products`, the catalog contains only four products. Generate the catalog after
+signing and from the files that will be uploaded. Do not keep the new Setup hash
+with MSI hashes from the previous publication if local MSIs have changed.
 
-Если локально нет полного набора, а меняется часть уже выпущенного каталога:
-
-```powershell
-& .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<комплект> -IncludeSetup `
-  -BaseManifest <прежний version.json> -Products <id изменившихся продуктов>
-```
-
-`-BaseManifest` сохраняет остальные записи. Список id не должен терять продукт, который остаётся в релизе.
-
-После генерации сверить `setupPackage.sha256` с файлом `GlassSetup.exe` и `sha256` каждой записи с её MSI. Ошибка скрипта, в том числе отказ устаревшего Resources MSI, останавливает публикацию. Каталог взамен не составляют руками.
-
-## Порядок загрузки
-
-1. Прочитать локальные размер, время, SHA-256, подпись и версии.
-2. Прочитать релиз: `gh release view <tag> --repo musicstashall/GlassPlatform --json name,tagName,assets,body`. В PowerShell выражение `--jq` передавать в одинарных кавычках.
-3. Файл с тем же SHA-256 повторно не заливать. Отличающийся и проверенный по подписи — залить. Нет файла или подпись не проходит правило выше — остановиться и написать пользователю, чего не хватает.
-4. Сгенерировать каталог, как в предыдущем разделе.
-5. Залить изменившиеся MSI и `GlassSetup.exe`:
+If the full set is not available locally and only part of the published catalog is
+changing:
 
 ```powershell
-gh release upload <tag> <файлы> --clobber --repo musicstashall/GlassPlatform
+& .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<bundle> -IncludeSetup `
+  -BaseManifest <previous version.json> -Products <ids of changed products>
 ```
 
-6. Обновить заметки, если изменился FileVersion установщика или `payloadVersion`. Черновик писать только в `.claude/tmp/` и удалить после `gh release edit`. Заголовок при том же комплекте не менять. Текст заметок сохранять; менять в нём только те числа, которые реально сменились. Формулировки внешних продуктов:
+`-BaseManifest` preserves the other entries. Do not omit a product that remains in
+the release.
 
-`OpenGlass` — используется официальный установщик из [релиза автора](https://github.com/ALTaleX531/OpenGlass/releases/latest).
+After generation, compare `setupPackage.sha256` with `GlassSetup.exe` and each
+entry's `sha256` with its MSI. A script error, including rejection of a stale
+Resources MSI, stops publication. Do not assemble a replacement catalog manually.
 
-`SecureUxTheme` — используется официальный установщик из [релиза автора](https://github.com/namazso/SecureUxTheme/releases/latest).
+## Upload order
 
-7. Залить `version.json` последним, той же командой `gh release upload --clobber`.
-8. Скачать залитые файлы и `version.json` в отдельный каталог `.claude/tmp/` и сравнить SHA-256 с локальными. Совпадение размера без хеша не считать проверкой. Временные копии и черновик заметок удалить.
-9. В ответе дать адрес релиза, перечислить заменённые файлы и версии, которые в таблице не изменились. Если установщик уже был открыт, его закрывают и запускают снова: работающий процесс хранит прежний снимок каталога, повтор кнопки загрузки тот снимок не обновляет.
+1. Read local sizes, timestamps, SHA-256, signatures, and versions.
+2. Read the release:
+   `gh release view <tag> --repo musicstashall/GlassPlatform --json name,tagName,assets,body`.
+   In PowerShell, pass `--jq` expressions in single quotes.
+3. Do not upload a file with the same SHA-256 again. Upload a different file only
+   if its signature passes the rule above. If a file is missing or its signature
+   fails, stop and tell the user what is missing.
+4. Generate the catalog as described above.
+5. Upload changed MSIs and `GlassSetup.exe`:
 
-`version.json`, загруженный раньше новых MSI, снова даёт ошибку 23. Исправление — залить байты, пересоздать каталог уже из них и залить `version.json` ещё раз последним.
+```powershell
+gh release upload <tag> <files> --clobber --repo musicstashall/GlassPlatform
+```
 
-## Какой набор заливать
+6. Update release notes if Setup FileVersion or `payloadVersion` changed. Put a
+   draft only in `.claude/tmp/` and remove it after `gh release edit`. Do not change
+   the title when the bundle is unchanged. Preserve the notes; change only numbers
+   that actually changed. Use these external-product descriptions:
 
-| Просьба | Что сравнивать и заливать |
+`OpenGlass` — uses the official installer from the [author's release](https://github.com/ALTaleX531/OpenGlass/releases/latest).
+
+`SecureUxTheme` — uses the official installer from the [author's release](https://github.com/namazso/SecureUxTheme/releases/latest).
+
+7. Upload `version.json` last, using `gh release upload --clobber` as well.
+8. Download the uploaded files and `version.json` to a separate `.claude/tmp/`
+   directory and compare SHA-256 with local files. Matching size without a hash is
+   not verification. Delete temporary copies and the notes draft.
+9. Respond with the release URL, list replaced files, and list versions that did not
+   change. If Setup was already open, close and relaunch it: a running process keeps
+   its old catalog snapshot, and retrying the download button does not refresh it.
+
+Uploading `version.json` before new MSIs causes error 23 again. To recover, upload
+the files, regenerate the catalog from those bytes, and upload `version.json` last
+again.
+
+## Which files to upload
+
+| Request | Compare and upload |
 |---|---|
-| Весь комплект | семь MSI, `GlassSetup.exe`, затем `version.json`. Новый тег — только если пользователь выпускает новый комплект |
-| Только установщик, все MSI совпали с GitHub | `GlassSetup.exe`, затем `version.json`. Заметки: новый FileVersion |
-| Установщик после сборки solution Win32 | установщик и каждый MSI, чей SHA-256 разошёлся. Обычно это оба x86. x64 и Resources не перезаливать, пока хеш тот же |
-| Один продукт, например Resources | этот подписанный MSI и каталог со всеми семью id. Остальные файлы перезаливать только при другом хеше |
+| Full bundle | Seven MSIs, `GlassSetup.exe`, then `version.json`. Create a new tag only if the user is releasing a new bundle. |
+| Setup only, all MSIs match GitHub | `GlassSetup.exe`, then `version.json`. Notes: new FileVersion. |
+| Setup after a solution Win32 build | Setup and every MSI whose SHA-256 changed. Usually both x86 MSIs. Do not re-upload x64 or Resources while hashes match. |
+| One product, e.g. Resources | That signed MSI and a catalog with all seven IDs. Re-upload other files only if their hashes differ. |
 
-Во всех строках `version.json` идёт после пакетов и установщика.
+For every case, upload `version.json` after the packages and installer.
 
-## Автоматическая публикация нового полного комплекта
+## Automated publication of a new full bundle
 
-Скрипт `GlassSetup/scripts/Publish-GlassBundle.ps1` запускается **на Windows** из
-локального клона с установленными Git и GitHub CLI (`gh`, авторизация через
-`gh auth login`). Он не собирает, не подписывает и не устанавливает продукты.
-Предварительно соберите и подпишите комплект, выполните Windows-проверки из
-[release-checklist.md](release-checklist.md), сохраните изменения и отправьте
-коммит на GitHub. Подробную историю ведите только в
+`GlassSetup/scripts/Publish-GlassBundle.ps1` runs **on Windows** from a local clone
+with Git and GitHub CLI (`gh`, authenticated through `gh auth login`). It does not
+build, sign, or install products. Build and sign the bundle first, run Windows
+tests from the [release checklist](release-checklist.md), save changes, and push
+the commit to GitHub. Keep the detailed history only in
 [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog),
-который теперь является только оглавлением. Невыпущенные изменения — на отдельной
-странице [Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
-(`Changelog-Unreleased.md`), после единственного маркера `<!-- Unreleased -->`.
-Раздел должен содержать непустое описание, а не только подзаголовки/комментарии.
-Не создавайте страницу новой версии заранее: скрипт сделает это после публикации. Сохраняйте
-существенные предупреждения о совместимости также в кратком описании релиза.
+which is now only an index. Unreleased changes belong on the separate
+[Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased)
+page (`Changelog-Unreleased.md`), after the single `<!-- Unreleased -->` marker.
+The section must contain a nonempty description, not just subheadings/comments.
+Do not create the new version page in advance; the script creates it after
+publication. Retain significant compatibility warnings in the short release notes
+as well.
 
-Подготовьте UTF-8-файл краткого описания: 2–5 пунктов верхнего уровня (`- ` или
-`* `), до 3000 символов, без повторного заголовка версии. Например, сохраните его
-в `.claude/tmp/release-summary.md` (или вне репозитория); удалите после публикации.
-Корневого файла CHANGELOG нет; ссылка на единственный журнал находится в README.
+Prepare a UTF-8 short-summary file: 2–5 top-level bullets (`- ` or `* `), up to
+3000 characters, without repeating the version heading. For example, save it as
+`.claude/tmp/release-summary.md` (or outside the repository) and delete it after
+publication. There is no root CHANGELOG file; the README links to the single
+changelog.
 
-Интерактивный запуск (можно ввести `134` или `2.0.0.0134`):
+Interactive run (enter either `134` or `2.0.0.0134`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\scripts\Publish-GlassBundle.ps1 `
     -SummaryFile .\.claude\tmp\release-summary.md
 ```
 
-Проверка без загрузки на GitHub:
+Check without uploading to GitHub:
 
 ```powershell
 .\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 134 -SummaryFile .\.claude\tmp\release-summary.md -CheckOnly
 ```
 
-По умолчанию файлы берутся из `Build\GlassSetup\Release`, а тег будет указывать
-на текущий `HEAD`. Другие пути и коммит можно задать явно:
+By default, files come from `Build\GlassSetup\Release`, and the tag points to the
+current `HEAD`. Other paths and a commit can be specified explicitly:
 
 ```powershell
 .\GlassSetup\scripts\Publish-GlassBundle.ps1 -BuildNumber 2.0.0.0134 -SummaryFile .\.claude\tmp\release-summary.md `
-    -PackageDirectory D:\Releases\0134 -TargetCommit <полный-хэш-коммита>
+    -PackageDirectory D:\Releases\0134 -TargetCommit <full-commit-hash>
 ```
 
-Введённый номер **не меняет версии файлов**. Версии MSI Glass, GlassSettings и Symbols должны численно совпадать с ним;
-Resources и FileVersion Setup
-проверяются и читаются независимо. Нужны все семь MSI и `GlassSetup.exe`.
-Скрипт проверяет подписи существующим `Invoke-GlassSign.ps1` с закреплённым
-отпечатком из `docs/signing.md`. При смене официального сертификата обновите
-отпечаток в скрипте вместе с документацией.
+The entered number does **not** change file versions. Glass, GlassSettings, and
+Symbols MSI versions must numerically match it; Resources and Setup FileVersion
+are checked/read independently. All seven MSIs and `GlassSetup.exe` are required.
+The script verifies signatures with the existing `Invoke-GlassSign.ps1` and the
+pinned thumbprint from `docs/signing.md`. When the official certificate changes,
+update the script's thumbprint together with the documentation.
 
-Перед загрузкой скрипт читает актуальную Wiki через временный Git-клон, проверяет
-непустую страницу Unreleased и отсутствие страницы выбранной версии; выводит
-проверенную ревизию Wiki и команду восстановления.
-Отсутствие страницы/раздела, ошибка доступа или некорректное резюме останавливают
-публикацию до создания черновика. `-CheckOnly` не изменяет Wiki и релизы.
+Before upload, the script reads the current Wiki through a temporary Git clone,
+checks that Unreleased is nonempty and the selected version page does not exist,
+and reports the verified Wiki revision and a recovery command. A missing
+page/section, access error, or invalid summary stops publication before creating a
+draft. `-CheckOnly` does not change the Wiki or releases.
 
-Описание релиза содержит краткое резюме, ссылку на отдельную страницу версии в Wiki и сравнение
-с максимальной опубликованной версией комплекта, предшествующей новой (не порядок ответа API).
-Таблица пакетов и подробная история в релиз не копируются: точные версии и хеши
-остаются в `version.json`. Предупреждения включайте прямо в резюме.
-Скрипт показывает готовое описание и запрашивает ввод полного тега для подтверждения. Он создаёт
-**черновик**, загружает восемь файлов и последним `version.json`, скачивает их
-обратно, сверяет SHA-256 и только затем публикует релиз как Latest. Установщики OpenGlass и SecureUxTheme
-не загружаются в наш комплект; ссылки на официальные релизы авторов сохранены
-в описании. Изменения сторонних продуктов не приписываются платформе. Снимок файлов и проверочные загрузки временно
-хранятся в `.claude/tmp/` и удаляются при завершении.
+Release notes contain a short summary, a link to the version's Wiki page, and a
+comparison with the highest published bundle version preceding the new one (not
+API response order). The package table and detailed history are not copied into
+the release: exact versions and hashes remain in `version.json`. Put warnings
+straight into the summary. The script shows the prepared notes and asks for the
+full tag as confirmation. It creates a **draft**, uploads eight files and then
+`version.json`, downloads them back, verifies SHA-256, and only then publishes the
+release as Latest. OpenGlass and SecureUxTheme installers are not uploaded to our
+bundle; links to the authors' official releases remain in the notes. Do not
+attribute third-party product changes to the platform. File snapshots and
+verification downloads are temporarily stored in `.claude/tmp/` and removed on
+completion.
 
-### Завершение предрелизного журнала и восстановление
+### Completing the prerelease changelog and recovery
 
-Только после успешной публикации (`--draft=false`) вызывается
-`Complete-GlassChangelog.ps1`: он создаёт `Changelog-<версия>.md` из проверенного
-Unreleased, очищает `Changelog-Unreleased.md` и добавляет ссылки в `Changelog.md`
-и `_Sidebar.md`. Все четыре файла отправляются одним коммитом; старые страницы
-версий не меняются. В оглавлении и боковом меню должен быть ровно один маркер
-`<!-- releases -->` — не удалять его. Пример ссылки релиза:
+Only after successful publication (`--draft=false`) does the script call
+`Complete-GlassChangelog.ps1`: it creates `Changelog-<version>.md` from the
+verified Unreleased, clears `Changelog-Unreleased.md`, and adds links to
+`Changelog.md` and `_Sidebar.md`. All four files are pushed in one commit; old
+version pages are not changed. The index and sidebar must contain exactly one
+`<!-- releases -->` marker; do not remove it. Example release link:
 `https://github.com/musicstashall/GlassPlatform/wiki/Changelog-2.0.0.0134`.
-Автор коммита берётся из Git identity текущего клона.
-Необходимы права записи в Wiki. Скрипт не использует force-push.
+The commit author comes from the current clone's Git identity. Wiki write access is
+required. The script does not use force-push.
 
-GitHub Release и Wiki нельзя обновить одной транзакцией. Если выпуск опубликован,
-а запись Wiki не удалась, **не запускайте публикацию повторно**: выпуск уже существует.
-Используйте напечатанную перед публикацией команду с исходной ревизией Wiki:
+GitHub Release and Wiki cannot be updated in one transaction. If the release is
+published but the Wiki update fails, **do not run publication again**: the release
+already exists. Use the command printed before publication with the original Wiki
+revision:
 
 ```powershell
 .\GlassSetup\scripts\Complete-GlassChangelog.ps1 -BuildNumber 2.0.0.0134 `
-    -ExpectedWikiRevision <полный-хэш-Wiki-из-вывода-публикации>
+    -ExpectedWikiRevision <full-Wiki-hash-from-publication-output>
 ```
 
-Команда проверяет наличие публичного релиза и точную исходную ревизию Wiki.
-Повтор после уже выполненного переноса безопасен. Если Wiki изменилась, включая
-параллельное редактирование во время push, команда прекращает работу без затирания
-записей. Сверьте исходный Unreleased через историю Wiki, перенесите именно вышедшие
-изменения на отдельную страницу версии вручную (обновив ссылки оглавления/меню), новые оставьте в Unreleased. Не подставляйте
-новый хэш без проверки: иначе можно приписать релизу ещё не выпущенные изменения.
-До публикации или при ошибке загрузки/проверки файлов Unreleased остаётся нетронутым.
-Если сама команда публикации вернула сетевую ошибку, сначала проверьте на GitHub,
-не стал ли релиз публичным; не повторяйте публикацию вслепую.
+The command checks that the public release exists and that the Wiki is at the exact
+original revision. Retrying after the move has already completed is safe. If the
+Wiki changed, including a concurrent edit during push, the command stops without
+overwriting entries. Check the original Unreleased through Wiki history, manually
+move only the released changes to the separate version page (updating index/sidebar
+links), and leave new changes in Unreleased. Do not substitute a new hash without
+checking; otherwise unpublished changes could be attributed to the release. Before
+publication or if upload/file validation fails, Unreleased remains untouched. If
+the publication command returns a network error, first check GitHub to see whether
+the release became public; do not blindly retry.
 
-Существующие теги/релизы скрипт не перезаписывает; версия должна быть новее
-имеющихся релизов. При ошибке после создания черновика он остаётся на GitHub
-для ручной проверки; повторный запуск остановится на существующем теге/релизе.
-Если финальная команда публикации завершилась сетевой ошибкой, проверьте также,
-не стал ли релиз уже публичным. Автоматического удаления релиза/тега нет.
-`-CheckOnly` выполняет локальные проверки и запросы чтения GitHub, но не создаёт
-тег, релиз и не загружает файлы. Скрипт не заменяет ручную приёмку на Windows.
+The script does not overwrite existing tags/releases; the version must be newer
+than existing releases. If an error occurs after creating the draft, it remains on
+GitHub for manual review; a retry stops on the existing tag/release. If the final
+publication command ends with a network error, also check whether the release is
+already public. The script does not automatically delete a release/tag.
+`-CheckOnly` performs local checks and GitHub read requests, but creates no tag or
+release and uploads no files. The script does not replace manual Windows
+acceptance.
 
-Генератор каталога запускается публикационным скриптом в отдельном процессе
-Windows PowerShell: при его завершении освобождаются COM-дескрипторы MSI до
-удаления временной папки. Ненулевой код генератора останавливает публикацию.
-Если временные файлы всё же удерживаются другим процессом (например, антивирусом),
-ошибка очистки выводится как предупреждение с путём папки и не подменяет результат
-основной операции. Остатки этой папки можно удалить после освобождения файлов.
+The catalog generator runs in a separate Windows PowerShell process launched by
+the publication script; when it exits, MSI COM handles are released before the
+temporary directory is deleted. A nonzero generator exit stops publication. If
+another process (for example, antivirus) still holds temporary files, cleanup
+failure is reported as a warning with the folder path and does not replace the
+result of the main operation. The leftover folder can be removed after the files
+are released.
 
-### Индикация передачи файлов
+### Upload progress display
 
-Для загрузки требуется `curl.exe` (входит в современные Windows; проверяется до
-создания релиза). Перед каждым из девяти файлов выводится его номер, имя и размер,
-затем curl показывает живой процент передачи **текущего файла**, а не условный
-процент по числу пакетов. `version.json` передаётся последним. В обычной консоли
-PowerShell индикатор обновляется на месте; при перенаправлении вывода его вид
-может отличаться. Обратная загрузка для проверки SHA-256 объявляется отдельным
-этапом; её процент не показывается.
+Uploads require `curl.exe` (included in modern Windows; checked before release
+creation). Before each of the nine files, the script prints its number, name, and
+size; curl then shows live transfer progress for the **current file**, not an
+estimated percentage based on package count. `version.json` is sent last. In a
+regular PowerShell console the indicator updates in place; redirected output may
+look different. The verification download is announced as a separate stage; its
+percentage is not shown.
 
-GitHub CLI по-прежнему отвечает за авторизацию и управление релизом. Токен
-передаётся curl через стандартный ввод конфигурации, не через аргументы процесса
-и не через файл. Ошибка HTTP/передачи останавливает публикацию, оставляя черновик.
-Название версии задаётся только заголовком релиза; описание начинается сразу
-с раздела изменений, без дублирующего заголовка GlassPlatform.
+GitHub CLI remains responsible for authentication and release management. The
+token is passed to curl through standard input configuration, not process arguments
+or a file. An HTTP/transfer error stops publication and leaves the draft. The
+version is set only in the release title; the description starts with the changes
+section, without a duplicate GlassPlatform heading.
 
-### Проверка формирования описания
+### Testing release-note generation
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\release_notes_tests.ps1
 ```
 
-Тест проверяет резюме, проверку Unreleased и создание страницы версии и навигации, пустые/дублированные
-разделы, страницы, ссылки, предупреждения и Unicode без сети и публикации. Переносимые
-source-contract проверки: `python3 GlassSetup/tests/publish_bundle_contract_test.py`.
-Они не заменяют реальный `-CheckOnly` на Windows с подписанными MSI.
+The test checks summary, Unreleased validation, version-page/navigation creation,
+empty/duplicate sections, pages, links, warnings, and Unicode without network or
+publication. Portable source-contract checks:
+`python3 GlassSetup/tests/publish_bundle_contract_test.py`. These do not replace a
+real `-CheckOnly` run on Windows with signed MSIs.

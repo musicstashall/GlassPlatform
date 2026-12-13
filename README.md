@@ -1,109 +1,103 @@
 <p align="center">
-  <img src="GlassSetup/res/welcome_banner.png" alt="Glass Platform: стеклянные панели, ползунки и панель задач" width="100%">
+  <img src="GlassSetup/res/welcome_banner.png" alt="Glass Platform: glass panels, sliders, and taskbar" width="100%">
 </p>
 
 # Glass Platform
 
-Glass Platform меняет отрисовку Windows 10 и 11: прозрачность, стекло, общие цвета и мягкий свет в окнах, на панели задач, в меню «Пуск», в центре уведомлений и в контекстных меню.
+Glass Platform is experimental visual theming for Windows 10 and 11. It hooks GUI processes and changes how window frames, backgrounds, buttons, scroll bars, popups, and text are painted—applying transparency, glass effects, shared colors, and soft lighting to windows and shell surfaces. Windows, menus, and shortcuts themselves remain unchanged. License: [GNU GPL v3](LICENSE).
 
-Хост подключается к графическим процессам и подменяет отрисовку рамок, фонов, кнопок, полос прокрутки, всплывающих окон и текста: кисти, цвета, порядок закраски и эффекты материала. Окна, меню и ярлыки остаются теми же.
+**Documentation:** [GitHub Wiki](https://github.com/musicstashall/GlassPlatform/wiki) · [Technical documentation](https://glass-platform.ru/docs.html) · [Registry reference](https://glass-platform.ru/registry.html)
 
-Glass Platform is experimental theming for Windows 10 and 11. It hooks GUI processes and replaces how controls and shell surfaces are painted. License: [GNU GPL v3](LICENSE).
+**Changelog:** [Wiki changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog), with a page for each release and an [Unreleased page](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased).
 
-**Где читать документацию:** [Wiki репозитория](https://github.com/musicstashall/GlassPlatform/wiki) · [техническая документация на сайте](https://glass-platform.ru/docs.html) · [справочник реестра](https://glass-platform.ru/registry.html).
+## What it changes
 
-**История изменений:** [Wiki → Changelog](https://github.com/musicstashall/GlassPlatform/wiki/Changelog) — оглавление с отдельной страницей каждого выпуска и [предрелизной страницей Unreleased](https://github.com/musicstashall/GlassPlatform/wiki/Changelog-Unreleased).
+- **Windows and dialogs** — frames and backgrounds coordinated with the desktop. On Windows 10 in SWCA mode, the backdrop is clipped to the visible window bounds (`DWMWA_EXTENDED_FRAME_BOUNDS`) for `Transparent`, `Solid`, `Blur`, and `AcrylicBlur`, including resizable and fixed-size windows, live resizing, and effect changes without manually resizing the window. This addresses the known system issue where the backdrop can extend beyond the frame ([details](GlassShared/docs/win10-swca-backdrop.md)).
+- **Standard controls** — buttons, lists, combo boxes, toolbars, and other common controls share a glass style.
+- **Taskbar** — the taskbar and its elements are painted in separate zones.
+- **Start menu, search, and flyouts** — use a palette coordinated with the rest of the shell.
+- **Notification center and calendar** — receive the same treatment.
+- **Context menus** — Win32 menus and some taskbar menus.
+- **Desktop** — a platform control entry in the desktop context menu.
+- **File Explorer** — folder windows share the shell palette.
 
-## Что меняется
+Configure, enable, and stop the platform in **GlassSettings**; the same actions are available from the desktop context menu. Services and tasks have three startup modes—**Automatic**, **Manual**, and **Disabled**—in the split-button menu on the Systems page. Disabled blocks startup, while a running service or task can still be stopped. See the [registry reference](docs/registry.md).
 
-- **Окна и диалоги** — рамки и фоны в цвете рабочего стола. На Windows 10 в режиме SWCA преодолён известный системный баг с выступающими за рамку краями бэкдропа: подложка точно обрезается по видимым границам окна (`DWMWA_EXTENDED_FRAME_BOUNDS`) для всех эффектов (`Transparent`, `Solid`, `Blur`, `AcrylicBlur`) — как на изменяемых, так и на неизменяемых окнах, включая живой ресайз и переключение эффектов без ручного изменения размера ([подробнее](GlassShared/docs/win10-swca-backdrop.md)).
-- **Стандартные элементы** — кнопки, списки, комбобоксы, панели инструментов и прочие common controls в одном стеклянном стиле.
-- **Панель задач** — полоса и её элементы рисуются по отдельным зонам.
-- **Меню «Пуск», поиск и вылетающие панели** — в общей палитре с остальной оболочкой.
-- **Центр уведомлений и календарь** — то же оформление.
-- **Контекстные меню** — Win32 и часть меню на панели задач.
-- **Рабочий стол** — пункт управления платформой в контекстном меню.
-- **Проводник** — окна папок в одной палитре с остальной оболочкой.
+## Important compatibility warning
 
-Параметры, включение и выключение платформы задаются в **GlassSettings**. Те же действия есть в контекстном меню рабочего стола. У служб и задач три режима запуска — **Авто**, **Вручную**, **Отключена** (меню сплит-кнопки на странице «Системы»): в режиме «Отключена» запуск заблокирован, а работающую службу или задачу можно остановить. Справочник ключей — [docs/registry.md](docs/registry.md).
+**Windows 11 26H2 (build 26300):** an Explorer crash loop can begin after OpenGlass is installed and launched; stopping Glass Platform does not stop it. The OpenGlass [compatibility table](https://github.com/ALTaleX531/OpenGlass/wiki/Compatibility-and-DWM-architectures) marks 26H2 as Stable, but release [v3.0.2.3749](https://github.com/ALTaleX531/OpenGlass/releases/tag/v3.0.2.3749) warns of severe issues on build 26300.9818 and recommends using a GitHub Actions build instead of that installer. Until the fix is included in a release, use OpenGlass on 26H2 only if you accept the risk.
 
-## Прежде чем включать
+Since November 2026, the installer and GlassSettings arm a DWM crash watchdog. If `dwm.exe` crashes twice within 30 seconds after OpenGlass starts, the watchdog immediately stops OpenGlass and disables its autostart by switching its service and task to **Manual**. You can restore **Automatic** in GlassSettings; the **Enable autostart and launch** button in the notification launches OpenGlass immediately. Quarantine is cleared when a newer OpenGlass version is installed, or manually. The watchdog reduces risk but cannot eliminate it: a second crash may still end the session. Do not install or launch OpenGlass on machines where shell failures are unacceptable.
 
-**Windows 11 26H2 (сборка 26300):** цикл падений Проводника начинается после установки и запуска OpenGlass. Остановка Glass Platform его не прерывает. Автор OpenGlass в [таблице совместимости](https://github.com/ALTaleX531/OpenGlass/wiki/Compatibility-and-DWM-architectures) помечает 26H2 как Stable, но в опубликованном релизе [v3.0.2.3749](https://github.com/ALTaleX531/OpenGlass/releases/tag/v3.0.2.3749) предупреждает о серьёзных проблемах на сборке 26300.9818 и просит использовать сборку GitHub Actions вместо этого установщика. Пока исправление не вошло в релиз, OpenGlass на 26H2 устанавливайте только осознанно. При этом начиная с ноября 2026 установщик и GlassSettings вооружают «сторожа» падений DWM: при двух крахах dwm.exe в течение 30 секунд после старта OpenGlass сторож немедленно останавливает OpenGlass и снимает его автозапуск — служба и задача переводятся в режим «Вручную» (вернуть «Авто» можно в GlassSettings; кнопка «Включить автозапуск и запустить» на уведомлении сразу запускает OpenGlass). Карантин снимается автоматически при установке более новой версии OpenGlass или вручную. Сторож снижает ущерб, но не исключает его: второй краш может успеть завершить сеанс. На машинах, где недопустимы сбои оболочки, OpenGlass по-прежнему не устанавливайте и не запускайте.
+The platform is **experimental**. It injects into GUI processes, adds CPU and GPU load, and carries no stability guarantee. After stopping it, brief visual artifacts may remain in Explorer or other processes until they repaint. Do not use it on a machine where a shell failure or restart is unacceptable. See [LICENSE](LICENSE) for risks and warranty disclaimers.
 
-**Windows 11 26H2 (build 26300):** the Explorer crash loop starts only after OpenGlass is installed and launched, and stopping Glass Platform does not stop it; OpenGlass v3.0.2.3749 warns of severe issues on build 26300.9818 and says to use the GitHub Actions CI build instead of that installer. As of November 2026 the installer and GlassSettings arm a DWM-crash watchdog: on two dwm.exe crashes within 30 seconds of an OpenGlass start it immediately stops OpenGlass and removes its autostart — the service and the task are switched to "Manual" mode (switch back to "Auto" in GlassSettings; the "Enable autostart and launch" button on the notice starts OpenGlass right away). Quarantine clears automatically when a newer OpenGlass version is installed, or manually. The watchdog reduces damage but cannot eliminate it — a second crash may still take the session down. On machines where an Explorer crash is unacceptable, do not install or launch OpenGlass.
+## Getting started
 
-Программа **экспериментальная**: инъекция в GUI-процессы, дополнительная нагрузка на CPU и GPU, без гарантии стабильности. После остановки возможны кратковременные артефакты в проводнике или других процессах, пока они не перерисуются. Не используйте на машине, где сбой или перезапуск оболочки недопустимы.
+- Windows 10 or 11. The primary build and runtime target is x64; x86 is built separately.
+- The host requires administrator privileges to start.
+- **GlassSettings** is the central place to configure, enable, and stop the platform. The executable is `GlassSettings.exe`.
+- **Desktop context menu** provides the same actions: enable, stop, and open GlassSettings. The entry is registered by GlassSettings and is disabled if the task is Disabled or missing.
 
-Подробнее о рисках и отказе от гарантии — [LICENSE](LICENSE).
+There is currently no ready-made release; build the platform from source. Installer details are in [GlassSetup/README.md](GlassSetup/README.md). A known Explorer crash during update remains an open defect. The [SecureUxTheme](https://github.com/namazso/SecureUxTheme) switch in GlassSettings only enables or disables IFEO/COM registration. Product removal and leftover ThemeUiProxy files are documented there; migration of GlassUnins to the original ProductCode is still in progress.
 
-## Запуск
+## Build
 
-- Windows 10 или 11. Основная сборка и запуск — x64; x86 собирается отдельно.
-- Для старта хоста нужны права администратора.
-- **GlassSettings** — единый центр: включение и выключение платформы и все параметры. Программа — `GlassSettings.exe`.
-- **Контекстное меню рабочего стола** — те же действия с рабочего стола: включить, остановить и открыть GlassSettings. Пункт регистрируется из GlassSettings; если задача в режиме «Отключена» или её нет, пункт заблокирован.
-
-Готового выпуска нет: платформу собирают из исходников. Установщик описан в [GlassSetup/README.md](GlassSetup/README.md); известное падение Explorer при обновлении остаётся открытым дефектом. Переключатель [SecureUxTheme](https://github.com/namazso/SecureUxTheme) в GlassSettings включает и выключает только регистрацию IFEO/COM. Удаление продукта и оставшиеся файлы ThemeUiProxy описаны там же; перевод GlassUnins на оригинальный ProductCode ещё в работе.
-
-## Сборка
-
-Нужен Visual Studio 2022. Заголовки библиотеки [gtl](https://github.com/greg7mdp/gtl) положите в каталог `gtl` в корне решения, рядом с `GlassProject.sln`. Сборка читает оттуда `phmap.hpp` (`gtl\phmap.hpp`). Каталог в репозиторий не входит. Каталог `tools` тоже локальный и на GitHub не публикуется.
+Visual Studio 2022 is required. Place the [gtl](https://github.com/greg7mdp/gtl) library headers in a `gtl` directory at the solution root, next to `GlassProject.sln`. The build reads `phmap.hpp` from `gtl\\phmap.hpp`. This directory is not included in the repository. The `tools` directory is also local and is not published on GitHub.
 
 ```bat
 msbuild GlassProject.sln /p:Configuration=Debug /p:Platform=x64
 ```
 
-Результат: `Build\x64\Debug\`. Если сборка сообщает, что DLL занята, сначала остановите платформу в GlassSettings.
+Output: `Build\\x64\\Debug\\`. If the build reports that a DLL is in use, stop the platform in GlassSettings first.
 
-Сборка установщика, порядок Release x64 → x86, откат и журналы — [GlassSetup/README.md](GlassSetup/README.md).
+Installer build, Release x64 → x86 order, rollback, and logs are described in [GlassSetup/README.md](GlassSetup/README.md).
 
-## Подпись
+## Code signing
 
-Официальные Release-сборки подписаны сертификатом **`CN=Stanislav K.`**. Сейчас это временный self-signed сертификат. SmartScreen и UAC показывают «Неизвестный издатель»: подпись подтверждает авторство и целостность файла. Для self-signed `Status` будет `UnknownError` с сообщением о недоверенном корне — при совпавшем отпечатке подпись цела.
+Official Release builds are signed with **`CN=Stanislav K.`**. This is currently a temporary self-signed certificate. SmartScreen and UAC show “Unknown publisher”; the signature verifies authorship and file integrity. For a self-signed certificate, `Status` may be `UnknownError` because the root is untrusted; a matching fingerprint still means the signature is intact.
 
 | | |
 |---|---|
 | Subject | `CN=Stanislav K.` |
 | SHA-1 thumbprint | `A801E5F5F430D6D19164C856F79B8EFD23F83EB8` |
 | SHA-256 fingerprint | `1295F4BD2E1E7D710B380ECE573E8C3C021AE1E21C0E77174E5307E68A7DC93D` |
-| Публичный сертификат | `Shared/certs/DeveloperCodeSigning.cer` |
-| Действителен | 2026-11-01 .. 2031-11-01 |
-| Подписаны сборки | начиная с сборок от 2026-11-01 |
+| Public certificate | `Shared/certs/DeveloperCodeSigning.cer` |
+| Validity | 2026-11-01 .. 2031-11-01 |
+| Builds signed | Builds dated 2026-11-01 and later |
 
-- Отпечаток совпал с таблицей — файл авторский, подпись цела.
-- `HashMismatch` — файл изменён после подписи.
-- `NotSigned` — файл не из авторской сборки.
+- A fingerprint matching the table means the file is authentic and the signature is intact.
+- `HashMismatch` means the file changed after signing.
+- `NotSigned` means the file is not from a signed author build.
 
-В двух последних случаях файл запускать не следует. Устанавливать `.cer` в доверенные корневые центры не нужно. Что именно подписано, команда проверки и режимы сборки — [docs/signing.md](docs/signing.md).
+Do not run files in the latter two cases. Do not install the `.cer` into Trusted Root Certification Authorities. See [docs/signing.md](docs/signing.md) for signed-file coverage, verification commands, and build modes.
 
-## Состав
+## Components
 
-| Модуль | Роль |
-|--------|------|
-| GlassCompat.dll | Хост: WinEvent, инжекция, остановка |
-| GlassCore.dll | Перехват отрисовки, темы, диспетчер paint |
-| WndCompat.dll | Подклассы и окна приложений |
-| ExplorerCompat.dll | Проводник |
-| TaskbarCompat.dll | Панель задач |
-| UICompat.dll | CoreWindow / «Пуск», поиск, NC |
-| GlassSettings.exe | Параметры, включение и выключение |
-| LogViewer.exe | Журнал для разработки (только в Debug) |
-| GlassShellSparse\GlassShellExt.dll | Контекстное меню рабочего стола (вместе с `GlassShellHost.exe` и sparse-пакетом в подкаталоге `GlassShellSparse\`) |
-| GlassSetup.exe | Установщик платформы |
+| Module | Role |
+|---|---|
+| GlassCompat.dll | Host: WinEvent, injection, and shutdown |
+| GlassCore.dll | Drawing hooks, themes, and paint dispatcher |
+| WndCompat.dll | Subclasses and application windows |
+| ExplorerCompat.dll | File Explorer |
+| TaskbarCompat.dll | Taskbar |
+| UICompat.dll | CoreWindow / Start, search, and notification center |
+| GlassSettings.exe | Settings and platform control |
+| LogViewer.exe | Development log viewer (Debug only) |
+| GlassShellSparse\\GlassShellExt.dll | Desktop context menu (with `GlassShellHost.exe` and the sparse package in `GlassShellSparse\\`) |
+| GlassSetup.exe | Platform installer |
 
-## Документация
+## Documentation
 
-Две площадки: в репозитории — версионируемый текст и диаграммы, на сайте — тот же материал с интерактивом и поиском.
+The repository provides versioned text and diagrams; the website provides the same material with interactivity and search.
 
-- Техническая документация, 13 разделов (архитектура 13 модулей, IPC и объекты ядра, выгрузка `ExecuteShutdown`, XAML Islands): [Wiki](https://github.com/musicstashall/GlassPlatform/wiki) — диаграммы Mermaid; интерактивные схемы, фильтры и симуляторы — [docs.html](https://glass-platform.ru/docs.html)
-- Справочник реестра: [docs/registry.md](docs/registry.md) на GitHub, с поиском по параметрам — [registry.html](https://glass-platform.ru/registry.html)
-- Инструкции по установке и настройке: [help.html](https://glass-platform.ru/help.html)
-- Архитектура: [ARCHITECTURE.md](ARCHITECTURE.md)
-- Сборка модулей и правила для разработчиков: [AGENTS.md](AGENTS.md), README каталогов `GlassCore/`, `GlassCompat/`, `GlassSettings/` и остальных проектов
-- Установщик: [GlassSetup/README.md](GlassSetup/README.md)
-- Подпись: [docs/signing.md](docs/signing.md)
+- Technical documentation, 13 sections (13-module architecture, IPC and kernel objects, `ExecuteShutdown` unloading, XAML Islands): [Wiki](https://github.com/musicstashall/GlassPlatform/wiki) with Mermaid diagrams; interactive diagrams, filters, and simulators are on [docs.html](https://glass-platform.ru/docs.html).
+- Registry reference: [docs/registry.md](docs/registry.md) on GitHub, with searchable settings on [registry.html](https://glass-platform.ru/registry.html).
+- Installation and configuration: [help.html](https://glass-platform.ru/help.html).
+- Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
+- Module builds and contributor rules: [AGENTS.md](AGENTS.md), plus the READMEs in `GlassCore/`, `GlassCompat/`, `GlassSettings/`, and other project directories.
+- Installer: [GlassSetup/README.md](GlassSetup/README.md).
+- Signing: [docs/signing.md](docs/signing.md).
 
-## Связанные проекты
+## Related projects
 
-Облик частично вдохновлён [TranslucentFlyouts](https://github.com/ALTaleX531/TranslucentFlyouts). Установщик по желанию ставит два сторонних продукта: [OpenGlass](https://github.com/ALTaleX531/OpenGlass) в каталог Glass и [SecureUxTheme](https://github.com/namazso/SecureUxTheme) для системных тем Windows. Glass Platform продолжает BlackWindowManager. Совместная работа не поддерживается: ключ `Software\StanislavKa\BlackWindowManager` не читается и не пишется, значения из него сами не переносятся.
+The visual style is partly inspired by [TranslucentFlyouts](https://github.com/ALTaleX531/TranslucentFlyouts). The installer optionally installs two third-party products: [OpenGlass](https://github.com/ALTaleX531/OpenGlass) in the Glass directory and [SecureUxTheme](https://github.com/namazso/SecureUxTheme) for Windows system themes. Glass Platform continues BlackWindowManager. The two are not compatible: `Software\\StanislavKa\\BlackWindowManager` is neither read nor written, and its values are not migrated automatically.

@@ -1,19 +1,50 @@
-# Кэш источников, профили и настройки
+# Source Cache, Profiles, and Settings
 
-## Источники для обслуживания
+## Servicing sources
 
-Controller и исходные MSI хранятся раздельно в защищённом хранилище обслуживания. Точный MSI установленного продукта может понадобиться для восстановления или отката; совпадение текста версии не доказывает, что другой MSI является тем же пакетом. `GlassMaintenanceCache` проверяет identity, контекст, пути и привязку источника, регистрирует пригодные источники через API Windows Installer и консервативно удерживает файлы при неопределённой регистрации, ошибках проверки или действующих reboot/recovery pins. Системный `%WINDIR%\Installer` не очищается и не заменяется.
+The controller and original MSIs are stored separately in a protected servicing
+store. The exact MSI for an installed product may be needed for repair or rollback;
+a matching version string does not prove that a different MSI is the same package.
+`GlassMaintenanceCache` validates identity, context, paths, and source binding,
+registers usable sources through the Windows Installer API, and conservatively
+retains files when registration is unknown, validation fails, or reboot/recovery
+pins are active. The system `%WINDIR%\Installer` cache is neither cleaned nor
+replaced.
 
-Очистка после удаления использует блокировку кэша и повторную проверку ссылок. Занятые, необходимые или непроверенные файлы могут остаться; не обещается пустой каталог Packages. Ошибка уборки не означает откат уже завершённой продуктовой операции. Подробности controller, журнала и проверки доверия — в [политике обслуживания](installer-servicing-policy.md).
+Cleanup after removal uses a cache lock and rechecks references. In-use, required,
+or unverified files may remain; an empty Packages directory is not guaranteed. A
+cleanup error does not roll back a product operation that has already completed.
+For controller, journal, and trust-validation details, see the
+[servicing policy](installer-servicing-policy.md).
 
-## Очистка пользовательских данных
+## User-data cleanup
 
-Общая очистка — отдельное явное согласие после выбора полного удаления. Проверка профилей выполняется до изменений; отказ preflight останавливает очистку, а ошибка после начала может привести к частичному результату. Исходные реализации: `GlassProfileMaintenance.h`, `GlassUserDataCleanup.h`, `GlassSavedThemeCleanup.h` и `GlassShared/src/RegistrySanity.cpp`.
+Global cleanup requires separate explicit consent after selecting full removal.
+Profiles are checked before changes; a preflight failure stops cleanup, while an
+error after cleanup begins may leave a partial result. Implementations:
+`GlassProfileMaintenance.h`, `GlassUserDataCleanup.h`, `GlassSavedThemeCleanup.h`,
+and `GlassShared/src/RegistrySanity.cpp`.
 
-Инвентаризация использует ProfileList/SID, проверяет пути и открывает загруженные HKU либо приватные offline hives через `RegLoadAppKeyW`. Недоступный или небезопасный профиль не считается успешно очищенным. Системные/специальные профили и чужие данные не являются целями. Сеансы других пользователей автоматически не завершаются. В DWM обрабатываются только принадлежащие OpenGlass значения из whitelist; штатные цвета Windows, неизвестные значения, весь ключ и вложенные разделы не удаляются. Отдельная проверка после очистки не исключает последующую запись другим процессом.
+Inventory uses ProfileList/SID, validates paths, and opens loaded HKU hives or
+private offline hives through `RegLoadAppKeyW`. An inaccessible or unsafe profile
+is not reported as successfully cleaned. System/special profiles and other users'
+data are not targets. Other users' sessions are not terminated automatically. For
+DWM, only OpenGlass-owned values on the whitelist are handled; Windows system
+colors, unknown values, the entire key, and subkeys are not deleted. A post-cleanup
+check cannot prevent another process from writing values later.
 
-## Удаление SecureUxTheme и визуальный стиль
+## SecureUxTheme removal and visual style
 
-Подготовка штатного стиля перед удалением SUT не равна опциональной общей очистке. Реализация проверяет профили и состояние, применяет или подготавливает штатные selectors, повторно проверяет результат и может отказать до удаления при небезопасном или недоступном состоянии. Обработка зависит от режима; `OpenAll` поддерживает как проверку доступных HKU, так и приватное открытие offline hives. Не предполагается атомарный откат всех профилей, блокировка новых входов или сохранение всех изменений других процессов. Обои, звуки, цвета и пользовательские файлы тем не являются целью удаления SUT.
+Preparing the default visual style before removing SUT is distinct from optional
+global cleanup. The implementation checks profiles and state, applies or prepares
+default selectors, verifies the result again, and may refuse removal if the state
+is unsafe or inaccessible. Handling depends on the mode; `OpenAll` supports both
+checking available HKU hives and privately opening offline hives. No atomic rollback
+across all profiles, prevention of new logons, or preservation of every other
+process's changes is promised. Wallpapers, sounds, colors, and user theme files are
+not targets of SUT removal.
 
-`registry_cleanup_mock.py`, `user_data_cleanup_mock.py` и тесты подготовки стилей проверяют отдельные ветви на mock API. Реальные профили, активные и отключённые сеансы, отказ доступа и изменения при входе требуют [Windows VM acceptance](controller-windows-acceptance.md).
+`registry_cleanup_mock.py`, `user_data_cleanup_mock.py`, and the style-preparation
+tests exercise individual branches through mock APIs. Real profiles, active and
+disabled sessions, access-denied cases, and changes during logon require
+[Windows VM acceptance](controller-windows-acceptance.md).

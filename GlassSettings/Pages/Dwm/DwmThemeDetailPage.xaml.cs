@@ -78,6 +78,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private bool _reflectionUiReady;
     private int _themeReloadGeneration;
     private int _displayReflectionRevision;
+    private readonly SemaphoreSlim _dynamicColorProfileRefreshGate = new(1, 1);
     private string? _pendingDisplayReflectionSource;
     private int _reflectionApplyDepth;
     private bool _reflectionCanvasMissing;
@@ -439,8 +440,15 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
         if (e.DisplayChanged)
             _ = RebindReflectionToDisplayAsync();
-        if (e.ThemeChanged)
+        if (e.ThemeChanged || e.AccentChanged)
+        {
             ScheduleThemeChangeReload();
+            // The watcher has already debounced and fingerprinted this event. Start
+            // color regeneration now instead of waiting for the UI reload timer; a
+            // display rebind owns synchronization when topology changed at the same time.
+            if (!e.DisplayChanged)
+                _ = SynchronizeReflectionProfileAsync();
+        }
 
         if (e.WallpaperChanged)
             ScheduleWallpaperLayerRefresh();
@@ -459,14 +467,37 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_hive != DwmRegistryHive.Hkcu) return;
         try
         {
-            var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
-            var ready = ReflectionRenderState.ReadReadyProfile();
+            string profile = ReflectionDisplayProfile.Capture().Key;
             var record = ReflectionRenderState.ReadProfileRecord();
+            var ready = ReflectionRenderState.ReadReadyProfile();
+            if (ready is null && record is { } legacyRecord
+                && legacyRecord.Profile == profile
+                && ReflectionCanvasPath.IsLegacyCanvasForProfile(legacyRecord.Output, profile)
+                && ReflectionRenderState.IsLegacyProfileOutputReference(legacyRecord.Output)
+                && ReflectionRenderState.CanRegenerate(legacyRecord))
+            {
+                // Migrate a verified legacy PNG, or rebuild from the recorded source if
+                // its hash is no longer valid. No filename/location-only adoption.
+                try { await ReflectionTextureService.PrepareAsync(legacyRecord.Source, legacyRecord.Settings, profile); }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Legacy reflection migration failed: {0}", error);
+                }
+            }
+
+            // The display topology may have changed while the legacy canvas was checked
+            // or rebuilt; make the decision from a fresh profile/state snapshot.
+            profile = ReflectionDisplayProfile.Capture().Key;
+            record = ReflectionRenderState.ReadProfileRecord();
+            ready = ReflectionRenderState.ReadReadyProfile();
+            await RefreshDynamicColorCanvasIfStaleAsync(profile);
+            record = ReflectionRenderState.ReadProfileRecord();
+            ready = ReflectionRenderState.ReadReadyProfile();
+            var active = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
             var decision = ReflectionProfilePolicy.DecideForRegistry(
                 active, ready?.Output, record is not null && ReflectionRenderState.CanRegenerate(record));
             if (decision.Action == ReflectionProfileAction.None) return;
 
-            string profile = ReflectionDisplayProfile.Capture().Key;
             bool changed;
             using (var publication = new Mutex(false, ReflectionDisplayProfile.PublicationMutex))
             {
@@ -500,6 +531,66 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     }
 
     /// <summary>
+    /// Rebuilds a current, ready accent- or theme-following canvas when its render
+    /// stamp no longer matches Windows. The reload is sent only after publication and
+    /// only when that exact output is currently applied.
+    /// </summary>
+    private async Task RefreshDynamicColorCanvasIfStaleAsync(string profile)
+    {
+        if (_hive != DwmRegistryHive.Hkcu) return;
+        await _dynamicColorProfileRefreshGate.WaitAsync();
+        try
+        {
+            if (_hive != DwmRegistryHive.Hkcu || !IsLoaded
+                || ReflectionDisplayProfile.Capture().Key != profile) return;
+            var ready = ReflectionRenderState.ReadReadyProfile();
+            if (ready is null || ready.Profile != profile) return;
+            if (!ReflectionTextureService.IsDynamicColorCanvasStale(ready)) return;
+
+            var previousAccentRgb = ready.RenderedAccentRgb;
+            var previousThemeIsDark = ready.RenderedThemeIsDark;
+            var output = ready.Output;
+            bool RecipeIsStillCurrent()
+            {
+                var current = ReflectionRenderState.ReadProfileRecord();
+                return current is { Version: 2, Ready: true }
+                    && current.Profile == ready.Profile
+                    && current.Width == ready.Width && current.Height == ready.Height
+                    && SamePath(current.Output, ready.Output)
+                    && SamePath(current.Source, ready.Source)
+                    && current.SourceHash == ready.SourceHash
+                    && current.OutputHash == ready.OutputHash
+                    && current.Settings.Normalize() == ready.Settings.Normalize()
+                    && current.RenderedAccentRgb == ready.RenderedAccentRgb
+                    && current.RenderedThemeIsDark == ready.RenderedThemeIsDark;
+            }
+            await ReflectionTextureService.PrepareAsync(
+                ready.Source, ready.Settings, profile, canPublish: RecipeIsStillCurrent);
+            if (_hive != DwmRegistryHive.Hkcu || ReflectionDisplayProfile.Capture().Key != profile) return;
+
+            var refreshed = ReflectionRenderState.ReadReadyProfile();
+            if (refreshed is null || refreshed.Profile != profile || !SamePath(refreshed.Output, output)
+                || !SamePath(refreshed.Source, ready.Source)
+                || refreshed.Settings.Normalize() != ready.Settings.Normalize()
+                || (refreshed.RenderedAccentRgb == previousAccentRgb
+                    && refreshed.RenderedThemeIsDark == previousThemeIsDark)
+                || ReflectionTextureService.IsDynamicColorCanvasStale(refreshed)) return;
+
+            if (SamePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey), refreshed.Output))
+                Core.Platform.LiveReloadScheduler.NotifyThemeChangedNow();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer recipe or color update won the publication race; no retry is needed here.
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Trace.TraceWarning("Dynamic-color reflection canvas refresh failed: {0}", error);
+        }
+        finally { _dynamicColorProfileRefreshGate.Release(); }
+    }
+
+    /// <summary>
     /// The profile has a recipe but no canvas: build the canvas again from the stored
     /// source and settings, then apply it. Returns false when the recipe cannot be
     /// rendered any more; the decision table then falls back to removing the value.
@@ -517,7 +608,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             return ReflectionRenderState.ClearAppliedProfile(
                 DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
         }
-        return ReflectionRenderState.AdoptReadyProfile();
+        if (ReflectionRenderState.AdoptReadyProfile()) return true;
+        return ReflectionRenderState.ClearAppliedProfile(
+            DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
     }
 
     private async Task RebindReflectionToDisplayAsync()
@@ -525,12 +618,12 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_hive != DwmRegistryHive.Hkcu) { Reload(); return; }
         int revision = ++_displayReflectionRevision;
         var activeAtSignal = DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey);
-        // Ownership by the shared rule: a published canvas or a ready record is ours,
-        // so the recipe is transferred instead of being dropped on a hot-plug.
-        if (!ReflectionRenderState.IsManagedOutput(activeAtSignal)
-            && !ReflectionProfilePolicy.IsPublishedCanvas(activeAtSignal)
+        // Transfer only a current-SID canvas or an exact per-user legacy profile
+        // reference; legacy bytes themselves are trusted only by the migration hash check.
+        if (!ReflectionProfilePolicy.IsPublishedCanvas(activeAtSignal)
+            && !ReflectionProfilePolicy.IsLegacyRepairCandidate(activeAtSignal)
             && ReflectionRenderState.ReadReadyProfile() is null) { Reload(); return; }
-        var previous = ReflectionRenderState.ReadForOutput(_currentReflectionPath) ?? _lastAppliedReflectionRecipe;
+        var previous = ReflectionRenderState.ReadRecipeForOutput(_currentReflectionPath) ?? _lastAppliedReflectionRecipe;
         if (previous is null) { Reload(); return; }
         string? selectedPath = _currentReflectionPath;
         try
@@ -546,8 +639,8 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
                 var active = NormalizePath(DwmRegistryStore.ReadString(_hive, ReflectionRegistryKey));
                 // Host may already have restored this profile, or selected default
                 // while GS builds the missing canvas. Never replace an external image.
-                return (ReflectionRenderState.IsManagedOutput(active)
-                        || ReflectionProfilePolicy.IsPublishedCanvas(active))
+                return (ReflectionProfilePolicy.IsPublishedCanvas(active)
+                        || ReflectionProfilePolicy.IsLegacyRepairCandidate(active))
                     && (SamePath(active, selectedPath) || (matching is not null && SamePath(active, matching.Output))
                         || string.IsNullOrWhiteSpace(active));
             }
@@ -573,7 +666,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private void ScheduleThemeChangeReload()
     {
         _themeReloadTimer ??= DispatcherQueue.CreateTimer();
-        _themeReloadTimer.Interval = TimeSpan.FromMilliseconds(1000);
+        // DesktopEnvironmentWatcher already applies a 110 ms fingerprint debounce;
+        // this short coalescing timer is a settle retry, not the render's start delay.
+        _themeReloadTimer.Interval = TimeSpan.FromMilliseconds(250);
         _themeReloadTimer.IsRepeating = false;
         _themeReloadGeneration++;
         _themeReloadTimer.Tick -= OnThemeReloadTick;
@@ -596,6 +691,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
             _lastThemeFilePath = TryGetCurrentThemeRegistryPathNormalized();
             Reload();
+            _ = SynchronizeReflectionProfileAsync(); // Retry once against settled theme/accent values.
             RefreshPolicyUnsavedIndicator();
             PageShell.RefreshSessionNoticeProgrammatic();
         }
@@ -874,7 +970,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         _loading = true;
         UpdateReflectionSyncBanner();
         _currentReflectionPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, ReflectionRegistryKey));
-        var appliedRecipe = ReflectionRenderState.ReadForOutput(_currentReflectionPath);
+        var appliedRecipe = ReflectionRenderState.ReadRecipeForOutput(_currentReflectionPath);
         if (appliedRecipe is not null) _lastAppliedReflectionRecipe = appliedRecipe;
         _currentMaterialPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, MaterialRegistryKey));
         _currentAtlasPath = NormalizePath(DwmRegistryStore.ReadStringForPage(_hive, AtlasRegistryKey));
@@ -1036,13 +1132,14 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         if (_currentReflectionPath is null) return;
         var source = ReflectionTextureService.ResolveSource(_currentReflectionPath);
         if (!ReflectionTextureService.IsTexture(source) && !SvgReflectionRenderer.IsPattern(source)) return;
-        System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] click: opening dialog");
         try
         {
             var settings = await ReflectionSettingsDialog.ShowAsync(source);
             string profile = ReflectionDisplayProfile.Capture().Key;
-            System.Diagnostics.Debug.WriteLine("[ReflectionConfigure] dialog: closed");
-            if (settings is not null) await ApplyReflectionSourceAsync(source, settings, profile);
+            if (settings is not null)
+            {
+                await ApplyReflectionSourceAsync(source, settings, profile);
+            }
         }
         catch (Exception error)
         {
@@ -1506,7 +1603,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         try
         {
             if (canApply is not null && !canApply()) return;
-            if (SamePath(Path.GetDirectoryName(filePath), GlassSettings.Core.Platform.PlatformPaths.ReflectionAppliedDirectory)
+            if (ReflectionProfilePolicy.IsCurrentUserCanvas(filePath)
                 && !SamePath(ReflectionRenderState.Read()?.Output, filePath))
                 throw new IOException("Display profile changed before Apply; reopen reflection settings.");
             SelectCustomImageCore(registryKey, filePath, refreshNotice);

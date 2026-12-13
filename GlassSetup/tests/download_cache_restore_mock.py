@@ -26,7 +26,7 @@ header = (root / "GlassSetup/src/InstallSupport/GlassDownloadCache.h").read_text
 assert "RestoreInterruptedSelection" in header
 
 prefix = r'''
-#include "GlassSetup/src/InstallSupport/GlassPackageRules.h"
+#include "GlassSetup/src/InstallSupport/GlassOpenGlassRelease.h"
 #include <algorithm>
 #include <array>
 #include <cassert>

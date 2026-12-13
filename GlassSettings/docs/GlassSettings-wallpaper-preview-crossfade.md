@@ -1,140 +1,140 @@
-# GlassSettings — crossfade обоев в превью
+# GlassSettings — Wallpaper Crossfade in Previews
 
-Единая механика плавной смены обоев (и связанных bitmap-слоёв) во всех hero-превью и карточках GlassSettings.
+Shared mechanism for smoothly changing wallpapers (and related bitmap layers) across all GlassSettings hero previews and cards.
 
-См. также: [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md), [DwmColorizationPage.md](DwmColorizationPage.md), [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md).
+See also: [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md), [DwmColorizationPage.md](DwmColorizationPage.md), [GlassSettings-visual-styles.md](GlassSettings-visual-styles.md).
 
 ---
 
-## Централизованная реализация
+## Centralized implementation
 
-### Длительность
+### Duration
 
-| Константа | Значение | Где |
-|-----------|----------|-----|
+| Constant | Value | Location |
+|---|---:|---|
 | `WallpaperPreviewCrossfade.DefaultCrossfadeDurationMs` | **500 ms** | [`WallpaperPreviewCrossfade.cs`](../../GlassSettings/Controls/WallpaperPreviewCrossfade.cs) |
 
-Дефолтный аргумент конструктора `WallpaperPreviewCrossfade(..., fadeDurationMs = DefaultCrossfadeDurationMs)` — все новые вызовы без явной длительности получают **500 ms**.
+The constructor default `WallpaperPreviewCrossfade(..., fadeDurationMs = DefaultCrossfadeDurationMs)` gives all new calls without an explicit duration **500 ms**.
 
-[`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) для blur/glow принимает ту же длительность явно (composition/stylization передают `DefaultCrossfadeDurationMs`).
+[`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) uses the same explicit duration for blur/glow (composition/stylization pass `DefaultCrossfadeDurationMs`).
 
-**Исключение (не обои):** crossfade Vista↔Win7 на странице «Композиция» между **двумя** экземплярами `DwmCompositionCascadePreview` — [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) с **`PivotTabContentTransition.TabChangeTotalDuration` (500 ms)**; это смена режима Glass type, не смена обоев.
+**Exception (not a wallpaper change):** Vista↔Win7 crossfade on the Composition page between **two** `DwmCompositionCascadePreview` instances uses [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) with **`PivotTabContentTransition.TabChangeTotalDuration` (500 ms)**; this changes the Glass type mode, not the wallpaper.
 
-### Double-buffer и easing
+### Double buffering and easing
 
-| Компонент | Роль |
-|-----------|------|
-| [`WallpaperPreviewCrossfade`](../../GlassSettings/Controls/WallpaperPreviewCrossfade.cs) | два `Image` (A/B) + fallback; `CubicEase` InOut; первый кадр — **без** анимации |
-| [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) | два `UIElement` (blur/glow rectangles); та же длительность; уважает `UISettings.AnimationsEnabled` |
+| Component | Role |
+|---|---|
+| [`WallpaperPreviewCrossfade`](../../GlassSettings/Controls/WallpaperPreviewCrossfade.cs) | Two `Image` elements (A/B) + fallback; `CubicEase` InOut; first frame is **not** animated |
+| [`UiElementCrossfade`](../../GlassSettings/Controls/UiElementCrossfade.cs) | Two `UIElement`s (blur/glow rectangles); same duration; respects `UISettings.AnimationsEnabled` |
 
-Правило animate: `_hasWallpaperImage` / наличие предыдущего `ImageSource` на blur-brush — **первый показ** instant, последующие смены identity — crossfade.
+Animation rule: `_hasWallpaperImage` / an existing `ImageSource` on the blur brush means the **first display** is instant; subsequent identity changes crossfade.
 
-### Shared decode и pipeline
+### Shared decode and pipeline
 
-| Сервис | Назначение |
-|--------|------------|
-| [`DesktopWallpaperImageCache`](../../GlassSettings/Services/DesktopWallpaperImageCache.cs) | единый decode **340×192** для простых превью (hero tile, visual styles) |
-| [`CompositionWallpaperPipelineBuilder`](../../GlassSettings/Services/CompositionWallpaperPipelineBuilder.cs) | sharp → gaussian → blur/glow BGRA + `DisplayWallpaper` **340×192** |
-| [`CompositionWallpaperLayersCache`](../../GlassSettings/Services/CompositionWallpaperLayersCache.cs) | фоновый prewarm Vista+Win7 (316×168 blur) при cold start |
-| [`CompositionPreviewRegistryStates`](../../GlassSettings/Services/CompositionPreviewRegistryStates.cs) | `PreviewState` из HKCU без UI gate |
+| Service | Purpose |
+|---|---|
+| [`DesktopWallpaperImageCache`](../../GlassSettings/Services/DesktopWallpaperImageCache.cs) | Shared **340×192** decode for simple previews (hero tile, visual styles) |
+| [`CompositionWallpaperPipelineBuilder`](../../GlassSettings/Services/CompositionWallpaperPipelineBuilder.cs) | Sharp → Gaussian → blur/glow BGRA + `DisplayWallpaper`, **340×192** |
+| [`CompositionWallpaperLayersCache`](../../GlassSettings/Services/CompositionWallpaperLayersCache.cs) | Background Vista+Win7 prewarm (316×168 blur) on cold start |
+| [`CompositionPreviewRegistryStates`](../../GlassSettings/Services/CompositionPreviewRegistryStates.cs) | `PreviewState` from HKCU without the UI gate |
 
-**Identity обоев:** `CurrentWallpaperResolver.TryGetWallpaperImageColorIdentity()` (не только path) — триггер refresh при `ImageColor` / transcoded wallpaper.
+**Wallpaper identity:** `CurrentWallpaperResolver.TryGetWallpaperImageColorIdentity()` (not just the path) triggers refresh on `ImageColor` / transcoded wallpaper changes.
 
-### Синхронный snapshot (composition / stylization glass)
+### Synchronized snapshot (composition / stylization glass)
 
-На страницах с blur/glow **нельзя** обновлять обои из `DesktopWallpaperImageCache` отдельно от blur — иначе desync анимации.
+On pages with blur/glow, **do not** refresh the wallpaper from `DesktopWallpaperImageCache` separately from blur — that desynchronizes the animation.
 
-Паттерн (как [`ApplyPipelineSnapshot`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) на «Композиции»):
+Pattern (as in [`ApplyPipelineSnapshot`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) on Composition):
 
-1. Смена wallpaper identity → **не** мгновенный crossfade из cache decode.
-2. `RefreshWallpaperPipelineAsync` / `CompositionWallpaperPipelineBuilder.Build` (или cache hit).
-3. В **одном** apply: crossfade blur → glow (Win7) → crossfade `payload.DisplayWallpaper`.
+1. Wallpaper identity changes → **do not** immediately crossfade from the cache decode.
+2. Run `RefreshWallpaperPipelineAsync` / `CompositionWallpaperPipelineBuilder.Build` (or use a cache hit).
+3. Apply together: crossfade blur → glow (Win7) → crossfade `payload.DisplayWallpaper`.
 
-Стилизация: [`ApplyCombinedPipelineSnapshot`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs) в [`StylizationLayeredPreview`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs).
-
----
-
-## Потребители по страницам
-
-| Страница | Контрол | Что анимируется | Особенности |
-|----------|---------|-----------------|-------------|
-| **Отражения: диалог** | `ReflectionDesktopPreview` | обои + стекло в прямоугольниках реальных мониторов | плоские обои → стекло → отражение; общий watcher/cache/composition pipeline; reflection-overlay сохраняется |
-| **Обзор** (главная) | [`DesktopWallpaperPreviewTile`](../../GlassSettings/Controls/DesktopWallpaperPreviewTile.xaml) | только обои 148×86 | `WallpaperPreviewCrossfade`; источник — `DesktopWallpaperImageCache` |
-| **Визуальные стили** | [`ThemeHeroPreview`](../../GlassSettings/Controls/ThemeHeroPreview.xaml) | только обои 340×192 | `RefreshPreview` / `ForceRefreshPreview`; chrome overlay не участвует в crossfade |
-| **Композиция** | два [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml) | обои + blur + glow (Win7) | sync snapshot; Vista split inactive — отдельная логика tint, обои общие |
-| **Стилиизация** | [`StylizationLayeredPreview`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml) | слой 1 обои + слой 2 стекло (blur+glow+tint) | 5 слоёв каскада; reflection/material/atlas — без wallpaper crossfade |
-| **Текст и шрифты** | [`TextGlassPreviewHost`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml) → `DwmCompositionCascadePreview` (`PreviewKind=WallpaperBlurBase`) | обои + карточка стекла (blur+glow+tint+ink) | ink-overlay **не** перерисовывается при смене обоев; см. ниже |
-
-### Триггеры
-
-| Событие | Типичный handler |
-|---------|------------------|
-| `DesktopEnvironmentWatcher.WallpaperChanged` | debounce ~120 ms → refresh preview на странице |
-| Cold start | `DesktopWallpaperImageCache.BeginLoad`; `CompositionWallpaperLayersCache.BeginPrewarm` (если OG UI exposed) |
-| Invalidate blur cache | смена обоев → invalidate + re-prewarm |
+Stylization uses [`ApplyCombinedPipelineSnapshot`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs) in [`StylizationLayeredPreview`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml.cs).
 
 ---
 
-## Специфика: «Текст и шрифты»
+## Consumers by page
 
-Контрол: [`TextGlassPreviewHost`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml.cs) оборачивает `DwmCompositionCascadePreview` с `PreviewKind = WallpaperBlurBase` — каскад **обои → карточка стекла** (blur+glow+tint+ink внутри карточки, inset как на Композиции); `GlassType` выбирает Vista/Win7 state (как слой «Стекло» на Стилизации).
+| Page | Control | What animates | Notes |
+|---|---|---|---|
+| **Reflections dialog** | `ReflectionDesktopPreview` | Wallpaper + glass in the rectangles of actual monitors | Flat wallpaper → glass → reflection; shared watcher/cache/composition pipeline; reflection overlay retained |
+| **Overview** (home) | [`DesktopWallpaperPreviewTile`](../../GlassSettings/Controls/DesktopWallpaperPreviewTile.xaml) | Wallpaper only, 148×86 | `WallpaperPreviewCrossfade`; source: `DesktopWallpaperImageCache` |
+| **Visual Styles** | [`ThemeHeroPreview`](../../GlassSettings/Controls/ThemeHeroPreview.xaml) | Wallpaper only, 340×192 | `RefreshPreview` / `ForceRefreshPreview`; chrome overlay is not part of the crossfade |
+| **Composition** | Two [`DwmCompositionCascadePreview`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml) controls | Wallpaper + blur + glow (Win7) | Synchronized snapshot; inactive Vista split has separate tint logic, wallpaper is shared |
+| **Stylization** | [`StylizationLayeredPreview`](../../GlassSettings/Controls/StylizationLayeredPreview.xaml) | Layer 1 wallpaper + layer 2 glass (blur+glow+tint) | Five-layer cascade; reflection/material/atlas do not crossfade with wallpaper |
+| **Text and Fonts** | [`TextGlassPreviewHost`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml) → `DwmCompositionCascadePreview` (`PreviewKind=WallpaperBlurBase`) | Wallpaper + glass card (blur+glow+tint+ink) | Ink overlay is **not** redrawn when wallpaper changes; see below |
 
-**Ink-overlay** (`TextOverlayA/B` внутри карточки стекла, поверх tint): `TextPreviewNative.PaintToBuffer` → `SetTextOverlay`. Bitmap **не зависит** от обоев (straight-alpha BGRA).
+### Triggers
 
-При смене обоев:
-
-- вызывается только [`RefreshBackdropAsync`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml.cs) → `Cascade.RefreshWallpaperBlurFromRegistryAsync()`;
-- **не** вызывается `RepaintTextLayerAsync` (устраняет лишний flash swap A↔B);
-- [`ApplyPreviewKindChrome`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) **не** скрывает `TextOverlay*` при refresh (раньше давало однократное мерцание до crossfade).
-
-Перерисовка текста — только при смене темы/accent или параметров ink (`ApplyGlowState` / `RepaintTextLayerAsync`).
-
----
-
-## Специфика: «Стилизация»
-
-Документ: [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md).
-
-Кратко:
-
-- **Слой «Стекло»** — не статическая acrylic-кисть: blur + glow (Win7) + tint из [`CompositionPreviewRegistryStates`](../../GlassSettings/Services/CompositionPreviewRegistryStates.cs) + `GlassType`; Vista — active glass color.
-- **Слой «Отражение»** — crop 1:1 из верхнего левого угла (`ImageBrush`, `Stretch=None`); default PNG 102 — первая плитка коллекции (как material).
-- **Коллекции** — gate OFF удаляет custom + intensity; layout по `maxColumns` для выравнивания с material.
+| Event | Typical handler |
+|---|---|
+| `DesktopEnvironmentWatcher.WallpaperChanged` | ~120 ms debounce → refresh page preview |
+| Cold start | `DesktopWallpaperImageCache.BeginLoad`; `CompositionWallpaperLayersCache.BeginPrewarm` (if OG UI is exposed) |
+| Blur cache invalidation | Wallpaper change → invalidate + prewarm again |
 
 ---
 
-## Специфика: «Композиция»
+## Text and Fonts specifics
 
-Полный документ: [DwmColorizationPage.md](DwmColorizationPage.md) (секция «Каскадное live-превью»).
+[`TextGlassPreviewHost`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml.cs) wraps `DwmCompositionCascadePreview` with `PreviewKind = WallpaperBlurBase` — a **wallpaper → glass card** cascade (blur+glow+tint+ink inside the card, inset as on Composition). `GlassType` selects the Vista/Win7 state (as for the Glass layer on Stylization).
 
-- Live drag blur radius/balance: видимый каскад — sync blur; скрытый — `skipBlurRecompute` до commit gesture.
+**Ink overlay** (`TextOverlayA/B` inside the glass card, above tint): `TextPreviewNative.PaintToBuffer` → `SetTextOverlay`. The bitmap is **independent** of wallpaper (straight-alpha BGRA).
+
+When wallpaper changes:
+
+- only [`RefreshBackdropAsync`](../../GlassSettings/Controls/TextGlassPreviewHost.xaml.cs) → `Cascade.RefreshWallpaperBlurFromRegistryAsync()` is called;
+- `RepaintTextLayerAsync` is **not** called (avoids an unnecessary A↔B flash swap);
+- [`ApplyPreviewKindChrome`](../../GlassSettings/Controls/DwmCompositionCascadePreview.xaml.cs) does **not** hide `TextOverlay*` during refresh (that previously caused a one-time flicker before the crossfade).
+
+Text is redrawn only when the theme/accent or ink settings change (`ApplyGlowState` / `RepaintTextLayerAsync`).
+
+---
+
+## Stylization specifics
+
+See [GlassSettings-stylization-layered-preview.md](GlassSettings-stylization-layered-preview.md).
+
+In brief:
+
+- **Glass layer** — not a static acrylic brush: blur + glow (Win7) + tint from [`CompositionPreviewRegistryStates`](../../GlassSettings/Services/CompositionPreviewRegistryStates.cs) + `GlassType`; Vista uses the active glass color.
+- **Reflection layer** — 1:1 crop from the upper-left (`ImageBrush`, `Stretch=None`); default PNG 102 is the first collection tile (same as material).
+- **Collections** — Gate OFF removes custom value + intensity; layout uses `maxColumns` to align with material.
+
+---
+
+## Composition specifics
+
+Full details: [DwmColorizationPage.md](DwmColorizationPage.md) (“Cascading live preview” section).
+
+- Live drag of blur radius/balance: visible cascade recomputes blur synchronously; hidden cascade uses `skipBlurRecompute` until the gesture commits.
 - Win7 glow: `(1 − luminance) × afterglow`, premultiplied BGRA.
 
 ---
 
-## Чек-лист регрессии (смена обоев)
+## Wallpaper-change regression checklist
 
-1. Первый показ страницы — без fade (instant).
-2. Вторая и последующие смены — **500 ms**, обои и blur стартуют **одновременно** (composition, stylization, text).
-3. «Текст и шрифты» — текст остаётся видимым на протяжении crossfade фона.
-4. «Визуальные стили» / главная карточка — только crossfade обоев, без лишнего repaint.
-5. Cold start + переход на «Композиция» — cache hit 316×168 без пустого blur flash.
+1. First display of a page — no fade (instant).
+2. Second and later changes — **500 ms**; wallpaper and blur start **together** (composition, stylization, text).
+3. **Text and Fonts** — text remains visible throughout the background crossfade.
+4. **Visual Styles** / home card — wallpaper-only crossfade, with no extra repaint.
+5. Cold start + navigate to **Composition** — 316×168 cache hit without an empty blur flash.
 
 ---
 
-## Файлы (индекс)
+## File index
 
-| Файл | Роль |
-|------|------|
-| `Controls/WallpaperPreviewCrossfade.cs` | crossfade двух `Image`, константа 500 ms |
-| `Controls/UiElementCrossfade.cs` | crossfade blur/glow rectangles |
-| `Controls/DwmCompositionCascadePreview.*` | каскад composition + WallpaperBlurBase (обои → стекло+ink) |
-| `Controls/StylizationLayeredPreview.*` | каскад stylization + combined snapshot |
-| `Controls/TextGlassPreviewHost.*` | text page wrapper |
-| `Controls/ThemeHeroPreview.*` | visual styles hero |
-| `Controls/DesktopWallpaperPreviewTile.*` | home wallpaper card |
-| `Services/CompositionWallpaperPipelineBuilder.cs` | blur pipeline |
-| `Services/CompositionWallpaperLayersCache.cs` | prewarm / cache hit |
-| `Services/DesktopWallpaperImageCache.cs` | shared wallpaper decode |
-| `Services/CurrentWallpaperResolver.cs` | path + identity |
-| `Services/DesktopEnvironmentWatcher.cs` | wallpaper / theme events |
+| File | Role |
+|---|---|
+| `Controls/WallpaperPreviewCrossfade.cs` | Crossfade between two `Image` elements; 500 ms constant |
+| `Controls/UiElementCrossfade.cs` | Crossfade blur/glow rectangles |
+| `Controls/DwmCompositionCascadePreview.*` | Composition cascade + WallpaperBlurBase (wallpaper → glass+ink) |
+| `Controls/StylizationLayeredPreview.*` | Stylization cascade + combined snapshot |
+| `Controls/TextGlassPreviewHost.*` | Text-page wrapper |
+| `Controls/ThemeHeroPreview.*` | Visual Styles hero |
+| `Controls/DesktopWallpaperPreviewTile.*` | Home wallpaper card |
+| `Services/CompositionWallpaperPipelineBuilder.cs` | Blur pipeline |
+| `Services/CompositionWallpaperLayersCache.cs` | Prewarm / cache hit |
+| `Services/DesktopWallpaperImageCache.cs` | Shared wallpaper decode |
+| `Services/CurrentWallpaperResolver.cs` | Path + identity |
+| `Services/DesktopEnvironmentWatcher.cs` | Wallpaper / theme events |

@@ -22,6 +22,7 @@ GlassShared/Cache/
 /tools/
 
 # ---- Локальные инструкции и окружение агентов ----
+/.agent-temp/
 /.claude/
 /.cursor/
 /.opencode/
@@ -99,3 +100,7 @@ __pycache__/
 
 # ---- Локальный кэш инструментов анализа и переносимых проверок ----
 /.cache/
+
+# Frozen experimental journals
+ExplorerCompat/docs/frozen/explorer-xaml/ExplorerXamlPopupAttemptMatrix.md
+ExplorerCompat/docs/frozen/explorer-xaml/ExplorerXamlPopupPatchingAttempts.md

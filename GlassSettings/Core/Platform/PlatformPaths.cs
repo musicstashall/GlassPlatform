@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Security.Principal;
 
 namespace GlassSettings.Core.Platform;
 
@@ -11,9 +12,33 @@ public static class PlatformPaths
     private const string BwmRegKey = @"Software\StanislavKa\GlassPlatform";
     private const string InstallPathValue = "InstallPath";
 
-    public static string ReflectionAppliedDirectory => Path.Combine(
+    /// <summary>Общий корень опубликованных полотен; аккаунты не пишут в него сами.</summary>
+    public static string ReflectionAppliedRootDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "OpenGlass", "Presets", "Textured");
+
+    /// <summary>Стабильный SID токена, чьё HKCU используется этой сессией GlassSettings.</summary>
+    public static string CurrentUserSid
+    {
+        get
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.Value
+                ?? throw new InvalidOperationException("The current Windows user SID is unavailable.");
+        }
+    }
+
+    /// <summary>Каталог полотен текущего пользователя внутри общего ProgramData-корня.</summary>
+    public static string ReflectionAppliedDirectory =>
+        GetReflectionAppliedDirectory(CurrentUserSid);
+
+    /// <summary>Каталог полотен по каноническому SID; имя учётной записи не используется как ключ.</summary>
+    public static string GetReflectionAppliedDirectory(string userSid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userSid);
+        var canonicalSid = new SecurityIdentifier(userSid).Value;
+        return Path.Combine(ReflectionAppliedRootDirectory, canonicalSid);
+    }
 
     private static string? _platformRoot;
     private static string? _openGlassDllPath;

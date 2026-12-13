@@ -1,146 +1,231 @@
-# Архитектура платформы Glass
+# Glass platform architecture
 
-**Связанный код:** GlassCompat/, GlassCore/, WndCompat/, ExplorerCompat/, LogViewer/, GlassShared/, GlassSettings/
+**Related code:** `GlassCompat/`, `GlassCore/`, `WndCompat/`, `ExplorerCompat/`,
+`LogViewer/`, `GlassShared/`, `GlassSettings/`
 
-## Архитектура
+## Architecture
 
 ```
-Rundll32.exe "GlassCompat.dll",Main /start   — хост-процесс своей битности (на OS x64 — два хоста параллельно)
+Rundll32.exe "GlassCompat.dll",Main /start   — host process of its architecture (two hosts can run in parallel on x64 Windows)
 │
-├── глобальный SetWinEventHook(WINEVENT_INCONTEXT)
-│     └── ОС загружает GlassCompat.dll той же битности во GUI-процессы
+├── global SetWinEventHook(WINEVENT_INCONTEXT)
+│     └── OS loads same-architecture GlassCompat.dll into GUI processes
 │
 ├── StopEvent ("GlassPlatform.StopEvent.x64" / ".x86")
 ├── InstanceMutex ("GlassPlatform.Instance.Mutex.x64" / ".x86")
 ├── HostShutdown ("GlassPlatform.HostShutdown.x64" / ".x86")
 ├── GlassHostPid ("Local\GlassHostPid.x64" / ".x86")
-└── GlassLogServer ──► LogViewer.exe (именованный канал \\.\pipe\GlassPlatform.Log) — общий
+└── GlassLogServer ──► LogViewer.exe (named pipe \\.\pipe\GlassPlatform.Log) — shared
 
-GlassCompat.dll в GUI-процессах (инжектированный режим)
+GlassCompat.dll in GUI processes (injected mode)
 │
-├── GlassGuiThreadProc — GUI-поток: загружает peer-модули из корня своей DLL, ждёт StopEvent, выгружает
-│     ├── GlassCore.dll    — движок хуков: IATRegistry, HookDispatcher, IAT-перехваты
-│     ├── WndCompat.dll    — политика окон: SubclassProc, WndHandler, контролы
-│     ├── ExplorerCompat.dll — lazy Win11: FileExplorerShellRoot (CabinetWClass/ExploreWClass)
-│     └── TaskbarCompat.dll — lazy Win11: Tray-аттач (Shell_*TrayWnd) в этом PID
-│         (нет DLL → soft skip через LoadOptionalModule)
+├── GlassGuiThreadProc — GUI thread: loads peer modules from its own DLL directory, waits for StopEvent, unloads them
+│     ├── GlassCore.dll    — hook engine: IATRegistry, HookDispatcher, IAT hooks
+│     ├── WndCompat.dll    — window policy: SubclassProc, WndHandler, controls
+│     ├── ExplorerCompat.dll — lazy-loaded on Windows 11: FileExplorerShellRoot (CabinetWClass/ExploreWClass)
+│     └── TaskbarCompat.dll — lazy-loaded on Windows 11: Tray attach (Shell_*TrayWnd) in this PID
+│         (missing DLL → soft skip through LoadOptionalModule)
 │
-└── GlassCompat_WinEventProc — глобальный WinEvent-коллбэк (вызывается ОС в потоке окна)
+└── GlassCompat_WinEventProc — global WinEvent callback (called by OS on the window thread)
       └── WndCompat_HandleWinEvent → Root_Attach / Tray_Attach / ComboLBox_Attach / ...
             Tray → TaskbarHost_Attach → GlassCompat_EnsureTaskbarCompatLoaded
             FileExplorerShellRoot → ExplorerRoot::Attach → GlassCompat_EnsureExplorerCompatLoaded
 
 
-LogViewer.exe              — UI логов: GlassLogServer + именованный канал;
-                             START/STOP — только native-arch задача/хост (x64 exe → x64, x86 → x86);
-                             при закрытии, если хост своей битности жив — диалог Да/Нет/Отмена
+LogViewer.exe              — log UI: GlassLogServer + named pipe;
+                             START/STOP — native-architecture task/host only (x64 exe → x64, x86 → x86);
+                             on close, if a same-architecture host is alive, show Yes/No/Cancel dialog
 
-GlassShared (static lib)   — общий код: GlassPlatformTask, GlassModulePath, RegHelper, …
+GlassShared (static lib)   — shared code: GlassPlatformTask, GlassModulePath, RegHelper, …
 ```
 
-### Зависимости модулей (линковка)
+### Module dependencies (linking)
 
-Единственная допустимая статическая линковка между проектами solution для peer/host модулей — **GlassShared** (`ProjectReference` + `LinkLibraryDependencies` на static lib).
+The **only** permitted static linking between solution projects for peer/host modules
+is **GlassShared** (`ProjectReference` + `LinkLibraryDependencies` for the static
+library).
 
-**Запрещено:**
+**Prohibited:**
 
-- `ProjectReference` peer DLL друг на друга с `LinkLibraryDependencies=true`
-- `AdditionalDependencies` / `#pragma comment(lib)` на `GlassCore.lib`, `WndCompat.lib`, `ExplorerCompat.lib`, `UICompat.lib`, `TaskbarCompat.lib`, `GlassCompat.lib` и аналоги
+- Peer DLLs referencing each other through `ProjectReference` with
+  `LinkLibraryDependencies=true`.
+- `AdditionalDependencies` / `#pragma comment(lib)` for `GlassCore.lib`,
+  `WndCompat.lib`, `ExplorerCompat.lib`, `UICompat.lib`, `TaskbarCompat.lib`,
+  `GlassCompat.lib`, or similar libraries.
 
-Межмодульные вызовы — только runtime: `LoadLibrary` / уже загруженный модуль + `GetProcAddress`, либо загрузка через GlassCompat (`LoadOptionalModule` / `Ensure*Loaded`).
+Inter-module calls must be runtime-only: `LoadLibrary` / an already-loaded module
+plus `GetProcAddress`, or loading through GlassCompat (`LoadOptionalModule` /
+`Ensure*Loaded`).
 
-**Допустимо:** `ProjectReference` без линковки (`ReferenceOutputAssembly=false`, без `LinkLibraryDependencies`) исключительно для build-order (пример: GlassShellExt → GlassShellHost). Выход обоих — подкаталог `Build\<arch>\<cfg>\GlassShellSparse\` (ExternalLocation sparse-пакета; пути только через `GlassShellMenuConstants.h`).
+**Permitted:** a `ProjectReference` without linking (`ReferenceOutputAssembly=false`,
+without `LinkLibraryDependencies`) solely for build order (for example,
+GlassShellExt → GlassShellHost). Both outputs go into the
+`Build\<arch>\<cfg>\GlassShellSparse\` subdirectory (the sparse package's
+ExternalLocation; paths must come through `GlassShellMenuConstants.h`).
 
-Общие типы/константы/helpers — только в GlassShared. Не подключать private headers соседней DLL через `AdditionalIncludeDirectories` (legacy header-coupling у WndCompat / GlassSettings.Native к `GlassCore\include` — технический долг, не образец).
+Shared types/constants/helpers belong only in GlassShared. Do not include private
+headers from a neighboring DLL through `AdditionalIncludeDirectories` (legacy
+header coupling from WndCompat / GlassSettings.Native to `GlassCore\include` is
+technical debt, not a pattern to follow).
 
-### Dual-arch (OS x64)
+### Dual architecture (x64 Windows)
 
-На OS x64 могут работать **два** хоста параллельно (раздельные mutex / StopEvent / HostPid / HostShutdown).
-Задачи планировщика:
+Two hosts can run in parallel on x64 Windows (separate mutex / StopEvent / HostPid /
+HostShutdown objects).
+
+Scheduled tasks:
 
 - `GlassPlatform.Win32 Autorun Task (x64)`
 - `GlassPlatform.Win32 Autorun Task (x86)`
 
-GlassSettings x64 показывает dual UI (две пары «Задача x86/x64», две строки Home). Сборка GlassSettings x86 — одна строка без меток разрядности.
-Меню рабочего стола (GlassShellExt x64 на OS x64): два пункта «Включить/Остановить платформу x86|x64»; старт/стоп — только через задачу планировщика (`GlassPlatformTask::StartPlatform` / StopEvent). Пункт заблокирован, если задачи нет или она в режиме «Отключена» и не запущена; старт не включает отключённую задачу (явно включает только установщик). ShellExt x86 — один пункт без меток разрядности.
-LogViewer стартует только свою битность. Reload IPC и log pipe пока **общие** (known limitation).
+GlassSettings x64 shows a dual-architecture UI (two x86/x64 task pairs and two Home
+rows). GlassSettings x86 shows one row without architecture labels.
 
-Установка в раздельные каталоги x86/x64 и реестр `InstallPath`: [GlassShared/docs/platform-installer.md](GlassShared/docs/platform-installer.md).
+The desktop menu (GlassShellExt x64 on x64 Windows) has separate “Start/Stop
+platform x86|x64” items. Start/stop is only through Task Scheduler
+(`GlassPlatformTask::StartPlatform` / StopEvent). An item is disabled if its task
+does not exist or is Disabled and not running; starting does not enable a disabled
+task (only the installer explicitly enables it). ShellExt x86 has one unlabeled
+item.
 
-### Раскладка модулей на диске
+LogViewer starts only its own architecture. Reload IPC and the log pipe are still
+**shared** (known limitation).
 
-Поиск через `GlassShared::GlassModulePath` / `GlassSettings.Core.Platform.GlassModulePath`. Плоский корень своей битности, **без** `Sys32`/`Sys64`.
+Installation into separate x86/x64 directories and the `InstallPath` registry
+values are documented in
+[GlassShared/docs/platform-installer.md](GlassShared/docs/platform-installer.md).
 
-| Процесс | Целевая битность | Install root |
-|---------|------------------|--------------|
-| GS x86 | x86 | корень GS |
-| GS x64 | x64 | корень GS |
-| GS x64 | x86 | `HKCU\Software\Wow6432Node\GlassPlatform\InstallPath`; нет ключа / нет `GlassCompat.dll` → модулей x86 нет |
-| GlassCompat / инжект / LogViewer | native | каталог своего модуля |
+### Module layout on disk
 
-Install root: каталог exe/DLL.
+Lookup uses `GlassShared::GlassModulePath` /
+`GlassSettings.Core.Platform.GlassModulePath`. Each architecture has a flat root,
+with **no** `Sys32`/`Sys64` subdirectories.
 
-### Ключевые именованные объекты ядра
+| Process | Target architecture | Install root |
+|---|---|---|
+| GS x86 | x86 | GS root |
+| GS x64 | x64 | GS root |
+| GS x64 | x86 | `HKCU\Software\Wow6432Node\GlassPlatform\InstallPath`; missing key or `GlassCompat.dll` means no x86 modules |
+| GlassCompat / injection / LogViewer | Native | Directory containing its own module |
 
-| Объект | Тип | Назначение |
-|--------|-----|------------|
-| `GlassPlatform.Instance.Mutex.x64` / `.x86` | Mutex | Синглтон хоста своей битности |
-| `GlassPlatform.StopEvent.x64` / `.x86` | Event | Сигнал остановки |
-| `GlassPlatform.HostShutdown.x64` / `.x86` | Event | Хост завершил shutdown |
-| `Local\GlassHostPid.x64` / `.x86` | FileMapping | PID хоста |
-| `Local\GlassPlatform.InjectMap.x64` | FileMapping | Live-карта инжектированных процессов (x64 DLL / host) |
-| `Local\GlassPlatform.InjectMap.x86` | FileMapping | Live-карта инжектированных процессов (x86 DLL / host) |
+Install root means the directory containing the EXE/DLL.
 
-Архитектура строки в мониторе берётся из **имени карты** (какую DLL открыла/создала), не через `IsWow64Process`. GlassSettings читает обе карты и мержит. Legacy `Local\GlassPlatform.InjectMap` при чтении — fallback как x64. В слоте: `moduleBits`, `diagFlags` (Hooks/PaintDispatcher/ModuleHandler/Explorer/Taskbar), статистика сабклассов WndCompat (`subclassWindowTotal` / `subclassKindMask`). Пишут владельцы на Startup/Shutdown / Attach·Detach — без опроса UI.
+### Key named kernel objects
 
-### Ключевые подсистемы GlassCore
+| Object | Type | Purpose |
+|---|---|---|
+| `GlassPlatform.Instance.Mutex.x64` / `.x86` | Mutex | Single host instance of its architecture |
+| `GlassPlatform.StopEvent.x64` / `.x86` | Event | Shutdown signal |
+| `GlassPlatform.HostShutdown.x64` / `.x86` | Event | Host completed shutdown |
+| `Local\GlassHostPid.x64` / `.x86` | FileMapping | Host PID |
+| `Local\GlassPlatform.InjectMap.x64` | FileMapping | Live map of injected processes (x64 DLL / host) |
+| `Local\GlassPlatform.InjectMap.x86` | FileMapping | Live map of injected processes (x86 DLL / host) |
 
-- **IATRegistry** — реестр IAT-слотов с single-occupancy стеком (first-owner-wins). Решает конфликт нескольких диспетчеров на одном слоте без цепочек и трамплинов.
-  - В слоте всегда стоит **ровно один** detour — первый активный регистрант (вложенные сессии слот не флипают, паритет BWM `hookRef`); `outOriginal` — всегда настоящий оригинал. Стыковку сценариев между разными `*Hooks.cpp` делают **только** узкими телами хуков с passthrough в настоящий `orig`, **а не** экспортом вспомогательных API из одного модуля в другой (иначе теряется смысл разнесения по файлам и IATRegistry).
-- **HookDispatcher\<N,M\>** — шаблонный диспетчер IAT-хуков для одного модуля. Делегирует все записи в IAT через IATRegistry. Не пишет в память напрямую.
-- **OverallHookMap** — 3D-диспетчер: модуль → индекс хука → слот. Единая точка для всех per-module IAT-хуков.
-- **PaintDispatcher** — глобальный Detours-перехватчик BeginPaint/EndPaint/GetDC/ReleaseDC/CreateCompatibleDC/DeleteDC. Четыре независимых списка провайдеров: `g_paintProviders` (pre-BeginPaint / EndPaint), `g_postPaintProviders` (после успешного BeginPaint — hdc и PAINTSTRUCT; при регистрации — UiRibbon для NetUI / NetUiToolWindow), `g_getDCProviders` (GetDC/ReleaseDC), `g_compatDCProviders` (CreateCompatibleDC/DeleteDC). Button/Static регистрируются **только** через `RegisterPaintProvider` — DeleteDC от uxtheme::EndBufferedPaint до них не доходит. Стек `g_dcStack` (thread_local) хранит пары (HWND, HDC) для поддержки вложенных сессий.
-- **Animation** — анимации popup-окон (DComp + WAM). `~PopupIn()` использует `SendMessageTimeoutW` для синхронного снятия SubclassProc перед уничтожением объекта.
+The monitor determines a row's architecture from the **map name** (which DLL opened
+or created it), not through `IsWow64Process`. GlassSettings reads and merges both
+maps. When reading, legacy `Local\GlassPlatform.InjectMap` is a fallback treated as
+x64. Each slot contains `moduleBits`, `diagFlags`
+(Hooks/PaintDispatcher/ModuleHandler/Explorer/Taskbar), and WndCompat subclass
+statistics (`subclassWindowTotal` / `subclassKindMask`). Owners write on
+Startup/Shutdown and Attach/Detach; the UI does not poll processes to build this
+data.
 
-### Ключевые подсистемы WndCompat
+### Key GlassCore subsystems
 
-- **WndHandler** — начальный скан существующих окон через `WH_GETMESSAGE` + `WM_GLASS_ATTACH_ROOT`; Attach/Detach по событиям из GlassCompat
-- **WindowClassifier** — `ControlKind::WinForms_*` и `ControlKind::Atl_*` / `Wtl_*` отделяют альтернативные имена класса от нативных (в `WinEventHandler` — отдельные `case`, те же `*_Attach`); нестабильный суффикс `ATL:`+hex и прочий непрошитый шум ATL/WTL → `Ignored` (без контейнера 5.5 / `Root_Attach`). Сценарий MMC chart — по родителю `ChartGraphClass` и `wvc` в `RootWindowHooks`, не через произвольные `ATL:+hex`. Поиск `ChartGraphClass` вверх по родителям запоминается на HWND (`GlassPlatform.ChartMemoParent` / `ChartMemoResult`); смена непосредственного родителя сбрасывает память.
-- **RootSubclassProc** — субкласс root-окон: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*
-- **ComboLBoxSubclassProc** — субкласс ComboLBox: WM_PAINT, WM_MOUSEMOVE, WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN
-- **ComboBoxSubclassProc** — субкласс ComboBox: WM_LBUTTONDOWN → AnimateWindow hook
-- **Controls** — `*_Attach` из `WinEventHandler`: `*Subclass` (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar) ставят `SetWindowSubclass`, `*Host` (Button, Edit, ListView, ToolBar, DirectUI и др.) — только `GlassMarkWindow` + учёт HWND
-- **UiDispatcher** — thread-local диспетчер, гарантирует выполнение в GUI-потоке
+- **IATRegistry** — IAT-slot registry with a single-occupant stack
+  (first-owner-wins). Resolves conflicts between multiple dispatchers on one slot
+  without chains or trampolines.
+  - Exactly **one** detour occupies a slot: the first active registrant (nested
+    sessions do not flip the slot, matching BWM `hookRef`); `outOriginal` always
+    refers to the real original. Coordinate scenarios across `*Hooks.cpp` files
+    **only** with narrow hook bodies that pass through to the real `orig`, **not**
+    by exporting helper APIs from one module to another (that defeats the purpose
+    of separating files and IATRegistry).
+- **`HookDispatcher<N,M>`** — templated IAT-hook dispatcher for one module. Routes
+  all IAT writes through IATRegistry; does not write to memory directly.
+- **OverallHookMap** — 3D dispatcher: module → hook index → slot. Single point of
+  access for all per-module IAT hooks.
+- **PaintDispatcher** — global Detours interception of
+  BeginPaint/EndPaint/GetDC/ReleaseDC/CreateCompatibleDC/DeleteDC. It has four
+  independent provider lists: `g_paintProviders` (pre-BeginPaint / EndPaint),
+  `g_postPaintProviders` (after successful BeginPaint — HDC and PAINTSTRUCT; used
+  for UiRibbon on NetUI / NetUiToolWindow), `g_getDCProviders`
+  (GetDC/ReleaseDC), and `g_compatDCProviders`
+  (CreateCompatibleDC/DeleteDC). Button/Static register **only** through
+  `RegisterPaintProvider`; uxtheme's `DeleteDC` from `EndBufferedPaint` does not
+  reach them. The `g_dcStack` (`thread_local`) stores (HWND, HDC) pairs to support
+  nested sessions.
+- **Animation** — popup-window animations (DComp + WAM). `~PopupIn()` uses
+  `SendMessageTimeoutW` to synchronously remove SubclassProc before destroying the
+  object.
 
-**Именование исходников WndCompat — явное правило (`*Host.cpp` vs `*Subclass.cpp`):**
-- **`*Host.cpp`** — окно **без** `SetWindowSubclass`: только `GlassMarkWindow` / учёт HWND / вызовы GlassCore по событию (пример: `ScrollBarHost.cpp`, `IeServerHost.cpp`).
-- **`*Subclass.cpp`** — есть субкласс и своя логика в `SubclassProc` / `DefSubclassProc`.
-Старые файлы в репозитории могут ещё называться иначе; **новые** модули и постепенное выравнивание — строго по этому разделению.
+### Key WndCompat subsystems
 
-### Кросс-поточное снятие субклассов
+- **WndHandler** — initial scan of existing windows through `WH_GETMESSAGE` +
+  `WM_GLASS_ATTACH_ROOT`; Attach/Detach in response to GlassCompat events.
+- **WindowClassifier** — `ControlKind::WinForms_*` and `ControlKind::Atl_*` /
+  `Wtl_*` distinguish alternative class names from native classes (separate
+  `case`s in `WinEventHandler`, with the same `*_Attach` handlers). Unstable
+  `ATL:`+hex suffixes and other unregistered ATL/WTL noise are classified as
+  `Ignored` (no container 5.5 / `Root_Attach`). The MMC chart scenario is detected
+  through parent `ChartGraphClass` and `wvc` in `RootWindowHooks`, not arbitrary
+  `ATL:+hex` names. The search for `ChartGraphClass` among ancestors is cached on
+  the HWND (`GlassPlatform.ChartMemoParent` / `ChartMemoResult`); changing the
+  immediate parent invalidates the cache.
+- **RootSubclassProc** — root-window subclass: DWM blur, WM_ERASEBKGND, WM_CTLCOLOR*.
+- **ComboLBoxSubclassProc** — ComboLBox subclass: WM_PAINT, WM_MOUSEMOVE,
+  WM_VSCROLL, WM_MOUSEWHEEL, WM_KEYDOWN.
+- **ComboBoxSubclassProc** — ComboBox subclass: WM_LBUTTONDOWN → AnimateWindow hook.
+- **Controls** — `*_Attach` handlers from `WinEventHandler`: `*Subclass`
+  (DateTimePicker, MonthCal, Rebar, Static, TCoolBar, TrackBar) install
+  `SetWindowSubclass`; `*Host` (Button, Edit, ListView, ToolBar, DirectUI, etc.)
+  only call `GlassMarkWindow` and track HWNDs.
+- **UiDispatcher** — thread-local dispatcher that guarantees execution on the GUI
+  thread.
 
-`RemoveWindowSubclass` **обязательно** вызывать из потока-владельца окна. Для этого определены специальные сообщения:
+**WndCompat source naming is explicit (`*Host.cpp` vs `*Subclass.cpp`):**
 
-| Сообщение | Значение | Кто обрабатывает |
-|-----------|----------|-----------------|
+- **`*Host.cpp`** — window has **no** `SetWindowSubclass`: only `GlassMarkWindow`,
+  HWND tracking, and GlassCore calls in response to events (for example,
+  `ScrollBarHost.cpp`, `IeServerHost.cpp`).
+- **`*Subclass.cpp`** — a subclass is installed and `SubclassProc` /
+  `DefSubclassProc` contain its logic.
+
+Existing repository files may still use other names. **New** modules and gradual
+renaming must follow this division strictly.
+
+### Cross-thread subclass removal
+
+`RemoveWindowSubclass` **must** be called from the window-owning thread. Special
+messages are defined for this purpose:
+
+| Message | Value | Handler |
+|---|---|---|
 | `WM_GLASS_DETACH_ROOT` | `WM_APP + 0x202` | `RootSubclassProc` |
 | `WM_GLASS_DETACH_COMBOLVOX` | `WM_APP + 0x203` | `ComboLBoxSubclassProc` |
 | `WM_GLASS_DETACH_COMBOBOX` | `WM_APP + 0x204` | `ComboBoxSubclassProc` |
 
-При shutdown: `*_DetachAll()` проверяет поток и для чужих окон вызывает `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
+During shutdown, `*_DetachAll()` checks the thread and calls
+`SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)` for windows owned by other threads.
 
-> **Реестр сообщений:** `GlassShared\include\GlassMessages.h` — единственный файл, где объявляются `WM_APP`-сообщения платформы. Никогда не объявляй такие константы локально в других файлах.
+> **Message registry:** `GlassShared\include\GlassMessages.h` is the only file
+> where platform `WM_APP` messages are declared. Never declare these constants
+> locally in other files.
 
-### GlassCompat — двойной режим работы
+### GlassCompat — two operating modes
 
-**Хост-режим** (в Rundll32.exe):
-- `EntryRundll.cpp::Main()` — создаёт `InstanceMutex`, `StopEvent`, `GlassHostPid`
-- Устанавливает глобальный `SetWinEventHook(WINEVENT_INCONTEXT)`
-- Запускает `GlassLogServer` (сервер логов)
-- Ожидает `/stop` или закрытия через `AttachConsole`
+**Host mode** (in Rundll32.exe):
 
-**Инжектированный режим** (в GUI-процессах):
-- `DllMain` → `GlassCompat_WinEventProc` регистрируется как WinEvent-коллбэк ОС
-- `DoInitialize()` → `GlassGuiThreadProc` в отдельном потоке
-- Заблокированные процессы (из `ProcessBlockList`) получают "unload watcher" поток: ждёт StopEvent → `FreeLibraryAndExitThread`
-- Незаблокированные процессы: `GlassGuiThread` загружает GlassCore + WndCompat, ждёт StopEvent, выгружает
+- `EntryRundll.cpp::Main()` creates `InstanceMutex`, `StopEvent`, and `GlassHostPid`.
+- Installs global `SetWinEventHook(WINEVENT_INCONTEXT)`.
+- Starts `GlassLogServer`.
+- Waits for `/stop` or closure through `AttachConsole`.
+
+**Injected mode** (in GUI processes):
+
+- `DllMain` → `GlassCompat_WinEventProc` is registered as the OS WinEvent callback.
+- `DoInitialize()` → `GlassGuiThreadProc` runs on a separate thread.
+- Blocked processes (from `ProcessBlockList`) get an “unload watcher” thread that
+  waits for StopEvent → `FreeLibraryAndExitThread`.
+- Unblocked processes: `GlassGuiThread` loads GlassCore + WndCompat, waits for
+  StopEvent, then unloads them.

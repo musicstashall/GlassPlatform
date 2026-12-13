@@ -19,7 +19,18 @@ namespace Shared::ReflectionProfiles
     };
     using Capture = HRESULT (WINAPI*)(Snapshot*);
     using Signal = void (WINAPI*)();
+    using EnvironmentSignal = void (WINAPI*)(DWORD changes);
     using Tick = HRESULT (WINAPI*)();
+
+    inline constexpr DWORD AccentColorSentinel = 0x01000000u;
+    inline constexpr DWORD ThemeColorSentinel = 0x02000000u;
+    inline constexpr DWORD DarkThemeColorRgb = 0x00000000u;
+    inline constexpr DWORD LightThemeColorRgb = 0x00A0A0A0u;
+
+    // Coalesced by the host and consumed by the Native helper's existing Poll/Tick.
+    inline constexpr DWORD EnvironmentThemeChanged = 0x00000001;
+    inline constexpr DWORD EnvironmentAccentChanged = 0x00000002;
+    inline constexpr DWORD EnvironmentStartupRefresh = 0x00000004;
 
     // One decision table shared by GlassSettings and the optional platform helper.
     // Both sides must reach the same conclusion for the same registry state, so the
@@ -45,9 +56,9 @@ namespace Shared::ReflectionProfiles
     };
 
     /// <param name="activeEmpty">CustomThemeReflection absent or empty.</param>
-    /// <param name="activeWasOurs">active points at a canvas published for some profile
-    /// (inside ProgramData\OpenGlass\Presets\Textured); any other image is external
-    /// and is never rewritten or removed.</param>
+    /// <param name="activeWasOurs">active points at a canvas in this user's SID directory
+    /// under ProgramData\OpenGlass\Presets\Textured. Other paths are external for
+    /// stale-value Clear/Regenerate decisions; a verified ready profile is still Adopted.</param>
     /// <param name="activeMatchesProfile">active is already the canvas recorded for the
     /// current profile, so there is nothing to reconcile.</param>
     /// <param name="readyProfile">a verified ready canvas exists for the current profile.</param>

@@ -1,64 +1,64 @@
-# Live OFF, ON и Stop для root backdrop
+# Live OFF, ON, and Stop for Root Backdrop
 
-Процедура относится к `Root\NoBackdrop` и зарегистрированным root/контролам. Кодовые точки входа: [`RootBackdropLiveReload`](../Core/Platform/RootBackdropLiveReload.cs), [`RootEvents::ReapplyOpenRootBackdrops`](../../GlassCore/src/Subsystems/RootEvents.cpp), [`WndCompat::ApplyBackdropPolicyToTrackedRoots`](../../WndCompat/Root/RootSubclass.cpp) и [`RestoreWin32Chrome`](../../WndCompat/Root/Win32ChromeRestore.cpp).
+This procedure applies to `Root\NoBackdrop` and registered roots/controls. Code entry points: [`RootBackdropLiveReload`](../Core/Platform/RootBackdropLiveReload.cs), [`RootEvents::ReapplyOpenRootBackdrops`](../../GlassCore/src/Subsystems/RootEvents.cpp), [`WndCompat::ApplyBackdropPolicyToTrackedRoots`](../../WndCompat/Root/RootSubclass.cpp), and [`RestoreWin32Chrome`](../../WndCompat/Root/Win32ChromeRestore.cpp).
 
-## Значения политики
+## Policy values
 
-| Настройка / runtime | Значение | Смысл |
+| Setting / runtime state | Value | Meaning |
 |---|---:|---|
-| `Root\NoBackdrop` отсутствует или `0` | — | root backdrop разрешён |
-| `Root\NoBackdrop=1` | — | backdrop отключён |
-| `RootBackdropMode` в snapshot/кэше | `0` | Off |
-| `RootBackdropMode` в snapshot/кэше | `1` | DWM/OpenGlass pipeline |
-| `RootBackdropMode` в snapshot/кэше | `2` | SWCA |
+| `Root\NoBackdrop` absent or `0` | — | Root backdrop is allowed |
+| `Root\NoBackdrop=1` | — | Backdrop is disabled |
+| `RootBackdropMode` in snapshot/cache | `0` | Off |
+| `RootBackdropMode` in snapshot/cache | `1` | DWM/OpenGlass pipeline |
+| `RootBackdropMode` in snapshot/cache | `2` | SWCA |
 
-`RootBackdropMode` не хранится отдельным ключом реестра. Он вычисляется из `NoBackdrop` и snapshot DWM/OpenGlass. Live OFF — мягкое отключение: hooks, subclass и списки отслеживания остаются установленными; runtime политика и визуальные пути переходят в Off. Stop — отдельный полный detach.
+`RootBackdropMode` is not a separate registry key. It is derived from `NoBackdrop` and the DWM/OpenGlass snapshot. Live OFF is a soft disable: hooks, subclasses, and tracking lists remain installed, while runtime policy and visual paths switch to Off. Stop is a separate full detach.
 
 ## Live OFF (`NoBackdrop=1`)
 
-1. GlassSettings записывает `Root\NoBackdrop=1` и вызывает `RootBackdropLiveReload.NotifyNoBackdropChange(1)`.
-2. `NotifyRootNoBackdropChanged` публикует mode `0`. `PublishRootBackdropMode` рассылает **один** `SignalReloadRender` при смене mode; `RootBackdropLiveReload` дополнительно сбрасывает fingerprint локального GlassCore.
-3. Получив reload, участвующий injected-процесс выполняет `GlassCore_ReapplyOpenRootBackdrops`: обновляет root policy cache, синхронизирует OpenGlass-параметры, снимает backdrop-scoped hooks и отдельный ScrollBar IAT. LogViewer исключён из platform-wide sweep; GlassSettings/tool-host сохраняет свою локальную preview policy.
-4. WndCompat обновляет policy cache и вызывает `RestoreWin32Chrome(LiveNoBackdrop)` в следующем порядке:
-   - `NotifyExplorerRootBackdropPolicyChanged(false)` синхронно доставляет XAML policy на XAML Advise-поток. Там восстанавливается только HostBar (`HostBarOnly`); XAML popup-острова не включаются в live OFF restore.
-   - обрабатываются tracked roots на их owner threads. Для Win11 Explorer root выполняется NC restore и redraw; для прочих roots восстанавливаются применимые chrome/class-brush/blur state.
-   - освобождается удержание классического menu bar;
-   - обновляется policy tracked controls (TreeView, ListView, Button, DirectUI, Rebar, ToolBar, ScrollBar, TrackBar, Explorer islands).
-5. После WndCompat sweep Core синхронизирует ExplorerFrame hook уже для запрещённой политики, запускает shell chrome/root redraw и вызывает `ExplorerCompat_PostLiveDisableChromeRedraw`. Последний XAML finisher также маршалится на XAML Advise-поток.
+1. GlassSettings writes `Root\NoBackdrop=1` and calls `RootBackdropLiveReload.NotifyNoBackdropChange(1)`.
+2. `NotifyRootNoBackdropChanged` publishes mode `0`. `PublishRootBackdropMode` sends **one** `SignalReloadRender` when the mode changes; `RootBackdropLiveReload` also resets the local GlassCore fingerprint.
+3. On reload, each participating injected process runs `GlassCore_ReapplyOpenRootBackdrops`: refreshes the root policy cache, synchronizes OpenGlass settings, and removes backdrop-scoped hooks and the separate ScrollBar IAT. LogViewer is excluded from the platform-wide sweep; GlassSettings/tool-host retains its local preview policy.
+4. WndCompat updates its policy cache and calls `RestoreWin32Chrome(LiveNoBackdrop)` in this order:
+   - `NotifyExplorerRootBackdropPolicyChanged(false)` synchronously delivers the XAML policy to the XAML Advise thread. Only HostBar is restored there (`HostBarOnly`); XAML popup islands are excluded from live-OFF restoration.
+   - Tracked roots are processed on their owner threads. On Windows 11 Explorer roots, perform NC restoration and redraw; for other roots, restore applicable chrome/class-brush/blur state.
+   - Release the classic menu-bar hold.
+   - Update policy for tracked controls (TreeView, ListView, Button, DirectUI, Rebar, ToolBar, ScrollBar, TrackBar, Explorer islands).
+5. After the WndCompat sweep, Core synchronizes the ExplorerFrame hook to the now-disallowed policy, runs shell chrome/root redraw, and calls `ExplorerCompat_PostLiveDisableChromeRedraw`. The final XAML finisher is also marshalled to the XAML Advise thread.
 
-**Не дублировать reload.** `RootBackdropLiveReload` не должен добавлять `NotifyDwmColorizationChanged` или отдельный `SignalReloadRender` поверх `PublishRootBackdropMode`: это создаёт второй sweep. Reset fingerprint — не доставка reload. Live OFF не вызывает `Root_DetachAll`.
+**Do not duplicate the reload.** `RootBackdropLiveReload` must not add `NotifyDwmColorizationChanged` or a separate `SignalReloadRender` on top of `PublishRootBackdropMode`; that causes a second sweep. Resetting the fingerprint is not reload delivery. Live OFF does not call `Root_DetachAll`.
 
-## OpenGlass ownership на Win10 Explorer
+## OpenGlass ownership on Windows 10 Explorer
 
-Для `CabinetWClass` / `ExploreWClass` при активном OpenGlass non-client chrome остаётся собственностью OpenGlass. Это не блокирует отдельное применение настроенного Glass DWM root blur:
+For `CabinetWClass` / `ExploreWClass` with OpenGlass active, OpenGlass retains ownership of non-client chrome. This does not prevent Glass from separately applying its configured DWM root blur:
 
-- DWM apply пропускает сброс blur/frame и `DwmExtendFrameIntoClientArea`, которые могли бы изменить OpenGlass chrome; разрешённое включение Glass DWM blur выполняется отдельно.
-- В SWCA-ветке OpenGlass-owned root не переписывается. При передаче состояния Glass очищает собственные timer, animation/blur-rect cache и tracking, не сбрасывая настройки рамки OpenGlass.
-- Успешное включение Glass DWM blur на Win10 помечается свойством `GlassPlatform.Win10DwmBlurApplied`. При live OFF или Stop `OnRootDetach` отключает blur только при наличии marker и удаляет его после успешного вызова. При ошибке teardown marker не снимается.
-- Cleanup не вызывает `DwmExtendFrameIntoClientArea` и не сбрасывает margins/NC-атрибуты OpenGlass.
+- DWM apply skips clearing blur/frame and `DwmExtendFrameIntoClientArea`, which could alter OpenGlass chrome; an allowed Glass DWM blur enable is performed separately.
+- In the SWCA path, an OpenGlass-owned root is not rewritten. When handing off state, Glass clears its own timers, animation/blur-rect cache, and tracking without resetting OpenGlass frame settings.
+- Successful Glass DWM blur enable on Windows 10 is marked with `GlassPlatform.Win10DwmBlurApplied`. On live OFF or Stop, `OnRootDetach` disables blur only if the marker exists and removes it after a successful call. If teardown fails, the marker remains.
+- Cleanup does not call `DwmExtendFrameIntoClientArea` or reset OpenGlass margins/NC attributes.
 
-## Обратный sweep ON (`NoBackdrop=0`)
+## Reverse sweep: ON (`NoBackdrop=0`)
 
-1. Runtime mode переключается на `1` (DWM/OpenGlass pipeline активен) или `2` (SWCA); смена mode инициирует reload.
-2. В Core обновляется policy cache и включаются backdrop-scoped hooks.
-3. WndCompat сначала rescans ранее пропущенные root/host окна, затем повторно применяет root policy на owner threads.
-4. ExplorerCompat получает `allowed=true` и применяет HostBar policy на XAML Advise-потоке; затем обновляются tracked controls и ожидающий startup redraw.
+1. Runtime mode changes to `1` (DWM/OpenGlass pipeline active) or `2` (SWCA); a mode change triggers reload.
+2. Core refreshes its policy cache and enables backdrop-scoped hooks.
+3. WndCompat first rescans previously skipped root/host windows, then reapplies root policy on owner threads.
+4. ExplorerCompat receives `allowed=true` and applies HostBar policy on the XAML Advise thread; tracked controls and pending startup redraw are then updated.
 
-Popup-материалы (`Menu`, `DropDown`, `ToolTip`) используют свои разделы реестра; taskbar оформляется отдельной политикой `Tray\` / `Tray\Xaml`.
+Popup materials (`Menu`, `DropDown`, `ToolTip`) use their own registry sections; the taskbar uses the separate `Tray\` / `Tray\Xaml` policy.
 
-## Stop / полный detach
+## Stop / full detach
 
-Stop не является live OFF и на него нельзя переносить порядок `HostBarOnly` sweep. При shutdown XAML-код выполняет полный restore, затем снимает Advise; далее снимаются taskbar/control/root hooks и subclass через `Root_DetachAll`. `OnRootDetach` выполняет ownership-aware cleanup: на Win10 Explorer/OpenGlass отключает только помеченный Glass DWM blur, затем очищает Glass timer/cache/tracking; margins и NC-атрибуты OpenGlass не сбрасываются.
+Stop is not Live OFF; do not reuse the `HostBarOnly` sweep ordering for it. During shutdown, XAML code performs a full restore and then removes Advise; taskbar/control/root hooks and subclasses are subsequently removed through `Root_DetachAll`. `OnRootDetach` performs ownership-aware cleanup: on Windows 10 Explorer/OpenGlass, it disables only Glass DWM blur marked by Glass, then clears Glass timers/cache/tracking; it does not reset OpenGlass margins or NC attributes.
 
-## Исключения и отдельные пути
+## Exceptions and separate paths
 
-| Окна / сценарий | Поведение |
+| Window / scenario | Behavior |
 |---|---|
-| `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` | Отдельная политика панели задач `Tray\`; не root backdrop policy |
-| `ComboLBox` | Сохраняет специальный backdrop/paint путь и не трактуется как обычный root |
-| Root-классы из `RootBackdropPolicy::IsHwndBackdropExempt` | Исключены из root backdrop apply |
-| XAML popup-острова (Zone 2) | Не входят в live HostBarOnly restore; полный restore относится к shutdown |
-| LogViewer | Изолирован: локальный host фиксирует SWCA mode, platform-wide root reapply — no-op |
-| GlassSettings preview/tool host | In-process preview сохраняет свою политику и не теряет backdrop из-за глобального OFF |
+| `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` | Separate taskbar policy `Tray\`; not root backdrop policy |
+| `ComboLBox` | Keeps its special backdrop/paint path; not treated as an ordinary root |
+| Root classes in `RootBackdropPolicy::IsHwndBackdropExempt` | Excluded from root backdrop apply |
+| XAML popup islands (Zone 2) | Excluded from live HostBarOnly restore; full restore is part of shutdown |
+| LogViewer | Isolated: local host fixes SWCA mode; platform-wide root reapply is a no-op |
+| GlassSettings preview/tool host | In-process preview retains its own policy and does not lose backdrop due to global OFF |
 
-Для XAML HostBar операции `IVisualTreeService` / `SetProperty` выполняются только на XAML Advise-потоке. Live OFF использует HostBarOnly; Stop — полный restore и последующий Unadvise.
+For XAML HostBar operations, `IVisualTreeService` / `SetProperty` must run only on the XAML Advise thread. Live OFF uses HostBarOnly; Stop performs full restore followed by Unadvise.

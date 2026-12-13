@@ -1,547 +1,402 @@
-# GlassSettings — уведомления о несохранённых изменениях
+# GlassSettings — Unsaved-Change Notices
 
-Единый сценарий notice-полосы (`SettingsUnsavedNoticeStrip`) на **Обзоре**, **hub-** и **detail-** страницах. Новые экраны и правки — только в рамках этого шаблона.
+`SettingsUnsavedNoticeStrip` is the shared notice pattern for **Overview**, hub, and detail pages. New screens and changes must follow this guide.
 
-См. также: [GlassSettings-development.md](GlassSettings-development.md), [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (gate → удаление ключей, baseline снимка).
-
----
-
-## Компоненты
-
-| Компонент | Путь | Назначение |
-|-----------|------|------------|
-| Полоса notice | [`SettingsUnsavedNoticeStrip`](../../GlassSettings/Controls/SettingsUnsavedNoticeStrip.xaml) | UI: фон, иконка, текст, «Сохранить», крестик |
-| Стек notice | [`SettingsPageNoticeStack`](../../GlassSettings/Controls/SettingsPageNoticeStack.xaml) | Session + ExternalSync + Action в `SettingsPageShell` |
-| Notice на detail/hub | [`SettingsSessionNoticeBar`](../../GlassSettings/Controls/SettingsSessionNoticeBar.xaml) | Слот Session внутри стека |
-| Зеркало viewport | [`NoticeViewportMirrorService`](../../GlassSettings/Services/NoticeViewportMirrorService.cs) | Дублирование закреплённых полос стека у верхней кромки; единственный канал для информационных Success |
-| **Центр уведомлений** | [`SettingsNoticeCoordinator`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs) | Единая политика слотов (≤3), бэклог, проекция на полосы/зеркало; host: Обзор, shell, Процессы |
-| Политика показа | [`NoticePresentationPolicy`](../../GlassSettings/Services/NoticePresentationPolicy.cs) | Green = MirrorOnly (Success без Save/action); Yellow/Action/Error = PinnedLayout |
-| Анимация host зеркала | [`NoticeHostSlideAnimator`](../../GlassSettings/Services/NoticeHostSlideAnimator.cs) | Slide/fade на `WindowTopNoticeColumn` |
-| Host зеркала | [`MainWindow`](../../GlassSettings/MainWindow.xaml) — `WindowTopNoticeColumn` | Acrylic, бордюр, `ThemeShadow` (Z=12) |
-| Обзор | [`HomePage`](../../GlassSettings/Pages/HomePage.xaml) — `SessionNoticeStrip` | Глобальный commit + footer карточки устройства |
-| Состояние Обзора | [`HomeSessionNoticeState`](../../GlassSettings/Services/HomeSessionNoticeState.cs) | dismiss, startup green, save success |
-| Состояние страницы | [`PageSessionNoticeState`](../../GlassSettings/Services/PageSessionNoticeState.cs) | dismiss, `RequestAnimateNextOpen` |
-| Baseline реестра | [`SettingsSnapshot`](../../GlassSettings/Core/Snapshot/SettingsSnapshot.cs), [`SettingsSession`](../../GlassSettings/Services/SettingsSession.cs) | dirty / save / revert |
-| Мониторинг DWM | [`RegistrySnapshotWatchService`](../../GlassSettings/Services/RegistrySnapshotWatchService.cs) | RegNotify HKCU\\DWM, debounce 450 ms + **settle 1000 ms**, fingerprint + **semantic** dirty; внешние изменения → baseline sync + зелёное MirrorOnly notice на detail |
-| Scope commit | [`SettingsCommitScope`](../../GlassSettings/Core/Snapshot/SettingsCommitScope.cs), [`CommitScopeRegistry`](../../GlassSettings/Services/CommitScopeRegistry.cs) | Область «Сохранить» на странице |
+See also: [GlassSettings-development.md](GlassSettings-development.md), [GlassSettings-hosted-dialog.md](GlassSettings-hosted-dialog.md), [GlassSettings-customization-tracking.md](GlassSettings-customization-tracking.md) (gates, key deletion, snapshot baseline).
 
 ---
 
-## SettingsNoticeCoordinator (единый центр)
+## Components
 
-Все страницы запрашивают показ/скрытие через [`SettingsNoticeCoordinator`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs). Зеркало и анимации — по-прежнему в `NoticeViewportMirrorService`; coordinator ведёт **экземпляры** notice per-page и применяет политику слотов.
-
-| Host | Адаптер |
-|------|---------|
-| «Обзор» | `HomeNoticePageHost` — три legacy-полосы в `HomeNoticeHost` |
-| hub/detail/Система | `ShellNoticePageHost` — `SettingsPageNoticeStack` |
-| «Процессы» | `LegacyNoticePageHost` — `ActionNoticeStrip` |
-
-**Лимит:** не более **3** видимых экземпляров на странице. Цвет слота: Green (Success без кнопок), Yellow (session Warning), Action (Warning + action), Error.
-
-| Правило | Поведение |
-|---------|-----------|
-| **1a** | При `visibleCount < 3` однотипные могут занимать несколько слотов; на «Обзоре» на полосе — последний экземпляр цвета |
-| **1b** | При 3 занятых и (все одного цвета **или** цвет на ≥2 слота): скрыть **ранний**同色 → слот новому **другому** цвету |
-| **2** | Три разных цвета + четвёртый: новый в `Hidden`, без auto-promote |
-| **3** | Promote из бэклога — **только** крестик (`OnUserDismissed`); policy-hide (save, retract) — **без** promote |
-
-**Зелёное (Green):** везде **только зеркало** (`MirrorOnly`, полоса `Collapsed`) — hub/detail/Процессы/Обзор/ExternalSync; без viewport-check; одноразовое (не restore при навигации). Первая активность (scroll / wheel / click после grace 600 ms) или крестик на зеркале — retract green. **Обзор:** тот же dismiss → левый footer. См. [информационные Success](#информационные-success-уведомления).
-
-**«Обзор»:** зелёное — только MirrorOnly; жёлтое + update OpenGlass — pinned в `HomeNoticeHost`. Update **не** вытесняет yellow. Якорь pinned-зеркала — `HomeNoticeViewportAnchor` (ниже полос).
+| Component | Path | Purpose |
+|---|---|---|
+| Notice strip | [`SettingsUnsavedNoticeStrip`](../../GlassSettings/Controls/SettingsUnsavedNoticeStrip.xaml) | Background, icon, text, Save, close button |
+| Notice stack | [`SettingsPageNoticeStack`](../../GlassSettings/Controls/SettingsPageNoticeStack.xaml) | Session + ExternalSync + Action slots in `SettingsPageShell` |
+| Detail/hub notice | [`SettingsSessionNoticeBar`](../../GlassSettings/Controls/SettingsSessionNoticeBar.xaml) | Session slot in the stack |
+| Viewport mirror | [`NoticeViewportMirrorService`](../../GlassSettings/Services/NoticeViewportMirrorService.cs) | Mirrors pinned strips at the top edge; the only channel for informational Success notices |
+| **Notice coordinator** | [`SettingsNoticeCoordinator`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs) | Shared slot policy (≤3), backlog, strip/mirror projection; hosts Overview, shell, Processes |
+| Presentation policy | [`NoticePresentationPolicy`](../../GlassSettings/Services/NoticePresentationPolicy.cs) | Green = MirrorOnly; Yellow/Action/Error = PinnedLayout |
+| Host mirror animation | [`NoticeHostSlideAnimator`](../../GlassSettings/Services/NoticeHostSlideAnimator.cs) | Slides/fades `WindowTopNoticeColumn` |
+| Mirror host | [`MainWindow`](../../GlassSettings/MainWindow.xaml), `WindowTopNoticeColumn` | Acrylic, border, `ThemeShadow` (Z=12) |
+| Overview strip | [`HomePage`](../../GlassSettings/Pages/HomePage.xaml), `SessionNoticeStrip` | Global commit + device-card footer |
+| Overview state | [`HomeSessionNoticeState`](../../GlassSettings/Services/HomeSessionNoticeState.cs) | Dismiss, startup green, save success |
+| Page state | [`PageSessionNoticeState`](../../GlassSettings/Services/PageSessionNoticeState.cs) | Dismiss, `RequestAnimateNextOpen` |
+| Registry baseline | [`SettingsSnapshot`](../../GlassSettings/Core/Snapshot/SettingsSnapshot.cs), [`SettingsSession`](../../GlassSettings/Services/SettingsSession.cs) | Dirty / save / revert |
+| DWM watch | [`RegistrySnapshotWatchService`](../../GlassSettings/Services/RegistrySnapshotWatchService.cs) | HKCU DWM RegNotify, 450 ms debounce + **1000 ms settle**, fingerprint + semantic dirty; external changes sync baseline and show green MirrorOnly notice on detail pages |
+| Commit scope | [`SettingsCommitScope`](../../GlassSettings/Core/Snapshot/SettingsCommitScope.cs), [`CommitScopeRegistry`](../../GlassSettings/Services/CommitScopeRegistry.cs) | Page-level Save scope |
 
 ---
 
-## Внешний вид и severity
+## `SettingsNoticeCoordinator`
 
-| Severity | Цвет | Когда |
-|----------|------|--------|
-| **Success** | зелёный (`SystemFillColorSuccess*`) | Информационные уведомления **без** обязательного действия (нет «Сохранить», нет action-кнопки) — см. [информационные Success](#информационные-success-уведомления) |
-| **Warning** | жёлтый (`SystemFillColorCaution*`) | **Требует действия:** несохранённые параметры (session notice с «Сохранить»), доступна новая версия OpenGlass, прочие предупреждения |
-| **Error** | красный (`SystemFillColorCritical*`) | Ошибки операций, сбои policy, attach/process errors |
+Pages request show/hide through [`SettingsNoticeCoordinator`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs). Mirror rendering and animation remain in `NoticeViewportMirrorService`; the coordinator tracks **notice instances per page** and applies the slot policy.
 
-- **Фон всей полосы** (не рамка): см. таблицу выше — `SettingsUnsavedNoticeStrip.ApplySeverityChrome()`.
-- **Session notice «несохранённые параметры»** — всегда **Warning**, не Error (detail/hub через `SettingsSessionNoticeBar`, Обзор через `HomePage.ShowSessionNotice`).
-- **Кнопка «Сохранить»** — стиль `GlassSettingsNoticeSaveButtonStyle`, **сразу после текста** с интервалом **20 px**.
-- **Кнопка действия** (опционально) — тот же слот и стиль, что «Сохранить»: `ShowActionButton`, `ActionButtonText`, событие `ActionRequested`. Текст по умолчанию для загрузки релиза — `Notice_Download` («Скачать»). Зеркало проксирует клик через `NotifyActionRequested()`.
-- **Крестик** — `SubtleButtonStyle`, tooltip `Dialog_Close`; в зеркале (`FloatingOverlayChrome`) — hover `ControlFillColorSecondaryBrush`.
-- Hosted-диалоги — отдельно ([hosted-dialog](GlassSettings-hosted-dialog.md)).
+| Host | Adapter |
+|---|---|
+| Overview | `HomeNoticePageHost` — three legacy strips in `HomeNoticeHost` |
+| Hub/detail/System | `ShellNoticePageHost` — `SettingsPageNoticeStack` |
+| Processes | `LegacyNoticePageHost` — `ActionNoticeStrip` |
 
----
+At most **3 visible instances per page**. Slot colors: Green (Success without buttons), Yellow (session Warning), Action (Warning + action), and Error.
 
-## Анимации (`SettingsUnsavedNoticeStrip`)
+- With fewer than 3 visible slots, same-color notices may occupy multiple slots; Overview shows the latest instance of that color on its strip.
+- If all 3 slots are occupied and all are the same color, or one color occupies at least 2 slots, hide its **oldest** instance to make room for a new notice of a different color.
+- If all 3 colors are present, a fourth notice goes to `Hidden`; do not auto-promote it.
+- Promote from backlog only after a user dismisses a notice (`OnUserDismissed`). Policy hide (save/retract) does not promote.
 
-| Действие | Длительность | Примечание |
-|----------|--------------|------------|
-| Появление (fade + slide сверху) | **1000 ms** | Transform на корневом `UserControl`, смещение ~−56 px |
-| Исчезновение (fade) | **500 ms** | Только явное закрытие (`CloseAnimatedAsync`) |
-| Смена сообщения | без паузы | Старое — `CloseImmediate`, новое — `OpenAnimatedAsync` |
-| Зеркало (host) show / activity hide / green X | **1000 ms** | `NoticeHostSlideAnimator` на `WindowTopNoticeColumn`; внутренняя полоса — `OpenImmediate` |
-| Крестик pinned-зеркала | **0** (immediate) | `HideMirrorImmediate` + dismiss epoch; штатная полоса не трогать |
+**Green informational notices** are always **MirrorOnly** (`Visibility=Collapsed` on the strip) on hub/detail/Processes/Overview/ExternalSync. No viewport check; one-shot only, not restored on navigation. First user activity after a 600 ms grace period (scroll, wheel, click) or closing the mirror retracts Green. On Overview, the same dismiss can reveal the left footer. See [informational Success notices](#informational-success-notices).
+
+**Overview:** Green is MirrorOnly; Yellow and OpenGlass updates are pinned in `HomeNoticeHost`. An update does not replace Yellow. The pinned mirror anchor is `HomeNoticeViewportAnchor`, below the strips.
 
 ---
 
-## Слоты notice (SettingsPageNoticeStack)
+## Severity and appearance
 
-| Слот | Содержимое | Replace |
-|------|------------|---------|
-| **Session** | unsaved / save success | как раньше: success заменяет unsaved |
-| **ExternalSync** | зелёное MirrorOnly: внешняя синхронизация DWM раздела | показ только в момент sync-commit; **не** restore при входе; `ClearPending` на навигации |
-| Policy | OpenGlass ↔ Root (unsaved flow) | удалено — только session notice |
-| **Action** | success/error операций; **доступна новая версия OpenGlass** | один action-notice; кнопка «Скачать» через `ShowActionNoticeAsync(..., actionButtonText)` |
+| Severity | Color | Use |
+|---|---|---|
+| **Success** | Green (`SystemFillColorSuccess*`) | Informational notices with no required action (no Save or action button); see [informational Success notices](#informational-success-notices) |
+| **Warning** | Yellow (`SystemFillColorCaution*`) | Requires action: unsaved settings (session notice with Save), OpenGlass update available, other warnings |
+| **Error** | Red (`SystemFillColorCritical*`) | Operation failures, policy failures, attach/process errors |
 
-Разные слоты **стекируются** вертикально над контентом страницы.
+- Severity colors the **whole strip background**, not only its border: `SettingsUnsavedNoticeStrip.ApplySeverityChrome()`.
+- The unsaved-settings session notice is always **Warning**, not Error (`SettingsSessionNoticeBar` on detail/hub; `HomePage.ShowSessionNotice` on Overview).
+- Save uses `GlassSettingsNoticeSaveButtonStyle`, immediately after the text with a **20 px** gap.
+- Optional action button uses the same slot/style as Save: `ShowActionButton`, `ActionButtonText`, and `ActionRequested`. Default release-download label is `Notice_Download`. The mirror forwards clicks through `NotifyActionRequested()`.
+- Close uses `SubtleButtonStyle` and `Dialog_Close` tooltip. In the mirror (`FloatingOverlayChrome`), hover uses `ControlFillColorSecondaryBrush`.
+- Hosted dialogs are separate; see [hosted dialogs](GlassSettings-hosted-dialog.md).
 
-### Semantic dirty (DWM)
+## Animation timings
 
-Единый критерий snapshot↔реестр для точек строк, page notice (`HasUnsavedInScope`), registry watch и external-sync: [`IsSemanticallyEqual`](../../GlassSettings/Core/Dwm/DwmDefaults.cs) (delete-on-default: absent ≡ default DWORD). Fingerprint change без semantic diff — только обновление fingerprint, без sync/notice.
-
-### External-sync commit (registry watch)
-
-Детект быстрый; **commit** (baseline sync, `MarkScopesSynced`, зелёное notice, reload detail) — только после паузы:
-
-| Этап | Интервал | Поведение |
-|------|----------|-----------|
-| Debounce | 450 ms | сжатие RegNotify-шторма на HKCU/HKLM `DWM` |
-| Settle | **1000 ms** | **один** таймер на весь DWM; каждое новое semantic-dirty **перезапускает** его |
-| Commit | tick settle | read-only semantic probe → один `ApplyExternalRegistrySyncFromWatch()` (batch всех затронутых scope) |
-
-Во время settle (`IsExternalSyncCommitPending`) session notice (жёлтое «Сохранить») **не** открывается — probe read-only, без `StampDirtyScopesFromSnapshot`.
-
-**ExternalSync green (MirrorOnly, one-shot):** pending в [`PageExternalSyncNoticeState`](../../GlassSettings/Services/PageExternalSyncNoticeState.cs) только до показа/dismiss на текущей странице; при входе на страницу — `ClearPending()` + green entries снимаются в `RestoreShellAfterNavigationAsync` (**без** `TryShowExternalSyncNoticeAsync` на navigate). Повторный показ — только новый sync-commit (`DirtyChanged` → `TryShowExternalSyncNoticeAsync`).
-
-Исключения (settle **отменяется**, sync не ставится в очередь): suppress на наши `WriteDwm*` / `DeleteDwm*` (600 ms), suppress после save/revert/sync (800 ms–2 s), активный жест слайдера (`SettingsInteractionDeferral.IsSliderGestureActive`), semantic clean после probe, **user-origin DWM dirty** (`HasUserOriginDwmDirty` — `_scopeDirtyFlags` ∩ DWM scopes после `MarkDirty` / `MarkScopeDirty`; semantic dirty от наших live-write **не** external-sync), **page operation pipeline** (фазы Animating / RegistryMutation / Cosmetic / NoticeSync — см. [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md)).
-
-### Page operation pipeline (serial-конвейер)
-
-> **Канонический гайд для ассистентов:** [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md) — назначение, **обязательный порядок фаз**, API, defer-флаги, deferred preview, эталон GlassType pivot, anti-patterns, adopters.
-
-[`SettingsPageOperationGate`](../../GlassSettings/Services/SettingsPageOperationGate.cs) на [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml.cs): **одна очередь** на страницу, фазы **не пересекаются**.
-
-| Фаза | Содержимое | Notice | Registry watch |
-|------|------------|--------|----------------|
-| **Animating** | pivot transition, collapse expander | defer | defer evaluate/commit |
-| **RegistryMutation** | `WriteDwm*` / `DeleteDwm*`, `Reload*`, UI settle ×2, sync fingerprint | defer | defer |
-| **Cosmetic** | preview, indicators (read-only) | defer | defer |
-| **NoticeSync** | один `FlushSessionNotice` / `RefreshProgrammatic` | **sync** | defer |
-| **Idle** | обычная работа | live | live |
-
-Правила notice внутри pipeline:
-
-- `MarkDirty` / `DirtyChanged` во время defer-фаз **обновляют session**, но notice **не** мигает — один flush в **NoticeSync**.
-- При новой мутации (`dirty=true`) — `ClearSaveSuccessPending()`; открытый Success-notice **апгрейдится** в Warning (`SyncOpenNoticeForDirtyAsync`), а не quiet sync.
-- При ручном возврате к снимку (`!dirty`) — `ClearSaveSuccessPending()` + закрытие notice (без повторного success).
-
-Остальное (порядок фаз, preview defer, GlassType pivot, anti-patterns) — в [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md).
+| Action | Duration | Notes |
+|---|---:|---|
+| Strip open (fade + slide from top) | **1000 ms** | Transform on root `UserControl`, about −56 px |
+| Strip close (fade) | **500 ms** | Explicit close only (`CloseAnimatedAsync`) |
+| Message change | Immediate transition | `CloseImmediate` old; `OpenAnimatedAsync` new |
+| Host mirror show / activity hide / Green close | **1000 ms** | `NoticeHostSlideAnimator` on `WindowTopNoticeColumn`; inner strip uses `OpenImmediate` |
+| Pinned mirror close button | **0 ms** | `HideMirrorImmediate` + dismiss epoch; leave normal strip alone |
 
 ---
 
-## Информационные Success-уведомления
+<a id="слоты-notice-settingspagenoticestack"></a>
 
-Критерий: `SettingsNoticeSeverity.Success` **и** нет кнопки «Сохранить» **и** нет action-кнопки (`NoticePresentationPolicy.IsInformationalMirrorOnly`). `ResolvePresentMode` → Green всегда `MirrorOnly` (включая «Обзор» и ExternalSync).
+## Notice slots (`SettingsPageNoticeStack`)
 
-| Правило | Поведение |
-|---------|-----------|
-| Штатная полоса | **Нет** — `Visibility.Collapsed`, без `OpenImmediate` / `OpenAnimatedAsync` |
-| Показ | Только плавающее зеркало у верхней кромки — slide-in host (`NoticeHostSlideAnimator`, **1000 ms**), без viewport-check |
-| Автоскрытие | После **grace 600 ms**: wheel, click или прокрутка `|ΔVerticalOffset| > 4 px` → retract green (`NotifyDismissFromEphemeral`) |
-| Крестик на зеркале | Всегда (`AllowDismiss`); dismiss → `CompleteInformationalDismissFromMirrorAsync` (SlideUpOut 1000 ms) → ephemeral retract / Home footer |
-| Informational epoch | Пока `IsInformationalMirrorActive`: `SyncMirrorToViewportAsync` skip; session `OnDirtyChanged(!dirty)` не закрывает notice |
-| Session strip слоты | На одном strip **взаимоисключение** Green ↔ Yellow / Action / Error |
-| Ephemeral dismiss | `RetractInformationalSuccessAsync`; **не** restore при навигации |
-| Навигация | `OnPageNavigated()` скрывает зеркало; green entries / ExternalSync pending сбрасываются |
+| Slot | Contents | Replacement behavior |
+|---|---|---|
+| **Session** | Unsaved / save success | Success replaces unsaved, as before |
+| **ExternalSync** | Green MirrorOnly notice for external DWM sync | Show only at sync commit; do not restore on entry; `ClearPending` on navigation |
+| Policy | OpenGlass ↔ Root unsaved flow | Removed; session notice only |
+| **Action** | Operation success/error; OpenGlass update available | One action notice; “Download” through `ShowActionNoticeAsync(..., actionButtonText)` |
 
-**Примеры:** «Параметры сохранены»; ExternalSync DWM; стартовое green на «Обзоре»; action-success без кнопки на «Процессы».
+Different slots stack vertically above page content.
 
-### Обзор — green MirrorOnly + pinned yellow/update
+### Semantic DWM dirty state
 
-| Полоса | Режим | Назначение |
-|--------|-------|------------|
-| `SessionNoticeStrip` | **MirrorOnly** (зелёное) | кастомизация — одноразовое зеркало |
-| `UnsavedNoticeStrip` | Pinned (`DisableInformationalMirror`) | несохранённые + «Сохранить» |
-| `UpdateNoticeStrip` | Pinned | новая версия OpenGlass |
+Use [`IsSemanticallyEqual`](../../GlassSettings/Core/Dwm/DwmDefaults.cs) for snapshot/registry comparison, row indicators, `HasUnsavedInScope`, registry watch, and external sync. Delete-on-default means absent ≡ default DWORD. A fingerprint change without semantic difference updates only the fingerprint; it must not trigger sync or a notice.
 
-Координатор: [`RefreshHomeAsync`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs). Якорь pinned-зеркала: **`HomeNoticeViewportAnchor`** (1px под полосами; не весь `HomeNoticeHost`).
+### External sync commit (registry watch)
 
-**Стартовое зелёное (единственное → footer):** после кадра готового окна (`CompositionTarget.Rendered` → `ShellContentReadyGate`) → `ArmStartupGreenFooterDeposit` → present зеркала со штатным slide-in → `MarkStartupGreenPresentedIfArmed`. Если при запуске открываем `.glassbackup`, переход в «Систему» выполняется до сигнала готовности. На **первом** показе Обзора левый footer скрыт до закрытия green (activity/крестик). **Любая навигация с Обзора** (`ConsumeGreenForNavigation`) — снять green и **всегда** открыть левый footer (даже если green ещё pending/не armed); при возврате на Обзор футер с кастомизацией виден. Green **не** restore при возврате. **Не** снимать informational startup-green при open pinned yellow/update.
+Detection is fast; baseline sync, `MarkScopesSynced`, green notice, and detail reload occur only after the settle period:
 
-**Pinned yellow/update:** зеркало по `HomeNoticeViewportAnchor`; первая активность **или крестик на зеркале** гасит **только зеркало** текущего lifecycle ID (штатная полоса жива); новая мутация → новый ID → зеркало снова по viewport-policy. Полосы живут до крестика **на штатной полосе**. При уходе с Обзора — `CloseImmediate` (без анимации); при возврате — снова в **штатных** местах (`Refresh` / `OpenImmediate`).
+| Stage | Interval | Behavior |
+|---|---:|---|
+| Debounce | 450 ms | Coalesce HKCU/HKLM DWM RegNotify bursts |
+| Settle | **1000 ms** | One timer for all DWM; each new semantic-dirty event restarts it |
+| Commit | Settle tick | Read-only semantic probe → one `ApplyExternalRegistrySyncFromWatch()` for all affected scopes |
 
-**Сброс жёлтого на новую мутацию:** `InvalidateDismissOnMutation`.
+While `IsExternalSyncCommitPending`, do not open a yellow session Save notice. The probe is read-only and does not call `StampDirtyScopesFromSnapshot`.
 
-**Startup green → footer (особый scroll-compensate):** green MirrorOnly не меняет layout страницы; при dismiss осаждается левый footer (`RevealSummaryFooterAnimatedAsync`, ~65 px). Если карточка устройства / зона футера **вне viewport** (`VerticalOffset > ε` и probe не Visible) — мгновенный reveal без MaxHeight-анимации + `TryRevealHomeFooterOffScreenPreservingScroll` (`ChangeView` на +ΔExtent, suppress `RepositionThemeTransition`). В кадре — прежняя анимация высоты футера (~350 ms), без scroll-compensate. Остальные open/close штатных полос — обычная off-screen компенсация.
+ExternalSync Green is one-shot MirrorOnly. `PageExternalSyncNoticeState` remains pending only until presented/dismissed on the current page. On page entry, call `ClearPending()`; remove Green entries in `RestoreShellAfterNavigationAsync`. Do **not** call `TryShowExternalSyncNoticeAsync` during navigation. A new sync commit may show it again (`DirtyChanged` → `TryShowExternalSyncNoticeAsync`).
 
-**Footer карточки устройства — две независимые части (left/right):**
+Settle is cancelled, with no queued sync, for: suppression around our `WriteDwm*` / `DeleteDwm*` (600 ms); suppression after save/revert/sync (800 ms–2 s); active slider gesture (`SettingsInteractionDeferral.IsSliderGestureActive`); semantic-clean probe; user-origin DWM dirty (`HasUserOriginDwmDirty`, `_scopeDirtyFlags` ∩ DWM scopes after `MarkDirty` / `MarkScopeDirty`); or page operation pipeline. Semantic dirty from our own live write is **not** external sync. See [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md).
 
-| Часть | Содержимое | Reveal-флаг | Когда раскрывается |
-|-------|------------|-------------|--------------------|
-| Левая | кастомизация («Изменённые параметры: N») | `HomeSessionNoticeState.FooterLeftRevealed` | после **скрытия** стартового green (activity/крестик) **или** навигация с Обзора при armed/awaiting; первая строка — анимация высоты футера (~350 ms) on-screen / instant+compensate off-screen |
-| Правая | несохранённые («Несохранённые изменения») + «Сохранить» | `HomeSessionNoticeState.FooterRightRevealed` | крестик **штатного** жёлтого (не зеркала, не навигация) |
+### Page operation pipeline
 
-- Отступ снизу строки футера: **0** (зазор до следующей карточки — `RootStack.Spacing` 12); сверху под разделителем — 12 px.
-- On-screen reveal: suppress `RepositionThemeTransition`; старт `MaxHeight` с 12 (замена снятого MainPanel bottom pad) → target, без двойного скачка.
-- Пустой `HomeNoticeHost`: `Visibility=Collapsed` (иначе layout давал ~24px до колонок); якорь зеркала — 1px overlay на `ColumnsHost`. При yellow/update host Visible.
-- `SummaryFooterRevealedChanged` → `MainWindow.RefreshDisplayedHomeFooter` на текущей `HomePage`.
-- Пустая левая колонка — `ZeroLength`; ширина &lt; 480 px — две строки.
+Canonical guide: [GlassSettings-page-pipeline.md](GlassSettings-page-pipeline.md) for phases, APIs, defer flags, deferred preview, GlassType pivot, anti-patterns, and adopters.
 
-### Сводка: показ и скрытие (informational vs pinned)
+[`SettingsPageOperationGate`](../../GlassSettings/Services/SettingsPageOperationGate.cs) on [`SettingsPageShell`](../../GlassSettings/Controls/SettingsPageShell.xaml.cs) provides one queue per page; phases do **not** overlap.
 
-| Тип | Показ | Скрытие по активности | Крестик зеркала | Крестик штатной полосы |
-|-----|-------|----------------------|-----------------|------------------------|
-| Informational Success (green) | Только зеркало, slide-in **1000 ms** | Retract green (+ Home → left footer); навигация — immediate hide + footer | SlideUpOut → ephemeral retract / footer | N/A (`Collapsed`) |
-| Pinned Warning / Action / Error | Layout + зеркало при off-screen | Hide mirror текущего epoch ID; полоса жива | Только зеркало (`HideMirrorImmediate` + dismiss epoch); полоса жива | Animated close; навигация — `CloseImmediate` |
+| Phase | Work | Notices | Registry watch |
+|---|---|---|---|
+| **Animating** | Pivot transition, Expander collapse | Defer | Defer evaluation/commit |
+| **RegistryMutation** | `WriteDwm*` / `DeleteDwm*`, `Reload*`, two UI settle passes, fingerprint sync | Defer | Defer |
+| **Cosmetic** | Preview and read-only indicators | Defer | Defer |
+| **NoticeSync** | One `FlushSessionNotice` / `RefreshProgrammatic` | Synchronous | Defer |
+| **Idle** | Normal work | Live | Live |
 
-`ReleaseSource` на session strip — только при `IsVisuallyOpen` (ephemeral dismiss informational не снимает mirror-binding).
+During defer phases, `MarkDirty` / `DirtyChanged` updates session state but does not flash the notice; one flush occurs in NoticeSync. A new mutation (`dirty=true`) clears pending Save success; an open Success is upgraded to Warning (`SyncOpenNoticeForDirtyAsync`), not quietly synchronized. When the user manually restores the snapshot (`!dirty`), clear pending Save success and close the notice without showing another success.
 
 ---
 
-## Зеркало notice (viewport mirror)
+## Informational Success notices
 
-Единый сценарий для страниц с `SettingsPageNoticeStack`, а также legacy-полос (`HomePage`, `ProcessesPage`).
+A notice is informational when severity is `Success`, it has no Save button, and it has no action button (`NoticePresentationPolicy.IsInformationalMirrorOnly`). `ResolvePresentMode` always makes Green `MirrorOnly`, including Overview and ExternalSync.
 
-| Правило | Поведение |
-|---------|-----------|
-| Инвариант (pinned) | `mirrorVisible ⇔` открытые pinned-полосы **и** якорь вне viewport **и** штатная не в кадре **и** epoch не dismissed **и** `VerticalOffset > ε` |
-| Когда показывать (pinned) | `MustShow` только если якорь `NotVisible`, полосы измерены, scroll не у верха, штатное notice не видно, epoch активен |
-| Когда скрывать (pinned) | `MustHide`: `scrollTopNoMirror`, якорь `Visible`, strip в viewport, нет полос, `dismissedEpoch`; **activity** → dismiss текущего epoch (полосы не закрывать) |
-| **Возврат на страницу** | Зеркало **не** поднимать: страница сверху, якорь ниже полос, штатное видно. Restore полос + `Reattach*Async` — только quiet sync |
-| Gate активации | До измерения якоря/полос — `indeterminate`, новое зеркало **не** активируется |
-| Зелёный Success (все страницы) | Только `PresentInformationalMirrorAsync`; без viewport-check; activity/крестик → retract; **не** restore |
-| Стек в зеркале | `WindowTopNoticeMirrorStack` дублирует **все** открытые полосы страницы сверху вниз (мульти-notice) |
-| При навигации | `OnPageNavigated()` — immediate hide + сброс epoch ID. Обзор: `OnNavigatedFrom` → green→footer. Возврат: yellow/red в layout; green нет |
-| Показ зеркала | Slide-in host (`NoticeHostSlideAnimator`) — **один раз** при появлении по viewport-policy |
-| Повторное изменение настроек | Тихий sync `SyncMirrorForStackQuietAsync` (`animateShow:false`, `animateHide:false`) + `ScheduleSettleSync` (4×70 ms) |
-| On-screen open (`!useMirror`) | `OpenAnimatedAsync` для штатной полосы; зеркало скрыто policy |
-| Прокрутка при показанном зеркале | Идемпотентный sync; прокрутка — `SyncMirrorForStackAsync` с анимацией show/hide |
-| Settle / reattach | Тихий sync без анимации (`RunSettleSyncAsync`, `ReattachPageAsync` / `ReattachLegacyAsync`) |
-| Прокрутка вниз | Якорь ушёл из вида → зеркало **появляется** (slide-in) — единственный полезный кейс |
-| Прокрутка вверх | Якорь снова в viewport / scroll≈0 → зеркало **скрывается** |
-| Activity-dismiss зеркала | гасит текущий **lifecycle ID** (`_dismissedPinnedMirrorEpochId`); новая мутация → `NotifyNewPinnedNoticeEpoch` → новый ID → зеркало снова по viewport-policy |
-| Крестик на зеркале (pinned) | `HideMirrorImmediate(manualDismissForPage: true)` — host hide **без** slide-out + dismiss epoch; **штатная полоса не закрывается** |
-| Крестик на зеркале (green) | `CompleteInformationalDismissFromMirrorAsync` — SlideUpOut **1000 ms** → ephemeral retract / Home left footer |
-| Дедуп при scroll≈0 | `scrollTopNoMirror` + `scrollTopGuard` + `anchorVisible` / `stripVisibleInViewport` |
-| Дедуп содержимого | `BuildSpecs` — одинаковые полосы не дублируются |
-| Новое уведомление off-screen | Штатное `OpenImmediate` + scroll-compensate при `VerticalOffset > ε` (не ждать `useMirror`/measure); зеркало по policy / settle |
-| Новое уведомление on-screen | Штатное `OpenAnimatedAsync`; зеркало скрыто |
-| Стабилизация скролла (off-screen) | Скрытие/показ штатной при `VerticalOffset > ε`: `ClosePinned*` / open-compensate → `ChangeView(offset±ΔExtent)` + suppress `RepositionThemeTransition`; synthetic scroll **не** activity-dismiss. **Обзор startup green→footer:** если карточка вне кадра — instant footer reveal + compensate (`TryRevealHomeFooterOffScreenPreservingScroll`); в кадре — анимация высоты без ChangeView |
-| Крестик на штатной полосе | `HideMirrorImmediate` + `ClosePinnedSourcePreservingScrollAsync` + `DismissRequested` / `OnUserDismissed` |
-| Штатное при зеркале | **Никогда не скрывается** — зеркало дубль для off-screen якоря |
-| Save success mirror | После retract + commit: `RunAfterUiSettledAsync` ×2 + `InformationalLayoutSettleMs` (400 ms), затем present informational; informational epoch до user dismiss |
-| Смена страницы | `OnPageNavigated()` + restore полос + quiet `ReattachPageAsync` |
+| Rule | Behavior |
+|---|---|
+| Normal strip | None: `Visibility.Collapsed`; do not call `OpenImmediate` / `OpenAnimatedAsync` |
+| Presentation | Floating mirror at top edge only; host slide-in (`NoticeHostSlideAnimator`, **1000 ms**), no viewport check |
+| Auto-dismiss | After **600 ms** grace: wheel, click, or `|ΔVerticalOffset| > 4 px` retracts Green (`NotifyDismissFromEphemeral`) |
+| Mirror close button | Always available (`AllowDismiss`); `CompleteInformationalDismissFromMirrorAsync` (SlideUpOut 1000 ms) → retract / Overview footer |
+| Informational epoch | While `IsInformationalMirrorActive`, skip `SyncMirrorToViewportAsync`; session `OnDirtyChanged(!dirty)` does not close it |
+| Session strip slots | Green is mutually exclusive with Yellow / Action / Error on one strip |
+| Navigation | `OnPageNavigated()` hides mirror and clears Green entries / ExternalSync pending |
 
-**Подключение (shell-страницы):** `SettingsSessionNoticeBar` → `PresentStackItemAsync(stack, strip, PageScrollViewer, …)`; якорь — `ViewportAnchor` под стеком. **Legacy:** `HomePage`, `ProcessesPage` — `PresentAsync` + свой якорь под полосами; после `OnNavigatedTo` и внешней policy-mutation (OpenGlass) — `ReattachLegacyAsync(scroll, anchor)`. Все полосы одной страницы — **общий** якорь и **один** `ScrollViewer` shell.
+Examples: “Settings saved”; external DWM sync; startup Green on Overview; Processes action-success without a button.
 
-**Мульти-notice:** pinned legacy-полосы в зеркале сортируются по порядку в `HomeNoticeHost` (yellow → update). Green на Обзоре — отдельный informational epoch (не в pinned-стеке).
+### Overview: Green MirrorOnly + pinned Yellow/update
 
-**Update-notice (OpenGlass):** координатор [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs). Severity — **Warning** (жёлтый caution). Notice скрывается крестиком до **новой** pending-версии: в реестре `OpenGlassUpdateNoticeDismissedVersion` (сравнивается с `PendingVersion`). Карточка «Подсистемы» и спойлер OpenGlass на **Система** (третья подстрока): точка + ссылка «новая версия …», пока есть `PendingUrl` — **всегда**, независимо от dismiss notice. Показ notice на shell-страницах — после `NavFrame.Navigated` (defer `Loaded`), иначе зеркало сбрасывается `OnPageNavigated`. Действие OpenGlass запускает проверенный кэшированный Setup в режиме обслуживания; Settings не устанавливает OpenGlass самостоятельно.
+| Strip | Mode | Purpose |
+|---|---|---|
+| `SessionNoticeStrip` | **MirrorOnly** (Green) | One-shot customization notice |
+| `UnsavedNoticeStrip` | Pinned (`DisableInformationalMirror`) | Unsaved settings + Save |
+| `UpdateNoticeStrip` | Pinned | New OpenGlass version |
 
-**Оформление зеркала:** `ApplyMirrorNoticeChromeBackground`, `SurfaceStrokeColorDefaultBrush`, `ThemeShadow` (Z=12).
+Coordinator: [`RefreshHomeAsync`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs). Pinned mirror anchor: `HomeNoticeViewportAnchor` (1 px below strips, not the whole `HomeNoticeHost`).
+
+**Startup Green → footer:** after the window's ready frame (`CompositionTarget.Rendered` → `ShellContentReadyGate`), arm with `ArmStartupGreenFooterDeposit`, present the mirror with the normal slide-in, then call `MarkStartupGreenPresentedIfArmed`. If a `.glassbackup` is opened at startup, navigate to System before the ready signal. On the first Overview display, hide the left footer until Green is dismissed by activity/close. Any navigation away consumes Green and **always** reveals the left footer, even if Green is pending/not armed. On return, show the customization footer; do not restore Green. Do not dismiss startup informational Green when opening pinned Yellow/update.
+
+Pinned Yellow/update mirror to `HomeNoticeViewportAnchor`. First activity or mirror close hides only the current lifecycle-ID mirror; the normal strip stays open. New mutation creates a new ID, so mirror follows viewport policy again. Normal strips remain until their own close button. Leaving Overview closes them immediately (no animation); on return, restore in their normal positions.
+
+The device-card footer has independent **left/right** areas:
+
+| Area | Contents | Reveal condition |
+|---|---|---|
+| Left | Customization summary (“Changed settings: N”) | After startup Green is dismissed or on navigation from Overview while armed/awaiting |
+| Right | Unsaved settings + Save | Close button on the **normal** Yellow strip, not mirror or navigation |
+
+The left area uses an about 350 ms footer-height animation on-screen; off-screen it reveals immediately with scroll compensation (`TryRevealHomeFooterOffScreenPreservingScroll`). Footer row bottom margin is 0; 12 px comes from `RootStack.Spacing`; top gap under divider is 12 px. Suppress `RepositionThemeTransition` during reveal. Start `MaxHeight` at 12 to account for removed MainPanel bottom padding. Empty `HomeNoticeHost` uses `Visibility=Collapsed`; pinned mirror anchor is a 1 px overlay on `ColumnsHost`. `SummaryFooterRevealedChanged` calls `MainWindow.RefreshDisplayedHomeFooter` for current `HomePage`. Empty left column uses `ZeroLength`; below 480 px, use two rows.
 
 ---
 
-## Когда анимировать, когда нет
+## Viewport mirror behavior
 
-### С анимацией появления
+Shared by pages using `SettingsPageNoticeStack` and legacy strips (`HomePage`, `ProcessesPage`).
 
-- Первый показ после **закрытия** notice — `RequestAnimateNextOpen`.
-- **Сохранение**: `CloseImmediate` → commit → success: плавающее green-зеркало до первой активности / крестика.
-- **Изменение параметра** на detail/hub: после `PointerReleased` / `KeyUp` на shell + debounce **120 ms**.
-- **После шторы / диалога** (программный показ): `RequestAnimateNextOpen` + `RefreshSessionNoticeProgrammatic()` (закрывает возможный notice без анимации, открывает заново с slide).
+- Pinned mirror visibility is equivalent to: pinned strips are open, their anchor is outside the viewport, the normal strip is not in view, the epoch has not been dismissed, and `VerticalOffset > ε`.
+- Show only when the anchor is `NotVisible`, strips are measured, scroll is not at top, the normal notice is not visible, and the epoch is active.
+- Hide at scroll top, when the anchor/strip becomes visible, when all strips close, or when the epoch is dismissed. Activity dismisses the current mirror epoch but does not close strips.
+- Do not raise the mirror on page return: the page starts at top, the anchor is below strips, and the normal strip is visible. Restore strips and `Reattach*Async` quietly.
+- Until anchor/strip measurement completes, activation is indeterminate; do not activate a new mirror.
+- Green Success always uses `PresentInformationalMirrorAsync`, without viewport checks; activity/close retracts it and navigation does not restore it.
+- `WindowTopNoticeMirrorStack` duplicates every open page strip, top to bottom, for multi-notice pages.
+- `OnPageNavigated()` hides immediately and resets epoch ID. Overview `OnNavigatedFrom` consumes Green into footer. On return, restore Yellow/Red in layout, not Green.
+- Host slide-in runs once when viewport policy first makes the mirror visible. Later settings changes use quiet `SyncMirrorForStackQuietAsync` (`animateShow:false`, `animateHide:false`) plus `ScheduleSettleSync` (4×70 ms).
+- On-screen strips use `OpenAnimatedAsync` and hide the mirror. Off-screen new notices use `OpenImmediate` plus scroll compensation, without waiting for mirror measurement. Synthetic scroll compensation is not user-activity dismissal.
+- Scrolling down until the anchor leaves view shows the mirror; scrolling up until the anchor is visible/scroll≈0 hides it.
+- Activity dismisses the current pinned lifecycle ID (`_dismissedPinnedMirrorEpochId`). A new mutation calls `NotifyNewPinnedNoticeEpoch` and allows viewport policy to show a new mirror.
+- Closing the pinned mirror calls `HideMirrorImmediate(manualDismissForPage: true)`: hide the host without slide-out and dismiss that epoch; do not close the normal strip. Closing Green calls `CompleteInformationalDismissFromMirrorAsync` (1000 ms SlideUpOut) then retracts it / reveals Overview's left footer.
 
-### Без анимации (`OpenImmediate`)
+All shell strips use one shared page anchor (`ViewportAnchor` below the stack) and one shell `ScrollViewer`. Legacy Home/Processes use `PresentAsync` with their own anchor; after `OnNavigatedTo` and external policy mutation (OpenGlass), call `ReattachLegacyAsync(scroll, anchor)`. Pinned legacy mirrors follow `HomeNoticeHost` order (Yellow → update); Overview Green is a separate informational epoch.
 
-- **Вход на страницу** (`RefreshForNavigation`) — восстановить **не-зелёные** notice, если scope dirty и **не** dismiss крестиком; без анимации. **Все green** (save-success, ExternalSync, Home) — **не** восстанавливать (`ResetForNavigation` / `ClearPending` / `ConsumeGreenForNavigation`).
-- Notice **уже открыт** — только обновить текст/кнопку.
-- Штатное notice при показе зеркала: открывается через `OpenImmediate`, т.к. якорь сейчас вне viewport (пользователь его не видит из-за прокрутки, **а не** из-за скрытия). Само штатное notice остаётся видимым и при возврате в кадр. Δ высоты layout при off-screen open/close гасится компенсацией скролла (см. таблицу зеркала).
+OpenGlass update notice is coordinated by [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs), severity **Warning** (yellow). Closing it stores `OpenGlassUpdateNoticeDismissedVersion` and suppresses it until `PendingVersion` changes. The Subsystems card and OpenGlass spoiler on System (third subtitle) continue showing a dot/link while `PendingUrl` exists, regardless of notice dismissal. Show shell notice after `NavFrame.Navigated` (defer to `Loaded`) so `OnPageNavigated` does not clear it. Its action launches a verified cached Setup in maintenance mode; Settings does not install OpenGlass itself.
 
-### Программный показ (`RefreshProgrammatic`)
+Mirror chrome uses `ApplyMirrorNoticeChromeBackground`, `SurfaceStrokeColorDefaultBrush`, and `ThemeShadow` (Z=12).
 
-После hosted-диалога, удаления раздела на hub, операций под шторой — когда нет `PointerReleased` на shell:
+---
+
+## Showing, restoring, and dismissing notices
+
+Animate the first show after closing when requested with `RequestAnimateNextOpen`. After Save, close immediately, commit, then show informational Green in the mirror until activity/close. Detail/hub parameter changes show after `PointerReleased` / `KeyUp` plus **120 ms** debounce. For programmatic display after a hosted dialog, gate action, or curtain operation (no shell `PointerReleased`):
 
 ```csharp
 PageSessionNoticeState.RequestAnimateNextOpen();
 PageShell?.RefreshSessionNoticeProgrammatic();
 ```
 
-`SettingsSessionNoticeBar.RefreshProgrammatic()` сбрасывает defer шторы, закрывает notice (`CloseNoticeImmediate`), выставляет `_dirtyPending` / `_pointerReleased`, вызывает `Refresh`.
+`SettingsSessionNoticeBar.RefreshProgrammatic()` clears curtain deferral, closes the current notice immediately, sets `_dirtyPending` / `_pointerReleased`, then refreshes. `OnOverlayBecameIdle` only clears `_deferNoticeUntilOverlayIdle`; it must not open a notice before `RefreshProgrammatic`.
 
-`OnOverlayBecameIdle` только сбрасывает `_deferNoticeUntilOverlayIdle` — **не** открывает notice (избегает показа без анимации перед `RefreshProgrammatic`).
+On page navigation, restore only non-Green notices when scope is dirty and the user has not dismissed them. Do not restore save-success, ExternalSync, or Overview Green (`ResetForNavigation` / `ClearPending` / `ConsumeGreenForNavigation`). If a notice is already open, update its text/button only.
 
-### ComboBox и notice
+For a ComboBox commit, [`SettingsInteractionDeferral.WhenComboCommit`](../../GlassSettings/Services/SettingsInteractionDeferral.cs) must call `SettingsPageShell.NotifyInteractionCompleted()`; otherwise a notice after changing Effect in a hub may not open.
 
-[`SettingsInteractionDeferral.WhenComboCommit`](../../GlassSettings/Services/SettingsInteractionDeferral.cs) после commit вызывает `SettingsPageShell.NotifyInteractionCompleted()` — иначе notice после смены Effect на hub не откроется.
+For sliders, defer notice opening during drag (`IsSliderGestureActive`; set `_dirtyPending`). On release/commit, `ExitSliderGesture` → `NotifyInteractionCompleted` → 120 ms debounce → one notice. After a new commit, `InvalidateDismissOnMutation()` allows a dismissed notice to reappear.
 
-### Слайдеры и notice
+Closing with unsaved settings calls `SettingsSession.BeginShutdown()` before `RevertOnExit`: do not broadcast `DirtyChanged`, refresh shell/Home notice, or animate the mirror; only restore the snapshot. Then `AppWindow.Hide()` → `Environment.Exit(0)` (`MainWindow.RunAppCloseSequenceAsync`).
 
-Паттерн deferred-commit: [GlassSettings-slider-commit.md](GlassSettings-slider-commit.md).
+On Overview, Green is MirrorOnly; Yellow/update are pinned. Reveal footer-left after Green is dismissed by activity/close; reveal footer-right after closing the normal Yellow strip. Pinned mirror anchor is `HomeNoticeViewportAnchor`. `RefreshSessionNotice` must not overwrite notices while `_saveInProgress`.
 
-| Правило | Поведение |
-|---------|-----------|
-| Во время drag | `IsSliderGestureActive` → notice **не** открывается; только `_dirtyPending` |
-| После commit / отпускания | `ExitSliderGesture` → `NotifyInteractionCompleted` → debounce **120 ms** → одно notice |
-| Dismiss крестиком | `InvalidateDismissOnMutation()` после нового commit — notice снова показывается |
+### Dismiss persistence
 
-### Dismiss и повторный показ
+Closing the **normal** Yellow/Action strip persists dismissal across page visits (hub/detail). Closing a pinned mirror dismisses only the current mirror epoch; the strip and page dismiss flag remain unchanged. New mutation (`NotifyNewPinnedNoticeEpoch`) allows viewport policy to show a new mirror. On return, restore non-Green strips in their normal locations; do not raise the mirror until scrolling moves the anchor off-screen. Green is one-shot and never restored. ExternalSync pending clears on page entry.
 
-Dismiss крестиком **штатной** полосы жёлтого/action сохраняется между входами на страницу (hub/detail). Крестик **зеркала** pinned — только dismiss текущего mirror-epoch (полоса и dismiss-флаг страницы не меняются); после новой мутации (`NotifyNewPinnedNoticeEpoch`) зеркало снова по viewport-policy. При возврате **не-зелёные** полосы — всегда в **штатных** местах (`RefreshForNavigation` / `RestoreShellAfterNavigationAsync` / Home `Refresh`); **зеркало** при входе не поднимается (`scrollTopNoMirror`). Зеркало снова только после прокрутки off-screen. **Green** — одноразовые: не restore; на Обзоре при уходе с armed/awaiting — сразу в левый footer. ExternalSync pending сбрасывается `ClearPending` при входе.
-
-`PageSessionNoticeState.InvalidateDismissOnMutation()` / `HomeSessionNoticeState.InvalidateDismissOnMutation()` — сброс dismiss при новой мутации параметров, пока scope остаётся dirty.
-
-### Закрытие окна
-
-При закрытии с несохранёнными параметрами `SettingsSession.BeginShutdown()` выставляется до `RevertOnExit`: `DirtyChanged` не рассылается, shell/Home notice и зеркало не обновляются и не анимируются — только откат снимка. Завершение: `AppWindow.Hide()` → `Environment.Exit(0)` (см. `MainWindow.RunAppCloseSequenceAsync`).
-
-### Обзор (`HomePage`)
-
-- Green — MirrorOnly; yellow/update — pinned (`DisableInformationalMirror` на yellow/update).
-- Footer left — после dismiss green (activity/крестик); right — после крестика yellow. Подробнее: [Обзор — green MirrorOnly + pinned yellow/update](#обзор--green-mirroronly--pinned-yellowupdate).
-- Якорь pinned-зеркала — `HomeNoticeViewportAnchor`.
-- `RefreshSessionNotice` не перетирает notice во время `_saveInProgress`.
+`PageSessionNoticeState.InvalidateDismissOnMutation()` / `HomeSessionNoticeState.InvalidateDismissOnMutation()` clear dismiss state on a new parameter mutation while the scope remains dirty.
 
 ---
 
-## Scope страниц (notice + «Сохранить»)
+## Page scopes and snapshot baseline
 
-| Страница | `CommitScope` |
-|----------|----------------|
-| Обзор | commit всего (`ApplyCommitAsync`) |
-| Настройки Glass (hub) | без session notice (точки на строках; Save — на detail / Обзоре) |
+| Page | `CommitScope` |
+|---|---|
+| Overview | Global commit (`ApplyCommitAsync`) |
+| Settings Glass hub | No session notice (row dots; Save on detail/Overview) |
 | Popup hub | `ForArea(Popup)` |
-| Панель задач | `TaskbarScopeCatalog.BarPageScope` — Tray + `Tray\Xaml`, без `Tray\Xaml\*` |
-| Смежные окна | `TaskbarScopeCatalog.AdjacentPageScope` — только `Tray\Xaml\*` |
+| Taskbar | `TaskbarScopeCatalog.BarPageScope`: Tray + `Tray\Xaml`, excluding `Tray\Xaml\*` |
+| Adjacent windows | `TaskbarScopeCatalog.AdjacentPageScope`: only `Tray\Xaml\*` |
 | DWM hub | `DwmPlatform` |
 | DWM detail | `ForArea(Dwm*)` |
-| Процессы | без session notice (списки пишутся сразу); действия — `ActionNoticeStrip` |
+| Processes | No session notice (lists write immediately); actions use `ActionNoticeStrip` |
 
-Точки unsaved на спойлерах — **гранулярные** scope (`ForFlyoutParameterGroup`).
+Spoiler unsaved indicators use granular scopes (`ForFlyoutParameterGroup`). Save success is tied to the page scope (`PageSessionNoticeState.SaveSuccessScope`) and `TryConsumePendingSuccessDisplay()` immediately after commit. Manually restoring snapshot values (`!dirty` without commit) closes the notice and does not show success (`ClearSaveSuccessPending`).
 
-Успех после «Сохранить» привязан к scope страницы (`PageSessionNoticeState.SaveSuccessScope`) и флагу `TryConsumePendingSuccessDisplay()` (только сразу после commit). **Ручной возврат** параметров к снимку (`!dirty` без commit) — notice **закрывается**, success **не** показывается (`ClearSaveSuccessPending`).
+| Event | Baseline action |
+|---|---|
+| First window activation | `SettingsSession.Capture()` — full BWM/DWM partition snapshot |
+| Registry edit | `MarkDirty()` / `MarkScopeDirty()` compares live values with snapshot |
+| **Save** | `ApplyCommitScopeAsync(scope)` → synchronous `SettingsSnapshot.CaptureScope(scope)`, then background live reload |
+| `CaptureScope` | Scope partitions + `SyncTrackedBwmParameters` (tracked keys from `CommitScopeCatalog.GetTrackedBwmParameters`) |
+| Flyout parameter group | `FlyoutParameterGroup` → `UpsertParameterSnapshot` for that group |
+| Window close | `HasUnsavedChanges` → `SettingsSession.Revert()` |
+| `Revert` | Restore values; `CreateSubKey` for missing subkeys; `PruneOrphanSubKeyTrees` removes subtrees absent from snapshot |
 
----
-
-## Baseline снимка и dirty
-
-| Событие | Действие |
-|---------|----------|
-| Первый показ окна | `SettingsSession.Capture()` — полный снимок BWM/DWM партиций |
-| Изменение в реестре | `MarkDirty()` / `MarkScopeDirty()` → сравнение live vs snapshot |
-| **Сохранить** | `ApplyCommitScopeAsync(scope)` → `SettingsSnapshot.CaptureScope(scope)` **синхронно**, затем live-reload в фоне |
-| `CaptureScope` | Партиции scope + `SyncTrackedBwmParameters` (все отслеживаемые ключи из `CommitScopeCatalog.GetTrackedBwmParameters`) |
-| Группа flyout | `FlyoutParameterGroup` → `UpsertParameterSnapshot` по параметрам группы |
-| Закрытие окна | `HasUnsavedChanges` → `SettingsSession.Revert()` |
-| `Revert` | Восстановление значений; `CreateSubKey` для отсутствующих подразделов; `PruneOrphanSubKeyTrees` — удаление поддеревьев, отсутствующих в снимке |
-
-AttachList / BlockList (корень BWM), GlassSettings (placement), Crashes — вне снимка; сегмент **DisabledList** — вне снимка **везде**. Канон: [GlassSettings-customization-tracking.md — Политика snapshot](GlassSettings-customization-tracking.md#политика-snapshot-реестра).
+AttachList / BlockList (BWM root), GlassSettings placement, and Crashes are outside the snapshot; **DisabledList** segments are excluded everywhere. Canonical policy: [customization tracking — registry snapshot policy](GlassSettings-customization-tracking.md#registry-snapshot-policy).
 
 ---
 
-## Индикаторные точки (unsaved / update)
+## Indicator dots and collapsed Advanced sections
 
-Цвет точки слева от иконки — та же **severity**, что у notice-полосы ([`SettingsIndicatorChrome`](../../GlassSettings/Services/SettingsIndicatorChrome.cs), [`UnsavedIndicatorDot`](../../GlassSettings/Controls/UnsavedIndicatorDot.xaml)):
+The dot color matches notice severity ([`SettingsIndicatorChrome`](../../GlassSettings/Services/SettingsIndicatorChrome.cs), [`UnsavedIndicatorDot`](../../GlassSettings/Controls/UnsavedIndicatorDot.xaml)):
 
-| Severity | Цвет | Когда |
-|----------|------|--------|
-| **Success** | зелёный | информационные состояния (зарезервировано) |
-| **Warning** | жёлтый | несохранённые параметры, доступно обновление |
-| **Error** | красный | ошибки (зарезервировано) |
+| Severity | Color | Use |
+|---|---|---|
+| **Success** | Green | Informational state (reserved) |
+| **Warning** | Yellow | Unsaved settings or update available |
+| **Error** | Red | Error (reserved) |
 
-| Элемент | Severity по умолчанию |
-|---------|----------------------|
-| `UnsavedDot` на hub/detail/Обзоре | **Warning** |
-| `SettingsDividerExpander` «Дополнительно» (свёрнут) | **Warning** (полупрозрачный жёлтый фон шапки; без точки) |
-| `UpdateDot` (новая версия OpenGlass) | **Warning** |
-| `StatusIndicatorDot` на Обзоре | цвет статуса платформы (отдельно от unsaved) |
+`UnsavedDot` on hub/detail/Overview is Warning; collapsed `SettingsDividerExpander` uses translucent yellow header fill (Warning, no dot); `UpdateDot` is Warning; Overview `StatusIndicatorDot` reflects platform status, not unsaved state.
 
-Цепочка DWM: Обзор (строки Colorization / Стекло / Стилизация) → пункт меню «Настройки DWM» (`DwmPlatform`) → hub-строки → detail-строки с `UnsavedScope`. Glass: аналогично через `SettingsUnsavedIndicatorCoordinator` (`glass` → `GlassPlatform`, `home` → `All`). Обновление: `SettingsUnsavedIndicatorCoordinator.RefreshAll` на `DirtyChanged`.
+DWM indicator chain: Overview Colorization/Glass/Stylization rows → DWM Settings menu (`DwmPlatform`) → hub rows → detail rows with `UnsavedScope`. Glass uses `SettingsUnsavedIndicatorCoordinator` (`glass` → `GlassPlatform`, `home` → `All`). `SettingsUnsavedIndicatorCoordinator.RefreshAll` runs on `DirtyChanged`.
 
-### Divider «Дополнительно» (`SettingsDividerExpander`)
+For a collapsed `SettingsDividerExpander`, dirty scope uses translucent `SystemFillColorCautionBackground`, pill corner radius `height/2`, stronger caution fill on hover. When expanded, header is transparent and child controls show their own dots. Refresh with `SettingsUnsavedIndicatorRefresh.Refresh` on `DirtyChanged`; call `RefreshUnsavedIndicator()` (which also considers `HasUnsavedOverride` when `UnsavedScope` is unset).
 
-Секция свёрнута → пользователь не видит точки на вложенных pivot/spoiler. Вместо точки на шапке divider:
+| Page | Scope |
+|---|---|
+| Popup → Advanced (Menu) | `HasUnsavedOverride`: any dirty `MenuItemKind` |
+| DWM Colorization (Composition) | `DwmColorizationScopeCatalog.AdvancedScope(hive)` |
+| DWM Theme (Stylization) | `DwmThemeScopeCatalog.AdvancedScope(hive)` |
 
-| Состояние | Поведение |
-|-----------|-----------|
-| Свёрнут + dirty в scope секции | Полупрозрачный жёлтый фон шапки (`SystemFillColorCautionBackground`), pill-форма (`CornerRadius = height/2`), hover — плотнее тот же caution-фон |
-| Развёрнут | Прозрачный фон шапки; точки на дочерних контролах (pivot tabs, gate-expander) |
-
-Обновление: `SettingsUnsavedIndicatorRefresh.Refresh` на `DirtyChanged` (через `SettingsUnsavedIndicatorCoordinator.RefreshAll`). Для divider вызывается `RefreshUnsavedIndicator()` (учитывает `HasUnsavedOverride`, если `UnsavedScope` не задан).
-
-| Страница | Scope |
-|----------|--------|
-| Popup → «Дополнительно» (Menu) | `HasUnsavedOverride`: любой `MenuItemKind` dirty |
-| DWM Colorization (Композиция) | `DwmColorizationScopeCatalog.AdvancedScope(hive)` |
-| DWM Theme (Стилизация) | `DwmThemeScopeCatalog.AdvancedScope(hive)` |
-
-Контрол: [`SettingsDividerExpander`](../../GlassSettings/Controls/SettingsDividerExpander.xaml.cs) — `UnsavedScope`, опционально `HasUnsavedOverride`, `RefreshUnsavedIndicator()`.
+Control: [`SettingsDividerExpander`](../../GlassSettings/Controls/SettingsDividerExpander.xaml.cs), `UnsavedScope`, optional `HasUnsavedOverride`, `RefreshUnsavedIndicator()`.
 
 ---
 
-## Action-кнопка в полосе
+## Action button and specialized notices
 
-API на [`SettingsUnsavedNoticeStrip`](../../GlassSettings/Controls/SettingsUnsavedNoticeStrip.xaml.cs):
+`SettingsUnsavedNoticeStrip` exposes `ShowActionButton`, `ActionButtonText`, and `ActionRequested`. `OpenImmediate` / `OpenAnimatedAsync` accept `showAction` and `actionText` so the mirror (`OpenSourceStripAsync`) preserves actions when shown off-screen. Shell pages use `SettingsPageNoticeStack.ShowActionNoticeAsync(severity, message, actionButtonText)`; public strip is `ActionNotice`.
 
-| Свойство / событие | Назначение |
-|--------------------|------------|
-| `ShowActionButton` | показать кнопку вместо «Сохранить» |
-| `ActionButtonText` | подпись (например `Notice_Download`) |
-| `ActionRequested` | клик по кнопке |
+### OpenGlass DWM crash guard
 
-`OpenImmediate` / `OpenAnimatedAsync` принимают `showAction` и `actionText`, чтобы зеркало (`OpenSourceStripAsync`) не сбрасывало action при off-screen показе.
+The guard is an Action notice, separate from update notices.
 
-На shell-страницах: `SettingsPageNoticeStack.ShowActionNoticeAsync(severity, message, actionButtonText)`. Публичный доступ к полосе: `ActionNotice`.
+| Item | Behavior |
+|---|---|
+| State | `HKCU\Software\StanislavKa\GlassPlatform\OpenGlassGuard` marker (`Quarantine=1`); written only by guard |
+| UI source of truth | `OpenGlassDwmGuardService.ShouldShowNotice()`; a strictly newer OG version can clear quarantine |
+| Presentation | Overview (`UpdateNoticeStrip`, `_guardUpdateNoticeActive`) and System (`ActionNotice`, `_guardNoticeActive`); takes priority over update notices |
+| Action | “Enable startup and launch” → `ReinstateAndLaunchAsync()`: ClearQuarantine → `SetOrchestrationMode(PlatformStartMode.Auto)` → `StartOpenGlassAsync()`; guard is re-armed |
+| Close | Dismiss for this session; quarantine remains until version change or explicit action |
+| Refresh | `OpenGlassDwmGuardService.Changed` (500 ms poll) → pages reread `ShouldShowNotice()` |
+| Explicit consent | “Automatic” in OpenGlass `PlatformSchedulerRow` split-button menu clears quarantine (`NotifyUserEnabledAutostart`) |
 
----
+Quarantine does not disable the service or legacy task. The guard switches them to Manual (removes automatic start but preserves manual start; does not override explicit Disabled). See startup modes in [GlassSettings-host-glass.md](GlassSettings-host-glass.md).
 
-## «Сторож» падений DWM (карантин OpenGlass)
+Crash count text (`“… (N× dwm.exe)”`) comes from `GetQuarantineInfo`. On System, an active `_backupNoticeActive` has priority; the guard waits until that notice is manually closed.
 
-Отдельный случай Action-уведомления, не связанный с обновлениями:
+### Processes page action notices
 
-| Элемент | Реализация |
-|---------|------------|
-| Состояние | Маркер `HKCU\Software\StanislavKa\GlassPlatform\OpenGlassGuard` (`Quarantine=1`); пишет только сторож |
-| Источник правды в UI | `Services/OpenGlassDwmGuardService.cs` → `ShouldShowNotice()` (побочный эффект: строгая более новая версия OG снимает карантин автоматически) |
-| Показ | Home (`UpdateNoticeStrip`, ветка `_guardUpdateNoticeActive`) и Система (`ActionNotice` стека, `_guardNoticeActive`); **приоритетнее** апдейт-уведомлений |
-| Действие | «Включить автозапуск и запустить» (`OpenGlass_GuardNotice_Action`) → `ReinstateAndLaunchAsync()`: ClearQuarantine → `SetOrchestrationMode(PlatformStartMode.Auto)` → `StartOpenGlassAsync()` (сторож вооружается повторно) |
-| Крестик | Скрывает на сессию (`DismissNotice`); карантин остаётся активен до версии/кнопки |
-| Обновление | При переходе сторожа в карантин событие `OpenGlassDwmGuardService.Changed` (опрос 500 мс) → страницы перечитывают `ShouldShowNotice()` |
-| Согласующий пункт меню | «Авто» в меню сплит-кнопки `PlatformSchedulerRow` (строка OpenGlass) — явное согласие: ClearQuarantine (`NotifyUserEnabledAutostart`) |
+Attach/Block lists write immediately; there is no session Save notice.
 
-Карантин не выключает службу и legacy-задачу: сторож переводит их в режим «Вручную» (автозапуск снят, ручной запуск остаётся; явная «Отключена» пользователя не перетирается) — см. раздел «Режимы запуска (Авто / Вручную / Отключена)» в [GlassSettings-host-glass.md](GlassSettings-host-glass.md).
+| Scenario | Sequence |
+|---|---|
+| Add from process list | Curtain → picker (`retainOverlayAfterSelection`) → under curtain: write, update list, scroll to row → `Pop` → one animated notice |
+| Add from file | Picker → curtain → same core operation → `Pop` → notice |
+| Duplicate process | Clear filter, scroll to row, highlight, red notice |
 
-Счётчик падений в тексте (`«… (N× dwm.exe)»`) — из `GetQuarantineInfo`. Если `_backupNoticeActive` (Система) — backup-уведомление в приоритете, сторож ждёт его вручную закрытия.
+APIs: `CompleteAttachProcessSelectionAsync`, `NoticeViewportMirrorService.PresentAsync` on `ActionNoticeStrip`. Scroll with `ScrollViewer.ChangeView` + `TransformToVisual`, not only `BringIntoView` on the repeater.
 
-## Страница «Процессы» — action notice
+### Popup hub: disable a section gate
 
-Списки Attach/Block пишутся в реестр сразу; session notice с «Сохранить» нет.
+When disabling Menu Advanced, the page checks whether confirmation is required. If it is, `MenuAdvancedRemoveDialogService.ConfirmThenAsync` displays a hosted confirmation and performs the removal; otherwise, it removes settings for the current menu type directly.
 
-| Сценарий | Порядок |
-|----------|---------|
-| Добавление из списка процессов | Штора → диалог (`retainOverlayAfterSelection`) → под шторой: запись, обновление списка, прокрутка к строке → `Pop` → **одно** notice с анимацией |
-| Добавление из файла | Picker → штора → то же ядро → `Pop` → notice |
-| Дубликат процесса | Сброс фильтра, прокрутка к строке, подсветка, красный notice |
-
-API: `CompleteAttachProcessSelectionAsync`, `NoticeViewportMirrorService.PresentAsync` на `ActionNoticeStrip`.
-
-Прокрутка: `ScrollViewer.ChangeView` + `TransformToVisual` (не только `BringIntoView` на repeater).
+References: [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs), [`MenuAdvancedRemoveDialogService`](../../GlassSettings/Services/MenuAdvancedRemoveDialogService.cs).
 
 ---
 
-## Hub Popup — отключение раздела (gate)
+## Debug diagnostics
 
-Для отключения Menu Advanced страница проверяет необходимость подтверждения. При необходимости `MenuAdvancedRemoveDialogService.ConfirmThenAsync` показывает hosted-диалог и исполняет процедуру удаления; без подтверждения используется ветка удаления для текущего вида меню.
-
-Исходники: [`PopupHubPage`](../../GlassSettings/Pages/Glass/PopupHubPage.xaml.cs), [`MenuAdvancedRemoveDialogService`](../../GlassSettings/Services/MenuAdvancedRemoveDialogService.cs).
-
----
-
-## Диагностика (Debug)
-
-Env-gated трасса в Debug Output Visual Studio. Включение (PowerShell перед запуском GlassSettings):
+Debug-only traces are written to Visual Studio Debug Output. Enable before launching GlassSettings:
 
 ```powershell
-$env:NoticeMirrorTrace = "1"   # зеркало / scroll / policy
+$env:NoticeMirrorTrace = "1"   # mirror / scroll / policy
 $env:NoticeCoordTrace = "1"    # SettingsNoticeCoordinator
 $env:NoticeSessionTrace = "1"  # session bar / dismiss / TryOpen
 ```
 
-| Префикс | Класс | События |
-|---------|-------|---------|
-| `[NoticeMirror]` | [`NoticeMirrorTrace`](../../GlassSettings/Services/NoticeMirrorTrace.cs) | `EvaluatePinnedMirrorPolicy`, `SyncMirrorToViewportAsync`, `STICKY: indeterminate`, scroll sync skip, strip state |
-| `[NoticeCoord]` | тот же | `Upsert`, `ProjectHost`, `Present`, `OnUserDismissed`, `RetractInformationalSuccess` |
-| `[NoticeSession]` | тот же | `OnDirtyChanged`, `TryOpen`, `ShouldHide` / `_dismissed`, `OnInteractionCompleted`, `ShowNoticeAsync: skip dismissed`, `OperationGate` phase |
+`[NoticeMirror]` traces `EvaluatePinnedMirrorPolicy`, `SyncMirrorToViewportAsync`, indeterminate/sticky state, scroll-sync skips, and strip state. `[NoticeCoord]` traces `Upsert`, `ProjectHost`, `Present`, `OnUserDismissed`, and `RetractInformationalSuccess`. `[NoticeSession]` traces `OnDirtyChanged`, `TryOpen`, `ShouldHide`/dismiss, interaction completion, dismissed skips, and operation-gate phases.
 
-Типовые проверки:
-
-- **Mirror X keep strip:** крестик pinned-зеркала → `HideMirrorImmediate` + `dismissedEpoch`; штатная `IsVisuallyOpen` остаётся true; нет `OnUserDismissed` / `ShouldHide` от зеркала.
-- **Dismiss reopen:** после крестика **штатного** жёлтого — `ShouldHide=true`; клик по спойлеру → `OnInteractionCompleted: skip dismissed`.
-- **Sticky mirror:** scroll≈0 + штатная полоса видна → `MustHide` / `scrollTopGuard` / `stripVisibleInViewport`; нет бесконечного `indeterminate defer`. Для диагностики залипшего жёлтого зеркала **обязательно** `$env:NoticeMirrorTrace=1` — без него в логе будут только `[RegWatch]`, не `[NoticeMirror]`.
-- **Save→Green→Yellow:** после Save и новой мутации scroll должен управлять зеркалом; не должно быть `skip — informational epoch` при открытой жёлтой session-полосе.
-- **ComboBox без смены:** нет `ShowNoticeAsync: skip dismissed` → reopen; нет semantic dirty от combo.
+Useful checks: closing a pinned mirror hides only the mirror and keeps the strip open; dismissing the normal Yellow strip suppresses it until a new mutation; scroll-to-top with a visible strip hides the mirror without repeated indeterminate deferral; Save → Green → new mutation lets scrolling control the new Yellow mirror; a ComboBox change without semantic dirty does not reopen a dismissed notice.
 
 ---
 
 ## Anti-patterns
 
-- `ContentDialog` для модалок — только [`HostedDialogService`](GlassSettings-hosted-dialog.md).
-- Notice на каждый `DirtyChanged` во время перетаскивания слайдера — defer до `PointerReleased` + debounce.
-- `Refresh()` после шторы без `RefreshProgrammatic` — notice не появится или без анимации.
-- `CommitScope` DP callback → `RefreshForNavigation` (ломает pointer-state); только `Refresh()`.
-- Дублировать текст notice в footer: левая часть раскрывается **после** закрытия зелёного, правая — **после** крестика **штатного** жёлтого; пока notice открыт, соответствующая часть скрыта. Warning-notice **не** скрывает уже раскрытые части.
-- Анимация при каждом `OnNavigatedTo`.
-- **Скрывать штатную полосу (`Opacity`/`Visibility`/`IsHitTestVisible`) при активном зеркале.** Дедуп наложения «зеркало ↔ штатное» при scroll≈0 делается **скрытием зеркала**, а не штатной полосы.
-- **Закрывать штатную полосу крестиком pinned-зеркала** (`NotifyDismissFromEphemeral` / `CloseImmediate` / `OnUserDismissed` на source) — крестик зеркала только `HideMirrorImmediate` + epoch; полоса жива до крестика на штатной.
-- **Скрывать штатную полосу при зеркале ради «не дёргать» скролл** — вместо этого компенсировать `VerticalOffset` (`ScrollCompensate`); полоса остаётся в layout.
-- **Анимировать MaxHeight футера Обзора при off-screen green→footer без ChangeView** — двойной дёрганье; только `TryRevealHomeFooterOffScreenPreservingScroll`.
-- Закреплять информационные Success (green) в layout страницы — всегда только MirrorOnly; footer «Обзора» раскрывается через ephemeral dismiss, не через pinned green.
+- Use `HostedDialogService`, not `ContentDialog`, for modals.
+- Do not show a notice on every slider `DirtyChanged` while dragging; defer to release and debounce.
+- After a curtain, use `RefreshProgrammatic`, not `Refresh()`, or the notice can be missing/unanimated.
+- Do not call `RefreshForNavigation` from a `CommitScope` DP callback; it breaks pointer state. Use `Refresh()`.
+- Do not duplicate notice text in the footer. Footer-left appears after Green is dismissed; footer-right after closing the **normal** Yellow strip. Keep the corresponding area hidden while its notice is open. Warning notices do not hide areas already revealed.
+- Do not animate on every `OnNavigatedTo`.
+- Do **not** hide the normal strip (`Opacity`/`Visibility`/`IsHitTestVisible`) while its mirror is active. Prevent overlap by hiding the mirror, not the normal strip.
+- Do **not** close a pinned normal strip when the mirror close button is clicked. Mirror close only calls `HideMirrorImmediate` + epoch dismissal; the strip remains until its own close button.
+- Do not hide normal strips to avoid scroll movement. Compensate `VerticalOffset` (`ScrollCompensate`) while keeping strips in layout.
+- Do not animate Overview footer `MaxHeight` for off-screen Green→footer without `ChangeView`; use `TryRevealHomeFooterOffScreenPreservingScroll`.
+- Do not pin informational Green in page layout; it is always MirrorOnly. Overview footer reveals on ephemeral dismiss, not pinned Green.
 
 ---
 
-## Эталоны
+## Reference implementations
 
-| Сценарий | Файл |
-|----------|------|
+| Scenario | Files |
+|---|---|
 | Detail notice + pointer deferral | `SettingsPageShell.xaml.cs`, `SettingsSessionNoticeBar.xaml.cs` |
-| Зеркало viewport | `NoticeViewportMirrorService.cs`, `MainWindow.xaml.cs` |
-| Обзор + footer | `HomePage.xaml.cs` |
-| Процессы: штора + notice | `ProcessesPage.xaml.cs`, `RunningProcessPickerDialogService.cs` |
-| Popup hub: gate + диалог | `PopupHubPage.xaml.cs`, `MenuAdvancedRemoveDialogService.cs` |
+| Viewport mirror | `NoticeViewportMirrorService.cs`, `MainWindow.xaml.cs` |
+| Overview + footer | `HomePage.xaml.cs` |
+| Processes: curtain + notice | `ProcessesPage.xaml.cs`, `RunningProcessPickerDialogService.cs` |
+| Popup hub: gate + dialog | `PopupHubPage.xaml.cs`, `MenuAdvancedRemoveDialogService.cs` |
 | ComboBox + notice | `SettingsInteractionDeferral.cs` |
 | Baseline / revert | `SettingsSnapshot.cs`, `SettingsSession.cs` |
 
-## Проверка обновлений: ошибки без пользовательского баннера
+---
 
-Сетевые/HTTP/JSON-сбои проверки версий больше не создают жёлтое уведомление
-ни на главной, ни на странице системы и не предлагают запуск Setup без найденного
-обновления. Отображаются только реальные pending-предложения Glass/OpenGlass/SecureUxTheme.
-Ошибка сохраняет предыдущие найденные предложения и не считается успешной
-проверкой. Старые HKCU LastCheckOk=0/OfflineNoticeDismissed могут оставаться для
-совместимости, но не участвуют в отображении notices.
+## Update-check failures without user-facing banners
 
-Диагностический Trace `[UpdateCheck]` различает продукт, HTTP-код, неверную схему,
-JSON и тип исключения (включая тайм-аут/ошибку транспорта). Без такого вывода с
-пользовательской машины установить конкретную причину прежнего баннера нельзя:
-раньше все эти ветки сводились к одному сохранённому флагу ошибки. Сам запуск из
-Build не является условием этого баннера и не меняет адрес сетевой проверки.
+Network/HTTP/JSON failures during version checks do not create a Yellow notice on Overview or System and do not offer Setup when no update was found. Show only real pending Glass/OpenGlass/SecureUxTheme offers. A failed request preserves previous pending offers and is not treated as a successful check. Legacy HKCU `LastCheckOk=0` / `OfflineNoticeDismissed` values may remain for compatibility but do not control notices.
 
-Исправлена запись успешного времени: прежний `(uint)utc.ToFileTimeUtc()` обрезал
-64-битный FILETIME до DWORD, чтение возвращало дату в начале 1601 года и снова
-делало проверку просроченной. Оба продукта теперь используют REG_SZ UTC в формате
-`O` с invariant culture и RoundtripKind. Старый DWORD невосстановим: игнорируется
-и заменяется после следующей успешной проверки. Не устанавливать текущее время
-при ошибке, иначе она маскируется как успешная проверка.
+Debug trace `[UpdateCheck]` distinguishes product, HTTP status, invalid schema, JSON, and exception type (including timeout/transport failures). Without this trace from the user's machine, the exact cause of a previous banner cannot be determined; earlier branches used one stored error flag for all failures. Launching from `Build` is not a condition for the banner and does not change the network-check URL.
 
-## Комплект, продукты и сторонние версии
+Successful check time is stored as REG_SZ UTC using format `O` and invariant culture with `RoundtripKind`. The previous `(uint)utc.ToFileTimeUtc()` truncated 64-bit FILETIME to DWORD, causing reads to resolve near 1601 and checks to appear expired again. Legacy DWORD cannot be recovered; ignore it and replace it after the next successful check. Never write the current time on failure, which would mask the failure as a successful check.
 
-`ProductUpdateCoordinator` различает три независимых источника версий:
+---
 
-| Источник | Что сравнивает | Где pending |
-|----------|----------------|-------------|
-| `GlassReleaseUpdateService` (`version.json`) | `platform64/platform32` — новый билд **всего комплекта**; `settings64/32`, `openglassResources` — отдельные продукты Glass | `GlassUpdatePending*` |
-| `OpenGlassReleaseUpdateService` (релизы ALTaleX531/OpenGlass, два канала) | установленный `OpenGlass.dll` против тега своего канала | `OpenGlassUpdatePending*` |
-| `SecureUxThemeReleaseUpdateService` (latest namazso/SecureUxTheme) | `ProductVersion` установленного MSI против тега релиза автора | `SecureUxThemeUpdatePending*` |
+## Bundle, product, and third-party updates
 
-`GlassUpdateKind` вычисляется из каталожного `id`, поэтому старые токены
-`продукт|архитектура|версия` в реестре продолжают читаться. Если среди pending
-есть `platform64` или `platform32`, уведомление и ссылка показывают **только новый
-билд комплекта**: версии GlassSettings и OpenGlass Resources скрыты. После
-установки комплекта `ReconcileGlassPendingWithInstalled` убирает его предложение,
-и скрытые ранее продукты могут появиться уже как продуктовые уведомления.
-Закрытие крестиком пишет только видимые токены — скрытый продукт не теряется.
-Если обновлений несколько и все они продуктовые, текст содержит имя каждого
-продукта и его версию; один продукт даёт персональную формулировку.
+`ProductUpdateCoordinator` keeps three independent version sources:
 
-OpenGlass и SecureUxTheme не участвуют в подавлении комплектом: у них отдельные
-время успешной проверки, pending, version dismissed и кнопка действия. Кнопка
-Glass/OpenGlass запускает закэшированный Setup, кнопка SecureUxTheme открывает
-страницу релиза автора — Settings не скачивает и не ставит сторонний MSI.
-SecureUxTheme проверяется только при наличии зарегистрированного MSI: DLL или
-оставшиеся файлы не считаются установленным продуктом. Ссылка на страницу автора
-на «Стилизации» показывает его отдельное pending, даже когда Glass-каталог пуст.
+| Source | Comparison | Pending state |
+|---|---|---|
+| `GlassReleaseUpdateService` (`version.json`) | `platform64/platform32` = new **full bundle**; `settings64/32`, `openglassResources` = individual Glass products | `GlassUpdatePending*` |
+| `OpenGlassReleaseUpdateService` (ALTaleX531/OpenGlass releases, two channels) | Installed `OpenGlass.dll` vs. its channel tag | `OpenGlassUpdatePending*` |
+| `SecureUxThemeReleaseUpdateService` (latest namazso/SecureUxTheme) | Installed MSI `ProductVersion` vs. author's release tag | `SecureUxThemeUpdatePending*` |
 
-Все три проверки используют общий интервал из «Системы»; `Never` отключает сетевые
-запросы. Неуспешный запрос сохраняет прежний pending и не обновляет время успешной
-проверки. Приоритет одной полосы на «Обзоре»/«Системе»: OpenGlass → Glass →
-SecureUxTheme; это только очередь показа, а не объединение состояний.
+`GlassUpdateKind` is derived from catalog `id`, so legacy `product|architecture|version` registry tokens remain readable. If pending includes `platform64` or `platform32`, the notice/link shows **only the new bundle build** and hides GlassSettings/OpenGlass Resources versions. After bundle installation, `ReconcileGlassPendingWithInstalled` removes that offer; previously hidden individual products may then appear as product notices. Dismissing a notice writes only visible tokens, so hidden products are not lost.
 
-## Переход Windows 10 → 11
+If multiple pending offers are all individual products, include each product name/version in the notice; one product uses a product-specific message. OpenGlass and SecureUxTheme are not suppressed by bundle offers: each has its own successful-check time, pending state, dismissed version, and action. Glass/OpenGlass actions launch cached Setup; SecureUxTheme opens the author's release page—Settings does not download or install third-party MSI packages.
 
-`WindowsUpgradeNoticeService` показывает на «Обзоре» и «Системе» уведомление «Windows обновлен, требуется обновить или восстановить установленную платформу.», если установленный MSI платформы имеет сохранённый Setup маркер сборки Windows 10, а текущая система — Windows 11. Отсутствующий маркер не считается доказательством перехода. Кнопка запускает проверенный кэшированный Setup; ошибка кэша или запуска сообщается пользователю. Закрытие действует до следующего запуска Settings. Если shell-процессы остались в пользовательском BlockList, отдельное уведомление предлагает проверить список вручную; автоматически он не меняется. Запись маркера происходит после общего успешного завершения Setup, поэтому при частичном успехе маркер может остаться прежним. Реальный переход ОС, восстановление и UAC ещё требуют Windows VM проверки.
+Check SecureUxTheme only when its MSI is registered; a DLL or leftover files do not count as an installed product. The author-page link on Stylization shows its pending status even if the Glass catalog is empty.
+
+All three checks use the shared interval from System; `Never` disables network requests. Failed requests preserve pending offers and do not update the successful-check time. Overview/System notice priority is OpenGlass → Glass → SecureUxTheme; this orders presentation only and does not merge states.
+
+## Windows 10 → Windows 11 transition
+
+`WindowsUpgradeNoticeService` shows a notice on Overview/System when the installed platform MSI has a saved Windows 10 Setup build marker and the current OS is Windows 11. A missing marker is not proof of an upgrade. The action runs verified cached Setup; cache or launch failures are reported. Dismissal lasts until the next Settings launch.
+
+If shell processes remain in the user's BlockList, a separate notice asks them to review the list manually; it is never changed automatically. The marker is written after overall Setup success, so a partial success may leave the old marker. Actual OS-transition, repair, and UAC flows still require Windows VM validation.

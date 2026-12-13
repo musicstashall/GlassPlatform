@@ -1,149 +1,85 @@
-# GlassSettings — запуск окна и backdrop
+# GlassSettings — Window Startup and Backdrop
 
-## Модель по версиям Windows
+## Behavior by Windows version
 
-| ОС | Режим | Реализация |
+| OS | Mode | Implementation |
 |---|---|---|
 | Windows 11 | System | Mica Base |
 | Windows 11 | Mica / MicaAlt | Mica Base / BaseAlt |
 | Windows 11 | Acrylic | `DesktopAcrylicController` |
-| Windows 11 | Blur | Нормализуется в Acrylic |
-| Windows 10 | System | Без `SystemBackdrop` и без SWCA; непрозрачный фон темы |
+| Windows 11 | Blur | Normalized to Acrylic |
+| Windows 10 | System | No `SystemBackdrop` and no SWCA; opaque theme background |
 | Windows 10 | Acrylic | SWCA `ACCENT_ENABLE_ACRYLICBLURBEHIND` (ET4) |
 | Windows 10 | Blur | SWCA `ACCENT_ENABLE_BLURBEHIND` (ET3) |
-| Windows 10 | Mica / MicaAlt | Нормализуется в Acrylic |
+| Windows 10 | Mica / MicaAlt | Normalized to Acrylic |
 
-На Windows 10 каналом `WCA_ACCENT_POLICY` каждого HWND владеет один native SWCA-сервис:
-`Win10SwcaBackdropService` для главного окна или `Win10AcrylicWindowBackdropService` для окна
-визуальной настройки текста. Контроллеры WinUI там не создаются, потому что их одновременная
-работа с ручным SWCA приводит к взаимной перезаписи accent policy. `GlassWindowBackdrop`
-подключает composition target и задаёт host-кисть, но не владеет самим материалом.
+On Windows 10, one native SWCA service owns each HWND's `WCA_ACCENT_POLICY`: `Win10SwcaBackdropService` for the main window or `Win10AcrylicWindowBackdropService` for the text-visual-tuning window. WinUI controllers are not created there because they would overwrite accent policy set through manual SWCA. `GlassWindowBackdrop` attaches the composition target and sets the host brush; it does not own the material itself.
 
-## Запуск
+## Startup
 
-1. `AppThemeService.ApplyApplicationThemeBeforeInitialize` устанавливает
-   `Application.RequestedTheme` до загрузки `App.xaml`.
-2. `MainWindow.ApplyStartupChrome` устанавливает тему корней, backdrop и DWM caption до
-   `Activate()`.
-3. В Windows 10 System `Window.SystemBackdrop` не назначается. `RootGrid` сразу получает
-   непрозрачный цвет текущей темы.
-4. В Windows 10 Acrylic/Blur composition host подключается до показа. Accent policy сначала
-   применяется к скрытому HWND, затем подтверждается после `Activate()` и первого XAML-кадра.
-5. Shell строится под заставкой. При раскрытии меняются XAML-слои и режим материала без
-   переприсваивания `Window.SystemBackdrop`.
+1. `AppThemeService.ApplyApplicationThemeBeforeInitialize` sets `Application.RequestedTheme` before loading `App.xaml`.
+2. `MainWindow.ApplyStartupChrome` sets root themes, backdrop, and DWM caption before `Activate()`.
+3. On Windows 10 System mode, do not assign `Window.SystemBackdrop`. `RootGrid` immediately receives the opaque color for the current theme.
+4. On Windows 10 Acrylic/Blur, attach the composition host before showing the window. Apply accent policy to the hidden HWND first, then reassert after `Activate()` and the first XAML frame.
+5. Build the shell under the splash screen. When revealing it, change XAML layers and material mode without reassigning `Window.SystemBackdrop`.
 
-`RootGrid` и `ThemeSceneRoot` разделены только для Windows 10 material-режимов. Внешний root
-использует Dark composition semantics, чтобы светлая XAML redirection surface не стала
-непрозрачной; внутренний root хранит фактическую пользовательскую тему. В System оба корня
-используют тему интерфейса.
+`RootGrid` and `ThemeSceneRoot` are separated only for Windows 10 material modes. The outer root uses Dark composition semantics so the light XAML redirection surface does not become opaque; the inner root retains the actual user-selected theme. In System mode, both roots use the UI theme.
 
-## Окно визуальной настройки текста
+## Text visual-tuning window
 
-`TextVisualTuningWindow` всегда использует Acrylic независимо от `WindowBackdrop` главного окна.
-На Windows 11 это `DesktopAcrylicBackdrop`; на Windows 10 — отдельный per-window
-`Win10AcrylicWindowBackdropService` с тем же ET4-профилем, policy/fallback, startup reassert,
-composition commit и синхронизацией client clip, что и у главного окна. Внешний `RootGrid`
-использует Dark composition semantics, а вложенный `ThemeSceneRoot` сохраняет выбранную тему UI.
-При закрытии окна subclass, session notification и native accent снимаются.
+`TextVisualTuningWindow` always uses Acrylic, regardless of the main window's `WindowBackdrop`. On Windows 11 it uses `DesktopAcrylicBackdrop`; on Windows 10 it uses a separate per-window `Win10AcrylicWindowBackdropService` with the same ET4 profile, policy/fallback, startup reassert, composition commit, and client-clip synchronization as the main window. The outer `RootGrid` uses Dark composition semantics, while the inner `ThemeSceneRoot` retains the selected UI theme. On close, remove the subclass, session notification, and native accent.
 
-## Фон и fallback
+## Background and fallback
 
-- При активном ET3/ET4 корень получает premultiplied transparent-black.
-- При деактивации окна на Windows 10 в светлом режиме Acrylic (ET4) SWCA-тинт плавно переходит
-  в непрозрачный `#FFF3F3F3` (как `FallbackColor` на Windows 11), а в тёмном Acrylic — в
-  приглушённый полупрозрачный `0xD9202020` (~85% плотности). В режиме Blur (ET3) неактивное окно
-  получает приглушённый полупрозрачный тинт (`0xE0202020` в Dark и `0xD9F3F3F3` + `0x33`
-  host-кисть в Light, ~88% итоговой плотности), сохраняя лёгкое размытие.
-- При System, запрете прозрачности, High Contrast, Battery Saver, RDP или ошибке native apply
-  устанавливается сплошной фон текущей темы (`#FFF3F3F3` или `#FF202020`).
-- **Windows 11, смена темы окна.** По документации Windows App SDK `MicaController` и
-  `DesktopAcrylicController` переключают Light/Dark сами — по `SystemBackdropConfiguration.Theme`,
-  — но теряют этот режим, как только изменено любое appearance-property (`TintColor`,
-  `TintOpacity`, `LuminosityOpacity`, `FallbackColor`); `ResetProperties()` возвращает системные
-  значения, уже вычисленные под прежнюю тему, и авто-режим не восстанавливает.
+- While ET3/ET4 is active, the root receives premultiplied transparent black.
+- When a Windows 10 window becomes inactive, light Acrylic (ET4) smoothly transitions its SWCA tint to opaque `#FFF3F3F3` (like the Windows 11 `FallbackColor`); dark Acrylic transitions to muted semi-transparent `0xD9202020` (~85% density). In Blur mode (ET3), an inactive window receives a muted semi-transparent tint (`0xE0202020` in Dark and `0xD9F3F3F3` + `0x33` host brush in Light, ~88% final density), retaining a slight blur.
+- In System mode, when transparency is disallowed, High Contrast, Battery Saver, RDP, or native apply failure, use a solid background for the current theme (`#FFF3F3F3` or `#FF202020`).
+- **Windows 11 window-theme changes:** `MicaController` and `DesktopAcrylicController` follow Light/Dark through `SystemBackdropConfiguration.Theme` as long as appearance properties remain system-managed. `GlassWindowBackdrop` does not set appearance properties; `ApplyThemeColors` only synchronizes `SystemBackdropConfiguration.Theme` with the current theme. The material theme is read from the window root's `ActualTheme`, the same element WinUI uses to color cards. The root is supplied through `GlassWindowBackdrop.AttachThemeRoot` by `WindowBackdropService.AttachStartupBackdrop` (no-op on Windows 10, where SWCA services manage the theme); that root's `ActualThemeChanged` event updates the active controller without recreating it.
+- Light `Layer` / `Card` brushes in `App.xaml` are translucent so the material remains visible.
+- Hosted dialogs on Windows 10 use nearly opaque solid chrome with alpha `#F5` in Light and `#F0` in Dark; on Windows 11 they use in-app Acrylic.
+- Full-window busy overlay on Windows 10 uses translucent solid fill so it does not cover SWCA with an `AcrylicBrush` fallback surface.
 
-  Раньше `GlassWindowBackdrop` всегда задавал `FallbackColor`, то есть сразу переводил контроллер
-  в ручной режим. После этого материал не следовал за темой, расходился с карточками и
-  «лечился» только перезапуском GlassSettings (новый объект → новый контроллер).
+## State-transition animation on Windows 10
 
-  Теперь appearance-свойства не задаются вовсе: остаются системные значения, учитывающие тему
-  (включая battery saver). `ApplyThemeColors` только приводит
-  `SystemBackdropConfiguration.Theme` к текущей теме, а тема материала читается из
-  `ActualTheme` корня окна — того же элемента, по которому WinUI раскрашивает карточки.
-  Корень передаётся через `GlassWindowBackdrop.AttachThemeRoot` из
-  `WindowBackdropService.AttachStartupBackdrop` (Win10 — no-op: там тему ведут SWCA-сервисы),
-  и `ActualThemeChanged` этого корня двигает живой контроллер без пересоздания объекта.
-- Светлые `Layer`/`Card`-кисти в `App.xaml` полупрозрачны, чтобы материал оставался видимым.
-- Hosted-диалог на Windows 10 использует почти непрозрачный solid chrome с альфой `#F5` в Light
-  и `#F0` в Dark; на Windows 11 используется in-app Acrylic.
-- Полнооконная busy overlay на Windows 10 использует полупрозрачный solid, чтобы не перекрывать
-  SWCA fallback-поверхностью `AcrylicBrush`.
+Both Windows 10 windows (`MainWindow` through `Win10SwcaBackdropService` in ET3/ET4 and `TextVisualTuningWindow` through `Win10AcrylicWindowBackdropService` in ET4) use the shared tint interpolation in `GlassShared/src/SwcaBackdrop.cpp` (`StartHostSwcaTintAnimation`):
 
-## Анимация переходов состояний на Windows 10
+- **Scenarios:** focus change `active ↔ inactive` and theme change `Light ↔ Dark` without changing the material (`ET3 ↔ ET4` and `System` still use synchronous `Write + Commit`).
+- **Duration and control:** tied to common desktop-window animation settings (`Root\StateTintAnimation` enables it; `Root\StateTintAnimationDuration` sets 100/200/300/400 ms, default 200 ms, ease-out cubic) and Windows animation setting `SPI_GETCLIENTAREAANIMATION`. If either setting disables animation, transition immediately.
+- **ET4 (Acrylic):** 25 ms ticks alternate height `h ↔ h - 1` while preserving `ACCENT_ENABLE_BLUR_RECT` (`0x200`). `GlassSettings_HandleWin10BackdropMessageV1` suppresses `WM_WINDOWPOSCHANGED` and `WM_SIZE` during the synthetic step until `DefSubclassProc` (no XAML relayout) and handles timer `0x4751`. For a maximized window (`IsZoomed`), ET4 transition is synchronous without a timer.
+- **ET3 (Blur) and noise layer:** 15 ms ticks update tint and client clip without a 1 px height step (also works when maximized). To enhance Blur, `Win10BlurNoiseOverlay` overlays the WinUI 3 system texture `Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png` as a seamless 1:1 tile in physical pixels (7% opacity in Dark / 9% in Light when active, dimmed to 2.5% / 3% when inactive in sync with tint). Acrylic (ET4) does not create a noise layer; it uses DWM's own system noise.
+- **Reverse and interruption:** each frame updates the current-tint cache, so a rapid focus switch reverses from the current color without a jump. On `WM_ENTERSIZEMOVE`, synchronous SWCA write, switch to System, `Detach` / `Dispose`, or `WM_NCDESTROY`, cancel animation and restore height to `h` if needed.
 
-Оба окна на Windows 10 (`MainWindow` через `Win10SwcaBackdropService` в режимах ET3/ET4 и
-`TextVisualTuningWindow` через `Win10AcrylicWindowBackdropService` в ET4) используют общий
-механизм интерполяции тинта из `GlassShared/src/SwcaBackdrop.cpp` (`StartHostSwcaTintAnimation`):
+## Runtime updates
 
-- **Сценарии:** смена фокуса `active ↔ inactive` и смена темы `Light ↔ Dark` без смены самого
-  материала (`ET3 ↔ ET4` и `System` по-прежнему выполняются синхронным `Write + Commit`).
-- **Длительность и управление:** связаны с общими параметрами анимации окон рабочего стола
-  (`Root\StateTintAnimation` — включение, `Root\StateTintAnimationDuration` — длительность
-  100/200/300/400 мс, по умолчанию 200 мс, ease-out cubic) и системной настройкой анимаций
-  Windows (`SPI_GETCLIENTAREAANIMATION`). При отключении любой из этих настроек переход
-  выполняется мгновенно.
-- **ET4 (Acrylic):** тики 25 мс чередуют высоту `h ↔ h - 1` с сохранением `ACCENT_ENABLE_BLUR_RECT`
-  (`0x200`); `GlassSettings_HandleWin10BackdropMessageV1` подавляет `WM_WINDOWPOSCHANGED` и
-  `WM_SIZE` на время синтетического шага до `DefSubclassProc` (без перевёрстки XAML) и
-  обрабатывает таймер `0x4751`. Для развёрнутого окна (`IsZoomed`) при ET4 переход выполняется
-  синхронно без таймера.
-- **ET3 (Blur) и слой шума:** тики 15 мс обновляют тинт и client clip без 1px-шага высоты
-  (работает и на развёрнутом окне). Для усиления эффекта «Размытие» `Win10BlurNoiseOverlay`
-  накладывает поверх подложки системную текстуру WinUI 3
-  (`Microsoft.UI.Xaml\Assets\NoiseAsset_256x256_PNG.png`) бесшовной плиткой 1:1 по физическим
-  пикселям (непрозрачность 7% в Dark / 9% в Light на активном окне и приглушение до 2.5% / 3%
-  на неактивном синхронно с переходом тинта). Для Acrylic (ET4) слой шума не создаётся —
-  используется собственный системный шум DWM.
-- **Реверс и прерывания:** каждый кадр обновляет кэш текущего тинта, поэтому быстрое переключение
-  фокуса на полпути разворачивает переход от текущего цвета без скачка. При `WM_ENTERSIZEMOVE`,
-  синхронной записи SWCA, переключении в `System`, `Detach`/`Dispose` или `WM_NCDESTROY`
-  анимация отменяется, а высота окна при необходимости восстанавливается до `h`.
+`AppPreferencesCoordinator` combines a local write and the subsequent RegNotify into one UI-dispatcher pass. Theme, chrome, and backdrop update atomically without recreating the window.
 
-## Обновление во время работы
+`DesktopEnvironmentWatcher` monitors:
 
-`AppPreferencesCoordinator` объединяет локальную запись и последующий RegNotify в один проход
-UI dispatcher. Тема, chrome и backdrop обновляются атомарно, без пересоздания окна.
-
-`DesktopEnvironmentWatcher` отслеживает:
-
-- тему и accent;
+- theme and accent;
 - `EnableTransparency`;
-- High Contrast и состояние питания через повторное чтение policy;
-- смену presenter, DPI, visibility и восстановление сессии.
+- High Contrast and power state through policy re-read;
+- presenter, DPI, visibility, and session restoration changes.
 
-При возврате из Acrylic/Blur в System native accent снимается, host-кисть переводится в режим
-System, а корню возвращается непрозрачный фон.
+When returning from Acrylic/Blur to System, remove native accent, switch the host brush to System mode, and restore the root's opaque background.
 
-## Изменение размеров
+## Resizing
 
-ET3/ET4 используют `ACCENT_ENABLE_BLUR_RECT` (`0x200`; для Blur итоговый набор включает `0x202`).
-DWM хранит client clip отдельно от размеров HWND, поэтому оба Win10 SWCA-сервиса:
+ET3/ET4 use `ACCENT_ENABLE_BLUR_RECT` (`0x200`; for Blur, the final flag set includes `0x202`). DWM stores client clip separately from HWND dimensions, so both Windows 10 SWCA services:
 
-1. отмечает начало `WM_ENTERSIZEMOVE`;
-2. после `DefSubclassProc(WM_WINDOWPOSCHANGED)` синхронизирует accent clip с текущей client area;
-3. на `WM_EXITSIZEMOVE` принудительно подтверждает финальную геометрию.
+1. mark `WM_ENTERSIZEMOVE`;
+2. after `DefSubclassProc(WM_WINDOWPOSCHANGED)`, synchronize accent clip to the current client area;
+3. on `WM_EXITSIZEMOVE`, force a final geometry commit.
 
-Во время live-resize tint и `WCA_ACCENT_POLICY` повторно не записываются, а 1px composition commit
-не запускается. Это не оставляет непокрытых полос при увеличении окна.
+During live resize, tint and `WCA_ACCENT_POLICY` are not rewritten, and the 1 px composition commit is not triggered. This prevents uncovered strips when enlarging the window.
 
-## Основные файлы
+## Key files
 
-- `Services/GlassWindowBackdrop.cs` — composition host Windows 10 и системные контроллеры Windows 11.
-- `Services/Win10SwcaBackdropService.cs` — режим главного окна, policy, lifecycle и resize Windows 10.
-- `Services/Win10BlurNoiseOverlay.cs` — слой системного шума WinUI 3 (`NoiseAsset_256x256_PNG.png`) для режима Blur (ET3) на Windows 10.
-- `Services/Win10AcrylicWindowBackdropService.cs` — фиксированный Acrylic вспомогательного окна.
-- `Services/Win10BackdropProfile.cs` — ET3/ET4 и tint.
-- `Services/WindowBackdropService.cs` — подключение, fallback и in-app chrome.
-- `Services/NativeHostInterop.Backdrop.cs` — managed/native контракт.
-- `Native/WindowBackdropNative.cpp` — применение SWCA, composition commit и синхронизация clip.
-- `GlassShared/src/SwcaBackdrop.cpp` — общий рецепт accent policy и client clip.
+- `Services/GlassWindowBackdrop.cs` — Windows 10 composition host and Windows 11 system controllers.
+- `Services/Win10SwcaBackdropService.cs` — main-window mode, policy, lifecycle, and Windows 10 resize.
+- `Services/Win10BlurNoiseOverlay.cs` — WinUI 3 system-noise layer (`NoiseAsset_256x256_PNG.png`) for Windows 10 Blur (ET3).
+- `Services/Win10AcrylicWindowBackdropService.cs` — fixed Acrylic for the auxiliary window.
+- `Services/Win10BackdropProfile.cs` — ET3/ET4 and tint.
+- `Services/WindowBackdropService.cs` — attachment, fallback, and in-app chrome.
+- `Services/NativeHostInterop.Backdrop.cs` — managed/native contract.
+- `Native/WindowBackdropNative.cpp` — SWCA apply, composition commit, and clip synchronization.
+- `GlassShared/src/SwcaBackdrop.cpp` — shared accent-policy and client-clip recipe.

@@ -1,16 +1,28 @@
-# Setup: действия и границы операций
+# Setup: actions and operation boundaries
 
-`GlassProductPlan.h` формирует действия и ограничения из обнаруженных состояний; `GlassProcedurePlan.h` определяет затронутые продукты, остановку и сканирование. Перед исполнением MSI, источник, контекст, пути и текущее состояние проверяются повторно. Карта ниже описывает область действия, а не гарантию атомарности разных установщиков.
+`GlassProductPlan.h` forms actions and constraints from detected states;
+`GlassProcedurePlan.h` determines affected products, shutdown, and scanning. Before
+execution, MSI, source, context, paths, and current state are checked again. This
+map describes scope, not a guarantee of atomicity across different installers.
 
-| Действие | Область |
+| Action | Scope |
 |---|---|
-| Keep | Не разрешает MSI-операцию над оставленным продуктом. |
-| Platform x64/x86 Apply или Remove | Затрагивает выбранную архитектуру и её необходимые stop/scan/shell операции. |
-| Settings x64/x86 Apply или Remove | Затрагивает выбранный MSI/каталог Settings; может потребоваться остановка и native scan соответствующей платформы. |
-| OpenGlass Apply или Remove | Официальный upstream installer/uninstaller и отдельные проверки/остановка OpenGlass; это не first-party MSI. |
-| OpenGlass Resources Apply или Remove | Отдельный graphics-only MSI x64; применимые зависимости проверяются по фактическому и планируемому состоянию OpenGlass. |
-| SecureUxTheme Apply или Remove | Отдельный vendor-маршрут с проверками состояния и подготовкой штатного стиля при удалении. |
+| Keep | Does not authorize an MSI operation on the retained product. |
+| Platform x64/x86 Apply or Remove | Affects the selected architecture and its required shutdown/scan/shell operations. |
+| Settings x64/x86 Apply or Remove | Affects the selected MSI/Settings directory; shutdown and a Native scan of the corresponding platform may be required. |
+| OpenGlass Apply or Remove | Official upstream installer/uninstaller and separate OpenGlass checks/shutdown; this is not a first-party MSI. |
+| OpenGlass Resources Apply or Remove | Separate graphics-only x64 MSI; applicable dependencies are checked against actual and planned OpenGlass state. |
+| SecureUxTheme Apply or Remove | Separate vendor path with state checks and default-style preparation on removal. |
 
-Для сочетаний учитываются выбранные строки и обязательные проверки зависимостей, но предупреждение само по себе не означает разрешение на дополнительное действие. Порядок vendor и MSI операций, откат, границы подтверждённых изменений и частичный результат зависят от стадии исполнения. Нельзя обещать единый атомарный rollback внешних EXE и MSI.
+Combinations account for selected rows and required dependency checks, but a
+warning by itself does not authorize an additional action. Vendor/MSI operation
+order, rollback, confirmed-change boundaries, and partial results depend on the
+execution stage. Do not promise a single atomic rollback across external EXEs and
+MSIs.
 
-Политика источников и controller описана в [installer-servicing-policy.md](installer-servicing-policy.md), профильные и cache-ограничения — в [cache-profile-maintenance-contract.md](cache-profile-maintenance-contract.md), OpenGlass — в [openglass-official-install.md](openglass-official-install.md). `procedure_plan_mock.py` и `setup_execution_plan_mock.py` не заменяют [Windows acceptance](controller-windows-acceptance.md).
+Source and controller policy is described in
+[installer-servicing-policy.md](installer-servicing-policy.md); profile and cache
+limits are in [cache-profile-maintenance-contract.md](cache-profile-maintenance-contract.md);
+OpenGlass is covered in [openglass-official-install.md](openglass-official-install.md).
+`procedure_plan_mock.py` and `setup_execution_plan_mock.py` do not replace
+[Windows acceptance](controller-windows-acceptance.md).

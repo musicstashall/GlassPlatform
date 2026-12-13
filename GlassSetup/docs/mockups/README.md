@@ -1,88 +1,94 @@
-# Макеты GlassSetup
+# GlassSetup mockups
 
-Постоянный каталог макетов: `index.html`. В LIVE PREVIEW он открывается в корне
-сервера «Макеты GlassSetup».
+The permanent mockup catalog is `index.html`. In LIVE PREVIEW it opens at the
+root of the “GlassSetup Mockups” server.
 
-Из корня solution:
+From the solution root:
 
 ```sh
 python GlassSetup/tools/preview_mockups.py --port 8080
 ```
 
-Сервер read-only, слушает `0.0.0.0`; адрес браузера — адрес preview, не localhost
-другого сервиса. Он отдаёт только этот каталог и `/runtime/` → `GlassSetup/res/` (также `/res/` для относительных
-URL старого concept-макета),
-проверяет выход за корни и не показывает списки каталогов. Команд системного
-обслуживания на сервере нет.
+The server is read-only and listens on `0.0.0.0`; use the browser's preview
+address, not localhost for another service. It serves only this directory and
+`/runtime/` → `GlassSetup/res/` (`/res/` is also available for relative URLs in the
+older concept mockup), checks for path traversal outside the allowed roots, and
+does not show directory listings. It exposes no system-servicing commands.
 
-## Содержимое
+## Contents
 
-- **Выбор языка установщика**: `language-selection.html` — интерактивный макет первой страницы одного и того же окна, до инициализации мастера. Кнопка «Далее» показывает только демонстрационную загрузку. Макет не реализует запись языка, запуск Setup или Windows API.
+- **Installer language selection:** `language-selection.html` is an interactive
+  mockup of the first page in the same window, before wizard initialization. The
+  Next button shows a demonstration loading state only. The mockup does not write
+  the language, launch Setup, or call Windows APIs.
+- **Current UI · plan and cards:** the actual `res/slideshow.html`, not a separate
+  interface copy. The catalog loads it in an iframe with a mock WebView host. Only
+  the preview copy adapts virtual-host URLs and CSP; the production resource is
+  not changed for the server. `assets/banner.png` corresponds to the native mapping
+  to `res/welcome_banner.png`. The mock host gets shared RU/EN labels and product
+  names from `res/strings/Common.rcinc` through `/runtime/wizard-strings.json`;
+  preview has no separate translation copy.
+- Setup/Unins selection, RU/EN, update scenarios, damaged products, first
+  installation, final page after removal, empty panels, Setup version checking,
+  and error details. Versions, sizes, warnings, and removal results are
+  **demonstration data**, not results of inspecting a computer.
+- “Remove all” changes only row intent; the mock host acknowledges it
+  asynchronously using the same state format. It invokes neither MSI nor the
+  native engine. The fixture does not prove a Windows transaction and does not
+  model all preflight/refusal gates.
+- **Provided card reference:** `warning-card-reference.png`, the original example
+  from the user request (yellow triangle at the upper right).
+- **Concepts A / B / C:** the saved `product-maintenance-concepts.html`.
 
-- **Текущий интерфейс · план и карточки**: настоящий `res/slideshow.html`, а не
-  отдельная копия интерфейса. Каталог загружает его в iframe с mock WebView host.
-  Только в preview-копии адаптируются virtual-host URL и CSP; production-ресурс
-  не меняется ради сервера. `assets/banner.png` соответствует native mapping
-  на `res/welcome_banner.png`. Общие RU/EN-подписи и названия продуктов mock host
-  получает из `res/strings/Common.rcinc` через `/runtime/wizard-strings.json`;
-  отдельной копии перевода для preview нет.
-- Выбор Setup/Unins, RU/EN, сценариев обновлений, повреждения, первой установки и
-  финальной страницы после удаления, пустых панелей, проверки версии Setup и деталей ошибки. Версии, размеры, предупреждение и результат
-  удаления — **демонстрационные данные**, не результаты обследования компьютера.
-- «Удалить всё» меняет только намерения строк; mock host асинхронно подтверждает
-  их тем же форматом состояния. Ни MSI, ни native engine не вызываются. Fixture
-  не доказывает Windows-транзакцию и не моделирует все её preflight/refusal gates.
-- **Предоставленный образец карточки**: `warning-card-reference.png`, исходный
-  пример из пользовательского запроса (жёлтый треугольник справа сверху).
-- **Концепции A / B / C**: сохранённый `product-maintenance-concepts.html`.
-
-Пример прямого сценария:
+Example direct scenario:
 `/?app-mode=unins&locale=en&scenario=updates`.
 
-## Проверки
+## Tests
 
 - `tests/maintenance_ui_dom_test.cjs`, `maintenance_entry_dom_test.cjs`,
-  `managed_removal_dom_test.cjs`: production DOM через внешний `jsdom@26`.
-- `tests/mockups_preview_smoke.cjs`: настоящий Chromium через внешний
-  `playwright-core` + `@sparticuz/chromium`; задать `NODE_PATH` и
-  `GLASS_PREVIEW_URL` запущенного read-only сервера. В Linux без NSS/NSPR нужны
-  соответствующие shared libraries (для Arena использовался комплект `al2023`
-  из пакета Chromium с `LD_LIBRARY_PATH=/tmp/al2023/lib`).
-- `GLASS_PREVIEW_SCREENSHOT` — необязательный путь снимка вне отслеживаемых
-  файлов, например `.cache/glass-ui/mockups-latest.png`.
+  `managed_removal_dom_test.cjs`: production DOM through external `jsdom@26`.
+- `tests/mockups_preview_smoke.cjs`: real Chromium through external
+  `playwright-core` + `@sparticuz/chromium`; set `NODE_PATH` and
+  `GLASS_PREVIEW_URL` to the running read-only server. On Linux without NSS/NSPR,
+  the required shared libraries are needed (Arena used the `al2023` bundle from
+  the Chromium package with `LD_LIBRARY_PATH=/tmp/al2023/lib`).
+- `GLASS_PREVIEW_SCREENSHOT` is an optional screenshot path outside tracked files,
+  for example `.cache/glass-ui/mockups-latest.png`.
 
-Проверяются цвета idle/hover и повреждений, popup/Escape/возврат фокуса,
-«Удалить всё»/отмена, отсутствие предупреждений в плане, Setup/Unins, RU/EN,
-финальная страница, подписи деталей и меню копирования из общего каталога,
-геометрия/центрирование пустых списков, короткий checking copy и доступность
-предоставленного образца. Это UI-проверки,
-не MSVC/WiX build и не реальное удаление в Windows.
+Tests cover idle/hover and damaged-state colors, popup/Escape/focus return,
+“Remove all”/cancel, no warnings in the plan, Setup/Unins, RU/EN, final page, error
+detail labels and copy menu from the shared catalog, empty-list geometry/centering,
+short Checking copy, and availability of the provided reference. These are UI tests,
+not an MSVC/WiX build or actual removal on Windows.
 
-## Версии SecureUxTheme и выделенные карточки
+## SecureUxTheme versions and highlighted cards
 
-Сценарии `sut-local` / `sut-release` показывают соответственно проверенный локальный
-MSI и предложение только из GitHub metadata. Значения MSI 4.0.0 / релиз 4.1.0 —
-**демонстрационные**, не live-ответ GitHub. Ссылка «Макеты GlassSetup» остаётся входом
-в каталог. Chromium дополнительно проверяет сохранение жёлтого/красного/зелёного
-доминирующего цвета при hover и подписи источника версии после выбора установки.
+The `sut-local` / `sut-release` scenarios show a verified local MSI and an offer
+based only on GitHub metadata, respectively. MSI 4.0.0 / release 4.1.0 are
+**demonstration values**, not live GitHub results. “GlassSetup Mockups” remains the
+entry point to the catalog. Chromium also checks that yellow/red/green dominant
+colors persist on hover and that the version-source label remains visible after
+selecting installation.
 
-## Панель плана: уточнение уведомлений
+## Plan panel: notification details
 
-В панели — только краткая сводка числа предупреждений и «Подробнее». Полные тексты
-находятся в диалоге, а не в строках задач. Это заменяет прежнее правило отсутствия
-уведомлений в панели. Кнопка «Принять все рекомендации» выбирает только доступные
-обновления, повреждённые продукты или явно рекомендованные позиции; здоровые
-переустанавливаются вручную. Красная строка «Удалить все продукты» скрыта, когда
-больше нечего добавить к плану удаления. Само удаление по-прежнему только планируется.
+The panel shows only a short warning-count summary and “Details”. Full text is in
+the dialog, not in task rows. This supersedes the previous rule that the panel had
+no notifications. “Accept all recommendations” selects only available updates,
+damaged products, or explicitly recommended items; healthy products are
+reinstalled manually. The red “Remove all products” row is hidden when there is
+nothing else to add to the removal plan. Removal is still only planned.
 
-## Недоступное удаление SecureUxTheme
+## SecureUxTheme removal unavailable
 
-`sut-active` и `sut-unloading` демонстрируют видимую корзинку-объяснение: нажатие
-открывает причину отказа без Remove IPC и изменения плана. Это не разрешение
-удаления активного компонента. «Удалить все продукты» при единственном
-заблокированном SUT скрыто. Причины и состояния fixture — демонстрационные.
+`sut-active` and `sut-unloading` demonstrate a visible explanatory trash icon:
+clicking it opens the refusal reason without Remove IPC or changing the plan. This
+does not authorize removal of an active component. “Remove all products” is hidden
+when the only product is blocked SUT. Fixture reasons and states are demonstration
+data.
 
-После уточнения lifecycle сценарий `sut-pending` означает регистрацию до первой
-загрузки hook: обычная корзина добавляет Remove в план, а не блокирует его из-за
-ожидания перезапуска. `sut-unloading` отдельно моделирует загруженный hook после
-отключения регистрации (его удаление ещё не реализовано). Fixture не исполняет MSI.
+After the lifecycle clarification, `sut-pending` means registration exists before
+the hook's first load: the normal trash icon adds Remove to the plan instead of
+blocking it while waiting for a restart. `sut-unloading` separately models a hook
+that remains loaded after registration is disabled (removal of that hook is not yet
+implemented). The fixture does not execute MSI.

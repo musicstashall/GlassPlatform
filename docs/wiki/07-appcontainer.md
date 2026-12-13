@@ -1,19 +1,15 @@
-# 07 · UICompat: AppContainer, PLM и `TrayXamlPolicy`
+# 07 · UICompat: AppContainer, PLM, and `TrayXamlPolicy`
 
-Системные хосты Windows (`StartMenuExperienceHost`, `SearchHost`, `ShellExperienceHost`,
-`ShellHost`) работают под строгой изоляцией `AppContainer` и приостанавливаются
-менеджером жизненного цикла (**PLM Suspend / Thaw**). `UICompat` использует SEH-блоки,
-фильтрацию по идентификатору потока (`tid`) и жёсткий лимит `ModuleThread::JoinAll(8000)`.
+Windows system hosts (`StartMenuExperienceHost`, `SearchHost`, `ShellExperienceHost`, `ShellHost`) run in the strict `AppContainer` sandbox and can be suspended by the Process Lifecycle Manager (**PLM Suspend / Thaw**). `UICompat` uses SEH guards, thread-ID (`tid`) filtering, and a hard `ModuleThread::JoinAll(8000)` limit.
 
 ```mermaid
 flowchart LR
-  subgraph OUT["HOST · вне песочницы"]
+  subgraph OUT["HOST · outside sandbox"]
     GATE["GlassCompat Gate<br/>IsCoreWindow == true"]
-    CORE["GlassCore + GDI-хуки<br/>(только Win32 / Explorer)"]
-    POLICY["TrayXamlPolicy.v4<br/>108 B · Named Section (SHM)<br/>писатель: TaskbarCompat (explorer)"]
+    CORE["GlassCore + GDI hooks<br/>(Win32 / Explorer only)"]
+    POLICY["TrayXamlPolicy.v4<br/>108 B · Named Section (SHM)<br/>writer: TaskbarCompat (explorer)"]
   end
-
-  subgraph IN["APPCONTAINER SANDBOX · без GlassCore и GDI"]
+  subgraph IN["APPCONTAINER SANDBOX · no GlassCore or GDI"]
     UI["UICompat.dll<br/>SEH __try/__except · tid filter"]
     IXDE["tid-scoped IXDE<br/>WinUI / XAML Tree"]
     WND["WndCompat.dll<br/>safe HWND / DWM"]
@@ -23,7 +19,6 @@ flowchart LR
     H3["StartMenuExperienceHost"]
     H4["SearchHost / SearchApp"]
   end
-
   GATE -->|"Skip GlassCore · Load UI + Wnd"| UI
   GATE --> CORE
   POLICY -->|"read-only"| UI
@@ -34,22 +29,14 @@ flowchart LR
   H2 --> UI
   H3 --> UI
   H4 --> UI
-
   classDef sandbox fill:#3fb9501a,stroke:#3fb950;
   class UI,IXDE,WND,PLM sandbox;
 ```
 
-**All-or-Nothing.** `TrayXamlPolicy.v4` пишется снаружи (из `explorer.exe`) и читается
-внутри песочницы read-only, а любой C++/COM сбой перехватывается SEH — необработанное
-исключение в `AppContainer` означает падение системного хоста.
+**All or nothing.** `TrayXamlPolicy.v4` is written outside the sandbox (by `explorer.exe`) and read-only inside it. C++/COM failures are caught by SEH: an unhandled exception in an `AppContainer` host would crash a system process.
 
-**Зачем политика.** `TrayXamlPolicy.v4` (108 B, секция с DACL `WD+AC`) даёт точное
-совпадение границ и радиуса углов внутри `AppContainer` с тем, что рисует
-`TaskbarCompat` снаружи: XAML-поверхности не могут прочитать `HKCU` напрямую, поэтому
-цвет, прозрачность и радиус передаются через разделяемую память.
+**Why the policy exists.** `TrayXamlPolicy.v4` (108 B, a section with DACL `WD+AC`) lets XAML surfaces inside `AppContainer` match the bounds and corner radius painted by `TaskbarCompat` outside it. These surfaces cannot read `HKCU` directly, so color, opacity, and radius are passed through shared memory.
 
-**PLM.** При сворачивании всплывающего центра хост замораживается; `UICompat`
-пережидает `Suspend` и повторно применяет кисти при `Thaw`, не сбрасывая системные
-значения панели задач.
+**PLM.** When the flyout center is minimized, its host may be suspended. `UICompat` waits through `Suspend` and reapplies brushes on `Thaw` without resetting system taskbar values.
 
-Источник: [docs.html · раздел 07](https://glass-platform.ru/docs.html) · ← [06](06-win11-xaml) · → [08](08-ipc)
+Source: [docs.html · section 07](https://glass-platform.ru/docs.html) · ← [06](06-win11-xaml) · → [08](08-ipc)

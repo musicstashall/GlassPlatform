@@ -1,12 +1,12 @@
 # ExplorerCompat
 
-**Связанный код:** `ExplorerCompat/` — lazy Win11: FileExplorerShellRoot (`CabinetWClass` / `ExploreWClass`), XAML-острова проводника.
+**Related code:** `ExplorerCompat/` — lazy-loaded on Windows 11 when a File Explorer shell root (`CabinetWClass` / `ExploreWClass`) attaches; handles Explorer XAML Islands.
 
-## Документация
+## Documentation
 
-| Задача | Документ | Код |
-|--------|----------|-----|
-| Explorer XAML / islands | [docs/ExplorerXamlIslands.md](docs/ExplorerXamlIslands.md) | `ExplorerCompat/` |
-| Замороженные журналы попыток (только чтение) | [docs/frozen/explorer-xaml/](docs/frozen/explorer-xaml/) | — |
+| Topic | Document | Code |
+|---|---|---|
+| Explorer XAML / Islands | [docs/ExplorerXamlIslands.md](docs/ExplorerXamlIslands.md) | `ExplorerCompat/` |
+| Frozen attempt logs (read-only) | [docs/frozen/explorer-xaml/](docs/frozen/explorer-xaml/) | — |
 
-**Для агентов:** не расширять `docs/frozen/**` без явного запроса пользователя.
+**For agents:** do not expand `docs/frozen/**` without an explicit user request.

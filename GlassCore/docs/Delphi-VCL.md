@@ -1,48 +1,48 @@
-# Delphi VCL: поддержка в GlassPlatform
+# Delphi VCL Support in GlassPlatform
 
-Документ описывает текущую реализацию поддержки Delphi/VCL-приложений в `WndCompat` и `GlassCore`.
+This document describes the current implementation of Delphi/VCL application support in `WndCompat` and `GlassCore`.
 
-## Область поддержки
+## Support scope
 
-Поддержка ориентирована на VCL-классы (Delphi), обрабатываемые через классификацию окон в `WndCompat` и IAT/paint-хуки в `GlassCore`. Реализация работает в контексте существующих режимов GlassPlatform (`Full`/`PopupOnly`) и политик backdrop/attach.
+Support targets VCL (Delphi) classes handled through window classification in `WndCompat` and IAT/paint hooks in `GlassCore`. The implementation works with the existing GlassPlatform modes (`Full` / `PopupOnly`) and backdrop/attach policies.
 
-### Классы, обрабатываемые специальными путями
+### Classes handled by specialized paths
 
-- **Контейнеры/панели VCL:** `TPanel`, `TFrame`, `TPage`, `TTabSheet`, `TGroupBox`, `TRadioGroup`, `TCard`, `TSampleFrame`, `TEmbeddedForm` и др. из `GlassShared/GlassDelphiPanel.h`; панели обрабатываются через bridge `WndCompat/Root/DelphiPanelPaint.h` → `GlassCore_BeginDelphiPanelPaint/EndDelphiPanelPaint` → `GlassCore::DelphiPanel`.
-- **Hint/tooltip VCL:** `THintWindow` классифицируется как tooltip/popup; attach в `WndCompat::Tooltip_AttachHintWindow`; отрисовка через `WndCompat/Popup/Tooltip/DelphiHintPaint.h` → `GlassCore::DelphiHint`.
-- **Delphi CoolBar:** `TCoolBar`/`CoolBar` — отдельный путь `WndCompat/Controls/TCoolBarSubclass.*` + `GlassCore::CoolBarControl` (`Hooks/delphi/TCoolBarDraw.*`), не generic ReBar.
-- **Стандартные контролы VCL-обёртки:** `TButton`, `TBitBtn`, `TCheckBox`, `TRadioButton`, `TGroupButton`, `TEdit`, `TMemo`, `TLabeledEdit`, `TButtonedEdit`, `TComboBox`, `TListBox`, `TCheckListBox`, `TColorListBox`, `TFileListBox`, `TDirectoryListBox`, `TPageControl`, `TTabControl`, `THeaderControl`, `TMonthCalendar`, `TTrackBar`, `TScrollBar`, `TUpDown`, `TStatusBar`, `TProgressBar`, `TToolBar` и др. маршрутизируются в соответствующие существующие control-пути WndCompat/GlassCore.
-- **Delphi-контейнеры:** `TGroupBox`, `TRadioGroup`, `TCard`, `TTabSheet`, классы из `GlassDelphiPanel.h`, `GlassDelphiButtonGroups.h` классифицируются как `ControlKind::DelphiContainer`.
-- **Специальные Delphi-хуки GlassCore:** `TBackgroundHooks`, `TInputHooks/TInputIcons`, `TListBoxDraw`, `TBitBtnHooks`, `TToggleSwitchHooks`, `THexDumpDraw`, `TResVersionEditorDraw`, `BomeMemoDraw`, `TButtonGroupsDraw`, `TPanelDraw`, `THintWindowDraw`, `RestoratorImages`, `RestoratorCheckerboard`.
+- **VCL containers/panels:** `TPanel`, `TFrame`, `TPage`, `TTabSheet`, `TGroupBox`, `TRadioGroup`, `TCard`, `TSampleFrame`, `TEmbeddedForm`, and others from `GlassShared/GlassDelphiPanel.h`; panels use the bridge `WndCompat/Root/DelphiPanelPaint.h` → `GlassCore_BeginDelphiPanelPaint/EndDelphiPanelPaint` → `GlassCore::DelphiPanel`.
+- **VCL hints/tooltips:** `THintWindow` is classified as a tooltip/popup; attached through `WndCompat::Tooltip_AttachHintWindow`; painted through `WndCompat/Popup/Tooltip/DelphiHintPaint.h` → `GlassCore::DelphiHint`.
+- **Delphi CoolBar:** `TCoolBar` / `CoolBar` use a separate path, `WndCompat/Controls/TCoolBarSubclass.*` + `GlassCore::CoolBarControl` (`Hooks/delphi/TCoolBarDraw.*`), not the generic ReBar path.
+- **Standard VCL wrapper controls:** `TButton`, `TBitBtn`, `TCheckBox`, `TRadioButton`, `TGroupButton`, `TEdit`, `TMemo`, `TLabeledEdit`, `TButtonedEdit`, `TComboBox`, `TListBox`, `TCheckListBox`, `TColorListBox`, `TFileListBox`, `TDirectoryListBox`, `TPageControl`, `TTabControl`, `THeaderControl`, `TMonthCalendar`, `TTrackBar`, `TScrollBar`, `TUpDown`, `TStatusBar`, `TProgressBar`, `TToolBar`, and others are routed to the corresponding existing WndCompat/GlassCore control paths.
+- **Delphi containers:** `TGroupBox`, `TRadioGroup`, `TCard`, `TTabSheet`, and classes from `GlassDelphiPanel.h` and `GlassDelphiButtonGroups.h` are classified as `ControlKind::DelphiContainer`.
+- **Specialized GlassCore Delphi hooks:** `TBackgroundHooks`, `TInputHooks/TInputIcons`, `TListBoxDraw`, `TBitBtnHooks`, `TToggleSwitchHooks`, `THexDumpDraw`, `TResVersionEditorDraw`, `BomeMemoDraw`, `TButtonGroupsDraw`, `TPanelDraw`, `THintWindowDraw`, `RestoratorImages`, `RestoratorCheckerboard`.
 
-## Точки интеграции
+## Integration points
 
 ### WndCompat
 
-- **Классификация:** `WndCompat/Tracker/WindowClassifier.cpp` определяет VCL/Delphi классы (`THintWindow`, `TPageControl`, `DelphiContainer`, CoolBar, панели и т.д.).
-- **Attach/dispatch:** `WndCompat/Tracker/WinEventHandler.cpp` выполняет attach/detach для hint, CoolBar, контейнеров и стандартных контролов по ролям/видам.
-- **Root subclass:** `WndCompat/Root/RootSubclass.cpp` обрабатывает Delphi-specific WM-пути:
-  - `DelphiShowErase.h` — одноразовая очистка поверхности top-level VCL окна при show/restore, чтобы избежать показа устаревшего содержимого до WM_PAINT дочерних контролов.
-  - `DelphiPanelPaint.h` — bridge для WM_PAINT/WM_ERASEBKGND/WM_PRINTCLIENT точных Delphi panel/page-классов.
-  - owner-draw Delphi BitBtn/ListBox/Combo-поле через exports GlassCore.
-- **Hint paint:** `WndCompat/Popup/Tooltip/DelphiHintPaint.h` перехватывает WM_PAINT/WM_ERASEBKGND/WM_NCPAINT для `THintWindow` и вызывает GlassCore hint bridge.
+- **Classification:** `WndCompat/Tracker/WindowClassifier.cpp` identifies VCL/Delphi classes (`THintWindow`, `TPageControl`, `DelphiContainer`, CoolBar, panels, etc.).
+- **Attach/dispatch:** `WndCompat/Tracker/WinEventHandler.cpp` attaches/detaches hints, CoolBar, containers, and standard controls according to their roles/types.
+- **Root subclass:** `WndCompat/Root/RootSubclass.cpp` handles Delphi-specific WM paths:
+  - `DelphiShowErase.h` — one-time surface clear for a top-level VCL window on show/restore, preventing stale content from appearing before child controls receive `WM_PAINT`.
+  - `DelphiPanelPaint.h` — bridge for `WM_PAINT` / `WM_ERASEBKGND` / `WM_PRINTCLIENT` for exact Delphi panel/page classes.
+  - Owner-draw Delphi BitBtn/ListBox/Combo field through GlassCore exports.
+- **Hint painting:** `WndCompat/Popup/Tooltip/DelphiHintPaint.h` intercepts `WM_PAINT` / `WM_ERASEBKGND` / `WM_NCPAINT` for `THintWindow` and calls the GlassCore hint bridge.
 
 ### GlassCore
 
-- **Lifecycle:** Delphi-хуки запускаются/останавливаются из `GlassCore/src/Core/Engine.cpp` и связанных control startup/shutdown (например, `DelphiListBox` из `ListBoxHooks`).
-- **Exports/WndCompat bridge:** `GlassCore/src/Core/Exports.cpp` и `GlassCore/GlassCore.def` экспортируют narrow bridge-функции для BitBtn draw, ListBox draw, Panel paint, Hint paint.
-- **IAT/paint hooks:** `GlassCore/src/Hooks/RootGdiHooks.cpp` содержит Delphi-specific маршруты (panel/grid/group/bome memo/theme text и др.). Сессионные IAT-хуки устанавливаются через IATRegistry/HookDispatcher с учётом refcount.
-- **Специализированные модули:** `GlassCore/src/Hooks/delphi/*` реализуют поведение конкретных VCL-классов/семейств (фон, текст, owner-draw, images/checkerboard, hint, toggle, input icons и т.д.).
+- **Lifecycle:** Delphi hooks are started/stopped from `GlassCore/src/Core/Engine.cpp` and related control startup/shutdown paths (for example, `DelphiListBox` from `ListBoxHooks`).
+- **Exports/WndCompat bridge:** `GlassCore/src/Core/Exports.cpp` and `GlassCore/GlassCore.def` export narrow bridge functions for BitBtn drawing, ListBox drawing, Panel painting, and Hint painting.
+- **IAT/paint hooks:** `GlassCore/src/Hooks/RootGdiHooks.cpp` contains Delphi-specific routes (panel/grid/group/Bome memo/theme text, etc.). Session IAT hooks are installed through IATRegistry/HookDispatcher with refcounting.
+- **Specialized modules:** `GlassCore/src/Hooks/delphi/*` implements behavior for specific VCL classes/families (background, text, owner-draw, images/checkerboard, hints, toggle, input icons, etc.).
 
-## Ограничения
+## Limitations
 
-- Поддержка не является универсальной для всех сторонних VCL-компонентов/наследников; для нестандартных paint-путей могут требоваться отдельные маршруты.
-- Вызовы через GetProcAddress/динамические импорты/BPL, нестандартные memory-DC/WM_PRINTCLIENT-пути и owner-draw вне покрытых сценариев могут обходить текущие IAT-маршруты.
-- Поведение зависит от режима инжекции, backdrop-политики, класса корневого окна и фактического пути отрисовки конкретного контрола.
-- Диагностический VCL draw probe из предыдущих итераций не входит в текущую реализацию.
+- Support is not universal for all third-party VCL components/descendants; nonstandard paint paths may need dedicated routes.
+- Calls through GetProcAddress/dynamic imports/BPL, nonstandard memory-DC/WM_PRINTCLIENT paths, and owner-draw outside covered scenarios may bypass current IAT routes.
+- Behavior depends on injection mode, backdrop policy, root-window class, and the actual drawing path used by each control.
+- The diagnostic VCL draw probe from earlier iterations is not part of the current implementation.
 
-## Связанные документы
+## Related documents
 
 - [hooks-and-paint.md](hooks-and-paint.md) — IAT/HookDispatcher/PaintDispatcher.
-- [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md) — advanced icon/image background и Restorator-специфичные пути.
-- [GlassShared/docs/gdi-alpha.md](../../GlassShared/docs/gdi-alpha.md) — GDI/альфа-хелперы.
+- [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md) — advanced icon/image backgrounds and Restorator-specific paths.
+- [GlassShared/docs/gdi-alpha.md](../../GlassShared/docs/gdi-alpha.md) — GDI/alpha helpers.

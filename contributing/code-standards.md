@@ -1,75 +1,121 @@
-# Стандарты кода
+# Code standards
 
-## Стандарты кода
+## Code standards
 
-**Язык:** C++20  
-**Комментарии:** русский язык  
-**Кодировка файлов в репозитории:** UTF-8 без BOM; после создания нового файла — сразу проверить (см. [file-encoding.md](file-encoding.md)).
+- **Language:** C++20
+- **Comments:** Russian
+- **Repository file encoding:** UTF-8 without BOM; verify immediately after creating a new file (see [file-encoding.md](file-encoding.md)).
 
-### Обязательные правила
+### Required rules
 
-- **Запрет исключений** — весь код `noexcept` там, где это применимо; никаких `throw`; SEH только в строго обозначенных местах
-- **RAII и WIL везде** — ресурсы освобождаются через RAII-обёртки (`wil::unique_handle`, `wil::scope_exit` и т.д.), не через явные `CloseHandle`/`free` в коде
-- **Без naked new/delete** — использовать `std::make_unique`, `std::make_shared` или WIL-обёртки
-- **`[[nodiscard]]`** — обязателен для функций, возвращающих HRESULT, BOOL, handle, указатель на ресурс
+- **No exceptions:** use `noexcept` throughout where applicable; no `throw`; SEH
+  only in explicitly designated locations.
+- **RAII and WIL everywhere:** release resources through RAII wrappers
+  (`wil::unique_handle`, `wil::scope_exit`, etc.), not explicit `CloseHandle`/`free`
+  calls in application code.
+- **No naked `new`/`delete`:** use `std::make_unique`, `std::make_shared`, or WIL
+  wrappers.
+- **`[[nodiscard]]`:** required for functions returning HRESULT, BOOL, a handle,
+  or a resource pointer.
 
-### Стиль именования (как в существующем коде)
+### Naming style (follow existing code)
 
-- Глобальные переменные: `g_` префикс (`g_insidePaint`, `g_comctl32Module`)
-- Thread-local: `thread_local` + `g_` или `s_` (`s_lastHotItem`)
-- Статические локальные: `s_` префикс
-- Функции-хуки: `Overall_My*`, `My*`
-- Индексы хуков: `OHK_*` enum
+- Global variables: `g_` prefix (`g_insidePaint`, `g_comctl32Module`).
+- Thread-local: `thread_local` plus `g_` or `s_` (`s_lastHotItem`).
+- Static locals: `s_` prefix.
+- Hook functions: `Overall_My*`, `My*`.
+- Hook indices: `OHK_*` enum.
 
-### Паттерны, которые нужно соблюдать
+### Required patterns
 
 ```cpp
-// Shutdown guard — первая строка каждого SubclassProc и Begin-коллбэка
+// Shutdown guard — first line of every SubclassProc and Begin callback
 if (WndCompat::IsShuttingDown())
     return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 
-// Atomic shutdown guard — в Begin-коллбэках GlassCore
+// Atomic shutdown guard — in GlassCore Begin callbacks
 if (g_shutdown.load(std::memory_order_acquire)) return;
 
-// Scope exit для ресурсов
+// Scope exit for resources
 auto releaseDC = wil::scope_exit([&] { ReleaseDC(hWnd, hdc); });
 
-// Кросс-поточное снятие субкласса (из DetachAll):
+// Cross-thread subclass removal (from DetachAll):
 DWORD_PTR result = 0;
 SendMessageTimeoutW(hWnd, WM_GLASS_DETACH_*, 0, 0, SMTO_ABORTIFHUNG, 1000, &result);
 
-// Безопасная выгрузка DLL (в GlassGuiThreadProc и unload watcher):
+// Safe DLL unload (in GlassGuiThreadProc and unload watcher):
 FreeLibraryAndExitThread(hModuleRef, 0);
 
-// thread_local для per-paint состояния (GUI-поток)
-// std::atomic для cross-thread состояния (анимации, scroll)
+// thread_local for per-paint state (GUI thread)
+// std::atomic for cross-thread state (animation, scrolling)
 ```
 
-### Отрисовка и альфа: обычный GDI, без GDI+
+### Drawing and alpha: GDI, not GDI+
 
-Платформа **не использует GDI+** (`Gdiplus`) для корректной непрозрачности поверх «стекла». Зависимость от GDI+ в общих утилитах снята (см. комментарий в `GlassShared/include/BitmapUtils.h`). В **BWM** часто встречаются `GdipCreateBitmapAlpha` и другие вызовы GDI+ — при переносе в Glass их **не** воспроизводить; нужна эквивалентная схема на **GDI + DIB**.
+The platform does **not** use GDI+ (`Gdiplus`) to preserve correct opacity over
+glass. The shared utilities have no GDI+ dependency (see the comment in
+`GlassShared/include/Helpers/BitmapUtils.h`). BWM often uses GDI+ calls such as
+`GdipCreateBitmapAlpha`; do **not** reproduce those in Glass. Use equivalent
+**GDI + DIB** processing instead.
 
-**Опорные реализации в репозитории:**
+Reference implementations:
 
-- **`Shared::WinApiUtils::CreateSolidColorBrushWithAlpha`** — [`GlassShared/include/Helpers/WinApiUtils.h`](GlassShared/include/Helpers/WinApiUtils.h), [`GlassShared/src/WinApiUtils.cpp`](GlassShared/src/WinApiUtils.cpp): однопиксельный 32bpp DIB (premultiplied BGRA) и `CreatePatternBrush` — кисть с заданной альфой для заливок на прозрачном фоне.
-- **`Shared::BitmapUtils`** — [`GlassShared/include/BitmapUtils.h`](GlassShared/include/BitmapUtils.h), [`GlassShared/src/BitmapUtils.cpp`](GlassShared/src/BitmapUtils.cpp): `Promise32BPP` (конвертация в 32bpp DIBSECTION с сохранением альфы), `HasAlphaChannel`, `SpriteEffect` / правка пикселей на месте для масок и «вырезания» фона.
-- **Вывод с учётом альфа-канала битмапа** — типично `GdiAlphaBlend` (`msimg32.lib`, `BLENDFUNCTION`), см. поясняющие комментарии в [`GlassCore/src/Hooks/ListViewHooks.cpp`](GlassCore/src/Hooks/ListViewHooks.cpp) (там же зафиксировано отличие от BWM: после конвертации нельзя полагаться на обычный `BitBlt` для премультиплированной альфы).
+- **`Shared::WinApiUtils::CreateSolidColorBrushWithAlpha`** —
+  [`GlassShared/include/Helpers/WinApiUtils.h`](../GlassShared/include/Helpers/WinApiUtils.h),
+  [`GlassShared/src/WinApiUtils.cpp`](../GlassShared/src/WinApiUtils.cpp): a
+  one-pixel 32-bpp premultiplied-BGRA DIB and `CreatePatternBrush` provide a brush
+  with specified alpha for fills over a transparent background.
+- **`Shared::BitmapUtils`** —
+  [`GlassShared/include/Helpers/BitmapUtils.h`](../GlassShared/include/Helpers/BitmapUtils.h),
+  [`GlassShared/src/BitmapUtils.cpp`](../GlassShared/src/BitmapUtils.cpp):
+  `Promise32BPP` converts to a 32-bpp DIBSECTION while preserving alpha;
+  `HasAlphaChannel` checks for alpha; `SpriteEffect` and in-place pixel edits
+  support masks and background removal.
+- **Alpha-aware bitmap output** typically uses `GdiAlphaBlend` (`msimg32.lib`,
+  `BLENDFUNCTION`); see the explanatory comments in
+  [`GlassCore/src/Hooks/ListViewHooks.cpp`](../GlassCore/src/Hooks/ListViewHooks.cpp).
+  They also document a difference from BWM: after conversion, do not rely on
+  ordinary `BitBlt` for premultiplied alpha.
 
-При добавлении новых хуков ищи **существующий** паттерн в ближайшем `*Hooks.cpp` или в GlassShared, а не новый стек на GDI+.
+When adding hooks, follow an **existing** pattern in the nearest `*Hooks.cpp` or in
+GlassShared; do not add a new GDI+ stack.
 
-## Чего не делать
+## What NOT to do
 
-## Чего НЕ делать
-
-- Не подключать **GDI+** (`Gdiplus`) и не переносить из BWM GDI+-зависимую отрисовку (`GdipCreateBitmapAlpha` и аналоги) — использовать **GDI**, `BitmapUtils` и `WinApiUtils::CreateSolidColorBrushWithAlpha` (см. раздел «Отрисовка и альфа» выше)
-- Не писать в IAT-слот напрямую, минуя IATRegistry
-- Не вызывать `RemoveWindowSubclass` с чужого потока — использовать `WM_GLASS_DETACH_*` + `SendMessageTimeoutW`
-- Не обращаться к провайдерам GlassCore после `IsShuttingDown() == true`
-- Не создавать новые 2D-диспетчеры (g_comboDispatcher и т.п.) — только через g_overallMap
-- Не использовать `GetParent()` для определения стиля ComboLBox (у него `WS_POPUP`, нет родителя) — проверять стили на самом окне
-- Не использовать `PostMessageW` для доставки сообщений, требующих обратного подтверждения до уничтожения объекта — только `SendMessageTimeoutW`
-- Не закрывать `hMap` в `WriteHostPid` — handle хранить в `s_hostPidMapping` до `ClearHostPid`
-- **Не объявлять `WM_APP`-сообщения локально** в отдельных файлах — все кастомные оконные сообщения (на базе `WM_APP`) регистрируются исключительно в `GlassShared\include\GlassMessages.h` и нигде больше
-- **Не нарушать изоляцию списков провайдеров PaintDispatcher** — каждый хук обращается строго к своему списку (`HookEndPaint` → `g_paintProviders`, `HookReleaseDC` → `g_getDCProviders`, `HookDeleteDC` → `g_compatDCProviders`; post-BeginPaint — только `g_postPaintProviders` из `HookBeginPaint`). Button/Static регистрировать **только** через `RegisterPaintProvider`: смешение списков приводит к тому, что внутренние `DeleteDC`/`ReleaseDC` от uxtheme отключают IAT-хуки в середине animation-фрейма
-- **Не смешивать хуки контролов между файлами** — у ListView / TreeView / Toolbar / … свои `*Hooks.cpp` и свои `HookDispatcher`; не вызывать API одного контрольного модуля из другого, не экспортировать «мосты» между модулями для обхода порядка IAT, не проверять чужие `thread_local` стеки сессий. Один IAT у стороннего модуля (например `sysmon.ocx`) на несколько контролов — **отдельные** тела хуков + стек **IATRegistry** (occupant — первый активный, вложенные сессии не флипают; см. «BWM и Glass», п.4)
-- **Не линковать peer-модули друг с другом** — единственная допустимая статическая линковка между проектами solution для peer/host — **GlassShared**; межмодульные вызовы только runtime (`GetProcAddress` / `LoadOptionalModule`). Запрещены `ProjectReference` peer→peer с `LinkLibraryDependencies=true` и import lib соседних DLL. Подробности: [ARCHITECTURE.md](../ARCHITECTURE.md) («Зависимости модулей»)
+- Do not add **GDI+** (`Gdiplus`) or port GDI+-dependent drawing from BWM
+  (`GdipCreateBitmapAlpha` and similar); use **GDI**, `BitmapUtils`, and
+  `WinApiUtils::CreateSolidColorBrushWithAlpha` (see “Drawing and alpha” above).
+- Do not write directly to an IAT slot, bypassing IATRegistry.
+- Do not call `RemoveWindowSubclass` from a foreign thread; use
+  `WM_GLASS_DETACH_*` + `SendMessageTimeoutW`.
+- Do not access GlassCore providers after `IsShuttingDown() == true`.
+- Do not create new 2D dispatchers (`g_comboDispatcher`, etc.); use only
+  `g_overallMap`.
+- Do not use `GetParent()` to determine ComboLBox style (it has `WS_POPUP` and no
+  parent); inspect the styles on the window itself.
+- Do not use `PostMessageW` for messages that require acknowledgement before the
+  target object is destroyed; use `SendMessageTimeoutW` only.
+- Do not close `hMap` in `WriteHostPid`; keep the handle in `s_hostPidMapping` until
+  `ClearHostPid`.
+- **Do not declare `WM_APP` messages locally** in individual files. All custom
+  platform window messages (based on `WM_APP`) are declared only in
+  `GlassShared\include\GlassMessages.h`.
+- **Do not mix PaintDispatcher provider lists.** Each hook must use its own list
+  (`HookEndPaint` → `g_paintProviders`, `HookReleaseDC` → `g_getDCProviders`,
+  `HookDeleteDC` → `g_compatDCProviders`; post-BeginPaint →
+  `g_postPaintProviders` from `HookBeginPaint`). Register Button/Static only
+  through `RegisterPaintProvider`: mixing lists allows uxtheme's internal
+  `DeleteDC`/`ReleaseDC` to disable IAT hooks in the middle of an animation frame.
+- **Do not mix control hooks across files.** ListView / TreeView / Toolbar / etc.
+  each have their own `*Hooks.cpp` and `HookDispatcher`. Do not call one control
+  module's API from another, export “bridges” between modules to bypass IAT order,
+  or inspect another module's `thread_local` session stacks. If a third-party
+  module (for example `sysmon.ocx`) has one IAT slot for several controls, use
+  **separate** hook bodies and the **IATRegistry** stack (first active occupant;
+  nested sessions do not flip it; see “BWM and Glass”, item 4).
+- **Do not link peer modules to each other.** The only permitted static linking
+  between solution projects for peer/host modules is **GlassShared**; inter-module
+  calls are runtime only (`GetProcAddress` / `LoadOptionalModule`). Do not use
+  peer-to-peer `ProjectReference` with `LinkLibraryDependencies=true` or import
+  libraries from neighboring DLLs. See [ARCHITECTURE.md](../ARCHITECTURE.md)
+  (“Module dependencies”).

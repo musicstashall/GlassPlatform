@@ -1,91 +1,112 @@
 # UICompat
 
-**Связанный код:** `UICompat/`  
-**Гайд по пути:** [docs/UICompat-CoreWindow.md](docs/UICompat-CoreWindow.md)  
-**Настройки paint:** [TaskbarCompat/docs/TaskbarBorders.md](../TaskbarCompat/docs/TaskbarBorders.md) (секция CoreWindow / `Tray\Xaml\*`)
+**Related code:** `UICompat/` · **Path guide:** [docs/UICompat-CoreWindow.md](docs/UICompat-CoreWindow.md) · **Paint settings:** [TaskbarCompat/docs/TaskbarBorders.md](../TaskbarCompat/docs/TaskbarBorders.md) (CoreWindow / `Tray\Xaml\*` section)
 
-## Назначение
+## Purpose
 
-`UICompat.dll` — XAML-патчинг NC/QS/JumpList/Start/Search поверхностей (не HWND-subclass, не TaskbarCompat, не ExplorerCompat):
+`UICompat.dll` patches XAML NC/QS/Jump List/Start/Search surfaces (not HWND
+subclasses, TaskbarCompat, or ExplorerCompat):
 
-| HWND | Процессы | Surface |
-|------|----------|---------|
+| HWND | Processes | Surface |
+|---|---|---|
 | `Windows.UI.Core.CoreWindow` | SEH / SMEH / SearchHost / SearchApp | NC / Jump List / Start / Search |
 | `ControlCenterWindow` | `ShellHost.exe` | Quick Settings (24H2+) |
 
-| Surface | Процессы | Статус |
-|---------|----------|--------|
-| Notification Center / Action / Control | `ShellExperienceHost.exe`, `ShellHost.exe` | **активен** (IXDE на UI-потоке; pre-show tall NC / sized QS — [UICompat-CoreWindow.md](docs/UICompat-CoreWindow.md#pre-show-nc-seh-и-ранний-qs-shellhost)) |
-| NC/QS context menu (`Xaml_WindowedPopupClass` / PopupHost) | SEH / ShellHost | **активен** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`) |
-| Start context menu (`Xaml_WindowedPopupClass` / PopupHost) | `StartMenuExperienceHost.exe` | **активен** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`; user card / `FlyoutPresenter` — out of scope) |
-| Start tooltip (`Xaml_WindowedPopupClass`) | `StartMenuExperienceHost.exe` | **активен** (`ToolTip` → `ShellTooltipPanelRegistry`; VTS3 углы для SMEH) |
-| Search context menu (in-tree CoreWindow) | `SearchHost.exe` / `SearchApp.exe` | **активен** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`; Blur→Acrylic) |
-| Jump List (кнопки трея) | `ShellExperienceHost.exe` | **активен** (`Border#JumpListRestyledAcrylic` → `JumpListPanelRegistry`) |
-| Start Menu | `StartMenuExperienceHost.exe` | **активен** (IXDE на UI-потоке CoreWindow) |
-| Search | `SearchHost.exe` / `SearchApp.exe` | **активен** (IXDE на UI-потоке, defer PostMessage) |
+| Surface | Processes | Status |
+|---|---|---|
+| Notification Center / Action / Control | `ShellExperienceHost.exe`, `ShellHost.exe` | **active** (IXDE on UI thread; pre-show tall NC / sized QS — [UICompat-CoreWindow.md](docs/UICompat-CoreWindow.md)) |
+| NC/QS context menu (`Xaml_WindowedPopupClass` / PopupHost) | SEH / ShellHost | **active** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`) |
+| Start context menu (`Xaml_WindowedPopupClass` / PopupHost) | `StartMenuExperienceHost.exe` | **active** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`; user card / `FlyoutPresenter` out of scope) |
+| Start tooltip (`Xaml_WindowedPopupClass`) | `StartMenuExperienceHost.exe` | **active** (`ToolTip` → `ShellTooltipPanelRegistry`; VTS3 corners for SMEH) |
+| Search context menu (in-tree CoreWindow) | `SearchHost.exe` / `SearchApp.exe` | **active** (`MenuFlyoutPresenter` → `NcMenuFlyoutPanelRegistry`; Blur→Acrylic) |
+| Jump List (taskbar buttons) | `ShellExperienceHost.exe` | **active** (`Border#JumpListRestyledAcrylic` → `JumpListPanelRegistry`) |
+| Start Menu | `StartMenuExperienceHost.exe` | **active** (IXDE on CoreWindow UI thread) |
+| Search | `SearchHost.exe` / `SearchApp.exe` | **active** (IXDE on UI thread, deferred PostMessage) |
 
-Модель как у Windhawk NC / Start Menu Styler: одна DLL, WUX IXDE (`Windows.UI.Xaml.dll`).
+The model follows Windhawk NC / Start Menu Styler: one DLL, WUX IXDE
+(`Windows.UI.Xaml.dll`).
 
 ## ShellSurface Start/Search
 
-`UiVisualTreeWatcher` принимает только `Border` с точным именем из allow-list:
+`UiVisualTreeWatcher` accepts only `Border` elements with exact names from the
+allowlist:
 
-| Процесс | Имена | Действие |
-|---------|-------|----------|
+| Process | Names | Action |
+|---|---|---|
 | Start | `AcrylicBorder` | Background + Border* + CornerRadius |
 | Start | `AcrylicOverlay` | Visibility Collapsed |
 | Search | `AppBorder` | Background + Border* + CornerRadius |
 | Search | `LayerBorder` | Visibility Collapsed |
 | Start/Search | `DropShadow`, `dropshadow`, `RootGridDropShadow`, `StartDropShadow` | Opacity 0 |
 
-Имена версионно-зависимы. Неизвестные имена/типы пропускаются (fail-closed), поэтому новый Windows build может потребовать временного дампа `type + name + tid` и добавления подтверждённых алиасов. `BorderGrid`, `OuterBorderGrid`, `AccentAppBorder` сейчас не являются целями.
+Names vary by Windows version. Unknown names/types are skipped (fail-closed), so a
+new Windows build may require a temporary `type + name + tid` dump and adding
+confirmed aliases. `BorderGrid`, `OuterBorderGrid`, and `AccentAppBorder` are not
+targets currently.
 
-Исходные значения Background/Border*/CornerRadius/Visibility/Opacity сохраняются через `IVisualTreeService3` handles и возвращаются на Stop или при переходе в DWM-режим. Capture считается успешным только при обязательном свойстве (для `AppBorder` — Background); иначе Apply фона не выполняется. Для ShellSurface не использовать WinRT-геттеры этих свойств и `ClearProperty`.
+Original Background/Border*/CornerRadius/Visibility/Opacity values are saved using
+`IVisualTreeService3` handles and restored on Stop or when switching to DWM mode.
+Capture succeeds only if the required property is available (Background for
+`AppBorder`); otherwise background Apply is skipped. Do not use WinRT getters for
+these properties or `ClearProperty` on ShellSurface.
 
-## Структура проекта
+## Project structure
 
-| Папка / файл | Роль |
-|--------------|------|
-| `UICompat.cpp`, `dllmain.cpp`, `UICompat.def` | Экспорты lifecycle / Notify |
-| `config/UiRegistry.*` | Чтение `Tray\` / `Tray\Xaml\` (+ AppContainer map) |
-| `xaml/XamlDiagInit.*` | IXDE NC (STA) / ShellSurface (UI-thread) |
-| `xaml/ModuleThread.*` | Фоновые потоки модуля: pin DLL + `FreeLibraryAndExitThread`, `JoinAll` в Stop, бит 33 `UICompat_DebugComState` |
+| Directory / file | Role |
+|---|---|
+| `UICompat.cpp`, `dllmain.cpp`, `UICompat.def` | Lifecycle / Notify exports |
+| `config/UiRegistry.*` | Read `Tray\` / `Tray\Xaml\` (+ AppContainer map) |
+| `xaml/XamlDiagInit.*` | IXDE NC (STA) / ShellSurface (UI thread) |
+| `xaml/ModuleThread.*` | Module background threads: DLL pin + `FreeLibraryAndExitThread`, `JoinAll` on Stop, bit 33 `UICompat_DebugComState` |
 | `xaml/UiTapSite.*` | `IXamlDiagnostics` TAP site |
 | `xaml/UiVisualTreeWatcher.*` | VTC → panel registries |
-| `xaml/NotificationCenterPanelRegistry.*` | NC Grids: Background + Border*/CornerRadius + L1Chrome |
+| `xaml/NotificationCenterPanelRegistry.*` | NC grids: Background + Border*/CornerRadius + L1Chrome |
 | `xaml/NcMenuFlyoutPanelRegistry.*` | NC/QS + Start + Search MenuFlyoutPresenter > Border; SMEH corners via VTS3; Search Blur→Acrylic |
 | `xaml/JumpListPanelRegistry.*` | SEH Jump List: Border#JumpListRestyledAcrylic (+ companion clear) |
-| `xaml/ShellSurfacePanelRegistry.*` | Start/Search Borders: backdrop + corners + border + overlay/shadow |
-| `xaml/ShellTooltipPanelRegistry.*` | Start/Search ToolTip: backdrop + corners (VTS3 для SMEH) + border + innerBorder transparent |
-| `xaml/SearchWebViewPanelRegistry.*` | Search WebView2 context menu: CSS .contextMenu |
-| `xaml/brushes/*`, `xaml/effects/*` | Backdrop / blur (как TaskbarCompat) |
+| `xaml/ShellSurfacePanelRegistry.*` | Start/Search borders: backdrop + corners + border + overlay/shadow |
+| `xaml/ShellTooltipPanelRegistry.*` | Start/Search ToolTip: backdrop + corners (VTS3 for SMEH) + border + transparent innerBorder |
+| `xaml/SearchWebViewPanelRegistry.*` | Search WebView2 context menu: CSS `.contextMenu` |
+| `xaml/brushes/*`, `xaml/effects/*` | Backdrop / blur (as in TaskbarCompat) |
 | `xaml/XamlClassFactory.*`, `DllGetClassObject.cpp` | COM TAP factory |
 
-В Solution Explorer фильтры зеркалят диск: `config`, `xaml`, `xaml\brushes`, `xaml\effects` (`UICompat.vcxproj.filters`).
+Solution Explorer filters mirror the disk: `config`, `xaml`, `xaml\brushes`,
+`xaml\effects` (`UICompat.vcxproj.filters`).
 
-## Экспорты (`UICompat.def`)
+## Exports (`UICompat.def`)
 
-| Экспорт | Кто зовёт |
-|---------|-----------|
+| Export | Caller |
+|---|---|
 | `UICompat_Initialize` / `Shutdown` / `IsShutdownComplete` | GlassCompat Ensure / ExecuteShutdown |
-| `UICompat_NotifyCoreWindow` | `WndCompat` `CoreWindowHost_Attach` (NC; Start/Search редирект) |
-| `UICompat_NotifyShellSurfaceWindow` | Start/Search — IXDE на UI-потоке CoreWindow |
-| `UICompat_HandleWinEvent` | опциональный WinEvent-мост (если подключён) |
-| `UICompat_ReloadSettingsAndReapply` | live reload настроек |
+| `UICompat_NotifyCoreWindow` | `WndCompat` `CoreWindowHost_Attach` (NC; redirects Start/Search) |
+| `UICompat_NotifyShellSurfaceWindow` | Start/Search — IXDE on CoreWindow UI thread |
+| `UICompat_HandleWinEvent` | Optional WinEvent bridge (if connected) |
+| `UICompat_ReloadSettingsAndReapply` | Live settings reload |
 | `UICompat_ReleaseIxdeSurfaceInterest` | Detach / stop surface |
 | `DllGetClassObject` / `DllCanUnloadNow` | IXDE TAP (PRIVATE) |
 
-## На что обращать внимание
+## Important considerations
 
-- В CoreWindow-хостах **не** грузить GlassCore (IAT/Immersive ломают NC).
-- `CoreWindow` в `kHardList` — SWCA/Root **exempt**, не «запрет инжекта».
-- Attach только через `CoreWindowHost` + `GlassAttachGate` в `IsCoreWindowHostProcess()`.
-- AppContainer: глобальный INCONTEXT часто **не** грузит DLL — хост делает remote `LoadLibrary` + bootstrap (`CoreWindowHostInject`).
-- SEH/SMEH/SearchHost часто в PLM «Paused»: перед CRT inject / unload — `IPackageDebugSettings` EnableDebugging+Resume; **не** Suspend до FreeSelf.
-- Start/Search: IXDE **только** на UI-потоке CoreWindow + фильтр tid в VTC.
-- NC pre-show: tall `CoreWindow` (`cy≥600`); QS: sized `ControlCenterWindow` — не IXDE с toast/1×1 sibling.
-- Reload: `UpdateSettings`/Reapply **без** ClearValue-Recapture (в отличие от TaskbarCompat).
-- Media QS: backdrop на `MediaTransportControlsRegion`; Root Transparent; Stop ClearValue + acrylic fallback при theme hole.
-- При новом XAML-макете сначала временный дамп дерева, затем точечное расширение allow-list; дамп в финальном коде не оставлять.
-- Shutdown: Taskbar-style (без долгого `CoFreeUnusedLibraries` на CW); path=1 FreeSelf без ожидания HostShutdown.
-- Фоновые потоки (IXDE-install, retry SEH/ShellHost, Advise/CatchUp) — **только** `ModuleThread::Start`; голый `CreateThread`+`CloseHandle` пережил `FreeLibrary(UICompat)` (дамп SEH 26100: `Sleep(3000)` → c0000005 в выгруженном образе). Задержки в retry — `InterruptibleSleepMs`, Stop ждёт `ModuleThread::JoinAll` (8 с) до выхода из `UICompat_StopXamlDiagnostics`.
+- Do **not** load GlassCore in CoreWindow hosts (IAT/Immersive breaks NC).
+- `CoreWindow` in `kHardList` is SWCA/Root **exempt**, not an injection ban.
+- Attach only through `CoreWindowHost` + `GlassAttachGate` in
+  `IsCoreWindowHostProcess()`.
+- AppContainer: global INCONTEXT often does **not** load the DLL; the host performs
+  remote `LoadLibrary` + bootstrap (`CoreWindowHostInject`).
+- SEH/SMEH/SearchHost are often PLM-“Paused”: before CRT inject/unload, call
+  `IPackageDebugSettings` EnableDebugging+Resume; do **not** Suspend before FreeSelf.
+- Start/Search: IXDE only on the CoreWindow UI thread + tid filter in VTC.
+- NC pre-show: tall `CoreWindow` (`cy≥600`); QS: sized `ControlCenterWindow` — do
+  not use IXDE with a toast/1×1 sibling.
+- Reload: `UpdateSettings`/Reapply **without** ClearValue-Recapture (unlike
+  TaskbarCompat).
+- Media QS: backdrop on `MediaTransportControlsRegion`; Root Transparent; Stop
+  uses ClearValue + Acrylic fallback when there is a theme hole.
+- For a new XAML layout, first capture a temporary tree dump, then narrowly expand
+  the allowlist with confirmed targets; do not leave the dump in final code.
+- Shutdown: Taskbar-style (no long `CoFreeUnusedLibraries` on CW); path=1 FreeSelf
+  without waiting for HostShutdown.
+- Background threads (IXDE install, SEH/ShellHost retry, Advise/CatchUp) must use
+  **only** `ModuleThread::Start`. Bare `CreateThread` + `CloseHandle` survived
+  `FreeLibrary(UICompat)` (SEH dump 26100: `Sleep(3000)` → c0000005 in the unloaded
+  image). Retry delays use `InterruptibleSleepMs`; Stop waits for
+  `ModuleThread::JoinAll` (8 s) before `UICompat_StopXamlDiagnostics` exits.

@@ -1,106 +1,110 @@
-# Версии продуктов: MSI отдельно от версии контроллера Setup
+# Product versions: MSI versions are separate from the Setup controller version
 
-## Собственная версия Setup
+## Setup's own version
 
-Самообновление Setup использует числовой **FileVersion** EXE из `VS_FIXEDFILEINFO`.
-`setup` и `setupPackage.version` каталога относятся именно к нему, а не к
-ProductVersion комплекта или `products[].version`. После скачивания FileVersion
-EXE сверяется с каталогом; выбор immutable controller и запрет его downgrade
-используют тот же FileVersion. Подпись, ожидаемый издатель, hash и протокол
-startup ACK проверяются независимо от версии.
+Setup self-update uses the numeric EXE **FileVersion** from `VS_FIXEDFILEINFO`.
+The catalog's `setup` and `setupPackage.version` fields refer specifically to this
+version, not the bundle ProductVersion or `products[].version`. After download, the
+EXE FileVersion is checked against the catalog; selection of the immutable
+controller and the no-downgrade rule use the same FileVersion. Signature,
+expected publisher, hash, and startup ACK protocol are checked independently of
+version.
 
-`New-ReleaseCatalog.ps1 -IncludeSetup` читает FileMajorPart/FileMinorPart/
-FileBuildPart/FilePrivatePart из готового EXE. При публикации изменённого Setup
-его FileVersion должен увеличиться. Старый `version.json` с ProductVersion в
-setup-полях нужно пересоздать, не подменять версию без пересчёта SHA-256/размера.
-Fallback `glass` → setup удалён: версия платформы не версия controller.
-Старые выпущенные EXE продолжат выполнять свой прежний код сравнения; для
-перехода может потребоваться прямой запуск нового EXE из релиза.
+`New-ReleaseCatalog.ps1 -IncludeSetup` reads FileMajorPart/FileMinorPart/
+FileBuildPart/FilePrivatePart from the finished EXE. When publishing a changed
+Setup, its FileVersion must increase. Recreate an old `version.json` that has
+ProductVersion in the Setup fields; do not replace the version without recalculating
+the SHA-256/size. The `glass` → Setup fallback has been removed: the platform
+version is not the controller version.
 
-ProductVersion Setup остаётся для существующих bundle/preflight display и EULA
-identity; этим изменением их семантика не меняется. Версии MSI независимы.
+Previously released EXEs continue to use their old comparison code; switching may
+require directly launching the new EXE from the release.
 
-## Версия GlassSettings
+Setup ProductVersion remains in use for existing bundle/preflight display and EULA
+identity; this change does not alter their semantics. MSI versions are independent.
 
-Приложение и оба MSI Settings используют общий источник комплекта:
-`GlassProductVersion` и номер сессии. Отдельного `GlassSettingsVersion` нет.
-ProductVersion EXE — `GlassBundleVersion`. FileVersion сохраняет per-project
-build counter с префиксом `GlassProductVersion`. Native не является источником
-версии приложения.
+## GlassSettings version
 
-`ProductVersions.props` оставляет версии Settings пустыми, поэтому MSI получает
-ту же формулу, что и платформа: базовая тройка плюс номер комплекта. Явная
-подмена `GlassSettings64MsiVersion` или `GlassSettings32MsiVersion` допустима
-только когда она численно совпадает с ProductVersion упаковываемого EXE.
-`Assert-SettingsVersion.ps1` сверяет этот EXE и ProductVersion MSI до harvest.
-Несовпадение, отсутствующий или устаревший EXE прерывают упаковку. DLL не
-обязательна: поддерживается single-file publish. Ни приложение, ни Native не
-запускаются. Проверка не заменяет runtime trust/receipt/identity validation.
+The application and both Settings MSIs use the shared bundle source:
+`GlassProductVersion` and the session number. There is no separate
+`GlassSettingsVersion`. EXE ProductVersion is `GlassBundleVersion`. FileVersion
+retains the per-project build counter prefixed by `GlassProductVersion`. Native is
+not the source of the application version.
 
-Каталог релиза читает ProductVersion каждого MSI. Повторная компиляция в той же
-сессии комплекта не меняет эту версию. Новый номер комплекта меняет её вместе
-с платформой.
+`ProductVersions.props` leaves Settings versions empty, so the MSI uses the same
+formula as the platform: base triplet plus bundle number. Explicitly overriding
+`GlassSettings64MsiVersion` or `GlassSettings32MsiVersion` is allowed only when
+its numeric value matches the ProductVersion of the EXE being packaged.
+`Assert-SettingsVersion.ps1` compares that EXE with the MSI ProductVersion before
+harvest. A mismatch, missing EXE, or stale EXE stops packaging. The DLL is
+optional: single-file publish is supported. Neither the application nor Native is
+run. This check does not replace runtime trust/receipt/identity validation.
 
-Установщик сравнивает installed/candidate MSI Settings для выбора операции.
-Карточки Settings показывают собственный FileVersion приложения: Installed — из
-зарегистрированного EXE каждой архитектуры, target/attached — из File.Version
-`GlassSettings.exe` соответствующего проверенного MSI, server — из
-`payloadVersion` каталога. FileVersion x64 и x86 может различаться при общей
-версии MSI. Unknown отображается прочерком, не версией MSI, платформы или Native.
-`New-ReleaseCatalog.ps1` извлекает `payloadVersion` из таблицы File MSI. После
-этой правки каталог нужно пересоздать; ради одного отображения MSI заново не
-собирают. Отдельного `GlassSettingsVersion` больше нет.
+The release catalog reads each MSI's ProductVersion. Recompiling within the same
+bundle session does not change that version. A new bundle number changes it along
+with the platform version.
 
-## Источник истины
+The installer compares installed/candidate Settings MSIs to choose an operation.
+Settings cards display the application's own FileVersion: Installed comes from the
+registered EXE for each architecture; target/attached comes from the File.Version
+of `GlassSettings.exe` in the corresponding verified MSI; server comes from the
+catalog's `payloadVersion`. x64 and x86 FileVersions may differ even when the MSI
+version is shared. Unknown is shown as a dash, not as the MSI, platform, or Native
+version. `New-ReleaseCatalog.ps1` extracts `payloadVersion` from the MSI File
+table. Recreate the catalog after this change; the MSI does not need to be rebuilt
+just to display the value. There is no separate `GlassSettingsVersion`.
 
-- **Установлено:** `MsiGetProductInfoW(ProductCode, INSTALLPROPERTY_VERSIONSTRING)`
-  конкретного продукта/архитектуры. Не `GlassCore.dll`, не `OpenGlass.dll`,
-  не версия EXE Setup и не общий `GLASSBUNDLEVERSION`.
-- **Доступный локальный пакет:** `ProductVersion` таблицы `Property` MSI,
-  открытого через `MsiOpenDatabaseW(..., MSIDBOPEN_READONLY)`. Discovery проверяет
-  ProductCode, UpgradeCode, архитектуру, отсутствие reparse/hardlinks и доверие
-  (MSI Authenticode с закреплённым издателем Setup либо release hash).
-  Файл удерживается от записи/удаления на время обследования.
-- **Предложение релиза:** версия отдельного asset из каталога, который генерируется
-  `New-ReleaseCatalog.ps1` из самих MSI. Это метаданные предложения, **не** доказательство
-  проверки ещё не скачанных байтов. Перед исполнением проверяются скачанный файл,
-  identity/architecture/version и hash. Версия тега релиза не заменяет MSI ProductVersion.
-- Неизвестная версия отображается `—`. Не подставляем общую версию/ноль и не считаем
-  ошибку чтения признаком более старого продукта. У оригинального SUT установленная
-  версия берётся из единственной регистрации vendor MSI. Для доступного SUT
-  первична фактическая `ProductVersion` проверенного соседнего MSI. Отдельно
-  показывается GitHub release tag; без локального MSI числовой tag служит
-  предложением с явной подписью «релиз», а не проверенной MSI ProductVersion.
-  Нечисловой tag не превращается в числовую версию продукта.
+## Source of truth
 
-`Describe` и `Prepare` используют общий read-only discovery и одинаковый выбор
-кандидатов. Checking обследует также отсутствующие продукты, но не создаёт workspace,
-не копирует/скачивает MSI, не публикует cache и ничего не устанавливает. Загрузка
-каталога метаданных остаётся. `Prepare` повторно проверяет приватную рабочую копию
-после явного Apply; результаты Checking не являются полномочием на исполнение.
+- **Installed:** `MsiGetProductInfoW(ProductCode, INSTALLPROPERTY_VERSIONSTRING)`
+  for the specific product/architecture. Not `GlassCore.dll`, `OpenGlass.dll`, the
+  Setup EXE version, or the shared `GLASSBUNDLEVERSION`.
+- **Available local package:** the MSI `Property` table's `ProductVersion`, read
+  through `MsiOpenDatabaseW(..., MSIDBOPEN_READONLY)`. Discovery checks ProductCode,
+  UpgradeCode, architecture, absence of reparse points/hard links, and trust (MSI
+  Authenticode with the Setup-pinned publisher or a release hash). The file is held
+  against writes/deletion during inspection.
+- **Release offer:** the version of an individual asset in the catalog generated
+  by `New-ReleaseCatalog.ps1` from the MSIs themselves. This is offer metadata,
+  **not** proof that not-yet-downloaded bytes were verified. Before execution, the
+  downloaded file's identity/architecture/version and hash are checked. A release
+  tag version does not replace MSI ProductVersion.
+- Unknown versions display `—`. Do not substitute a shared version/zero or treat a
+  read error as proof that a product is older. For original SUT, the installed
+  version comes from its single vendor MSI registration. For available SUT, the
+  primary value is the actual ProductVersion of the verified neighboring MSI. The
+  GitHub release tag is shown separately; without a local MSI, a numeric tag is
+  presented explicitly as a “release” offer, not as a verified MSI ProductVersion.
+  A nonnumeric tag is not converted into a numeric product version.
 
-Сравнение числовое, не строковое: `1.10.0 > 1.9.0`; `1.2.3 == 1.2.3.0`.
-Поддерживаются версии с major=0. Неизвестные/некорректные значения не участвуют
-в сравнении как нули. Execute plan по-прежнему повторно запрещает downgrade
-каждого изменяемого продукта относительно его проверенного установленного MSI.
-Глобальное сравнение Setup EXE с максимумом версий DLL платформы удалено из preflight:
-старый контроллер не означает, что выбранный MSI старее другого, оставляемого продукта.
-Проверка разрешённых корней и проверки совместимости Native остаются.
+`Describe` and `Prepare` use the same read-only discovery and candidate selection.
+Checking inspects missing products too, but does not create a workspace, copy or
+download MSIs, publish cache, or install anything. Catalog metadata may still be
+downloaded. `Prepare` rechecks a private working copy after explicit Apply;
+Checking results do not authorize execution.
 
-В Installed показывается установленный MSI, в Available — выбранный доступный MSI
-(для обновления возможна пара `текущая → новая`). Повреждение остаётся красным,
-даже если одновременно найдено обновление. Выбор Apply остаётся явным.
+Comparison is numeric, not lexical: `1.10.0 > 1.9.0`; `1.2.3 == 1.2.3.0`.
+Major version 0 is supported. Unknown/invalid values are not treated as zero for
+comparison. Execute plan still rechecks and prohibits downgrade of each changed
+product relative to its verified installed MSI. The global preflight comparison
+between the Setup EXE and the highest platform-DLL version has been removed: an
+older controller does not mean the selected MSI is older than another product
+being kept. Allowed-root and Native-compatibility checks remain.
 
-## Как задавать разные версии MSI при сборке
+Installed shows the installed MSI; Available shows the selected available MSI
+(which may appear as `current → new` for an update). A damaged installation remains
+red even if an update is also available. Apply remains an explicit choice.
 
-До этого все пять наших MSI получали одну базовую тройку и номер комплекта.
-Если фактические ProductVersion одинаковы, одинаковые числа в UI корректны;
-придумывать разные версии по имени продукта нельзя.
+## Assigning different MSI versions at build time
 
-`GlassSetup/msi/ProductVersions.props` добавлен в проекты MSI и позволяет задать
-полную числовую ProductVersion отдельно для каждого пакета:
+Previously, all five of our MSIs received one base triplet and bundle number. If
+the actual ProductVersions are identical, displaying identical values in the UI is
+correct; do not invent different versions based on product names.
 
-| MSI | Свойство |
+`GlassSetup/msi/ProductVersions.props` is added to the MSI projects and allows a
+full numeric ProductVersion to be set separately for each package:
+
+| MSI | Property |
 |---|---|
 | Glass-x64.msi | `GlassPlatform64MsiVersion` |
 | Glass-x86.msi | `GlassPlatform32MsiVersion` |
@@ -108,53 +112,56 @@ build counter с префиксом `GlassProductVersion`. Native не явля�
 | GlassSettings-x86.msi | `GlassSettings32MsiVersion` |
 | OpenGlass-x64.msi | `GlassOpenGlassMsiVersion` |
 
-Например, в этом props можно установить
-`<GlassSettings64MsiVersion>2.1.0</GlassSettings64MsiVersion>`.
-Также допускаются одноимённые глобальные свойства MSBuild. Пустое значение сохраняет
-прежнюю bundle base/build политику; существующим выпускам не присваиваются новые
-произвольные версии автоматически. `GLASSBUNDLEVERSION` и PE версии не подменяются.
-После изменения версии нужен новый MSI, подпись и обновление каталога релиза.
+For example, set
+`<GlassSettings64MsiVersion>2.1.0</GlassSettings64MsiVersion>` in this props file.
+Same-named global MSBuild properties are also allowed. An empty value retains the
+previous bundle base/build policy; arbitrary new versions are not assigned to
+existing releases automatically. `GLASSBUNDLEVERSION` and PE versions are not
+overridden. After changing a version, rebuild the MSI, sign it, and update the
+release catalog.
 
-**Ограничение Windows Installer:** собственные upgrade-таблицы MSI учитывают
-первые три поля ProductVersion, четвёртое игнорируют. Наш контроллер сравнивает
-также четвёртое поле ради совместимости с уже выпущенными bundle-build пакетами.
-Для независимого выпуска, который должен различаться средствами самого MSI,
-следует повышать одну из первых трёх частей, а не полагаться только на четвёртую.
+**Windows Installer limitation:** MSI upgrade tables use only the first three
+ProductVersion fields and ignore the fourth. Our controller also compares the
+fourth field for compatibility with already released bundle-build packages. For an
+independent release that must be distinguished by MSI itself, increase one of the
+first three fields rather than relying only on the fourth.
 
-## Проверка
+## Validation
 
-Portable API seams/реальные production функции и production DOM проверяют:
-пять разных версий, legacy/неизвестную регистрацию, ambiguous SUT, числовое
-сравнение, отсутствие подстановки PE версии, локальное discovery без package
-downloads и без workspace, Available vs Installed. Это не MSVC/WiX сборка,
-не Windows Installer и не реальное исполнение WebView2. Windows acceptance:
-комплект с пятью разными ProductVersion, offline local packages, смешанная
-установка с оставляемым более новым продуктом, downgrade выбранного MSI,
-исправный/повреждённый продукт с более новым MSI, оригинальный SUT.
+Portable API seams/production functions and the production DOM check five distinct
+versions, legacy/unknown registrations, ambiguous SUT, numeric comparison, no PE
+version substitution, local discovery without package downloads or workspace, and
+Available vs Installed. These are not an MSVC/WiX build, Windows Installer, or real
+WebView2 execution. Windows acceptance should cover a bundle with five distinct
+ProductVersions, offline local packages, mixed install with a newer product being
+kept, downgrade of a selected MSI, a healthy/damaged product with a newer MSI, and
+original SUT.
 
-## SecureUxTheme: локальный пакет и GitHub release
+## SecureUxTheme: local package and GitHub release
 
-`GlassSecureUxPackage::Describe` сначала ищет официальный native MSI по offline
-hash v4, затем читает latest release metadata. Если локального v4 нет, допускается
-локальный кандидат с hash/size из проверенных метаданных release. Из MSI читаются
-identity, architecture и числовая ProductVersion (3–4 части). Локальный файл
-удерживается от записи/удаления во время hash/metadata проверки. Никаких MSI
-скачиваний, рабочих копий, публикации cache или установок на Checking нет.
-Метаданные GitHub запрашиваются и при найденном локальном пакете — для отдельного
-показа релиза; недоступность сети не отменяет проверенное offline-предложение.
+`GlassSecureUxPackage::Describe` first looks for the official native MSI using the
+offline v4 hash, then reads latest release metadata. If local v4 is absent, a local
+candidate with hash/size from verified release metadata is allowed. Identity,
+architecture, and numeric ProductVersion (3–4 components) are read from the MSI.
+The local file is held against writes/deletion during hash/metadata validation.
+Checking performs no MSI downloads, working copies, cache publication, or installs.
+GitHub metadata is also requested when a local package is found, to display the
+release separately; network unavailability does not discard a verified offline
+offer.
 
-Порядок: `packages/<canonical native name>` рядом с EXE, рядом с EXE без `packages`,
-затем canonical name в защищённом maintenance cache `Current`. Для x64 это
-`SecureUxTheme_x64.msi`;
-общий alias `SecureUxTheme.msi` не добавлен. `Prepare` использует тот же выбор,
-создаёт защищённый snapshot и повторно проверяет его перед исполнением.
+Order: `packages/<canonical native name>` next to the EXE, then the canonical name
+next to the EXE without `packages`, then the canonical name in the protected
+maintenance cache `Current`. For x64 this is `SecureUxTheme_x64.msi`; the shared
+alias `SecureUxTheme.msi` is not added. `Prepare` uses the same selection, creates
+a protected snapshot, and revalidates it before execution.
 
-HTML-карточка показывает local MSI и release независимо, в том числе при
-запланированной установке. Нативный fallback для отсутствующего SUT подписывает
-источник версии `MSI` или «релиз»; для установленного показывает версию регистрации,
-а не версию доступного предложения. Его Windows/DPI-визуальная проверка ещё нужна.
+The HTML card displays the local MSI and release independently, including when
+installation is planned. The native fallback labels the version source `MSI` or
+“release” when SUT is unavailable; for installed SUT it shows the registration
+version, not the available offer. Windows/DPI visual validation of this fallback
+is still needed.
 
-Проверки: `secure_ux_offer_mock.py` исполняет реальные Describe/discovery/Prepare
-с имитацией Windows/hash/MSI API; `run_secure_ux_release_tests.py` проверяет parser
-и release version; production DOM и Chromium проверяют приоритет MSI и подписи.
-Это не Windows integration test и не проверка реального Authenticode/MSI API.
+Tests: `secure_ux_offer_mock.py` runs actual Describe/discovery/Prepare with
+mocked Windows/hash/MSI APIs; `run_secure_ux_release_tests.py` checks the parser and
+release version; production DOM and Chromium check priority and labels. These are
+not Windows integration tests or validation of real Authenticode/MSI APIs.

@@ -7,10 +7,16 @@ guard = (root / 'GlassShared/src/OpenGlassDwmGuard.cpp').read_text()
 guardHeader = (root / 'GlassShared/include/OpenGlassDwmGuard.h').read_text()
 policy = (root / 'GlassShared/include/OpenGlassDwmGuardPolicy.h').read_text()
 
-# --- политика запуска: 2026-11-27, всегда при autostartAllowed && valid
-assert 'return startup.autostartAllowed && startup.valid && (!startup.filesPresent || startup.wasRunning);' not in header
-assert 'return startup.autostartAllowed && startup.valid;' in header
-assert 'kOpenGlassAutostartMinBuild = 22631' in header
+# --- политика запуска: 2026-12-13, startup snapshot validity only; no OS-build gate
+assert 'autostartAllowed' not in header
+assert 'OpenGlassAutostartAllowed' not in header
+assert 'kOpenGlassAutostartMinBuild' not in header
+assert 'return startup.valid;' in header
+assert 'autostartAllowed' not in engine
+assert 'const DWORD startType=!openGlassStartup_.filesPresent ? SERVICE_AUTO_START : SERVICE_DEMAND_START;' in engine
+launch = engine[engine.index('void InstallEngine::LaunchSelectedProducts()'):engine.index('bool InstallEngine::StopHostsForRollback()')]
+assert 'ShouldStartOpenGlass(openGlassStartup_)' in launch
+assert 'OlderThan23H2' not in launch
 
 # --- установщик подключил сторожа
 assert '#include <OpenGlassDwmGuard.h>' in engine

@@ -1,72 +1,72 @@
-# Popup Hub — Menu / Tooltip «Дополнительно»
+# Popup Hub — Menu / Tooltip Advanced Settings
 
-Краткий справочник по custom rendering в **PopupHub** (Раздельные настройки → Menu / Tooltip).
+A concise reference for custom rendering in **PopupHub** (Separate Settings → Menu / Tooltip).
 
 ## Menu General
 
-**UI:** `PopupHubPage` → `MenuGeneralSettingsExpander` (только Menu, раздельные). Подзаголовок шапки: «Дополнительные технические настройки»; на развороте — единый `SettingsColorPickerPanel` (описание, picker RGB без альфа, footer: порог → UWP → без системной тени → современный стиль).
+**UI:** `PopupHubPage` → `MenuGeneralSettingsExpander` (Menu only, separate settings). Header subtitle: “Advanced technical settings”; when expanded, a single `SettingsColorPickerPanel` (description, RGB color picker without alpha, footer: threshold → UWP → no system shadow → modern style).
 
 **Registry helper:** `GlassSettings/Core/Menu/MenuRootRegistry.cs`.
 
-| Ключ | UI | Runtime |
-|------|-----|---------|
-| `Menu\NoSystemDropShadow` | Toggle «Без системной тени» | `MenuSubclass.cpp` |
-| `Menu\EnableImmersiveStyle` | Expander gate + toggle «Современный стиль меню» | `MenuSubclass.cpp` |
-| `Menu\NoModernAppBackgroundColor` | Toggle в footer | `GlassCore/Hooks/MenuHooks.cpp` |
-| `Menu\ColorTreatAsTransparent` | Color picker RGB (без альфа-слайдера) | `QueryMenuIconBackgroundColorRemovalContext` → `SpriteEffect` (сравнение RGB, альфа не участвует) |
-| `Menu\ColorTreatAsTransparentThreshold` | NumberBox 0–510 | то же |
+| Key | UI | Runtime |
+|---|---|---|
+| `Menu\NoSystemDropShadow` | “No system shadow” toggle | `MenuSubclass.cpp` |
+| `Menu\EnableImmersiveStyle` | Expander gate + “Modern menu style” toggle | `MenuSubclass.cpp` |
+| `Menu\NoModernAppBackgroundColor` | Footer toggle | `GlassCore/Hooks/MenuHooks.cpp` |
+| `Menu\ColorTreatAsTransparent` | RGB color picker (no alpha slider) | `QueryMenuIconBackgroundColorRemovalContext` → `SpriteEffect` (RGB comparison; alpha is ignored) |
+| `Menu\ColorTreatAsTransparentThreshold` | NumberBox 0–510 | Same |
 
-**Icon background:** без отдельного gate; запись только при явном выборе цвета или изменении threshold при уже существующем ключе. «По умолчанию» — удаление `ColorTreatAsTransparent*`.
+**Icon background:** no separate gate; write only when a color is explicitly selected or when the threshold changes while its key already exists. “Default” removes `ColorTreatAsTransparent*`.
 
-**Область действия:** `Menu\ColorTreatAsTransparent*` влияет **только** на иконки popup-меню. Ribbon / ListView / TreeView управляются отдельными ключами `Root\Control\{Kind}\ColorTreatAsTransparent*` (страница Root-окна → «Дополнительно») — см. [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md).
+**Scope:** `Menu\ColorTreatAsTransparent*` affects **only** popup-menu icons. Ribbon / ListView / TreeView use separate `Root\Control\{Kind}\ColorTreatAsTransparent*` keys (Root-window page → Advanced); see [RootAdvancedIconBackground.md](RootAdvancedIconBackground.md).
 
-Все записи PopupHub — `liveFlyout: false` (без `ScheduleFlyoutReload` / live-preview).
+All PopupHub writes use `liveFlyout: false` (no `ScheduleFlyoutReload` / live preview).
 
-Shared flyout (Effect, Gradient, Border, Corners, Animation) — см. TF Config General; не дублируются здесь.
+Shared flyout settings (Effect, Gradient, Border, Corners, Animation) are covered under TF Config General and are not duplicated here.
 
 ## Menu Advanced
 
-**UI:** `GlassSettings/Pages/Glass/PopupHubPage` → `MenuAdvancedExpander` → pivot Hot / DisabledHot / Focusing / Separator.
+**UI:** `GlassSettings/Pages/Glass/PopupHubPage` → `MenuAdvancedExpander` → Hot / DisabledHot / Focusing / Separator pivot.
 
-**Реестр:** `HKCU\Software\StanislavKa\GlassPlatform\Menu\...` (схема как TF/BWM).
+**Registry:** `HKCU\Software\StanislavKa\GlassPlatform\Menu\...` (schema matches TF/BWM).
 
-| Ключ | Назначение |
-|------|------------|
-| `Menu\EnableCustomRendering` | Master-switch (default absent = 0 в Core) |
+| Key | Purpose |
+|---|---|
+| `Menu\EnableCustomRendering` | Master switch (absent by default = 0 in Core) |
 | `Menu\{Kind}\*` | Per-kind: Disabled, colors, CornerRadius, Width, EnableThemeColorization, ThemeColorizationType |
 
-### Gate (глобальный)
+### Gate (global)
 
-- **ON** на любой вкладке pivot → сразу `Menu\EnableCustomRendering = 1` (`liveFlyout: false`).
-- **OFF** на любой вкладке → если в **baseline-снимке** нет сохранённых параметров **других** kind (кроме текущего pivot) — молча удалить subkey текущего kind + master; иначе confirm → wipe **всех** kind-subkeys + master. Решение по снимку, не по live-реестру.
-- **«По умолчанию»** → `DeleteKindSubKey` текущего kind; gate и master **не** трогаются.
+- **ON** on any pivot tab → immediately set `Menu\EnableCustomRendering = 1` (`liveFlyout: false`).
+- **OFF** on any tab → if the **baseline snapshot** contains no saved parameters for **other** kinds (excluding the current pivot), silently delete the current kind subkey and master; otherwise confirm, then wipe **all** kind subkeys and the master. The decision is based on the snapshot, not the live registry.
+- **“Default”** → `DeleteKindSubKey` for the current kind; the gate and master are **not** changed.
 
-Gate OFF / wipe удаляет **подключ** `Menu\{Kind}` целиком (`DeleteSubKeyTree`), не только values — включая REG_SZ `ThemeColorizationType`.
+Turning the gate OFF / wiping deletes the entire `Menu\{Kind}` **subkey** (`DeleteSubKeyTree`), not just values — including REG_SZ `ThemeColorizationType`.
 
-Точка на **всех** вкладках pivot: unsaved `EnableCustomRendering` (master) **или** unsaved параметров соответствующего kind.
+The dot on **all** pivot tabs indicates unsaved `EnableCustomRendering` (master) **or** unsaved parameters for that kind.
 
-Координатор: `GlassSettings/Core/Menu/MenuCustomRenderingCoordinator.cs`.
+Coordinator: `GlassSettings/Core/Menu/MenuCustomRenderingCoordinator.cs`.
 
 ### Runtime (GlassCore)
 
-- `QueryMenuCustomRenderingContext` — паритет BWM/TF v3.1.1 (`Settings.cpp`).
-- `MenuRendering.cpp` — MPI_HOT: custom D2D, затем system DTB fallback.
-- Separator: D2D-линия при custom; при `Separator\Disabled=1` только BLACKNESS (без system); иначе system fallback (BWM).
-- `Separator\CornerRadius` — **не** читается runtime (no-op); в UI скрыт.
+- `QueryMenuCustomRenderingContext` — parity with BWM/TF v3.1.1 (`Settings.cpp`).
+- `MenuRendering.cpp` — MPI_HOT: custom D2D, then system DTB fallback.
+- Separator: D2D line when custom; if `Separator\Disabled=1`, BLACKNESS only (no system); otherwise system fallback (BWM).
+- `Separator\CornerRadius` is **not** read at runtime (no-op); hidden in UI.
 
 ## Tooltip Advanced
 
-**UI:** `TooltipAdvancedExpander` — **Text Color** (`DarkMode_Color` / `LightMode_Color`, RGB-only в runtime) + margins. Заливка градиентом — в основном блоке «Цвет градиента», не здесь.
+**UI:** `TooltipAdvancedExpander` — **Text Color** (`DarkMode_Color` / `LightMode_Color`, RGB-only at runtime) + margins. Gradient fill is in the main “Gradient Color” section, not here.
 
-**Реестр:** `ToolTip\DarkMode_Color`, `LightMode_Color`, `MarginsType`, `Margins_*` (Core: `Tooltip\`).
+**Registry:** `ToolTip\DarkMode_Color`, `LightMode_Color`, `MarginsType`, `Margins_*` (Core: `Tooltip\`).
 
-Runtime: `QueryTooltipRenderingContext` → `ARGBToCOLORREF` (альфа не используется) → `SetTextColor` в `TooltipHooks.cpp`; margins в `GetThemeMargins`. В UI пикер без слайдера прозрачности.
+Runtime: `QueryTooltipRenderingContext` → `ARGBToCOLORREF` (alpha ignored) → `SetTextColor` in `TooltipHooks.cpp`; margins in `GetThemeMargins`. The UI picker has no transparency slider.
 
-Gate OFF: без диалога; при наличии подключей — удаление всех `ToolTip\*` и sync baseline (без live-reload).
+Gate OFF: no dialog; if subkeys exist, delete all `ToolTip\*` and sync the baseline (no live reload).
 
 Registry helper: `GlassSettings/Core/Tooltip/TooltipRenderingRegistry.cs`.
 
-## Эталоны
+## References
 
 - TF Config: TranslucentFlyoutsConfig → Menu / Tooltip tabs.
 - Runtime: TranslucentFlyouts v3.1.1 / BWM `ApiEx.cpp`, `MenuRendering.cpp`.

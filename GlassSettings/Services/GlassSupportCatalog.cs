@@ -152,11 +152,12 @@ internal static class GlassSupportCatalog
             [
                 new("Support_Root_How1", GlassSupportLinks.Registry + "#registry-effects"),
                 new("Support_Root_How2", GlassSupportLinks.Docs),
+                new("Support_Root_How3", GlassSupportLinks.Docs + "#element-alpha"),
             ],
             [
                 new("Support_Root_Set1", GlassSupportLinks.Help + "#root"),
                 new("Support_Root_Set2", GlassSupportLinks.Help + "#root"),
-                new("Support_Root_Set3", GlassSupportLinks.Help + "#troubleshooting"),
+                new("Support_Root_Set4", GlassSupportLinks.Help + "#elements"),
             ]),
 
         [typeof(Pages.Glass.PopupHubPage)] = new(
