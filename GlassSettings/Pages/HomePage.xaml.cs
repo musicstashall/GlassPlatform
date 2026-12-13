@@ -1945,9 +1945,8 @@ public sealed partial class HomePage : Page
             && ProductUpdateCoordinator.GetPendingGlass() is { } pendingGlassNotice)
         {
             showUpdate = true;
-            var installedGlass = PlatformModuleVersions.GetGlassPlatformReleaseVersion();
-            if (PlatformModuleVersions.IsPlaceholderVersion(installedGlass))
-                installedGlass = "—";
+            // Match the MSI version used to decide whether the persisted bundle offer is still pending.
+            var installedGlass = GlassInstalledProducts.TryReadInstalledBundleVersion() ?? "—";
             updateMessage = ProductUpdateCoordinator.FormatGlassNotice(pendingGlassNotice, installedGlass);
             updateActionText = GlassSettingsResources.Get("System_OpenGlassUpdateAction");
             if (!animateUpdate)

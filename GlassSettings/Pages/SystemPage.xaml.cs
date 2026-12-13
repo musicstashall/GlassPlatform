@@ -375,9 +375,8 @@ public sealed partial class SystemPage : Page
         if (ProductUpdateCoordinator.ShouldShowGlassNotice
             && ProductUpdateCoordinator.GetPendingGlass() is { } pendingGlass)
         {
-            var installedGlass = PlatformModuleVersions.GetGlassPlatformReleaseVersion();
-            if (PlatformModuleVersions.IsPlaceholderVersion(installedGlass))
-                installedGlass = "—";
+            // Keep the displayed installed version consistent with bundle-offer comparison (MSI ARP).
+            var installedGlass = GlassInstalledProducts.TryReadInstalledBundleVersion() ?? "—";
 
             await PageShell.PageNoticeStack.ShowActionNoticeAsync(
                 SettingsNoticeSeverity.Warning,

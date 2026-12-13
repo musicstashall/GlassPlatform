@@ -145,7 +145,13 @@ public static class ProductUpdateCoordinator
     public static bool ShouldShowGlassNotice =>
         HasPendingGlassUpdate() && !IsGlassNoticeDismissedForVisibleOffers();
 
-    public static bool HasPendingGlassUpdate() => GlassSettingsRegistry.HasGlassUpdatePending();
+    public static bool HasPendingGlassUpdate()
+    {
+        // Pending offers are persisted across launches. Reconcile before exposing them so an
+        // installation completed since the last run cannot leave a stale update banner visible.
+        ReconcileGlassPendingWithInstalled();
+        return GlassSettingsRegistry.HasGlassUpdatePending();
+    }
 
     public static GlassReleaseInfo? GetPendingGlass() =>
         GlassReleaseUpdateService.TryReadPendingRelease();

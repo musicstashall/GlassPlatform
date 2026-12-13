@@ -34,6 +34,25 @@ internal static class GlassInstalledProducts
         TryReadVersion(offer.Id, out var installed)
         && GlassReleaseUpdateService.IsInstalledOlderThan(installed, offer.Version);
 
+    /// <summary>
+    /// Lowest registered platform MSI version across installed architectures. This uses the same
+    /// source and comparison semantics as bundle-offer reconciliation, unlike the module DLL
+    /// ProductVersion used on the Home page for diagnostics.
+    /// </summary>
+    public static string? TryReadInstalledBundleVersion()
+    {
+        string? oldest = null;
+        foreach (var id in new[] { "platform64", "platform32" })
+        {
+            if (!TryReadVersion(id, out var installed))
+                continue;
+            if (oldest is null || GlassReleaseUpdateService.IsInstalledOlderThan(installed, oldest))
+                oldest = installed;
+        }
+
+        return oldest;
+    }
+
     private static bool TryReadPlatform(GlassPlatformArch arch, out string version)
     {
         version = string.Empty;
