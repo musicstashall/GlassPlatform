@@ -1796,11 +1796,33 @@ function renderComponentsPanel(){
  if(changed)updateComponentsStatus();syncDownloadVisuals();applyComponentPanels();
  if(shelfScroll)restoreComponentShelfScroll(shelfScroll);
 }
+function syncDragGhostNode(source,target,parent){
+ if(!source){if(target)target.remove();return null;}
+ if(!target||target.tagName!==source.tagName){if(target)target.remove();target=source.cloneNode(true);parent.append(target);return target;}
+ for(const attribute of [...target.attributes])if(!source.hasAttribute(attribute.name))target.removeAttribute(attribute.name);
+ for(const attribute of [...source.attributes])target.setAttribute(attribute.name,attribute.value);
+ const sourceChildren=[...source.children],targetChildren=[...target.children];
+ if(sourceChildren.length!==targetChildren.length||sourceChildren.some((child,index)=>child.tagName!==targetChildren[index].tagName))target.replaceChildren(...sourceChildren.map(child=>child.cloneNode(true)));
+ else sourceChildren.forEach((child,index)=>syncDragGhostNode(child,targetChildren[index],target));
+ if(!sourceChildren.length&&source.textContent!==target.textContent)target.textContent=source.textContent;
+ return target;
+}
+function syncDraggedComponentVisuals(){
+ const drag=componentDrag;
+ if(!drag||!drag.card?.isConnected||!drag.ghost?.isConnected)return;
+ const source=drag.card,ghost=drag.ghost;
+ for(const name of ['download-planned','download-progress','download-local','download-failed'])ghost.classList.toggle(name,source.classList.contains(name));
+ syncDragGhostNode(source.querySelector('.product-transfer'),ghost.querySelector('.product-transfer'),ghost);
+ syncDragGhostNode(source.querySelector('.download-retry'),ghost.querySelector('.download-retry'),ghost);
+ for(const node of [ghost,...ghost.querySelectorAll('[id]')])node.removeAttribute('id');
+ for(const button of ghost.querySelectorAll('button,[tabindex]'))button.tabIndex=-1;
+}
 function syncDownloadVisuals(){
  const ru=locale==='ru',all=Array.isArray(hostState.downloads)?hostState.downloads:[],selected=all.filter(d=>{const input=document.getElementById('product-'+d.id);return input&&input.checked&&input.dataset.intent!=='remove';});
  const percent=d=>d.phase==='ready'?100:d.total>0?Math.min(99,Math.floor(100*Math.max(0,d.bytes||0)/d.total)):0;
  const label=d=>d.phase==='error'?(ru?'Ошибка загрузки':'Download failed'):d.phase==='ready'?(d.network?(ru?'Загружено и проверено':'Downloaded and verified'):(ru?'Локальный пакет':'Local package')):d.phase==='verifying'?(ru?'Проверка…':'Verifying…'):d.phase==='downloading'?(ru?'Загружается ':'Downloading ')+percent(d)+'%':(ru?'Подготовка…':'Preparing…');
- for(const card of document.querySelectorAll('#components-panel .c-card')){
+ // The drag ghost has no product identity; update real cards first and mirror its source afterwards.
+ for(const card of document.querySelectorAll('#components-panel .c-card:not(.drag-ghost)')){
   const item=(hostState.components||[]).find(item=>item.id===card.dataset.product),input=item&&document.getElementById('product-'+item.id);
   const planned=!!(input?.checked&&input.dataset.intent!=='remove'&&hostState.appMode!=='unins'&&card.closest('#components-installed-grid'));
   const d=selected.find(d=>d.id===card.dataset.product);
@@ -1870,6 +1892,7 @@ function syncDownloadVisuals(){
    retry.setAttribute('aria-label',ru?'Повторить загрузку':'Retry download');retry.dataset.tooltip=(ru?'Повторить загрузку':'Retry download')+(d.error?' — '+d.error:'');
   }else if(retry)retry.remove();
  }
+ syncDraggedComponentVisuals();
  for(const row of document.querySelectorAll('#components-plan-items li[data-product]')){const d=selected.find(d=>d.id===row.dataset.product);if(d){const text=row.querySelector('.plan-transfer-status');text.textContent=label(d);text.dataset.tooltip=d.error||label(d);}}
  revealPlanForDownloads();
 }
