@@ -1,6 +1,6 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # Publishes existing signed artifacts only. Never builds, signs or installs anything.
-# ASCII-only for Windows PowerShell 5.1 compatibility.
+# UTF-8 with BOM for Windows PowerShell 5.1 compatibility.
 [CmdletBinding()]
 param(
     [string]$BuildNumber,
@@ -21,12 +21,12 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPa
 $thumbprint = 'A801E5F5F430D6D19164C856F79B8EFD23F83EB8'
 function Invoke-Gh([string[]]$Arguments) {
     $result = & gh @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "gh failed: $($Arguments -join ' ')" }
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка gh: $($Arguments -join ' ')" }
     return $result
 }
 function Invoke-Git([string[]]$Arguments) {
     $result = & git -C $root @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "git failed: $($Arguments -join ' ')" }
+    if ($LASTEXITCODE -ne 0) { throw "Ошибка git: $($Arguments -join ' ')" }
     return $result
 }
 function Get-ExistingRelease([string]$TagName) {
@@ -36,11 +36,11 @@ function Get-ExistingRelease([string]$TagName) {
     $ids = @($rows | ForEach-Object {
         $fields = $_ -split "`t", 2
         if ($fields.Count -eq 2 -and $fields[1] -ceq $TagName) {
-            if ($fields[0] -notmatch '^\d+$') { throw 'Invalid release ID from GitHub.' }
+            if ($fields[0] -notmatch '^\d+$') { throw 'GitHub вернул некорректный ID релиза.' }
             $fields[0]
         }
     })
-    if ($ids.Count -gt 1) { throw 'Multiple releases match the selected tag.' }
+    if ($ids.Count -gt 1) { throw 'Найдено несколько релизов для выбранного тега.' }
     if ($ids.Count -eq 0) { return $null }
     return ((Invoke-Gh @('api',"repos/$repo/releases/$($ids[0])")) -join "`n") | ConvertFrom-Json
 }
@@ -49,7 +49,7 @@ function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePat
     $url = "https://uploads.github.com/repos/$repo/releases/$ReleaseId/assets?name=$([uri]::EscapeDataString($name))"
     # Keep credentials out of process arguments, console output and files.
     $token = (Invoke-Gh @('auth','token','--hostname','github.com')) -join ''
-    if ($token -notmatch '^[A-Za-z0-9_]+$') { throw 'Unexpected GitHub token format.' }
+    if ($token -notmatch '^[A-Za-z0-9_]+$') { throw 'Некорректный формат токена GitHub.' }
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = (Get-Command curl.exe -ErrorAction Stop).Source
     # Windows paths cannot contain double quotes. Both paths here name files,
@@ -68,10 +68,10 @@ function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePat
         $process.StandardInput.WriteLine('header = "Content-Type: application/octet-stream"')
         $process.StandardInput.Close()
         $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw "Asset upload failed: $name (curl exit $($process.ExitCode))." }
+        if ($process.ExitCode -ne 0) { throw "Не удалось загрузить файл: $name (код curl: $($process.ExitCode))." }
         $asset = Get-Content -LiteralPath $ResponsePath -Raw | ConvertFrom-Json
         if ($asset.name -ne $name -or $asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item -LiteralPath $Path).Length) {
-            throw "Unexpected upload response: $name"
+            throw "Некорректный ответ при загрузке файла: $name"
         }
     } finally {
         # Do not leave an upload running if the caller is interrupted.
@@ -80,7 +80,7 @@ function Send-ReleaseAsset([string]$Path, [long]$ReleaseId, [string]$ResponsePat
         $token = $null
     }
 }
-if ($env:OS -ne 'Windows_NT') { throw 'Run this script on Windows (MSI inspection and Authenticode required).' }
+if ($env:OS -ne 'Windows_NT') { throw 'Запустите скрипт в Windows: требуются проверка MSI и Authenticode.' }
 Get-Command gh, git, powershell.exe, curl.exe -ErrorAction Stop | Out-Null
 . (Join-Path $PSScriptRoot 'PublishVersion.ps1')
 if ($PSBoundParameters.ContainsKey('BuildNumber')) {
@@ -88,13 +88,13 @@ if ($PSBoundParameters.ContainsKey('BuildNumber')) {
 } else {
     $BuildNumber = Read-GlassPublishCounter -Root $root
     if (-not $CheckOnly) {
-        $answer = Read-Host "Bundle version [$BuildNumber]: Enter to accept, or type another build/version (Ctrl+C to cancel)"
+        $answer = Read-Host "Версия комплекта [$BuildNumber]: Enter — принять, либо введите другой номер/версию (Ctrl+C — отмена)"
         if (-not [string]::IsNullOrWhiteSpace($answer)) {
             $BuildNumber = Resolve-GlassPublishVersion -Value $answer
         }
     }
 }
-Write-Host "Selected bundle version: $BuildNumber"
+Write-Host "Выбрана версия комплекта: $BuildNumber"
 $tag = "v$BuildNumber"
 $version = [version]$BuildNumber
 $directory = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
@@ -102,11 +102,11 @@ $files = @('Glass-x64.msi', 'Glass-x86.msi', 'GlassSettings-x64.msi', 'GlassSett
 $paths = @($files | ForEach-Object { Join-Path $directory $_ })
 foreach ($path in $paths) {
     $item = Get-Item -LiteralPath $path
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Not a regular artifact: $path" }
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Файл комплекта не является обычным файлом: $path" }
 }
 Invoke-Gh @('auth', 'status') | Out-Host
 $sha = (Invoke-Git @('rev-parse', '--verify', "$TargetCommit^{commit}")).Trim()
-if (Invoke-Git @('status', '--porcelain')) { throw 'Working tree must be clean.' }
+if (Invoke-Git @('status', '--porcelain')) { throw 'Рабочее дерево Git должно быть чистым.' }
 Invoke-Gh @('api', "repos/$repo/commits/$sha", '--jq', '.sha') | Out-Null
 # A successful list query distinguishes absent releases/tags from network/auth errors.
 $releases = (Invoke-Gh @('api', '--paginate', "repos/$repo/releases?per_page=100", '--jq', '.[].tag_name'))
@@ -116,12 +116,12 @@ $replacement = Get-ExistingRelease -TagName $tag
 $replacementSnapshot = ''
 if ($null -ne $replacement) {
     $replacementSnapshot = $replacement | ConvertTo-Json -Depth 100 -Compress
-    Write-Warning "Existing release: $($replacement.html_url); draft=$($replacement.draft); assets=$(@($replacement.assets).Count). Replacement requires deletion approval."
+    Write-Warning "Существующий релиз: $($replacement.html_url); черновик=$($replacement.draft); файлов=$(@($replacement.assets).Count). Для замены потребуется подтвердить удаление."
 }
 $hasExistingTag = "refs/tags/$tag" -in @($tags)
 if ($hasExistingTag) {
     $tagSha = (Invoke-Gh @('api',"repos/$repo/commits/$tag",'--jq','.sha')).Trim()
-    if ($tagSha -ne $sha) { throw 'Existing tag points to a different commit. Tags are never moved or deleted; select the correct TargetCommit.' }
+    if ($tagSha -ne $sha) { throw 'Существующий тег указывает на другой коммит. Теги не перемещаются и не удаляются; укажите правильный TargetCommit.' }
 }
 $previousTag = ''
 $previousVersion = [version]'0.0.0.0'
@@ -132,7 +132,7 @@ foreach ($existing in @($releases)) {
         $makeLatest = 'false'
     }
     if ($null -eq $replacement -and -not $hasExistingTag -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -ge $version) {
-        throw "New version must be newer than existing release $existing."
+        throw "Новая версия должна быть новее существующего релиза $existing."
     }
     if ($existing -in @($publishedReleases) -and $existing -match '^v(\d+\.\d+\.\d+\.\d+)$' -and [version]$Matches[1] -lt $version -and [version]$Matches[1] -gt $previousVersion) {
         $previousVersion = [version]$Matches[1]
@@ -156,12 +156,12 @@ try {
     $versionWikiPath = Join-Path $wikiDirectory "Changelog-$BuildNumber.md"
     $reuseWikiPage = Test-Path -LiteralPath $versionWikiPath -PathType Leaf
     if ($reuseWikiPage) {
-        if ($null -eq $replacement -and -not $hasExistingTag) { throw 'Version page already exists in Wiki without a matching release/tag; inspect manually.' }
+        if ($null -eq $replacement -and -not $hasExistingTag) { throw 'Страница версии уже есть в Wiki, но соответствующего релиза/тега нет. Требуется ручная проверка.' }
         # Replacing a published release must not consume the next release's Unreleased.
         $wikiText = "<!-- Unreleased -->`n" + [IO.File]::ReadAllText($versionWikiPath, $utf8).TrimStart([char]0xFEFF)
     } else {
         $wikiPath = Join-Path $wikiDirectory 'Changelog-Unreleased.md'
-        if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Wiki Unreleased page is missing.' }
+        if (-not (Test-Path -LiteralPath $wikiPath -PathType Leaf)) { throw 'Страница Unreleased в Wiki отсутствует.' }
         $wikiText = [IO.File]::ReadAllText($wikiPath, $utf8).TrimStart([char]0xFEFF)
         $indexText = [IO.File]::ReadAllText((Join-Path $wikiDirectory 'Changelog.md'), $utf8)
         $sidebarText = [IO.File]::ReadAllText((Join-Path $wikiDirectory '_Sidebar.md'), $utf8)
@@ -169,13 +169,13 @@ try {
     }
     $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -WikiText $wikiText -PreviousTag $previousTag
     $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
-    Write-Host "Wiki release-note source checked at revision $wikiRevision"
-    Write-Host "Recovery after publication: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
+    Write-Host "Источник описания релиза в Wiki проверен на ревизии $wikiRevision"
+    Write-Host "Восстановление после публикации: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
     # Snapshot artifacts so a concurrent local rebuild cannot change uploaded bytes.
     foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $work }
     $snapshotPaths = @($files | ForEach-Object { Join-Path $work $_ })
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Shared\scripts\Invoke-GlassSign.ps1') -Mode Verify -Policy Require -Thumbprint $thumbprint -RequireFiles -Paths ($snapshotPaths -join ';')
-    if ($LASTEXITCODE -ne 0) { throw 'Signature verification failed.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Проверка подписей не пройдена.' }
     $manifestPath = Join-Path $work 'version.json'
     # Isolate Windows Installer COM handles: process exit releases MSI locks before cleanup.
     # -File cannot marshal the Products array on Windows PowerShell 5.1. Use an
@@ -185,16 +185,16 @@ try {
     $catalogCommand = '$ErrorActionPreference = "Stop"; ' + $catalogCommand
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($catalogCommand))
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encodedCommand
-    if ($LASTEXITCODE -ne 0) { throw 'Release catalog generation failed.' }
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось сформировать каталог релиза.' }
     $catalog = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     foreach ($id in @('platform64','platform32','settings64','settings32','symbols64','symbols32')) {
         $product = @($catalog.products | Where-Object { $_.id -eq $id })
-        if ($product.Count -ne 1 -or [version]$product[0].version -ne $version) { throw "Bundle/MSI version mismatch: $id vs $BuildNumber." }
+        if ($product.Count -ne 1 -or [version]$product[0].version -ne $version) { throw "Версия MSI не совпадает с версией комплекта: $id и $BuildNumber." }
     }
     $notesPath = Join-Path $work 'notes.md'
     [IO.File]::WriteAllText($notesPath, $notes, [Text.UTF8Encoding]::new($false))
     Write-Host $notes
-    Write-Host "Repository: $repo; tag: $tag; target: $sha"
+    Write-Host "Репозиторий: $repo; тег: $tag; целевой коммит: $sha"
     $allFiles = @($files) + @('version.json')
     $hashes = @{}
     foreach ($file in $allFiles) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash }
@@ -211,52 +211,52 @@ try {
         prerelease = $false
     } | ConvertTo-Json -Depth 10
     [IO.File]::WriteAllText($requestPath, $request, [Text.UTF8Encoding]::new($false))
-    if ($CheckOnly) { Write-Host 'Checks passed. Nothing deleted, uploaded or published.'; return }
+    if ($CheckOnly) { Write-Host 'Проверки пройдены. Ничего не удалено, не загружено и не опубликовано.'; return }
     if ($null -ne $replacement) {
-        Write-Warning "DELETE release $tag (ID $($replacement.id)), including ALL $(@($replacement.assets).Count) assets. Deletion cannot be undone. A failure afterwards may leave no release. Git tag is retained."
-        $confirmDelete = Read-Host 'Delete this release and its assets, then publish the checked bundle? [y/N]'
-        if ($confirmDelete.Trim() -ine 'y') { throw 'Replacement cancelled. Existing release unchanged.' }
+        Write-Warning "Будет УДАЛЁН релиз $tag (ID $($replacement.id)) и ВСЕ его файлы: $(@($replacement.assets).Count). Удаление необратимо. При последующем сбое релиз может остаться удалённым. Git-тег сохранится."
+        $confirmDelete = Read-Host 'Удалить этот релиз со всеми файлами и опубликовать проверенный комплект? [y/N; Enter — отмена]'
+        if ($confirmDelete.Trim() -ine 'y') { throw 'Замена отменена. Существующий релиз не изменён.' }
         $currentRelease = Get-ExistingRelease -TagName $tag
         if ($null -eq $currentRelease -or ($currentRelease | ConvertTo-Json -Depth 100 -Compress) -cne $replacementSnapshot) {
-            throw 'Release changed since validation. Nothing deleted; rerun and review.'
+            throw 'Релиз изменился после проверки. Ничего не удалено; повторите запуск и проверку.'
         }
         Invoke-Gh @('api',"repos/$repo/releases/$($replacement.id)",'--method','DELETE') | Out-Host
-        Write-Warning "Old release deleted. If creation/upload fails, rerun after inspecting GitHub; deleted assets cannot be restored automatically."
+        Write-Warning "Старый релиз удалён. При сбое создания или загрузки сначала проверьте GitHub. Удалённые файлы автоматически не восстанавливаются."
     }
     $createdResponse = Invoke-Gh @('api',"repos/$repo/releases",'--method','POST','--input',$requestPath)
     $created = $true
     $newRelease = Read-GlassCreatedRelease -Json ($createdResponse -join "`n") -TagName $tag -TargetCommit $sha
     $releaseId = [long]$newRelease.id
-    Write-Host "Created draft release ID: $releaseId"
+    Write-Host "Создан черновик релиза, ID: $releaseId"
     $responsePath = Join-Path $work 'upload-response.json'
     $uploadPaths = @($snapshotPaths) + @($manifestPath)
     # The catalog must be the last uploaded asset.
     for ($i = 0; $i -lt $uploadPaths.Count; $i++) {
         $uploadPath = $uploadPaths[$i]
-        Write-Host ("Uploading {0}/{1}: {2} ({3:N1} MiB)" -f ($i + 1), $uploadPaths.Count, [IO.Path]::GetFileName($uploadPath), ((Get-Item -LiteralPath $uploadPath).Length / 1MB))
+        Write-Host ("Загрузка {0}/{1}: {2} ({3:N1} МиБ)" -f ($i + 1), $uploadPaths.Count, [IO.Path]::GetFileName($uploadPath), ((Get-Item -LiteralPath $uploadPath).Length / 1MB))
         Send-ReleaseAsset -Path $uploadPath -ReleaseId $releaseId -ResponsePath $responsePath
-        Write-Host ("Uploaded {0}/{1}" -f ($i + 1), $uploadPaths.Count)
+        Write-Host ("Загружено {0}/{1}" -f ($i + 1), $uploadPaths.Count)
     }
     $download = Join-Path $work 'download'
     New-Item -ItemType Directory -Path $download | Out-Null
-    Write-Host 'Downloading uploaded assets for SHA-256 verification...'
+    Write-Host 'Скачивание загруженных файлов для проверки SHA-256...'
     Invoke-Gh @('release','download',$tag,'--repo',$repo,'--dir',$download) | Out-Host
     foreach ($file in $allFiles) {
         $actual = (Get-FileHash -LiteralPath (Join-Path $download $file) -Algorithm SHA256).Hash
-        if ($actual -ne $hashes[$file]) { throw "Uploaded SHA-256 mismatch: $file" }
+        if ($actual -ne $hashes[$file]) { throw "SHA-256 загруженного файла не совпадает: $file" }
     }
     Invoke-Gh @('release','edit',$tag,'--repo',$repo,'--draft=false',"--latest=$makeLatest") | Out-Host
     $published = $true
-    Write-Host "Published: https://github.com/$repo/releases/tag/$tag"
+    Write-Host "Опубликовано: https://github.com/$repo/releases/tag/$tag"
     if ($reuseWikiPage) {
-        Write-Host 'Existing version Wiki page retained; Unreleased unchanged.'
+        Write-Host 'Существующая страница версии в Wiki сохранена; Unreleased не изменён.'
     } else {
         & (Join-Path $PSScriptRoot 'Complete-GlassChangelog.ps1') -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision
     }
 
 } catch {
-    if ($published) { Write-Warning "Release is published. Wiki finalization failed; do NOT republish. Run Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision after inspecting Wiki." }
-    elseif ($created) { Write-Warning "Publication did not finish. Inspect draft/release $tag on GitHub. Nothing will be deleted or overwritten automatically." }
+    if ($published) { Write-Warning "Релиз опубликован, но обновление Wiki не завершено. НЕ публикуйте повторно. Проверьте Wiki и выполните Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision." }
+    elseif ($created) { Write-Warning "Публикация не завершена. Проверьте черновик/релиз $tag на GitHub. Ничего не будет удалено или перезаписано автоматически." }
     throw
 } finally {
     try {
@@ -264,6 +264,6 @@ try {
     } catch {
         # Cleanup must not turn a successful publication into a reported failure,
         # or mask the original error. Antivirus may briefly hold downloaded files.
-        Write-Warning "Temporary directory could not be fully removed: $work. $($_.Exception.Message)"
+        Write-Warning "Не удалось полностью удалить временный каталог: $work. $($_.Exception.Message)"
     }
 }

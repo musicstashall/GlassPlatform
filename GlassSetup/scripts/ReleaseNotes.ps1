@@ -1,5 +1,5 @@
-# Pure release-note validation/formatting. No network, publication or Wiki writes.
-# ASCII-only for Windows PowerShell 5.1 compatibility.
+﻿# Pure release-note validation/formatting. No network, publication or Wiki writes.
+# UTF-8 with BOM for Windows PowerShell 5.1 compatibility.
 function Get-GlassReleaseNotes {
     param(
         [Parameter(Mandatory = $true)][string]$BuildNumber,
@@ -7,9 +7,9 @@ function Get-GlassReleaseNotes {
         [string]$PreviousTag = '',
         [string]$Repository = 'musicstashall/GlassPlatform'
     )
-    if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Invalid release-note version.' }
-    if ($Repository -ne 'musicstashall/GlassPlatform') { throw 'Unexpected release-note repository.' }
-    if ($PreviousTag -and $PreviousTag -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw 'Invalid previous release tag.' }
+    if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Некорректная версия для описания релиза.' }
+    if ($Repository -ne 'musicstashall/GlassPlatform') { throw 'Некорректный репозиторий для описания релиза.' }
+    if ($PreviousTag -and $PreviousTag -notmatch '^v\d+\.\d+\.\d+\.\d+$') { throw 'Некорректный тег предыдущего релиза.' }
     $details = Convert-GlassUnreleased -BuildNumber $BuildNumber -WikiText $WikiText
     $notes = $details.TrimEnd() + "`n`n[Detailed changelog](https://github.com/$Repository/wiki/Changelog-$BuildNumber)"
     if ($PreviousTag) {
@@ -23,21 +23,21 @@ function Get-GlassReleaseNotes {
 # Return a proposed page; never mutate the input or write remotely.
 function Convert-GlassUnreleased {
     param([string]$BuildNumber, [string]$WikiText)
-    if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Invalid changelog version.' }
+    if ($BuildNumber -notmatch '^2\.0\.0\.\d{4,5}$') { throw 'Некорректная версия журнала изменений.' }
     $versionPattern = '(?m)^##[ \t]+' + [regex]::Escape($BuildNumber) + '(?:[ \t]+-[ \t]+[^\r\n]+)?[ \t]*\r?$'
-    if ([regex]::IsMatch($WikiText, $versionPattern)) { throw 'Version already exists in Wiki; inspect it manually.' }
+    if ([regex]::IsMatch($WikiText, $versionPattern)) { throw 'Версия уже есть в Wiki; проверьте её вручную.' }
     $pattern = '(?ms)^<!--[ \t]+Unreleased[ \t]+-->[ \t]*\r?\n(.*?)(?=^<!--[ \t]+Unreleased[ \t]+-->|^##[ \t]+|\z)'
     $sections = [regex]::Matches($WikiText, $pattern)
-    if ($sections.Count -ne 1) { throw 'Wiki must contain exactly one Unreleased section.' }
+    if ($sections.Count -ne 1) { throw 'В Wiki должен быть ровно один раздел Unreleased.' }
     $section = $sections[0]
     if ([regex]::IsMatch($WikiText.Substring(0, $section.Index), '(?m)^##[ \t]+')) {
-        throw 'Unreleased marker must precede all level-two sections.'
+        throw 'Маркер Unreleased должен находиться перед всеми разделами второго уровня.'
     }
     $body = [regex]::Replace($section.Groups[1].Value, '(?s)<!--.*?-->', '')
     $body = [regex]::Replace($body, '(?m)^#{3,6}[ \t]+[^\r\n]*', '').Trim()
-    if (-not $body) { throw 'Wiki Unreleased section is empty.' }
+    if (-not $body) { throw 'Раздел Unreleased в Wiki пуст.' }
     if ($WikiText.Substring($section.Index + $section.Length).Trim()) {
-        throw 'Unreleased page must not contain historical sections.'
+        throw 'Страница Unreleased не должна содержать разделы опубликованных версий.'
     }
     return $section.Groups[1].Value.Trim() + "`n"
 }
@@ -49,9 +49,9 @@ function Get-GlassChangelogPages {
     $marker = '<!-- releases -->'
     foreach ($text in @($IndexText, $SidebarText)) {
         if ([regex]::Matches($text, [regex]::Escape($marker)).Count -ne 1) {
-            throw 'Changelog navigation must contain exactly one releases marker.'
+            throw 'Навигация журнала должна содержать ровно один маркер releases.'
         }
-        if ($text.Contains("(Changelog-$BuildNumber)")) { throw 'Release already listed in Wiki.' }
+        if ($text.Contains("(Changelog-$BuildNumber)")) { throw 'Релиз уже указан в навигации Wiki.' }
     }
     $link = "[$BuildNumber](Changelog-$BuildNumber)"
     return @{

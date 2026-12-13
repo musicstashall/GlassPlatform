@@ -391,3 +391,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\release_c
 
 The test covers valid IDs, mismatched identities, non-draft responses, missing
 fields, numeric overflow, and malformed JSON. It does not perform publication.
+
+### Console language and encoding
+
+Publication prompts, progress, warnings, and explicit errors in the publisher and
+its version, creation-response, notes, and Wiki-finalization helpers are Russian.
+These five scripts use UTF-8 with BOM so Windows PowerShell 5.1 decodes Cyrillic
+correctly; preserve the BOM when editing. Comments and documentation remain English.
+Release content still comes from Wiki without translation. GitHub CLI, Git, curl,
+other child tools, and PowerShell/.NET runtime diagnostics retain their own language.
+Deletion confirmation still requires `y`; Enter refuses deletion.
