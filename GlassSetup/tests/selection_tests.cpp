@@ -18,12 +18,8 @@ int main() {
     static_assert(GlassProducts::ShouldStartOpenGlass(OpenGlassStartupState{true,false,true}));
     static_assert(GlassProducts::ShouldStartOpenGlass(OpenGlassStartupState{true,true,false})); // upgrade, stopped at wizard start — запуск разрешён, сторож DWM страхует
     static_assert(GlassProducts::ShouldStartOpenGlass(OpenGlassStartupState{true,true,true}));  // upgrade, running at wizard start
-    static_assert(GlassProducts::OpenGlassAutostartAllowed(22631));
-    static_assert(GlassProducts::OpenGlassAutostartAllowed(26100));
-    static_assert(GlassProducts::OpenGlassAutostartAllowed(0));
-    static_assert(!GlassProducts::OpenGlassAutostartAllowed(22621));
-    static_assert(!GlassProducts::OpenGlassAutostartAllowed(19045));
-    static_assert(!GlassProducts::ShouldStartOpenGlass(OpenGlassStartupState{true,false,false,false})); // older than 23H2, never start
+    // Startup safety is determined by a valid state snapshot, not an OS-build gate.
+    static_assert(!GlassProducts::ShouldStartOpenGlass(OpenGlassStartupState{false,false,false}));
     for (int bits=0;bits<16;++bits) for (bool os64:{false,true}) {
         const Selection raw{bool(bits&1),bool(bits&2),bool(bits&4),bool(bits&8)};
         const auto installed=GlassProducts::NormalizeInstall(raw,os64);

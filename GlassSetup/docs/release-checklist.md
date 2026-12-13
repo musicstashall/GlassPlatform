@@ -79,9 +79,17 @@ Upload order, partial updates, and release notes are described in
 - [ ] Controller update, Modify from Installed Apps and Settings, preservation of
       moved-window position, x64/x86 servicing, and refusal of foreign/corrupt
       controllers.
-- [ ] On build 26300, selected OG 3.0.2.3749: red card/icon/warning; other builds,
-      versions, and removal must not get a false compatibility risk. Accept all must
-      not select OG/Resources; manual selection remains available.
+- [ ] On builds 26200 and 26300, offered OG 3.0.2.3749 gets its reviewed risk
+      card/icon/warning; a 3.0.2.3749 → 3.0.2.4276 update does not inherit that risk.
+      Also verify a verified local 3.0.2.4276 offer stays safe-looking when upstream
+      version discovery is unavailable. Other builds/versions and removal get no
+      false release-specific risk. Accept all must not select OG/Resources; manual
+      selection remains available.
+- [ ] On Windows below build 22631, selected OpenGlass install/update starts when
+      the startup snapshot and paths are valid; verify the DWM guard is armed before
+      the start. The compatibility notice must not claim OpenGlass will remain
+      stopped. Active quarantine may still suppress startup; a newer version clears
+      it according to policy.
 - [ ] Fresh OG+Resources: install Resources **before** running the official EXE.
       Resources maintenance/removal also works without OG. An OG folder alone is
       not an installation.

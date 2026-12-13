@@ -73,10 +73,12 @@ visibility depends on the caller's security context.
 If a stop command has already been sent, cancellation waits for it to complete so
 a late stop cannot shut down a restored host. Setup restores only state it actually
 changed. A previously stopped service/task is not started merely because of
-cancellation. After selected OpenGlass install/update, Setup starts it if state is
-known, paths pass, and quarantine is not active. This does not automatically enable
-a disabled legacy task. For detailed vendor installer/uninstaller and trust rules,
-see [OpenGlass official install](openglass-official-install.md).
+cancellation. After selected OpenGlass install/update, Setup starts it when the
+startup snapshot is valid and paths pass; this has no Windows-build/23H2 gate. An
+active quarantine marker for the installed version suppresses the automatic start.
+Setup arms the DWM guard before launch. This does not automatically enable a disabled
+legacy task. For detailed vendor installer/uninstaller and trust rules, see
+[OpenGlass official install](openglass-official-install.md).
 
 ## Module release during servicing
 

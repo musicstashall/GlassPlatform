@@ -7,13 +7,12 @@ a=s.index('            std::wstring remoteVersion,targetVersion=')
 b=s.index('            const bool resources=',a)
 projection=s[a:b]
 h=r'''
-#include "GlassSetup/src/InstallSupport/GlassPackageRules.h"
+#include "GlassSetup/src/InstallSupport/GlassOpenGlassRelease.h"
 #include <cassert>
 #include <cwchar>
 #include <string>
 namespace GlassProducts {enum class ProductCondition {Healthy,UpdateAvailable,Damaged};}
 using Condition=GlassProducts::ProductCondition;
-namespace GlassOpenGlassRelease {bool PayloadUpdateAvailable(const std::wstring&,const std::wstring&){return false;}}
 namespace GlassReleaseClient {std::wstring Wide(const std::string& v){return {v.begin(),v.end()};}}
 struct Report {bool sourceVerified=false,installed=false,damaged=false,nativeSourceDiffers=false;
  std::wstring targetVersion,installedPackageVersion,installedPayloadVersion,remotePayloadVersion,targetPayloadVersion;};
@@ -47,6 +46,17 @@ int main(){
   releaseCatalog_.products[0]=Asset{};releaseCatalog_.products[0]->version.parts[3]=129;
   assert(Project(&r,L"settings64").action==Condition::UpdateAvailable&&!Project(&r,L"settings64").sameVersionFix);
   r.installedPackageVersion=L"unknown";assert(!Project(&r,L"settings64").sameVersionFix);
+ Report og;og.installed=true;og.sourceVerified=true;og.installedPayloadVersion=L"3.0.2.3749";
+ og.targetPayloadVersion=L"3.0.2.4276";
+ auto localUpdate=Project(&og,L"openglass");
+ assert(localUpdate.target==L"3.0.2.4276"&&localUpdate.action==Condition::UpdateAvailable);
+ assert(!GlassOpenGlassRelease::ApplyRisk(26300,localUpdate.target));
+ og.remotePayloadVersion=L"3.0.2.4276";og.targetPayloadVersion=L"3.0.2.3749";
+ auto remoteUpdate=Project(&og,L"openglass");
+ assert(remoteUpdate.target==L"3.0.2.4276"&&remoteUpdate.action==Condition::UpdateAvailable);
+ assert(!GlassOpenGlassRelease::ApplyRisk(26300,remoteUpdate.target));
+ og.remotePayloadVersion.clear();og.sourceVerified=false;
+ assert(Project(&og,L"openglass").target.empty());
 }
 '''.replace('// ACTUAL',projection)
 with tempfile.TemporaryDirectory() as d:
@@ -54,4 +64,4 @@ with tempfile.TemporaryDirectory() as d:
  subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(root),str(p),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 assert 'selectedLocal=!openGlass&&rep&&rep->sourceVerified' in s
-print('PASS: actual UI source projection preserves discovered remote metadata, latest downloadable catalog target and unavailable-source gate; verified-local classification remains separate')
+print('PASS: actual UI offer projection preserves discovered metadata; OpenGlass 3.0.2.3749 → 3.0.2.4276 is an update and risk follows the offered payload, including a verified local fallback')

@@ -200,13 +200,15 @@ not create `_tmp*.py` in the root. See
   the current user's normal style (`GlassSettings_SecureUxThemeSetupV1W`); remove
   hooks/files by uninstalling the MSI. The GlassSettings toggle installs/removes
   the MSI from `%ProgramData%\Packages\GlassPlatform\Current`.
-- **Installer OpenGlass autostart policy is `autostartAllowed && valid`** (user
-  decision 2026-11-27, superseding the 2026-11-03 rule
-  `!filesPresent || wasRunning`): selected OpenGlass starts after install and
-  update/reinstall, even if it was not running when the wizard opened. Protection
-  against repeated DWM crashes (26H2/26300.9818) is `OpenGlassDwmGuard`, not a
-  launch prohibition. The previous rule was explicitly superseded; reject proposals
-  to restore it unless the user makes a new explicit request.
+- **Installer starts selected OpenGlass when its startup snapshot is valid; there is
+  no Windows-build/23H2 launch gate** (user decision 2026-12-13, superseding the
+  2026-11-27 `autostartAllowed && valid` policy and the 2026-11-03
+  `!filesPresent || wasRunning` rule). This applies after install and update/reinstall,
+  even if OG was not running when the wizard opened. Normal snapshot/path and
+  service/task-mode checks still apply; an active DWM-guard quarantine explicitly
+  suppresses automatic start. The guard is armed before launch. Older-Windows
+  compatibility text is advisory and must not claim OG will not start.
+  Do not restore an OS-build gate without a new explicit user decision.
 
 ## DWM crash guard (`OpenGlassDwmGuard`) — agent summary
 
