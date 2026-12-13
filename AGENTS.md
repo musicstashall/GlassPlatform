@@ -1,6 +1,17 @@
 # AGENTS — GlassProject
 
-Response language: **Russian**.
+## Language and documentation gate
+
+**User-facing conversation: Russian. Documentation: English.** Before creating or
+editing documentation, read [the documentation standard](contributing/documentation.md).
+This includes READMEs, technical documents, agent instructions, and skills. The
+language of existing text is not an exception. Do not bulk-translate unrelated
+legacy content. Preserve justified literals, paths, and existing URL anchors.
+Before commit and merge, review changed prose for English separately from UTF-8
+and run `python3 contributing/check_documentation.py` (use `--base <merge-base-sha>`
+for the full PR). Report exceptions and unchecked sources honestly. Local shared
+symlink connections must be audited by a local agent; cloud agents must not claim
+that inaccessible local rules were checked.
 
 ## Arena cloud branch
 
@@ -20,44 +31,20 @@ automatically deleted by this rule.
 
 ## Required preparation before every merge
 
-Before **any** PR merge, without waiting for a user reminder:
-
-**Exception for non-code PRs:** if the entire final diff contains only
-documentation, skills, instructions, or other non-code files and does not change
-product/build/installation/publishing behavior, then on the user's first request to
-merge, perform the merge **without a changelog entry and without asking separately
-to approve its omission**. Pre-merge cleanup, checks, and pushing changes remain
-required as usual. Judge the entire diff by its content; mixed PRs containing code
-are not covered. This exception takes precedence over the changelog gate below.
-
-**Changelog gate:** after user acceptance, when preparing to merge, follow
-[glass-changelog](contributing/skills/glass-changelog/SKILL.md): draft the final
-Unreleased text, show it to the user, and obtain explicit approval **before writing
-to the Wiki and before merging**. Merge approval does not approve the wording. This
-step is always required for bug fixes/refactors; if there is no user-facing result
-to record, get approval to omit an entry rather than filling the changelog with
-internal work.
-
-1. Review the complete branch diff against its base. Remove temporary files,
-   one-off scripts, preview mockups, plans, step logs, intermediate reports, and
-   other work artifacts created during the task — including ignored files. Do not
-   remove user data, working application resources, or permanent tests.
-2. Stop temporary previews started by the agent and remove their artifacts. Do not
-   start or stop the platform as part of cleanup.
-3. Remove temporary/excess diagnostics, debugging workarounds, and experimental
-   code. Keep required security checks, error messages, and normal logs.
-4. Bring current documentation into line with final behavior. Remove obsolete plans,
-   descriptions of intermediate implementations, and agent work history; preserve
-   architectural decisions, instructions, and honest testing limitations.
-5. Run applicable checks and `git diff --check`; inspect the change set and PR/CI
-   status. Never report checks that were not run or did not pass as successful.
-6. Commit and push cleanup to the current branch. **Only then** perform a merge
-   authorized by the user. Report cleanup, checks, and merge results. Do not modify
-   unrelated files or silently bypass merge blocks.
+For every PR creation, merge preparation, or merge request, **reread from disk**
+the shared [glass-merge](contributing/skills/glass-merge/SKILL.md) before acting.
+It is the only canonical local/cloud procedure: full diff, Unreleased gate,
+cleanup/documentation, checks/commit/push, PR/CI, pre-merge report, authorized merge,
+and MERGED verification. Do not merge with open mandatory gates. A merge request
+is not text approval for a code/mixed PR. Entirely non-code PRs use the skill's
+exception: no entry or omission approval, but cleanup and checks still apply.
+If a local entry point is unavailable, read the canonical tracked file directly.
+Ignored agent directories may contain shared-skill symlinks and local instructions;
+their absence in a clone neither cancels shared rules nor requires ignore changes.
 
 ## Reading order
 
-1. [CLAUDE.md](CLAUDE.md) — rules, anti-patterns, workflow (local; path mirror below)
+1. [CLAUDE.md](CLAUDE.md) — local rules if available; always read tracked shared rules regardless of local entry points.
 2. [ARCHITECTURE.md](ARCHITECTURE.md) — processes, mutexes/events, InjectMap, peer-DLL linking
 3. Module index — project-directory README (see [Modules](#modules))
 4. GlassCompat unload:
@@ -128,12 +115,9 @@ All AI agents must follow the tracked
 latest published-build boundary, select and group final results, avoid duplicating
 released work, and keep internal activity out of the changelog.
 
-- After accepted bug-fix/refactoring work, prepare an appropriate result when
-  preparing to merge. **Any entry or meaning-level edit requires approval of the
-  exact text from the user.**
-- Do not write entries during intermediate work. First acceptance, then propose,
-  approve, and write. Code/merge approval is not text approval. If wording is not
-  approved, ask and defer the merge.
+- [glass-merge](contributing/skills/glass-merge/SKILL.md) alone determines entry,
+  omission, and approval gates. Use glass-changelog to select and approve exact
+  text; never edit Wiki without text approval.
 - Wiki `Changelog.md` is an index. Entries go only on the separate
   `Changelog-Unreleased.md` page after `<!-- Unreleased -->`. Released versions use
   separate `Changelog-<version>.md` pages; do not create these early or edit them
@@ -166,7 +150,7 @@ not in the temporary folder.
 
 One-off scripts belong only in `.claude/tmp/` and must be removed after the task. Do
 not create `_tmp*.py` in the root. See
-[contributing/repo-hygiene.md](contributing/repo-hygiene.md).
+the cleanup rules in [glass-merge](contributing/skills/glass-merge/SKILL.md).
 
 ## Do not touch without an explicit request
 
@@ -283,6 +267,8 @@ enable a disabled service/task as a side effect.
 ## Project skills
 
 Shared tracked skills (read by all agents, regardless of IDE):
+
+- [glass-merge](contributing/skills/glass-merge/SKILL.md) — mandatory PR and merge gates.
 
 - [glass-changelog](contributing/skills/glass-changelog/SKILL.md) — Unreleased,
   merge-time approval, and pre-release audit.
