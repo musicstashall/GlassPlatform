@@ -201,7 +201,13 @@ validated content becomes the release description, with headings and bullets
 preserved. There is no separate summary file and no fixed bullet-count limit.
 There is no root CHANGELOG file; the README links to the Wiki index.
 
-Interactive run (enter either `134` or `2.0.0.0134`):
+Interactive run: the default version is read from `Build\GlassBundleBuildNumber.txt`
+(the bundle counter, not a per-project `BuildNumber.txt`). Press Enter to accept
+or type a replacement build, such as `136` or `2.0.0.0136`, and press Enter.
+Ctrl+C cancels. This is the only prompt; after checks, publication proceeds without
+requiring the full tag again. The counter file is never changed by publication.
+A missing/invalid counter fails with a clear error; provide `-BuildNumber` explicitly
+for an existing signed bundle when the local counter is unavailable.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\scripts\Publish-GlassBundle.ps1
@@ -221,6 +227,9 @@ current `HEAD`. Other paths and a commit can be specified explicitly:
     -PackageDirectory D:\Releases\0134 -TargetCommit <full-commit-hash>
 ```
 
+An explicit `-BuildNumber` skips interactive confirmation entirely. `-CheckOnly`
+never prompts: it uses the explicit number or the bundle counter and never publishes.
+
 The entered number does **not** change file versions. Glass, GlassSettings, and
 Symbols MSI versions must numerically match it; Resources and Setup FileVersion
 are checked/read independently. All seven MSIs and `GlassSetup.exe` are required.
@@ -239,8 +248,7 @@ a link to the version's Wiki page, and a comparison with the highest published
 bundle version preceding the new one (not API response order). The script does not
 select key points, truncate the description, or read a local summary file. The
 package-version table is not generated; exact versions and hashes remain in
-`version.json`. The script shows the complete prepared notes and asks for the
-full tag as confirmation. It creates a **draft**, uploads eight files and then
+`version.json`. The script shows the complete prepared notes. It creates a **draft**, uploads eight files and then
 `version.json`, downloads them back, verifies SHA-256, and only then publishes the
 release as Latest. OpenGlass and SecureUxTheme installers are not uploaded to our
 bundle; links to the authors' official releases remain in the notes. Do not
@@ -325,3 +333,14 @@ empty/duplicate sections, pages, links, warnings, and Unicode without network or
 publication. Portable source-contract checks:
 `python3 GlassSetup/tests/publish_bundle_contract_test.py`. These do not replace a
 real `-CheckOnly` run on Windows with signed MSIs.
+
+### Offline version-selection test
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\publish_version_tests.ps1
+```
+
+This checks numeric/full-version normalization, bounds, missing/invalid bundle
+counters, and read-only counter access. Source-contract tests additionally check
+that only one prompt exists and is skipped for explicit numbers and CheckOnly.
+The interactive Enter/override flow still requires validation on Windows.

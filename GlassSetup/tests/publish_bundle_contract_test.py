@@ -18,6 +18,23 @@ class PublishBundleContract(unittest.TestCase):
                 self.assertLess(source.index("$ErrorActionPreference = 'Stop'"),
                                 source.index('$PackageDirectory = Join-Path'))
 
+    def test_version_default_and_single_prompt(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        self.assertIn("$PSBoundParameters.ContainsKey('BuildNumber')", source)
+        self.assertIn('Read-GlassPublishCounter -Root $root', source)
+        self.assertEqual(source.count('Read-Host'), 1)
+        prompt = source.index('$answer = Read-Host')
+        self.assertLess(source.index('if (-not $CheckOnly)'), prompt)
+        self.assertIn('if (-not [string]::IsNullOrWhiteSpace($answer))', source)
+        self.assertNotIn('Publication cancelled.', source)
+        self.assertNotIn('Type $tag', source)
+        helper = (ROOT / 'GlassSetup/scripts/PublishVersion.ps1').read_text()
+        helper.encode('ascii')
+        self.assertIn('GlassBundleBuildNumber.txt', helper)
+        self.assertNotIn('WriteAllText', helper)
+        self.assertNotIn('Set-Content', helper)
+        self.assertIn('65535', helper)
+
     def test_unreleased_contract(self):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         pattern = re.search(r"\$pattern = '([^']*)'", helper)[1].replace(r'\z', r'\Z')

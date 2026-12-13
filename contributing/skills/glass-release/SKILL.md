@@ -88,7 +88,7 @@ Complete the documentation review above, then:
    against the target commit and last published tag (Step 5). Identify reverted,
    regressed, or changed outcomes. Obtain approval for text changes; do not publish
    with unresolved discrepancies.
-2. Confirm the release number if unspecified. It must match existing artifacts,
+2. Use the bundle counter default or specify the release number. It must match existing artifacts,
    not be chosen to bypass an existing-tag error. Do not change versions or rebuild
    just to publish.
 3. Confirm Windows checks of the ready, signed bundle were performed. Otherwise
@@ -108,7 +108,12 @@ run `-CheckOnly`, then the same invocation without that flag. Parameters include
 is copied into the release body without summarization or a 2–5 bullet limit.
 The interactive form is `powershell -NoProfile -ExecutionPolicy Bypass -File ...`.
 
-Confirm the displayed full tag only if it matches the request.
+Without `-BuildNumber`, the script reads `Build\GlassBundleBuildNumber.txt` and
+prompts once: Enter accepts the displayed version; a typed build/full version
+replaces it. Explicit `-BuildNumber` skips confirmation. `-CheckOnly` never prompts
+and uses the counter when no number is supplied. There is no later full-tag prompt.
+The script never writes the counter and still rejects artifact/version mismatches.
+Review the selected version and use Ctrl+C to cancel before publication.
 Defaults are `Build\GlassSetup\Release` for artifacts and HEAD for the commit.
 
 ## Do not perform publication steps manually
