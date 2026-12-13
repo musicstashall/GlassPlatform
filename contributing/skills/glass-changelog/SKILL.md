@@ -8,6 +8,16 @@ description: Shared Unreleased maintenance, release boundaries, outcome selectio
 Applies to local and cloud agents, every IDE, and every module. These are permanent
 instructions, not a task-specific plan.
 
+## Documentation language prerequisite
+
+Before creating or editing documentation, read the shared
+[documentation standard](../../documentation.md). Chat replies are Russian;
+documentation and skill prose are English. Before committing, review new prose
+and run `python3 contributing/check_documentation.py`; before merging, repeat it
+with `--base <merge-base-sha>` for the full PR. UTF-8 is not a language check.
+Report justified exceptions and unavailable sources; do not claim that cloud
+inspection verified local-only symlink targets. Do not bulk-translate legacy files.
+
 ## Enter through the merge procedure
 
 For a PR or merge request, first reread [glass-merge](../glass-merge/SKILL.md).

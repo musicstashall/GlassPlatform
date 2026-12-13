@@ -10,6 +10,16 @@ version is tracked here in Git; local symlinks are entry points only. Do not
 modify those connections or create independent copies of the rules. If a local
 skill is unavailable, read this file directly rather than acting from memory.
 
+## Documentation language prerequisite
+
+Before creating or editing documentation, read the shared
+[documentation standard](../../documentation.md). Chat replies are Russian;
+documentation and skill prose are English. Before committing, review new prose
+and run `python3 contributing/check_documentation.py`; before merging, repeat it
+with `--base <merge-base-sha>` for the full PR. UTF-8 is not a language check.
+Report justified exceptions and unavailable sources; do not claim that cloud
+inspection verified local-only symlink targets. Do not bulk-translate legacy files.
+
 ## When to read and what is authorized
 
 **On every request to create a PR, prepare a merge, merge, or create and merge a
@@ -92,7 +102,7 @@ Without waiting for a reminder:
 ## 4. Checks, persistence, and PR
 
 - Run checks applicable to the diff and `git diff --check`, including the whole
-  PR. For documentation, check UTF-8, links, and rule consistency. For code, run
+  PR. For documentation, check English prose, justified exceptions, UTF-8, links, and rule consistency. For code, run
   relevant tests and available builds. A source-contract test is not Windows/GUI validation.
 - Fix relevant failures. Do not mask command failure exit codes. Report skipped
   checks and reasons. If the impact of a failure on merge safety is unknown,
@@ -115,7 +125,8 @@ Briefly tell the user (this is not another request for merge permission):
 - entire-diff category: non-code, code, or mixed;
 - Unreleased basis: approved text saved to Wiki, approved omission, non-code
   exception, or explicit user exclusion;
-- cleanup, documentation, checks, push results, and current CI status;
+- cleanup, changed documentation scope, English review/helper results and exceptions,
+  other checks, push results, and current CI status;
 - known limitations and outstanding checks.
 
 If any mandatory gate remains open, **do not merge**. Report verifiable facts, not

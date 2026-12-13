@@ -1,6 +1,17 @@
 # AGENTS — GlassProject
 
-Язык ответов: **русский**.
+## Language and documentation gate
+
+**User-facing conversation: Russian. Documentation: English.** Before creating or
+editing documentation, read [the documentation standard](contributing/documentation.md).
+This includes READMEs, technical documents, agent instructions, and skills. The
+language of existing text is not an exception. Do not bulk-translate unrelated
+legacy content. Preserve justified literals, paths, and existing URL anchors.
+Before commit and merge, review changed prose for English separately from UTF-8
+and run `python3 contributing/check_documentation.py` (use `--base <merge-base-sha>`
+for the full PR). Report exceptions and unchecked sources honestly. Local shared
+symlink connections must be audited by a local agent; cloud agents must not claim
+that inaccessible local rules were checked.
 
 ## Облачная ветка Arena
 
@@ -10,21 +21,20 @@
 
 ## Обязательная подготовка перед каждым слиянием
 
-При каждом запросе создания PR, подготовки или выполнения слияния **до действий
-перечитать с диска** общий скилл [glass-merge](contributing/skills/glass-merge/SKILL.md).
-Это единственная каноническая процедура для локальных и облачных агентов:
-весь diff → ворота Unreleased → очистка/документация → проверки/commit/push →
-PR/CI → предслиятельный отчёт → разрешённое слияние → подтверждение MERGED.
-Не выполнять merge, пока обязательные ворота не закрыты. Запрос слияния не заменяет
-согласование текста для кодового/смешанного PR. Для полностью некодового PR действует
-исключение скилла: без записи и без согласования её отсутствия, но с очисткой и проверками.
-Если локальная точка подключения недоступна, читать канонический файл напрямую.
-Игнорируемые каталоги агентов могут содержать симлинки общих скиллов и локальные
-инструкции; их отсутствие в клоне не отменяет общие правила и не требует менять ignore.
+For every PR creation, merge preparation, or merge request, **reread from disk**
+the shared [glass-merge](contributing/skills/glass-merge/SKILL.md) before acting.
+It is the only canonical local/cloud procedure: full diff, Unreleased gate,
+cleanup/documentation, checks/commit/push, PR/CI, pre-merge report, authorized merge,
+and MERGED verification. Do not merge with open mandatory gates. A merge request
+is not text approval for a code/mixed PR. Entirely non-code PRs use the skill's
+exception: no entry or omission approval, but cleanup and checks still apply.
+If a local entry point is unavailable, read the canonical tracked file directly.
+Ignored agent directories may contain shared-skill symlinks and local instructions;
+their absence in a clone neither cancels shared rules nor requires ignore changes.
 
 ## Порядок чтения
 
-1. [CLAUDE.md](CLAUDE.md) — локальные правила через существующее подключение, если доступны; общие правила и скиллы читать из Git независимо от наличия этого файла
+1. [CLAUDE.md](CLAUDE.md) — local rules through existing connections, if available; read shared tracked rules and skills whether or not this file is present.
 2. [ARCHITECTURE.md](ARCHITECTURE.md) — процессы, mutex/events, InjectMap, линковка peer DLL
 3. Индекс модулей — README в каталоге проекта (см. [Модули](#модули))
 4. Выгрузка GlassCompat: [GlassCompat/docs/GlassCompat-unload.md](GlassCompat/docs/GlassCompat-unload.md) — **не ломать** path=1 vs BlockList
@@ -88,9 +98,9 @@ https://glass-platform.ru/docs.html**. Расхождения Wiki/сайта п
 границу последнего опубликованного билда, отобрать и сгруппировать итоговые
 изменения, не повторить уже выпущенное и не засорить журнал внутренними действиями.
 
-- Решение о записи, её отсутствии и согласовании перед слиянием — только по
-  [glass-merge](contributing/skills/glass-merge/SKILL.md). Правила отбора и точного
-  согласования текста — в glass-changelog. Не менять Wiki без согласования текста.
+- Only [glass-merge](contributing/skills/glass-merge/SKILL.md) determines entry,
+  omission, and approval gates before merging. Content selection and exact-text
+  approval follow glass-changelog. Never change Wiki without text approval.
 - `Changelog.md` в Wiki — оглавление. Записи — только на отдельной странице
   `Changelog-Unreleased.md` после маркера `<!-- Unreleased -->`. Выпущенные версии — отдельные
   `Changelog-<версия>.md`; не создавать их заранее и без запроса не менять.
@@ -157,7 +167,7 @@ https://glass-platform.ru/docs.html**. Расхождения Wiki/сайта п
 ## Скиллы проекта
 
 Общие отслеживаемые скиллы (читать всем агентам независимо от IDE):
-- [glass-merge](contributing/skills/glass-merge/SKILL.md) — обязательная процедура PR и слияния;
+- [glass-merge](contributing/skills/glass-merge/SKILL.md) — mandatory PR and merge procedure;
 - [glass-changelog](contributing/skills/glass-changelog/SKILL.md) — Unreleased,
   согласование при слиянии и аудит перед каждым выпуском;
 - [glass-release](contributing/skills/glass-release/SKILL.md) — публикация локальным

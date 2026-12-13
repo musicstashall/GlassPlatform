@@ -1,5 +1,13 @@
 # Рабочий процесс
 
+## Before editing documentation
+
+Read [the documentation standard](documentation.md) before creating or rewriting
+any documentation or skill. Conversation remains Russian; documentation prose is
+English. Existing non-English text does not authorize new non-English prose.
+Review changed lines before commit, run the documented language helper, and report
+exceptions. Do not translate unrelated legacy files or modify local symlink setups.
+
 ## Рабочий процесс
 
 **Стиль взаимодействия: сначала согласование — потом выполнение.**
@@ -10,15 +18,15 @@
 
 Исключение: мелкие очевидные правки (опечатки, однострочные фиксы) можно вносить без предварительного согласования, если это явно следует из контекста.
 
-### PR и слияние
+### PRs and merging
 
-По каждому запросу PR, подготовки или выполнения слияния сначала перечитать
-[glass-merge](skills/glass-merge/SKILL.md) — единственную общую процедуру для всех
-агентов. Прямой запрос слияния не требует повторного подтверждения самого намерения
-слить и имеет приоритет над общим согласованием плана выше, но не отменяет ворота
-Unreleased, очистку и проверки. Запрос только PR не разрешает слияние.
-Порядок согласования записи/её отсутствия, некодовое исключение, проверка всего diff
-и обязательный отчёт до merge определяются только этим скиллом, не локальными копиями.
+For every PR, merge-preparation, or merge request, first reread
+[glass-merge](skills/glass-merge/SKILL.md), the only shared procedure for all agents.
+An explicit merge request needs no repeated confirmation of the intent to merge
+and overrides generic plan approval above, but does not waive Unreleased gates,
+cleanup, or checks. A PR-only request does not authorize merging. Entry/omission
+approval, the non-code exception, full-diff review, and the mandatory pre-merge
+report are defined only by that skill, not by local copies.
 
 ### Организация работы с файлами
 

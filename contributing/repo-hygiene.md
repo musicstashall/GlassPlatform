@@ -23,9 +23,9 @@
 ## Перед слиянием
 
 Очистка ветки обязательна перед каждым слиянием без напоминания пользователя.
-Полная последовательность, ворота Unreleased и некодовое исключение определены
-только в [glass-merge](skills/glass-merge/SKILL.md); перечитать его до действий
-с PR. Эта страница описывает правила файловой гигиены, не заменяет процедуру merge.
+Only [glass-merge](skills/glass-merge/SKILL.md) defines the full sequence,
+Unreleased gates, and non-code exception; reread it before PR operations.
+This page covers file hygiene and does not replace the merge procedure.
 Проверять нужно и коммитируемый diff, и созданные агентом игнорируемые артефакты:
 временные предпросмотры, скрипты, планы и историю шагов. Документация описывает
 итоговое поведение, а не последовательность работы агента. Временную диагностику

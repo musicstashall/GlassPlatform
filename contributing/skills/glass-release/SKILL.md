@@ -11,6 +11,16 @@ Apply this skill when the user explicitly requests publication of an already-bui
 bundle. Merging a PR does not authorize publication. PR and merge procedures
 belong exclusively to [glass-merge](../glass-merge/SKILL.md); this skill does not replace its gates.
 
+## Documentation language prerequisite
+
+Before creating or editing documentation, read the shared
+[documentation standard](../../documentation.md). Chat replies are Russian;
+documentation and skill prose are English. Before committing, review new prose
+and run `python3 contributing/check_documentation.py`; before merging, repeat it
+with `--base <merge-base-sha>` for the full PR. UTF-8 is not a language check.
+Report justified exceptions and unavailable sources; do not claim that cloud
+inspection verified local-only symlink targets. Do not bulk-translate legacy files.
+
 ## Mandatory documentation review before every publication
 
 Complete this review **before publication**, not after release. It applies to all
