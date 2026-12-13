@@ -112,6 +112,8 @@ Without `-BuildNumber`, the script reads `Build\GlassBundleBuildNumber.txt` and
 prompts once: Enter accepts the displayed version; a typed build/full version
 replaces it. Explicit `-BuildNumber` skips confirmation. `-CheckOnly` never prompts
 and uses the counter when no number is supplied. There is no later full-tag prompt.
+Exception: replacing an existing draft or published release requires a separate
+destructive confirmation after all checks; Enter/default refuses deletion.
 The script never writes the counter and still rejects artifact/version mismatches.
 Review the selected version and use Ctrl+C to cancel before publication.
 Defaults are `Build\GlassSetup\Release` for artifacts and HEAD for the commit.
@@ -124,8 +126,12 @@ upload-order, and automated-publication details. Do not create drafts/tags with
 SHA-256, clean-tree, or Wiki checks. Do not build/sign artifacts or start/stop the
 platform. Do not move changelog content manually: after publication the script
 creates `Changelog-<version>.md`, clears `Changelog-Unreleased.md`, and updates
-navigation in one commit. Never overwrite an old release, delete tags, or use
-clobber/force. CheckOnly is not publication.
+navigation in one commit. Do not manually overwrite releases, delete tags, or use clobber/force.
+The script can replace an existing draft or published release only after a separate
+explicit `y` confirmation. Explain that the release and all assets are permanently
+deleted before recreation; a later failure can leave no release. Never auto-answer
+this destructive prompt without explicit authorization for the exact release.
+CheckOnly is not publication and never deletes anything.
 
 ## Failures and completion
 
@@ -150,3 +156,20 @@ artifacts and necessary logs.
 
 Full Windows execution steps are in the local-only skill:
 [glass-release-local](../../../.kilo/skills/glass-release-local/SKILL.md).
+
+## Replacing an existing release
+
+The script resolves drafts by ID through the release list (tag lookup may return
+404 for drafts). It checks the new signed artifacts and Wiki text before offering
+deletion, rechecks the release snapshot before deleting, and retains Git tags.
+An existing tag must point to TargetCommit; otherwise stop rather than retagging.
+The version counter is not incremented. New releases must still be newer than
+existing ones; an explicitly confirmed replacement may reuse an older version.
+
+If the version Wiki page already exists, replacement uses that page as the notes
+source and leaves it and Unreleased unchanged. Otherwise it uses Unreleased and
+finalizes Wiki after publication as usual. A version page without a matching release or verified retained tag requires manual
+inspection. A retained tag with the correct commit can be reused after failed
+recreation, without moving the tag or consuming unrelated Unreleased changes.
+After a failure, inspect release state before retrying. Deletion is not atomic
+with recreation or upload and has no automatic rollback.

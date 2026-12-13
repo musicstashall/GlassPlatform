@@ -204,7 +204,7 @@ There is no root CHANGELOG file; the README links to the Wiki index.
 Interactive run: the default version is read from `Build\GlassBundleBuildNumber.txt`
 (the bundle counter, not a per-project `BuildNumber.txt`). Press Enter to accept
 or type a replacement build, such as `136` or `2.0.0.0136`, and press Enter.
-Ctrl+C cancels. This is the only prompt; after checks, publication proceeds without
+Ctrl+C cancels. This is the only prompt for a new release; after checks, publication proceeds without
 requiring the full tag again. The counter file is never changed by publication.
 A missing/invalid counter fails with a clear error; provide `-BuildNumber` explicitly
 for an existing signed bundle when the local counter is unavailable.
@@ -238,7 +238,8 @@ pinned thumbprint from `docs/signing.md`. When the official certificate changes,
 update the script's thumbprint together with the documentation.
 
 Before upload, the script reads the current Wiki through a temporary Git clone,
-checks that Unreleased is nonempty and the selected version page does not exist,
+checks nonempty Unreleased for a new release, or uses the existing version page
+when replacing/recreating the matching release,
 and reports the verified Wiki revision and a recovery command. A missing
 page/section, access error, or empty/invalid Unreleased content stops publication before creating a
 draft. `-CheckOnly` does not change the Wiki or releases.
@@ -289,11 +290,11 @@ publication or if upload/file validation fails, Unreleased remains untouched. If
 the publication command returns a network error, first check GitHub to see whether
 the release became public; do not blindly retry.
 
-The script does not overwrite existing tags/releases; the version must be newer
+The script never moves or deletes Git tags. New-release versions must be newer
 than existing releases. If an error occurs after creating the draft, it remains on
-GitHub for manual review; a retry stops on the existing tag/release. If the final
-publication command ends with a network error, also check whether the release is
-already public. The script does not automatically delete a release/tag.
+GitHub for review; a retry detects it and offers deletion only after explicit
+confirmation. If the final publication command ends with a network error, also
+check whether the release is already public. The script never deletes a Git tag.
 `-CheckOnly` performs local checks and GitHub read requests, but creates no tag or
 release and uploads no files. The script does not replace manual Windows
 acceptance.
@@ -344,3 +345,31 @@ This checks numeric/full-version normalization, bounds, missing/invalid bundle
 counters, and read-only counter access. Source-contract tests additionally check
 that only one prompt exists and is skipped for explicit numbers and CheckOnly.
 The interactive Enter/override flow still requires validation on Windows.
+
+### Confirmed replacement of a draft or published release
+
+If the selected version already has a draft or published GitHub release, the
+script reports its URL, draft state, and asset count. It validates the new signed
+bundle, versions, Wiki notes, and hashes before requesting deletion. Answer `y`
+to delete that release **and all its assets** and continue normal publication;
+Enter or any other answer cancels without deleting. Explicit BuildNumber does not
+waive this destructive confirmation. CheckOnly reports the replacement candidate
+but never asks for deletion and never deletes, uploads, or publishes anything.
+
+Deletion is irreversible and is not atomic with creation/upload. If a later step
+fails, the old release and assets are not automatically restored. A subsequent
+run must inspect the new draft/release state first. The script rejects changes
+to the release snapshot between validation and deletion. A network error during
+deletion may leave remote state uncertain; inspect GitHub before retrying.
+
+Git tags are retained. If a tag exists, it must resolve to the selected TargetCommit;
+the script refuses to move/delete a mismatched tag. A retained tag without a release may be reused only when its commit matches, which
+allows retry after deletion followed by failed recreation. A replacement may reuse its existing version, including
+an older published version; comparison links still use the preceding published version. Replacing an older
+version does not mark it Latest when a newer published numeric bundle exists.
+
+For a matching release with an existing Wiki version page, that page supplies the
+full notes; the page and Unreleased remain unchanged. If no version page exists,
+Unreleased remains the source and is finalized after publication. A version page
+without a matching release or verified retained tag is not silently consumed. Draft lookup uses the release
+list and numeric ID because GitHub tag lookup can return 404 for an unpublished draft.
