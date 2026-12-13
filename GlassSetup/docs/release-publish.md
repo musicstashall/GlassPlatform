@@ -373,3 +373,21 @@ full notes; the page and Unreleased remain unchanged. If no version page exists,
 Unreleased remains the source and is finalized after publication. A version page
 without a matching release or verified retained tag is not silently consumed. Draft lookup uses the release
 list and numeric ID because GitHub tag lookup can return 404 for an unpublished draft.
+
+### Draft creation response
+
+Creation uses `POST /repos/{owner}/{repo}/releases` and obtains the numeric release
+ID directly from that response, not from a subsequent list or tag lookup. This
+avoids depending on list freshness immediately after a same-tag deletion/recreation.
+Before uploading assets, the script validates the ID, exact tag, target commit,
+and boolean draft state. A malformed or mismatched response stops uploads and
+leaves remote state for inspection; never retry creation blindly after an API error.
+
+Offline validation test (Windows PowerShell):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\GlassSetup\tests\release_creation_tests.ps1
+```
+
+The test covers valid IDs, mismatched identities, non-draft responses, missing
+fields, numeric overflow, and malformed JSON. It does not perform publication.

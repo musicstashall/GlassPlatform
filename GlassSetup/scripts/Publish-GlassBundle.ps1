@@ -198,6 +198,19 @@ try {
     $allFiles = @($files) + @('version.json')
     $hashes = @{}
     foreach ($file in $allFiles) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $work $file) -Algorithm SHA256).Hash }
+    # Create and capture the draft in one request. Listing immediately afterwards
+    # can return stale results, especially after deleting a release with the same tag.
+    . (Join-Path $PSScriptRoot 'ReleaseCreation.ps1')
+    $requestPath = Join-Path $work 'create-release.json'
+    $request = @{
+        tag_name = $tag
+        target_commitish = $sha
+        name = "GlassPlatform $BuildNumber"
+        body = $notes
+        draft = $true
+        prerelease = $false
+    } | ConvertTo-Json -Depth 10
+    [IO.File]::WriteAllText($requestPath, $request, [Text.UTF8Encoding]::new($false))
     if ($CheckOnly) { Write-Host 'Checks passed. Nothing deleted, uploaded or published.'; return }
     if ($null -ne $replacement) {
         Write-Warning "DELETE release $tag (ID $($replacement.id)), including ALL $(@($replacement.assets).Count) assets. Deletion cannot be undone. A failure afterwards may leave no release. Git tag is retained."
@@ -210,11 +223,11 @@ try {
         Invoke-Gh @('api',"repos/$repo/releases/$($replacement.id)",'--method','DELETE') | Out-Host
         Write-Warning "Old release deleted. If creation/upload fails, rerun after inspecting GitHub; deleted assets cannot be restored automatically."
     }
-    Invoke-Gh @('release','create',$tag,'--repo',$repo,'--target',$sha,'--draft','--title',"GlassPlatform $BuildNumber",'--notes-file',$notesPath) | Out-Host
+    $createdResponse = Invoke-Gh @('api',"repos/$repo/releases",'--method','POST','--input',$requestPath)
     $created = $true
-    $newRelease = Get-ExistingRelease -TagName $tag
-    if ($null -eq $newRelease -or -not $newRelease.draft) { throw 'Cannot resolve the newly created draft safely.' }
+    $newRelease = Read-GlassCreatedRelease -Json ($createdResponse -join "`n") -TagName $tag -TargetCommit $sha
     $releaseId = [long]$newRelease.id
+    Write-Host "Created draft release ID: $releaseId"
     $responsePath = Join-Path $work 'upload-response.json'
     $uploadPaths = @($snapshotPaths) + @($manifestPath)
     # The catalog must be the last uploaded asset.

@@ -43,16 +43,33 @@ class PublishBundleContract(unittest.TestCase):
         self.assertLess(source.index('$confirmDelete = Read-Host'), delete)
         self.assertLess(source.index("$confirmDelete.Trim() -ine 'y'"), delete)
         self.assertLess(source.index('-cne $replacementSnapshot'), delete)
-        self.assertLess(delete, source.index("Invoke-Gh @('release','create'"))
+        self.assertLess(delete, source.index("'--method','POST'"))
         self.assertIn('$null -eq $replacement -and -not $hasExistingTag -and $existing -match', source)
         self.assertIn('[version]$Matches[1] -lt $version', source)
         self.assertIn('Existing tag points to a different commit', source)
         self.assertNotIn('git/refs/tags/', source)
         self.assertNotIn("'--cleanup-tag'", source)
-        self.assertIn('$newRelease = Get-ExistingRelease -TagName $tag', source)
+        self.assertNotIn('$newRelease = Get-ExistingRelease -TagName $tag', source)
+        self.assertIn('$newRelease = Read-GlassCreatedRelease', source)
         self.assertNotIn('"repos/$repo/releases/tags/$tag"', source)
         self.assertIn('if ($reuseWikiPage)', source)
         self.assertIn('Existing version Wiki page retained; Unreleased unchanged.', source)
+
+    def test_draft_id_comes_from_creation_response(self):
+        source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
+        start = source.index("'--method','POST'")
+        end = source.index('$responsePath =', start)
+        creation = source[start:end]
+        self.assertNotIn('Get-ExistingRelease', creation)
+        self.assertIn('-Json ($createdResponse -join', creation)
+        self.assertIn('$releaseId = [long]$newRelease.id', creation)
+        self.assertIn('body = $notes', source)
+        self.assertIn('target_commitish = $sha', source)
+        helper = (ROOT / 'GlassSetup/scripts/ReleaseCreation.ps1').read_text()
+        helper.encode('ascii')
+        for check in ('$release.tag_name -cne $TagName', '$release.target_commitish -cne $TargetCommit',
+                      '$release.draft -isnot [bool]', '[long]::Parse', "'^[1-9][0-9]*$'"):
+            self.assertIn(check, helper)
 
     def test_unreleased_contract(self):
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
@@ -111,7 +128,7 @@ class PublishBundleContract(unittest.TestCase):
         for value in ('"Changelog-$BuildNumber.md"', "'Changelog-Unreleased.md'", "'Changelog.md'", "'_Sidebar.md'", '<!-- releases -->'):
             self.assertIn(value, helper)
         publisher = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text()
-        self.assertLess(publisher.index('$null = Get-GlassChangelogPages'), publisher.index("Invoke-Gh @('release','create'"))
+        self.assertLess(publisher.index('$null = Get-GlassChangelogPages'), publisher.index("'--method','POST'"))
         finalizer = (ROOT / 'GlassSetup/scripts/Complete-GlassChangelog.ps1').read_text()
         self.assertLess(finalizer.index('$head -ne $ExpectedWikiRevision'), finalizer.index('[IO.File]::WriteAllText'))
         self.assertIn('refusing overwrite', finalizer)
@@ -129,7 +146,7 @@ class PublishBundleContract(unittest.TestCase):
         self.assertNotIn("'push'", source)
         check = source.index('$notes = Get-GlassReleaseNotes')
         self.assertLess(check, source.index('if ($CheckOnly)'))
-        self.assertLess(check, source.index("Invoke-Gh @('release','create'"))
+        self.assertLess(check, source.index("'--method','POST'"))
         helper = (ROOT / 'GlassSetup/scripts/ReleaseNotes.ps1').read_text()
         helper.encode('ascii')
         self.assertIn('/wiki/Changelog-$BuildNumber', helper)
@@ -172,7 +189,7 @@ class PublishBundleContract(unittest.TestCase):
         source = (ROOT / 'GlassSetup/scripts/Publish-GlassBundle.ps1').read_text(encoding='utf-8')
         source.encode('ascii')  # Windows PowerShell 5.1 without BOM
         for text in ('-Mode Verify -Policy Require', '-RequireFiles',
-                     "'--draft'", "'--draft=false'", '[switch]$CheckOnly',
+                     'draft = $true', "'--draft=false'", '[switch]$CheckOnly',
                      'Bundle/MSI version mismatch', 'Get-FileHash',
                      'already exists', 'Working tree must be clean',
                      'New-ReleaseCatalog.ps1', 'Get-GlassReleaseNotes'):
