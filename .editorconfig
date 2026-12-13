@@ -3,3 +3,7 @@ root = true
 # Единая кодировка: UTF-8. Снижает риск «UTF-16 после правок» при сохранении из IDE на Windows.
 [*]
 charset = utf-8
+
+# Localized publication scripts need a BOM for Windows PowerShell 5.1 decoding.
+[GlassSetup/scripts/{Publish-GlassBundle,PublishVersion,ReleaseCreation,ReleaseNotes,Complete-GlassChangelog}.ps1]
+charset = utf-8-bom
