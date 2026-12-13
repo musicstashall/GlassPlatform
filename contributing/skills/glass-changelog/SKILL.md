@@ -155,8 +155,10 @@ A publication request does not mean trusting old Unreleased text. First:
 3. Show discrepancies and exact proposed corrections to the user, obtain approval,
    then update Wiki. Do not publish with unresolved discrepancies. When uncertain,
    request verification instead of silently deleting an entry or declaring a fix.
-4. Prepare and approve a short Releases summary of 2–5 bullets from the verified
-   log. Keep important warnings directly in the summary.
+4. Verify and approve the complete Unreleased description, including important
+   warnings. The script copies it in full into Releases and uses the same checked
+   content for the version's Wiki page. Do not create a separate summary file or
+   shorten the description to a fixed number of bullets.
 5. Only then proceed to [glass-release](../glass-release/SKILL.md).
 
 The script validates structure and text presence, **not the truth of claims**.

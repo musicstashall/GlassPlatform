@@ -7,33 +7,35 @@ function Reject([scriptblock]$Action) {
     try { & $Action | Out-Null } catch { $failed = $true }
     Assert $failed 'Expected validation failure.'
 }
-$summary = "- Improvement`n- Important compatibility warning"
-$wiki = "<!-- Unreleased -->`n`n### Fixed`n- Details"
-$notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $wiki -PreviousTag 'v2.0.0.0133'
-Assert ($notes.Contains($summary)) 'Summary/warning was changed.'
+$wiki = "<!-- Unreleased -->`n`n### Fixed`n- Details`n`n### Compatibility`n- Important compatibility warning"
+$notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $wiki -PreviousTag 'v2.0.0.0133'
+Assert ($notes.Contains('Important compatibility warning')) 'Warning was lost.'
 Assert ($notes.Contains('/wiki/Changelog-2.0.0.0134')) 'Wrong version page URL.'
 Assert ($notes.Contains('/compare/v2.0.0.0133...v2.0.0.0134')) 'Wrong compare URL.'
-Assert (-not $notes.Contains('- Details')) 'Detailed Wiki content leaked into release.'
-$first = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $wiki
+Assert ($notes.Contains('- Details')) 'Detailed Wiki content was omitted.'
+Assert (-not $notes.Contains('<!-- Unreleased -->')) 'Service marker leaked into release.'
+$first = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $wiki
 Assert (-not $first.Contains('/compare/')) 'First release must not invent a prior tag.'
 $crlf = $wiki.Replace("`n", "`r`n")
-Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $crlf | Out-Null
+Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $crlf | Out-Null
 foreach ($bad in @('<!-- Unreleased -->-other', '#<!-- Unreleased -->')) {
-    Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText "$bad`nWrong" }
+    Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText "$bad`nWrong" }
 }
 foreach ($empty in @("<!-- Unreleased -->`n", "<!-- Unreleased -->`n<!-- TODO -->`n### Fixed`n")) {
-    Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $empty }
+    Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $empty }
 }
-Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText ($wiki + "`n<!-- Unreleased -->`nDuplicate") }
-foreach ($badSummary in @('Only one paragraph', '- One point', "- 1`n- 2`n- 3`n- 4`n- 5`n- 6", (('- ' + ('x' * 3000)) + "`n- two"))) {
-    Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $badSummary -WikiText $wiki }
-}
-Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $summary -WikiText $wiki -PreviousTag 'bad/link' }
-# Exercise non-ASCII summary text without relying on PS5.1 source-file decoding.
+Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText ($wiki + "`n<!-- Unreleased -->`nDuplicate") }
+Reject { Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $wiki -PreviousTag 'bad/link' }
+# Exercise non-ASCII Wiki text without relying on PS5.1 source-file decoding.
 $unicode = '- ' + [char]0x0418 + [char]0x0441 + [char]0x043F + "`n- Fix"
-$notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -Summary $unicode -WikiText $wiki
+$notes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText ("<!-- Unreleased -->`n" + $unicode)
 Assert ($notes.Contains($unicode)) 'Unicode text was not preserved.'
-Write-Host 'PASS: release summary, Unreleased validation, version pages, comparison, warnings, Unicode and fail-closed validation'
+Write-Host 'PASS: full Wiki notes, Unreleased validation, version pages, comparison, warnings, Unicode and fail-closed validation'
+
+$longDetails = "<!-- Unreleased -->`n### Added`n" + ("- Detailed improvement`n" * 200)
+$longNotes = Get-GlassReleaseNotes -BuildNumber '2.0.0.0134' -WikiText $longDetails
+Assert ($longNotes.Contains((Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText $longDetails).TrimEnd())) 'Long Wiki content was truncated.'
+Assert ($notes.StartsWith($unicode)) 'Wiki content was replaced by a separate summary.'
 
 $converted = Convert-GlassUnreleased -BuildNumber '2.0.0.0134' -WikiText $wiki
 Assert (-not ($converted -match '(?m)^# ' )) 'Duplicate page title.'

@@ -125,7 +125,8 @@ released work, and keep internal activity out of the changelog.
   navigation markers.
 - Before publishing, check **every** entry against target code; remove obsolete
   promises and already-released changes, and get approval for corrections. Also
-  approve the short UTF-8 Releases summary (2–5 items); keep warnings in the summary.
+  verify the complete approved Unreleased description, including warnings. The
+  script copies it into Releases in full; no separate summary file is required.
 - Only after successful publication does the script create a version page, clear
   Unreleased, and update the index/sidebar in one commit. `-CheckOnly` does not
   modify the Wiki. Do not bypass Wiki conflicts by overwriting.

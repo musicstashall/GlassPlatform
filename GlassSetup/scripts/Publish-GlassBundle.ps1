@@ -5,7 +5,6 @@
 param(
     [string]$BuildNumber,
     [string]$PackageDirectory = '',
-    [Parameter(Mandatory = $true)][string]$SummaryFile,
     [string]$TargetCommit = 'HEAD',
     [switch]$CheckOnly
 )
@@ -107,9 +106,7 @@ foreach ($existing in @($releases)) {
     }
 }
 . (Join-Path $PSScriptRoot 'ReleaseNotes.ps1')
-$summaryPath = (Resolve-Path -LiteralPath $SummaryFile).ProviderPath
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
-$summary = [IO.File]::ReadAllText($summaryPath, $utf8).TrimStart([char]0xFEFF)
 
 $tempRoot = Join-Path $root '.claude\tmp'
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
@@ -129,7 +126,7 @@ try {
     $indexText = [IO.File]::ReadAllText((Join-Path $wikiDirectory 'Changelog.md'), $utf8)
     $sidebarText = [IO.File]::ReadAllText((Join-Path $wikiDirectory '_Sidebar.md'), $utf8)
     $null = Get-GlassChangelogPages -BuildNumber $BuildNumber -WikiText $wikiText -IndexText $indexText -SidebarText $sidebarText
-    $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -Summary $summary -WikiText $wikiText -PreviousTag $previousTag
+    $notes = Get-GlassReleaseNotes -BuildNumber $BuildNumber -WikiText $wikiText -PreviousTag $previousTag
     $wikiRevision = (Invoke-Git @('-C',$wikiDirectory,'rev-parse','HEAD')).Trim()
     Write-Host "Wiki Unreleased checked at revision $wikiRevision"
     Write-Host "Recovery after publication: Complete-GlassChangelog.ps1 -BuildNumber $BuildNumber -ExpectedWikiRevision $wikiRevision"
