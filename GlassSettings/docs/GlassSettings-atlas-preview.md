@@ -10,7 +10,7 @@ The thumbnail in the collection card on the **Stylization** page (and the Window
 | C# orchestration | `GlassSettings/Services/ThemeImageCatalog.cs` | Preview size (`204×100`), native-layer call, decoding |
 | XAML card | `GlassSettings/Controls/AtlasImageTile.{xaml,xaml.cs}` | Checkerboard (`210×106` inside `212×108` tile) + native preview image (`204×100`) |
 | Collection grid | `GlassSettings/Pages/Dwm/DwmThemeDetailPage.{xaml,xaml.cs}` | `AtlasItems` layout (`AtlasGridTileWidth = 212`, `MaxAtlasTileColumns = 4`) |
-| Layered cascade | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Window layer (`220×72`, no baked glass substrate or reflection) |
+| Layered cascade | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Window layer (`220×72` window rect without shadows; real `SHADOW_*` overflow via `Canvas`, no card border or `ThemeShadow`) |
 | Build integration | `GlassSettings/GlassSettings.csproj` | `BuildGlassSettingsNative`, `CopyNativeDllToOutput`, and `UpToDateCheckInput` for `Native\*.{cpp,h,vcxproj}` + `GlassSettings.Native.dll` |
 | Glass brush | `GlassSettings/Resources/PreviewBrushes.xaml` | `PreviewGlassFillBrush` (`#59AECCE6`, mirrored in `FillGlassSubstrate`) |
 
@@ -47,20 +47,26 @@ In `DWMWindow` (`uDWM.dll`), part rects are vertical strips with fixed state cou
 
 ## Window and shadow layout (`DrawWindowShadows` + `DrawFrameChrome`)
 
-Every preview fits **all parts — frame, caption buttons, bottom border, and all 4 shadows — inside `[0..outWidth, 0..outHeight]`** while keeping **1:1** 96 DPI Windows 10/11 DWM chrome metrics (`captionHeight = min(30, winH)`, `46 px` buttons, native border widths `cxLeft`/`cxRight`, native bottom height `cyBottom`):
+`CompositePreview` supports two sizing modes while keeping **1:1** 96 DPI Windows 10/11 DWM chrome metrics (`captionHeight = min(30, winH)`, `46 px` buttons, native border widths `cxLeft`/`cxRight`, native bottom height `cyBottom`):
 
-1. **Visible shadow measurement (`MeasureShadowVisibleExtent`):** scans each shadow part from its window-facing edge outward (`alpha >= 2`) so invisible `alpha == 0..1` PNG padding (for example, *Windows 10*'s nominal 25–26 px shadow strips whose visible fade is 14–20 px) does not steal window space.
-2. **Uniform baseline inset:** when any shadow part has visible pixels, desired outer margins are `max((15, 19, 14, 20), (visL, visR, visT, visB))` for `(L, R, T, B)`. On the `204×100` collection canvas, every bundled atlas gets the exact same **`170×66`** window rect (`[15, 14, 185, 80]`) with 100% unclipped 1:1 shadows — keeping adjacent tiles visually uniform across the 4-column grid.
-3. **Tight-canvas fallback (e.g. `220×72` cascade):** reserves `minWinW = 3×46 + rightInset + cxLeft + 16` and `minWinH = 30 + 14 + rawBotH`. When `outWidth` or `outHeight` leaves less margin than the desired shadow extent, only the outer shadow band is smoothly compressed into the available margin (using 3-part corner-aligned `DrawHorizontalShadowStrip` so top/bottom shadow corners never drift relative to `winL`/`winR`). When an atlas has no shadow parts at all, outer margins collapse to `0`.
-4. **Shadow pinning (`DrawWindowShadows`):** matches uDWM `CTopLevelWindow::UpdatePinnedParts`:
+- **Contained canvas (`shadowsOutsideTarget = false`, collection tiles `204×100`):** fits **all parts — frame, caption buttons, bottom border, and all 4 shadows — inside `[0..targetWidth, 0..targetHeight]`**.
+- **Overflow shadows (`shadowsOutsideTarget = true`, layered cascade `220×72` via `GlassSettings_GenerateAtlasPreviewWindow` / `GlassSettings_GenerateCurrentThemeAtlasPreviewWindow`):** `targetWidth×targetHeight` is the **window rectangle itself without shadows**; the output bitmap expands by the actual 1:1 visible shadow margins (`outShadowInsets`, capped at 64 px) so the real `SHADOW_*` strips extend outside the `220×72` slot (`Canvas.Left = -ShadowLeft`, `Canvas.Top = -ShadowTop`).
+
+Layout steps:
+
+1. **Visible shadow measurement (`MeasureShadowVisibleExtent`):** scans each shadow part from its window-facing edge outward (`alpha >= 2`) so invisible `alpha == 0..1` PNG padding (for example, *Windows 10*'s nominal 25–26 px shadow strips whose visible fade is 14–20 px) does not steal window space or inflate overflow bounds.
+2. **Shadow margins:**
+   - In **contained mode**, when any shadow part has visible pixels, desired outer margins are `max((15, 19, 14, 20), (visL, visR, visT, visB))` for `(L, R, T, B)`. On the `204×100` collection canvas, every bundled atlas gets the exact same **`170×66`** window rect (`[15, 14, 185, 80]`) with 100% unclipped 1:1 shadows — keeping adjacent tiles visually uniform across the 4-column grid. On tight contained canvases, `minWinW = 3×46 + rightInset + cxLeft + 16` and `minWinH = 30 + 14 + rawBotH` are reserved and only the outer shadow band compresses smoothly.
+   - In **overflow mode**, `use* = clamp(vis*, 0, 64)` (or `0` when `!hasAnyShadow`), `winRect = [useL, useT, useL + targetWidth, useT + targetHeight]`, and `outSize = (targetWidth + useL + useR) × (targetHeight + useT + useB)` — every side renders 1:1 without compression.
+3. **Shadow pinning (`DrawWindowShadows`):** matches uDWM `CTopLevelWindow::UpdatePinnedParts`:
    - `SHADOW_LEFT` (`32`): `[winL - dstL, winT, winL, winB]` (9-grid via `3601`);
    - `SHADOW_RIGHT` (`34`): `[winR, winT, winR + dstR, winB]` (9-grid via `3601`);
    - `SHADOW_TOP` (`47`): `[winL - dstL, winT - dstT, winR + dstR, winT]` (3-part aligned at `winL`/`winR`);
    - `SHADOW_BOTTOM` (`2`): `[winL - dstL, winB, winR + dstR, winB + dstB]` (3-part aligned at `winL`/`winR`).
-5. **Closed 8-part frame (`DrawFrameChrome`):** matches uDWM `CTopLevelWindow::GetNCAreaHelper`:
+4. **Closed 8-part frame (`DrawFrameChrome`):** matches uDWM `CTopLevelWindow::GetNCAreaHelper`:
    - Both `TOPFRAME` (`46` / `44`) and `FRAMEBOTTOM` (`1`) are split horizontally by `cxCap = TOPFRAME.3602.cxLeftWidth` (`DrawHorizontalFrameStrip`) into `LeftCorner`, `Middle` (using residual horizontal `3601` `max(0, strip.3601 - cxCap)`), and `RightCorner` (using horizontal `3601` from `FRAMELEFT`/`FRAMERIGHT` and vertical `3601` from the strip).
    - Between `winT + captionHeight` and `winB - cyBottom`, `FRAMELEFT` (`31`) and `FRAMERIGHT` (`33`) frame the transparent client area.
-6. **Rounded-corner handling (`DetectRoundedCornerShadowCuts` + `ClearRoundedCornerMask` + `FillTransparentCornerShadowNotches`):**
+5. **Rounded-corner handling (`DetectRoundedCornerShadowCuts` + `ClearRoundedCornerMask` + `FillTransparentCornerShadowNotches`):**
    - On Aero atlases with rounded corners (*Windows Vista Aero*, *Windows 7 Aero*, *Rounded Corners*), the baked outer shadow pixels inside `TOPFRAME` and `FRAMEBOTTOM` are preserved because they merge seamlessly into `SHADOW_*`; the corner masks clip only the glass substrate and reflection layer **before** shadows and chrome are drawn, preventing blue tint or reflection streaks from leaking behind the rounded arc.
    - On rounded atlases whose corner pixels are transparent `A=0` despite having `SHADOW_*` parts (*Windows 7 Basic*), `FillTransparentCornerShadowNotches` fills remaining `A=0` corner pixels with the average of the adjacent outer shadow pixels.
    - On shadowless custom atlases (`!hasAnyShadow`), `ClearRoundedCornerMask` runs after chrome rendering so baked dark triangles outside rounded corners are cleared cleanly.
@@ -84,7 +90,7 @@ Buttons are laid out **flush right-to-left** with zero inter-button gaps, matchi
 
 ## Image layers and composition
 
-Native `CompositePreview` composes four layers bottom to top on a transparent `32bpp PBGRA` canvas (`204×100` for `AtlasImageTile`, `220×72` for `StylizationLayeredPreview`):
+Native `CompositePreview` composes four layers bottom to top on a transparent `32bpp PBGRA` canvas (`204×100` contained for `AtlasImageTile`; `220×72` window rect + overflow shadow margins for `StylizationLayeredPreview`):
 
 1. **Glass substrate + reflection** (collection tiles only, when `reflectionAlphaPercent > 0`) — translucent `#59AECCE6` tint (`FillGlassSubstrate`) + PNG resource `102` (type `"PNG"`) from `OpenGlass.dll` copied 1:1 strictly inside `[winL..winR, winT..winB]`, clipped to the rounded corner masks.
 2. **Outer shadows** (`SHADOW_LEFT`, `SHADOW_RIGHT`, `SHADOW_TOP`, `SHADOW_BOTTOM`) pinned flush around `[winL, winT, winR, winB]`.

@@ -87,9 +87,9 @@ public sealed partial class StylizationLayeredPreview : UserControl
         SizeLayer(WindowLayer, AtlasLayerIndex);
 
         // Текстуры: ImageBrush/Image Stretch=None, clip = габарит слоя каскада (верхний левый угол, 1:1).
+        // WindowLayer намеренно не обрезается, чтобы реальные тени SHADOW_* атласа выходили за 220×72.
         SizeTextureClipHost(ReflectionClip, 2);
         SizeTextureClipHost(MaterialClip, 3);
-        ApplyClip(WindowClip, AtlasLayerIndex);
     }
 
     private static void SizeTextureClipHost(Grid host, int index)
@@ -548,8 +548,8 @@ public sealed partial class StylizationLayeredPreview : UserControl
     {
         try
         {
-            var bytes = await Task.Run(() =>
-                ThemeImageCatalog.TryGenerateLayeredAtlasPreviewBytes(
+            var result = await Task.Run(() =>
+                ThemeImageCatalog.TryGenerateLayeredAtlasPreview(
                     atlasPath,
                     (uint)AtlasLayerWidth,
                     (uint)AtlasLayerHeight,
@@ -558,26 +558,35 @@ public sealed partial class StylizationLayeredPreview : UserControl
             if (generation != _refreshGeneration)
                 return;
 
-            var image = bytes is not null
+            var image = result is { PngBytes: { Length: > 0 } bytes }
                 ? await ThemeImageCatalog.DecodeAtlasPreviewAsync(bytes).ConfigureAwait(true)
                 : null;
 
             if (generation != _refreshGeneration)
                 return;
 
-            SetAtlasLayer(image);
+            if (image is not null && result is { } preview)
+                SetAtlasLayer(image, preview.ShadowLeft, preview.ShadowTop);
+            else
+                SetAtlasLayer(null, 0, 0);
         }
         catch
         {
             if (generation == _refreshGeneration)
-                SetAtlasLayer(null);
+                SetAtlasLayer(null, 0, 0);
         }
     }
 
-    private void SetAtlasLayer(ImageSource? source)
+    private void SetAtlasLayer(ImageSource? source, int shadowLeft, int shadowTop)
     {
         WindowImage.Source = source;
         var visible = source is not null;
+        if (visible)
+        {
+            Canvas.SetLeft(WindowImage, -shadowLeft);
+            Canvas.SetTop(WindowImage, -shadowTop);
+        }
+
         WindowImage.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         WindowFallback.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
     }

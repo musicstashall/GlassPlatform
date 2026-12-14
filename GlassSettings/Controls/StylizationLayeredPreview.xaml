@@ -156,34 +156,33 @@
             </Grid>
         </Border>
 
-        <!-- 5. Атлас: мини-окно поверх каскада; прозрачные области PNG показывают слои ниже. -->
-        <Border
+        <!-- 5. Атлас: замкнутое мини-окно поверх каскада без подложки-карточки и ThemeShadow.
+             Размер WindowLayer = размер самого прямоугольника окна (220×72 без теней),
+             а реальные тени SHADOW_* из атласа выходят за пределы прямоугольника через Canvas. -->
+        <Grid
             x:Name="WindowLayer"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             Background="Transparent"
-            BorderBrush="#40000000"
-            BorderThickness="1"
-            CornerRadius="6"
             Translation="0,0,38">
-            <Border.Shadow>
-                <ThemeShadow />
-            </Border.Shadow>
-            <Grid x:Name="WindowClip">
-                <Rectangle
-                    x:Name="WindowFallback"
-                    Fill="{ThemeResource LayerFillColorDefaultBrush}" />
+            <Border
+                x:Name="WindowFallback"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="#40000000"
+                BorderThickness="1"
+                CornerRadius="6" />
+            <Canvas
+                x:Name="WindowImageHost"
+                IsHitTestVisible="False">
                 <Image
                     x:Name="WindowImage"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
                     Stretch="None"
                     Visibility="Collapsed" />
-                <Border Style="{StaticResource StylizationLayerLabelPillStyle}">
-                    <TextBlock x:Name="WindowLabel" Style="{StaticResource StylizationLayerLabelTextStyle}" />
-                </Border>
-            </Grid>
-        </Border>
+            </Canvas>
+            <Border Style="{StaticResource StylizationLayerLabelPillStyle}">
+                <TextBlock x:Name="WindowLabel" Style="{StaticResource StylizationLayerLabelTextStyle}" />
+            </Border>
+        </Grid>
 
     </Grid>
 </UserControl>

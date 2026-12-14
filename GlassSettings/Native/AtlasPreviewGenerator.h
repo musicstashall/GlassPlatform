@@ -110,6 +110,11 @@ namespace GlassSettingsNative::AtlasPreview
 	// Композиция preview изображения из атласа (прозрачный фон).
 	// reflectionDllPath — путь к OpenGlass.dll: из него грузится PNG-ресурс 102
 	// (отражение «стекла») и кладётся нижним слоем. Может быть nullptr (без отражения).
+	// shadowsOutsideTarget == false (плитки коллекции): targetWidth×targetHeight — общий
+	// размер холста, рамка и все 4 тени вписываются внутрь него.
+	// shadowsOutsideTarget == true (каскад «Стилизации»): targetWidth×targetHeight — размер
+	// самого прямоугольника окна без теней, а тени SHADOW_* выходят наружу, расширяя холст
+	// на фактические отступы (возвращаются в outShadowInsets).
 	[[nodiscard]] HRESULT CompositePreview(
 		IWICImagingFactory* wicFactory,
 		IWICBitmapSource* atlasBitmap,
@@ -119,7 +124,9 @@ namespace GlassSettingsNative::AtlasPreview
 		UINT targetHeight,
 		LPCWSTR reflectionDllPath,
 		UINT reflectionAlphaPercent,
-		IWICBitmap** outPreview) noexcept;
+		IWICBitmap** outPreview,
+		bool shadowsOutsideTarget = false,
+		ThemeMargins* outShadowInsets = nullptr) noexcept;
 
 	// Сохранение WIC bitmap в PNG файл
 	[[nodiscard]] HRESULT SaveBitmapToPNG(

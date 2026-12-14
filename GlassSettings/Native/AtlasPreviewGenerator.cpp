@@ -1720,10 +1720,15 @@ namespace GlassSettingsNative::AtlasPreview
 		UINT targetHeight,
 		LPCWSTR reflectionDllPath,
 		UINT reflectionAlphaPercent,
-		IWICBitmap** outPreview) noexcept
+		IWICBitmap** outPreview,
+		bool shadowsOutsideTarget,
+		ThemeMargins* outShadowInsets) noexcept
 	{
 		if (!wicFactory || !atlasBitmap || !outPreview)
 			return E_POINTER;
+
+		if (targetWidth == 0 || targetHeight == 0)
+			return E_INVALIDARG;
 
 		static_cast<void>(ActiveFrameOnly);
 
@@ -1770,9 +1775,8 @@ namespace GlassSettingsNative::AtlasPreview
 		constexpr int kBaselineShadowR = 19;
 		constexpr int kBaselineShadowT = 14;
 		constexpr int kBaselineShadowB = 20;
-
-		const int outWidth = static_cast<int>(targetWidth);
-		const int outHeight = static_cast<int>(targetHeight);
+		// Верхняя граница выносной тени (защита от повреждённых сторонних layout-файлов).
+		constexpr int kMaxOverflowShadow = 64;
 
 		// Резолв частей рамки и теней заранее: от их размеров зависят отступы окна и теней.
 		const auto topPart = ResolveFirstPart(rects, { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE });
@@ -1823,44 +1827,81 @@ namespace GlassSettingsNative::AtlasPreview
 		const int rawRightW = RectWidth(rightRect) > 0 ? RectWidth(rightRect) : rawLeftW;
 		const int rawBotH = RectHeight(botRect) > 0 ? RectHeight(botRect) : 0;
 
-		const int desL = hasAnyShadow ? MaxInt(kBaselineShadowL, visL) : 0;
-		const int desR = hasAnyShadow ? MaxInt(kBaselineShadowR, visR) : 0;
-		const int desT = hasAnyShadow ? MaxInt(kBaselineShadowT, visT) : 0;
-		const int desB = hasAnyShadow ? MaxInt(kBaselineShadowB, visB) : 0;
+		int useL{};
+		int useR{};
+		int useT{};
+		int useB{};
+		int outWidth{};
+		int outHeight{};
+		int winL{};
+		int winR{};
+		int winT{};
+		int winB{};
 
-		// Сохраняем масштаб 1:1 реального окна Windows 10/11 (заголовок 30 px, кнопки 46 px,
-		// видимое тело окна и нижняя рамка), размещая все части включая тени внутри [outWidth×outHeight].
-		const int minWinW = MinInt(
-			outWidth,
-			kButtonCount * kDwmButtonWidth + MaxInt(4, rawRightW - 2) + rawLeftW + kMinLeftTitlebarSpace);
-		const int minWinH = MinInt(
-			outHeight,
-			kDwmCaptionHeight + kMinWindowBodyHeight + rawBotH);
-
-		int useL = desL;
-		int useR = desR;
-		const int availShadowH = MaxInt(0, outWidth - minWinW);
-		if (desL + desR > availShadowH && (desL + desR) > 0)
+		if (shadowsOutsideTarget)
 		{
-			const double sc = static_cast<double>(availShadowH) / static_cast<double>(desL + desR);
-			useL = static_cast<int>(std::lround(static_cast<double>(desL) * sc));
-			useR = MaxInt(0, availShadowH - useL);
+			// Каскадное превью «Стилизации»: targetWidth×targetHeight — габарит самого
+			// прямоугольника окна без теней, а реальные 1:1 тени выходят за его пределы.
+			useL = hasAnyShadow ? ClampInt(visL, 0, kMaxOverflowShadow) : 0;
+			useR = hasAnyShadow ? ClampInt(visR, 0, kMaxOverflowShadow) : 0;
+			useT = hasAnyShadow ? ClampInt(visT, 0, kMaxOverflowShadow) : 0;
+			useB = hasAnyShadow ? ClampInt(visB, 0, kMaxOverflowShadow) : 0;
+
+			winL = useL;
+			winT = useT;
+			winR = useL + static_cast<int>(targetWidth);
+			winB = useT + static_cast<int>(targetHeight);
+			outWidth = winR + useR;
+			outHeight = winB + useB;
+		}
+		else
+		{
+			outWidth = static_cast<int>(targetWidth);
+			outHeight = static_cast<int>(targetHeight);
+
+			const int desL = hasAnyShadow ? MaxInt(kBaselineShadowL, visL) : 0;
+			const int desR = hasAnyShadow ? MaxInt(kBaselineShadowR, visR) : 0;
+			const int desT = hasAnyShadow ? MaxInt(kBaselineShadowT, visT) : 0;
+			const int desB = hasAnyShadow ? MaxInt(kBaselineShadowB, visB) : 0;
+
+			// Сохраняем масштаб 1:1 реального окна Windows 10/11 (заголовок 30 px, кнопки 46 px,
+			// видимое тело окна и нижняя рамка), размещая все части включая тени внутри [outWidth×outHeight].
+			const int minWinW = MinInt(
+				outWidth,
+				kButtonCount * kDwmButtonWidth + MaxInt(4, rawRightW - 2) + rawLeftW + kMinLeftTitlebarSpace);
+			const int minWinH = MinInt(
+				outHeight,
+				kDwmCaptionHeight + kMinWindowBodyHeight + rawBotH);
+
+			useL = desL;
+			useR = desR;
+			const int availShadowH = MaxInt(0, outWidth - minWinW);
+			if (desL + desR > availShadowH && (desL + desR) > 0)
+			{
+				const double sc = static_cast<double>(availShadowH) / static_cast<double>(desL + desR);
+				useL = static_cast<int>(std::lround(static_cast<double>(desL) * sc));
+				useR = MaxInt(0, availShadowH - useL);
+			}
+
+			useT = desT;
+			useB = desB;
+			const int availShadowV = MaxInt(0, outHeight - minWinH);
+			if (desT + desB > availShadowV && (desT + desB) > 0)
+			{
+				const double sc = static_cast<double>(availShadowV) / static_cast<double>(desT + desB);
+				useT = static_cast<int>(std::lround(static_cast<double>(desT) * sc));
+				useB = MaxInt(0, availShadowV - useT);
+			}
+
+			winL = useL;
+			winR = outWidth - useR;
+			winT = useT;
+			winB = outHeight - useB;
 		}
 
-		int useT = desT;
-		int useB = desB;
-		const int availShadowV = MaxInt(0, outHeight - minWinH);
-		if (desT + desB > availShadowV && (desT + desB) > 0)
-		{
-			const double sc = static_cast<double>(availShadowV) / static_cast<double>(desT + desB);
-			useT = static_cast<int>(std::lround(static_cast<double>(desT) * sc));
-			useB = MaxInt(0, availShadowV - useT);
-		}
+		if (outWidth <= 0 || outHeight <= 0)
+			return E_INVALIDARG;
 
-		const int winL = useL;
-		const int winR = outWidth - useR;
-		const int winT = useT;
-		const int winB = outHeight - useB;
 		const int winW = MaxInt(1, winR - winL);
 		const int winH = MaxInt(1, winB - winT);
 
@@ -2205,6 +2246,14 @@ namespace GlassSettingsNative::AtlasPreview
 			}
 		}
 
+		if (outShadowInsets)
+		{
+			outShadowInsets->cxLeftWidth = useL;
+			outShadowInsets->cxRightWidth = useR;
+			outShadowInsets->cyTopHeight = useT;
+			outShadowInsets->cyBottomHeight = useB;
+		}
+
 		*outPreview = preview.detach();
 		return S_OK;
 	}
@@ -2246,6 +2295,279 @@ namespace GlassSettingsNative::AtlasPreview
 	}
 }
 
+namespace
+{
+	HRESULT GenerateAtlasPreviewImpl(
+		LPCWSTR atlasPath,
+		LPCWSTR layoutPath,
+		LPCWSTR outputPath,
+		UINT targetWidth,
+		UINT targetHeight,
+		LPCWSTR reflectionDllPath,
+		UINT reflectionAlphaPercent,
+		bool shadowsOutsideTarget,
+		INT* outShadowLeft,
+		INT* outShadowTop,
+		INT* outShadowRight,
+		INT* outShadowBottom) noexcept
+	{
+		try
+		{
+			using namespace GlassSettingsNative::AtlasPreview;
+
+			if (!atlasPath || !layoutPath || !outputPath)
+				return E_POINTER;
+
+			if (targetWidth == 0 || targetHeight == 0)
+				return E_INVALIDARG;
+
+			{
+				WCHAR entry[768]{};
+				swprintf_s(
+					entry,
+					L"GenerateAtlasPreview start atlas=%s layout=%s output=%s size=%ux%u overflow=%d",
+					atlasPath,
+					layoutPath,
+					outputPath,
+					targetWidth,
+					targetHeight,
+					shadowsOutsideTarget ? 1 : 0);
+				LogNative(entry);
+			}
+
+			const auto coInit = EnsureComInitialized();
+
+			wil::com_ptr<IWICImagingFactory> wicFactory;
+			HRESULT hr = CoCreateInstance(
+				CLSID_WICImagingFactory,
+				nullptr,
+				CLSCTX_INPROC_SERVER,
+				IID_PPV_ARGS(wicFactory.put())
+			);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"CoCreateInstance(WIC)", hr);
+				return hr;
+			}
+
+			RectMap rects;
+			MarginsMap margins;
+			hr = ParseLayoutFile(layoutPath, rects, margins);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"ParseLayoutFile", hr);
+				return hr;
+			}
+
+			wil::com_ptr<IWICBitmapSource> atlasBitmap;
+			hr = LoadAtlasBitmap(wicFactory.get(), atlasPath, atlasBitmap.put(), nullptr, nullptr);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"LoadAtlasBitmap", hr);
+				return hr;
+			}
+
+			ThemeMargins shadowInsets{};
+			wil::com_ptr<IWICBitmap> preview;
+			hr = CompositePreview(
+				wicFactory.get(),
+				atlasBitmap.get(),
+				rects,
+				margins,
+				targetWidth,
+				targetHeight,
+				reflectionDllPath,
+				reflectionAlphaPercent,
+				preview.put(),
+				shadowsOutsideTarget,
+				&shadowInsets);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"CompositePreview", hr);
+				return hr;
+			}
+
+			hr = SaveBitmapToPNG(wicFactory.get(), preview.get(), outputPath);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"SaveBitmapToPNG", hr);
+				return hr;
+			}
+
+			if (outShadowLeft)
+				*outShadowLeft = shadowInsets.cxLeftWidth;
+			if (outShadowTop)
+				*outShadowTop = shadowInsets.cyTopHeight;
+			if (outShadowRight)
+				*outShadowRight = shadowInsets.cxRightWidth;
+			if (outShadowBottom)
+				*outShadowBottom = shadowInsets.cyBottomHeight;
+
+			LogNative(L"GenerateAtlasPreview success");
+			return S_OK;
+		}
+		catch (...)
+		{
+			GlassSettingsNative::AtlasPreview::LogNative(L"GenerateAtlasPreview exception");
+			return E_FAIL;
+		}
+	}
+
+	HRESULT GenerateCurrentThemeAtlasPreviewImpl(
+		LPCWSTR outputPath,
+		UINT targetWidth,
+		UINT targetHeight,
+		LPCWSTR reflectionDllPath,
+		UINT reflectionAlphaPercent,
+		bool shadowsOutsideTarget,
+		INT* outShadowLeft,
+		INT* outShadowTop,
+		INT* outShadowRight,
+		INT* outShadowBottom) noexcept
+	{
+		try
+		{
+			using namespace GlassSettingsNative::AtlasPreview;
+
+			if (!outputPath)
+				return E_POINTER;
+			if (targetWidth == 0 || targetHeight == 0)
+				return E_INVALIDARG;
+
+			const auto coInit = EnsureComInitialized();
+
+			wil::com_ptr<IWICImagingFactory> wicFactory;
+			HRESULT hr = CoCreateInstance(
+				CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+				IID_PPV_ARGS(wicFactory.put()));
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"CoCreateInstance(WIC)", hr);
+				return hr;
+			}
+
+			WCHAR themeFileName[MAX_PATH]{};
+			hr = GetCurrentThemeName(themeFileName, ARRAYSIZE(themeFileName), nullptr, 0, nullptr, 0);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"GetCurrentThemeName", hr);
+				return hr;
+			}
+
+			// Флаги ровно как в OpenGlass (CustomThemeAtlasLoader): GetThemeStream читает
+			// DISKSTREAM именно из data-file модуля .msstyles. AS_IMAGE_RESOURCE здесь даёт
+			// ERROR_NOT_FOUND.
+			const HMODULE themeModule = LoadLibraryExW(
+				themeFileName, nullptr,
+				LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_SEARCH_SYSTEM32);
+			if (!themeModule)
+			{
+				hr = HRESULT_FROM_WIN32(GetLastError());
+				LogNativeHr(L"LoadLibraryEx(msstyles)", hr);
+				return hr;
+			}
+			const auto freeThemeModule = wil::scope_exit([themeModule] { FreeLibrary(themeModule); });
+
+			const HTHEME hTheme = OpenThemeData(nullptr, L"DWMWindow");
+			if (!hTheme)
+			{
+				LogNative(L"OpenThemeData(DWMWindow) returned null");
+				return E_FAIL;
+			}
+			const auto closeTheme = wil::scope_exit([hTheme] { CloseThemeData(hTheme); });
+
+			// part = DWM_WINDOW_THEME_PART::COMMON (0), prop = TMT_DISKSTREAM — общий атлас темы.
+			void* streamAddr = nullptr;
+			DWORD streamSize = 0;
+			hr = GetThemeStream(hTheme, 0, 0, TMT_DISKSTREAM, &streamAddr, &streamSize, themeModule);
+			if (FAILED(hr) || !streamAddr || streamSize == 0)
+			{
+				LogNativeHr(L"GetThemeStream(TMT_DISKSTREAM)", FAILED(hr) ? hr : E_FAIL);
+				return FAILED(hr) ? hr : E_FAIL;
+			}
+
+			wil::com_ptr<IWICBitmap> atlasBitmap;
+			hr = DecodeImageBytes(wicFactory.get(), static_cast<const BYTE*>(streamAddr), streamSize, atlasBitmap.put());
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"DecodeImageBytes(atlas)", hr);
+				return hr;
+			}
+
+			RectMap rects;
+			MarginsMap margins;
+			for (int part = 1; part <= 91; ++part)
+			{
+				RECT rc{};
+				if (SUCCEEDED(GetThemeRect(hTheme, part, STATE_NORMAL, TMT_ATLASRECT, &rc)))
+					rects[MakeLayoutKey(part, STATE_NORMAL, TMT_ATLASRECT)] = rc;
+
+				MARGINS mg{};
+				if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_SIZINGMARGINS, nullptr, &mg)))
+				{
+					margins[MakeLayoutKey(part, STATE_NORMAL, TMT_SIZINGMARGINS)] =
+						ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
+				}
+				if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_CONTENTMARGINS, nullptr, &mg)))
+				{
+					margins[MakeLayoutKey(part, STATE_NORMAL, TMT_CONTENTMARGINS)] =
+						ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
+				}
+			}
+
+			if (rects.empty())
+			{
+				LogNative(L"GenerateCurrentThemeAtlasPreview: no atlas rects");
+				return E_FAIL;
+			}
+
+			ThemeMargins shadowInsets{};
+			wil::com_ptr<IWICBitmap> preview;
+			hr = CompositePreview(
+				wicFactory.get(),
+				atlasBitmap.get(),
+				rects,
+				margins,
+				targetWidth,
+				targetHeight,
+				reflectionDllPath,
+				reflectionAlphaPercent,
+				preview.put(),
+				shadowsOutsideTarget,
+				&shadowInsets);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"CompositePreview(currentTheme)", hr);
+				return hr;
+			}
+
+			hr = SaveBitmapToPNG(wicFactory.get(), preview.get(), outputPath);
+			if (FAILED(hr))
+			{
+				LogNativeHr(L"SaveBitmapToPNG(currentTheme)", hr);
+				return hr;
+			}
+
+			if (outShadowLeft)
+				*outShadowLeft = shadowInsets.cxLeftWidth;
+			if (outShadowTop)
+				*outShadowTop = shadowInsets.cyTopHeight;
+			if (outShadowRight)
+				*outShadowRight = shadowInsets.cxRightWidth;
+			if (outShadowBottom)
+				*outShadowBottom = shadowInsets.cyBottomHeight;
+
+			LogNative(L"GenerateCurrentThemeAtlasPreview success");
+			return S_OK;
+		}
+		catch (...)
+		{
+			GlassSettingsNative::AtlasPreview::LogNative(L"GenerateCurrentThemeAtlasPreview exception");
+			return E_FAIL;
+		}
+	}
+}
+
 extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateAtlasPreview(
 	LPCWSTR atlasPath,
 	LPCWSTR layoutPath,
@@ -2255,84 +2577,50 @@ extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateAtlasPrevi
 	LPCWSTR reflectionDllPath,
 	UINT reflectionAlphaPercent)
 {
-	try
-	{
-		using namespace GlassSettingsNative::AtlasPreview;
+	return GenerateAtlasPreviewImpl(
+		atlasPath,
+		layoutPath,
+		outputPath,
+		targetWidth,
+		targetHeight,
+		reflectionDllPath,
+		reflectionAlphaPercent,
+		false,
+		nullptr,
+		nullptr,
+		nullptr,
+		nullptr);
+}
 
-		if (!atlasPath || !layoutPath || !outputPath)
-			return E_POINTER;
-
-		if (targetWidth == 0 || targetHeight == 0)
-			return E_INVALIDARG;
-
-		{
-			WCHAR entry[768]{};
-			swprintf_s(
-				entry,
-				L"GenerateAtlasPreview start atlas=%s layout=%s output=%s size=%ux%u",
-				atlasPath,
-				layoutPath,
-				outputPath,
-				targetWidth,
-				targetHeight);
-			GlassSettingsNative::AtlasPreview::LogNative(entry);
-		}
-
-		const auto coInit = wil::CoInitializeEx();
-
-		wil::com_ptr<IWICImagingFactory> wicFactory;
-		HRESULT hr = CoCreateInstance(
-			CLSID_WICImagingFactory,
-			nullptr,
-			CLSCTX_INPROC_SERVER,
-			IID_PPV_ARGS(wicFactory.put())
-		);
-		if (FAILED(hr))
-		{
-			GlassSettingsNative::AtlasPreview::LogNativeHr(L"CoCreateInstance(WIC)", hr);
-			return hr;
-		}
-
-		RectMap rects;
-		MarginsMap margins;
-		hr = ParseLayoutFile(layoutPath, rects, margins);
-		if (FAILED(hr))
-		{
-			GlassSettingsNative::AtlasPreview::LogNativeHr(L"ParseLayoutFile", hr);
-			return hr;
-		}
-
-		wil::com_ptr<IWICBitmapSource> atlasBitmap;
-		hr = LoadAtlasBitmap(wicFactory.get(), atlasPath, atlasBitmap.put(), nullptr, nullptr);
-		if (FAILED(hr))
-		{
-			GlassSettingsNative::AtlasPreview::LogNativeHr(L"LoadAtlasBitmap", hr);
-			return hr;
-		}
-
-		wil::com_ptr<IWICBitmap> preview;
-		hr = CompositePreview(wicFactory.get(), atlasBitmap.get(), rects, margins, targetWidth, targetHeight, reflectionDllPath, reflectionAlphaPercent, preview.put());
-		if (FAILED(hr))
-		{
-			GlassSettingsNative::AtlasPreview::LogNativeHr(L"CompositePreview", hr);
-			return hr;
-		}
-
-		hr = SaveBitmapToPNG(wicFactory.get(), preview.get(), outputPath);
-		if (FAILED(hr))
-		{
-			GlassSettingsNative::AtlasPreview::LogNativeHr(L"SaveBitmapToPNG", hr);
-			return hr;
-		}
-
-		GlassSettingsNative::AtlasPreview::LogNative(L"GenerateAtlasPreview success");
-		return S_OK;
-	}
-	catch (...)
-	{
-		GlassSettingsNative::AtlasPreview::LogNative(L"GenerateAtlasPreview exception");
-		return E_FAIL;
-	}
+// Превью атласа с фиксированным размером самого прямоугольника окна (windowWidth×windowHeight):
+// реальные тени SHADOW_* выходят наружу за пределы окна, а их фактические отступы возвращаются
+// через outShadowLeft/Top/Right/Bottom для позиционирования Image в каскаде без обрезки теней.
+extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateAtlasPreviewWindow(
+	LPCWSTR atlasPath,
+	LPCWSTR layoutPath,
+	LPCWSTR outputPath,
+	UINT windowWidth,
+	UINT windowHeight,
+	LPCWSTR reflectionDllPath,
+	UINT reflectionAlphaPercent,
+	INT* outShadowLeft,
+	INT* outShadowTop,
+	INT* outShadowRight,
+	INT* outShadowBottom)
+{
+	return GenerateAtlasPreviewImpl(
+		atlasPath,
+		layoutPath,
+		outputPath,
+		windowWidth,
+		windowHeight,
+		reflectionDllPath,
+		reflectionAlphaPercent,
+		true,
+		outShadowLeft,
+		outShadowTop,
+		outShadowRight,
+		outShadowBottom);
 }
 
 // Извлечение изображения-ресурса из DLL в PNG-файл.
@@ -2398,125 +2686,41 @@ extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateCurrentThe
 	LPCWSTR reflectionDllPath,
 	UINT reflectionAlphaPercent)
 {
-	try
-	{
-		using namespace GlassSettingsNative::AtlasPreview;
+	return GenerateCurrentThemeAtlasPreviewImpl(
+		outputPath,
+		targetWidth,
+		targetHeight,
+		reflectionDllPath,
+		reflectionAlphaPercent,
+		false,
+		nullptr,
+		nullptr,
+		nullptr,
+		nullptr);
+}
 
-		if (!outputPath)
-			return E_POINTER;
-		if (targetWidth == 0 || targetHeight == 0)
-			return E_INVALIDARG;
-
-		const auto coInit = EnsureComInitialized();
-
-		wil::com_ptr<IWICImagingFactory> wicFactory;
-		HRESULT hr = CoCreateInstance(
-			CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-			IID_PPV_ARGS(wicFactory.put()));
-		if (FAILED(hr))
-		{
-			LogNativeHr(L"CoCreateInstance(WIC)", hr);
-			return hr;
-		}
-
-		WCHAR themeFileName[MAX_PATH]{};
-		hr = GetCurrentThemeName(themeFileName, ARRAYSIZE(themeFileName), nullptr, 0, nullptr, 0);
-		if (FAILED(hr))
-		{
-			LogNativeHr(L"GetCurrentThemeName", hr);
-			return hr;
-		}
-
-		// Флаги ровно как в OpenGlass (CustomThemeAtlasLoader): GetThemeStream читает
-		// DISKSTREAM именно из data-file модуля .msstyles. AS_IMAGE_RESOURCE здесь даёт
-		// ERROR_NOT_FOUND.
-		const HMODULE themeModule = LoadLibraryExW(
-			themeFileName, nullptr,
-			LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_SEARCH_SYSTEM32);
-		if (!themeModule)
-		{
-			hr = HRESULT_FROM_WIN32(GetLastError());
-			LogNativeHr(L"LoadLibraryEx(msstyles)", hr);
-			return hr;
-		}
-		const auto freeThemeModule = wil::scope_exit([themeModule] { FreeLibrary(themeModule); });
-
-		const HTHEME hTheme = OpenThemeData(nullptr, L"DWMWindow");
-		if (!hTheme)
-		{
-			LogNative(L"OpenThemeData(DWMWindow) returned null");
-			return E_FAIL;
-		}
-		const auto closeTheme = wil::scope_exit([hTheme] { CloseThemeData(hTheme); });
-
-		// part = DWM_WINDOW_THEME_PART::COMMON (0), prop = TMT_DISKSTREAM — общий атлас темы.
-		void* streamAddr = nullptr;
-		DWORD streamSize = 0;
-		hr = GetThemeStream(hTheme, 0, 0, TMT_DISKSTREAM, &streamAddr, &streamSize, themeModule);
-		if (FAILED(hr) || !streamAddr || streamSize == 0)
-		{
-			LogNativeHr(L"GetThemeStream(TMT_DISKSTREAM)", FAILED(hr) ? hr : E_FAIL);
-			return FAILED(hr) ? hr : E_FAIL;
-		}
-
-		wil::com_ptr<IWICBitmap> atlasBitmap;
-		hr = DecodeImageBytes(wicFactory.get(), static_cast<const BYTE*>(streamAddr), streamSize, atlasBitmap.put());
-		if (FAILED(hr))
-		{
-			LogNativeHr(L"DecodeImageBytes(atlas)", hr);
-			return hr;
-		}
-
-		RectMap rects;
-		MarginsMap margins;
-		for (int part = 1; part <= 91; ++part)
-		{
-			RECT rc{};
-			if (SUCCEEDED(GetThemeRect(hTheme, part, STATE_NORMAL, TMT_ATLASRECT, &rc)))
-				rects[MakeLayoutKey(part, STATE_NORMAL, TMT_ATLASRECT)] = rc;
-
-			MARGINS mg{};
-			if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_SIZINGMARGINS, nullptr, &mg)))
-			{
-				margins[MakeLayoutKey(part, STATE_NORMAL, TMT_SIZINGMARGINS)] =
-					ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
-			}
-			if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_CONTENTMARGINS, nullptr, &mg)))
-			{
-				margins[MakeLayoutKey(part, STATE_NORMAL, TMT_CONTENTMARGINS)] =
-					ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
-			}
-		}
-
-		if (rects.empty())
-		{
-			LogNative(L"GenerateCurrentThemeAtlasPreview: no atlas rects");
-			return E_FAIL;
-		}
-
-		wil::com_ptr<IWICBitmap> preview;
-		hr = CompositePreview(wicFactory.get(), atlasBitmap.get(), rects, margins, targetWidth, targetHeight, reflectionDllPath, reflectionAlphaPercent, preview.put());
-		if (FAILED(hr))
-		{
-			LogNativeHr(L"CompositePreview(currentTheme)", hr);
-			return hr;
-		}
-
-		hr = SaveBitmapToPNG(wicFactory.get(), preview.get(), outputPath);
-		if (FAILED(hr))
-		{
-			LogNativeHr(L"SaveBitmapToPNG(currentTheme)", hr);
-			return hr;
-		}
-
-		LogNative(L"GenerateCurrentThemeAtlasPreview success");
-		return S_OK;
-	}
-	catch (...)
-	{
-		GlassSettingsNative::AtlasPreview::LogNative(L"GenerateCurrentThemeAtlasPreview exception");
-		return E_FAIL;
-	}
+extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateCurrentThemeAtlasPreviewWindow(
+	LPCWSTR outputPath,
+	UINT windowWidth,
+	UINT windowHeight,
+	LPCWSTR reflectionDllPath,
+	UINT reflectionAlphaPercent,
+	INT* outShadowLeft,
+	INT* outShadowTop,
+	INT* outShadowRight,
+	INT* outShadowBottom)
+{
+	return GenerateCurrentThemeAtlasPreviewImpl(
+		outputPath,
+		windowWidth,
+		windowHeight,
+		reflectionDllPath,
+		reflectionAlphaPercent,
+		true,
+		outShadowLeft,
+		outShadowTop,
+		outShadowRight,
+		outShadowBottom);
 }
 
 // Экспорт «сырого» атласа активной темы: DISKSTREAM (PNG) пишется как есть в
