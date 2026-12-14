@@ -33,6 +33,17 @@ public enum ThemeImageStyle
     DefaultMaterial
 }
 
+/// <summary>
+/// Результат генерации превью атласа для каскада: PNG-байты и фактические отступы
+/// внешних теней SHADOW_* за пределами прямоугольника самого окна.
+/// </summary>
+public readonly record struct LayeredAtlasPreviewResult(
+    byte[] PngBytes,
+    int ShadowLeft,
+    int ShadowTop,
+    int ShadowRight,
+    int ShadowBottom);
+
 public static class ThemeImageCatalog
 {
     private const string NativeDllName = "GlassSettings.Native.dll";
@@ -55,8 +66,8 @@ public static class ThemeImageCatalog
         Path.Combine("Resources", "Atlas Theme"),
     ];
 
-    public const uint AtlasPreviewWidth = 170;
-    public const uint AtlasPreviewHeight = 38;
+    public const uint AtlasPreviewWidth = 204;
+    public const uint AtlasPreviewHeight = 100;
 
     /// <summary>Альфа слоя отражения в миниатюрах коллекции атласов (native percent).</summary>
     public const uint CatalogAtlasReflectionAlphaPercent = 100;
@@ -426,35 +437,190 @@ public static class ThemeImageCatalog
     }
 
     /// <summary>
-    /// Миниатюра атласа для layered-превью: кастомный путь, экспорт в каталоге или theme API.
-    /// Холст = габариты слоя «Атлас»; шапка прижата к верхнему краю (без центрирования как в коллекции).
+    /// Превью атласа с фиксированным размером самого прямоугольника окна (<paramref name="windowWidth"/>×<paramref name="windowHeight"/>):
+    /// реальные тени SHADOW_* выходят наружу, их отступы возвращаются в <see cref="LayeredAtlasPreviewResult"/>.
     /// </summary>
-    public static byte[]? TryGenerateLayeredAtlasPreviewBytes(
+    public static LayeredAtlasPreviewResult? TryGenerateAtlasWindowPreview(
+        string atlasPath,
+        uint windowWidth,
+        uint windowHeight,
+        uint reflectionAlphaPercent = LayeredAtlasReflectionAlphaPercent)
+    {
+        var title = Path.GetFileNameWithoutExtension(atlasPath);
+        AtlasPreviewTrace.GenerationStart(title, atlasPath);
+
+        try
+        {
+            if (windowWidth == 0 || windowHeight == 0)
+            {
+                AtlasPreviewTrace.GenerationFailed(title, "invalid window preview dimensions");
+                return null;
+            }
+
+            if (!File.Exists(atlasPath))
+            {
+                AtlasPreviewTrace.GenerationFailed(title, "atlas file not found");
+                return null;
+            }
+
+            var layoutPath = ResolveLayoutPath(atlasPath);
+            if (layoutPath is null)
+            {
+                AtlasPreviewTrace.GenerationFailed(title, "layout sidecar not found");
+                return null;
+            }
+
+            var nativeDllPath = ResolveNativeDllPath();
+            if (nativeDllPath is null || !File.Exists(nativeDllPath))
+            {
+                AtlasPreviewTrace.GenerationFailed(title, $"{NativeDllName} not found near executable");
+                return null;
+            }
+
+            string reflectionDllPath = string.Empty;
+            if (reflectionAlphaPercent > 0)
+            {
+                reflectionDllPath = PlatformPaths.OpenGlassDllPath ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(reflectionDllPath) || !File.Exists(reflectionDllPath))
+                {
+                    AtlasPreviewTrace.GenerationFailed(title, "OpenGlass.dll not found (reflection resource required)");
+                    return null;
+                }
+            }
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"atlas_window_preview_{Guid.NewGuid()}.png");
+            AtlasPreviewTrace.GenerationStep($"invoke native window {windowWidth}x{windowHeight}, output={tempPath}");
+
+            var hr = GlassSettings_GenerateAtlasPreviewWindow(
+                atlasPath,
+                layoutPath,
+                tempPath,
+                windowWidth,
+                windowHeight,
+                reflectionDllPath,
+                reflectionAlphaPercent,
+                out var shadowLeft,
+                out var shadowTop,
+                out var shadowRight,
+                out var shadowBottom);
+            AtlasPreviewTrace.GenerationHResult(hr, "GlassSettings_GenerateAtlasPreviewWindow");
+
+            if (hr != 0 || !File.Exists(tempPath))
+            {
+                AtlasPreviewTrace.GenerationFailed(title, $"native HRESULT=0x{hr:X8}");
+                return null;
+            }
+
+            var bytes = File.ReadAllBytes(tempPath);
+            try { File.Delete(tempPath); } catch { }
+
+            if (bytes.Length == 0)
+            {
+                AtlasPreviewTrace.GenerationFailed(title, "temp PNG is empty");
+                return null;
+            }
+
+            return new LayeredAtlasPreviewResult(bytes, shadowLeft, shadowTop, shadowRight, shadowBottom);
+        }
+        catch (DllNotFoundException ex)
+        {
+            AtlasPreviewTrace.Exception("DllNotFoundException", ex);
+            AtlasPreviewTrace.GenerationFailed(title, NativeDllName + " load failed");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AtlasPreviewTrace.Exception("TryGenerateAtlasWindowPreview", ex);
+            AtlasPreviewTrace.GenerationFailed(title, ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Превью окна для текущего визуального стиля с фиксированным размером самого окна
+    /// и выносными тенями SHADOW_* наружу.
+    /// </summary>
+    public static LayeredAtlasPreviewResult? TryGenerateCurrentThemeAtlasWindowPreview(
+        uint windowWidth,
+        uint windowHeight)
+    {
+        try
+        {
+            if (windowWidth == 0 || windowHeight == 0)
+                return null;
+
+            var nativeDllPath = ResolveNativeDllPath();
+            if (nativeDllPath is null || !File.Exists(nativeDllPath))
+                return null;
+
+            var tempPath = Path.Combine(Path.GetTempPath(), $"theme_atlas_window_preview_{Guid.NewGuid()}.png");
+
+            var hr = GlassSettings_GenerateCurrentThemeAtlasPreviewWindow(
+                tempPath,
+                windowWidth,
+                windowHeight,
+                string.Empty,
+                LayeredAtlasReflectionAlphaPercent,
+                out var shadowLeft,
+                out var shadowTop,
+                out var shadowRight,
+                out var shadowBottom);
+            if (hr != 0 || !File.Exists(tempPath))
+                return null;
+
+            var bytes = File.ReadAllBytes(tempPath);
+            try { File.Delete(tempPath); } catch { }
+            if (bytes.Length == 0)
+                return null;
+
+            return new LayeredAtlasPreviewResult(bytes, shadowLeft, shadowTop, shadowRight, shadowBottom);
+        }
+        catch (Exception ex)
+        {
+            AtlasPreviewTrace.Exception("TryGenerateCurrentThemeAtlasWindowPreview", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Миниатюра атласа для layered-превью: кастомный путь, экспорт в каталоге или theme API.
+    /// Размер <paramref name="windowWidth"/>×<paramref name="windowHeight"/> задаёт прямоугольник
+    /// самого окна без теней; тени SHADOW_* выходят наружу и описываются отступами результата.
+    /// </summary>
+    public static LayeredAtlasPreviewResult? TryGenerateLayeredAtlasPreview(
         string? customAtlasPath,
-        uint width,
-        uint height,
+        uint windowWidth,
+        uint windowHeight,
         bool preferLiveThemeApi = false)
     {
         if (!string.IsNullOrWhiteSpace(customAtlasPath))
-            return TryGenerateAtlasPreviewBytes(
+            return TryGenerateAtlasWindowPreview(
                 customAtlasPath,
-                width,
-                height,
+                windowWidth,
+                windowHeight,
                 LayeredAtlasReflectionAlphaPercent);
 
         if (!preferLiveThemeApi)
         {
             var exportedPath = TryResolveExportedThemeAtlasPath();
             if (exportedPath is not null)
-                return TryGenerateAtlasPreviewBytes(
+                return TryGenerateAtlasWindowPreview(
                     exportedPath,
-                    width,
-                    height,
+                    windowWidth,
+                    windowHeight,
                     LayeredAtlasReflectionAlphaPercent);
         }
 
-        return TryGenerateCurrentThemeWindowPreviewBytes(width, height);
+        return TryGenerateCurrentThemeAtlasWindowPreview(windowWidth, windowHeight);
     }
+
+    /// <summary>Совместимая обёртка для получения только PNG-байтов layered-превью атласа.</summary>
+    public static byte[]? TryGenerateLayeredAtlasPreviewBytes(
+        string? customAtlasPath,
+        uint width,
+        uint height,
+        bool preferLiveThemeApi = false) =>
+        TryGenerateLayeredAtlasPreview(customAtlasPath, width, height, preferLiveThemeApi)?.PngBytes;
 
     /// <summary>Экспортированный атлас активной темы в каталоге AtlasTheme (если есть .layout).</summary>
     public static string? TryResolveExportedThemeAtlasPath()
@@ -667,6 +833,20 @@ public static class ThemeImageCatalog
         uint reflectionAlphaPercent);
 
     [DllImport(NativeDllName, CharSet = CharSet.Unicode, SetLastError = false)]
+    private static extern int GlassSettings_GenerateAtlasPreviewWindow(
+        string atlasPath,
+        string layoutPath,
+        string outputPath,
+        uint windowWidth,
+        uint windowHeight,
+        string reflectionDllPath,
+        uint reflectionAlphaPercent,
+        out int outShadowLeft,
+        out int outShadowTop,
+        out int outShadowRight,
+        out int outShadowBottom);
+
+    [DllImport(NativeDllName, CharSet = CharSet.Unicode, SetLastError = false)]
     private static extern int GlassSettings_ExtractResourceImage(
         string dllPath,
         uint resId,
@@ -680,6 +860,18 @@ public static class ThemeImageCatalog
         uint targetHeight,
         string? reflectionDllPath,
         uint reflectionAlphaPercent);
+
+    [DllImport(NativeDllName, CharSet = CharSet.Unicode, SetLastError = false)]
+    private static extern int GlassSettings_GenerateCurrentThemeAtlasPreviewWindow(
+        string outputPath,
+        uint windowWidth,
+        uint windowHeight,
+        string? reflectionDllPath,
+        uint reflectionAlphaPercent,
+        out int outShadowLeft,
+        out int outShadowTop,
+        out int outShadowRight,
+        out int outShadowBottom);
 
     [DllImport(NativeDllName, CharSet = CharSet.Unicode, SetLastError = false)]
     private static extern int GlassSettings_ExportCurrentThemeAtlas(string outputPngPath);

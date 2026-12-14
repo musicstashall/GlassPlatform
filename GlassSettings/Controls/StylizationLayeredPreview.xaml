@@ -156,34 +156,47 @@
             </Grid>
         </Border>
 
-        <!-- 5. Атлас: мини-окно поверх каскада; прозрачные области PNG показывают слои ниже. -->
+        <!-- 5. Атлас: замкнутое мини-окно поверх каскада без подложки-карточки и ThemeShadow.
+             WindowShadowBounds ограничивает выносные тени SHADOW_* по периметру карточки превью
+             (340×192, CornerRadius=6, IsHitTestVisible=False — не перехватывает тултипы нижних слоёв),
+             чтобы при отступе (7, 7) левая и верхняя тени аккуратно подрезались по краю карточки
+             и не выходили наружу. Сам WindowLayer (213×65, [7, 7, 220, 72]) сохраняет точный шаг
+             каскада справа и снизу, держит подпись «Атлас» и собственный тултип. -->
         <Border
+            x:Name="WindowShadowBounds"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Background="Transparent"
+            CornerRadius="6"
+            IsHitTestVisible="False"
+            Translation="0,0,38">
+            <Grid x:Name="WindowShadowClip">
+                <Canvas
+                    x:Name="WindowImageHost"
+                    IsHitTestVisible="False">
+                    <Image
+                        x:Name="WindowImage"
+                        Stretch="None"
+                        Visibility="Collapsed" />
+                </Canvas>
+            </Grid>
+        </Border>
+        <Grid
             x:Name="WindowLayer"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             Background="Transparent"
-            BorderBrush="#40000000"
-            BorderThickness="1"
-            CornerRadius="6"
             Translation="0,0,38">
-            <Border.Shadow>
-                <ThemeShadow />
-            </Border.Shadow>
-            <Grid x:Name="WindowClip">
-                <Rectangle
-                    x:Name="WindowFallback"
-                    Fill="{ThemeResource LayerFillColorDefaultBrush}" />
-                <Image
-                    x:Name="WindowImage"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Stretch="None"
-                    Visibility="Collapsed" />
-                <Border Style="{StaticResource StylizationLayerLabelPillStyle}">
-                    <TextBlock x:Name="WindowLabel" Style="{StaticResource StylizationLayerLabelTextStyle}" />
-                </Border>
-            </Grid>
-        </Border>
+            <Border
+                x:Name="WindowFallback"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                BorderBrush="#40000000"
+                BorderThickness="1"
+                CornerRadius="6" />
+            <Border Style="{StaticResource StylizationLayerLabelPillStyle}">
+                <TextBlock x:Name="WindowLabel" Style="{StaticResource StylizationLayerLabelTextStyle}" />
+            </Border>
+        </Grid>
 
     </Grid>
 </UserControl>

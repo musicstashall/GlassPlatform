@@ -14,7 +14,13 @@ The main preview in the upper-left of the **Stylization** page (`DwmThemeDetailP
 | 4 | Material | `CustomThemeMaterial` registry value | RCDATA resource **2000** (`"#10"`) from the system `Windows.UI.Xaml.Controls.dll` |
 | 5 | Window | `CustomThemeAtlas` registry value (+ legacy `AtlasThemeImage`) | Atlas for the **current visual style** through the theme API |
 
-Each layer is **30 px** smaller than the previous one at the bottom and right (`Inset`), sharing the same upper-left corner. Layers are raised using Z `Translation` and cast a `ThemeShadow` onto the layers below.
+Each layer is **30 px** smaller than the previous one at the bottom and right (`Inset`), sharing the same upper-left corner. Layers 1–4 are raised using Z `Translation` and cast a `ThemeShadow` onto the layers below.
+
+### Window (Atlas) layer
+
+Because the native atlas generator now composes a complete closed window rectangle (`TOPFRAME` + `FRAMELEFT` + `FRAMERIGHT` + `FRAMEBOTTOM` + caption buttons) together with the atlas's own `SHADOW_*` drop shadows, `WindowLayer` has **no XAML card border and no synthetic `ThemeShadow`** (both `WindowShadowBounds` and `WindowLayer` keep `Translation="0,0,38"` only to stay above `MaterialLayer` in Z-space, and `WindowFallback` shows a placeholder card only until the image loads or on failure).
+
+`WindowLayer` uses a **uniform compact inset origin `(7, 7)`** (`AtlasWindowOffsetX = 7`, `AtlasWindowOffsetY = 7`) and is sized to **`213×65`** **without shadows** so its right and bottom edges stay on the exact `30 px` cascade step (`[7, 7, 220, 72]`, giving a roomier miniature window while keeping clear space above the Material label pill). `ThemeImageCatalog.TryGenerateLayeredAtlasPreview` invokes `GlassSettings_GenerateAtlasPreviewWindow` / `GlassSettings_GenerateCurrentThemeAtlasPreviewWindow`, which render the window rectangle at exact `213×65` and expand the output PNG outward by the actual 1:1 visible shadow margins (`ShadowLeft`, `ShadowTop`, `ShadowRight`, `ShadowBottom`). `WindowImage` sits inside `WindowImageHost` (`Canvas`) inside `WindowShadowBounds`/`WindowShadowClip` (`340×192`, `CornerRadius="6"`, `IsHitTestVisible="False"`) at `Canvas.Left = AtlasWindowOffsetX - ShadowLeft`, `Canvas.Top = AtlasWindowOffsetY - ShadowTop`: right and bottom shadows render completely unclipped inside `[0, 0, 250, 102]`, while any outer tail of the left/top shadows beyond `(0, 0)` clips cleanly to the rounded preview card perimeter without protruding outside the card or intercepting tooltips on lower layers.
 
 ### Glass layer
 
@@ -53,7 +59,7 @@ The texture is **not scaled**: `ImageBrush` + `Stretch=None`, `AlignmentX/Y=Left
 ## Defaults from live resources
 
 - **Reflection and material** — extracted from the corresponding DLL resources through `GlassSettings_ExtractResourceImage`.
-- **Window for current style** — `GlassSettings_GenerateCurrentThemeAtlasPreview` through the theme API + `CompositePreview`.
+- **Window for current style** — `GlassSettings_GenerateCurrentThemeAtlasPreviewWindow` through the theme API + `CompositePreview` (`shadowsOutsideTarget = true`).
 
 ## Behavior and refresh
 

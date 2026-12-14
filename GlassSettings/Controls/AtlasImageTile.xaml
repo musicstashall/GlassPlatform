@@ -5,8 +5,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border
         x:Name="RootBorder"
-        Width="180"
-        Height="94"
+        Width="212"
+        Height="108"
         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
         BorderThickness="1"
         CornerRadius="8"
@@ -14,12 +14,11 @@
         PointerExited="RootBorder_OnPointerExited">
         <Grid>
             <Grid.Clip>
-                <RectangleGeometry Rect="0,0,178,92" />
+                <RectangleGeometry Rect="0,0,210,106" />
             </Grid.Clip>
 
-            <!-- Loading / Success: шахматка + акрил по габаритам изображения + изображение.
-                 Прямоугольник миниатюры приподнят по Z (Translation) и отбрасывает
-                 ThemeShadow на шахматку-фон — «стекло» как бы парит над карточкой. -->
+            <!-- Loading / Success: шахматка + нативная миниатюра полного окна (подложка стекла,
+                 отражение, реальные тени SHADOW_* из атласа, замкнутая рамка и кнопки 1:1). -->
             <Grid x:Name="PreviewContentHost" Visibility="Collapsed">
                 <Image
                     x:Name="CheckerboardImage"
@@ -27,16 +26,7 @@
                 <Grid
                     x:Name="PreviewRect"
                     HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Translation="0,0,40">
-                    <Grid.Shadow>
-                        <ThemeShadow />
-                    </Grid.Shadow>
-                    <Rectangle
-                        x:Name="AcrylicSubstrate"
-                        RadiusX="4"
-                        RadiusY="4"
-                        Fill="{ThemeResource PreviewGlassFillBrush}" />
+                    VerticalAlignment="Center">
                     <Image
                         x:Name="PreviewImage"
                         Stretch="None"

@@ -26,8 +26,8 @@ namespace GlassSettingsNative::AtlasPreview
 	// конфликтующие с TMT_ATLASRECT/TMT_SIZINGMARGINS из этого заголовка).
 	constexpr int TMT_DISKSTREAM = 213;
 
-	// Preview собирается только из частей активной (focused) рамки DWMWindow (Win10/11).
-	// Не использовать INACTIVE/SHADOW/DARK/SQUEEGEE/SMALL* part ID.
+	// Preview собирается из частей активной (focused) рамки и активных теней DWMWindow (Win10/11).
+	// Не использовать INACTIVE/DARK/SQUEEGEE/SMALL* part ID.
 	constexpr bool ActiveFrameOnly = true;
 
 	// Карта частей класса DWMWindow (схема aerolite / Win10 layout, части 1–91).
@@ -40,10 +40,20 @@ namespace GlassSettingsNative::AtlasPreview
 	constexpr int DWMW_FRAMETOP_ACTIVE = 46;
 	constexpr int DWMW_FRAMETOP_INACTIVE = 44;
 
-	// Кнопки заголовка. Подтверждено по цвету NORMAL-среза в атласах
-	// (winxp_Royale/RoundedCorners): часть 7 — красная = CLOSE; 3/5 — MIN/MAX.
-	// Активные состояния: 3=MIN, 5=MAX/RESTORE, 7=CLOSE. Пары (4,6,8) и (88,90,91) —
-	// inactive/maximized варианты, используются как fallback.
+	// Тени активной рамки (uDWM PartShadowBottom / Left / Right / Top)
+	constexpr int DWMW_SHADOW_BOTTOM = 2;
+	constexpr int DWMW_SHADOW_LEFT = 32;
+	constexpr int DWMW_SHADOW_RIGHT = 34;
+	constexpr int DWMW_SHADOW_TOP = 47;
+
+	// Кнопки заголовка DWMWindow (схема Win10/11, подтверждено по uDWM CreateNCButtons /
+	// UpdateButtonVisuals):
+	//   part 5 — фон крайней левой кнопки группы (скруглённый левый торец: MIN без HELP);
+	//   part 3 — фон средней кнопки группы (плоские торцы: MAX, либо MIN при наличии HELP);
+	//   part 7 — фон крайней правой кнопки (CLOSE, красный).
+	// Исторические имена констант DWMW_MINBUTTON/DWMW_MAXBUTTON сохранены для совместимости,
+	// а сопоставление слотам выполняется в CompositePreview.
+	// Пары (4,6,8) и (88,90,91) — inactive/maximized варианты (fallback).
 	constexpr int DWMW_MINBUTTON = 3;
 	constexpr int DWMW_MAXBUTTON = 5;
 	constexpr int DWMW_CLOSEBUTTON = 7;
@@ -100,6 +110,11 @@ namespace GlassSettingsNative::AtlasPreview
 	// Композиция preview изображения из атласа (прозрачный фон).
 	// reflectionDllPath — путь к OpenGlass.dll: из него грузится PNG-ресурс 102
 	// (отражение «стекла») и кладётся нижним слоем. Может быть nullptr (без отражения).
+	// shadowsOutsideTarget == false (плитки коллекции): targetWidth×targetHeight — общий
+	// размер холста, рамка и все 4 тени вписываются внутрь него.
+	// shadowsOutsideTarget == true (каскад «Стилизации»): targetWidth×targetHeight — размер
+	// самого прямоугольника окна без теней, а тени SHADOW_* выходят наружу, расширяя холст
+	// на фактические отступы (возвращаются в outShadowInsets).
 	[[nodiscard]] HRESULT CompositePreview(
 		IWICImagingFactory* wicFactory,
 		IWICBitmapSource* atlasBitmap,
@@ -109,7 +124,9 @@ namespace GlassSettingsNative::AtlasPreview
 		UINT targetHeight,
 		LPCWSTR reflectionDllPath,
 		UINT reflectionAlphaPercent,
-		IWICBitmap** outPreview) noexcept;
+		IWICBitmap** outPreview,
+		bool shadowsOutsideTarget = false,
+		ThemeMargins* outShadowInsets = nullptr) noexcept;
 
 	// Сохранение WIC bitmap в PNG файл
 	[[nodiscard]] HRESULT SaveBitmapToPNG(
