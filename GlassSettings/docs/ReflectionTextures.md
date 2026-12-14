@@ -15,8 +15,12 @@ OFF deletes its working files from `%PROGRAMDATA%` (when the opposite HKCU/HKLM
 hive is not using the collection) while keeping the `%LOCALAPPDATA%` cache
 intact and staging in-memory backups for `SettingsSession.Revert`. Missing or
 hash-mismatched catalog entries not listed in per-collection `.ignore` appear as
-cloud-download tiles (`&#xE896;`) and can be fetched individually or restored via
-each collection's refresh button (`&#xE72C;`).
+cloud-download tiles (`&#xE896;`) and can be fetched individually or restored
+via each collection's refresh button (`&#xE72C;`). Downloads reconnect
+automatically with exponential backoff and HTTP `Range` resumption on transient
+transport drops (matching `GlassSetup`), while `DownloadHealthWatchdog` monitors
+live byte throughput and cancels only on a genuine stall (15 s without data),
+sustained crawl (< 16 KB/s for 12 s), or the absolute safety ceiling.
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in

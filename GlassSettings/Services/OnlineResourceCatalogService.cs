@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -84,10 +86,18 @@ public static class OnlineResourceCatalogService
     private const int SupportedSchemaVersion = 1;
     private const int MaxCatalogBytes = 512 * 1024;
     private const long MaxAssetBytes = 16L * 1024 * 1024;
-    private const int MaxConcurrentDownloads = 4;
+    private const int MaxConcurrentDownloads = 6;
+    private const int MaxTransientAttempts = 4;
 
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan PerRequestHeadersTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan PerReadChunkTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Абсолютный потолок безопасности для пакетной синхронизации (основной контроль ведёт <see cref="DownloadHealthWatchdog"/>).</summary>
+    public static readonly TimeSpan BatchMaxDuration = TimeSpan.FromMinutes(5);
+
+    /// <summary>Абсолютный потолок безопасности для точечной загрузки одного элемента.</summary>
+    public static readonly TimeSpan SingleItemMaxDuration = TimeSpan.FromSeconds(90);
 
     private static readonly Regex Sha256Pattern = new(
         @"\A[0-9a-f]{64}\z",
@@ -418,8 +428,13 @@ public static class OnlineResourceCatalogService
         }
     }
 
-    /// <summary>Загружает актуальный <c>catalog.json</c> (с ETag) или возвращает кэш при оффлайне.</summary>
-    public static async Task<OnlineResourceCatalog?> RefreshCatalogAsync(CancellationToken ct = default)
+    /// <summary>Загружает актуальный <c>catalog.json</c> (с ETag и автопереподключением при обрывах) или возвращает кэш при оффлайне.</summary>
+    public static Task<OnlineResourceCatalog?> RefreshCatalogAsync(CancellationToken ct = default) =>
+        RefreshCatalogInternalAsync(watchdog: null, ct);
+
+    private static async Task<OnlineResourceCatalog?> RefreshCatalogInternalAsync(
+        DownloadHealthWatchdog? watchdog,
+        CancellationToken ct)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return null;
@@ -432,80 +447,106 @@ public static class OnlineResourceCatalogService
         }
 
         var catalogUrl = CatalogUrl;
-        try
+        var state = ReadSyncState();
+
+        for (var attempt = 0; attempt < MaxTransientAttempts; attempt++)
         {
-            var state = ReadSyncState();
-            using var request = new HttpRequestMessage(HttpMethod.Get, catalogUrl);
-            if (cached is not null && !string.IsNullOrWhiteSpace(state.CatalogEtag))
-                request.Headers.TryAddWithoutValidation("If-None-Match", state.CatalogEtag);
-
-            LogDebug($"GET {catalogUrl}");
-            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-                .ConfigureAwait(false);
-
-            if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
+            if (attempt > 0)
             {
-                LogDebug("catalog 304 NotModified (using cache)");
+                LogDebug($"catalog refresh interrupted; reconnecting (attempt {attempt + 1}/{MaxTransientAttempts})");
+                await PauseTransientRetryAsync(attempt, ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, catalogUrl);
+                if (cached is not null && !string.IsNullOrWhiteSpace(state.CatalogEtag))
+                    request.Headers.TryAddWithoutValidation("If-None-Match", state.CatalogEtag);
+
+                LogDebug($"GET {catalogUrl}");
+                using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                headersCts.CancelAfter(PerRequestHeadersTimeout);
+
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headersCts.Token)
+                    .ConfigureAwait(false);
+
+                if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
+                {
+                    LogDebug("catalog 304 NotModified (using cache)");
+                    watchdog?.ReportActivity();
+                    WriteSyncState(new SyncStateFile
+                    {
+                        CatalogEtag = state.CatalogEtag,
+                        LastCheckedUtc = DateTime.UtcNow
+                    });
+                    return cached;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    LogDebug($"catalog HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {catalogUrl}");
+                    if (IsTransientHttpStatus(response.StatusCode) && attempt + 1 < MaxTransientAttempts)
+                        continue;
+                    return cached;
+                }
+
+                watchdog?.ReportActivity();
+                var bytes = await ReadBoundedBytesAsync(response.Content, MaxCatalogBytes, watchdog, ct).ConfigureAwait(false);
+                if (bytes is null)
+                {
+                    LogDebug("catalog response empty or exceeded size limit");
+                    return cached;
+                }
+
+                var text = Encoding.UTF8.GetString(bytes);
+                if (!TryParseCatalogJson(text, out var parsed) || parsed is null)
+                {
+                    LogDebug("catalog JSON schema validation failed");
+                    return cached;
+                }
+
+                LogDebug($"catalog loaded: {parsed.Items.Count} item(s)");
+
+                EnsureCacheDirectory(PlatformPaths.OnlineResourcesCacheDirectory);
+                WriteFileAtomic(CatalogFilePath, bytes);
+
+                var info = new FileInfo(CatalogFilePath);
+                lock (CatalogGate)
+                {
+                    _memoryCatalog = parsed;
+                    _memoryCatalogTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
+                    _memoryCatalogLength = info.Exists ? info.Length : -1;
+                }
+
+                var etag = response.Headers.ETag?.ToString();
                 WriteSyncState(new SyncStateFile
                 {
-                    CatalogEtag = state.CatalogEtag,
+                    CatalogEtag = etag,
                     LastCheckedUtc = DateTime.UtcNow
                 });
+
+                return parsed;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsTransientTransportException(ex, ct))
+            {
+                LogDebug($"catalog transient error: {ex.GetType().Name}: {ex.Message}");
+                if (attempt + 1 < MaxTransientAttempts)
+                    continue;
                 return cached;
             }
-
-            if (!response.IsSuccessStatusCode)
+            catch (Exception ex)
             {
-                LogDebug($"catalog HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {catalogUrl}");
+                LogDebug($"catalog refresh exception: {ex.GetType().Name}: {ex.Message}");
+                System.Diagnostics.Trace.TraceWarning("OnlineResourceCatalogService: catalog refresh failed: {0}", ex.Message);
                 return cached;
             }
-
-            var bytes = await ReadBoundedBytesAsync(response.Content, MaxCatalogBytes, ct).ConfigureAwait(false);
-            if (bytes is null)
-            {
-                LogDebug("catalog response empty or exceeded size limit");
-                return cached;
-            }
-
-            var text = Encoding.UTF8.GetString(bytes);
-            if (!TryParseCatalogJson(text, out var parsed) || parsed is null)
-            {
-                LogDebug("catalog JSON schema validation failed");
-                return cached;
-            }
-
-            LogDebug($"catalog loaded: {parsed.Items.Count} item(s)");
-
-            EnsureCacheDirectory(PlatformPaths.OnlineResourcesCacheDirectory);
-            WriteFileAtomic(CatalogFilePath, bytes);
-
-            var info = new FileInfo(CatalogFilePath);
-            lock (CatalogGate)
-            {
-                _memoryCatalog = parsed;
-                _memoryCatalogTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : -1;
-                _memoryCatalogLength = info.Exists ? info.Length : -1;
-            }
-
-            var etag = response.Headers.ETag?.ToString();
-            WriteSyncState(new SyncStateFile
-            {
-                CatalogEtag = etag,
-                LastCheckedUtc = DateTime.UtcNow
-            });
-
-            return parsed;
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            LogDebug($"catalog refresh exception: {ex.GetType().Name}: {ex.Message}");
-            System.Diagnostics.Trace.TraceWarning("OnlineResourceCatalogService: catalog refresh failed: {0}", ex.Message);
-            return cached;
-        }
+
+        return cached;
     }
 
     /// <summary>Стартовая синхронизация: только включённые коллекции и только когда OpenGlass установлен.</summary>
@@ -525,7 +566,8 @@ public static class OnlineResourceCatalogService
 
     /// <summary>
     /// Синхронизирует выбранные коллекции: при <paramref name="clearIgnore"/> == true предварительно
-    /// очищает их <c>.ignore</c>. Уважает отмену (<paramref name="ct"/>) и проверку SHA-256.
+    /// очищает их <c>.ignore</c>. Использует динамический <see cref="DownloadHealthWatchdog"/>
+    /// (отмена только при зависании или явном замедлении), переподключение с <c>Range</c> и проверку SHA-256.
     /// </summary>
     public static async Task<ResourceSyncResult> SyncCollectionsAsync(
         IReadOnlyList<ThemeResourceCollection> collections,
@@ -545,10 +587,13 @@ public static class OnlineResourceCatalogService
         if (!NetworkConnectivityService.IsInternetAvailable())
             return new ResourceSyncResult(Skipped: false, Offline: true, TimedOut: false, DownloadedCount: 0, FailedCount: 0);
 
+        using var watchdog = new DownloadHealthWatchdog(ct, maxAbsoluteDuration: BatchMaxDuration);
+        var syncCt = watchdog.Token;
+
         OnlineResourceCatalog? catalog;
         try
         {
-            catalog = await RefreshCatalogAsync(ct).ConfigureAwait(false);
+            catalog = await RefreshCatalogInternalAsync(watchdog, syncCt).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -581,15 +626,38 @@ public static class OnlineResourceCatalogService
             return new ResourceSyncResult(Skipped: false, Offline: false, TimedOut: false, DownloadedCount: 0, FailedCount: 0);
         }
 
-        LogDebug($"sync starting: {toDownload.Count} item(s) for [{string.Join(", ", targetSet)}]");
+        var totalItems = toDownload.Count;
+        long totalBytes = 0;
+        foreach (var item in toDownload)
+        {
+            foreach (var f in item.Files)
+                totalBytes += f.Size;
+        }
+        totalBytes = Math.Max(1, totalBytes);
 
-        var total = toDownload.Count;
+        LogDebug($"sync starting: {totalItems} item(s), {totalBytes / 1024.0:0.0} KB for [{string.Join(", ", targetSet)}]");
+
         var completed = 0;
         var downloaded = 0;
         var failed = 0;
         var timedOutFlag = 0;
+        long receivedBytes = 0;
+        var lastReportedPercent = 0;
 
-        progress?.Report(new ResourceSyncProgress(0, total, 0));
+        progress?.Report(new ResourceSyncProgress(0, totalItems, 0));
+
+        void OnBytesDelta(long delta)
+        {
+            var cur = Interlocked.Add(ref receivedBytes, delta);
+            if (progress is null)
+                return;
+
+            var done = Volatile.Read(ref completed);
+            var pct = Math.Clamp((int)Math.Floor(Math.Max(0, cur) * 100.0 / totalBytes), 0, 99);
+            var prev = Volatile.Read(ref lastReportedPercent);
+            if (pct != prev && Interlocked.CompareExchange(ref lastReportedPercent, pct, prev) == prev)
+                progress.Report(new ResourceSyncProgress(done, totalItems, pct));
+        }
 
         using var concurrency = new SemaphoreSlim(MaxConcurrentDownloads, MaxConcurrentDownloads);
         var tasks = toDownload.Select(async item =>
@@ -597,10 +665,10 @@ public static class OnlineResourceCatalogService
             var acquired = false;
             try
             {
-                await concurrency.WaitAsync(ct).ConfigureAwait(false);
+                await concurrency.WaitAsync(syncCt).ConfigureAwait(false);
                 acquired = true;
 
-                var ok = await DownloadItemCoreAsync(item, ct).ConfigureAwait(false);
+                var ok = await DownloadItemCoreAsync(item, watchdog, OnBytesDelta, syncCt).ConfigureAwait(false);
                 if (ok)
                     Interlocked.Increment(ref downloaded);
                 else
@@ -616,23 +684,30 @@ public static class OnlineResourceCatalogService
                     concurrency.Release();
 
                 var done = Interlocked.Increment(ref completed);
-                var percent = Math.Clamp((int)Math.Round(done * 100.0 / total), 0, 100);
-                progress?.Report(new ResourceSyncProgress(done, total, percent));
+                if (done >= totalItems && !syncCt.IsCancellationRequested && Volatile.Read(ref timedOutFlag) == 0)
+                {
+                    Volatile.Write(ref lastReportedPercent, 100);
+                    progress?.Report(new ResourceSyncProgress(done, totalItems, 100));
+                }
             }
         }).ToArray();
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
+        var cancelledByWatchdog = watchdog.CancelReason is WatchdogCancelReason.Stall
+            or WatchdogCancelReason.TooSlow
+            or WatchdogCancelReason.MaxDuration;
+
         return new ResourceSyncResult(
             Skipped: false,
             Offline: false,
-            TimedOut: Volatile.Read(ref timedOutFlag) != 0 || ct.IsCancellationRequested,
+            TimedOut: Volatile.Read(ref timedOutFlag) != 0 || cancelledByWatchdog || ct.IsCancellationRequested,
             DownloadedCount: downloaded,
             FailedCount: failed);
     }
 
     /// <summary>
     /// Точечная загрузка одного элемента каталога (клик по карточке с облачком).
-    /// Снимает элемент с <c>.ignore</c> своей коллекции, скачивает все файлы пары с проверкой SHA-256.
+    /// Снимает элемент с <c>.ignore</c> своей коллекции, скачивает все файлы пары с переподключением и проверкой SHA-256.
     /// </summary>
     public static async Task<bool> DownloadSingleItemAsync(OnlineResourceItem item, CancellationToken ct = default)
     {
@@ -644,9 +719,10 @@ public static class OnlineResourceCatalogService
 
         RemoveFromIgnore(item.Collection, item.PrimaryPath);
 
+        using var watchdog = new DownloadHealthWatchdog(ct, maxAbsoluteDuration: SingleItemMaxDuration);
         try
         {
-            return await DownloadItemCoreAsync(item, ct).ConfigureAwait(false);
+            return await DownloadItemCoreAsync(item, watchdog, onBytesDelta: null, watchdog.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -654,7 +730,11 @@ public static class OnlineResourceCatalogService
         }
     }
 
-    private static async Task<bool> DownloadItemCoreAsync(OnlineResourceItem item, CancellationToken ct)
+    private static async Task<bool> DownloadItemCoreAsync(
+        OnlineResourceItem item,
+        DownloadHealthWatchdog watchdog,
+        Action<long>? onBytesDelta,
+        CancellationToken ct)
     {
         var staged = new List<(string TempPath, string DestPath)>(item.Files.Count);
         try
@@ -671,15 +751,8 @@ public static class OnlineResourceCatalogService
                 EnsureCacheDirectory(dir);
                 var url = BuildResourceUrl(file.RelativePath);
 
-                using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
-                    .ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    LogDebug($"asset HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
-                    return false;
-                }
-
-                var bytes = await ReadBoundedBytesAsync(response.Content, MaxAssetBytes, ct).ConfigureAwait(false);
+                var bytes = await DownloadBytesWithReconnectAsync(
+                    url, file.Size, MaxAssetBytes, watchdog, onBytesDelta, ct).ConfigureAwait(false);
                 if (bytes is null || bytes.LongLength != file.Size)
                 {
                     LogDebug($"asset size mismatch for {file.RelativePath}: expected={file.Size}, actual={(bytes?.LongLength ?? -1)}");
@@ -734,6 +807,192 @@ public static class OnlineResourceCatalogService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Загрузка файла с автоматическим переподключением (до 4 попыток, backoff 500 → 1000 → 2000 мс)
+    /// и докачкой через <c>Range: bytes=&lt;offset&gt;-</c> при обрыве установленного соединения (как в GlassSetup).
+    /// </summary>
+    private static async Task<byte[]?> DownloadBytesWithReconnectAsync(
+        string url,
+        long expectedSize,
+        long maxBytes,
+        DownloadHealthWatchdog watchdog,
+        Action<long>? onBytesDelta,
+        CancellationToken ct)
+    {
+        using var memory = new MemoryStream(expectedSize is > 0 and <= 4 * 1024 * 1024 ? (int)expectedSize : 0);
+        long reportedBytes = 0;
+        var rangeRestarted = false;
+        var buffer = new byte[32768];
+
+        void ResetPartialBuffer()
+        {
+            memory.SetLength(0);
+            if (reportedBytes > 0)
+            {
+                onBytesDelta?.Invoke(-reportedBytes);
+                reportedBytes = 0;
+            }
+        }
+
+        for (var attempt = 0; attempt < MaxTransientAttempts; attempt++)
+        {
+            if (attempt > 0)
+            {
+                LogDebug($"reconnecting {url} (attempt {attempt + 1}/{MaxTransientAttempts}, offset={memory.Length})");
+                await PauseTransientRetryAsync(attempt, ct).ConfigureAwait(false);
+            }
+
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                var resumeFrom = memory.Length;
+                if (resumeFrom > 0)
+                    request.Headers.Range = new RangeHeaderValue(resumeFrom, null);
+
+                using var headersCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                headersCts.CancelAfter(PerRequestHeadersTimeout);
+
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headersCts.Token)
+                    .ConfigureAwait(false);
+
+                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && resumeFrom > 0 && !rangeRestarted)
+                {
+                    rangeRestarted = true;
+                    ResetPartialBuffer();
+                    attempt--; // Немедленный повтор с 0, как в GlassReleaseClient.
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    LogDebug($"asset HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
+                    if (IsTransientHttpStatus(response.StatusCode) && attempt + 1 < MaxTransientAttempts)
+                        continue;
+                    return null;
+                }
+
+                if (response.StatusCode == HttpStatusCode.OK && resumeFrom > 0)
+                {
+                    // Сервер проигнорировал Range и отдал файл с начала — сбрасываем буфер.
+                    ResetPartialBuffer();
+                    resumeFrom = 0;
+                }
+                else if (resumeFrom > 0 && response.StatusCode != HttpStatusCode.PartialContent)
+                {
+                    LogDebug($"unexpected status {(int)response.StatusCode} for Range request on {url}");
+                    return null;
+                }
+
+                if (response.Content.Headers.ContentLength is { } contentLen
+                    && resumeFrom + contentLen > maxBytes)
+                {
+                    return null;
+                }
+
+                watchdog.ReportActivity();
+                await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+
+                while (true)
+                {
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    readCts.CancelAfter(PerReadChunkTimeout);
+
+                    var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), readCts.Token)
+                        .ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+
+                    if (memory.Length + read > maxBytes)
+                        return null;
+
+                    memory.Write(buffer, 0, read);
+                    watchdog.ReportBytes(read);
+                    reportedBytes += read;
+                    onBytesDelta?.Invoke(read);
+                }
+
+                if (expectedSize > 0 && memory.Length != expectedSize)
+                {
+                    LogDebug($"truncated download for {url}: got={memory.Length}, expected={expectedSize}");
+                    if (memory.Length > expectedSize)
+                        ResetPartialBuffer();
+                    if (attempt + 1 < MaxTransientAttempts)
+                        continue;
+                    return null;
+                }
+
+                return memory.Length > 0 ? memory.ToArray() : null;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (IsTransientTransportException(ex, ct))
+            {
+                LogDebug($"download interrupted for {url} at offset={memory.Length}: {ex.GetType().Name}: {ex.Message}");
+                if (attempt + 1 < MaxTransientAttempts)
+                    continue;
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static Task PauseTransientRetryAsync(int attempt, CancellationToken ct)
+    {
+        // Экспоненциальная пауза 500 → 1000 → 2000 мс (как PauseTransientRetry в GlassReleaseClient).
+        var shift = attempt is > 0 and < 4 ? attempt - 1 : 2;
+        var delayMs = 500 << shift;
+        return Task.Delay(delayMs, ct);
+    }
+
+    private static bool IsTransientHttpStatus(HttpStatusCode status) => status switch
+    {
+        HttpStatusCode.RequestTimeout => true,
+        HttpStatusCode.TooManyRequests => true,
+        HttpStatusCode.InternalServerError => true,
+        HttpStatusCode.BadGateway => true,
+        HttpStatusCode.ServiceUnavailable => true,
+        HttpStatusCode.GatewayTimeout => true,
+        _ => false
+    };
+
+    private static bool IsTransientTransportException(Exception ex, CancellationToken operationToken)
+    {
+        if (operationToken.IsCancellationRequested)
+            return false;
+
+        if (ex is OperationCanceledException or TimeoutException)
+            return true;
+
+        if (ex is IOException or AuthenticationException)
+            return true;
+
+        if (ex is HttpRequestException httpEx)
+        {
+            if (httpEx.InnerException is SocketException sock)
+            {
+                if (sock.SocketErrorCode == SocketError.ConnectionRefused)
+                    return false;
+                if (sock.SocketErrorCode is SocketError.HostNotFound or SocketError.TryAgain or SocketError.NoData
+                    && !NetworkConnectivityService.IsInternetAvailable())
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            if (httpEx.InnerException is IOException or AuthenticationException)
+                return true;
+
+            // Обрыв соединения, сброс HTTP/2 или TLS-канала — транзиентная ошибка.
+            return httpEx.StatusCode is null || IsTransientHttpStatus(httpEx.StatusCode.Value);
+        }
+
+        return false;
     }
 
     public static string BuildResourceUrl(string relativePath)
@@ -991,7 +1250,11 @@ public static class OnlineResourceCatalogService
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
-    private static async Task<byte[]?> ReadBoundedBytesAsync(HttpContent content, long maxBytes, CancellationToken ct)
+    private static async Task<byte[]?> ReadBoundedBytesAsync(
+        HttpContent content,
+        long maxBytes,
+        DownloadHealthWatchdog? watchdog,
+        CancellationToken ct)
     {
         if (content.Headers.ContentLength is { } expected && expected > maxBytes)
             return null;
@@ -1003,7 +1266,10 @@ public static class OnlineResourceCatalogService
 
         while (true)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            readCts.CancelAfter(PerReadChunkTimeout);
+
+            var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), readCts.Token).ConfigureAwait(false);
             if (read == 0)
                 break;
 
@@ -1012,6 +1278,7 @@ public static class OnlineResourceCatalogService
                 return null;
 
             memory.Write(buffer, 0, read);
+            watchdog?.ReportBytes(read);
         }
 
         return memory.Length > 0 ? memory.ToArray() : null;
@@ -1024,10 +1291,13 @@ public static class OnlineResourceCatalogService
             AllowAutoRedirect = false,
             UseCookies = false,
             ConnectTimeout = ConnectTimeout,
+            MaxConnectionsPerServer = 8,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         })
         {
-            Timeout = RequestTimeout
+            // Пооперационные таймауты (заголовки, чтение чанков) и адаптивный DownloadHealthWatchdog
+            // управляют отменой через CancellationToken, не обрывая живой поток на большом файле.
+            Timeout = Timeout.InfiniteTimeSpan
         };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("GlassSettings", "1.0"));
         return client;

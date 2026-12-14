@@ -77,7 +77,6 @@ public sealed partial class MainWindow : Window
     private bool _startupProgressPanelRevealed;
     private bool _startupResourceSyncActive;
     private Task? _startupResourceSyncTask;
-    private static readonly TimeSpan StartupResourceSyncTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500);
     private TaskCompletionSource<HostedDialogResult>? _hostedDialogTcs;
     private bool _topLevelHostedDialogActive;
@@ -284,7 +283,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var cts = new CancellationTokenSource(StartupResourceSyncTimeout);
+        // Отмена при закрытии окна; таймаут зависания/замедления динамически контролирует DownloadHealthWatchdog.
+        var cts = new CancellationTokenSource();
         _startupResourceSyncCts = cts;
         _startupResourceSyncPercent = 0;
         _startupProgressPanelRevealed = false;

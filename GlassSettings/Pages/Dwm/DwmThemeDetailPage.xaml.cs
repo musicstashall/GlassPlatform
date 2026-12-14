@@ -1517,7 +1517,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
         await WindowBusyOverlayService.RunWithTimeoutAsync(
             ct => OnlineResourceCatalogService.RefreshCollectionAsync(collection, ct),
-            timeout: TimeSpan.FromSeconds(15),
+            timeout: OnlineResourceCatalogService.BatchMaxDuration,
             showProgress: true).ConfigureAwait(true);
 
         if (IsLoaded)
@@ -1538,7 +1538,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
 
         await WindowBusyOverlayService.RunWithTimeoutAsync(
             ct => OnlineResourceCatalogService.SyncCollectionsAsync([collection], clearIgnore: false, progress: null, ct),
-            timeout: TimeSpan.FromSeconds(15),
+            timeout: OnlineResourceCatalogService.BatchMaxDuration,
             showProgress: true).ConfigureAwait(true);
 
         if (IsLoaded)
@@ -1553,7 +1553,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         var (completed, downloaded) = await WindowBusyOverlayService.RunWithTimeoutAsync(
             ct => OnlineResourceCatalogService.DownloadSingleItemAsync(cloudItem, ct),
             fallbackOnTimeout: false,
-            timeout: TimeSpan.FromSeconds(15),
+            timeout: OnlineResourceCatalogService.SingleItemMaxDuration,
             showProgress: true).ConfigureAwait(true);
 
         if (completed && downloaded)

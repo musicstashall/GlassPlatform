@@ -92,6 +92,18 @@ assert "RefreshCollectionAsync" in catalog_cs
 assert "DownloadSingleItemAsync" in catalog_cs
 assert "GetMissingCatalogItems" in catalog_cs
 assert "GetCorruptCatalogPrimaryPaths" in catalog_cs
+assert "RangeHeaderValue" in catalog_cs
+assert "PauseTransientRetryAsync" in catalog_cs
+assert "DownloadHealthWatchdog" in catalog_cs
+assert "Timeout.InfiniteTimeSpan" in catalog_cs
+assert "BatchMaxDuration" in catalog_cs
+assert "SingleItemMaxDuration" in catalog_cs
+
+watchdog_cs = read("GlassSettings/Services/DownloadHealthWatchdog.cs")
+assert "WatchdogCancelReason.Stall" in watchdog_cs
+assert "WatchdogCancelReason.TooSlow" in watchdog_cs
+assert "WatchdogCancelReason.MaxDuration" in watchdog_cs
+assert "ReportBytes(" in watchdog_cs
 
 applied_cs = read("GlassSettings/Services/AppliedThemeResourceService.cs")
 assert "PublishForDwm" in applied_cs
@@ -141,6 +153,7 @@ assert "StartupSplashIcon" in main_xaml
 assert "StartupSplashSlowDownloadHost" in main_xaml
 assert "StartupSplashProgressRing" in main_xaml
 assert "StartupSplashProgressPanel" in main_xaml
+assert 'Margin="0,126,0,0"' in main_xaml
 assert "StartupSplashProgressBar" in main_xaml
 assert "StartupSplashProgressText" in main_xaml
 
@@ -148,7 +161,7 @@ main_cs = read("GlassSettings/MainWindow.xaml.cs")
 assert "StartupSplashIcon.Source" in main_cs
 assert "StartupSplashIconHost.Visibility = Visibility.Collapsed" in main_cs
 assert "StartupSplashSlowDownloadHost.Visibility = Visibility.Visible" in main_cs
-assert "StartupResourceSyncTimeout = TimeSpan.FromSeconds(10)" in main_cs
+assert "StartupResourceSyncTimeout" not in main_cs
 assert "StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500)" in main_cs
 assert "NetworkConnectivityService.IsInternetAvailable()" in main_cs
 assert "ThemeResourcePolicy.GetStartupEnabledCollections()" in main_cs

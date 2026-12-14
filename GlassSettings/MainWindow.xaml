@@ -195,10 +195,8 @@
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
             </Grid>
-            <StackPanel
+            <Grid
                 x:Name="StartupSplashSlowDownloadHost"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
                 IsHitTestVisible="False"
                 Visibility="Collapsed">
                 <ProgressRing
@@ -206,13 +204,15 @@
                     Width="56"
                     Height="56"
                     HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
                     IsActive="False"
                     IsHitTestVisible="False" />
                 <StackPanel
                     x:Name="StartupSplashProgressPanel"
                     Width="220"
-                    Margin="0,16,0,0"
+                    Margin="0,126,0,0"
                     HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
                     Spacing="6"
                     IsHitTestVisible="False">
                     <ProgressBar
@@ -228,7 +228,7 @@
                         Style="{ThemeResource CaptionTextBlockStyle}"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
-            </StackPanel>
+            </Grid>
         </Grid>
         <Grid
             x:Name="WindowBusyOverlay"
