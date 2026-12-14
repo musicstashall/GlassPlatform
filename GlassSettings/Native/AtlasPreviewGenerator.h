@@ -40,10 +40,14 @@ namespace GlassSettingsNative::AtlasPreview
 	constexpr int DWMW_FRAMETOP_ACTIVE = 46;
 	constexpr int DWMW_FRAMETOP_INACTIVE = 44;
 
-	// Кнопки заголовка. Подтверждено по цвету NORMAL-среза в атласах
-	// (winxp_Royale/RoundedCorners): часть 7 — красная = CLOSE; 3/5 — MIN/MAX.
-	// Активные состояния: 3=MIN, 5=MAX/RESTORE, 7=CLOSE. Пары (4,6,8) и (88,90,91) —
-	// inactive/maximized варианты, используются как fallback.
+	// Кнопки заголовка DWMWindow (схема Win10/11, подтверждено по uDWM CreateNCButtons /
+	// UpdateButtonVisuals):
+	//   part 5 — фон крайней левой кнопки группы (скруглённый левый торец: MIN без HELP);
+	//   part 3 — фон средней кнопки группы (плоские торцы: MAX, либо MIN при наличии HELP);
+	//   part 7 — фон крайней правой кнопки (CLOSE, красный).
+	// Исторические имена констант DWMW_MINBUTTON/DWMW_MAXBUTTON сохранены для совместимости,
+	// а сопоставление слотам выполняется в CompositePreview.
+	// Пары (4,6,8) и (88,90,91) — inactive/maximized варианты (fallback).
 	constexpr int DWMW_MINBUTTON = 3;
 	constexpr int DWMW_MAXBUTTON = 5;
 	constexpr int DWMW_CLOSEBUTTON = 7;

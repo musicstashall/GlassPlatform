@@ -1,116 +1,109 @@
 # GlassSettings — Atlas Thumbnail Construction
 
-The thumbnail in the collection card on the **Stylization** page is a miniature window assembled from parts of the active `DWMWindow` frame atlas: title bar + min/max/close buttons. It shows the actual theme artwork at 1:1 scale on a transparent background (the checkerboard indicator and glass are visible beneath it).
+The thumbnail in the collection card on the **Stylization** page (and the Window layer of the layered Stylization cascade) is a miniature window assembled from the active `DWMWindow` frame atlas: top title-bar frame, side window borders, and flush min/max/close caption buttons on a transparent background (checkerboard and glass show through the client area).
 
 ## Code locations
 
 | Layer | File | Role |
 |---|---|---|
-| Native generator | `GlassSettings/Native/AtlasPreviewGenerator.{h,cpp}` | Parse `.layout`, load PNG, compose preview (WIC) |
-| C# orchestration | `GlassSettings/Services/ThemeImageCatalog.cs` | Preview size, native-layer call, cache |
-| XAML card | `GlassSettings/Controls/AtlasImageTile.{xaml,xaml.cs}` | Checkerboard + glass + image |
+| Native generator | `GlassSettings/Native/AtlasPreviewGenerator.{h,cpp}` | Parse `.layout` / theme API, load PNG, compose preview (WIC) |
+| C# orchestration | `GlassSettings/Services/ThemeImageCatalog.cs` | Preview size, native-layer call, decoding |
+| XAML card | `GlassSettings/Controls/AtlasImageTile.{xaml,xaml.cs}` | Checkerboard + glass + image (`170×38`) |
+| Layered cascade | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Window layer (`220×72`, no baked reflection) |
 | Glass brush | `GlassSettings/Resources/PreviewBrushes.xaml` | `PreviewGlassFillBrush` |
 
 ## Atlas inputs
 
-- **PNG** — one large sheet containing parts for all theme classes.
-- **`.layout`** — text file with `partId;stateId;propId=l,t,r,b` records:
+- **PNG** — one sheet containing `DWMWindow` parts (either a `.png` file on disk or `TMT_DISKSTREAM` from the active `.msstyles` in `GlassSettings_GenerateCurrentThemeAtlasPreview`).
+- **`.layout`** — text file with `partId;stateId;propId=v0,v1,v2,v3` records (leading whitespace and trailing `#` comments are ignored; negative margins are supported):
   - `propId=8002` (`TMT_ATLASRECT`) — part rectangle in the atlas;
-  - `propId=3601` (`TMT_SIZINGMARGINS`) — sizing margins (not currently needed for composition);
-  - `RS1Compatibility=1` — part numbering above 10 is offset by +1 (normalized to the Windows 10 scheme).
+  - `propId=3601` (`TMT_SIZINGMARGINS`) — 9-grid margins (`cxLeftWidth, cxRightWidth, cyTopHeight, cyBottomHeight`);
+  - `propId=3602` (`TMT_CONTENTMARGINS`) — top-corner cap width (`TOPFRAME.cxLeftWidth`) and glyph content insets (button backgrounds);
+  - `RS1Compatibility=1` — part numbering above 10 is offset by `+1` (normalized to the Windows 10 scheme).
 
 Only the active `DWMWindow` frame (parts 1–91) is used. `INACTIVE/SHADOW/DARK/SQUEEGEE/SMALL*` are ignored. Key IDs are in `AtlasPreviewGenerator.h`:
 
 | Part | ID | Purpose |
 |---|---:|---|
-| `FRAMETOP_ACTIVE` | 46 | Title-bar strip (background) |
-| `MINBUTTON` / `MAXBUTTON` / `CLOSEBUTTON` | 3 / 5 / 7 | Button backgrounds |
-| `GLYPH_MIN96` / `GLYPH_MAX96` / `GLYPH_CLOSE96` | 23 / 19 / 11 | Button glyphs (96 DPI) |
+| `FRAMETOP_ACTIVE` / `FRAMETOP_INACTIVE` | 46 / 44 | Top frame & title-bar strip |
+| `FRAMELEFT` / `FRAMERIGHT` | 31 / 33 | Left and right window borders (below caption) |
+| `MAXBUTTON` / `MINBUTTON` / `CLOSEBUTTON` | 5 / 3 / 7 | Button background slots (left-end / middle / right-end) |
+| `GLYPH_MIN96` / `GLYPH_MAX96` / `GLYPH_CLOSE96` | 23 / 19 / 11 | Button glyphs (96 DPI, with higher-DPI fallbacks) |
 
-## Multi-state parts
+## Multi-state parts and uDWM 1 px trim
 
-A part's `ATLASRECT` is a **vertical strip** containing N equal-height slices: NORMAL / HOT / PUSHED / DISABLED. The layout `stateId` is always `0`, so state count is inferred geometrically (`DetectStateCount`: divisors of height, slice ≥ 4 px).
+In `DWMWindow` (`uDWM.dll`), part rects are vertical strips with fixed state counts:
 
-`NormalOrFallbackStateRect` selects the drawing slice:
+- **Frames** (`46`, `44`, `31`, `33`, `1`): **2 states** (`Active`, `Inactive`).
+- **Caption buttons** (`5`, `3`, `7`, fallbacks) and **glyphs** (`23`, `19`, `11`, fallbacks): **4 states** (`Normal`, `Hot`, `Pushed`, `Disabled`).
 
-1. Use NORMAL (top slice, index 0).
-2. If it is nearly empty (`MeanAlpha ≤ 6`), fall back to the most opaque slice (`MostOpaqueStateRect`). This handles themes with transparent NORMAL, such as The Red Theme.
+`GetAtlasStateRect` divides the strip height by the fixed state count and applies uDWM's standard `InflateRect(-1, -1)` trim (when `width > 2 && height > 2`), removing the 1 px UV-clamp atlas padding so pixel dimensions match `TMT_SIZINGMARGINS` and `TMT_CONTENTMARGINS` 1:1.
 
-Use NORMAL by default to keep button spacing and height consistent; HOT can include a glow and different bounds.
+**Group-level button state selection:** the preview defaults to state `0` (`Normal`), matching a real active window (in Windows 10 all 3 button backgrounds are transparent and only glyphs show; in Windows 8.1 only Close has a red fill while Min/Max are glyphs). Only when **all 3 backgrounds and all 3 glyphs** have no visible alpha (`alpha < 8`) in state `0` (such as *The Red Theme*, where buttons appear only on hover) does the entire button group advance together to the first visible state (`1` = `Hot`).
 
-## Theme-dependent button semantics
+## Frame chrome (`DrawFrameChrome`)
 
-The button type is detected dynamically from background opacity (`MeanAlpha(bg) > 8`):
+Caption height adapts to the target canvas (`26 px` on `170×38` collection tiles, `30 px` on `220×72` cascade previews, or full height when `outHeight ≤ 24`). Left/right border widths (`cxLeft`, `cxRight`) come from the trimmed widths of `FRAMELEFT` (`31`) and `FRAMERIGHT` (`33`), clamped to `[1, outWidth / 4]`.
 
-- **Standard themes** (winxp, AEROTUNE, Win7, …): button background (3/5/7) is visible, with a small glyph (23/19/11) drawn over it. Cell width is the background-slice width.
-- **Face-art themes** (Aero Glow …): the background is transparent and the glyph part contains the **entire button**, including its symbol. Draw the face at its native size (`ContentBBox`) with no gaps; cell width equals face width.
+`TOPFRAME` is split horizontally into three uDWM pieces using `cxCap = TOPFRAME.3602.cxLeftWidth` (fallback `min(cxLeft, tw / 3)`, capped below `tw / 2`):
 
-**Button order/backgrounds:** left to right is min, max, close. In the atlases, background parts 3 and 5 have reversed corner shapes: the rounded-left group end is in `part 5`, and the flat one in `part 3`. Use `part 5` for the left/min button and `part 3` for the center/max button. Buttons are inset 2 px down and left so their edges do not cover the title-bar edges.
+1. **`PartTopLeft`** (`[0, cxCap)`) → `(0, 0, cxLeft, captionHeight)` with horizontal `3601` from `FRAMELEFT` and vertical `3601` from `TOPFRAME`.
+2. **`PartTop`** (`[cxCap, tw - cxCap)`) → `(cxLeft, 0, outWidth - cxLeft - cxRight, captionHeight)` with residual horizontal `3601` (`max(0, top.3601 - cxCap)`) and vertical `3601` from `TOPFRAME`. Subtracting `cxCap` avoids collapsing the center slice when `cxCap == top.3601.cxLeftWidth` (Windows 8 / Crystalight frames).
+3. **`PartTopRight`** (`[tw - cxCap, tw)`) → `(outWidth - cxRight, 0, cxRight, captionHeight)` with horizontal `3601` from `FRAMERIGHT` and vertical `3601` from `TOPFRAME`.
 
-## Button height: stretch or preserve native size
+Below `captionHeight`, `FRAMELEFT` and `FRAMERIGHT` are drawn via 9-grid down to `outHeight`, continuing the side borders seamlessly around the transparent client area.
 
-Content is always **centered horizontally in its cell** (cell width = slice width). This avoids buttons touching in themes with asymmetric margins (for example, Version 2, where MAX is right-aligned and CLOSE left-aligned). Vertical sizing depends on the opaque body geometry (`ContentBBox`):
+## 9-grid and filtered blitting
 
-- **Glass pill** (VistaAero, all Win7, win8.1): body is near the top of the slice (`topOff ≤ 2`) with only a small transparent bottom skirt (`botSkirt ≤ 40%` of slice height). Stretch it **vertically** to the full cell/slice height; otherwise it renders about half-height (e.g. VistaAero body 15 px in a 22 px slice).
-- **Ready-made button** (AEROTUNE, XP, Version 2, Bupa): body is already correctly sized, centered, or has an intentional large skirt. Draw at **native 1:1 height**; stretching would distort pixel art.
+- **`BlitNineGrid`** implements uDWM's `GetNineGridLayout`: when `marginStart + marginEnd > length`, both inner dividers collapse proportionally to `length * marginStart / (marginStart + marginEnd)`. When a source center row/column collapses to `0 px` while the destination center is non-empty (for example, *Rounded Corners* `TOPFRAME`), it clamps to the adjacent 1 px boundary row/column, matching GPU edge-clamping.
+- **`BlitStretch`** clips safely to the preview bounds and works in premultiplied `32bpp PBGRA`:
+  - exact 1:1 copy when `srcSize == dstSize` (keeps 1 px bevels razor-sharp);
+  - area-averaging when downscaling by more than `2×` on either axis (smooth Aero glass highlights);
+  - bilinear filtering otherwise.
 
-Formula: `stretchFill = (topOff ≤ 2) && (botSkirt·5 ≤ sliceH·2)`. Center the cell vertically in the title-bar strip. For standard themes, center the glyph within the actual button body at native size.
+## Caption buttons and glyphs
 
-## Title-bar strip (`FRAMETOP`)
+Buttons are laid out **flush right-to-left** with zero inter-button gaps, matching Windows 10 / OpenGlass DWM geometry:
 
-`DrawCaptionFill` uses the NORMAL `FRAMETOP` slice (active 46 / inactive 44).
-
-**Vertical sizing:** use a three-slice layout from `TMT_SIZINGMARGINS`: draw `cyTop` / `cyBottom` (thin 3D highlight/shadow edges) at **1:1 height** without blur (e.g. VistaAero `cyTop=6, cyBottom=2`); stretch the center vertically to the strip height.
-
-**Horizontal sizing:** `cxLeft` / `cxRight` margins for caption parts are unreliable (they falsely stretch side edges and crop window corners), so width is based on the actual slice width instead:
-
-- **Wide title bar** (`sw > outWidth`, VistaAero/Win7 = 827 px): three-slice. Copy left/right corners, each about the slice height, **1:1** (rounded window corners and active edge); take the center from the **middle of the source at 1:1 (crop)** to keep highlights and 3D edges crisp.
-- **Narrow title bar** (`sw ≤ outWidth`): copy left and right halves **1:1**, stretching a single center pixel between them. This preserves edge/corner artwork (WinXP rounding, Version 2 inverted-U-shaped lines).
-
-The preview shows **only actual atlas content**. Nothing is simulated: if an atlas has a square title bar (Bupa Dark 3 has square `FRAMETOP`; Windows 11 creates rounded corners in the actual window), the thumbnail is square too.
-
-The caption strip is `FRAMETOP`'s narrow colored inverted-U-shaped lines in themes without a drawn title bar (Version 2 and most themes); the window body remains transparent.
-
-`captionHeight = max(button-cell heights, FRAMETOP height)`, capped at the canvas height. The title bar fills the strip and aligns with the buttons.
+- **Slot order** (left to right): `MIN` (background `part 5` + glyph `23`), `MAX` (background `part 3` + glyph `19`), `CLOSE` (background `part 7` + glyph `11`). In `DWMWindow`, `part 5` holds the rounded left-end background and `part 3` holds the flat middle background; legacy constant names `DWMW_MAXBUTTON` (`5`) and `DWMW_MINBUTTON` (`3`) are preserved in `AtlasPreviewGenerator.h` and mapped to slots in `CompositePreview`.
+- **Geometry:** `rightInset = max(4, cxRight - 2)`, `buttonTop = (captionHeight >= 16) ? 1 : 0`, `buttonHeight = max(1, captionHeight - buttonTop - 1)`. Each button uses uniform Windows 10 width (`round(46 * captionHeight / 30)`, proportionally capped to `72%` of canvas width minus `rightInset`).
+- **Background:** rendered with `BlitNineGrid` using the part's `TMT_SIZINGMARGINS` (`3601`) — no bounding-box trimming, so joined capsules and subtle edge offsets stay intact.
+- **Glyph:** centered without trimming inside the button's `TMT_CONTENTMARGINS` (`3602`) content rectangle (falling back to zero margins if `availW ≤ 0` or `availH ≤ 0`), scaled down only when necessary (`scale ≤ 1.0`, never upscaled). Keeping the untrimmed glyph rect preserves the theme author's vertical baseline alignment across `-`, `□`, and `✕`.
 
 ## Image layers and composition
 
-The output size is fixed (`ThemeImageCatalog`): **170×38 px**, keeping thumbnails aligned and fitting the card. Native `CompositePreview` composes these layers bottom to top:
+Native `CompositePreview` composes layers bottom to top on a transparent `32bpp PBGRA` canvas (`170×38` for `AtlasImageTile`, `220×72` for `StylizationLayeredPreview`):
 
-1. **Glass reflection** — PNG resource `102` (type `"PNG"`) from `OpenGlass.dll`. Copy from the upper-left corner at 1:1 into `(0,0)`. Its corner is highly translucent (alpha ≤ ~22), providing a soft highlight without obscuring the checkerboard.
-2. **Title bar** (`FRAMETOP`) — aligned to the top (`yOffset = 0`).
-3. **Buttons + glyphs** — placed side by side and aligned **right**, inset 2 px down and left so button edges do not cover the title-bar top/right edges.
+1. **Glass reflection** (when `reflectionAlphaPercent > 0`) — PNG resource `102` (type `"PNG"`) from `OpenGlass.dll`, copied 1:1 from `(0, 0)`.
+2. **Frame chrome** (`TOPFRAME` 3-part split + `FRAMELEFT` + `FRAMERIGHT`).
+3. **Caption buttons + glyphs** (flush right-to-left, 9-grid backgrounds + content-centered glyphs).
 
-The area below the title bar is a transparent window body (checkerboard and reflection remain visible through it). All blits use premultiplied alpha (`32bpp PBGRA`, WIC); upper layers blend over lower ones. The final PNG is cached.
+The client area below the title bar remains transparent so the checkerboard and glass substrate show through.
 
-**`OpenGlass.dll` is required.** Its path is resolved by `OpenGlassVersionService.ResolveOpenGlassDllPath()` (BWM registry → configured fallback → next to the EXE). If the DLL is unavailable, the thumbnail is not generated and the card shows its default (hatching + icon).
+**`OpenGlass.dll` is required** when `reflectionAlphaPercent > 0` (collection tiles). Its path is resolved by `PlatformPaths.OpenGlassDllPath`. If the DLL is unavailable, collection tiles fall back to their placeholder state.
 
 ## XAML card and glass
 
 `AtlasImageTile` layers these elements in a `Grid`:
 
 1. `CheckerboardImage` — transparency indicator (178×92).
-2. `PreviewRect` — thumbnail rectangle (`AcrylicSubstrate` + `PreviewImage`), raised on Z (`Translation="0,0,18"`) and casting `ThemeShadow` onto the checkerboard to appear as glass floating above the card:
+2. `PreviewRect` — thumbnail rectangle (`AcrylicSubstrate` + `PreviewImage`), raised on Z (`Translation="0,0,18"`) and casting `ThemeShadow` onto the checkerboard:
    - `AcrylicSubstrate` (`Rectangle`, corner radius 4) filled with `PreviewGlassFillBrush`;
    - `PreviewImage` — the thumbnail (`Stretch="None"`).
 
-The “glass” is a translucent fill (`SolidColorBrush`, e.g. `#59AECCE6`), **without blur**, so the checkerboard remains legible through it. Opacity is controlled by the brush color's alpha in `PreviewBrushes.xaml` (higher alpha → denser glass). Acrylic blur was unsuitable: on a small checkerboard it produced a uniform gray fill.
+The “glass” is a translucent fill (`SolidColorBrush`, e.g. `#59AECCE6`), **without blur**, so the checkerboard remains legible through it.
 
 ## Troubleshooting reference
 
 | Symptom | Cause / resolution |
 |---|---|
-| Buttons render about half-height (VistaAero/Win7/win8.1) | Short pill near slice top → stretch to slice height |
-| Button artwork is distorted (AEROTUNE/XP/Version 2/Bupa) | Pixel art must not be stretched → draw 1:1 |
-| Buttons are separated by gaps | HOT slice was selected → select NORMAL |
-| Buttons touch (Version 2) | Asymmetric margins → center content in each cell |
-| Title-bar highlights blur / corners disappear | Wide title bar was scaled horizontally → three-slice with 1:1 corners and center crop |
-| Rounded edge appears on center button | `part 3` / `part 5` backgrounds are reversed → `part 5` left, `part 3` center |
-| Expected a “visor” / rounded bar but the bar is square | That is the actual atlas (`FRAMETOP` has no rounded corners); do not simulate them |
-| Side edges stretch with the title bar | Caption `cxLeft/cxRight` margins are unreliable → use slice width |
-| Buttons cover the title-bar top/right edge | Missing inset → shift buttons 2 px down and left |
-| Button is blank (The Red Theme) | NORMAL is transparent → use the most opaque slice as fallback |
-| Glass is not visible | `PreviewGlassFillBrush` alpha is too low → increase brush alpha |
+| 1 px dark/bright halo around buttons or misaligned 9-grid edges | Missing uDWM `InflateRect(-1, -1)` trim per state slice |
+| Transparent gap on the left of `TOPFRAME` (Crystalight / Win8) | `PartTop` used raw `top.3601` instead of `max(0, top.3601 - cxCap)` |
+| Transparent body in `Rounded Corners` caption | `cyTopHeight == srcHeight` collapsed center row without 1 px edge-clamp |
+| Rounded edge appears on middle button | `part 3` / `part 5` slots swapped → `part 5` left (`MIN`), `part 3` middle (`MAX`) |
+| Gaps between buttons or misaligned `-` / `□` / `✕` baselines | Trimming opaque bbox (`ContentBBox`) instead of 9-grid + untrimmed `3602` glyph centering |
+| Buttons all blank (*The Red Theme*) | All 3 buttons + glyphs transparent in `Normal` → group fallback to first visible state (`Hot`) |
+| Only `CLOSE` has a fill (*Windows 8.1*) or none (*Windows 10*) | Expected — matches real active Windows DWM frames; do not promote individual buttons to `Hot` |
 
 ## Related
 

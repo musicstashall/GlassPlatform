@@ -4,7 +4,8 @@
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <stdio.h>
-#include <algorithm>
+#include <cmath>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,6 +33,16 @@ namespace GlassSettingsNative::AtlasPreview
 
 	namespace
 	{
+		int MinInt(int a, int b) noexcept
+		{
+			return a < b ? a : b;
+		}
+
+		int MaxInt(int a, int b) noexcept
+		{
+			return a > b ? a : b;
+		}
+
 		int ClampInt(int value, int minValue, int maxValue) noexcept
 		{
 			if (value < minValue) return minValue;
@@ -39,9 +50,21 @@ namespace GlassSettingsNative::AtlasPreview
 			return value;
 		}
 
-		ThemeMargins DefaultMargins() noexcept
+		double MinDouble(double a, double b) noexcept
 		{
-			return { 8, 8, 8, 8 };
+			return a < b ? a : b;
+		}
+
+		double MaxDouble(double a, double b) noexcept
+		{
+			return a > b ? a : b;
+		}
+
+		BYTE ClampByte(int value) noexcept
+		{
+			if (value <= 0) return 0;
+			if (value >= 255) return 255;
+			return static_cast<BYTE>(value);
 		}
 
 		std::optional<RECT> GetRect(const RectMap& rects, int partId, int stateId) noexcept
@@ -53,13 +76,28 @@ namespace GlassSettingsNative::AtlasPreview
 			return it->second;
 		}
 
-		[[maybe_unused]] ThemeMargins GetMargins(const MarginsMap& margins, int partId, int stateId) noexcept
+		std::optional<ThemeMargins> TryGetMargins(
+			const MarginsMap& margins,
+			int partId,
+			int stateId,
+			int propId) noexcept
 		{
-			const auto key = MakeLayoutKey(partId, stateId, TMT_SIZINGMARGINS);
+			const auto key = MakeLayoutKey(partId, stateId, propId);
 			const auto it = margins.find(key);
 			if (it == margins.end())
-				return DefaultMargins();
+				return std::nullopt;
 			return it->second;
+		}
+
+		ThemeMargins GetMarginsOrZero(
+			const MarginsMap& margins,
+			int partId,
+			int stateId,
+			int propId) noexcept
+		{
+			if (const auto found = TryGetMargins(margins, partId, stateId, propId))
+				return *found;
+			return ThemeMargins{};
 		}
 
 		int RectWidth(const RECT& rect) noexcept
@@ -88,186 +126,111 @@ namespace GlassSettingsNative::AtlasPreview
 			}
 
 			const UINT invA = 255 - srcA;
-			dst[0] = static_cast<BYTE>(src[0] + ((dst[0] * invA + 127) / 255));
-			dst[1] = static_cast<BYTE>(src[1] + ((dst[1] * invA + 127) / 255));
-			dst[2] = static_cast<BYTE>(src[2] + ((dst[2] * invA + 127) / 255));
-			dst[3] = static_cast<BYTE>(srcA + ((dst[3] * invA + 127) / 255));
+			const auto mix = [invA](UINT s, UINT d) noexcept -> BYTE
+			{
+				const UINT v = s + ((d * invA + 127) / 255);
+				return v > 255 ? 255 : static_cast<BYTE>(v);
+			};
+
+			dst[0] = mix(src[0], dst[0]);
+			dst[1] = mix(src[1], dst[1]);
+			dst[2] = mix(src[2], dst[2]);
+			dst[3] = mix(srcA, dst[3]);
 		}
 
-		std::optional<RECT> GetRectFirst(const RectMap& rects, std::initializer_list<int> partIds) noexcept
+		struct ResolvedPart
+		{
+			int partId{};
+			RECT rect{};
+		};
+
+		std::optional<ResolvedPart> ResolveFirstPart(
+			const RectMap& rects,
+			std::initializer_list<int> partIds) noexcept
 		{
 			for (const int partId : partIds)
 			{
 				if (const auto rect = GetRect(rects, partId, STATE_NORMAL))
-					return rect;
+					return ResolvedPart{ partId, *rect };
 			}
 			return std::nullopt;
 		}
 
-		[[maybe_unused]] int ResolveFirstPartId(const RectMap& rects, std::initializer_list<int> partIds) noexcept
+		// Полосы состояний в DWMWindow (uDWM):
+		//  • рамки (FRAMETOP / FRAMELEFT / FRAMERIGHT / FRAMEBOTTOM) — 2 состояния (Active, Inactive);
+		//  • кнопки (3/5/7/9) и глифы (11..26) — 4 состояния (Normal, Hot, Pushed, Disabled).
+		// В uDWM каждое состояние вырезается с InflateRect(&rc, -1, -1): внешний 1px контур
+		// служит UV-clamp padding'ом в атласе (CreateBitmapsFromAtlasImageStrip / GetNCAreaHorizontalStripHelper).
+		constexpr int kFrameStateCount = 2;
+		constexpr int kButtonStateCount = 4;
+		constexpr BYTE kVisibleAlphaThreshold = 8;
+
+		RECT GetAtlasStateRect(const RECT& strip, int stateCount, int stateIndex) noexcept
 		{
-			for (const int partId : partIds)
+			const int totalW = RectWidth(strip);
+			const int totalH = RectHeight(strip);
+			if (totalW <= 0 || totalH <= 0)
+				return RECT{};
+
+			if (stateCount < 1 || totalH < stateCount)
 			{
-				if (GetRect(rects, partId, STATE_NORMAL))
-					return partId;
-			}
-			return *partIds.begin();
-		}
-
-		// Части кнопок/глифов/рамок в атласе DWM — вертикальные мультистейт-полосы
-		// (Normal/Hot/Pushed/Disabled). Число полос определяем по равной высоте бэндов.
-		// Рамка берёт NORMAL (active = верхний срез); кнопки/глифы — самое непрозрачное
-		// состояние (HOT), т.к. у части тем NORMAL прозрачный.
-		constexpr BYTE kAlphaThreshold = 16;
-
-		// Число равновысоких состояний в вертикальной полосе части.
-		int DetectStateCount(const RECT& part) noexcept
-		{
-			const int h = RectHeight(part);
-			constexpr int candidates[] = { 4, 3, 2, 5, 6 };
-			for (const int n : candidates)
-			{
-				if (n > 1 && h % n == 0 && h / n >= 4)
-					return n;
-			}
-			return 1;
-		}
-
-		// Прямоугольник одного состояния (stateIndex: 0 = NORMAL).
-		RECT StateSliceRect(const RECT& part, int stateCount, int stateIndex) noexcept
-		{
-			if (stateCount < 1)
 				stateCount = 1;
-			if (stateIndex < 0)
 				stateIndex = 0;
-			if (stateIndex >= stateCount)
-				stateIndex = stateCount - 1;
+			}
+			stateIndex = ClampInt(stateIndex, 0, stateCount - 1);
 
-			const int h = RectHeight(part);
-			const int sliceH = (stateCount > 1) ? (h / stateCount) : h;
-			const int top = part.top + stateIndex * sliceH;
-			const int bottom = (stateIndex == stateCount - 1) ? part.bottom : top + sliceH;
-			return RECT{ part.left, top, part.right, bottom };
+			const int stateH = totalH / stateCount;
+			if (stateH <= 0)
+				return RECT{};
+
+			RECT rc{
+				strip.left,
+				strip.top + stateIndex * stateH,
+				strip.right,
+				strip.top + (stateIndex + 1) * stateH
+			};
+
+			// Стандартный 1px trim из uDWM (сохраняет 1:1 совпадение с TMT_SIZINGMARGINS / TMT_CONTENTMARGINS).
+			if (RectWidth(rc) > 2 && RectHeight(rc) > 2)
+			{
+				rc.left += 1;
+				rc.top += 1;
+				rc.right -= 1;
+				rc.bottom -= 1;
+			}
+			return rc;
 		}
 
-		// NORMAL-состояние части (верхний срез мультистейт-полосы).
-		RECT NormalStateRect(const RECT& part, int stateCountCap = 0) noexcept
-		{
-			int stateCount = DetectStateCount(part);
-			if (stateCountCap > 0 && stateCount > stateCountCap)
-				stateCount = stateCountCap;
-			return StateSliceRect(part, stateCount, 0);
-		}
-
-		// Средняя альфа прямоугольника части атласа.
-		int MeanAlpha(
+		bool HasVisibleAlpha(
 			const BYTE* atlas,
 			UINT stride,
 			UINT atlasW,
 			UINT atlasH,
 			const RECT& r) noexcept
 		{
-			const int l = r.left < 0 ? 0 : r.left;
-			const int t = r.top < 0 ? 0 : r.top;
-			const int rr = r.right > static_cast<int>(atlasW) ? static_cast<int>(atlasW) : r.right;
-			const int bb = r.bottom > static_cast<int>(atlasH) ? static_cast<int>(atlasH) : r.bottom;
+			const int l = MaxInt(0, r.left);
+			const int t = MaxInt(0, r.top);
+			const int rr = MinInt(static_cast<int>(atlasW), r.right);
+			const int bb = MinInt(static_cast<int>(atlasH), r.bottom);
 			if (rr <= l || bb <= t)
-				return 0;
-			unsigned long long sum = 0;
-			unsigned long long count = 0;
+				return false;
+
 			for (int y = t; y < bb; ++y)
 			{
 				const BYTE* row = atlas + static_cast<size_t>(y) * stride;
 				for (int x = l; x < rr; ++x)
 				{
-					sum += row[static_cast<size_t>(x) * 4 + 3];
-					++count;
+					if (row[static_cast<size_t>(x) * 4 + 3] >= kVisibleAlphaThreshold)
+						return true;
 				}
 			}
-			return count ? static_cast<int>(sum / count) : 0;
+			return false;
 		}
 
-		// Состояние с максимальной средней альфой (HOT/PUSHED). Нужно для тем, где
-		// NORMAL (верхний срез) прозрачный/бледный (The Red Theme, win8.1, Vista/win7
-		// glass): кнопки рисуются «нормального» вида только при наведении. При равенстве
-		// состояний (winxp — все одинаковы) выбирается NORMAL, поэтому регрессии нет.
-		RECT MostOpaqueStateRect(
-			const BYTE* atlas,
-			UINT stride,
-			UINT atlasW,
-			UINT atlasH,
-			const RECT& part) noexcept
-		{
-			const int stateCount = DetectStateCount(part);
-			if (stateCount <= 1)
-				return part;
-			int bestIndex = 0;
-			int bestAlpha = -1;
-			for (int i = 0; i < stateCount; ++i)
-			{
-				const RECT slice = StateSliceRect(part, stateCount, i);
-				const int a = MeanAlpha(atlas, stride, atlasW, atlasH, slice);
-				if (a > bestAlpha)
-				{
-					bestAlpha = a;
-					bestIndex = i;
-				}
-			}
-			return StateSliceRect(part, stateCount, bestIndex);
-		}
-
-		// Выбор состояния для отрисовки кнопки/глифа.
-		// База — NORMAL (верхний срез): компактная кнопка БЕЗ свечения. Система рисует
-		// прямоугольник HOT (со свечением, бóльших габаритов) поверх соседей только при
-		// наведении — в статичной миниатюре он давал лишние зазоры и завышал высоту.
-		// Если NORMAL пуст (полностью прозрачный: The Red Theme, win8.1 min/max), берём
-		// HOT — срез той же геометрии, поэтому кнопка рисуется в нормальных размерах.
-		constexpr int kStateEmptyAlpha = 6;
-		RECT NormalOrFallbackStateRect(
-			const BYTE* atlas,
-			UINT stride,
-			UINT atlasW,
-			UINT atlasH,
-			const RECT& part) noexcept
-		{
-			const RECT normal = NormalStateRect(part);
-			if (MeanAlpha(atlas, stride, atlasW, atlasH, normal) > kStateEmptyAlpha)
-				return normal;
-			return MostOpaqueStateRect(atlas, stride, atlasW, atlasH, part);
-		}
-
-		// Поджать прямоугольник до непрозрачного контента (для центрирования глифа).
-		RECT ContentBBox(
-			const BYTE* atlas,
-			UINT stride,
-			UINT atlasW,
-			UINT atlasH,
-			const RECT& r) noexcept
-		{
-			const int l = r.left < 0 ? 0 : r.left;
-			const int t = r.top < 0 ? 0 : r.top;
-			const int rr = r.right > static_cast<int>(atlasW) ? static_cast<int>(atlasW) : r.right;
-			const int bb = r.bottom > static_cast<int>(atlasH) ? static_cast<int>(atlasH) : r.bottom;
-			int lx = -1, rx = -1, ty = -1, by = -1;
-			for (int y = t; y < bb; ++y)
-			{
-				const size_t row = static_cast<size_t>(y) * stride;
-				for (int x = l; x < rr; ++x)
-				{
-					if (atlas[row + static_cast<size_t>(x) * 4 + 3] > kAlphaThreshold)
-					{
-						if (lx < 0 || x < lx) lx = x;
-						if (x > rx) rx = x;
-						if (ty < 0) ty = y;
-						by = y;
-					}
-				}
-			}
-			if (lx < 0)
-				return r;
-			return RECT{ lx, ty, rx + 1, by + 1 };
-		}
-
+		// Blit из [srcRect] в [dstX, dstY, dstWidth, dstHeight] с обрезкой по границам preview:
+		//  • 1:1 — точное попиксельное копирование без размытия 1px граней;
+		//  • сжатие > 2x по любой оси — area-averaging (гладкие стеклянные блики Vista/Win7);
+		//  • иначе — билинейная фильтрация в premultiplied PBGRA с clamp внутри srcRect.
 		HRESULT BlitStretch(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
@@ -280,26 +243,32 @@ namespace GlassSettingsNative::AtlasPreview
 			int dstWidth,
 			int dstHeight) noexcept
 		{
-			if (dstWidth <= 0 || dstHeight <= 0)
+			if (dstWidth <= 0 || dstHeight <= 0 || atlasWidth == 0 || atlasHeight == 0)
 				return S_OK;
 
-			const int srcWidth = RectWidth(srcRect);
-			const int srcHeight = RectHeight(srcRect);
-			if (srcWidth <= 0 || srcHeight <= 0)
-				return S_OK;
-
-			if (dstX < 0 || dstY < 0)
+			const int sx = ClampInt(srcRect.left, 0, static_cast<int>(atlasWidth) - 1);
+			const int sy = ClampInt(srcRect.top, 0, static_cast<int>(atlasHeight) - 1);
+			const int srw = MinInt(srcRect.right, static_cast<int>(atlasWidth)) - sx;
+			const int srh = MinInt(srcRect.bottom, static_cast<int>(atlasHeight)) - sy;
+			if (srw <= 0 || srh <= 0)
 				return S_OK;
 
 			UINT previewWidth{}, previewHeight{};
 			RETURN_IF_FAILED(preview->GetSize(&previewWidth, &previewHeight));
-			if (dstX + dstWidth > static_cast<int>(previewWidth) ||
-				dstY + dstHeight > static_cast<int>(previewHeight))
-			{
-				return S_OK;
-			}
 
-			WICRect lockRect{ dstX, dstY, dstWidth, dstHeight };
+			const int clipX0 = MaxInt(0, dstX);
+			const int clipY0 = MaxInt(0, dstY);
+			const int clipX1 = MinInt(static_cast<int>(previewWidth), dstX + dstWidth);
+			const int clipY1 = MinInt(static_cast<int>(previewHeight), dstY + dstHeight);
+			if (clipX0 >= clipX1 || clipY0 >= clipY1)
+				return S_OK;
+
+			const int lockW = clipX1 - clipX0;
+			const int lockH = clipY1 - clipY0;
+			const int oxBase = clipX0 - dstX;
+			const int oyBase = clipY0 - dstY;
+
+			WICRect lockRect{ clipX0, clipY0, lockW, lockH };
 			wil::com_ptr<IWICBitmapLock> lock;
 			RETURN_IF_FAILED(preview->Lock(&lockRect, WICBitmapLockWrite, lock.put()));
 
@@ -311,27 +280,156 @@ namespace GlassSettingsNative::AtlasPreview
 
 			const auto atlasBufferSize = static_cast<size_t>(atlasStride) * atlasHeight;
 
-			for (int y = 0; y < dstHeight; ++y)
+			if (srw == dstWidth && srh == dstHeight)
 			{
-				const int srcY = srcRect.top + (y * srcHeight / dstHeight);
-				if (srcY < 0 || srcY >= static_cast<int>(atlasHeight))
-					continue;
-
-				for (int x = 0; x < dstWidth; ++x)
+				for (int ly = 0; ly < lockH; ++ly)
 				{
-					const int srcX = srcRect.left + (x * srcWidth / dstWidth);
-					if (srcX < 0 || srcX >= static_cast<int>(atlasWidth))
-						continue;
-
-					const auto srcOffset = static_cast<size_t>(srcY) * atlasStride + static_cast<size_t>(srcX) * 4;
-					const auto dstOffset = static_cast<size_t>(y) * dstStride + static_cast<size_t>(x) * 4;
-
-					if (srcOffset + 3 < atlasBufferSize && dstOffset + 3 < dstBufferSize)
+					const int srcY = sy + oyBase + ly;
+					const size_t srcRow = static_cast<size_t>(srcY) * atlasStride;
+					BYTE* dstRow = dstBuffer + static_cast<size_t>(ly) * dstStride;
+					for (int lx = 0; lx < lockW; ++lx)
 					{
-						BlendPremultipliedPixel(
-							dstBuffer + dstOffset,
-							atlasBuffer + srcOffset);
+						const int srcX = sx + oxBase + lx;
+						const size_t srcOffset = srcRow + static_cast<size_t>(srcX) * 4;
+						if (srcOffset + 3 < atlasBufferSize)
+						{
+							BlendPremultipliedPixel(dstRow + static_cast<size_t>(lx) * 4, atlasBuffer + srcOffset);
+						}
 					}
+				}
+				return S_OK;
+			}
+
+			const bool downscale = (srw > dstWidth * 2) || (srh > dstHeight * 2);
+			if (downscale)
+			{
+				for (int ly = 0; ly < lockH; ++ly)
+				{
+					const int oy = oyBase + ly;
+					const double sy0f = static_cast<double>(oy) * srh / dstHeight;
+					const double sy1f = static_cast<double>(oy + 1) * srh / dstHeight;
+					const int iy0 = ClampInt(static_cast<int>(std::floor(sy0f)), 0, srh - 1);
+					int iy1 = ClampInt(static_cast<int>(std::floor(sy1f - 1e-6)), 0, srh - 1);
+					if (iy1 < iy0)
+						iy1 = iy0;
+
+					BYTE* dstRow = dstBuffer + static_cast<size_t>(ly) * dstStride;
+					for (int lx = 0; lx < lockW; ++lx)
+					{
+						const int ox = oxBase + lx;
+						const double sx0f = static_cast<double>(ox) * srw / dstWidth;
+						const double sx1f = static_cast<double>(ox + 1) * srw / dstWidth;
+						const int ix0 = ClampInt(static_cast<int>(std::floor(sx0f)), 0, srw - 1);
+						int ix1 = ClampInt(static_cast<int>(std::floor(sx1f - 1e-6)), 0, srw - 1);
+						if (ix1 < ix0)
+							ix1 = ix0;
+
+						double c0 = 0.0, c1 = 0.0, c2 = 0.0, c3 = 0.0, wSum = 0.0;
+						for (int py = iy0; py <= iy1; ++py)
+						{
+							double wy = MinDouble(sy1f, static_cast<double>(py + 1)) - MaxDouble(sy0f, static_cast<double>(py));
+							if (wy <= 0.0)
+								wy = 1.0;
+							const size_t srcRow = static_cast<size_t>(sy + py) * atlasStride;
+							for (int px = ix0; px <= ix1; ++px)
+							{
+								double wx = MinDouble(sx1f, static_cast<double>(px + 1)) - MaxDouble(sx0f, static_cast<double>(px));
+								if (wx <= 0.0)
+									wx = 1.0;
+								const double w = wx * wy;
+								const size_t si = srcRow + static_cast<size_t>(sx + px) * 4;
+								if (si + 3 < atlasBufferSize)
+								{
+									c0 += atlasBuffer[si] * w;
+									c1 += atlasBuffer[si + 1] * w;
+									c2 += atlasBuffer[si + 2] * w;
+									c3 += atlasBuffer[si + 3] * w;
+									wSum += w;
+								}
+							}
+						}
+
+						if (wSum > 0.0)
+						{
+							const BYTE sample[4] = {
+								ClampByte(static_cast<int>(c0 / wSum + 0.5)),
+								ClampByte(static_cast<int>(c1 / wSum + 0.5)),
+								ClampByte(static_cast<int>(c2 / wSum + 0.5)),
+								ClampByte(static_cast<int>(c3 / wSum + 0.5)),
+							};
+							BlendPremultipliedPixel(dstRow + static_cast<size_t>(lx) * 4, sample);
+						}
+					}
+				}
+				return S_OK;
+			}
+
+			for (int ly = 0; ly < lockH; ++ly)
+			{
+				const int oy = oyBase + ly;
+				int y0{}, y1{};
+				double fy{};
+				if (srh == 1)
+				{
+					y0 = y1 = sy;
+					fy = 0.0;
+				}
+				else
+				{
+					double fySrc = (static_cast<double>(oy) + 0.5) * srh / dstHeight - 0.5;
+					fySrc = MaxDouble(0.0, MinDouble(static_cast<double>(srh - 1), fySrc));
+					const int iy = static_cast<int>(std::floor(fySrc));
+					y0 = sy + iy;
+					y1 = sy + MinInt(srh - 1, iy + 1);
+					fy = fySrc - iy;
+				}
+
+				const size_t row0 = static_cast<size_t>(y0) * atlasStride;
+				const size_t row1 = static_cast<size_t>(y1) * atlasStride;
+				BYTE* dstRow = dstBuffer + static_cast<size_t>(ly) * dstStride;
+
+				for (int lx = 0; lx < lockW; ++lx)
+				{
+					const int ox = oxBase + lx;
+					int x0{}, x1{};
+					double fx{};
+					if (srw == 1)
+					{
+						x0 = x1 = sx;
+						fx = 0.0;
+					}
+					else
+					{
+						double fxSrc = (static_cast<double>(ox) + 0.5) * srw / dstWidth - 0.5;
+						fxSrc = MaxDouble(0.0, MinDouble(static_cast<double>(srw - 1), fxSrc));
+						const int ix = static_cast<int>(std::floor(fxSrc));
+						x0 = sx + ix;
+						x1 = sx + MinInt(srw - 1, ix + 1);
+						fx = fxSrc - ix;
+					}
+
+					const size_t i00 = row0 + static_cast<size_t>(x0) * 4;
+					const size_t i10 = row0 + static_cast<size_t>(x1) * 4;
+					const size_t i01 = row1 + static_cast<size_t>(x0) * 4;
+					const size_t i11 = row1 + static_cast<size_t>(x1) * 4;
+					if (i00 + 3 >= atlasBufferSize || i10 + 3 >= atlasBufferSize ||
+						i01 + 3 >= atlasBufferSize || i11 + 3 >= atlasBufferSize)
+					{
+						continue;
+					}
+
+					const double w00 = (1.0 - fx) * (1.0 - fy);
+					const double w10 = fx * (1.0 - fy);
+					const double w01 = (1.0 - fx) * fy;
+					const double w11 = fx * fy;
+
+					const BYTE sample[4] = {
+						ClampByte(static_cast<int>(atlasBuffer[i00] * w00 + atlasBuffer[i10] * w10 + atlasBuffer[i01] * w01 + atlasBuffer[i11] * w11 + 0.5)),
+						ClampByte(static_cast<int>(atlasBuffer[i00 + 1] * w00 + atlasBuffer[i10 + 1] * w10 + atlasBuffer[i01 + 1] * w01 + atlasBuffer[i11 + 1] * w11 + 0.5)),
+						ClampByte(static_cast<int>(atlasBuffer[i00 + 2] * w00 + atlasBuffer[i10 + 2] * w10 + atlasBuffer[i01 + 2] * w01 + atlasBuffer[i11 + 2] * w11 + 0.5)),
+						ClampByte(static_cast<int>(atlasBuffer[i00 + 3] * w00 + atlasBuffer[i10 + 3] * w10 + atlasBuffer[i01 + 3] * w01 + atlasBuffer[i11 + 3] * w11 + 0.5)),
+					};
+					BlendPremultipliedPixel(dstRow + static_cast<size_t>(lx) * 4, sample);
 				}
 			}
 
@@ -452,8 +550,33 @@ namespace GlassSettingsNative::AtlasPreview
 			return S_OK;
 		}
 
-		// Полный nine-grid 3x3 (оставлен для возможного будущего использования).
-		[[maybe_unused]] HRESULT DrawNineGrid(
+		// Координаты 9-slice вдоль одной оси (точный алгоритм uDWM CDrawNineGridInstruction::GetNineGridLayout):
+		// если сумма противоположных полей не помещается в длину, обе внутренние границы
+		// схлопываются в одну пропорциональную точку.
+		void ComputeNineGridCoords(int marginStart, int marginEnd, int length, int outCoords[4]) noexcept
+		{
+			const int ms = MaxInt(0, marginStart);
+			const int me = MaxInt(0, marginEnd);
+			outCoords[0] = 0;
+			if (ms + me > length)
+			{
+				const int split = (ms + me > 0) ? (length * ms / (ms + me)) : 0;
+				outCoords[1] = split;
+				outCoords[2] = split;
+			}
+			else
+			{
+				outCoords[1] = ms;
+				outCoords[2] = length - me;
+			}
+			outCoords[3] = length;
+		}
+
+		// Точный 9-slice рендер uDWM (CMeshImage::AppendMeshNineGrid):
+		//  • углы/грани из TMT_SIZINGMARGINS не искажаются;
+		//  • при схлопнутой центральной ячейке источника (например Rounded Corners TOPFRAME
+		//    с cyTop == srcH) выполняется clamp-to-edge по граничной строке/столбцу, как на GPU.
+		HRESULT BlitNineGrid(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
 			UINT atlasWidth,
@@ -471,91 +594,84 @@ namespace GlassSettingsNative::AtlasPreview
 			if (srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0)
 				return S_OK;
 
-			int ml = ClampInt(margins.cxLeftWidth, 0, srcWidth / 2);
-			int mr = ClampInt(margins.cxRightWidth, 0, srcWidth / 2);
-			int mt = ClampInt(margins.cyTopHeight, 0, srcHeight / 2);
-			int mb = ClampInt(margins.cyBottomHeight, 0, srcHeight / 2);
+			int srcXs[4]{}, srcYs[4]{}, dstXs[4]{}, dstYs[4]{};
+			ComputeNineGridCoords(margins.cxLeftWidth, margins.cxRightWidth, srcWidth, srcXs);
+			ComputeNineGridCoords(margins.cyTopHeight, margins.cyBottomHeight, srcHeight, srcYs);
+			ComputeNineGridCoords(margins.cxLeftWidth, margins.cxRightWidth, dstWidth, dstXs);
+			ComputeNineGridCoords(margins.cyTopHeight, margins.cyBottomHeight, dstHeight, dstYs);
 
-			if (ml + mr > srcWidth)
+			for (int row = 0; row < 3; ++row)
 			{
-				ml = srcWidth / 2;
-				mr = srcWidth - ml;
+				const int cellDstY = dstY + dstYs[row];
+				const int cellDstH = dstYs[row + 1] - dstYs[row];
+				if (cellDstH <= 0)
+					continue;
+
+				int cellSrcY = srcRect.top + srcYs[row];
+				int cellSrcH = srcYs[row + 1] - srcYs[row];
+				if (cellSrcH <= 0)
+				{
+					if (row == 1)
+					{
+						cellSrcY = srcRect.top + ClampInt(srcYs[1] - 1, 0, srcHeight - 1);
+						cellSrcH = 1;
+					}
+					else
+					{
+						continue;
+					}
+				}
+
+				for (int col = 0; col < 3; ++col)
+				{
+					const int cellDstX = dstX + dstXs[col];
+					const int cellDstW = dstXs[col + 1] - dstXs[col];
+					if (cellDstW <= 0)
+						continue;
+
+					int cellSrcX = srcRect.left + srcXs[col];
+					int cellSrcW = srcXs[col + 1] - srcXs[col];
+					if (cellSrcW <= 0)
+					{
+						if (col == 1)
+						{
+							cellSrcX = srcRect.left + ClampInt(srcXs[1] - 1, 0, srcWidth - 1);
+							cellSrcW = 1;
+						}
+						else
+						{
+							continue;
+						}
+					}
+
+					const RECT cellSrc{ cellSrcX, cellSrcY, cellSrcX + cellSrcW, cellSrcY + cellSrcH };
+					RETURN_IF_FAILED(BlitStretch(
+						preview,
+						atlasBuffer,
+						atlasWidth,
+						atlasHeight,
+						atlasStride,
+						cellSrc,
+						cellDstX,
+						cellDstY,
+						cellDstW,
+						cellDstH));
+				}
 			}
-			if (mt + mb > srcHeight)
-			{
-				mt = srcHeight / 2;
-				mb = srcHeight - mt;
-			}
-
-			const int centerSrcW = srcWidth - ml - mr > 0 ? srcWidth - ml - mr : 1;
-			const int centerSrcH = srcHeight - mt - mb > 0 ? srcHeight - mt - mb : 1;
-
-			const int dstMl = dstWidth * ml / srcWidth > 0 ? dstWidth * ml / srcWidth : 1;
-			const int dstMr = dstWidth * mr / srcWidth > 0 ? dstWidth * mr / srcWidth : 1;
-			const int dstMt = dstHeight * mt / srcHeight > 0 ? dstHeight * mt / srcHeight : 1;
-			const int dstMb = dstHeight * mb / srcHeight > 0 ? dstHeight * mb / srcHeight : 1;
-
-			int dstCenterW = dstWidth - dstMl - dstMr;
-			int dstCenterH = dstHeight - dstMt - dstMb;
-			if (dstCenterW < 1)
-			{
-				dstCenterW = 1;
-				ml = 0;
-				mr = 0;
-			}
-			if (dstCenterH < 1)
-			{
-				dstCenterH = 1;
-				mt = 0;
-				mb = 0;
-			}
-
-			const RECT srcTopLeft{ srcRect.left, srcRect.top, srcRect.left + ml, srcRect.top + mt };
-			const RECT srcTop{ srcRect.left + ml, srcRect.top, srcRect.right - mr, srcRect.top + mt };
-			const RECT srcTopRight{ srcRect.right - mr, srcRect.top, srcRect.right, srcRect.top + mt };
-			const RECT srcLeft{ srcRect.left, srcRect.top + mt, srcRect.left + ml, srcRect.bottom - mb };
-			const RECT srcCenter{
-				srcRect.left + ml,
-				srcRect.top + mt,
-				srcRect.left + ml + centerSrcW,
-				srcRect.top + mt + centerSrcH
-			};
-			const RECT srcRight{ srcRect.right - mr, srcRect.top + mt, srcRect.right, srcRect.bottom - mb };
-			const RECT srcBottomLeft{ srcRect.left, srcRect.bottom - mb, srcRect.left + ml, srcRect.bottom };
-			const RECT srcBottom{ srcRect.left + ml, srcRect.bottom - mb, srcRect.right - mr, srcRect.bottom };
-			const RECT srcBottomRight{ srcRect.right - mr, srcRect.bottom - mb, srcRect.right, srcRect.bottom };
-
-			const int x0 = dstX;
-			const int x1 = dstX + dstMl;
-			const int x2 = dstX + dstMl + dstCenterW;
-			const int y0 = dstY;
-			const int y1 = dstY + dstMt;
-			const int y2 = dstY + dstMt + dstCenterH;
-
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcTopLeft, x0, y0, dstMl, dstMt));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcTop, x1, y0, dstCenterW, dstMt));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcTopRight, x2, y0, dstMr, dstMt));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcLeft, x0, y1, dstMl, dstCenterH));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcCenter, x1, y1, dstCenterW, dstCenterH));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcRight, x2, y1, dstMr, dstCenterH));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcBottomLeft, x0, y2, dstMl, dstMb));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcBottom, x1, y2, dstCenterW, dstMb));
-			RETURN_IF_FAILED(BlitStretch(preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride, srcBottomRight, x2, y2, dstMr, dstMb));
 
 			return S_OK;
 		}
 
-		// Заливка заголовка из FRAMETOP (active 46 / inactive 44).
-		// ВЕРТИКАЛЬ — 3-срез по SIZINGMARGINS: cyTop/cyBottom (тонкие 3D-границы)
-		//   рисуются 1:1 и не размываются, середина тянется на высоту полосы.
-		// ГОРИЗОНТАЛЬ — поля cxLeft/cxRight для caption-частей ненадёжны, поэтому
-		//   ширину НЕ растягиваем по полям:
-		//  • широкая шапка (sw > outWidth, VistaAero/Win7 = 827 px) — 3-срез: левый и
-		//    правый углы (≈ высота среза) 1:1, центр — кусок из СЕРЕДИНЫ источника 1:1
-		//    (обрезка); углы окна сохраняются, блики/3D-границы чёткие;
-		//  • узкая шапка — левая/правая половины 1:1, между ними тянем один центральный
-		//    пиксель (упрощённый вариант): арт по краям/углам не деградирует.
-		HRESULT DrawCaptionFill(
+		// Отрисовка рамки окна по алгоритму uDWM (CTopLevelWindow::GetNCAreaHelper +
+		// GetNCAreaHorizontalStripHelper + UpdatePinnedParts):
+		//  • TOPFRAME (46 / fallback 44) режется по cxCap = 3602.cxLeftWidth на
+		//    PartTopLeft, PartTop, PartTopRight;
+		//  • углы используют горизонтальные 3601 из FRAMELEFT/FRAMERIGHT и вертикальные
+		//    3601 из TOPFRAME;
+		//  • центральная полоса PartTop использует остаточные горизонтальные 3601
+		//    max(0, top.3601 - cxCap), чтобы на узких Win8/Win10-рамках не было дыры слева;
+		//  • ниже заголовка рисуются FRAMELEFT (31) и FRAMERIGHT (33) той же ширины cxLeft/cxRight.
+		HRESULT DrawFrameChrome(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
 			UINT atlasWidth,
@@ -564,149 +680,122 @@ namespace GlassSettingsNative::AtlasPreview
 			const RectMap& rects,
 			const MarginsMap& margins,
 			int outWidth,
-			int yOffset,
-			int bandHeight) noexcept
+			int outHeight,
+			int captionHeight,
+			int& outLeftBorder,
+			int& outRightBorder) noexcept
 		{
-			int framePart = 0;
-			std::optional<RECT> frameRect;
-			for (const int id : { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE })
+			const auto topPart = ResolveFirstPart(rects, { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE });
+			const auto leftPart = ResolveFirstPart(rects, { DWMW_FRAMELEFT });
+			const auto rightPart = ResolveFirstPart(rects, { DWMW_FRAMERIGHT });
+
+			const ThemeMargins topSizing = topPart
+				? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+				: ThemeMargins{};
+			const ThemeMargins topContent = topPart
+				? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_CONTENTMARGINS)
+				: ThemeMargins{};
+			const ThemeMargins leftSizing = leftPart
+				? GetMarginsOrZero(margins, leftPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+				: ThemeMargins{};
+			const ThemeMargins rightSizing = rightPart
+				? GetMarginsOrZero(margins, rightPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+				: ThemeMargins{};
+
+			const RECT topRect = topPart ? GetAtlasStateRect(topPart->rect, kFrameStateCount, 0) : RECT{};
+			const RECT leftRect = leftPart ? GetAtlasStateRect(leftPart->rect, kFrameStateCount, 0) : RECT{};
+			const RECT rightRect = rightPart ? GetAtlasStateRect(rightPart->rect, kFrameStateCount, 0) : RECT{};
+
+			const int maxSideW = MaxInt(1, outWidth / 4);
+			const int rawLeftW = RectWidth(leftRect) > 0
+				? RectWidth(leftRect)
+				: (topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : 6);
+			const int rawRightW = RectWidth(rightRect) > 0 ? RectWidth(rightRect) : rawLeftW;
+			const int cxLeft = ClampInt(rawLeftW, 1, maxSideW);
+			const int cxRight = ClampInt(rawRightW, 1, maxSideW);
+
+			outLeftBorder = cxLeft;
+			outRightBorder = cxRight;
+
+			const int tw = RectWidth(topRect);
+			const int th = RectHeight(topRect);
+			if (tw > 0 && th > 0 && captionHeight > 0)
 			{
-				if (const auto r = GetRect(rects, id, STATE_NORMAL))
+				int cxCap = topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : MinInt(cxLeft, tw / 3);
+				if (cxCap * 2 >= tw)
+					cxCap = MaxInt(0, (tw - 1) / 2);
+
+				if (cxCap > 0)
 				{
-					framePart = id;
-					frameRect = r;
-					break;
+					const ThemeMargins topLeftMargins{
+						leftSizing.cxLeftWidth,
+						leftSizing.cxRightWidth,
+						topSizing.cyTopHeight,
+						topSizing.cyBottomHeight
+					};
+					const RECT srcTopLeft{ topRect.left, topRect.top, topRect.left + cxCap, topRect.bottom };
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						srcTopLeft, topLeftMargins, 0, 0, cxLeft, captionHeight));
+
+					const int midSrcW = tw - 2 * cxCap;
+					const int midDstW = outWidth - cxLeft - cxRight;
+					if (midSrcW > 0 && midDstW > 0)
+					{
+						const ThemeMargins midMargins{
+							MaxInt(0, topSizing.cxLeftWidth - cxCap),
+							MaxInt(0, topSizing.cxRightWidth - cxCap),
+							topSizing.cyTopHeight,
+							topSizing.cyBottomHeight
+						};
+						const RECT srcTopMid{
+							topRect.left + cxCap,
+							topRect.top,
+							topRect.right - cxCap,
+							topRect.bottom
+						};
+						RETURN_IF_FAILED(BlitNineGrid(
+							preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+							srcTopMid, midMargins, cxLeft, 0, midDstW, captionHeight));
+					}
+
+					const ThemeMargins topRightMargins{
+						rightSizing.cxLeftWidth,
+						rightSizing.cxRightWidth,
+						topSizing.cyTopHeight,
+						topSizing.cyBottomHeight
+					};
+					const RECT srcTopRight{ topRect.right - cxCap, topRect.top, topRect.right, topRect.bottom };
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						srcTopRight, topRightMargins, outWidth - cxRight, 0, cxRight, captionHeight));
+				}
+				else
+				{
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						topRect, topSizing, 0, 0, outWidth, captionHeight));
 				}
 			}
-			if (!frameRect)
-				return S_OK;
 
-			// Активное состояние = верхний срез (число состояний — строго по геометрии).
-			const RECT st = NormalStateRect(*frameRect);
-			const int sw = RectWidth(st);
-			const int sh = RectHeight(st);
-			if (sw <= 0 || sh <= 0 || outWidth <= 0)
-				return S_OK;
-
-			int destH = bandHeight;
-			if (destH < 1)
-				destH = 1;
-
-			const ThemeMargins m = GetMargins(margins, framePart, STATE_NORMAL);
-
-			// ВЕРТИКАЛЬ — 3-срез по 3D-границам (cyTop/cyBottom рисуем 1:1, чтобы тонкие
-			// оттеняющие линии не размывались; середину тянем на высоту полосы).
-			int mt = ClampInt(m.cyTopHeight, 0, sh);
-			int mb = ClampInt(m.cyBottomHeight, 0, sh);
-			if (mt + mb > sh) { mt = sh / 2; mb = sh - mt; }
-			int dmt = ClampInt(mt, 0, destH);
-			int dmb = ClampInt(mb, 0, destH);
-			if (dmt + dmb > destH) { dmt = destH / 2; dmb = destH - dmt; }
-
-			// ГОРИЗОНТАЛЬ — два режима (поля cxLeft/cxRight ненадёжны для caption-частей,
-			// поэтому ширину НЕ растягиваем «как попало»):
-			//  • Широкая шапка (sw > outWidth, напр. VistaAero/Win7 = 827 px) — берём кусок
-			//    по ЦЕНТРУ 1:1 (обрезка): чёткие блики и 3D-границы, без углов окна по краям.
-			//  • Узкая шапка — левую и правую половины копируем 1:1, между ними тянем один
-			//    центральный пиксель (как упрощённый вариант): арт по краям не деградирует.
-			int keepL, keepR, midX, midSrcW, dstMidW;
-			if (sw > outWidth)
+			const int bodyHeight = outHeight - captionHeight;
+			if (bodyHeight > 0)
 			{
-				// Широкая цельная шапка (VistaAero/Win7 = 827 px): сохраняем СКРУГЛЁННЫЕ
-				// УГЛЫ по краям 1:1 (ширина ≈ высота среза — столько занимает скругление),
-				// а центр берём куском из СЕРЕДИНЫ источника 1:1 (обрезка). Так и углы на
-				// месте, и блики/3D-границы чёткие.
-				int corner = ClampInt(sh, 8, outWidth / 3);
-				keepL = corner;
-				keepR = corner;
-				dstMidW = outWidth - keepL - keepR;
-				const int srcMidAvail = sw - keepL - keepR;
-				midX = st.left + keepL + (srcMidAvail - dstMidW) / 2;
-				midSrcW = dstMidW;
-			}
-			else
-			{
-				keepL = (sw - 1) / 2;
-				keepR = sw - 1 - keepL;
-				midX = st.left + keepL;
-				midSrcW = sw - keepL - keepR;   // = 1
-				dstMidW = outWidth - keepL - keepR;
-			}
-
-			const int colSrcX[3] = { st.left, midX, st.right - keepR };
-			const int colSrcW[3] = { keepL, midSrcW, keepR };
-			const int colDstX[3] = { 0, keepL, outWidth - keepR };
-			const int colDstW[3] = { keepL, dstMidW, keepR };
-
-			const int rowSrcY[3] = { st.top, st.top + mt, st.top + sh - mb };
-			const int rowSrcH[3] = { mt, sh - mt - mb, mb };
-			const int rowDstY[3] = { yOffset, yOffset + dmt, yOffset + destH - dmb };
-			const int rowDstH[3] = { dmt, destH - dmt - dmb, dmb };
-
-			for (int r = 0; r < 3; ++r)
-			{
-				if (rowDstH[r] <= 0 || rowSrcH[r] <= 0)
-					continue;
-				for (int c = 0; c < 3; ++c)
+				if (RectWidth(leftRect) > 0 && RectHeight(leftRect) > 0)
 				{
-					if (colDstW[c] <= 0 || colSrcW[c] <= 0)
-						continue;
-
-					const RECT src{
-						colSrcX[c], rowSrcY[r],
-						colSrcX[c] + colSrcW[c], rowSrcY[r] + rowSrcH[r] };
-					RETURN_IF_FAILED(BlitStretch(
+					RETURN_IF_FAILED(BlitNineGrid(
 						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						src, colDstX[c], rowDstY[r], colDstW[c], rowDstH[r]));
+						leftRect, leftSizing, 0, captionHeight, cxLeft, bodyHeight));
+				}
+				if (RectWidth(rightRect) > 0 && RectHeight(rightRect) > 0)
+				{
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						rightRect, rightSizing, outWidth - cxRight, captionHeight, cxRight, bodyHeight));
 				}
 			}
 
 			return S_OK;
-		}
-
-		HRESULT BlitCentered(
-			IWICBitmap* preview,
-			const BYTE* atlasBuffer,
-			UINT atlasWidth,
-			UINT atlasHeight,
-			UINT atlasStride,
-			RECT srcRect,
-			int dstX,
-			int dstY,
-			int dstWidth,
-			int dstHeight) noexcept
-		{
-			const int srcWidth = RectWidth(srcRect);
-			const int srcHeight = RectHeight(srcRect);
-			if (srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0)
-				return S_OK;
-
-			int drawW = srcWidth;
-			int drawH = srcHeight;
-			if (drawW > dstWidth || drawH > dstHeight)
-			{
-				const int scaleW = dstWidth * 256 / drawW;
-				const int scaleH = dstHeight * 256 / drawH;
-				const int scale = scaleW < scaleH ? scaleW : scaleH;
-				drawW = drawW * scale / 256;
-				drawH = drawH * scale / 256;
-				if (drawW < 1) drawW = 1;
-				if (drawH < 1) drawH = 1;
-			}
-
-			const int offsetX = dstX + (dstWidth - drawW) / 2;
-			const int offsetY = dstY + (dstHeight - drawH) / 2;
-			return BlitStretch(
-				preview,
-				atlasBuffer,
-				atlasWidth,
-				atlasHeight,
-				atlasStride,
-				srcRect,
-				offsetX,
-				offsetY,
-				drawW,
-				drawH);
 		}
 
 		// PNG-ресурс отражения «стекла» в OpenGlass.dll (тип "PNG", id 102).
@@ -902,36 +991,38 @@ namespace GlassSettingsNative::AtlasPreview
 			if (!fgetws(lineBuffer, static_cast<int>(std::size(lineBuffer)), file))
 				break;
 
-			if (lineBuffer[0] == L'#' || lineBuffer[0] == L'\n' || lineBuffer[0] == L'\r')
+			const WCHAR* line = lineBuffer;
+			while (*line == L' ' || *line == L'\t')
+				++line;
+
+			if (*line == L'#' || *line == L'\n' || *line == L'\r' || *line == L'\0')
 				continue;
 
-			if (_wcsnicmp(lineBuffer, L"RS1Compatibility", 16) == 0)
+			if (_wcsnicmp(line, L"RS1Compatibility", 16) == 0)
 			{
+				const WCHAR* eq = wcschr(line + 16, L'=');
 				int value{};
-				if (swscanf_s(lineBuffer, L"RS1Compatibility=%d", &value) == 1 && value != 0)
+				if (eq && swscanf_s(eq + 1, L"%d", &value) == 1 && value != 0)
 					rs1Compat = true;
 				continue;
 			}
 
 			int partId{}, stateId{}, propId{};
-			RECT rect{};
-			WCHAR keyBuffer[64]{};
+			int v0{}, v1{}, v2{}, v3{};
 
 			const auto scanned = swscanf_s(
-				lineBuffer,
-				L"%[^=]=%d,%d,%d,%d",
-				keyBuffer,
-				static_cast<unsigned int>(std::size(keyBuffer)),
-				&rect.left,
-				&rect.top,
-				&rect.right,
-				&rect.bottom
+				line,
+				L"%d ;%d ;%d =%d ,%d ,%d ,%d",
+				&partId,
+				&stateId,
+				&propId,
+				&v0,
+				&v1,
+				&v2,
+				&v3
 			);
 
-			if (scanned != 5)
-				continue;
-
-			if (swscanf_s(keyBuffer, L"%d;%d;%d", &partId, &stateId, &propId) != 3)
+			if (scanned != 7)
 				continue;
 
 			if (rs1Compat && partId > 10)
@@ -940,17 +1031,12 @@ namespace GlassSettingsNative::AtlasPreview
 			if (propId == TMT_ATLASRECT)
 			{
 				const auto key = MakeLayoutKey(partId, stateId, propId);
-				outRects[key] = rect;
+				outRects[key] = RECT{ v0, v1, v2, v3 };
 			}
-			else if (propId == TMT_SIZINGMARGINS)
+			else if (propId == TMT_SIZINGMARGINS || propId == TMT_CONTENTMARGINS)
 			{
 				const auto key = MakeLayoutKey(partId, stateId, propId);
-				outMargins[key] = ThemeMargins{
-					rect.left,
-					rect.top,
-					rect.right,
-					rect.bottom
-				};
+				outMargins[key] = ThemeMargins{ v0, v1, v2, v3 };
 			}
 		}
 
@@ -1028,6 +1114,8 @@ namespace GlassSettingsNative::AtlasPreview
 
 		UINT atlasWidth{}, atlasHeight{};
 		RETURN_IF_FAILED(atlasBitmap->GetSize(&atlasWidth, &atlasHeight));
+		if (atlasWidth == 0 || atlasHeight == 0)
+			return E_FAIL;
 
 		const UINT atlasStride = atlasWidth * 4;
 		const UINT atlasBufferSize = atlasStride * atlasHeight;
@@ -1036,17 +1124,17 @@ namespace GlassSettingsNative::AtlasPreview
 		WICRect atlasRect{ 0, 0, static_cast<INT>(atlasWidth), static_cast<INT>(atlasHeight) };
 		RETURN_IF_FAILED(atlasBitmap->CopyPixels(&atlasRect, atlasStride, atlasBufferSize, atlasBuffer.get()));
 
-		// Спецификации кнопок заголовка: фон (мультистейт) + глиф (мультистейт).
+		// Спецификации кнопок заголовка слева направо: MIN, MAX, CLOSE.
+		// В DWMWindow (uDWM CreateNCButtons / UpdateButtonVisuals):
+		//   part 5 — фон крайней левой кнопки группы (скруглённый левый торец: MIN);
+		//   part 3 — фон средней кнопки группы (плоский с обеих сторон: MAX);
+		//   part 7 — фон крайней правой кнопки (CLOSE).
 		struct CaptionButtonSpec
 		{
 			std::initializer_list<int> bgPartIds;
 			std::initializer_list<int> glyphPartIds;
 		};
 
-		// Порядок слева направо: MIN, MAX, CLOSE. ВАЖНО: фоны part 3/5 в атласах оказались
-		// «перепутаны» — скруглённый-слева фон (левый торец группы) лежит в part 5, а
-		// плоский — в part 3. Поэтому ЛЕВОЙ кнопке (min-глиф) даём фон part 5, а средней
-		// (max-глиф) — part 3; иначе скругление вылезает на средней кнопке.
 		const CaptionButtonSpec buttonSpecs[] = {
 			{ { DWMW_MAXBUTTON, DWMW_MAXBUTTON_ALT, DWMW_MAXBUTTON_INACTIVE },
 			  { DWMW_GLYPH_MIN96, DWMW_GLYPH_MIN120, DWMW_GLYPH_MIN144, DWMW_GLYPH_MIN192 } },
@@ -1056,133 +1144,17 @@ namespace GlassSettingsNative::AtlasPreview
 			  { DWMW_GLYPH_CLOSE96, DWMW_GLYPH_CLOSE120, DWMW_GLYPH_CLOSE144, DWMW_GLYPH_CLOSE192 } },
 		};
 
-		const int buttonCount = static_cast<int>(std::size(buttonSpecs));
-
-		// Реальные размеры кнопок берём из НАТИВНОГО размера их NORMAL-состояния в
-		// атласе (один срез мультистейт-полосы) — это соответствует тому, как они
-		// выглядят в окнах. Высота заголовка = высота кнопки.
-		// Семантика частей зависит от темы:
-		//  • Стандартные темы (AEROTUNE/winxp): фон кнопки 3/5/7 (видимый) + мелкий
-		//    символ-глиф 23/19/11 поверх. Ширина ячейки = ширина фона.
-		//  • «Лицевые» темы (Aero Glow): фон 3/5/7 прозрачный, а 23/19/11 — это ВСЯ
-		//    кнопка с запечённым символом. Тогда рисуем «лицо» в нативной ширине встык,
-		//    ширина ячейки = ширина лица (иначе масштабирование давало бы зазоры).
-		struct ResolvedButton
-		{
-			bool hasBg{};
-			bool hasGlyph{};
-			RECT glyphState{};
-			RECT blitRect{};   // что рисуем встык (фон-срез или обрезанное «лицо»)
-			int cellW{};
-			int cellH{};
-		};
-
-		constexpr int kButtonBgAlphaMin = 8;
-
-		ResolvedButton resolved[3]{};
-		int captionHeight = 0;
-		const int metricFallbackW = GetSystemMetrics(SM_CXSIZE) > 0 ? GetSystemMetrics(SM_CXSIZE) : 45;
-		const int metricFallbackH = GetSystemMetrics(SM_CYSIZE) > 0 ? GetSystemMetrics(SM_CYSIZE) : 30;
-
-		for (int i = 0; i < buttonCount; ++i)
-		{
-			auto& rb = resolved[i];
-			RECT bgState{};
-			std::optional<RECT> bgPartRect;
-
-			if (const auto bgRect = GetRectFirst(rects, buttonSpecs[i].bgPartIds))
-			{
-				bgPartRect = *bgRect;
-				bgState = NormalOrFallbackStateRect(
-					atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, *bgRect);
-				// Фон считаем присутствующим только если он реально непрозрачен.
-				if (MeanAlpha(atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, bgState) > kButtonBgAlphaMin)
-					rb.hasBg = true;
-			}
-
-			if (const auto glyphRect = GetRectFirst(rects, buttonSpecs[i].glyphPartIds))
-			{
-				rb.hasGlyph = true;
-				rb.glyphState = NormalOrFallbackStateRect(
-					atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, *glyphRect);
-			}
-
-			if (rb.hasBg)
-			{
-				// Стандартная тема: фон кнопки виден целиком, ширина ячейки = ширина фона.
-				rb.blitRect = bgState;
-				rb.cellW = RectWidth(bgState);
-				rb.cellH = RectHeight(bgState);
-			}
-			else if (rb.hasGlyph)
-			{
-				// Только символ (Win10/11: min/max без текстуры фона). Для отрисовки — tight
-				// bbox глифа; для раскладки — ширина ATLASRECT части кнопки (3/5/7), иначе
-				// cellW схлопывается до ширины штриха и кнопки слипаются с close.
-				rb.blitRect = ContentBBox(
-					atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, rb.glyphState);
-				if (bgPartRect)
-				{
-					const RECT bgLayout = NormalStateRect(*bgPartRect);
-					rb.cellW = RectWidth(bgLayout);
-					rb.cellH = RectHeight(bgLayout);
-				}
-				else
-				{
-					rb.cellW = RectWidth(rb.glyphState);
-					rb.cellH = RectHeight(rb.glyphState);
-				}
-				if (rb.cellW <= 0)
-					rb.cellW = metricFallbackW;
-				if (rb.cellH <= 0)
-					rb.cellH = metricFallbackH;
-			}
-			else
-			{
-				rb.cellW = metricFallbackW;
-				rb.cellH = metricFallbackH;
-			}
-
-			if (rb.cellH > captionHeight)
-				captionHeight = rb.cellH;
-		}
-		if (captionHeight <= 0)
-			captionHeight = metricFallbackH;
-
-		// «Толстые» рамки (winxp) сами задают высоту заголовка: их FRAMETOP содержит
-		// полный градиент caption. Тонкие рамки (Win10/11) ниже кнопок — рисуются
-		// сверху в нативной высоте, тело остаётся прозрачным.
-		if (const auto frameRect = GetRectFirst(rects, { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE }))
-		{
-			const int frameH = RectHeight(NormalStateRect(*frameRect));
-			if (frameH > captionHeight)
-				captionHeight = frameH;
-		}
-
-		int buttonsTotalW = 0;
-		for (const auto& rb : resolved)
-			buttonsTotalW += rb.cellW;
-
-		// СТАБИЛЬНЫЙ размер: холст фиксирован (targetWidth×targetHeight), кнопки прижаты
-		// вправо. Полосу прижимаем к ВЕРХУ холста (yOffset=0): верхняя граница рамки
-		// совпадает с верхом изображения, поэтому акриловая подложка в XAML (равная
-		// габаритам изображения) начинается ровно там, где атлас рисует рамку. Низ под
-		// полосой — «тело» окна (стекло). Так миниатюры не «гуляют» и влезают в карточку.
+		constexpr int kButtonCount = 3;
 		const int outWidth = static_cast<int>(targetWidth);
 		const int outHeight = static_cast<int>(targetHeight);
-		if (captionHeight > outHeight)
-			captionHeight = outHeight;
-		const int yOffset = 0;
 
-		{
-			WCHAR sizeLog[200]{};
-			swprintf_s(
-				sizeLog,
-				L"Composite canvas=%dx%d caption=%d cells=%d/%d/%d",
-				outWidth, outHeight, captionHeight,
-				resolved[0].cellW, resolved[1].cellW, resolved[2].cellW);
-			LogNative(sizeLog);
-		}
+		// Высота заголовка (96 DPI реального окна DWM ≈ 30 px):
+		//  • на 220×72 (Stylization cascade) → 30 px заголовок + 42 px боковых рамок;
+		//  • на 170×38 (плитка коллекции)    → 26 px заголовок + 12 px боковых рамок;
+		//  • на узких по высоте холстах (≤ 24 px) — целиком под заголовок.
+		const int captionHeight = (outHeight <= 24)
+			? outHeight
+			: ClampInt(outHeight - MaxInt(12, outHeight / 3), 22, 30);
 
 		wil::com_ptr<IWICBitmap> preview;
 		RETURN_IF_FAILED(wicFactory->CreateBitmap(
@@ -1231,10 +1203,10 @@ namespace GlassSettingsNative::AtlasPreview
 			}
 		}
 
-		// Заливка заголовка из FRAMETOP active (46): по вертикали 3-срез (3D-границы
-		// 1:1), по ширине — обрезка по центру для широких шапок (VistaAero/Win7) либо
-		// «половины 1:1 + центральный пиксель» для узких.
-		RETURN_IF_FAILED(DrawCaptionFill(
+		// ВТОРОЙ СЛОЙ: рамка окна (TOPFRAME 46 + FRAMELEFT 31 + FRAMERIGHT 33) по схеме uDWM.
+		int cxLeft = 6;
+		int cxRight = 6;
+		RETURN_IF_FAILED(DrawFrameChrome(
 			preview.get(),
 			atlasBuffer.get(),
 			atlasWidth,
@@ -1243,136 +1215,169 @@ namespace GlassSettingsNative::AtlasPreview
 			rects,
 			margins,
 			outWidth,
-			yOffset,
-			captionHeight));
+			outHeight,
+			captionHeight,
+			cxLeft,
+			cxRight));
 
-		// Кнопки в правом краю полосы, встык. Фон/«лицо» — на высоту полосы,
-		// символ (для стандартных тем) — по центру ТЕЛА кнопки (не всей полосы).
-		// Небольшой инсет (вниз и влево), чтобы верхняя/правая кромки кнопок не лезли
-		// на верхнюю/правую кромки шапки, как в реальном окне.
-		constexpr int kButtonInsetRight = 2;
-		constexpr int kButtonInsetTop = 2;
-		int buttonX = outWidth - buttonsTotalW - kButtonInsetRight;
-		if (buttonX < 0)
-			buttonX = 0;
-
-		for (int i = 0; i < buttonCount; ++i)
+		// Выбор состояния кнопок на уровне всей группы:
+		//  • по умолчанию state 0 (NORMAL) — как на реальном активном окне (в Win10 все фоны
+		//    прозрачны, видны глифы; в Win8.1 виден только красный CLOSE + все 3 глифа);
+		//  • если в state 0 пусты ВСЕ 3 фона И ВСЕ 3 глифа (как в The Red Theme, где кнопки
+		//    показываются только при наведении), равномерно переключаем всю группу на первое
+		//    видимое состояние (state 1 = HOT).
+		std::optional<ResolvedPart> bgParts[kButtonCount]{};
+		std::optional<ResolvedPart> glyphParts[kButtonCount]{};
+		for (int i = 0; i < kButtonCount; ++i)
 		{
-			const auto& rb = resolved[i];
-			const int cellH = rb.cellH > 0 ? rb.cellH : captionHeight;
-			int cellY = yOffset + (captionHeight - cellH) / 2 + kButtonInsetTop;
-			if (cellY + cellH > outHeight)
-				cellY = outHeight - cellH;
-			if (cellY < 0)
-				cellY = 0;
+			bgParts[i] = ResolveFirstPart(rects, buttonSpecs[i].bgPartIds);
+			glyphParts[i] = ResolveFirstPart(rects, buttonSpecs[i].glyphPartIds);
+		}
 
-			// Только глиф без текстуры фона: символ по центру ячейки, без растягивания.
-			if (!rb.hasBg && rb.hasGlyph)
+		int buttonState = 0;
+		for (int st = 0; st < kButtonStateCount; ++st)
+		{
+			bool anyVisible = false;
+			for (int i = 0; i < kButtonCount; ++i)
 			{
-				const RECT glyphContent = ContentBBox(
-					atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, rb.glyphState);
-				RETURN_IF_FAILED(BlitCentered(
-					preview.get(),
-					atlasBuffer.get(),
-					atlasWidth,
-					atlasHeight,
-					atlasStride,
-					glyphContent,
-					buttonX,
-					cellY,
-					rb.cellW,
-					cellH
-				));
-				buttonX += rb.cellW;
-				continue;
+				if (bgParts[i])
+				{
+					const RECT r = GetAtlasStateRect(bgParts[i]->rect, kButtonStateCount, st);
+					if (HasVisibleAlpha(atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, r))
+					{
+						anyVisible = true;
+						break;
+					}
+				}
+				if (glyphParts[i])
+				{
+					const RECT r = GetAtlasStateRect(glyphParts[i]->rect, kButtonStateCount, st);
+					if (HasVisibleAlpha(atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, r))
+					{
+						anyVisible = true;
+						break;
+					}
+				}
+			}
+			if (anyVisible)
+			{
+				buttonState = st;
+				break;
+			}
+		}
+
+		// ТРЕТИЙ СЛОЙ: кнопки заголовка (MIN, MAX, CLOSE) вплотную без зазора справа налево
+		// (uDWM UpdateNCAreaPositionsAndSizes + CMeshButton::AppendMesh):
+		//  • rightInset = max(4, cxRight - 2);
+		//  • btnTop = 1 (сразу под 1px внешней тёмной гранью TOPFRAME), btnH = captionH - 2;
+		//  • ширина кнопок соответствует Win10/OpenGlass (46 px при captionH=30, пропорционально
+		//    масштабируется для более низкого заголовка, не занимая более ~72% ширины холста);
+		//  • фон кнопки рисуется 9-slice по TMT_SIZINGMARGINS (3601);
+		//  • глиф центрируется в области TMT_CONTENTMARGINS (3602) без увеличения (scale ≤ 1.0)
+		//    и без обрезки ContentBBox (сохраняется авторская базовая линия символов -, □, ✕).
+		const int rightInset = MaxInt(4, cxRight - 2);
+		const int buttonTop = (captionHeight >= 16) ? 1 : 0;
+		const int buttonHeight = MaxInt(1, captionHeight - buttonTop - 1);
+
+		const int baseButtonW = MaxInt(16, static_cast<int>(std::lround(46.0 * captionHeight / 30.0)));
+		int buttonWidths[kButtonCount] = { baseButtonW, baseButtonW, baseButtonW };
+		const int maxGroupW = MaxInt(kButtonCount * 12, (outWidth * 72 / 100) - rightInset);
+		const int rawGroupW = buttonWidths[0] + buttonWidths[1] + buttonWidths[2];
+		if (rawGroupW > maxGroupW && rawGroupW > 0)
+		{
+			const double scale = static_cast<double>(maxGroupW) / rawGroupW;
+			for (int i = 0; i < kButtonCount; ++i)
+				buttonWidths[i] = MaxInt(12, static_cast<int>(std::lround(buttonWidths[i] * scale)));
+		}
+
+		int buttonXs[kButtonCount]{};
+		int xCursor = outWidth - rightInset;
+		for (int i = kButtonCount - 1; i >= 0; --i)
+		{
+			xCursor -= buttonWidths[i];
+			buttonXs[i] = xCursor;
+		}
+
+		{
+			WCHAR sizeLog[200]{};
+			swprintf_s(
+				sizeLog,
+				L"Composite canvas=%dx%d caption=%d borders=%d/%d state=%d btns=%d/%d/%d",
+				outWidth, outHeight, captionHeight, cxLeft, cxRight, buttonState,
+				buttonWidths[0], buttonWidths[1], buttonWidths[2]);
+			LogNative(sizeLog);
+		}
+
+		for (int i = 0; i < kButtonCount; ++i)
+		{
+			const int bx = buttonXs[i];
+			const int bw = buttonWidths[i];
+
+			ThemeMargins bgSizing{};
+			ThemeMargins bgContent{};
+			if (bgParts[i])
+			{
+				bgSizing = GetMarginsOrZero(margins, bgParts[i]->partId, STATE_NORMAL, TMT_SIZINGMARGINS);
+				bgContent = GetMarginsOrZero(margins, bgParts[i]->partId, STATE_NORMAL, TMT_CONTENTMARGINS);
+
+				const RECT bgRect = GetAtlasStateRect(bgParts[i]->rect, kButtonStateCount, buttonState);
+				if (RectWidth(bgRect) > 0 && RectHeight(bgRect) > 0)
+				{
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview.get(),
+						atlasBuffer.get(),
+						atlasWidth,
+						atlasHeight,
+						atlasStride,
+						bgRect,
+						bgSizing,
+						bx,
+						buttonTop,
+						bw,
+						buttonHeight));
+				}
 			}
 
-			// Тело кнопки = непрозрачный контент среза. По горизонтали ставим по ЦЕНТРУ
-			// ячейки (шаг = ширина среза), чтобы при несимметричных полях (Version 2)
-			// кнопки не слипались и зазоры были равны.
-			const RECT body = ContentBBox(
-				atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, rb.blitRect);
-			const bool hasBody = RectWidth(body) > 0 && RectHeight(body) > 0;
-			const int drawW = hasBody ? RectWidth(body) : rb.cellW;
-			const int drawX = buttonX + (rb.cellW - drawW) / 2;
-
-			// КЛЮЧЕВОЕ для высоты: различаем два вида среза.
-			//  • «Стеклянная пилюля» (VistaAero, Win7, win8.1): контент прижат к верху
-			//    (topOff ≤ 2) и снизу лишь небольшой прозрачный «фартук» (≤ 40% среза) —
-			//    это часть кнопки, её нужно ЗАПОЛНИТЬ растяжением тела до высоты среза,
-			//    иначе кнопка выходит вдвое ниже нужного.
-			//  • «Готовая кнопка» (AEROTUNE, XP, Version 2, Bupa): контент уже нужного
-			//    размера (центрирован или с большим намеренным «фартуком») — растяжение
-			//    деформирует пиксель-арт, поэтому рисуем в НАТИВНОЙ высоте 1:1.
-			bool stretchFill = false;
-			int topOff = 0;
-			int bodyH = cellH;
-			if (rb.hasBg && hasBody)
+			if (glyphParts[i])
 			{
-				const int sliceH = RectHeight(rb.blitRect);
-				topOff = body.top - rb.blitRect.top;
-				const int botSkirt = rb.blitRect.bottom - body.bottom;
-				bodyH = RectHeight(body);
-				stretchFill = (topOff <= 2) && (botSkirt * 5 <= sliceH * 2);
-			}
+				const RECT glyphRect = GetAtlasStateRect(glyphParts[i]->rect, kButtonStateCount, buttonState);
+				const int gw = RectWidth(glyphRect);
+				const int gh = RectHeight(glyphRect);
+				if (gw > 0 && gh > 0)
+				{
+					int cl = bgContent.cxLeftWidth;
+					int cr = bgContent.cxRightWidth;
+					int ct = bgContent.cyTopHeight;
+					int cb = bgContent.cyBottomHeight;
 
-			RECT bodySrc{};
-			int glyphY = cellY;
-			int glyphH = cellH;
-			if (stretchFill)
-			{
-				// Растягиваем сам контент по вертикали на высоту ячейки.
-				bodySrc = hasBody ? body : rb.blitRect;
-				glyphY = cellY;
-				glyphH = cellH;
-			}
-			else if (rb.hasBg && hasBody)
-			{
-				// Нативная высота: вертикаль среза не масштабируем (1:1), контент остаётся
-				// на своём месте; символ центрируем по реальному телу кнопки.
-				bodySrc = RECT{ body.left, rb.blitRect.top, body.right, rb.blitRect.bottom };
-				glyphY = cellY + topOff;
-				glyphH = bodyH;
-			}
-			else
-			{
-				// «Лицевые» темы (Aero Glow): рисуем лицо как есть.
-				bodySrc = hasBody ? body : rb.blitRect;
-			}
+					double availW = static_cast<double>(bw - (cl + cr));
+					double availH = static_cast<double>(buttonHeight - (ct + cb));
+					if (availW <= 0.0 || availH <= 0.0)
+					{
+						cl = cr = ct = cb = 0;
+						availW = static_cast<double>(bw);
+						availH = static_cast<double>(buttonHeight);
+					}
 
-			RETURN_IF_FAILED(BlitStretch(
-				preview.get(),
-				atlasBuffer.get(),
-				atlasWidth,
-				atlasHeight,
-				atlasStride,
-				bodySrc,
-				drawX,
-				cellY,
-				drawW,
-				cellH
-			));
+					const double scale = MinDouble(1.0, MinDouble(availW / gw, availH / gh));
+					const int drawW = MaxInt(1, static_cast<int>(std::lround(gw * scale)));
+					const int drawH = MaxInt(1, static_cast<int>(std::lround(gh * scale)));
+					const int drawX = bx + cl + static_cast<int>(std::floor((availW - drawW) * 0.5 + 0.5));
+					const int drawY = buttonTop + ct + static_cast<int>(std::floor((availH - drawH) * 0.5 + 0.5));
 
-			if (rb.hasBg && rb.hasGlyph)
-			{
-				// Символ — по центру тела кнопки, в нативном размере.
-				const RECT glyphContent = ContentBBox(
-					atlasBuffer.get(), atlasStride, atlasWidth, atlasHeight, rb.glyphState);
-				RETURN_IF_FAILED(BlitCentered(
-					preview.get(),
-					atlasBuffer.get(),
-					atlasWidth,
-					atlasHeight,
-					atlasStride,
-					glyphContent,
-					drawX,
-					glyphY,
-					drawW,
-					glyphH
-				));
+					RETURN_IF_FAILED(BlitStretch(
+						preview.get(),
+						atlasBuffer.get(),
+						atlasWidth,
+						atlasHeight,
+						atlasStride,
+						glyphRect,
+						drawX,
+						drawY,
+						drawW,
+						drawH));
+				}
 			}
-
-			buttonX += rb.cellW;
 		}
 
 		*outPreview = preview.detach();
@@ -1649,6 +1654,11 @@ extern "C" __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateCurrentThe
 			if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_SIZINGMARGINS, nullptr, &mg)))
 			{
 				margins[MakeLayoutKey(part, STATE_NORMAL, TMT_SIZINGMARGINS)] =
+					ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
+			}
+			if (SUCCEEDED(GetThemeMargins(hTheme, nullptr, part, STATE_NORMAL, TMT_CONTENTMARGINS, nullptr, &mg)))
+			{
+				margins[MakeLayoutKey(part, STATE_NORMAL, TMT_CONTENTMARGINS)] =
 					ThemeMargins{ mg.cxLeftWidth, mg.cxRightWidth, mg.cyTopHeight, mg.cyBottomHeight };
 			}
 		}
