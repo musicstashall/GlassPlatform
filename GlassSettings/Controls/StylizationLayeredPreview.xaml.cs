@@ -30,12 +30,12 @@ public sealed partial class StylizationLayeredPreview : UserControl
     private const double BaseHeight = 192;
     private const double Inset = 30;
     private const int AtlasLayerIndex = 4;
-    // Единое смещение прямоугольника окна атласа внутрь каскада под базовые левую/верхнюю тени
-    // (соответствует kBaselineShadowL/T = 15/14 в AtlasPreviewGenerator): верхняя тень не выходит
-    // за верхнюю границу превью, левая не обрезается ScrollContentPresenter по x = 0, а правая и
-    // нижняя кромки окна остаются на точном шаге каскада (220×72) без наезда на подпись «Материал».
-    private const double AtlasWindowOffsetX = 15;
-    private const double AtlasWindowOffsetY = 14;
+    // Единое компактное смещение прямоугольника окна атласа внутрь карточки превью (7, 7):
+    // увеличивает окно до 213×65 с сохранением правого/нижнего шага каскада (220×72) и зазора
+    // над подписью «Материал»; внешняя часть левой и верхней теней при необходимости аккуратно
+    // подрезается по скруглённому периметру карточки через WindowShadowBounds/WindowShadowClip.
+    private const double AtlasWindowOffsetX = 7;
+    private const double AtlasWindowOffsetY = 7;
     private const int WallpaperCrossfadeMs = WallpaperPreviewCrossfade.DefaultCrossfadeDurationMs;
     private const double MaterialBaseOpacity = 0.35;
 
@@ -90,15 +90,18 @@ public sealed partial class StylizationLayeredPreview : UserControl
         SizeLayer(GlassLayer, 1);
         SizeLayer(ReflectionLayer, 2);
         SizeLayer(MaterialLayer, 3);
+        SizeLayer(WindowShadowBounds, 0);
         WindowLayer.Margin = new Thickness(AtlasWindowOffsetX, AtlasWindowOffsetY, 0, 0);
         WindowLayer.Width = AtlasLayerWidth;
         WindowLayer.Height = AtlasLayerHeight;
 
         // Текстуры: ImageBrush/Image Stretch=None, clip = габарит слоя каскада (верхний левый угол, 1:1).
-        // WindowLayer намеренно не обрезается: его прямоугольник [15, 14, 220, 72] (205×58),
-        // а выносные тени SHADOW_* укладываются целиком в пределы [0, 0, 250, 102].
+        // WindowShadowBounds/WindowShadowClip ограничивают только выход выносных теней за периметр
+        // самой карточки превью (340×192, CornerRadius=6); окно занимает [7, 7, 220, 72] (213×65),
+        // а правая и нижняя тени полностью помещаются в [0, 0, 250, 102].
         SizeTextureClipHost(ReflectionClip, 2);
         SizeTextureClipHost(MaterialClip, 3);
+        SizeTextureClipHost(WindowShadowClip, 0);
     }
 
     private static void SizeTextureClipHost(Grid host, int index)
@@ -592,8 +595,8 @@ public sealed partial class StylizationLayeredPreview : UserControl
         var visible = source is not null;
         if (visible)
         {
-            Canvas.SetLeft(WindowImage, -shadowLeft);
-            Canvas.SetTop(WindowImage, -shadowTop);
+            Canvas.SetLeft(WindowImage, AtlasWindowOffsetX - shadowLeft);
+            Canvas.SetTop(WindowImage, AtlasWindowOffsetY - shadowTop);
         }
 
         WindowImage.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;

@@ -1158,8 +1158,8 @@ namespace GlassSettingsNative::AtlasPreview
 		//  • SHADOW_BOT   (2)  — [winL - dstL, winB, winR + dstR, winB + dstB].
 		// Когда хватает места (use >= vis), тень рисуется 1:1 по номинальному размеру
 		// (невидимое поле за границей холста мягко отсекается в BlitStretch).
-		// На тесных холстах (например 220×72 в каскаде «Стилизации») видимая полоса тени
-		// плавно сжимается в отведённый отступ без обрыва градиента.
+		// На тесных contained-холстах видимая полоса тени плавно сжимается
+		// в отведённый отступ без обрыва градиента.
 		HRESULT DrawWindowShadows(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
@@ -1815,8 +1815,42 @@ namespace GlassSettingsNative::AtlasPreview
 		const RECT shTopRect = shTopPart ? GetAtlasStateRect(shTopPart->rect, kFrameStateCount, 0) : RECT{};
 		const RECT shBotRect = shBotPart ? GetAtlasStateRect(shBotPart->rect, kFrameStateCount, 0) : RECT{};
 
-		const int visL = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shLeftRect, ShadowSide::Left);
-		const int visR = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shRightRect, ShadowSide::Right);
+		const int nomL = RectWidth(shLeftRect);
+		const int nomR = RectWidth(shRightRect);
+		const auto measureHorizontalCornerExtent = [&](const RECT& strip, ShadowSide side) noexcept -> int
+		{
+			const int sw = RectWidth(strip);
+			if (sw <= 0 || RectHeight(strip) <= 0 || nomL + nomR >= sw)
+				return 0;
+			if (side == ShadowSide::Left)
+			{
+				if (nomL <= 0)
+					return 0;
+				const RECT corner{ strip.left, strip.top, strip.left + nomL, strip.bottom };
+				return MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, corner, ShadowSide::Left);
+			}
+			if (side == ShadowSide::Right)
+			{
+				if (nomR <= 0)
+					return 0;
+				const RECT corner{ strip.right - nomR, strip.top, strip.right, strip.bottom };
+				return MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, corner, ShadowSide::Right);
+			}
+			return 0;
+		};
+
+		// Учитываем и боковые полосы SHADOW_LEFT/RIGHT, и угловые сегменты SHADOW_TOP/BOTTOM,
+		// чтобы выносные горизонтальные тени никогда не подрезались по краям выходного холста.
+		const int visL = MaxInt(
+			MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shLeftRect, ShadowSide::Left),
+			MaxInt(
+				measureHorizontalCornerExtent(shTopRect, ShadowSide::Left),
+				measureHorizontalCornerExtent(shBotRect, ShadowSide::Left)));
+		const int visR = MaxInt(
+			MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shRightRect, ShadowSide::Right),
+			MaxInt(
+				measureHorizontalCornerExtent(shTopRect, ShadowSide::Right),
+				measureHorizontalCornerExtent(shBotRect, ShadowSide::Right)));
 		const int visT = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shTopRect, ShadowSide::Top);
 		const int visB = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shBotRect, ShadowSide::Bottom);
 		const bool hasAnyShadow = (visL > 0) || (visR > 0) || (visT > 0) || (visB > 0);
@@ -2131,7 +2165,7 @@ namespace GlassSettingsNative::AtlasPreview
 		// CMeshButton::AppendMesh):
 		//  • rightInset = max(4, cxRight - 2);
 		//  • btnTop = winT + 1 (сразу под 1px внешней гранью TOPFRAME), btnH = captionH - 2;
-		//  • ширина каждой кнопки = 46 px (1:1 для всех превью — и 220×72, и 204×100;
+		//  • ширина каждой кнопки = 46 px (1:1 для всех превью — и 213×65 в каскаде, и 204×100 в плитках;
 		//    сжимается только если 3 кнопки физически не помещаются в ширину окна);
 		//  • фон кнопки рисуется 9-slice по TMT_SIZINGMARGINS (3601);
 		//  • глиф центрируется в области TMT_CONTENTMARGINS (3602) без увеличения (scale ≤ 1.0)

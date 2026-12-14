@@ -157,9 +157,30 @@
         </Border>
 
         <!-- 5. Атлас: замкнутое мини-окно поверх каскада без подложки-карточки и ThemeShadow.
-             WindowLayer смещён внутрь на единый базовый отступ под левую/верхнюю тени (15, 14)
-             с размером окна 205×58 (правая/нижняя кромки на точном шаге каскада 220×72),
-             а реальные тени SHADOW_* выходят за пределы окна через Canvas без выхода за превью. -->
+             WindowShadowBounds ограничивает выносные тени SHADOW_* по периметру карточки превью
+             (340×192, CornerRadius=6, IsHitTestVisible=False — не перехватывает тултипы нижних слоёв),
+             чтобы при отступе (7, 7) левая и верхняя тени аккуратно подрезались по краю карточки
+             и не выходили наружу. Сам WindowLayer (213×65, [7, 7, 220, 72]) сохраняет точный шаг
+             каскада справа и снизу, держит подпись «Атлас» и собственный тултип. -->
+        <Border
+            x:Name="WindowShadowBounds"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Background="Transparent"
+            CornerRadius="6"
+            IsHitTestVisible="False"
+            Translation="0,0,38">
+            <Grid x:Name="WindowShadowClip">
+                <Canvas
+                    x:Name="WindowImageHost"
+                    IsHitTestVisible="False">
+                    <Image
+                        x:Name="WindowImage"
+                        Stretch="None"
+                        Visibility="Collapsed" />
+                </Canvas>
+            </Grid>
+        </Border>
         <Grid
             x:Name="WindowLayer"
             HorizontalAlignment="Left"
@@ -172,14 +193,6 @@
                 BorderBrush="#40000000"
                 BorderThickness="1"
                 CornerRadius="6" />
-            <Canvas
-                x:Name="WindowImageHost"
-                IsHitTestVisible="False">
-                <Image
-                    x:Name="WindowImage"
-                    Stretch="None"
-                    Visibility="Collapsed" />
-            </Canvas>
             <Border Style="{StaticResource StylizationLayerLabelPillStyle}">
                 <TextBlock x:Name="WindowLabel" Style="{StaticResource StylizationLayerLabelTextStyle}" />
             </Border>

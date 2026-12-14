@@ -10,7 +10,7 @@ The thumbnail in the collection card on the **Stylization** page (and the Window
 | C# orchestration | `GlassSettings/Services/ThemeImageCatalog.cs` | Preview size (`204×100`), native-layer call, decoding |
 | XAML card | `GlassSettings/Controls/AtlasImageTile.{xaml,xaml.cs}` | Checkerboard (`210×106` inside `212×108` tile) + native preview image (`204×100`) |
 | Collection grid | `GlassSettings/Pages/Dwm/DwmThemeDetailPage.{xaml,xaml.cs}` | `AtlasItems` layout (`AtlasGridTileWidth = 212`, `MaxAtlasTileColumns = 4`) |
-| Layered cascade | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Window layer (`205×58` window rect at uniform `(15, 14)` → `[15, 14, 220, 72]`; real `SHADOW_*` overflow via `Canvas` staying inside `[0, 0, 250, 102]`, no card border or `ThemeShadow`) |
+| Layered cascade | `GlassSettings/Controls/StylizationLayeredPreview.{xaml,xaml.cs}` | Window layer (`213×65` window rect at uniform `(7, 7)` → `[7, 7, 220, 72]`; real `SHADOW_*` overflow via `WindowShadowBounds`/`WindowShadowClip` (`340×192`, `CornerRadius="6"`) clipping only outer left/top overhang to the card edge, no card border or `ThemeShadow`) |
 | Build integration | `GlassSettings/GlassSettings.csproj` | `BuildGlassSettingsNative`, `CopyNativeDllToOutput`, and `UpToDateCheckInput` for `Native\*.{cpp,h,vcxproj}` + `GlassSettings.Native.dll` |
 | Glass brush | `GlassSettings/Resources/PreviewBrushes.xaml` | `PreviewGlassFillBrush` (`#59AECCE6`, mirrored in `FillGlassSubstrate`) |
 
@@ -50,11 +50,11 @@ In `DWMWindow` (`uDWM.dll`), part rects are vertical strips with fixed state cou
 `CompositePreview` supports two sizing modes while keeping **1:1** 96 DPI Windows 10/11 DWM chrome metrics (`captionHeight = min(30, winH)`, `46 px` buttons, native border widths `cxLeft`/`cxRight`, native bottom height `cyBottom`):
 
 - **Contained canvas (`shadowsOutsideTarget = false`, collection tiles `204×100`):** fits **all parts — frame, caption buttons, bottom border, and all 4 shadows — inside `[0..targetWidth, 0..targetHeight]`**.
-- **Overflow shadows (`shadowsOutsideTarget = true`, layered cascade `205×58` at `(15, 14)` via `GlassSettings_GenerateAtlasPreviewWindow` / `GlassSettings_GenerateCurrentThemeAtlasPreviewWindow`):** `targetWidth×targetHeight` is the **window rectangle itself without shadows**; the output bitmap expands by the actual 1:1 visible shadow margins (`outShadowInsets`, capped at 64 px) so the real `SHADOW_*` strips extend outside the `205×58` window (`Canvas.Left = -ShadowLeft`, `Canvas.Top = -ShadowTop`) while staying completely inside the cascade bounds `[0, 0, 250, 102]`.
+- **Overflow shadows (`shadowsOutsideTarget = true`, layered cascade `213×65` at `(7, 7)` via `GlassSettings_GenerateAtlasPreviewWindow` / `GlassSettings_GenerateCurrentThemeAtlasPreviewWindow`):** `targetWidth×targetHeight` is the **window rectangle itself without shadows**; the output bitmap expands by the actual 1:1 visible shadow margins (`outShadowInsets`, capped at 64 px) so the real `SHADOW_*` strips extend outside the `213×65` window (`Canvas.Left = AtlasWindowOffsetX - ShadowLeft`, `Canvas.Top = AtlasWindowOffsetY - ShadowTop`) inside `WindowShadowBounds`/`WindowShadowClip` (`340×192`, `CornerRadius="6"`), clipping only left/top shadow overhang at the card perimeter while keeping right/bottom shadows fully visible inside `[0, 0, 250, 102]`.
 
 Layout steps:
 
-1. **Visible shadow measurement (`MeasureShadowVisibleExtent`):** scans each shadow part from its window-facing edge outward (`alpha >= 2`) so invisible `alpha == 0..1` PNG padding (for example, *Windows 10*'s nominal 25–26 px shadow strips whose visible fade is 14–20 px) does not steal window space or inflate overflow bounds.
+1. **Visible shadow measurement (`MeasureShadowVisibleExtent`):** scans each shadow part from its window-facing edge outward (`alpha >= 2`) so invisible `alpha == 0..1` PNG padding (for example, *Windows 10*'s nominal 25–26 px shadow strips whose visible fade is 14–20 px) does not steal window space or inflate overflow bounds. Horizontal extents `visL` and `visR` take the maximum across `SHADOW_LEFT`/`SHADOW_RIGHT` **and** the left/right corner segments (`nomL`/`nomR`) of `SHADOW_TOP` and `SHADOW_BOTTOM` so overflow bitmaps never hard-clip wider horizontal shadow corners.
 2. **Shadow margins:**
    - In **contained mode**, when any shadow part has visible pixels, desired outer margins are `max((15, 19, 14, 20), (visL, visR, visT, visB))` for `(L, R, T, B)`. On the `204×100` collection canvas, every bundled atlas gets the exact same **`170×66`** window rect (`[15, 14, 185, 80]`) with 100% unclipped 1:1 shadows — keeping adjacent tiles visually uniform across the 4-column grid. On tight contained canvases, `minWinW = 3×46 + rightInset + cxLeft + 16` and `minWinH = 30 + 14 + rawBotH` are reserved and only the outer shadow band compresses smoothly.
    - In **overflow mode**, `use* = clamp(vis*, 0, 64)` (or `0` when `!hasAnyShadow`), `winRect = [useL, useT, useL + targetWidth, useT + targetHeight]`, and `outSize = (targetWidth + useL + useR) × (targetHeight + useT + useB)` — every side renders 1:1 without compression.
@@ -84,13 +84,13 @@ Layout steps:
 Buttons are laid out **flush right-to-left** with zero inter-button gaps, matching Windows 10 / OpenGlass DWM geometry:
 
 - **Slot order** (left to right): `MIN` (background `part 5` + glyph `23`), `MAX` (background `part 3` + glyph `19`), `CLOSE` (background `part 7` + glyph `11`). In `DWMWindow`, `part 5` holds the rounded left-end background and `part 3` holds the flat middle background; legacy constant names `DWMW_MAXBUTTON` (`5`) and `DWMW_MINBUTTON` (`3`) are preserved in `AtlasPreviewGenerator.h` and mapped to slots in `CompositePreview`.
-- **Geometry:** `rightInset = max(4, cxRight - 2)`, `buttonTop = winT + ((captionHeight >= 16) ? 1 : 0)`, `buttonHeight = max(1, captionHeight - (buttonTop - winT) - 1)`. Each button uses **1:1 Windows 10 width (`46 px`)** on both `205×58` cascade previews and `204×100` collection tiles (scaling down only when three buttons cannot physically fit between `cxLeft + 4` and `winW - rightInset`).
+- **Geometry:** `rightInset = max(4, cxRight - 2)`, `buttonTop = winT + ((captionHeight >= 16) ? 1 : 0)`, `buttonHeight = max(1, captionHeight - (buttonTop - winT) - 1)`. Each button uses **1:1 Windows 10 width (`46 px`)** on both `213×65` cascade previews and `204×100` collection tiles (scaling down only when three buttons cannot physically fit between `cxLeft + 4` and `winW - rightInset`).
 - **Background:** rendered with `BlitNineGrid` using the part's `TMT_SIZINGMARGINS` (`3601`) — no bounding-box trimming, so joined capsules and subtle edge offsets stay intact.
 - **Glyph:** centered without trimming inside the button's `TMT_CONTENTMARGINS` (`3602`) content rectangle (falling back to zero margins if `availW ≤ 0` or `availH ≤ 0`), scaled down only when necessary (`scale ≤ 1.0`, never upscaled). Keeping the untrimmed glyph rect preserves the theme author's vertical baseline alignment across `-`, `□`, and `✕`.
 
 ## Image layers and composition
 
-Native `CompositePreview` composes four layers bottom to top on a transparent `32bpp PBGRA` canvas (`204×100` contained for `AtlasImageTile`; `205×58` window rect + overflow shadow margins for `StylizationLayeredPreview`):
+Native `CompositePreview` composes four layers bottom to top on a transparent `32bpp PBGRA` canvas (`204×100` contained for `AtlasImageTile`; `213×65` window rect + overflow shadow margins for `StylizationLayeredPreview`):
 
 1. **Glass substrate + reflection** (collection tiles only, when `reflectionAlphaPercent > 0`) — translucent `#59AECCE6` tint (`FillGlassSubstrate`) + PNG resource `102` (type `"PNG"`) from `OpenGlass.dll` copied 1:1 strictly inside `[winL..winR, winT..winB]`, clipped to the rounded corner masks.
 2. **Outer shadows** (`SHADOW_LEFT`, `SHADOW_RIGHT`, `SHADOW_TOP`, `SHADOW_BOTTOM`) pinned flush around `[winL, winT, winR, winB]`.
@@ -115,6 +115,7 @@ Because the native PNG renders both the corner-clipped `#59AECCE6` glass substra
 | Symptom | Cause / resolution |
 |---|---|
 | Visual changes in `AtlasPreviewGenerator.cpp` do not appear after incremental VS Build/F5 | `GlassSettings.csproj` must list `Native\*.cpp;Native\*.h;Native\*.vcxproj` and `GlassSettings.Native.dll` as `<UpToDateCheckInput>` so VS Fast Up-To-Date Check triggers `BuildGlassSettingsNative` and `CopyNativeDllToOutput` |
+| Horizontal shadows clipped at left/right corners or step visibly against side shadows | `visL`/`visR` must include the `nomL`/`nomR` corner segments of `SHADOW_TOP`/`SHADOW_BOTTOM`, and the atlas PNG's `SHADOW_LEFT`/`SHADOW_RIGHT` strips must match `SHADOW_TOP`/`SHADOW_BOTTOM` at the corner seams |
 | 1 px dark/bright halo around buttons or misaligned 9-grid edges | Missing uDWM `InflateRect(-1, -1)` trim per state slice |
 | Blue glass tint or dark triangles sticking out behind rounded Aero corners | Glass substrate/reflection not clipped by `DetectRoundedCornerShadowCuts` before drawing `SHADOW_*` and chrome, or XAML `AcrylicSubstrate` spanning the shadow margin |
 | 1 px bright pinprick at top corners of *Windows 7 Basic* | `TOPFRAME` corner pixel is `A=0` without baked shadow → filled smoothly by `FillTransparentCornerShadowNotches` |
