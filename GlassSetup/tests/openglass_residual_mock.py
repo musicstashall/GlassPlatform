@@ -41,7 +41,7 @@ assert 'report.og=ProductReport{};' in source
 assert source.index('report.og=ProductReport{};') < source.index('GlassOpenGlassInstall::Query(official,inventoryError)')
 assert 'report.openGlassRetiredMsi=report.og.installed' in source
 assert 'report.openGlassRetiredReceipt=' in source
-assert '!report.openGlassResourcesPrerequisite||report.og.installedPayloadVersion.empty()' in source
+assert '!openGlassDllPresent||report.og.installedPayloadVersion.empty()' in source
 assert 'AddReason(report.og, Reason::AutostartMissing)' not in source
 assert 'sanity.openGlassIssues && report.og.installed' in source
 print('PASS: OG leftover service incl.1072 is diagnostic only; retired facts separate; official DLL presence guards and no service-based damage')

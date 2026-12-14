@@ -5,7 +5,7 @@ namespace GlassSettings.Services;
 
 /// <summary>
 /// Установленные продукты Glass, которые умеет обновлять каталог version.json.
-/// Платформа и Resources — DisplayVersion MSI (тот же VERSIONSTRING, что пишет установщик
+/// Платформа — DisplayVersion MSI (тот же VERSIONSTRING, что пишет установщик
 /// и публикует каталог в products[].version). Не ProductVersion GlassCore.dll:
 /// строка в DLL может отставать от версии пакета. Settings — FileVersion GlassSettings.exe
 /// против payloadVersion. Коды платформы совпадают с GlassInstallMsi::kProductPlatformX64/X86.
@@ -14,7 +14,6 @@ internal static class GlassInstalledProducts
 {
     private const string Platform64ProductCode = "{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5071}";
     private const string Platform32ProductCode = "{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5072}";
-    private const string ResourcesProductCode = "{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}";
 
     public static bool TryReadVersion(string id, out string version)
     {
@@ -25,7 +24,6 @@ internal static class GlassInstalledProducts
             "platform32" => TryReadPlatform(GlassPlatformArch.X86, out version),
             "settings64" => TryReadSettings(GlassPlatformArch.X64, out version),
             "settings32" => TryReadSettings(GlassPlatformArch.X86, out version),
-            "openglassResources" => TryReadResources(out version),
             _ => false
         };
     }
@@ -78,15 +76,6 @@ internal static class GlassInstalledProducts
         var flat = Path.Combine(root, "GlassSettings.exe");
         var path = File.Exists(nested) ? nested : File.Exists(flat) ? flat : null;
         return path is not null && PlatformModuleVersions.TryReadFileVersion(path, out version);
-    }
-
-    private static bool TryReadResources(out string version)
-    {
-        version = string.Empty;
-        if (!Environment.Is64BitOperatingSystem)
-            return false;
-
-        return TryReadUninstallDisplay(ResourcesProductCode, RegistryView.Registry64, out version);
     }
 
     private static bool TryReadUninstallDisplay(string productCode, RegistryView view, out string version)

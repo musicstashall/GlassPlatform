@@ -41,6 +41,8 @@ public static class ReflectionTextureService
     {
         if (!Path.IsPathFullyQualified(path)) return path;
         var full = Path.GetFullPath(path);
+        if (AppliedThemeResourceService.IsUnderCurrentUserAppliedRoot(full))
+            return AppliedThemeResourceService.ResolveSourceForDisplay(ThemeResourceCollection.GlassReflection, full) ?? path;
         if (!ReflectionCanvasPath.IsCurrentUserCanvas(full) && !ReflectionCanvasPath.IsLegacyCanvas(full))
             return path;
         var state = ReflectionRenderState.ReadRecipeForOutput(full);
@@ -56,6 +58,9 @@ public static class ReflectionTextureService
     public static async Task<string> PrepareAsync(string source, ReflectionRenderSettings? settings = null,
         string? expectedProfile = null, Func<bool>? canPublish = null)
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            throw new InvalidOperationException("OpenGlass is not installed.");
+
         // Resolve the current published canvas back to its recorded source.
         source = ResolveSource(source);
         var isSvg = SvgReflectionRenderer.IsPattern(source);

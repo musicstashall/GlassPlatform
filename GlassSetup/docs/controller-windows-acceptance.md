@@ -20,11 +20,9 @@ From the solution root, use a VS 2022 Developer Command Prompt with the usual
 project dependencies (v143/Windows SDK/.NET 9/WiX/NuGet):
 
 Build Release prerequisites for both architectures as described in the
-[README](../README.md). The Resources MSI is **Release|x64 only**
-(`msi/OpenGlassResources-x64.wixproj`); do not select it in solution Release|x86.
+[README](../README.md).
 Then build the current GlassUnins → GlassSetup (C++ Release|Win32 / solution target
 x86). Full contents and publication steps are in [release-checklist.md](release-checklist.md).
-Do not unconditionally build the entire x86 solution for Resources.
 
 Keep the x64 → x86 order. The final Setup is
 `Build\GlassSetup\Release\GlassSetup.exe`. Follow the current README; do not build

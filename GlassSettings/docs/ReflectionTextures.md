@@ -1,13 +1,22 @@
 # Reflections: PNG Tiles, SVG, and Canvas Generation
 
-Current GlassSettings implementation. Sources are located in
-`OpenGlass/Resources/GlassReflection` and are shipped in the OpenGlass Resources
-package. A user-specific PNG for OpenGlass is generated separately in ProgramData.
-The built-in GlassSettings add-on catalog searches relative to its own location:
-`OpenGlass\\` in the parent directory of the GlassSettings.exe directory (the MSI
-layout is `ProgramFiles64Folder\\GlassPlatform\\OpenGlass`, alongside
-`GlassSettings\\`). The registry is not consulted for this root; if the directory
-is missing, the collection is empty.
+Current GlassSettings implementation. Sources live in the repository under
+`Resources/GlassReflection` (indexed by `Resources/catalog.json`, generated via
+`contributing/generate_resources_catalog.py`) and are downloaded on demand by
+`OnlineResourceCatalogService` into `%LOCALAPPDATA%\GlassPlatform\Cache\Resources\GlassReflection`
+only when OpenGlass is installed (`OpenGlassUiPolicy.IsFeatureExposedInUi()`).
+A user-specific PNG canvas for OpenGlass is generated separately in
+`%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png`; passthrough
+reflection/material/atlas selections are published into
+`%PROGRAMDATA%\OpenGlass\Presets\Resources\<SID>\<Collection>\` with a protected
+DACL (`S-1-5-90-0` read/execute) via `AppliedThemeResourceService` so `dwm.exe`
+can read them without accessing `%LOCALAPPDATA%`. Turning a collection toggle
+OFF deletes its working files from `%PROGRAMDATA%` (when the opposite HKCU/HKLM
+hive is not using the collection) while keeping the `%LOCALAPPDATA%` cache
+intact and staging in-memory backups for `SettingsSession.Revert`. Missing or
+hash-mismatched catalog entries not listed in per-collection `.ignore` appear as
+cloud-download tiles (`&#xE896;`) and can be fetched individually or restored via
+each collection's refresh button (`&#xE72C;`).
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in

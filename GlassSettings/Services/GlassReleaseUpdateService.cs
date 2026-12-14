@@ -8,8 +8,7 @@ namespace GlassSettings.Services;
 public enum GlassUpdateKind
 {
     Bundle,
-    GlassSettings,
-    OpenGlassResources
+    GlassSettings
 }
 
 public sealed class GlassProductUpdate
@@ -54,7 +53,7 @@ public sealed class GlassReleaseInfo
 
     /// <summary>
     /// Обновление комплекта перекрывает отдельные продукты Glass: если есть новый билд
-    /// платформы, версии Settings/Resources не показываются даже при их собственных обновлениях.
+    /// платформы, версии Settings не показываются даже при их собственных обновлениях.
     /// </summary>
     public IReadOnlyList<GlassProductUpdate> VisibleUpdates =>
         GlassReleaseUpdateService.VisibleOffers(Updates);
@@ -97,8 +96,7 @@ public static class GlassReleaseUpdateService
         "platform64",
         "platform32",
         "settings64",
-        "settings32",
-        "openglassResources"
+        "settings32"
     ];
 
     private static readonly HttpClient Http = CreateHttpClient();
@@ -110,8 +108,6 @@ public static class GlassReleaseUpdateService
     public static GlassUpdateKind KindForId(string id) => id switch
     {
         "platform64" or "platform32" => GlassUpdateKind.Bundle,
-        "settings64" or "settings32" => GlassUpdateKind.GlassSettings,
-        "openglassResources" => GlassUpdateKind.OpenGlassResources,
         _ => GlassUpdateKind.GlassSettings
     };
 
@@ -191,7 +187,8 @@ public static class GlassReleaseUpdateService
         var list = new List<GlassProductUpdate>();
         foreach (var part in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (GlassProductUpdate.TryParse(part, out var update) && update is not null)
+            if (GlassProductUpdate.TryParse(part, out var update) && update is not null
+                && Array.IndexOf(ProductOrder, update.Id) >= 0)
                 list.Add(update);
         }
 

@@ -208,10 +208,6 @@ private:
     bool RunOfficialOpenGlassOnly() noexcept;
     bool PrepareOfficialOpenGlass(bool removing) noexcept;
     bool CommitOfficialOpenGlass(bool removing) noexcept;
-    bool OfficialResourcesPhase(bool preparing) noexcept;
-    bool FinishOfficialResources(bool commit) noexcept;
-    GlassInstallRollback::SessionState officialResourcesRollback_;
-    bool preparingOfficialResources_=false, preserveOfficialResourcesSnapshot_=false;
     static DWORD WINAPI RunGlassWorker(LPVOID p) noexcept;
     GlassOpenGlassInstall::Record officialOpenGlassBefore_;
     std::wstring officialOpenGlassTarget_;
@@ -308,9 +304,6 @@ private:
     bool forceClean_ = false;
     bool purgeCompleted_ = false;
     bool hostsStopped_ = false;
-    // FinishOfficialResources publishes the graphics MSI baseline through the
-    // common post-commit routine, but must not run its host-start/restore path.
-    bool suppressHostLaunch_ = false;
     bool x64StopAttempted_ = false, x86StopAttempted_ = false, ogStopSignalled_ = false;
     bool installAttempted_ = false;
     unsigned earlySettingsAttemptMask_ = 0;

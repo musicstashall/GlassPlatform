@@ -46,6 +46,32 @@
                     Glyph="&#xE9CE;" />
             </Grid>
 
+            <!-- Cloud placeholder: ещё не скачанный / повреждённый ресурс онлайн-каталога -->
+            <Grid
+                x:Name="CloudDownloadHost"
+                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                Visibility="Collapsed">
+                <StackPanel
+                    Margin="10,0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Spacing="6">
+                    <FontIcon
+                        HorizontalAlignment="Center"
+                        FontSize="24"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Glyph="&#xE896;" />
+                    <TextBlock
+                        x:Name="CloudTitleText"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        MaxLines="2"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        TextAlignment="Center"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+
             <Border
                 x:Name="SelectionBorder"
                 BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"

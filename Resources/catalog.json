@@ -1,0 +1,1123 @@
+{
+  "schemaVersion": 1,
+  "collections": [
+    "GlassReflection",
+    "ThemeMaterial",
+    "AtlasTheme"
+  ],
+  "items": [
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "CollageFastFoodLines",
+      "primaryPath": "GlassReflection/Textured/CollageFastFoodLines.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/CollageFastFoodLines.png",
+          "sha256": "c0a4d4816fbecd883893f2c457686f4d4c9bc927ec2c6c521b1e8f1347b203ae",
+          "size": 60534
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "CollageOrchardLines",
+      "primaryPath": "GlassReflection/Textured/CollageOrchardLines.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/CollageOrchardLines.png",
+          "sha256": "21a2751f10d8e8f4420e23f79346f48a4addfd1352a2f91c1df2d1db7815bf3d",
+          "size": 67458
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "FabricCanvasWeave",
+      "primaryPath": "GlassReflection/Textured/FabricCanvasWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/FabricCanvasWeave.png",
+          "sha256": "95334f155a86d283a8691c4e503f704f28d5eed28bb682742f4f6221b22188d3",
+          "size": 49453
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "FabricJuteWeave",
+      "primaryPath": "GlassReflection/Textured/FabricJuteWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/FabricJuteWeave.png",
+          "sha256": "7cbff0537114bde48c1e6f20eddfa421d3bce7d4eeda28f48653af8da8a9cc30",
+          "size": 129215
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "FabricLinenWeave",
+      "primaryPath": "GlassReflection/Textured/FabricLinenWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/FabricLinenWeave.png",
+          "sha256": "75372a7f4d7b82cc0cf1d013a324f297232612db127260e0f14b0469fcb8a6e3",
+          "size": 194290
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidCausticCells",
+      "primaryPath": "GlassReflection/Textured/LiquidCausticCells.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidCausticCells.png",
+          "sha256": "63bd49a66a103d69886f0b0906c875928aba60f1e04be69e40143e426fb69dea",
+          "size": 55076
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidCoralMaze",
+      "primaryPath": "GlassReflection/Textured/LiquidCoralMaze.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidCoralMaze.png",
+          "sha256": "96c533bf808366b677b1a8760fb653980cbba325cf00e208abfdff0da811cc6b",
+          "size": 186967
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidFineWorms",
+      "primaryPath": "GlassReflection/Textured/LiquidFineWorms.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidFineWorms.png",
+          "sha256": "6d9e7b0fc0078bc90aa3411394cd16743e717c030d4cafa1b8b2abc38f41348a",
+          "size": 12587
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidInkDots",
+      "primaryPath": "GlassReflection/Textured/LiquidInkDots.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidInkDots.png",
+          "sha256": "00bf687b3ba5e654abdfb6f880db719f0053ca652d185a9e5ff5327161ec4de4",
+          "size": 157714
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidMetal",
+      "primaryPath": "GlassReflection/Textured/LiquidMetal.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidMetal.png",
+          "sha256": "0e9043c90852bc3317969b6e619ebc6572a1519a2e1c8d6b1ae4eef224b2dfe6",
+          "size": 63620
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidSatinWaves",
+      "primaryPath": "GlassReflection/Textured/LiquidSatinWaves.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidSatinWaves.png",
+          "sha256": "0ef1ebc08f64131d96f6667c8c468c72b535145b3d5c54722b4894e3b10bb05c",
+          "size": 307872
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "LiquidWormMaze",
+      "primaryPath": "GlassReflection/Textured/LiquidWormMaze.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/LiquidWormMaze.png",
+          "sha256": "3c0cfd7a9f273463e8a477deae09b11d8a2b6c8cdb0725dd2f4c46a5b79c55a8",
+          "size": 15165
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "MetalCrossLinen",
+      "primaryPath": "GlassReflection/Textured/MetalCrossLinen.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/MetalCrossLinen.png",
+          "sha256": "c1bc2ff65f463664a285122ed1c979d993ecb682ef84d3f61dc17fc776fb4545",
+          "size": 354977
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "MetalScratchGrid",
+      "primaryPath": "GlassReflection/Textured/MetalScratchGrid.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/MetalScratchGrid.png",
+          "sha256": "d20fa1e7e277f11790929bc8ee564d0bfa86196faf1d9dadcc10398dda76a4ef",
+          "size": 231019
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "MetalScratchLinen",
+      "primaryPath": "GlassReflection/Textured/MetalScratchLinen.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/MetalScratchLinen.png",
+          "sha256": "4dda91150f4abf1dd2eb129386d64c0f269176ff34196d9a9fec43f3d96f2dd1",
+          "size": 117225
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "OutlineSquares",
+      "primaryPath": "GlassReflection/Textured/OutlineSquares.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/OutlineSquares.png",
+          "sha256": "f4a8ba5e50558845e8aef4b76923c28602ce3a95c042863153207acd5c70dd4e",
+          "size": 83654
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlantBlossomWhirl",
+      "primaryPath": "GlassReflection/Textured/PlantBlossomWhirl.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlantBlossomWhirl.png",
+          "sha256": "2d5e4cd4c70787e0c7a2c726cc144ebdfafcf5fb27227ca6b08368b1a8cf3354",
+          "size": 39691
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlantBranchLines",
+      "primaryPath": "GlassReflection/Textured/PlantBranchLines.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlantBranchLines.png",
+          "sha256": "57e8ba5c395b95bab58fa7ea5b76045d4b1697b7079722bde16829c6db70e076",
+          "size": 518816
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlantFeatherSwirl",
+      "primaryPath": "GlassReflection/Textured/PlantFeatherSwirl.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlantFeatherSwirl.png",
+          "sha256": "fe29ffe0c9c332012543c28241d8a8e147d6cc62f35a8d2ad387d7c17e23936c",
+          "size": 229493
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlantLeafHatch",
+      "primaryPath": "GlassReflection/Textured/PlantLeafHatch.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlantLeafHatch.png",
+          "sha256": "98e7adae924b4c94aac28db3c42e55d89196830890221b9999c971b579cd6a96",
+          "size": 57537
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlasterGrain",
+      "primaryPath": "GlassReflection/Textured/PlasterGrain.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlasterGrain.png",
+          "sha256": "fd045150241327a09cbbc4b24def581fe11b6f53e6f7e1acafe9739d3a4c6dff",
+          "size": 823046
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "PlasterStuccoMist",
+      "primaryPath": "GlassReflection/Textured/PlasterStuccoMist.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/PlasterStuccoMist.png",
+          "sha256": "52b35a8cec6765cf2d2d7514e7cfaab9284181a92681eaed3938bcd34f06cc6c",
+          "size": 760259
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureCarbonWeave",
+      "primaryPath": "GlassReflection/Textured/TextureCarbonWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureCarbonWeave.png",
+          "sha256": "163af15cd737ddc7af20657cd05c36dee098c98bd0c6bbdc610137fd5d50de07",
+          "size": 103
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureCrossStitch",
+      "primaryPath": "GlassReflection/Textured/TextureCrossStitch.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureCrossStitch.png",
+          "sha256": "d3d5bbf57c9e63a349d16f1ef3c2108201e471bdf59a962b8487e418b8efe0ef",
+          "size": 113
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureDiagonalWeave",
+      "primaryPath": "GlassReflection/Textured/TextureDiagonalWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureDiagonalWeave.png",
+          "sha256": "4123a6d9f1acbdb7848a751917457774096ccbce761f2ffd85201b6d496237d3",
+          "size": 190
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureDiamondLattice",
+      "primaryPath": "GlassReflection/Textured/TextureDiamondLattice.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureDiamondLattice.png",
+          "sha256": "6a36ca86d4a133d48534b5e3cdfb249394f2c91abf63a046b2a6b6343e0bd80d",
+          "size": 92
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureDragonScale",
+      "primaryPath": "GlassReflection/Textured/TextureDragonScale.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureDragonScale.png",
+          "sha256": "179a84fafe6d775da3a305808e25f03165003eb04b58896fa1c0ca3048065b02",
+          "size": 154
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureFineDiagonal",
+      "primaryPath": "GlassReflection/Textured/TextureFineDiagonal.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureFineDiagonal.png",
+          "sha256": "b1d1106e3e9aa9dd4fd6f1f9e3510234edda7221870c6b9c693de1a77191f04c",
+          "size": 156
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureFrostWeave",
+      "primaryPath": "GlassReflection/Textured/TextureFrostWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureFrostWeave.png",
+          "sha256": "d60a27e62f3749fb52280d62726393d737d492972a84e8f1877f96ef8c585c6c",
+          "size": 624
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureHerringbone",
+      "primaryPath": "GlassReflection/Textured/TextureHerringbone.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureHerringbone.png",
+          "sha256": "b3a580d0aff4362288dd84a186428eb0c788dd6f3281099ba0b2e5c0d7dc9782",
+          "size": 110
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureHexComb",
+      "primaryPath": "GlassReflection/Textured/TextureHexComb.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureHexComb.png",
+          "sha256": "5b7c858626df688d5f99831820ec98ebb53c013c2a795e9d43303ed7f2e1d61e",
+          "size": 110
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureMicroBasket",
+      "primaryPath": "GlassReflection/Textured/TextureMicroBasket.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureMicroBasket.png",
+          "sha256": "4c42038b38f99f8fbee8d667d4cad3fb50f87324e1fa5ed62d8ee3180358a8e4",
+          "size": 96
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureMicroGrid",
+      "primaryPath": "GlassReflection/Textured/TextureMicroGrid.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureMicroGrid.png",
+          "sha256": "9a34513a7ecb30655696020956d292f73654dbe7028dc9ec615893b885d5aae1",
+          "size": 91
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureOffsetBricks",
+      "primaryPath": "GlassReflection/Textured/TextureOffsetBricks.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureOffsetBricks.png",
+          "sha256": "78b52b1602bb605ce285bd8df8ac52f05282a9d37723209aef6e5045f10a83d8",
+          "size": 123
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureParquetLines",
+      "primaryPath": "GlassReflection/Textured/TextureParquetLines.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureParquetLines.png",
+          "sha256": "e1a7b763049d0b85594dafde0cac3221a84a47aa10cc08a6b14014fafcaebbae",
+          "size": 1445
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TexturePinDot",
+      "primaryPath": "GlassReflection/Textured/TexturePinDot.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TexturePinDot.png",
+          "sha256": "87a7abe34465ae00984dbdc48dd3e86f9b241a201a3c0a745a206a8664a1d693",
+          "size": 89
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TexturePlainWeave",
+      "primaryPath": "GlassReflection/Textured/TexturePlainWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TexturePlainWeave.png",
+          "sha256": "e4b1100c3c0229cf1c41ddf8c24869b855a9da4f6cc5a1a0c335423dee375e3a",
+          "size": 101
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureRippleRows",
+      "primaryPath": "GlassReflection/Textured/TextureRippleRows.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureRippleRows.png",
+          "sha256": "1a9e25cd030dcc82695ef6071efe9c3a993051b11f9444824cd591a2297e9d5d",
+          "size": 127
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureSilkHerring",
+      "primaryPath": "GlassReflection/Textured/TextureSilkHerring.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureSilkHerring.png",
+          "sha256": "9c44a61a2e1541825f999aa8f2eb4bbd10b56d60ef93f4fc1b057a4ebff6a4e0",
+          "size": 45380
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureSilverBasket",
+      "primaryPath": "GlassReflection/Textured/TextureSilverBasket.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureSilverBasket.png",
+          "sha256": "4a3c7ad77f9657d628fc6028f5a8e6ee226d410a07736a20414e61cdc2ec31ca",
+          "size": 754
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureStripeBasket",
+      "primaryPath": "GlassReflection/Textured/TextureStripeBasket.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureStripeBasket.png",
+          "sha256": "96d5a6ce71b2f76b3789de97954ca0c14697d499a28b0f720b996c22df37527f",
+          "size": 3328
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "TextureTwillWeave",
+      "primaryPath": "GlassReflection/Textured/TextureTwillWeave.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/TextureTwillWeave.png",
+          "sha256": "36387051016c3a20ac956dcb01069a7ee71a03c04fed9c335d43f82b1bfe430c",
+          "size": 99
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Textured",
+      "title": "WavyNet",
+      "primaryPath": "GlassReflection/Textured/WavyNet.png",
+      "files": [
+        {
+          "path": "GlassReflection/Textured/WavyNet.png",
+          "sha256": "3b569cd4ec354d7ec9e0627ba8612c17b632f0f49ebaae0bb87eecaeba5f88bd",
+          "size": 82393
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "BokehDrift",
+      "primaryPath": "GlassReflection/Pattern/BokehDrift.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/BokehDrift.svg",
+          "sha256": "9d39ce31f1509369075f5f20369d7ad7021fb9594870b17b7682a96c98be53c1",
+          "size": 22151
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "BokehDust",
+      "primaryPath": "GlassReflection/Pattern/BokehDust.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/BokehDust.svg",
+          "sha256": "1cea7170ee71ddafe9ea0f46145c88049fc7accec0cd842eea34a40a91cf9314",
+          "size": 35408
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "BokehGlow",
+      "primaryPath": "GlassReflection/Pattern/BokehGlow.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/BokehGlow.svg",
+          "sha256": "c90ecf1c0553d572ef45722309ec182a705b86f80d4ef3f9c22da90674be6070",
+          "size": 30825
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "FoldedVeil",
+      "primaryPath": "GlassReflection/Pattern/FoldedVeil.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/FoldedVeil.svg",
+          "sha256": "d8c29d7ed302b0d73eee7b45e28269e2cd532af70d7f23e428aab168132ca949",
+          "size": 1143
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "GlassBars",
+      "primaryPath": "GlassReflection/Pattern/GlassBars.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/GlassBars.svg",
+          "sha256": "8e1e0fdfc7128135bd9774457637576b461fe924ef6bd84c1cd5d28e74012e50",
+          "size": 3918
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "GlassPlates",
+      "primaryPath": "GlassReflection/Pattern/GlassPlates.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/GlassPlates.svg",
+          "sha256": "b99449ca694f733d3c349a476d9dd76e1f58ef8935ad8f7fd72b1fa5c3f4371c",
+          "size": 35931
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "GoldHexagons",
+      "primaryPath": "GlassReflection/Pattern/GoldHexagons.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/GoldHexagons.svg",
+          "sha256": "afb47a740adcc1f55032f966bb82516044e1f60e1a84b14e995ea3bbe248741b",
+          "size": 14677
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "HexGrid",
+      "primaryPath": "GlassReflection/Pattern/HexGrid.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/HexGrid.svg",
+          "sha256": "faba79669b7cad634f3cf2b85ecfc7192e98f5ad34c5753c9a735431dc53ee66",
+          "size": 115138
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "HexHalftone",
+      "primaryPath": "GlassReflection/Pattern/HexHalftone.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/HexHalftone.svg",
+          "sha256": "547d1c1cff40f50e7226b9e82653917daecec31cac88df621edc1c74575ee75c",
+          "size": 188179
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "IceFracture",
+      "primaryPath": "GlassReflection/Pattern/IceFracture.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/IceFracture.svg",
+          "sha256": "00c4654f71227740d93db161e1ac295492832dac6b7c597112676988559b68cd",
+          "size": 2206
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "LightStreaks",
+      "primaryPath": "GlassReflection/Pattern/LightStreaks.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/LightStreaks.svg",
+          "sha256": "e40c8d9b88f729560c55996236206a3e3c81e951c818acff28985ee505b04da1",
+          "size": 113995
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "LineWaves",
+      "primaryPath": "GlassReflection/Pattern/LineWaves.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/LineWaves.svg",
+          "sha256": "6ce333fda43d31201a7913233415bd11792be509fe59b411365cd2dd21d4734d",
+          "size": 11240
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "LiquidCaustics",
+      "primaryPath": "GlassReflection/Pattern/LiquidCaustics.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/LiquidCaustics.svg",
+          "sha256": "7b940def1883c650f078b788fbd2a98374137e15959ead9a61bbd550a0ec5ef7",
+          "size": 2564
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "NeonFrames",
+      "primaryPath": "GlassReflection/Pattern/NeonFrames.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/NeonFrames.svg",
+          "sha256": "01bd44d397f18ea01909b90719475797ae17f9bc3145ff56901a623d44d85173",
+          "size": 12582
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "NeonTiles",
+      "primaryPath": "GlassReflection/Pattern/NeonTiles.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/NeonTiles.svg",
+          "sha256": "e55e64364881641c2ab2d85c61746ece1e8e72f5873946ae95cdae30798f855b",
+          "size": 67495
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "PaperLayers",
+      "primaryPath": "GlassReflection/Pattern/PaperLayers.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/PaperLayers.svg",
+          "sha256": "6cbb5c5c7b002befebdf5c9f43031e8b9e0e8cd180a5dfad945fd7787bc25d7a",
+          "size": 15117
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "PentaStars",
+      "primaryPath": "GlassReflection/Pattern/PentaStars.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/PentaStars.svg",
+          "sha256": "d40463ee20c510e57690acd6359b8aa0004924d94fd54835c57ff093bd7ad1a4",
+          "size": 4985
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "PrismGlints",
+      "primaryPath": "GlassReflection/Pattern/PrismGlints.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/PrismGlints.svg",
+          "sha256": "2fa5de67b197535bac68b14b9a7d0f3f5c8287c9176ba019800cc460cd2b4ed4",
+          "size": 2458
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "ScratchGrunge",
+      "primaryPath": "GlassReflection/Pattern/ScratchGrunge.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/ScratchGrunge.svg",
+          "sha256": "c55b00a87e923d2fd754fc9e6b6d87c1cad0031b9d1912234b39e4469ad1c04b",
+          "size": 254994
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "SilkWave",
+      "primaryPath": "GlassReflection/Pattern/SilkWave.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/SilkWave.svg",
+          "sha256": "f80efb2bc2875ee8afa54e474775e5d91baccb071f489a7fc51dd9fd58753b78",
+          "size": 1053
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "SoftRays",
+      "primaryPath": "GlassReflection/Pattern/SoftRays.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/SoftRays.svg",
+          "sha256": "2138ea8ce1aabc608a019da9290eeb27b775afed45ef0b8b40ebe14d5e058bb6",
+          "size": 7272
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "StarField",
+      "primaryPath": "GlassReflection/Pattern/StarField.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/StarField.svg",
+          "sha256": "f25b57a50aeaec8158d3b05a5e2e5684f5a3ef16900d6015db43dd91af4a8fe1",
+          "size": 5858
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "ThinRays",
+      "primaryPath": "GlassReflection/Pattern/ThinRays.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/ThinRays.svg",
+          "sha256": "420c3d91df29db8d39dadfd0feca3da5d6eee9e494cb6e29b3e00b7542b5cf79",
+          "size": 7859
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "TopoContours",
+      "primaryPath": "GlassReflection/Pattern/TopoContours.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/TopoContours.svg",
+          "sha256": "7be8eba566242275d8e06f740e7e753da83cf0e8835051565eb96569afb78ca3",
+          "size": 33594
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "TriangleMosaic",
+      "primaryPath": "GlassReflection/Pattern/TriangleMosaic.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/TriangleMosaic.svg",
+          "sha256": "1f404d5d090b1d234f0973af0dfd7403407998095a6b5f5bc24537a3467c7c55",
+          "size": 31268
+        }
+      ]
+    },
+    {
+      "collection": "GlassReflection",
+      "subCategory": "Pattern",
+      "title": "WaveInterference",
+      "primaryPath": "GlassReflection/Pattern/WaveInterference.svg",
+      "files": [
+        {
+          "path": "GlassReflection/Pattern/WaveInterference.svg",
+          "sha256": "0d672d5c53983fde2ab9c5f31328e201aeecacbf22b23861623f3ef6fd5d6c30",
+          "size": 6400
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Crystalight Flat",
+      "primaryPath": "AtlasTheme/Crystalight Flat.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Crystalight Flat.png",
+          "sha256": "f2f2408f79fde65182e65c045812cdc89c4a57f828c9abd8c0938e9d84fae960",
+          "size": 115551
+        },
+        {
+          "path": "AtlasTheme/Crystalight Flat.png.layout",
+          "sha256": "796b9defee4c4a6215756970daa52aa8dde1058e06f956c7c813c785eaa3ca20",
+          "size": 5773
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Crystalight Skewed",
+      "primaryPath": "AtlasTheme/Crystalight Skewed.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Crystalight Skewed.png",
+          "sha256": "4b66ddabcd258e466b6ef86fe4ee0f4be822a8087c705f6b4d2fa08655d22e72",
+          "size": 116380
+        },
+        {
+          "path": "AtlasTheme/Crystalight Skewed.png.layout",
+          "sha256": "796b9defee4c4a6215756970daa52aa8dde1058e06f956c7c813c785eaa3ca20",
+          "size": 5773
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Rounded Corners",
+      "primaryPath": "AtlasTheme/Rounded Corners.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Rounded Corners.png",
+          "sha256": "48409c680f19f33befd2a6d11a373d900ff3fab0f45ddc0d8ec01153006c07d2",
+          "size": 113736
+        },
+        {
+          "path": "AtlasTheme/Rounded Corners.png.layout",
+          "sha256": "b9294f5a6fcdda6f151b0098b098e718ce7c9994d6b93ee2a6e3e5e86cf4d9da",
+          "size": 5818
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Square Corners",
+      "primaryPath": "AtlasTheme/Square Corners.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Square Corners.png",
+          "sha256": "b70c8361ca757cee43ab1a8fe80116d1c710cd84c83e8c9b75333a8412b85e8c",
+          "size": 126107
+        },
+        {
+          "path": "AtlasTheme/Square Corners.png.layout",
+          "sha256": "b9294f5a6fcdda6f151b0098b098e718ce7c9994d6b93ee2a6e3e5e86cf4d9da",
+          "size": 5818
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "The Red Theme",
+      "primaryPath": "AtlasTheme/The Red Theme.png",
+      "files": [
+        {
+          "path": "AtlasTheme/The Red Theme.png",
+          "sha256": "b44911e1844dfa2ce75ad08091678915552c13f6817d78da58e4ac7285ae77d9",
+          "size": 381399
+        },
+        {
+          "path": "AtlasTheme/The Red Theme.png.layout",
+          "sha256": "c17d73367c6fba98ed69e19f5671e3cca46f0f1a5d4fb8e737bffb6a1da221f0",
+          "size": 5743
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 10",
+      "primaryPath": "AtlasTheme/Windows 10.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 10.png",
+          "sha256": "8bb05b426596278d5591e09815f7f288c482237b9f4c6903555fdcff4f7e21c8",
+          "size": 91129
+        },
+        {
+          "path": "AtlasTheme/Windows 10.png.layout",
+          "sha256": "918e933aa8fc6739a806060089cde10b2e3d9e3331b12cd804a4b9cb89a43138",
+          "size": 3320
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 7 Aero Square",
+      "primaryPath": "AtlasTheme/Windows 7 Aero Square.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 7 Aero Square.png",
+          "sha256": "839c30eea48662d81127ee973e7868b0a747db32a8fc6c88fa683f4f3ec52569",
+          "size": 149082
+        },
+        {
+          "path": "AtlasTheme/Windows 7 Aero Square.png.layout",
+          "sha256": "a99a64deb0d82067f7fae6323fa363b60e9391f8fe8779b65cf7c7910d5fb805",
+          "size": 3634
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 7 Aero",
+      "primaryPath": "AtlasTheme/Windows 7 Aero.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 7 Aero.png",
+          "sha256": "119aa904cb0c7da3991a296f835cf18e4a2e3191025e59c22c568ff3a1ace16b",
+          "size": 329003
+        },
+        {
+          "path": "AtlasTheme/Windows 7 Aero.png.layout",
+          "sha256": "fb694c3c9b3cbab61889c676125ecfdf12571765b2fce2522b6c1b02f9f535e7",
+          "size": 3634
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 7 Basic",
+      "primaryPath": "AtlasTheme/Windows 7 Basic.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 7 Basic.png",
+          "sha256": "dab4e9901fe9a6ccaf9a1b575ae579364d8360ae41c5f89d1f389c1a568d4bee",
+          "size": 263653
+        },
+        {
+          "path": "AtlasTheme/Windows 7 Basic.png.layout",
+          "sha256": "756d6401fb9fe7a995264ce543697d73b965422e1a7807fe0b5cf4d5920ddc2f",
+          "size": 3580
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 8 Release Preview",
+      "primaryPath": "AtlasTheme/Windows 8 Release Preview.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 8 Release Preview.png",
+          "sha256": "ba7f1581e5f63e3f7e12e67dbe3b94632aedaae1fd36a67ced6851b58b76b3f7",
+          "size": 92519
+        },
+        {
+          "path": "AtlasTheme/Windows 8 Release Preview.png.layout",
+          "sha256": "796b9defee4c4a6215756970daa52aa8dde1058e06f956c7c813c785eaa3ca20",
+          "size": 5773
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows 8.1",
+      "primaryPath": "AtlasTheme/Windows 8.1.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows 8.1.png",
+          "sha256": "4e20e595f874aab341145a2ff27754e5a2bdf1eb466c13aaaf69b9389532c71c",
+          "size": 88140
+        },
+        {
+          "path": "AtlasTheme/Windows 8.1.png.layout",
+          "sha256": "256bdffe92be2cff65df396a390d7854877e0c106121657e3b927e44c4708582",
+          "size": 3630
+        }
+      ]
+    },
+    {
+      "collection": "AtlasTheme",
+      "subCategory": "",
+      "title": "Windows Vista Aero",
+      "primaryPath": "AtlasTheme/Windows Vista Aero.png",
+      "files": [
+        {
+          "path": "AtlasTheme/Windows Vista Aero.png",
+          "sha256": "babcc8c682d0a10428d24c766f80358883d24a0021f715df292560d6e48d92fa",
+          "size": 338773
+        },
+        {
+          "path": "AtlasTheme/Windows Vista Aero.png.layout",
+          "sha256": "cefe4057546c2c88d3858be3020ba80eb188150d50010bbb0d82e72201cf2b98",
+          "size": 5757
+        }
+      ]
+    }
+  ]
+}

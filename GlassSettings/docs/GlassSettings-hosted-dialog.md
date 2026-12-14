@@ -12,7 +12,8 @@ See also: [GlassSettings-development.md](GlassSettings-development.md), [GlassSe
 |---|---|
 | [`WindowBusyOverlayService.Push`](../../GlassSettings/Services/WindowBusyOverlayService.cs) | Show the curtain; use `showProgress: false` for dialogs |
 | [`WindowBusyOverlayService.Pop`](../../GlassSettings/Services/WindowBusyOverlayService.cs) | Hide the curtain (ref-counted in `MainWindow`) |
-| [`WindowBusyOverlayService.Run`](../../GlassSettings/Services/WindowBusyOverlayService.cs) / `RunAsync` | Show it while an operation runs (system picker, loading) |
+| [`WindowBusyOverlayService.Run`](../../GlassSettings/Services/WindowBusyOverlayService.cs) / `RunAsync` | Show it while an operation runs (system picker, loading); `RunAsync` supports an optional timeout |
+| [`WindowBusyOverlayService.RunWithTimeoutAsync`](../../GlassSettings/Services/WindowBusyOverlayService.cs) | Show it with `CancellationToken` + bounded timeout (`DefaultOperationTimeout` = 15 s) for network/sync work without affecting modal dialogs or system pickers |
 | [`WindowBusyOverlayService.ForceResetIfActive`](../../GlassSettings/Services/WindowBusyOverlayService.cs) | Clear a stuck curtain during page navigation (`NavFrame_OnNavigated`) |
 | [`WindowBusyOverlayService.ApplyFill`](../../GlassSettings/Services/WindowBusyOverlayService.cs) | Set curtain fill (Acrylic chrome / dim); call only from `MainWindow` |
 

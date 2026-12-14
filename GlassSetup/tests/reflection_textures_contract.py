@@ -62,7 +62,7 @@ def decode_rgba(path, expected_size):
     return pixels
 
 
-assets = ROOT / 'OpenGlass/Resources/GlassReflection/Textured'
+assets = ROOT / 'Resources/GlassReflection/Textured'
 for name in ('TextureFrostWeave', 'TextureDiagonalWeave'):
     size = (8, 8) if name == 'TextureDiagonalWeave' else (21, 18)
     dark = decode_rgba(assets / (name + '_Dark.png'), size)

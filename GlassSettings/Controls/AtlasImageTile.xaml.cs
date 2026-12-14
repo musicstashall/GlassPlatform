@@ -46,6 +46,20 @@ public sealed partial class AtlasImageTile : UserControl
             typeof(AtlasImageTile),
             new PropertyMetadata(false, OnIsSelectedChanged));
 
+    public static readonly DependencyProperty IsCloudDownloadProperty =
+        DependencyProperty.Register(
+            nameof(IsCloudDownload),
+            typeof(bool),
+            typeof(AtlasImageTile),
+            new PropertyMetadata(false, OnCloudDownloadChanged));
+
+    public static readonly DependencyProperty DisplayTitleProperty =
+        DependencyProperty.Register(
+            nameof(DisplayTitle),
+            typeof(string),
+            typeof(AtlasImageTile),
+            new PropertyMetadata(string.Empty, OnDisplayTitleChanged));
+
     public AtlasImageTile()
     {
         InitializeComponent();
@@ -88,6 +102,18 @@ public sealed partial class AtlasImageTile : UserControl
         set => SetValue(IsSelectedProperty, value);
     }
 
+    public bool IsCloudDownload
+    {
+        get => (bool)GetValue(IsCloudDownloadProperty);
+        set => SetValue(IsCloudDownloadProperty, value);
+    }
+
+    public string DisplayTitle
+    {
+        get => (string)GetValue(DisplayTitleProperty);
+        set => SetValue(DisplayTitleProperty, value);
+    }
+
     private static void OnImageChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is AtlasImageTile tile)
@@ -117,8 +143,31 @@ public sealed partial class AtlasImageTile : UserControl
             tile.UpdateSelectionVisualState();
     }
 
+    private static void OnCloudDownloadChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is AtlasImageTile tile)
+            tile.ApplyPreviewVisual();
+    }
+
+    private static void OnDisplayTitleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is AtlasImageTile tile)
+            tile.CloudTitleText.Text = e.NewValue as string ?? string.Empty;
+    }
+
     private void ApplyPreviewVisual()
     {
+        CloudTitleText.Text = DisplayTitle ?? string.Empty;
+        if (IsCloudDownload)
+        {
+            PreviewContentHost.Visibility = Visibility.Collapsed;
+            ErrorHost.Visibility = Visibility.Collapsed;
+            CloudDownloadHost.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CloudDownloadHost.Visibility = Visibility.Collapsed;
+
         if (PreviewState == AtlasPreviewState.Failed)
         {
             PreviewContentHost.Visibility = Visibility.Collapsed;
@@ -149,6 +198,9 @@ public sealed partial class AtlasImageTile : UserControl
 
     private void OnRootContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
+        if (IsCloudDownload)
+            return;
+
         if (!args.TryGetPosition(RootBorder, out var position))
             return;
 

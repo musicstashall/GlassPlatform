@@ -46,13 +46,13 @@ straight to `Build\GlassSetup\Release\`:
 
 - `Glass-x64.msi`, `Glass-x86.msi`;
 - `GlassSettings-x64.msi`, `GlassSettings-x86.msi`;
-- `OpenGlassResources-x64.msi`;
 - optionally `GlassSymbols-x64.msi` and `GlassSymbols-x86.msi`.
 
-There is no first-party OpenGlass MSI. OpenGlass uses its official upstream EXE;
-SecureUxTheme uses its official upstream MSI. **OpenGlass Resources is Release|x64
-only** and contains graphics resources. It must not be built as part of the x86
-solution pass.
+There is no first-party OpenGlass MSI or OpenGlass Resources MSI. OpenGlass uses
+its official upstream EXE; SecureUxTheme uses its official upstream MSI. OpenGlass
+visual resources (`Resources/`) are delivered online by `GlassSettings` on demand,
+and `GlassSetup` automatically retires legacy `OpenGlassResources-x64.msi`
+(`{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}`) installations during any committed plan.
 
 WiX intermediate state is isolated under `Cache\<project>`. Payload staging is
 under `Build\SetupPayload\...`; neither staging nor harvest changes the final MSI

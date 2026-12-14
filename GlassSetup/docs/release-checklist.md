@@ -12,15 +12,14 @@ a new catalog.
 - [ ] Build required Release Native/platform/Settings x64 and x86, shell DLL/host/MSIX.
       Use dependencies and commands from the [README](../README.md). Stop at the
       first error.
-- [ ] **Resources is Release|x64 only**: `GlassSetup/msi/OpenGlassResources-x64.wixproj`.
-      Never select this project in solution Release|x86. Check graphics-only staging.
 - [ ] After building the helpers for both architectures, build GlassUnins and then
       GlassSetup (C++ projects Release|Win32, solution-target mapping x86). Package
       the current Unins.
 - [ ] In `Build/GlassSetup/Release`: `GlassSetup.exe`, `Glass-x64.msi`,
-      `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`,
-      `OpenGlassResources-x64.msi`. Five first-party MSIs, not six; there is no
-      custom OpenGlass MSI anymore.
+      `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi` (plus
+      `GlassSymbols-x64.msi` and `GlassSymbols-x86.msi` when publishing symbols).
+      There is no custom OpenGlass MSI or `OpenGlassResources-x64.msi` anymore;
+      visual resources live in `Resources/` with `Resources/catalog.json`.
 - [ ] OG is the separate official `OpenGlassSetup.Signed.exe` from the upstream
       release; SUT is a separate official upstream MSI. Do not re-sign or include
       them in the first-party product catalog. VC++/WebView2 prerequisites use
@@ -28,9 +27,9 @@ a new catalog.
 
 ## 2. Signing and portable regression checks
 
-- [ ] Sign current first-party PEs, Unins, Setup, shell MSIX, and all five MSIs.
-      Run `Shared/scripts/Test-GlassSignatures.ps1`; also verify that the
-      **Resources MSI** is checked (the script's old list covers four MSIs).
+- [ ] Sign current first-party PEs, Unins, Setup, shell MSIX, and all first-party
+      MSIs (`Glass-x64/x86`, `GlassSettings-x64/x86`, `GlassSymbols-x64/x86`).
+      Run `Shared/scripts/Test-GlassSignatures.ps1`.
 - [ ] Check the certificate thumbprint against [docs/signing.md](../../docs/signing.md),
       signature integrity, and expiration. A matching CN alone is not proof.
 - [ ] Self-signed first-party controller/MSI: exact signer match with the running
@@ -57,14 +56,14 @@ Upload order, partial updates, and release notes are described in
 
 ```powershell
 .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag <release-tag> -IncludeSetup `
-  -Products platform64,platform32,settings64,settings32,openglassResources
+  -Products platform64,platform32,settings64,settings32,symbols64,symbols32
 ```
 
-- [ ] Check the five product entries, Setup version, exact filenames, SHA-256,
-      sizes, and allowlisted URLs. Resources must be specified explicitly: default
+- [ ] Check the product entries, Setup version, exact filenames, SHA-256,
+      sizes, and allowlisted URLs. Symbols must be specified explicitly: default
       Products contains four. Do not combine `version.json` from a new build with
       MSIs from an earlier one.
-- [ ] Upload five first-party MSIs and Setup, then `version.json` last. For partial
+- [ ] Upload the first-party MSIs and Setup, then `version.json` last. For partial
       publication use `-BaseManifest` and retain the other entries. Do not upload an
       MSI again if its SHA-256 already matches the release.
 - [ ] Download the published files and recheck bytes/hash/version against the
@@ -83,16 +82,19 @@ Upload order, partial updates, and release notes are described in
       card/icon/warning; a 3.0.2.3749 → 3.0.2.4276 update does not inherit that risk.
       Also verify a verified local 3.0.2.4276 offer stays safe-looking when upstream
       version discovery is unavailable. Other builds/versions and removal get no
-      false release-specific risk. Accept all must not select OG/Resources; manual
+      false release-specific risk. Accept all must not select OG; manual
       selection remains available.
 - [ ] On Windows below build 22631, selected OpenGlass install/update starts when
       the startup snapshot and paths are valid; verify the DWM guard is armed before
       the start. The compatibility notice must not claim OpenGlass will remain
       stopped. Active quarantine may still suppress startup; a newer version clears
       it according to policy.
-- [ ] Fresh OG+Resources: install Resources **before** running the official EXE.
-      Resources maintenance/removal also works without OG. An OG folder alone is
-      not an installation.
+- [ ] Legacy `OpenGlassResources-x64.msi` (`{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}`):
+      verify Setup automatically retires any pre-existing installation, ARP entry,
+      cached MSI, and `ProgramFiles\GlassPlatform\OpenGlass` directory during a
+      committed plan without affecting user-cached online resources under
+      `%LOCALAPPDATA%\GlassPlatform\Cache\Resources`. An OG folder alone is not an
+      installation.
 - [ ] Removal Keep/Clean, both architectures: shell-unregister barrier **before
       the first MSI**; reproduce the final 45-second hang. A no-wait notification is
       not proof of a fix.

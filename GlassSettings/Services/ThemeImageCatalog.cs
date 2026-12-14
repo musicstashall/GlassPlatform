@@ -14,6 +14,11 @@ public sealed class ThemeImageItem
     public ThemeImageStyle ImageStyle { get; init; }
 
     public Microsoft.UI.Xaml.Media.ImageSource? Image { get; init; }
+
+    /// <summary>Если задан — элемент из онлайн-каталога отсутствует локально или повреждён (карточка с облачком).</summary>
+    public OnlineResourceItem? OnlineCatalogItem { get; init; }
+
+    public bool IsCloudPlaceholder => OnlineCatalogItem is not null;
 }
 
 /// <summary>
@@ -50,20 +55,17 @@ public static class ThemeImageCatalog
 
     private static readonly string[] ReflectionRelativeFolders =
     [
-        Path.Combine("Resources", "GlassReflection"),
-        Path.Combine("Resources", "Glass Reflection"),
+        "GlassReflection",
     ];
 
     private static readonly string[] MaterialRelativeFolders =
     [
-        Path.Combine("Resources", "ThemeMaterial"),
-        Path.Combine("Resources", "Theme Material"),
+        "ThemeMaterial",
     ];
 
     private static readonly string[] AtlasRelativeFolders =
     [
-        Path.Combine("Resources", "AtlasTheme"),
-        Path.Combine("Resources", "Atlas Theme"),
+        "AtlasTheme",
     ];
 
     public const uint AtlasPreviewWidth = 204;
@@ -84,6 +86,9 @@ public static class ThemeImageCatalog
     /// </summary>
     public static string? TryResolveAtlasCatalogSaveDirectory(bool createIfMissing = false)
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return null;
+
         foreach (var dir in EnumerateAtlasCatalogDirectoryCandidates())
         {
             if (Directory.Exists(dir) && LoadFromDirectory(dir).Count > 0)
@@ -128,28 +133,56 @@ public static class ThemeImageCatalog
 
     public static IReadOnlyList<ThemeImageItem> LoadReflectionImages()
     {
-        // Keep legacy flat catalogs working; test previews are intentionally not enumerated.
-        var items = new List<ThemeImageItem>(LoadFromResourceFolders(ReflectionRelativeFolders));
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return Array.Empty<ThemeImageItem>();
+
+        var corrupt = OnlineResourceCatalogService.GetCorruptCatalogPrimaryPaths(ThemeResourceCollection.GlassReflection);
+        // Keep flat user files working; test previews are intentionally not enumerated.
+        var items = new List<ThemeImageItem>(FilterOutCorrupt(LoadFromResourceFolders(ReflectionRelativeFolders), corrupt));
         foreach (var category in new[] { "Textured", "Pattern" })
-            items.AddRange(LoadFromResourceFolders(ReflectionRelativeFolders
-                .Select(folder => Path.Combine(folder, category)).ToArray()));
+        {
+            items.AddRange(FilterOutCorrupt(LoadFromResourceFolders(ReflectionRelativeFolders
+                .Select(folder => Path.Combine(folder, category)).ToArray()), corrupt));
+        }
         return items;
     }
 
-    public static IReadOnlyList<ThemeImageItem> LoadMaterialImages() =>
-        LoadFromResourceFolders(MaterialRelativeFolders);
+    public static IReadOnlyList<ThemeImageItem> LoadMaterialImages()
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return Array.Empty<ThemeImageItem>();
+
+        var corrupt = OnlineResourceCatalogService.GetCorruptCatalogPrimaryPaths(ThemeResourceCollection.ThemeMaterial);
+        return FilterOutCorrupt(LoadFromResourceFolders(MaterialRelativeFolders), corrupt);
+    }
 
     public static IReadOnlyList<ThemeImageItem> LoadAtlasImages() =>
         LoadAtlasCatalog();
 
-    public static bool TryDeleteReflectionImage(string filePath) =>
-        TryDeleteCatalogImage(filePath);
+    public static bool TryDeleteReflectionImage(string filePath)
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return false;
+        if (!TryDeleteCatalogImage(filePath))
+            return false;
+        OnlineResourceCatalogService.MarkDeletedInIgnoreIfCatalogItem(ThemeResourceCollection.GlassReflection, filePath);
+        return true;
+    }
 
-    public static bool TryDeleteMaterialImage(string filePath) =>
-        TryDeleteCatalogImage(filePath);
+    public static bool TryDeleteMaterialImage(string filePath)
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return false;
+        if (!TryDeleteCatalogImage(filePath))
+            return false;
+        OnlineResourceCatalogService.MarkDeletedInIgnoreIfCatalogItem(ThemeResourceCollection.ThemeMaterial, filePath);
+        return true;
+    }
 
     public static bool TryDeleteAtlasImage(string filePath)
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return false;
         if (!TryDeleteCatalogImage(filePath))
             return false;
 
@@ -166,7 +199,18 @@ public static class ThemeImageCatalog
             }
         }
 
+        OnlineResourceCatalogService.MarkDeletedInIgnoreIfCatalogItem(ThemeResourceCollection.AtlasTheme, filePath);
         return true;
+    }
+
+    private static IReadOnlyList<ThemeImageItem> FilterOutCorrupt(
+        IReadOnlyList<ThemeImageItem> items,
+        HashSet<string> corruptPaths)
+    {
+        if (corruptPaths.Count == 0 || items.Count == 0)
+            return items;
+
+        return items.Where(item => !corruptPaths.Contains(Path.GetFullPath(item.FilePath))).ToList();
     }
 
     private static bool TryDeleteCatalogImage(string filePath)
@@ -195,6 +239,9 @@ public static class ThemeImageCatalog
     /// <summary>Каталог атласов без сырого PNG — preview генерируется асинхронно.</summary>
     public static IReadOnlyList<ThemeImageItem> LoadAtlasCatalog()
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return Array.Empty<ThemeImageItem>();
+
         AtlasPreviewTrace.CatalogStart();
         AtlasPreviewTrace.CatalogOpenGlass(
             PlatformPaths.OpenGlassDllPath,
@@ -203,7 +250,8 @@ public static class ThemeImageCatalog
         var nativeDllPath = ResolveNativeDllPath();
         AtlasPreviewTrace.CatalogNativeDll(nativeDllPath, nativeDllPath is not null && File.Exists(nativeDllPath));
 
-        return LoadFromResourceFolders(AtlasRelativeFolders, traceCatalog: true);
+        var corrupt = OnlineResourceCatalogService.GetCorruptCatalogPrimaryPaths(ThemeResourceCollection.AtlasTheme);
+        return FilterOutCorrupt(LoadFromResourceFolders(AtlasRelativeFolders, traceCatalog: true), corrupt);
     }
 
     public static IReadOnlyList<ThemeImageItem> LoadFromFolder(string relativeFolder) =>

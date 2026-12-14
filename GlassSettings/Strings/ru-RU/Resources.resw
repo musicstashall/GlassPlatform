@@ -302,6 +302,9 @@
   <data name="Dialog_ExportAtlasOverwriteConfirm" xml:space="preserve"><value>Перезаписать</value></data>
   <data name="Dwm_ExportAtlasSaved" xml:space="preserve"><value>Сохранено</value></data>
   <data name="Dwm_ExportAtlasFailed" xml:space="preserve"><value>Ошибка</value></data>
+  <data name="Dwm_CollectionRefreshTooltip" xml:space="preserve"><value>Обновить коллекцию</value></data>
+  <data name="Dwm_ResourceCloudDownloadTooltip" xml:space="preserve"><value>Нажмите, чтобы загрузить ресурс</value></data>
+  <data name="Startup_PreparingProgressFormat" xml:space="preserve"><value>Подготовка {0}%</value></data>
   <data name="Dwm_Intensity" xml:space="preserve"><value>Интенсивность</value></data>
   <data name="Dwm_CaptionButtons" xml:space="preserve"><value>CaptionButtons</value></data>
   <data name="Dwm_CaptionButtonsDesc" xml:space="preserve"><value>Как на странице «Тема»</value></data>
@@ -707,7 +710,6 @@
   <data name="Home_GlassUpdateLinkSummary" xml:space="preserve"><value>Обновления: {0}</value></data>
   <data name="GlassUpdate_Name_Bundle" xml:space="preserve"><value>GlassPlatform</value></data>
   <data name="GlassUpdate_Name_Settings" xml:space="preserve"><value>GlassSettings</value></data>
-  <data name="GlassUpdate_Name_Resources" xml:space="preserve"><value>OpenGlass Resources</value></data>
   <data name="GlassUpdate_ProductEntryFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="Home_GlassBundleUpdateNotice" xml:space="preserve"><value>Доступна новая версия комплекта GlassPlatform {0}. Установлена: {1}.</value></data>
   <data name="Home_GlassProductUpdateNotice" xml:space="preserve"><value>Доступна новая версия продукта {0} {1}. Установлена: {2}.</value></data>

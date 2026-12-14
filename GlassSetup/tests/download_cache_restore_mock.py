@@ -41,18 +41,18 @@ struct ProductReport {
 };
 struct Offer {std::wstring localVersion, releaseVersion, releaseTag; bool localVerified=false;};
 struct Report {
-    ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources,symbols64,symbols32;
+    ProductReport x64,x86,settings64,settings32,og,secureUxTheme,symbols64,symbols32;
     Offer secureUxOffer;
 };
 namespace GlassProductInspect {using ::ProductReport; using ::Report;}
 namespace GlassPackageCatalog {
 using GlassPackageRules::Version;
 struct Asset {Version version; bool downloadable=false;};
-constexpr std::size_t kCount=8;
+constexpr std::size_t kCount=7;
 struct Catalog {std::array<std::optional<Asset>,kCount> products{};};
 }
 namespace GlassDownloadCache {
-constexpr std::size_t kSlots=9;
+constexpr std::size_t kSlots=8;
 struct Entry {unsigned slot=0; std::wstring file; std::string version, sha256;};
 struct Manifest {std::array<bool,kSlots> selection{}; bool hasSelection=false; std::vector<Entry> entries;};
 inline bool RestoreInterruptedSelection(bool saved, bool installedNewerThanCache, bool installedNewerThanOffer) noexcept {
@@ -85,7 +85,7 @@ bool VersionOlder(const std::wstring& installed, const std::wstring& latest) {
 namespace InstallLog {template<class... T> void LineFormat(const wchar_t*, T...) {} void Line(const wchar_t*) {}}
 struct Selection {
     bool platform64=false, platform32=false, settings64=false, settings32=false, openGlass=false;
-    bool symbols64=false,symbols32=false,openGlassResources=false, secureUxTheme=false, secureUxThemeRemove=false;
+    bool symbols64=false,symbols32=false, secureUxTheme=false, secureUxThemeRemove=false;
     unsigned removeMask=0;
     void SyncSettings(bool os64){if(!os64)settings64=false;}
 };
@@ -137,7 +137,7 @@ int main(){
     app.inspect_.og.remotePayloadVersion=L"3.0.2.3749";
     app.inspect_.secureUxOffer.localVerified=true; app.inspect_.secureUxOffer.localVersion=L"1.2.0";
     app.inspect_.secureUxOffer.releaseVersion=L"1.2.0"; app.inspect_.secureUxOffer.releaseTag=L"v1.2.0";
-    app.inspect_.openGlassResources.sourceVerified=true; app.inspect_.openGlassResources.targetVersion=L"2.0.0.10";
+    app.inspect_.symbols64.sourceVerified=true; app.inspect_.symbols64.targetVersion=L"2.0.0.10";
     app.RestoreDownloadCache();
     assert(app.selection_.platform64);
     assert(app.selection_.platform32);
@@ -145,7 +145,7 @@ int main(){
     assert(!app.selection_.settings32);
     assert(app.selection_.openGlass);
     assert(app.selection_.secureUxTheme);
-    assert(app.selection_.openGlassResources);
+    assert(app.selection_.symbols64);
     assert(app.updates==1 && app.syncs==1);
     bool removedStale=false, removedCurrent=false;
     for(const auto& name:GlassDownloadCache::removed){

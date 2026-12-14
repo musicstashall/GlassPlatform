@@ -98,7 +98,7 @@ Write-Host "Выбрана версия комплекта: $BuildNumber"
 $tag = "v$BuildNumber"
 $version = [version]$BuildNumber
 $directory = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
-$files = @('Glass-x64.msi', 'Glass-x86.msi', 'GlassSettings-x64.msi', 'GlassSettings-x86.msi', 'OpenGlassResources-x64.msi', 'GlassSymbols-x64.msi', 'GlassSymbols-x86.msi', 'GlassSetup.exe')
+$files = @('Glass-x64.msi', 'Glass-x86.msi', 'GlassSettings-x64.msi', 'GlassSettings-x86.msi', 'GlassSymbols-x64.msi', 'GlassSymbols-x86.msi', 'GlassSetup.exe')
 $paths = @($files | ForEach-Object { Join-Path $directory $_ })
 foreach ($path in $paths) {
     $item = Get-Item -LiteralPath $path
@@ -181,7 +181,7 @@ try {
     # -File cannot marshal the Products array on Windows PowerShell 5.1. Use an
     # encoded command with escaped literals (also handles spaces/apostrophes in paths).
     $catalogScript = Join-Path $PSScriptRoot 'New-ReleaseCatalog.ps1'
-    $catalogCommand = "& '{0}' -PackageDirectory '{1}' -ReleaseTag '{2}' -Products @('platform64','platform32','settings64','settings32','openglassResources','symbols64','symbols32') -IncludeSetup -OutputPath '{3}'" -f $catalogScript.Replace("'", "''"), $work.Replace("'", "''"), $tag.Replace("'", "''"), $manifestPath.Replace("'", "''")
+    $catalogCommand = "& '{0}' -PackageDirectory '{1}' -ReleaseTag '{2}' -Products @('platform64','platform32','settings64','settings32','symbols64','symbols32') -IncludeSetup -OutputPath '{3}'" -f $catalogScript.Replace("'", "''"), $work.Replace("'", "''"), $tag.Replace("'", "''"), $manifestPath.Replace("'", "''")
     $catalogCommand = '$ErrorActionPreference = "Stop"; ' + $catalogCommand
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($catalogCommand))
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encodedCommand

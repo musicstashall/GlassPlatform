@@ -4,7 +4,7 @@ import subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
 s=(root/'GlassSetup/src/main.cpp').read_text(encoding='utf-8')
 a=s.index('            std::wstring remoteVersion,targetVersion=')
-b=s.index('            const bool resources=',a)
+b=s.index('            const bool symbols=',a)
 projection=s[a:b]
 h=r'''
 #include "GlassSetup/src/InstallSupport/GlassOpenGlassRelease.h"
@@ -35,7 +35,7 @@ int main(){
   releaseCatalog_.products[0]->downloadable=true;assert(Project(nullptr).target==L"2.0.0.117");
   releaseCatalog_.products[0].reset();assert(Project(nullptr).target.empty());
   r.installed=true;r.nativeSourceDiffers=true;r.targetVersion=L"2.0.0.128";r.installedPackageVersion=L"2.0.0.127";
-  for(auto id:{L"x64",L"x86",L"settings64",L"settings32",L"openglassResources"}) {
+  for(auto id:{L"x64",L"x86",L"settings64",L"settings32",L"symbols64"}) {
    r.damaged=false;auto healthy=Project(&r,id);
    assert(healthy.action==Condition::UpdateAvailable&&healthy.badge==Condition::UpdateAvailable&&!healthy.sameVersionFix);
    r.damaged=true;auto damaged=Project(&r,id);

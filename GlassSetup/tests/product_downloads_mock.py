@@ -28,10 +28,10 @@ HRESULT CoInitializeEx(void*,int){return 0;}void CoUninitialize(){}
 bool FAILED(HRESULT h){return h<0;}bool SUCCEEDED(HRESULT h){return h>=0;}
 namespace InstallLog {template<class... T>void LineFormat(const wchar_t*,T...) {}}
 namespace GlassReleaseClient {inline thread_local std::function<void(std::uint64_t,std::uint64_t)> packageProgress;std::wstring Wide(const char*){return L"package.msi";}}
-namespace GlassSetupSourceLayout {std::array<std::wstring,9> prepared;void SetPrepared(std::size_t i,const std::wstring& path){prepared[i]=path;}}
+namespace GlassSetupSourceLayout {std::array<std::wstring,8> prepared;void SetPrepared(std::size_t i,const std::wstring& path){prepared[i]=path;}}
 namespace GlassMaintenanceCache {std::atomic<int> removed{0};bool RemoveFlat(const std::wstring&){++removed;return true;}}
-namespace GlassPackageCatalog {enum class Product:std::size_t {A,B,C,D,E,F,G,H};struct Asset{unsigned size=100;struct {std::array<unsigned,4> parts{};}version;std::string sha256;};struct Catalog{std::array<std::shared_ptr<Asset>,8> products{};};constexpr const char* kFiles[]={"a","b","c","d","e","resources","symbols64","symbols32"};}
-std::array<std::atomic<int>,9> calls{};std::array<std::atomic<bool>,9> release{},fail{};
+namespace GlassPackageCatalog {enum class Product:std::size_t {A,B,C,D,E,F,G};struct Asset{unsigned size=100;struct {std::array<unsigned,4> parts{};}version;std::string sha256;};struct Catalog{std::array<std::shared_ptr<Asset>,7> products{};};constexpr const char* kFiles[]={"a","b","c","d","e","symbols64","symbols32"};}
+std::array<std::atomic<int>,8> calls{};std::array<std::atomic<bool>,8> release{},fail{};
 std::atomic<int> serial{0};
 bool provider(std::size_t i,const std::atomic<bool>& cancel,std::wstring& error){
  ++calls[i];if(GlassReleaseClient::packageProgress)GlassReleaseClient::packageProgress(50,100);
@@ -51,7 +51,7 @@ main=r'''
 template<class P>void wait(P predicate){auto deadline=GetTickCount64()+3000;while(!predicate()){assert(GetTickCount64()<deadline);std::this_thread::sleep_for(std::chrono::milliseconds(1));}}
 int main(){
  GlassProductDownloads downloads;GlassPackageCatalog::Catalog catalog;
- std::array<bool,9> selected{{true,true,true,true,true,true,true,true,true}};
+ std::array<bool,8> selected{{true,true,true,true,true,true,true,true}};
  downloads.Reconcile({},catalog);for(const auto& c:calls)assert(c==0);
  downloads.Reconcile(selected,catalog);wait([]{for(auto& c:calls)if(c.load()!=1)return false;return true;});
  assert(!downloads.Ready(selected));wait([&]{return downloads.jobs[0]->bytes==50;});

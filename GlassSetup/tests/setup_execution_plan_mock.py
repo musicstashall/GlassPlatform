@@ -47,7 +47,7 @@ namespace GlassOpenGlassRelease {bool PayloadUpdateAvailable(const std::wstring&
 namespace InstallLog {template<class... Args>void LineFormat(const wchar_t*,Args...) {}}
 namespace GlassProductInspect {
 struct ProductReport {bool installed=false,integrityKnown=false,damaged=false,residual=false,residualSafe=false;};
-struct Report {bool ran=true;ProductReport x64,x86,settings64,settings32,og,secureUxTheme,openGlassResources,symbols64,symbols32;std::wstring officialSecureUxThemeCode;};
+struct Report {bool ran=true;ProductReport x64,x86,settings64,settings32,og,secureUxTheme,symbols64,symbols32;std::wstring officialSecureUxThemeCode;};
 struct Inputs {bool os64=false,inspectSources=true;const std::atomic_bool* cancelled=nullptr;};
 Report observation;
 Report Run(const Inputs& input){assert(!input.inspectSources);return observation;}
@@ -55,7 +55,7 @@ Report Run(const Inputs& input){assert(!input.inspectSources);return observation
 namespace GlassInstallMsi {
 constexpr const wchar_t* kProductPlatformX64=L"p64",*kLegacyPlatformX64=L"old64",
  *kProductPlatformX86=L"p32",*kLegacyPlatformX86=L"old32",*kProductSettingsX64=L"s64",
- *kProductSymbolsX64=L"sym64",*kProductSymbolsX86=L"sym32",*kProductOpenGlassResourcesX64=L"res",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog";
+ *kProductSymbolsX64=L"sym64",*kProductSymbolsX86=L"sym32",*kProductSettingsX86=L"s32",*kProductOpenGlass=L"og",*kLegacyOpenGlass=L"oldog";
 enum class ProductPathCheck {Safe,Unsafe};
 std::map<std::wstring,int> states;
 std::wstring unsafe;
@@ -93,7 +93,7 @@ namespace GlassSecureUxPackage {
 }
 struct Old {std::wstring productCode,cachedMsiPath;std::wstring installDir=L"root";};
 struct InstallEngine {
- GlassProductPlan::Plan executionPlan_{};bool executionPlanReady_=true,openGlassResidualRemoval_=false,scanNativeX64_=true,cancelled=false,forceClean_=false,preparingOfficialResources_=false;
+ GlassProductPlan::Plan executionPlan_{};bool executionPlanReady_=true,openGlassResidualRemoval_=false,scanNativeX64_=true,cancelled=false,forceClean_=false;
  std::atomic_bool cancelRequested_{false};GlassProducts::Selection selection_{};
  GlassSecureUxPackage::Package secureUxPackage_;
  GlassSecureUxPackage::Removal secureUxRemoval_;
@@ -243,44 +243,13 @@ int main(){
  {InstallEngine e;Reset(e);GlassProductInspect::observation.secureUxTheme.installed=true;
   assert(e.BuildExecutionPlan());assert(e.executionPlan_.rows[Index(Product::SecureUxTheme)].action==Action::Keep);}
 
- // Planned OG satisfies only the private PREPARATION phase, never post-commit revalidation.
- {InstallEngine e;Reset(e);e.selection_.openGlassResources=true;e.preparingOfficialResources_=true;upstreamKnown=false;
-  GlassMaintenanceCache::media[L"work\\OpenGlassResources-x64.msi"]={L"res",L"2.0.0"};
-  assert(e.BuildExecutionPlan());e.preparingOfficialResources_=false;assert(!e.BuildExecutionPlan());
-  e.preparingOfficialResources_=true;e.openGlassPackage_.version.clear();assert(!e.BuildExecutionPlan());}
- // Resources uses its own prepared MSI and the existing official prerequisite.
- for(unsigned failure=0;failure<9;++failure) {
-  InstallEngine e;Reset(e);e.selection_.openGlassResources=true;
-  GlassMaintenanceCache::media[L"work\\OpenGlassResources-x64.msi"]={L"res",L"2.0.0"};
-  if(failure==1)upstreamKnown=false;
-  if(failure==2)upstreamInstalled=false;
-  if(failure==3)pathSafe=false;
-  if(failure==4)dllAttributes=INVALID_FILE_ATTRIBUTES;
-  if(failure==5)dllAttributes=FILE_ATTRIBUTE_REPARSE_POINT;
-  if(failure==6)e.scanNativeX64_=false;
-  if(failure==7)GlassMaintenanceCache::media.clear();
-  if(failure==8)GlassMaintenanceCache::media[L"work\\OpenGlassResources-x64.msi"].first=L"og";
-  assert(e.BuildExecutionPlan()==(failure==0));
-  if(failure==0)assert(e.executionPlan_.rows[6].action==Action::Install&&e.executionPlan_.rows[3].action==Action::Keep);
- }
- {InstallEngine e;Reset(e);e.selection_.removeMask=64;Installed(e,L"res",L"1.0.0");
-  GlassProductInspect::observation.openGlassResources.installed=true;upstreamKnown=false;
-  GlassMaintenanceCache::media.erase(L"work\\OpenGlassResources-x64.msi");
-  assert(e.BuildExecutionPlan()&&e.executionPlan_.rows[6].action==Action::Remove);}
- for(const auto version:{L"1.0.0",L"2.0.0",L"3.0.0"}) {
-  InstallEngine e;Reset(e);e.selection_.openGlassResources=true;Installed(e,L"res",version);
-  auto& graphics=GlassProductInspect::observation.openGlassResources;graphics.installed=graphics.integrityKnown=true;
-  GlassMaintenanceCache::media[L"work\\OpenGlassResources-x64.msi"]={L"res",L"2.0.0"};
-  assert(e.BuildExecutionPlan()==(version[0]!=L'3'));
-  if(e.executionPlanReady_)assert(e.executionPlan_.rows[6].action==(version[0]==L'1'?Action::Update:Action::Repair));
- }
  // Mixed original SUT + managed removal retains both independent authorities.
- for(auto product:{Product::Platform64,Product::Settings64,Product::Settings32,Product::OpenGlassResources}){
+ for(auto product:{Product::Platform64,Product::Settings64,Product::Settings32,Product::Symbols64}){
   InstallEngine e;Reset(e);const auto row=Index(product);e.selection_.removeMask=1u<<row;
   e.selection_.secureUxThemeRemove=true;e.secureUxRemoval_.ready=true;e.secureUxLoadedRemoval_=true;
-  const wchar_t* code=row==0?L"p64":row==2?L"s64":row==5?L"s32":L"res";
+  const wchar_t* code=row==0?L"p64":row==2?L"s64":row==5?L"s32":L"sym64";
   Installed(e,code,L"1.0.0");auto& report=GlassProductInspect::observation;
-  (row==0?report.x64:row==2?report.settings64:row==5?report.settings32:report.openGlassResources).installed=true;
+  (row==0?report.x64:row==2?report.settings64:row==5?report.settings32:report.symbols64).installed=true;
   report.secureUxTheme.installed=true;report.officialSecureUxThemeCode=L"vendor";
   GlassInstallUtil::state=GlassInstallUtil::SecureUxThemeState::Active;
   assert(e.BuildExecutionPlan());assert(e.executionPlan_.rows[row].action==Action::Remove);
