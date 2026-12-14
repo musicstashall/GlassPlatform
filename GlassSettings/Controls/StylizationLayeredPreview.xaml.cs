@@ -30,6 +30,12 @@ public sealed partial class StylizationLayeredPreview : UserControl
     private const double BaseHeight = 192;
     private const double Inset = 30;
     private const int AtlasLayerIndex = 4;
+    // Единое смещение прямоугольника окна атласа внутрь каскада под базовые левую/верхнюю тени
+    // (соответствует kBaselineShadowL/T = 15/14 в AtlasPreviewGenerator): верхняя тень не выходит
+    // за верхнюю границу превью, левая не обрезается ScrollContentPresenter по x = 0, а правая и
+    // нижняя кромки окна остаются на точном шаге каскада (220×72) без наезда на подпись «Материал».
+    private const double AtlasWindowOffsetX = 15;
+    private const double AtlasWindowOffsetY = 14;
     private const int WallpaperCrossfadeMs = WallpaperPreviewCrossfade.DefaultCrossfadeDurationMs;
     private const double MaterialBaseOpacity = 0.35;
 
@@ -42,8 +48,8 @@ public sealed partial class StylizationLayeredPreview : UserControl
     private readonly UiElementCrossfade _glassBlurCrossfade;
     private readonly UiElementCrossfade _glassGlowCrossfade;
 
-    private static double AtlasLayerWidth => BaseWidth - (Inset * AtlasLayerIndex);
-    private static double AtlasLayerHeight => BaseHeight - (Inset * AtlasLayerIndex);
+    private static double AtlasLayerWidth => BaseWidth - (Inset * AtlasLayerIndex) - AtlasWindowOffsetX;
+    private static double AtlasLayerHeight => BaseHeight - (Inset * AtlasLayerIndex) - AtlasWindowOffsetY;
     private static int GlassPaintWidth => CompositionWallpaperPipelineBuilder.BlurLayerWidth;
     private static int GlassPaintHeight => CompositionWallpaperPipelineBuilder.BlurLayerHeight;
 
@@ -84,10 +90,13 @@ public sealed partial class StylizationLayeredPreview : UserControl
         SizeLayer(GlassLayer, 1);
         SizeLayer(ReflectionLayer, 2);
         SizeLayer(MaterialLayer, 3);
-        SizeLayer(WindowLayer, AtlasLayerIndex);
+        WindowLayer.Margin = new Thickness(AtlasWindowOffsetX, AtlasWindowOffsetY, 0, 0);
+        WindowLayer.Width = AtlasLayerWidth;
+        WindowLayer.Height = AtlasLayerHeight;
 
         // Текстуры: ImageBrush/Image Stretch=None, clip = габарит слоя каскада (верхний левый угол, 1:1).
-        // WindowLayer намеренно не обрезается, чтобы реальные тени SHADOW_* атласа выходили за 220×72.
+        // WindowLayer намеренно не обрезается: его прямоугольник [15, 14, 220, 72] (205×58),
+        // а выносные тени SHADOW_* укладываются целиком в пределы [0, 0, 250, 102].
         SizeTextureClipHost(ReflectionClip, 2);
         SizeTextureClipHost(MaterialClip, 3);
     }
