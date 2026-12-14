@@ -662,6 +662,168 @@ namespace GlassSettingsNative::AtlasPreview
 			return S_OK;
 		}
 
+		// Оценка не-премультиплицированной яркости (0..255) пикселя 32bppPBGRA.
+		int PremulPixelLuma(const BYTE* p) noexcept
+		{
+			const int a = p[3];
+			if (a == 0)
+				return 0;
+			const int r = MinInt(255, (static_cast<int>(p[2]) * 255 + a / 2) / a);
+			const int g = MinInt(255, (static_cast<int>(p[1]) * 255 + a / 2) / a);
+			const int b = MinInt(255, (static_cast<int>(p[0]) * 255 + a / 2) / a);
+			return (r * 30 + g * 59 + b * 11) / 100;
+		}
+
+		struct CornerCutMask
+		{
+			static constexpr int kMaxRows = 12;
+			int rowCount{};
+			int cuts[kMaxRows]{};
+		};
+
+		// В скруглённых Aero-атласах (Windows Vista Aero, Windows 7 Aero, Rounded Corners)
+		// пиксели TOPFRAME снаружи скруглённого угла содержат запечённую полупрозрачную
+		// тёмную тень окна (R=G=B=0, A=37..146). На живом окне DWM она переходит в части
+		// SHADOW (32/34/47), а в прямоугольном превью без внешней тени образует тёмные
+		// прямые уголки за скруглением.
+		//
+		// Детектор активируется ТОЛЬКО когда угловой пиксель существенно прозрачнее
+		// прямой внешней грани (cornerA < 80% edgeA) — квадратные темы (cornerA == edgeA)
+		// гарантированно не затрагиваются. Для скруглённых тем с уже прозрачным углом
+		// (Windows 7 Basic: cornerA == 0) маска убирает 1px слой отражения под этим углом.
+		CornerCutMask DetectRoundedCornerShadowCuts(
+			const BYTE* atlasBuffer,
+			UINT atlasWidth,
+			UINT atlasHeight,
+			UINT atlasStride,
+			const RECT& topRect,
+			bool isRight) noexcept
+		{
+			CornerCutMask mask{};
+			const int tw = RectWidth(topRect);
+			const int th = RectHeight(topRect);
+			if (tw < 6 || th < 4 || atlasWidth == 0 || atlasHeight == 0)
+				return mask;
+
+			const auto atlasSize = static_cast<size_t>(atlasStride) * atlasHeight;
+			const auto samplePixel = [&](int x, int y) noexcept -> const BYTE*
+			{
+				if (x < 0 || y < 0 || x >= static_cast<int>(atlasWidth) || y >= static_cast<int>(atlasHeight))
+					return nullptr;
+				const size_t off = static_cast<size_t>(y) * atlasStride + static_cast<size_t>(x) * 4;
+				return (off + 3 < atlasSize) ? (atlasBuffer + off) : nullptr;
+			};
+
+			const BYTE* topMid = samplePixel(topRect.left + tw / 2, topRect.top);
+			const int sideY = topRect.top + MinInt(th - 1, MaxInt(4, th / 2));
+			const int edgeX = isRight ? (topRect.right - 1) : topRect.left;
+			const BYTE* sideMid = samplePixel(edgeX, sideY);
+			const BYTE* cornerPx = samplePixel(edgeX, topRect.top);
+			if (!topMid || !sideMid || !cornerPx)
+				return mask;
+
+			const int edgeA = MinInt(topMid[3], sideMid[3]);
+			if (edgeA < 32)
+				return mask;
+
+			const int cornerA = cornerPx[3];
+			if (cornerA >= (edgeA * 80) / 100)
+				return mask;
+
+			const int borderAlphaThreshold = (edgeA * 96) / 100;
+			const int maxScanX = MinInt(CornerCutMask::kMaxRows, tw / 2);
+			const int maxScanY = MinInt(CornerCutMask::kMaxRows, th);
+
+			int prevCut = maxScanX;
+			for (int dy = 0; dy < maxScanY; ++dy)
+			{
+				int cut = 0;
+				for (int dx = 0; dx < prevCut; ++dx)
+				{
+					const int x = isRight ? (topRect.right - 1 - dx) : (topRect.left + dx);
+					const int y = topRect.top + dy;
+					const BYTE* p = samplePixel(x, y);
+					if (!p)
+						break;
+
+					if (p[3] >= borderAlphaThreshold || PremulPixelLuma(p) >= 36)
+						break;
+
+					// Если внутренний сосед (по X или Y) уже яркий — текущий пиксель является
+					// 1px тёмной окантовкой самой скруглённой дуги: сохраняем его.
+					const int xIn = isRight ? (topRect.right - 1 - (dx + 1)) : (topRect.left + (dx + 1));
+					const BYTE* pInX = (dx + 1 < tw) ? samplePixel(xIn, y) : nullptr;
+					const BYTE* pInY = (dy + 1 < th) ? samplePixel(x, y + 1) : nullptr;
+					if ((pInX && PremulPixelLuma(pInX) >= 60) || (pInY && PremulPixelLuma(pInY) >= 60))
+						break;
+
+					++cut;
+				}
+				if (cut == 0)
+					break;
+
+				mask.cuts[mask.rowCount++] = cut;
+				prevCut = cut;
+			}
+
+			return mask;
+		}
+
+		HRESULT ClearRoundedCornerMask(
+			IWICBitmap* preview,
+			const CornerCutMask& mask,
+			int srcCapWidth,
+			int dstBorderWidth,
+			int captionHeight,
+			bool isRight) noexcept
+		{
+			if (mask.rowCount <= 0 || dstBorderWidth <= 0 || captionHeight <= 0)
+				return S_OK;
+
+			UINT previewW{}, previewH{};
+			RETURN_IF_FAILED(preview->GetSize(&previewW, &previewH));
+			const int outW = static_cast<int>(previewW);
+			const int outH = static_cast<int>(previewH);
+			const int rows = MinInt(mask.rowCount, MinInt(captionHeight, outH));
+			if (rows <= 0 || outW <= 0)
+				return S_OK;
+
+			WICRect lockRect{ 0, 0, outW, rows };
+			wil::com_ptr<IWICBitmapLock> lock;
+			RETURN_IF_FAILED(preview->Lock(&lockRect, WICBitmapLockWrite, lock.put()));
+
+			UINT dstStride{};
+			UINT dstBufferSize{};
+			BYTE* dstBuffer{};
+			RETURN_IF_FAILED(lock->GetStride(&dstStride));
+			RETURN_IF_FAILED(lock->GetDataPointer(&dstBufferSize, &dstBuffer));
+
+			const int maxCutX = MinInt(dstBorderWidth, outW / 2);
+			for (int y = 0; y < rows; ++y)
+			{
+				int cut = mask.cuts[y];
+				if (srcCapWidth > 0 && dstBorderWidth < srcCapWidth)
+					cut = (cut * dstBorderWidth + srcCapWidth / 2) / srcCapWidth;
+				cut = ClampInt(cut, 0, maxCutX);
+
+				BYTE* row = dstBuffer + static_cast<size_t>(y) * dstStride;
+				for (int dx = 0; dx < cut; ++dx)
+				{
+					const int x = isRight ? (outW - 1 - dx) : dx;
+					const size_t off = static_cast<size_t>(x) * 4;
+					if (off + 3 < dstBufferSize)
+					{
+						row[off] = 0;
+						row[off + 1] = 0;
+						row[off + 2] = 0;
+						row[off + 3] = 0;
+					}
+				}
+			}
+
+			return S_OK;
+		}
+
 		// Отрисовка рамки окна по алгоритму uDWM (CTopLevelWindow::GetNCAreaHelper +
 		// GetNCAreaHorizontalStripHelper + UpdatePinnedParts):
 		//  • TOPFRAME (46 / fallback 44) режется по cxCap = 3602.cxLeftWidth на
@@ -670,7 +832,9 @@ namespace GlassSettingsNative::AtlasPreview
 		//    3601 из TOPFRAME;
 		//  • центральная полоса PartTop использует остаточные горизонтальные 3601
 		//    max(0, top.3601 - cxCap), чтобы на узких Win8/Win10-рамках не было дыры слева;
-		//  • ниже заголовка рисуются FRAMELEFT (31) и FRAMERIGHT (33) той же ширины cxLeft/cxRight.
+		//  • ниже заголовка рисуются FRAMELEFT (31) и FRAMERIGHT (33) той же ширины cxLeft/cxRight;
+		//  • для скруглённых углов с запечённой внешней тенью (Vista/Win7 Aero, Rounded Corners)
+		//    пиксели снаружи дуги скругления очищаются в прозрачный (включая слой отражения).
 		HRESULT DrawFrameChrome(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
@@ -776,6 +940,15 @@ namespace GlassSettingsNative::AtlasPreview
 						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
 						topRect, topSizing, 0, 0, outWidth, captionHeight));
 				}
+
+				const CornerCutMask tlMask = DetectRoundedCornerShadowCuts(
+					atlasBuffer, atlasWidth, atlasHeight, atlasStride, topRect, false);
+				const CornerCutMask trMask = DetectRoundedCornerShadowCuts(
+					atlasBuffer, atlasWidth, atlasHeight, atlasStride, topRect, true);
+				RETURN_IF_FAILED(ClearRoundedCornerMask(
+					preview, tlMask, cxCap > 0 ? cxCap : cxLeft, cxLeft, captionHeight, false));
+				RETURN_IF_FAILED(ClearRoundedCornerMask(
+					preview, trMask, cxCap > 0 ? cxCap : cxRight, cxRight, captionHeight, true));
 			}
 
 			const int bodyHeight = outHeight - captionHeight;
@@ -1145,16 +1318,15 @@ namespace GlassSettingsNative::AtlasPreview
 		};
 
 		constexpr int kButtonCount = 3;
+		constexpr int kDwmCaptionHeight = 30;
+		constexpr int kDwmButtonWidth = 46;
 		const int outWidth = static_cast<int>(targetWidth);
 		const int outHeight = static_cast<int>(targetHeight);
 
-		// Высота заголовка (96 DPI реального окна DWM ≈ 30 px):
-		//  • на 220×72 (Stylization cascade) → 30 px заголовок + 42 px боковых рамок;
-		//  • на 170×38 (плитка коллекции)    → 26 px заголовок + 12 px боковых рамок;
-		//  • на узких по высоте холстах (≤ 24 px) — целиком под заголовок.
-		const int captionHeight = (outHeight <= 24)
-			? outHeight
-			: ClampInt(outHeight - MaxInt(12, outHeight / 3), 22, 30);
+		// Масштаб 1:1 к реальному окну Windows 10/11 при 96 DPI для всех превью —
+		// и в каскаде «Стилизации» (220×72), и в плитках коллекции (170×38):
+		// высота заголовка фиксирована на 30 px (уменьшается только если холст ниже 30 px).
+		const int captionHeight = MinInt(kDwmCaptionHeight, outHeight);
 
 		wil::com_ptr<IWICBitmap> preview;
 		RETURN_IF_FAILED(wicFactory->CreateBitmap(
@@ -1267,11 +1439,13 @@ namespace GlassSettingsNative::AtlasPreview
 		}
 
 		// ТРЕТИЙ СЛОЙ: кнопки заголовка (MIN, MAX, CLOSE) вплотную без зазора справа налево
-		// (uDWM UpdateNCAreaPositionsAndSizes + CMeshButton::AppendMesh):
+		// в реальном масштабе 1:1 Windows 10/OpenGlass (uDWM UpdateNCAreaPositionsAndSizes +
+		// CMeshButton::AppendMesh):
 		//  • rightInset = max(4, cxRight - 2);
 		//  • btnTop = 1 (сразу под 1px внешней тёмной гранью TOPFRAME), btnH = captionH - 2;
-		//  • ширина кнопок соответствует Win10/OpenGlass (46 px при captionH=30, пропорционально
-		//    масштабируется для более низкого заголовка, не занимая более ~72% ширины холста);
+		//  • ширина каждой кнопки = 46 px (1:1 для всех превью — и 220×72, и 170×38;
+		//    сжимается только если 3 кнопки физически не помещаются между левой рамкой
+		//    и правым отступом);
 		//  • фон кнопки рисуется 9-slice по TMT_SIZINGMARGINS (3601);
 		//  • глиф центрируется в области TMT_CONTENTMARGINS (3602) без увеличения (scale ≤ 1.0)
 		//    и без обрезки ContentBBox (сохраняется авторская базовая линия символов -, □, ✕).
@@ -1279,9 +1453,11 @@ namespace GlassSettingsNative::AtlasPreview
 		const int buttonTop = (captionHeight >= 16) ? 1 : 0;
 		const int buttonHeight = MaxInt(1, captionHeight - buttonTop - 1);
 
-		const int baseButtonW = MaxInt(16, static_cast<int>(std::lround(46.0 * captionHeight / 30.0)));
+		const int baseButtonW = (captionHeight >= 24)
+			? kDwmButtonWidth
+			: MaxInt(16, static_cast<int>(std::lround(static_cast<double>(kDwmButtonWidth) * captionHeight / kDwmCaptionHeight)));
 		int buttonWidths[kButtonCount] = { baseButtonW, baseButtonW, baseButtonW };
-		const int maxGroupW = MaxInt(kButtonCount * 12, (outWidth * 72 / 100) - rightInset);
+		const int maxGroupW = MaxInt(kButtonCount * 12, outWidth - rightInset - cxLeft - 4);
 		const int rawGroupW = buttonWidths[0] + buttonWidths[1] + buttonWidths[2];
 		if (rawGroupW > maxGroupW && rawGroupW > 0)
 		{
