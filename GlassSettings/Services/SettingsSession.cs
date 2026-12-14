@@ -172,6 +172,7 @@ public sealed class SettingsSession
         ResetDirtyChangedSource();
         var needsTextRenderReload = TextScopeCatalog.HasTextRenderRegistryDirty(_snapshot);
         _snapshot.Revert();
+        AppliedThemeResourceService.RestoreForActiveRegistryAfterRevert();
         _scopeDirtyFlags.Clear();
         ReloadRenderService.NotifyDwmColorizationChanged();
         ReloadRenderService.SignalReloadRender(ReloadRenderFlags.GlassSettingsCommit);
@@ -208,6 +209,7 @@ public sealed class SettingsSession
     {
         ShutdownPhaseTrace.Mark("RevertSnapshotBegin");
         _snapshot.Revert();
+        AppliedThemeResourceService.RestoreForActiveRegistryAfterRevert();
         _scopeDirtyFlags.Clear();
         ShutdownPhaseTrace.Mark("RevertSnapshotDone");
     }
@@ -271,6 +273,7 @@ public sealed class SettingsSession
         ResetDirtyChangedSource();
         RegistrySnapshotWatchService.Current?.SuppressExternalDirty(TimeSpan.FromMilliseconds(800));
         _snapshot.Capture();
+        AppliedThemeResourceService.DiscardRevertBackups();
         _scopeDirtyFlags.Clear();
         RegistrySnapshotWatchService.Current?.SyncFingerprintFromSnapshot(_snapshot);
         ReloadRenderService.NotifyDwmColorizationChanged();
@@ -491,6 +494,7 @@ public sealed class SettingsSession
             await ApplySystemFontsIfNeededAsync().ConfigureAwait(true);
 
         _snapshot.Capture();
+        AppliedThemeResourceService.DiscardRevertBackups();
         await Task.Run(() =>
         {
             ReloadRenderService.NotifyDwmColorizationChanged();
@@ -527,6 +531,8 @@ public sealed class SettingsSession
 
         // Baseline снимка — синхронно с текущим реестром до live-reload.
         _snapshot.CaptureScope(scope);
+        if (IsDwmRelatedScope(scope))
+            AppliedThemeResourceService.DiscardRevertBackups();
 
         await Task.Run(() =>
         {

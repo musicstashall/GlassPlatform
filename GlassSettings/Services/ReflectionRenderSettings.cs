@@ -443,6 +443,104 @@ public static class ReflectionRenderState
         key?.SetValue("Managed", 0, RegistryValueKind.DWord);
     }
 
+    public sealed record ProfileSnapshot(string ProfileName, string StateJson, string Output, string OutputHash, int Ready);
+
+    public sealed record RevertSnapshot(
+        int? Managed,
+        string? ManagedOutput,
+        IReadOnlyList<ProfileSnapshot> Profiles);
+
+    /// <summary>Снимает состояние профилей <see cref="ReflectionRenderState"/> перед очисткой при выключении тумблера.</summary>
+    public static RevertSnapshot? CaptureRevertSnapshot()
+    {
+        try
+        {
+            using var root = OpenRoot();
+            using var key = root.OpenSubKey(RegistryPath, writable: false);
+            if (key is null)
+                return null;
+
+            var managed = key.GetValue("Managed") is int m ? m : (int?)null;
+            var managedOutput = key.GetValue("ManagedOutput") as string;
+            var profiles = new List<ProfileSnapshot>();
+
+            using var profilesKey = key.OpenSubKey("Profiles", writable: false);
+            if (profilesKey is not null)
+            {
+                foreach (var name in profilesKey.GetSubKeyNames())
+                {
+                    if (!ReflectionCanvasPath.IsProfileKey(name))
+                        continue;
+                    using var pKey = profilesKey.OpenSubKey(name, writable: false);
+                    if (pKey is null)
+                        continue;
+                    var stateJson = pKey.GetValue("State") as string;
+                    var output = pKey.GetValue("Output") as string;
+                    var outputHash = pKey.GetValue("OutputHash") as string;
+                    var ready = pKey.GetValue("Ready") is int r ? r : 0;
+                    if (!string.IsNullOrEmpty(stateJson) && !string.IsNullOrEmpty(output) && !string.IsNullOrEmpty(outputHash))
+                        profiles.Add(new ProfileSnapshot(name, stateJson, output, outputHash, ready));
+                }
+            }
+
+            if (managed is null && string.IsNullOrEmpty(managedOutput) && profiles.Count == 0)
+                return null;
+
+            return new RevertSnapshot(managed, managedOutput, profiles);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Восстанавливает <see cref="ReflectionRenderState"/> после отката сессии (<c>SettingsSession.Revert</c>).</summary>
+    public static void RestoreFromRevertSnapshot(RevertSnapshot snapshot)
+    {
+        try
+        {
+            using var root = OpenRoot();
+            using var key = root.CreateSubKey(RegistryPath, writable: true);
+            if (snapshot.Managed.HasValue)
+                key.SetValue("Managed", snapshot.Managed.Value, RegistryValueKind.DWord);
+            if (snapshot.ManagedOutput is not null)
+                key.SetValue("ManagedOutput", snapshot.ManagedOutput, RegistryValueKind.String);
+
+            foreach (var profile in snapshot.Profiles)
+            {
+                using var pKey = root.CreateSubKey(RegistryPath + @"\Profiles\" + profile.ProfileName, writable: true);
+                pKey.SetValue("State", profile.StateJson, RegistryValueKind.String);
+                pKey.SetValue("Output", profile.Output, RegistryValueKind.String);
+                pKey.SetValue("OutputHash", profile.OutputHash, RegistryValueKind.String);
+                pKey.SetValue("Ready", profile.Ready, RegistryValueKind.DWord);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("ReflectionRenderState restore failed: {0}", ex.Message);
+        }
+    }
+
+    /// <summary>Сбрасывает все записи профилей и владение отражением при выключении тумблера.</summary>
+    public static void ClearAllProfiles()
+    {
+        try
+        {
+            using var root = OpenRoot();
+            using var key = root.OpenSubKey(RegistryPath, writable: true);
+            if (key is null)
+                return;
+
+            key.SetValue("Managed", 0, RegistryValueKind.DWord);
+            key.SetValue("ManagedOutput", "", RegistryValueKind.String);
+            key.DeleteSubKeyTree("Profiles", throwOnMissingSubKey: false);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("ReflectionRenderState clear failed: {0}", ex.Message);
+        }
+    }
+
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern uint RegisterWindowMessage(string message);
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]

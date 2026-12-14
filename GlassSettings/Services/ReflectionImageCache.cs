@@ -204,11 +204,17 @@ internal static class ReflectionImageCache
     /// самая заметная часть первого открытия страницы и переключения вкладок, поэтому
     /// они выполняются заранее и по одному за проход UI-потока.
     /// </summary>
-    public static void BeginPreload(DispatcherQueue dispatcherQueue) =>
+    public static void BeginPreload(DispatcherQueue dispatcherQueue)
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return;
         _ = RunPreloadAsync(dispatcherQueue);
+    }
 
     private static async Task RunPreloadAsync(DispatcherQueue dispatcherQueue)
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return;
         try
         {
             // Каталог читает каталоги ресурсов (файловый I/O) — выносим его с UI-потока.
@@ -245,12 +251,18 @@ internal static class ReflectionImageCache
 
     private static string[] CollectCatalogPaths()
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return [];
+
         try
         {
             var paths = new List<string>();
-            paths.AddRange(ThemeImageCatalog.LoadReflectionImages().Select(item => item.FilePath));
-            paths.AddRange(ThemeImageCatalog.LoadMaterialImages().Select(item => item.FilePath));
-            paths.AddRange(ThemeImageCatalog.LoadAtlasImages().Select(item => item.FilePath));
+            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.GlassReflection))
+                paths.AddRange(ThemeImageCatalog.LoadReflectionImages().Select(item => item.FilePath));
+            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.ThemeMaterial))
+                paths.AddRange(ThemeImageCatalog.LoadMaterialImages().Select(item => item.FilePath));
+            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.AtlasTheme))
+                paths.AddRange(ThemeImageCatalog.LoadAtlasImages().Select(item => item.FilePath));
             return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
         catch (Exception error)

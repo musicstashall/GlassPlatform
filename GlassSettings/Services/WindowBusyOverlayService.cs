@@ -51,6 +51,8 @@ public static class WindowBusyOverlayService
         return Color.FromArgb(alpha, color.R, color.G, color.B);
     }
 
+    public static readonly TimeSpan DefaultOperationTimeout = TimeSpan.FromSeconds(15);
+
     public static event EventHandler? OverlayBecameIdle;
 
     public static bool IsActive => App.ShellWindow?.IsWindowBusyOverlayActive ?? false;
@@ -75,13 +77,28 @@ public static class WindowBusyOverlayService
     public static void SetProgressVisible(bool visible) =>
         App.ShellWindow?.SetWindowBusyProgressVisible(visible);
 
-    /// <summary>Штора на время async-операции.</summary>
-    public static async Task RunAsync(Func<Task> action, bool showProgress = false)
+    /// <summary>Штора на время async-операции (опциональный таймаут освобождает штору, не затрагивая вложенные диалоги).</summary>
+    public static async Task RunAsync(Func<Task> action, bool showProgress = false, TimeSpan? timeout = null)
     {
         Push(showProgress);
         try
         {
-            await action().ConfigureAwait(true);
+            if (timeout is { } limit && limit > TimeSpan.Zero)
+            {
+                var work = action();
+                try
+                {
+                    await work.WaitAsync(limit).ConfigureAwait(true);
+                }
+                catch (TimeoutException)
+                {
+                    ObserveFaultsInBackground(work);
+                }
+            }
+            else
+            {
+                await action().ConfigureAwait(true);
+            }
         }
         finally
         {
@@ -103,6 +120,74 @@ public static class WindowBusyOverlayService
         }
     }
 
+    /// <summary>
+    /// Штора с отменой и жёстким таймаутом для сетевых/долгих операций (не для модальных диалогов и пикеров).
+    /// Возвращает <c>true</c>, если операция завершилась до истечения таймаута.
+    /// </summary>
+    public static async Task<bool> RunWithTimeoutAsync(
+        Func<CancellationToken, Task> action,
+        TimeSpan? timeout = null,
+        bool showProgress = true,
+        CancellationToken externalCancellation = default)
+    {
+        var effectiveTimeout = timeout is { } t && t > TimeSpan.Zero ? t : DefaultOperationTimeout;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+        cts.CancelAfter(effectiveTimeout);
+
+        Push(showProgress);
+        try
+        {
+            var work = action(cts.Token);
+            try
+            {
+                await work.WaitAsync(cts.Token).ConfigureAwait(true);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                ObserveFaultsInBackground(work);
+                return false;
+            }
+        }
+        finally
+        {
+            Pop();
+        }
+    }
+
+    /// <summary>Штора с отменой, таймаутом и возвращаемым результатом.</summary>
+    public static async Task<(bool Completed, T Result)> RunWithTimeoutAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        T fallbackOnTimeout,
+        TimeSpan? timeout = null,
+        bool showProgress = true,
+        CancellationToken externalCancellation = default)
+    {
+        var effectiveTimeout = timeout is { } t && t > TimeSpan.Zero ? t : DefaultOperationTimeout;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+        cts.CancelAfter(effectiveTimeout);
+
+        Push(showProgress);
+        try
+        {
+            var work = action(cts.Token);
+            try
+            {
+                var result = await work.WaitAsync(cts.Token).ConfigureAwait(true);
+                return (true, result);
+            }
+            catch (OperationCanceledException)
+            {
+                ObserveFaultsInBackground(work);
+                return (false, fallbackOnTimeout);
+            }
+        }
+        finally
+        {
+            Pop();
+        }
+    }
+
     /// <summary>Штора на время синхронной операции (системный picker и т.п.).</summary>
     public static T? Run<T>(Func<T?> action, bool showProgress = true)
     {
@@ -116,4 +201,11 @@ public static class WindowBusyOverlayService
             Pop();
         }
     }
+
+    private static void ObserveFaultsInBackground(Task task) =>
+        _ = task.ContinueWith(
+            static t => { _ = t.Exception; },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 }

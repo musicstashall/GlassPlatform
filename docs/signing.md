@@ -13,10 +13,11 @@ confirms the file's **authorship and integrity**, not the publisher's reputation
 
 **Signed artifacts:** all platform DLLs/EXEs (`Build\x64|x86\Release`),
 `GlassSettings.exe` (single-file publish), `GlassSettings.Native.dll`,
-`GlassUnins.exe`, five first-party MSIs (Glass and GlassSettings x64/x86, and
-OpenGlassResources x64 only), and `GlassSetup.exe`. OpenGlass is installed using
+`GlassUnins.exe`, six first-party MSIs (Glass, GlassSettings, and GlassSymbols
+x64/x86), and `GlassSetup.exe`. OpenGlass is installed using
 the official upstream EXE, not a custom MSI; SecureUxTheme uses its official
-upstream MSI. These packages are not signed with the Glass certificate; third-party
+upstream MSI. Visual resources for OpenGlass (`Resources/`) are delivered online
+by `GlassSettings` rather than via an MSI. These packages are not signed with the Glass certificate; third-party
 files inside them (OpenGlass, SecureUxTheme, WinUI/.NET/CRT) retain their authors'
 signatures. The shell sparse-menu MSIX (`GlassShellSparse\GlassShellSparse.msix`)
 is signed with the same developer certificate. Windows 11 registers the compact

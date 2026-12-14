@@ -45,10 +45,28 @@ public sealed partial class ReflectionImageTile : UserControl
             typeof(ReflectionImageTile),
             new PropertyMetadata(false, OnIsSelectedChanged));
 
+    public static readonly DependencyProperty IsCloudDownloadProperty =
+        DependencyProperty.Register(
+            nameof(IsCloudDownload),
+            typeof(bool),
+            typeof(ReflectionImageTile),
+            new PropertyMetadata(false, OnCloudDownloadChanged));
+
+    public static readonly DependencyProperty DisplayTitleProperty =
+        DependencyProperty.Register(
+            nameof(DisplayTitle),
+            typeof(string),
+            typeof(ReflectionImageTile),
+            new PropertyMetadata(string.Empty, OnDisplayTitleChanged));
+
     public ReflectionImageTile()
     {
         InitializeComponent();
-        Loaded += (_, _) => UpdateSelectionVisualState();
+        Loaded += (_, _) =>
+        {
+            UpdateSelectionVisualState();
+            ApplyCloudDownloadVisual();
+        };
         RootBorder.ContextRequested += OnRootContextRequested;
     }
 
@@ -81,6 +99,18 @@ public sealed partial class ReflectionImageTile : UserControl
     {
         get => (bool)GetValue(IsSelectedProperty);
         set => SetValue(IsSelectedProperty, value);
+    }
+
+    public bool IsCloudDownload
+    {
+        get => (bool)GetValue(IsCloudDownloadProperty);
+        set => SetValue(IsCloudDownloadProperty, value);
+    }
+
+    public string DisplayTitle
+    {
+        get => (string)GetValue(DisplayTitleProperty);
+        set => SetValue(DisplayTitleProperty, value);
     }
 
     private int _imageRevision;
@@ -122,8 +152,40 @@ public sealed partial class ReflectionImageTile : UserControl
             tile.UpdateSelectionVisualState();
     }
 
+    private static void OnCloudDownloadChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is ReflectionImageTile tile)
+            tile.ApplyCloudDownloadVisual();
+    }
+
+    private static void OnDisplayTitleChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is ReflectionImageTile tile)
+            tile.CloudTitleText.Text = e.NewValue as string ?? string.Empty;
+    }
+
+    private void ApplyCloudDownloadVisual()
+    {
+        CloudTitleText.Text = DisplayTitle ?? string.Empty;
+        if (IsCloudDownload)
+        {
+            ++_imageRevision;
+            PreviewImage.Source = null;
+            PreviewImage.Visibility = Visibility.Collapsed;
+            PreviewFallback.Visibility = Visibility.Collapsed;
+            CloudDownloadHost.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CloudDownloadHost.Visibility = Visibility.Collapsed;
+        ApplyImage(Image);
+    }
+
     private void OnRootContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
+        if (IsCloudDownload)
+            return;
+
         if (!args.TryGetPosition(RootBorder, out var position))
             return;
 
@@ -144,6 +206,17 @@ public sealed partial class ReflectionImageTile : UserControl
 
     private async void ApplyImage(ImageSource? source)
     {
+        if (IsCloudDownload)
+        {
+            ++_imageRevision;
+            PreviewImage.Source = null;
+            PreviewImage.Visibility = Visibility.Collapsed;
+            PreviewFallback.Visibility = Visibility.Collapsed;
+            CloudDownloadHost.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CloudDownloadHost.Visibility = Visibility.Collapsed;
         var revision = ++_imageRevision;
         if (ImageStyle == ThemeImageStyle.DefaultReflection)
         {

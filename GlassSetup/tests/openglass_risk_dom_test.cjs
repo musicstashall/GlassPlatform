@@ -25,18 +25,6 @@ for(const locale of ['ru','en']){
   targetVersion:'3.0.2.4276',targetPayloadVersion:'3.0.2.4276',compatibilityRisk:false,offerWarning:'',warning:''};
  send([stableUpdate],locale);
  assert.ok(!d.querySelector('#components-installed-grid [data-product="openglass"]').classList.contains('compatibility-risk'));
- const resources={id:'openglassResources',title:'Resources',installed:false,checked:false,applySupported:true,dependencyMissing:true,operation:'install'};
- send([resources],locale);
- let resourceCard=d.querySelector('#components-grid [data-product="openglassResources"]');
- assert.ok(resourceCard.classList.contains('active'));assert.equal(resourceCard.querySelector('.comp-decision').disabled,false);
- assert.equal(resourceCard.querySelector('.comp-dependency-warning'),null);
- dom.window.commitComponentChoice(d.getElementById('product-openglassResources'),true);
- resourceCard=d.querySelector('#components-installed-grid [data-product="openglassResources"]');
- assert.ok(resourceCard.querySelector('.comp-dependency-warning'));
- assert.ok(!resourceCard.classList.contains('has-warning'));
- assert.equal(d.querySelector('#components-grid .comp-dependency-warning'),null);
- send([{...resources,checked:true,dependencyMissing:false}],locale);
- assert.equal(d.querySelector('.comp-dependency-warning'),null);
  // A forbidden metadata request exposes the same retry control, no install intent.
  const forbidden={id:'openglass',title:'OpenGlass',installed:false,checked:false,applySupported:false,metadataBlocked:true,metadataError:'GitHub HTTP error (403)'};
  send([forbidden],locale);
@@ -170,10 +158,10 @@ for(const locale of ['ru','en']){
  const note=dom.window.componentDropText(drag,'installed');assert.equal(note,source.applyHint);
  assert.ok(!/Дождитесь|Wait for/.test(note));
  assert.equal(d.querySelector('#components-grid .comp-decision').disabled,true,'do not bypass the source gate');
- const ids=['openglass','openglassResources','secureUxTheme','x64','settings64'];
+ const ids=['openglass','secureUxTheme','x64','settings64'];
  send(ids.map(id=>({id,title:id,checked:true,installed:false,applySupported:true,operation:'install'})),locale);
  assert.deepEqual([...d.querySelectorAll('#components-plan-items li[data-product]')].map(x=>x.dataset.product),
-  ['settings64','x64','secureUxTheme','openglassResources','openglass']);
+  ['settings64','x64','secureUxTheme','openglass']);
  assert.ok(!/cannot be applied|нельзя применить/.test(d.getElementById('components-plan-notices').textContent));
  send([source],locale,{componentsLoading:true});assert.match(dom.window.componentDropText(drag,'installed'),/Проверяются|Checking/);
  const catalogFail={id:'x64',title:'Glass',installed:false,checked:false,applySupported:true,operation:'install',

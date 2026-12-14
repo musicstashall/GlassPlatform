@@ -9,7 +9,7 @@ const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../res/slideshow.html')
 });
 const d=dom.window.document,send=data=>receive({data:{type:'state',...data}});
 for(const locale of ['ru','en']){
- const components=['x64','x86','settings64','settings32','openglass','secureUxTheme','openglassResources'].map(id=>({id,title:id,checked:true,installed:true,operation:'update',installedVersion:'1.0',targetVersion:'2.0',remoteVersion:'2.0',applySupported:true}));
+ const components=['x64','x86','settings64','settings32','openglass','secureUxTheme','symbols64'].map(id=>({id,title:id,checked:true,installed:true,operation:'update',installedVersion:'1.0',targetVersion:'2.0',remoteVersion:'2.0',applySupported:true}));
  send({locale,page:'components',components:components.map((c,i)=>({...c,downloadRequired:i!==0})),downloads:[]});
  assert.equal(d.querySelectorAll('.product-transfer').length,0,'selection does not create progress before Next');
  assert.ok(d.querySelector('#product-x64').closest('.c-card').classList.contains('download-local'));

@@ -4,6 +4,7 @@
 #include "InstallSupport/GlassOpenGlassService.h"
 #include "InstallSupport/GlassMaintenanceCache.h"
 #include "InstallSupport/GlassDownloadCache.h"
+#include "InstallSupport/GlassLegacyResourcesCleanup.h"
 #include "InstallSupport/GlassPackageAcquisition.h"
 #include "InstallEngine.h"
 #include "InstallSupport/GlassMaintenanceLifetime.h"
@@ -241,7 +242,6 @@ InstallEngine::~InstallEngine() noexcept {
         errorPageShown_ = nullptr;
     }
     if (!preserveSnapshot_) GlassInstallRollback::CleanupSnapshot(rollbackSession_);
-    if(!preserveOfficialResourcesSnapshot_)GlassInstallRollback::CleanupSnapshot(officialResourcesRollback_);
     if (!tempDir_.empty()) {
         (void)RemoveDirectoryTree(tempDir_);
         tempDir_.clear();
@@ -628,106 +628,12 @@ bool InstallEngine::CommitOfficialOpenGlass(bool removing) noexcept {
         if(!GlassInstallMsi::RefreshManagedArp(x64Dir_,x86Dir_,openGlassDir_))
             AddFinishWarning(ru?L"Не все записи приложений обновлены":L"Some installed-app entries were not updated",
                 ru?L"Не удалось обновить ссылки обслуживания. Подробности в журнале.":L"Maintenance links could not all be updated. See the log.");
-        SetStatus(labels_.finalize,selection_.openGlassResources?9600:10000);return true;
+        SetStatus(labels_.finalize,10000);return true;
     }catch(...) {
         if(attempted)rollbackSucceeded_.store(false,std::memory_order_release);
         SetFailure(ru?L"Установка или удаление OpenGlass завершились ошибкой; прежнее состояние не восстановлено. Перезагрузите компьютер и запустите установщик снова.":
             L"Installing or removing OpenGlass failed; the previous state was not restored. Restart the computer and run Setup again.",ERROR_INSTALL_FAILURE);return false;
     }
-}
-
-// A separate reversible graphics transaction surrounds the irreversible OG commit.
-// Its baseline is captured before ANY managed/vendor mutation, never afterward.
-bool InstallEngine::OfficialResourcesPhase(bool preparing) noexcept {
-    const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
-    try {
-        std::wstring root;
-        if(!GlassInstallUtil::ResolveOpenGlassResourcesRoot(root)) {
-            SetFailure(L"OpenGlass Resources root unavailable",GetLastError());return false;
-        }
-        if(preparing) {
-            GlassPackageCatalog::Catalog catalog;std::wstring diagnostic,error;
-            if(!EnsureTempWorkspace()){SetFailure(L"Cannot create protected Resources workspace",GetLastError());return false;}
-            GlassReleaseClient::Failure catalogFailure=GlassReleaseClient::Failure::None;
-            (void)GlassPackageAcquisition::FetchCatalog(cancelRequested_,catalog,diagnostic,&catalogFailure);
-            if(!GlassPackageAcquisition::Prepare(GlassPackageCatalog::Product::OpenGlassResources,
-                catalog,tempDir_,cancelRequested_,error)) {
-                SetFailure(error,ERROR_INSTALL_PACKAGE_REJECTED);return false;
-            }
-            if(!GlassInstallMsi::SupportsResourcesBeforeOpenGlass(tempDir_+L"\\OpenGlassResources-x64.msi")) {
-                InstallLog::Line(L"Resources pre-OG protocol missing in acquired MSI; refusing before managed mutation");
-                SetFailure(ru?L"Установочный файл OpenGlass Resources устарел и не подходит для этой версии установщика. Скачайте актуальную версию установщика GlassPlatform и запустите её. Ничего не изменено.":
-                    L"The OpenGlass Resources installation file is outdated and doesn't fit this Setup version. Download the current GlassPlatform Setup and run it. Nothing was changed.",ERROR_INSTALL_PACKAGE_REJECTED);
-                return false;
-            }
-            if(!GlassInstallRollback::CreateSnapshot(officialResourcesRollback_,x64Dir_,x86Dir_,openGlassDir_,false,
-                {},&cancelRequested_,64u)) {
-                SetFailure(ru?L"Не удалось сохранить исходное состояние OpenGlass Resources. Продукты не изменены.":
-                    L"Could not snapshot OpenGlass Resources. Products were not changed.",officialResourcesRollback_.copyError);return false;
-            }
-        }
-        const auto savedSelection=selection_;
-        const auto savedPlan=executionPlan_;
-        const bool savedReady=executionPlanReady_,savedScan=scanNativeX64_,savedPending=preparingOfficialResources_;
-        const auto savedMask=procedureMask_;
-        std::swap(rollbackSession_,officialResourcesRollback_);
-        const auto restore=[&]() noexcept {
-            std::swap(rollbackSession_,officialResourcesRollback_);
-            selection_=savedSelection;executionPlan_=savedPlan;executionPlanReady_=savedReady;
-            scanNativeX64_=savedScan;procedureMask_=savedMask;preparingOfficialResources_=savedPending;
-        };
-        struct Restore {const decltype(restore)& fn;~Restore(){fn();}} scope{restore};
-        selection_={};selection_.platform64=selection_.platform32=selection_.glassSettings=selection_.openGlass=false;
-        selection_.independentSettings=true;selection_.openGlassResources=true;
-        scanNativeX64_=true;procedureMask_=64u;preparingOfficialResources_=true;
-        if(!BuildExecutionPlan())return false;
-        if(preparing)return true;
-        // Cancellation closed at official OG commit. Only the graphics MSI and
-        // its own checked baseline participate in rollback from this point.
-        const auto path=tempDir_+L"\\OpenGlassResources-x64.msi";
-        if(RunOneMsi(path,root,L"OpenGlass Resources",9600,350)) {
-            // Keep the original baseline until the vendor confirms OG success.
-            return true;
-        }
-        const auto error=ErrorText();
-        const auto code=GlassInstallMsi::kProductOpenGlassResourcesX64;
-        bool modified=false;
-        for(const auto& item:rollbackSession_.modifiedProducts)modified=modified||_wcsicmp(item.c_str(),code)==0;
-        if(GlassInstallMsi::IsProductInstalled(code)&&(modified||rollbackSession_.oldProducts.empty()))
-            GlassInstallRollback::NoteInstalled(rollbackSession_,code); // Include failed MSI's possible registration.
-        const bool restored=GlassInstallRollback::ExecuteRollback(rollbackSession_,{});
-        preserveOfficialResourcesSnapshot_=!restored;
-        SetFailure(error+(restored?(ru?L" Исходное состояние Resources восстановлено.":L" Resources baseline restored."):
-            (ru?L" Откат Resources не завершён. Копия: ":L" Resources rollback incomplete. Backup: ")+rollbackSession_.workspaceDir),ERROR_INSTALL_FAILURE);
-        return false;
-    }catch(...) {
-        preserveOfficialResourcesSnapshot_=true;
-        SetFailure(ru?L"Операция Resources прервана; сохраните журнал и копию для восстановления.":
-            L"Resources operation interrupted; retain the log and recovery snapshot.",ERROR_INSTALL_FAILURE);return false;
-    }
-}
-
-bool InstallEngine::FinishOfficialResources(bool commit) noexcept {
-    if(commit) {
-        GlassInstallRollback::CleanupSnapshot(officialResourcesRollback_);
-        const auto saved=selection_;
-        selection_={};selection_.platform64=selection_.platform32=selection_.glassSettings=selection_.openGlass=false;
-        selection_.independentSettings=true;selection_.openGlassResources=true;
-        // Reuse the maintenance publication code, but do not let this
-        // resources-only view restore hosts that the normal mixed launch has
-        // already started. Without this guard a second pass waits for the
-        // running platform mutex to disappear for 30 seconds per architecture.
-        const bool savedHostLaunchSuppression=suppressHostLaunch_;
-        suppressHostLaunch_=true;
-        LaunchSelectedProducts(); // Publish only installed, confirmed package baselines.
-        suppressHostLaunch_=savedHostLaunchSuppression;
-        selection_=saved;
-        return true;
-    }
-    const bool restored=GlassInstallRollback::ExecuteRollback(officialResourcesRollback_,{});
-    preserveOfficialResourcesSnapshot_=!restored;
-    if(restored)GlassInstallRollback::CleanupSnapshot(officialResourcesRollback_);
-    return restored;
 }
 
 DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
@@ -741,44 +647,24 @@ DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
     if(self->mixedOpenGlass_) {
         // Preparation failure changes no products. Keep the staged EXE until
         // after managed commit; the Glass worker must never own the OG row.
-        const bool resources=self->selection_.openGlassResources;
-        if(self->PrepareOfficialOpenGlass(mixedRemoval)&&(!resources||self->OfficialResourcesPhase(true))&&
+        if(self->PrepareOfficialOpenGlass(mixedRemoval)&&
            (!self->selection_.cleanupUserData||self->PrepareFullRemovalCleanup())) {
             const bool originalApply=self->selection_.openGlass;
             const auto originalRemoveMask=self->selection_.removeMask;
             const bool originalCleanup=self->selection_.cleanupUserData;
             self->selection_.cleanupUserData=false; // Deferred until official OG removal is confirmed.
             self->selection_.openGlass=false;
-            self->selection_.openGlassResources=false;
             self->selection_.removeMask&=~8u;
             self->procedureMask_&=~8u;
-            if(resources)self->procedureMask_&=~64u;
             const bool managed=GlassProducts::HasPackageApply(self->selection_)||
                 self->selection_.removeMask||self->selection_.secureUxThemeRemove;
             if(managed)RunGlassWorker(p);
             else self->succeeded_=true;
             self->selection_.openGlass=originalApply;
-            self->selection_.openGlassResources=resources;
             self->selection_.removeMask=originalRemoveMask;
             self->selection_.cleanupUserData=originalCleanup;
-            if(self->succeeded_&&resources) {
-                self->succeeded_=self->OfficialResourcesPhase(false);
-                if(!self->succeeded_) {
-                    const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
-                    self->rollbackSucceeded_.store(false,std::memory_order_release);
-                    self->SetFailure((ru?L"Resources не установлены; официальный установщик OpenGlass не запускался. Предыдущие изменения Glass и завершённая операция SecureUxTheme (если выбрана) сохранены. ":
-                        L"Resources installation failed; the official OpenGlass installer was not started. Previous Glass changes and the completed SecureUxTheme operation (if selected) were retained. ")+self->ErrorText(),ERROR_INSTALL_FAILURE);
-                }
-            }
             if(self->succeeded_) {
                 self->succeeded_=self->CommitOfficialOpenGlass(mixedRemoval);
-                if(!self->succeeded_&&resources) {
-                    const bool restored=self->FinishOfficialResources(false);
-                    const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
-                    self->SetFailure(self->ErrorText()+(restored?
-                        (ru?L" Исходное состояние Resources восстановлено.":L" Resources baseline restored."):
-                        (ru?L" Восстановление Resources не завершено; сохраните журнал и резервную копию.":L" Resources recovery incomplete; retain the log and snapshot.")),ERROR_INSTALL_FAILURE);
-                }
                 if(!self->succeeded_) {
                     self->preserveSnapshot_=!self->rollbackSession_.workspaceDir.empty();
                     InstallLog::LineFormat(L"Mixed operation partial; retaining managed snapshot: %s",self->rollbackSession_.workspaceDir.c_str());
@@ -799,10 +685,6 @@ DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
                 }
                 if(self->succeeded_)GlassInstallRollback::CleanupSnapshot(self->rollbackSession_);
                 if(self->succeeded_&&mixedRemoval)self->FinishFullRemovalCleanup();
-                if(self->succeeded_&&resources) {
-                    self->FinishOfficialResources(true);
-                    self->SetStatus(self->labels_.finalize,10000);
-                }
             }
         }
     } else if(self->selection_.openGlass||self->selection_.Removes(3)) {
@@ -812,8 +694,11 @@ DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
         self->preserveSnapshot_=true;
         InstallLog::LineFormat(L"Incomplete mixed plan: recovery snapshot retained at %s",self->rollbackSession_.workspaceDir.c_str());
     }
-    if (self->succeeded_)
+    if (self->succeeded_) {
+        // Retire discontinued OpenGlassResources-x64 MSI & cached MSI files on any committed plan.
+        (void)GlassLegacyResourcesCleanup::Run();
         ClearPlatformWindowsBuild(self->selection_.Removes(0), self->selection_.Removes(1));
+    }
     if (self->succeeded_ && (self->selection_.platform64 || self->selection_.platform32)) {
         if (!SavePlatformWindowsBuild(self->selection_.platform64, self->selection_.platform32)) {
             const bool ru = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN;
@@ -1083,12 +968,6 @@ bool InstallEngine::Start(
     hostLaunchExpected_.store(false, std::memory_order_relaxed);
 
     selection_=GlassProducts::NormalizeInstall(selection_,GlassInstallUtil::IsOs64Bit());
-    if((selection_.openGlassResources||selection_.Removes(6))&&forceClean_) {
-        const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
-        SetFailure(ru?L"OpenGlass Resources нельзя совмещать с принудительной очисткой.":
-            L"OpenGlass Resources cannot be combined with forced cleanup.",ERROR_INSTALL_PACKAGE_REJECTED);
-        return false;
-    }
     procedureMask_=GlassProcedurePlan::MutationMask(selection_,GlassInstallUtil::IsOs64Bit());
     auxiliaryOnly_=procedureMask_==8u && selection_.Removes(3) && !forceClean_ &&
         !GlassOpenGlassFiles::HasReceipt(openGlassDir_) &&
@@ -1563,7 +1442,6 @@ bool InstallEngine::ExtractPayload(HINSTANCE instance) noexcept {
         {Product::Settings64,selection_.Settings64(os64)},
         {Product::Settings32,selection_.Settings32(os64)},
         {Product::OpenGlass,os64&&selection_.openGlass},
-        {Product::OpenGlassResources,os64&&selection_.openGlassResources},
         {Product::Symbols64,os64&&selection_.symbols64},
         {Product::Symbols32,selection_.symbols32}
     };
@@ -1622,7 +1500,6 @@ bool InstallEngine::RecheckRelatedProducts(const wchar_t* productCode) noexcept 
         {GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5030}"},
         {GlassInstallMsi::kProductSettingsX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}"},
         {GlassInstallMsi::kProductSettingsX86,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}"},
-        {GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr,L"{A5571574-00E7-43AD-81DF-B65D1AE07699}"},
         {GlassInstallMsi::kProductSymbolsX64,nullptr,L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}"},
         {GlassInstallMsi::kProductSymbolsX86,nullptr,L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}"},
         {GlassInstallMsi::kProductSecureUxThemeX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5080}"},
@@ -1719,9 +1596,6 @@ bool InstallEngine::RunOneMsi(const std::wstring& msiPath, const std::wstring& i
 
     if (!RecheckRelatedProducts(productCode.c_str()) || !targetSafe()) { MsiEnableLogW(0,nullptr,0);return false; }
     std::wstring props = GlassInstallMsi::BuildInstallPropertyString(installDir, false);
-    if(preparingOfficialResources_&&selection_.openGlassResources&&!openGlassPackage_.version.empty()&&
-       _wcsicmp(productCode.c_str(),GlassInstallMsi::kProductOpenGlassResourcesX64)==0)
-        props+=L" GLASS_OG_INSTALL_PENDING=1";
     const wchar_t* msiName=PathFindFileNameW(msiPath.c_str());
     const bool secureUxThemeMsi=msiName &&
         (_wcsicmp(msiName,L"SecureUxTheme-x64.msi")==0 || _wcsicmp(msiName,L"SecureUxTheme-x86.msi")==0);
@@ -2093,7 +1967,6 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             {P::Product::Platform32,GlassInstallMsi::kProductPlatformX86,GlassInstallMsi::kLegacyPlatformX86,L"Glass-x86.msi",selection_.platform32,&report.x86},
             {P::Product::Settings64,GlassInstallMsi::kProductSettingsX64,nullptr,L"GlassSettings-x64.msi",selection_.Settings64(scanNativeX64_),&report.settings64},
             {P::Product::Settings32,GlassInstallMsi::kProductSettingsX86,nullptr,L"GlassSettings-x86.msi",selection_.Settings32(scanNativeX64_),&report.settings32},
-            {P::Product::OpenGlassResources,GlassInstallMsi::kProductOpenGlassResourcesX64,nullptr,L"OpenGlassResources-x64.msi",selection_.openGlassResources,&report.openGlassResources},
             {P::Product::Symbols64,GlassInstallMsi::kProductSymbolsX64,nullptr,L"GlassSymbols-x64.msi",selection_.symbols64,&report.symbols64},
             {P::Product::Symbols32,GlassInstallMsi::kProductSymbolsX86,nullptr,L"GlassSymbols-x86.msi",selection_.symbols32,&report.symbols32},
             {P::Product::OpenGlass,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass,L"OpenGlass-x64.msi",selection_.openGlass,&report.og}
@@ -2260,20 +2133,6 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             request.actions[sutIndex]=P::Action::Install;
         }
         if(IsCancelRequested())return false;
-        if(selection_.openGlassResources&&!preparingOfficialResources_) {
-            GlassOpenGlassInstall::Record upstream;std::wstring detail;
-            if(!GlassOpenGlassInstall::Query(upstream,detail) || !upstream.installed ||
-               !GlassInstallUtil::IsSafeInstallPath(upstream.directory+L"\\OpenGlass.dll"))
-                return refuse(L"OpenGlass Resources needs a verified existing upstream OpenGlass install");
-            const auto attrs=GetFileAttributesW((upstream.directory+L"\\OpenGlass.dll").c_str());
-            if(attrs==INVALID_FILE_ATTRIBUTES || (attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
-                return refuse(L"OpenGlass Resources prerequisite DLL unavailable");
-            facts[P::Index(P::Product::OpenGlass)].presence=P::Presence::Installed;
-        }
-        if(selection_.openGlassResources&&preparingOfficialResources_) {
-            if(openGlassPackage_.version.empty())return refuse(L"Official OG prerequisite was not prepared");
-            facts[P::Index(P::Product::OpenGlass)].presence=P::Presence::Installed;
-        }
         executionPlan_=P::Build(facts,request);
         if(!executionPlan_.valid) {
             for(std::size_t i=0;i<P::kProductCount;++i)if(executionPlan_.rows[i].error!=P::Error::None) {
@@ -2296,7 +2155,7 @@ bool InstallEngine::PrepareFullRemovalCleanup() noexcept {
     try {
         unsigned installed=0;
         const wchar_t* codes[]={GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
-            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86};
+            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86};
         for(unsigned i=0;i<std::size(codes);++i)if(codes[i]&&GlassInstallMsi::IsProductInstalled(codes[i]))installed|=1u<<i;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX64))installed|=1;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX86))installed|=2;
@@ -2389,7 +2248,6 @@ bool InstallEngine::RemoveManagedProduct(GlassProductPlan::Product product) noex
     case P::Product::Platform64:current=GlassInstallMsi::kProductPlatformX64;legacy=GlassInstallMsi::kLegacyPlatformX64;title=L"Platform x64";break;
     case P::Product::Platform32:current=GlassInstallMsi::kProductPlatformX86;legacy=GlassInstallMsi::kLegacyPlatformX86;title=L"Platform x86";break;
     case P::Product::Settings64:current=GlassInstallMsi::kProductSettingsX64;title=L"GlassSettings x64";break;
-    case P::Product::OpenGlassResources:current=GlassInstallMsi::kProductOpenGlassResourcesX64;title=L"OpenGlass Resources";break;
     case P::Product::Symbols64:current=GlassInstallMsi::kProductSymbolsX64;title=L"Glass Platform Symbols x64";break;
     case P::Product::Symbols32:current=GlassInstallMsi::kProductSymbolsX86;title=L"Glass Platform Symbols x86";break;
     case P::Product::Settings32:current=GlassInstallMsi::kProductSettingsX86;title=L"GlassSettings x86";break;
@@ -2497,12 +2355,6 @@ bool InstallEngine::RunMsiSequence() noexcept {
         if(product==P::Product::Symbols32)steps.push_back({product,L"GlassSymbols-x86.msi",x86Dir_,L"Glass Platform Symbols x86"});
         if(product==P::Product::Platform64)steps.push_back({P::Product::Platform64,L"Glass-x64.msi",x64Dir_,labels_.platform64});
         if(product==P::Product::Platform32)steps.push_back({P::Product::Platform32,L"Glass-x86.msi",x86Dir_,labels_.platform32});
-        if(product==P::Product::OpenGlassResources) {
-            std::wstring root;
-            if(!GlassInstallUtil::ResolveOpenGlassResourcesRoot(root)){SetFailure(L"OpenGlass Resources root unavailable",GetLastError());return false;}
-            steps.push_back({P::Product::OpenGlassResources,L"OpenGlassResources-x64.msi",root,L"OpenGlass Resources"});
-        }
-
     }
 
     constexpr int kProgressStart = 2200;
@@ -2756,11 +2608,14 @@ bool InstallEngine::EnsureOpenGlassBeforePlatform() noexcept {
 void InstallEngine::LaunchSelectedProducts() noexcept {
     const bool is64 = scanNativeX64_;
     const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
+    // Retire legacy OpenGlassResources-x64 BEFORE Publish() so RetainReferencedSources
+    // never copies it into Retained and Current is built without it.
+    (void)GlassLegacyResourcesCleanup::Run();
     if(GlassProducts::HasPackageApply(selection_)) {
         // Publish the actual acquired sources, not stale embedded packages. Keep
         // sources for unmodified installed products in Current across partial updates.
         const wchar_t* names[]={L"Glass-x64.msi",L"Glass-x86.msi",L"GlassSettings-x64.msi",
-            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi",L"OpenGlassResources-x64.msi",L"GlassSymbols-x64.msi",L"GlassSymbols-x86.msi"};
+            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi",L"GlassSymbols-x64.msi",L"GlassSymbols-x86.msi"};
         std::vector<std::wstring> sources;
         sources.reserve(std::size(names));
         for(const auto* name:names) {
@@ -2769,9 +2624,8 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
                 acquired:GlassMaintenanceCache::CurrentFile(name));
         }
         std::vector<GlassMaintenanceCache::Blob> cacheBlobs;
-        constexpr unsigned sourceRows[]={0,1,2,5,4,6,7,8};
-        for(std::size_t i=0;i<std::size(names);++i)if(!sources[i].empty() && !selection_.Removes(sourceRows[i]) &&
-            !(mixedOpenGlass_&&!selection_.openGlassResources&&!officialResourcesRollback_.workspaceDir.empty()&&sourceRows[i]==6))
+        constexpr unsigned sourceRows[]={0,1,2,5,4,6,7};
+        for(std::size_t i=0;i<std::size(names);++i)if(!sources[i].empty() && !selection_.Removes(sourceRows[i]))
             cacheBlobs.push_back({0,names[i],sources[i].c_str(),sources[i]==tempDir_+L"\\"+names[i]});
         std::wstring cacheFailure;
         std::vector<std::wstring> needsOriginal;
@@ -2793,11 +2647,6 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
         AddFinishWarning(ru?L"Записи обслуживания обновлены не полностью":L"Maintenance entries were not fully refreshed",
             ru?L"Не удалось обновить команды или ограничения удаления оставшихся продуктов. Подробности в журнале.":
                L"Commands or removal policy for remaining products could not be refreshed. See the log.");
-
-    if (suppressHostLaunch_) {
-        InstallLog::Line(L"Autostart: host launch skipped for auxiliary maintenance publication");
-        return;
-    }
 
     // Policy: a selected platform is always started, whether or not it was
     // running (or its task was enabled) when Setup began. Setup enables a
@@ -3213,12 +3062,12 @@ bool InstallEngine::UndoCleanInstall() noexcept {
         // A failed MSI can leave an unexpected registration that was never
         // recorded as successfully installed. Do not call a partial cleanup a
         // successful clean rollback or guess which product owns it.
-        const wchar_t* known[]={GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductOpenGlassResourcesX64,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
+        const wchar_t* known[]={GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
             GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductSettingsX86,
             GlassInstallMsi::kProductSecureUxThemeX64,GlassInstallMsi::kProductSecureUxThemeX86,
             GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyPlatformX64,
             GlassInstallMsi::kLegacyPlatformX86,GlassInstallMsi::kLegacyOpenGlass};
-        constexpr unsigned rows[]={128,256,64,1,2,4,32,16,16,8,1,2,8};
+        constexpr unsigned rows[]={64,128,1,2,4,32,16,16,8,1,2,8};
         for (unsigned index=0;index<std::size(known);++index) {
             const auto* code=known[index];
             if(!(procedureMask_&rows[index]))continue;

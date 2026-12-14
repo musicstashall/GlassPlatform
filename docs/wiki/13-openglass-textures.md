@@ -1,6 +1,6 @@
 # 13 · OpenGlass reflection textures: PNG tiles, SVG, and canvas generation
 
-Source reflections are stored in the **OpenGlass Resources** package (`OpenGlass/Resources/GlassReflection`), but DWM receives a full-size straight-BGRA PNG canvas sized for the virtual desktop (based on the monitor snapshot), not a tiny tile. `GlassSettings` generates it at `%PROGRAMDATA%\\OpenGlass\\Presets\\Textured\\<SID>\\<profile>.png`.
+Source reflections live in the repository under `Resources/GlassReflection` (indexed by `Resources/catalog.json`) and are cached on demand by `GlassSettings` in `%LOCALAPPDATA%\GlassPlatform\Cache\Resources\GlassReflection` when OpenGlass is installed. DWM receives a full-size straight-BGRA PNG canvas sized for the virtual desktop (based on the monitor snapshot), not a tiny tile. `GlassSettings` generates it at `%PROGRAMDATA%\OpenGlass\Presets\Textured\<SID>\<profile>.png` (and publishes passthrough reflection/material/atlas selections into `%PROGRAMDATA%\OpenGlass\Presets\Resources\<SID>\<Collection>\` with a protected DACL readable by `S-1-5-90-0`).
 
 ```mermaid
 flowchart LR

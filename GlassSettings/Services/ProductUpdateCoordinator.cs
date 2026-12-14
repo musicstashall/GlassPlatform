@@ -397,8 +397,7 @@ public static class ProductUpdateCoordinator
     private static string ProductName(GlassUpdateKind kind) => GlassSettingsResources.Get(kind switch
     {
         GlassUpdateKind.Bundle => "GlassUpdate_Name_Bundle",
-        GlassUpdateKind.GlassSettings => "GlassUpdate_Name_Settings",
-        _ => "GlassUpdate_Name_Resources"
+        _ => "GlassUpdate_Name_Settings"
     });
 
     private static string ProductEntries(IReadOnlyList<GlassProductUpdate> updates) =>

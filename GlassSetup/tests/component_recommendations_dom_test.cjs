@@ -28,65 +28,50 @@ assert.equal(button().disabled,false);before=messages.length;button().click();
 assert.equal(d.querySelector('#product-x64').checked,false);
 assert.equal(d.querySelector('#product-settings64').checked,true);
 assert.deepEqual(messages.slice(before),['component:settings64:1']);
-// A damaged installed Resources package is a repair recommendation. Its Available
-// mirror stays the newest offer and does not inherit the installed damage tone.
+// A damaged installed Settings package keeps its Available mirror clean.
 {
- const broken={id:'openglassResources',title:'Resources',installed:true,checked:false,broken:true,operation:'repair',
-  applySupported:true,recommendationEligible:false,targetVersion:'2.0.0.122',installedPackageVersion:'2.0.0.121'};
- send([broken]);
- assert.equal(button().disabled,false);
- assert.ok(d.querySelector('#components-installed-grid [data-product="openglassResources"]').classList.contains('is-broken'));
- assert.equal(d.querySelector('[data-catalog-alias="openglassResources"]').classList.contains('is-broken'),false);
  const damagedSettings={id:'settings64',title:'GlassSettings',installed:true,checked:false,broken:true,operation:'repair',
   applySupported:true,targetVersion:'2.0.0.123',installedPackageVersion:'2.0.0.123'};
  send([damagedSettings]);
+ assert.equal(button().disabled,false);
  assert.ok(d.querySelector('#components-installed-grid [data-product="settings64"]').classList.contains('is-broken'));
  assert.equal(d.querySelector('[data-catalog-alias="settings64"]').classList.contains('is-broken'),false);
  assert.equal(d.querySelector('[data-catalog-alias="settings64"]').classList.contains('active'),false);
- send([broken]);
  before=messages.length;button().click();
- assert.deepEqual(messages.slice(before),['component:openglassResources:1']);
- assert.equal(d.querySelector('#product-openglassResources').checked,true);
- send([{...broken,broken:false,recommendationEligible:false}]);
- assert.equal(button().disabled,true);
- assert.equal(d.querySelector('#product-openglassResources').checked,false);
+ assert.deepEqual(messages.slice(before),['component:settings64:1']);
+ assert.equal(d.querySelector('#product-settings64').checked,true);
 }
 // A newer offer outranks a same-version repair in the plan, even when the installed copy is damaged.
 {
- const row=()=>d.querySelector('#components-plan-items li[data-product="openglassResources"]');
- const damaged={id:'openglassResources',title:'Resources',installed:true,checked:true,broken:true,operation:'repair',applySupported:true,installedPackageVersion:'2.0.0.121'};
+ const row=()=>d.querySelector('#components-plan-items li[data-product="settings64"]');
+ const damaged={id:'settings64',title:'GlassSettings',installed:true,checked:true,broken:true,operation:'repair',applySupported:true,installedPackageVersion:'2.0.0.121'};
  send([{...damaged,updateAvailable:true,targetVersion:'2.0.0.122'}]);
  assert.match(row().textContent,/Обновить/);assert.equal(row().className,'update');
  send([{...damaged,updateAvailable:false,targetVersion:'2.0.0.121'}]);
  assert.match(row().textContent,/Переустановить/);assert.equal(row().className,'repair');
 }
-// A fresh OpenGlass or Resources install stays manual. The same installed products
-// are recommended as soon as a newer version is available.
+// A fresh OpenGlass install stays manual. The same installed product
+// is recommended as soon as a newer version is available.
 for(const locale of ['ru','en']){
  const freshOg={...rows[4],installed:false,recommended:true,installedPayloadVersion:'',targetPayloadVersion:'3.0.2.3749'};
- const freshGraphics={id:'openglassResources',title:'Resources',installed:false,checked:false,recommended:true,operation:'install',applySupported:true,targetVersion:'2.0.0.115'};
- send([freshOg,freshGraphics],{locale});before=messages.length;button().click();
+ send([freshOg],{locale});before=messages.length;button().click();
  assert.deepEqual(messages.slice(before),[]);
  assert.equal(d.querySelector('#product-openglass').checked,false);
- assert.equal(d.querySelector('#product-openglassResources').checked,false);
  d.querySelector('#components-grid [data-product="openglass"] .comp-decision').click();
  assert.equal(messages.at(-1),'component:openglass:1');
  const currentOg={...rows[4],installed:true,operation:'repair',installedPayloadVersion:'3.0.2.3749',targetPayloadVersion:'3.0.2.3749',recommendationEligible:false};
- const currentGraphics={id:'openglassResources',title:'Resources',installed:true,checked:false,operation:'repair',applySupported:true,recommendationEligible:false,targetVersion:'2.0.0.115',installedPackageVersion:'2.0.0.115'};
- send([currentOg,currentGraphics],{locale});before=messages.length;button().click();
+ send([currentOg],{locale});before=messages.length;button().click();
  assert.deepEqual(messages.slice(before),[]);
  const newerOg={...currentOg,operation:'update',installedPayloadVersion:'3.0.1.1',updateAvailable:true};
- const newerGraphics={...currentGraphics,operation:'update',updateAvailable:true,targetVersion:'2.0.0.122',installedPackageVersion:'2.0.0.115'};
- send([newerOg,newerGraphics],{locale});assert.equal(button().disabled,false);before=messages.length;button().click();
- assert.deepEqual(messages.slice(before),['component:openglass:1','component:openglassResources:1']);
+ send([newerOg],{locale});assert.equal(button().disabled,false);before=messages.length;button().click();
+ assert.deepEqual(messages.slice(before),['component:openglass:1']);
  assert.equal(d.querySelector('#product-openglass').checked,true);
- assert.equal(d.querySelector('#product-openglassResources').checked,true);
 }
-// An installed retained SUT is not a seventh planned action after Accept all.
+// An installed retained SUT is not a planned action after Accept all.
 for(const locale of ['ru','en']){
- const seven=[...rows,{id:'openglassResources',title:'Resources',installed:false,checked:false,operation:'install',applySupported:true,targetVersion:'2.0.0.115'}]
+ const six=rows
   .map(r=>r.id==='secureUxTheme'?{...r,installed:true,applySupported:false,operation:'repair'}:{...r,checked:false});
- send(seven,{locale});button().click();
+ send(six,{locale});button().click();
  const actual=d.querySelectorAll('#components-plan-items li[data-product]').length;
  assert.equal(actual,4);assert.equal(d.querySelector('#components-count').textContent,locale==='ru'?'Изменений в плане: 4':'Planned changes: 4');
  assert.equal(d.querySelector('#product-secureUxTheme').checked,false);

@@ -40,6 +40,33 @@ public static class PlatformPaths
         return Path.Combine(ReflectionAppliedRootDirectory, canonicalSid);
     }
 
+    /// <summary>Общий корень опубликованных для DWM ресурсов (атласы, материалы, растровые отражения).</summary>
+    public static string AppliedResourcesRootDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "OpenGlass", "Presets", "Resources");
+
+    /// <summary>Каталог опубликованных для DWM ресурсов текущего пользователя (SID-изоляция + DACL для DWM).</summary>
+    public static string AppliedResourcesDirectory =>
+        GetAppliedResourcesDirectory(CurrentUserSid);
+
+    /// <summary>Каталог опубликованных для DWM ресурсов по каноническому SID.</summary>
+    public static string GetAppliedResourcesDirectory(string userSid)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userSid);
+        var canonicalSid = new SecurityIdentifier(userSid).Value;
+        return Path.Combine(AppliedResourcesRootDirectory, canonicalSid);
+    }
+
+    /// <summary>
+    /// Кэш онлайн-ресурсов OpenGlass в профиле пользователя
+    /// (<c>%LOCALAPPDATA%\GlassPlatform\Cache\Resources</c>).
+    /// Не передаётся напрямую в реестр DWM — рабочие копии публикуются в <see cref="AppliedResourcesDirectory"/>
+    /// или <see cref="ReflectionAppliedDirectory"/>.
+    /// </summary>
+    public static string OnlineResourcesCacheDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "GlassPlatform", "Cache", "Resources");
+
     private static string? _platformRoot;
     private static string? _openGlassDllPath;
     private static string? _openGlassDir;
@@ -84,49 +111,13 @@ public static class PlatformPaths
         _openGlassGuiPath ??= ResolveOpenGlassGuiCore();
 
     /// <summary>
-    /// Корень дополнений GlassPlatform, содержащий Resources: каталог OpenGlass
-    /// в родительской папке каталога GlassSettings.exe (MSI-раскладка —
-    /// ProgramFiles64Folder\GlassPlatform\OpenGlass рядом с GlassSettings\).
-    /// Не зависит от каталога upstream OG, разрядности Settings, реестра и
-    /// наличия GlassCompat.dll; отсутствующий каталог означает пустой каталог.
-    /// </summary>
-    public static string? OpenGlassResourcesRoot => ResolveOpenGlassResourcesRoot();
-
-    public static string? OpenGlassResourcesDirectory => OpenGlassResourcesRoot is { } root
-        ? Path.Combine(root, "Resources")
-        : null;
-
-    /// <summary>
-    /// Единственный корень каталога графических дополнений. ThemeImageCatalog
-    /// добавляет Resources/AtlasTheme, Resources/GlassReflection и т. п.
-    /// Внешняя установка OG используется для DLL/Host/GUI, но не для дополнений.
+    /// Единственный корень каталога графических ресурсов — пользовательский кэш онлайн-ресурсов.
+    /// Пустой список, если OpenGlass не установлен (<see cref="OpenGlassUiPolicy.IsFeatureExposedInUi"/>).
     /// </summary>
     public static IReadOnlyList<string> GetResourceSearchRoots() =>
-        OpenGlassResourcesRoot is { } root ? new[] { root } : Array.Empty<string>();
-
-    private static string? ResolveOpenGlassResourcesRoot()
-    {
-        try
-        {
-            // Дополнения поставляются рядом с Settings: OpenGlass\ в родительской
-            // папке каталога GlassSettings.exe. Реестр и внешний OG не участвуют:
-            // неизвестный корень означает отсутствие встроенного каталога,
-            // а не подстановку чужого пути.
-            var appBase = Path.GetFullPath(AppBase);
-            var parent = Directory.GetParent(appBase.TrimEnd('\\', '/'));
-            if (parent is null)
-                return null;
-
-            var candidate = Path.Combine(parent.FullName, "OpenGlass");
-            return Directory.Exists(candidate) ? candidate : null;
-        }
-        catch
-        {
-            // Unknown root means no built-in catalog, not a fallback into an
-            // unrelated upstream or x86 directory. Custom paths remain intact.
-            return null;
-        }
-    }
+        OpenGlassUiPolicy.IsFeatureExposedInUi()
+            ? [OnlineResourcesCacheDirectory]
+            : Array.Empty<string>();
 
     /// <summary>Резолв модуля платформы по имени файла и архитектуре.</summary>
     public static string? ResolvePlatformModule(string fileName, GlassPlatformArch targetArch) =>

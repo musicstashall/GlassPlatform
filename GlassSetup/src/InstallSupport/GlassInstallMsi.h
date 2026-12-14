@@ -9,7 +9,7 @@ namespace GlassInstallMsi {
 
 inline constexpr wchar_t kProductSymbolsX64[] = L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5078}";
 inline constexpr wchar_t kProductSymbolsX86[] = L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5079}";
-inline constexpr wchar_t kProductOpenGlassResourcesX64[] = L"{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}";
+inline constexpr wchar_t kLegacyOpenGlassResourcesX64[] = L"{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}";
 inline constexpr wchar_t kProductPlatformX64[] = L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5071}";
 inline constexpr wchar_t kProductPlatformX86[] = L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5072}";
 inline constexpr wchar_t kProductOpenGlass[]   = L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5073}";
@@ -33,8 +33,6 @@ void RemoveOrphanUninstallEntry(const wchar_t* productCode) noexcept;
 bool UninstallProduct(const wchar_t* productCode, ProgressSink* progress = nullptr,
     UINT* resultCode = nullptr) noexcept;
 
-// Read-only protocol check, not a replacement for package identity/trust verification.
-bool SupportsResourcesBeforeOpenGlass(const std::wstring& msiPath) noexcept;
 std::wstring ProductCodeFromMsiPath(const std::wstring& msiPath);
 std::wstring KnownProductCodeFromFileName(const std::wstring& msiPath);
 std::wstring ResolveProductCode(const std::wstring& msiPath);

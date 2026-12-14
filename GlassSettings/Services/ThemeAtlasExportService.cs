@@ -17,6 +17,9 @@ public static class ThemeAtlasExportService
 
     public static async Task<ExportResult> SaveCurrentThemeAtlasAsync()
     {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return new ExportResult(ExportStatus.Failed, null, unchecked((int)0x80070002));
+
         var catalogDir = ThemeImageCatalog.TryResolveAtlasCatalogSaveDirectory(createIfMissing: true);
         if (string.IsNullOrWhiteSpace(catalogDir))
             return new ExportResult(ExportStatus.Failed, null, unchecked((int)0x80070003)); // ERROR_PATH_NOT_FOUND

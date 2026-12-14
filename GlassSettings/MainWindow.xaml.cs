@@ -70,6 +70,14 @@ public sealed partial class MainWindow : Window
         "ProtectedCursor",
         BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
     private int _windowBusyDepth;
+    private readonly Stack<bool> _windowBusyProgressStack = new();
+    private CancellationTokenSource? _startupResourceSyncCts;
+    private DispatcherQueueTimer? _startupProgressRevealTimer;
+    private int _startupResourceSyncPercent;
+    private bool _startupProgressPanelRevealed;
+    private Task? _startupResourceSyncTask;
+    private static readonly TimeSpan StartupResourceSyncTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500);
     private TaskCompletionSource<HostedDialogResult>? _hostedDialogTcs;
     private bool _topLevelHostedDialogActive;
     private HostedDialogSnapshot? _hostedDialogParentSnapshot;
@@ -146,9 +154,7 @@ public sealed partial class MainWindow : Window
         {
             StartupPhaseTrace.Mark("preload:begin");
             DesktopWallpaperImageCache.BeginLoad(DispatcherQueue);
-            // Reflection gallery images are decoded under the splash: the first visit to
-            // «Стилизация» and every tab switch then render from the cache.
-            ReflectionImageCache.BeginPreload(DispatcherQueue);
+            _startupResourceSyncTask = StartStartupResourceSyncAsync();
             await Task.Run(LoadStartupSettings).ConfigureAwait(true);
             if (_closeInProgress)
                 return;
@@ -233,8 +239,17 @@ public sealed partial class MainWindow : Window
                 await Task.WhenAny(wallpaperLoad, Task.Delay(250)).ConfigureAwait(true);
             try { await processNames.ConfigureAwait(true); }
             catch (Exception ex) { Debug.WriteLine($"GlassSettings startup process names: {ex}"); }
+            if (_startupResourceSyncTask is { IsCompleted: false } resourceSync)
+            {
+                try { await resourceSync.ConfigureAwait(true); }
+                catch (Exception ex) { Debug.WriteLine($"GlassSettings startup resource sync: {ex}"); }
+            }
+            StopStartupProgressRevealTimer();
             if (_closeInProgress)
                 return;
+
+            // Прогрев миниатюр уже после стартовой синхронизации онлайн-ресурсов.
+            ReflectionImageCache.BeginPreload(DispatcherQueue);
 
             if (DesktopWallpaperImageCache.IsReady)
                 home.RefreshWallpaperPreviewUnderSplash();
@@ -244,6 +259,92 @@ public sealed partial class MainWindow : Window
         {
             FailStartup(ex);
         }
+    }
+
+    private async Task StartStartupResourceSyncAsync()
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return;
+
+        var enabledCollections = ThemeResourcePolicy.GetStartupEnabledCollections();
+        if (enabledCollections.Count == 0)
+            return;
+
+        // Быстрый офлайн-пропуск: без сети не задерживаем заставку ни на миллисекунду.
+        if (!NetworkConnectivityService.IsInternetAvailable())
+            return;
+
+        var cts = new CancellationTokenSource(StartupResourceSyncTimeout);
+        _startupResourceSyncCts = cts;
+        _startupResourceSyncPercent = 0;
+        _startupProgressPanelRevealed = false;
+        StartStartupProgressRevealTimer();
+
+        var progress = new Progress<ResourceSyncProgress>(p =>
+        {
+            _startupResourceSyncPercent = Math.Clamp(p.Percent, 0, 100);
+            if (_startupProgressPanelRevealed)
+                DispatcherQueue.TryEnqueue(UpdateStartupProgressPanel);
+        });
+
+        try
+        {
+            await OnlineResourceCatalogService.SyncCollectionsAsync(enabledCollections, clearIgnore: false, progress, cts.Token)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Таймаут 10 с или закрытие окна: открываем оболочку, недогруженные элементы останутся карточками-облачками.
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"GlassSettings startup resource sync failed: {ex.Message}");
+        }
+        finally
+        {
+            StopStartupProgressRevealTimer();
+            if (ReferenceEquals(_startupResourceSyncCts, cts))
+                _startupResourceSyncCts = null;
+            cts.Dispose();
+        }
+    }
+
+    private void StartStartupProgressRevealTimer()
+    {
+        StopStartupProgressRevealTimer();
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = StartupProgressRevealDelay;
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_closeInProgress || _contentReady)
+                return;
+            _startupProgressPanelRevealed = true;
+            UpdateStartupProgressPanel();
+            StartupSplashProgressPanel.Visibility = Visibility.Visible;
+        };
+        _startupProgressRevealTimer = timer;
+        timer.Start();
+    }
+
+    private void StopStartupProgressRevealTimer()
+    {
+        if (_startupProgressRevealTimer is { } timer)
+        {
+            timer.Stop();
+            _startupProgressRevealTimer = null;
+        }
+    }
+
+    private void UpdateStartupProgressPanel()
+    {
+        if (_closeInProgress || _contentReady)
+            return;
+        StartupSplashProgressBar.Value = _startupResourceSyncPercent;
+        StartupSplashProgressText.Text = string.Format(
+            GlassSettingsResources.Get("Startup_PreparingProgressFormat"),
+            _startupResourceSyncPercent);
     }
 
     private void FailStartup(Exception error)
@@ -294,6 +395,9 @@ public sealed partial class MainWindow : Window
         Win10SwcaBackdropService.EnableWindowEvents();
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
+        StopStartupProgressRevealTimer();
+        StartupSplashProgressRing.IsActive = false;
+        StartupSplashProgressPanel.Visibility = Visibility.Collapsed;
         StartupSplash.Visibility = Visibility.Collapsed;
         WindowBlurSourceHost.IsHitTestVisible = true;
         _contentReady = true;
@@ -384,11 +488,7 @@ public sealed partial class MainWindow : Window
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);
         TrySetWindowIcon();
-        var icon = AppIconSourceFactory.CreateSplashImageSource();
-        StartupSplashIcon.Source = icon;
-        if (icon is null)
-            StartupSplashIconFallback.Visibility = Visibility.Visible;
-        StartupPhaseTrace.Mark(icon is not null ? "splash:prepared" : "splash:prepared fallback-icon");
+        StartupPhaseTrace.Mark("splash:prepared");
     }
 
     private void ApplyDeferredWindowChrome()
@@ -1699,6 +1799,8 @@ public sealed partial class MainWindow : Window
             return;
 
         _closeInProgress = true;
+        StopStartupProgressRevealTimer();
+        try { _startupResourceSyncCts?.Cancel(); } catch { /* ignore */ }
         RemoveCloseSubclass();
         SettingsSession.Current.BeginShutdown();
         NoticeViewportMirrorService.HideMirrorImmediate();
@@ -1851,22 +1953,38 @@ public sealed partial class MainWindow : Window
 
     public void PushWindowBusyOverlay(bool showProgress = true)
     {
+        _windowBusyProgressStack.Push(showProgress);
+
         if (_windowBusyDepth++ > 0)
+        {
+            if (_windowBusyProgressStack.Contains(true))
+                WindowBusyProgressRing.Visibility = Visibility.Visible;
             return;
+        }
 
         WindowBusyOverlay.Visibility = Visibility.Visible;
-        WindowBusyProgressRing.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+        WindowBusyProgressRing.Visibility = _windowBusyProgressStack.Contains(true) ? Visibility.Visible : Visibility.Collapsed;
         ApplyWindowBusyOverlayFill();
     }
 
     public void PopWindowBusyOverlay()
     {
+        if (_windowBusyProgressStack.Count > 0)
+            _windowBusyProgressStack.Pop();
+
         if (_windowBusyDepth <= 0)
+        {
+            _windowBusyProgressStack.Clear();
             return;
+        }
 
         if (--_windowBusyDepth > 0)
+        {
+            WindowBusyProgressRing.Visibility = _windowBusyProgressStack.Contains(true) ? Visibility.Visible : Visibility.Collapsed;
             return;
+        }
 
+        _windowBusyProgressStack.Clear();
         WindowBusyOverlay.Visibility = Visibility.Collapsed;
         WindowBusyOverlayService.RaiseOverlayBecameIdle();
     }

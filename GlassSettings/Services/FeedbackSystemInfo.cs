@@ -67,7 +67,6 @@ internal static class FeedbackSystemInfo
         TryAdd(products, "settings", ReadSettingsVersion());
         TryAdd(products, "platform-x64", ReadProductVersion("platform64"));
         TryAdd(products, "platform-x86", ReadProductVersion("platform32"));
-        TryAdd(products, "openglass-resources", ReadProductVersion("openglassResources"));
         TryAdd(products, "openglass", ReadOpenGlassVersion());
         TryAdd(products, "secureuxtheme", ReadSecureUxThemeVersion());
 

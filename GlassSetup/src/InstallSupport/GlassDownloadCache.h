@@ -18,7 +18,7 @@
 namespace GlassDownloadCache {
 
 inline constexpr wchar_t kManifest[] = L"downloads.json";
-inline constexpr std::size_t kSlots = 9; // слоты как у DownloadSelection (5 — SecureUxTheme)
+inline constexpr std::size_t kSlots = 8; // слоты как у DownloadSelection (5 — SecureUxTheme, 6 — Symbols64, 7 — Symbols32)
 
 // Прерванная установка: восстановить выбор, кроме продукта, который уже новее
 // скачанного файла или новее версии, которую установка предложила бы сейчас.
@@ -106,8 +106,9 @@ inline bool EnsureLocked() noexcept {
 }
 
 // Вызывающий держит Lock(). Нечитаемый/чужой манифест — как отсутствующий.
-inline bool ReadManifestLocked(Manifest& out) noexcept {
+inline bool ReadManifestLocked(Manifest& out, bool* legacyMigrated = nullptr) noexcept {
     out = {};
+    if (legacyMigrated) *legacyMigrated = false;
     try {
         const auto dir = Directory();
         if (dir.empty()) return false;
@@ -127,10 +128,23 @@ inline bool ReadManifestLocked(Manifest& out) noexcept {
         }
         const auto json = nlohmann::json::parse(text, nullptr, false);
         if (json.is_discarded() || !json.is_object() || json.value("format", 0) != 1) return false;
-        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && (it->size() == kSlots || it->size() == 7)) {
-            for (std::size_t i = 0; i < it->size(); ++i) {
+        bool legacyNineSlots = false;
+        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && (it->size() == kSlots || it->size() == 9 || it->size() == 7)) {
+            for (std::size_t i = 0; i < it->size(); ++i)
                 if (!(*it)[i].is_boolean()) return false;
-                out.selection[i] = (*it)[i].get<bool>();
+            if (it->size() == kSlots) {
+                for (std::size_t i = 0; i < kSlots; ++i) out.selection[i] = (*it)[i].get<bool>();
+            } else if (it->size() == 9) {
+                // Legacy 9-slot manifest: slot 6 was OpenGlassResources, slots 7/8 were Symbols64/32.
+                legacyNineSlots = true;
+                if (legacyMigrated) *legacyMigrated = true;
+                for (std::size_t i = 0; i < 6; ++i) out.selection[i] = (*it)[i].get<bool>();
+                out.selection[6] = (*it)[7].get<bool>();
+                out.selection[7] = (*it)[8].get<bool>();
+            } else {
+                // Legacy 7-slot manifest: slot 6 was OpenGlassResources.
+                if (legacyMigrated) *legacyMigrated = true;
+                for (std::size_t i = 0; i < 6; ++i) out.selection[i] = (*it)[i].get<bool>();
             }
             out.hasSelection = true;
         }
@@ -143,7 +157,16 @@ inline bool ReadManifestLocked(Manifest& out) noexcept {
                 entry.file = WideAscii(item.value("file", std::string{}));
                 entry.version = item.value("version", std::string{});
                 entry.sha256 = item.value("sha256", std::string{});
-                if (entry.slot >= kSlots || !SafeName(entry.file) || entry.version.empty()) return false;
+                if (!SafeName(entry.file) || entry.version.empty()) return false;
+                if (_wcsicmp(entry.file.c_str(), L"OpenGlassResources-x64.msi") == 0) {
+                    if (legacyMigrated) *legacyMigrated = true;
+                    continue;
+                }
+                if (legacyNineSlots && (entry.slot == 7u || entry.slot == 8u)) {
+                    entry.slot -= 1u;
+                    if (legacyMigrated) *legacyMigrated = true;
+                }
+                if (entry.slot >= kSlots) return false;
                 out.entries.push_back(std::move(entry));
             }
         }
@@ -246,11 +269,12 @@ inline bool Remove(const std::wstring& name) noexcept {
         const auto path = Path(name);
         bool ok = path.empty() || DeleteFileW(path.c_str()) != FALSE;
         Manifest manifest;
-        if (Detail::ReadManifestLocked(manifest)) {
+        bool migrated = false;
+        if (Detail::ReadManifestLocked(manifest, &migrated)) {
             const auto before = manifest.entries.size();
             manifest.entries.erase(std::remove_if(manifest.entries.begin(), manifest.entries.end(),
                 [&](const Entry& e) { return _wcsicmp(e.file.c_str(), name.c_str()) == 0; }), manifest.entries.end());
-            if (manifest.entries.size() != before && !Detail::WriteManifestLocked(manifest)) ok = false;
+            if ((manifest.entries.size() != before || migrated) && !Detail::WriteManifestLocked(manifest)) ok = false;
         }
         return ok;
     } catch (...) { return false; }

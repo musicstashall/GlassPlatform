@@ -246,15 +246,35 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Pivot x:Name="ReflectionCategoryPivot"
-                           SelectionChanged="ReflectionCategory_OnSelectionChanged">
-                        <Pivot.Resources>
-                            <Style TargetType="PivotHeaderItem" BasedOn="{StaticResource GlassSettingsPivotHeaderItemStyle}" />
-                        </Pivot.Resources>
-                        <PivotItem x:Name="ReflectionTexturesTab" />
-                        <PivotItem x:Name="ReflectionPatternTab" />
-                        <PivotItem x:Name="ReflectionOtherTab" />
-                    </Pivot>
+                    <Grid Grid.Row="0" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Pivot
+                            x:Name="ReflectionCategoryPivot"
+                            Grid.Column="0"
+                            SelectionChanged="ReflectionCategory_OnSelectionChanged">
+                            <Pivot.Resources>
+                                <Style TargetType="PivotHeaderItem" BasedOn="{StaticResource GlassSettingsPivotHeaderItemStyle}" />
+                            </Pivot.Resources>
+                            <PivotItem x:Name="ReflectionTexturesTab" />
+                            <PivotItem x:Name="ReflectionPatternTab" />
+                            <PivotItem x:Name="ReflectionOtherTab" />
+                        </Pivot>
+                        <Button
+                            x:Name="ReflectionRefreshButton"
+                            Grid.Column="1"
+                            Width="32"
+                            Height="32"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="ReflectionRefreshButton_OnClick">
+                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                        </Button>
+                    </Grid>
                     <Border
                         Grid.Row="1"
                         x:Name="EmptyStateHost"
@@ -298,11 +318,13 @@
                                 <ItemContainer AutomationProperties.Name="{x:Bind Title}">
                                     <ctrl:ReflectionImageTile
                                         Tag="{x:Bind}"
+                                        DisplayTitle="{x:Bind Title}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image}"
                                         ImageStyle="{x:Bind ImageStyle}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
-                                        TooltipText="{x:Bind Title}" />
+                                        TooltipText="{x:Bind TileTooltip}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>
@@ -319,8 +341,27 @@
                     x:Name="MaterialItemsHost"
                     MinHeight="120"
                     SizeChanged="MaterialItemsHost_OnSizeChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Button
+                        x:Name="MaterialRefreshButton"
+                        Grid.Row="0"
+                        Width="32"
+                        Height="32"
+                        Margin="0,0,0,8"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="MaterialRefreshButton_OnClick">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                    </Button>
                     <Border
                         x:Name="MaterialEmptyStateHost"
+                        Grid.Row="1"
                         MinHeight="120"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -344,6 +385,7 @@
                     </Border>
                     <ItemsView
                         x:Name="MaterialItems"
+                        Grid.Row="1"
                         HorizontalAlignment="Center"
                         IsItemInvokedEnabled="True"
                         ItemInvoked="MaterialItems_OnItemInvoked"
@@ -360,11 +402,13 @@
                                 <ItemContainer AutomationProperties.Name="{x:Bind Title}">
                                     <ctrl:ReflectionImageTile
                                         Tag="{x:Bind}"
+                                        DisplayTitle="{x:Bind Title}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image}"
                                         ImageStyle="{x:Bind ImageStyle}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
-                                        TooltipText="{x:Bind Title}" />
+                                        TooltipText="{x:Bind TileTooltip}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>
@@ -384,8 +428,27 @@
                     x:Name="AtlasItemsHost"
                     MinHeight="120"
                     SizeChanged="AtlasItemsHost_OnSizeChanged">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Button
+                        x:Name="AtlasRefreshButton"
+                        Grid.Row="0"
+                        Width="32"
+                        Height="32"
+                        Margin="0,0,0,8"
+                        Padding="0"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="AtlasRefreshButton_OnClick">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                    </Button>
                     <Border
                         x:Name="AtlasEmptyStateHost"
+                        Grid.Row="1"
                         MinHeight="120"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -409,6 +472,7 @@
                     </Border>
                     <ItemsView
                         x:Name="AtlasItems"
+                        Grid.Row="1"
                         HorizontalAlignment="Center"
                         IsItemInvokedEnabled="True"
                         ItemInvoked="AtlasItems_OnItemInvoked"
@@ -425,11 +489,13 @@
                                 <ItemContainer AutomationProperties.Name="{x:Bind Title}">
                                     <ctrl:AtlasImageTile
                                         Tag="{x:Bind}"
+                                        DisplayTitle="{x:Bind Title}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image, Mode=OneWay}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
                                         PreviewState="{x:Bind PreviewState, Mode=OneWay}"
-                                        TooltipText="{x:Bind Title}" />
+                                        TooltipText="{x:Bind TileTooltip}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>

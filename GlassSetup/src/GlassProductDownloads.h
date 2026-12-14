@@ -28,7 +28,7 @@ public:
         ULONGLONG started=GetTickCount64();
         ~Job(){cancel=true;if(thread.joinable())thread.join();if(!directory.empty())GlassMaintenanceCache::RemoveFlat(directory);}
     };
-    std::array<std::shared_ptr<Job>,9> jobs{};
+    std::array<std::shared_ptr<Job>,8> jobs{};
     std::vector<std::shared_ptr<Job>> retired;
     bool stopped=false;
     ~GlassProductDownloads(){Stop();Join();}
@@ -50,11 +50,11 @@ public:
         retired.push_back(std::move(jobs[i]));
     }
     void Join() {for(auto& job:jobs)job.reset();retired.clear();}
-    bool Ready(const std::array<bool,9>& selected) const {
+    bool Ready(const std::array<bool,8>& selected) const {
         for(std::size_t i=0;i<jobs.size();++i)if(selected[i]&&(!jobs[i]||!jobs[i]->done.load()||!jobs[i]->ok||!jobs[i]->published||jobs[i]->cancel.load()))return false;
         return true;
     }
-    void Reconcile(const std::array<bool,9>& selected,const GlassPackageCatalog::Catalog& catalog) {
+    void Reconcile(const std::array<bool,8>& selected,const GlassPackageCatalog::Catalog& catalog) {
         if(stopped)return;
         retired.erase(std::remove_if(retired.begin(),retired.end(),[](const auto& job){return job->done.load();}),retired.end());
         for(std::size_t i=0;i<jobs.size();++i) {

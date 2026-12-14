@@ -12,8 +12,6 @@ assert 'message==L"cleanup:og:1"' in main
 review=main[main.index('    bool ConfirmFullRemovalCleanup()'):main.index('    void StartInstallation()')]
 assert review.count('SetPage(Page::FullCleanup)')==1
 assert 'cleanupPlatformEligible' in main and 'cleanupOgEligible' in main
-assert 'GlassProducts::Selection pairedSelection{};pairedSelection.openGlass=true;' in main
-assert 'selection_.openGlassResources=selection_.openGlass;' in main
 assert 'RunUninstaller(current,code,error,selection_.cleanupOpenGlassConfig)' in engine
 assert 'fullRemovalProfiles_.CleanupRegistry(detail)' in engine
 registry=profile[profile.index('    bool PreflightRegistryCleanup'):profile.index('    bool PreflightCleanup')]

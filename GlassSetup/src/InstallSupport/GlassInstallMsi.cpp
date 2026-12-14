@@ -123,7 +123,7 @@ void RemoveOrphanUninstallEntry(const wchar_t* productCode) noexcept {
     if(!productCode||!productCode[0])return;
     bool owned=false;
     for(const auto* code:{kProductPlatformX64,kProductPlatformX86,kProductSettingsX64,kProductSettingsX86,
-        kProductSymbolsX64,kProductSymbolsX86,kProductOpenGlassResourcesX64,kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass})
+        kProductSymbolsX64,kProductSymbolsX86,kLegacyOpenGlassResourcesX64,kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass})
         owned=owned||_wcsicmp(code,productCode)==0;
     if(!owned)return; // Never remove upstream OG/Inno, SUT or arbitrary ARP entries.
     const auto absent=[productCode]() {
@@ -190,28 +190,6 @@ bool UninstallProduct(const wchar_t* productCode, ProgressSink* progress, UINT* 
            exitCode == ERROR_UNKNOWN_PRODUCT;
 }
 
-bool SupportsResourcesBeforeOpenGlass(const std::wstring& msiPath) noexcept {
-    // Inspect the acquired MSI, never infer capability from ProductVersion or
-    // from a catalog entry: older packages have the same numeric version.
-    struct Handle {MSIHANDLE value=0;~Handle(){if(value)MsiCloseHandle(value);}} db,view;
-    if(MsiOpenDatabaseW(msiPath.c_str(),MSIDBOPEN_READONLY,&db.value)!=ERROR_SUCCESS ||
-       MsiDatabaseOpenViewW(db.value,L"SELECT `Condition` FROM `LaunchCondition`",&view.value)!=ERROR_SUCCESS ||
-       MsiViewExecute(view.value,0)!=ERROR_SUCCESS)return false;
-    bool supported=false;
-    for(;;) {
-        Handle row;
-        const auto fetched=MsiViewFetch(view.value,&row.value);
-        if(fetched==ERROR_NO_MORE_ITEMS)return supported;
-        if(fetched!=ERROR_SUCCESS)return false;
-        wchar_t condition[4096]{};DWORD count=static_cast<DWORD>(std::size(condition));
-        if(MsiRecordGetStringW(row.value,1,condition,&count)!=ERROR_SUCCESS)return false;
-        // Exact protocol prefix used by the signed Resources package source.
-        // Merely declaring a property without honoring it is not sufficient.
-        constexpr wchar_t prefix[]=L"GLASS_OG_INSTALL_PENDING = 1 OR ";
-        if(wcsncmp(condition,prefix,std::size(prefix)-1)==0)supported=true;
-    }
-}
-
 std::wstring ProductCodeFromMsiPath(const std::wstring& msiPath) {
     // Reading a property must not start an MSI installation session: opening
     // a package can briefly show the system "Preparing to install" window,
@@ -239,7 +217,6 @@ std::wstring KnownProductCodeFromFileName(const std::wstring& msiPath) {
     if (_wcsicmp(name, L"Glass-x86.msi") == 0) return kProductPlatformX86;
     if (_wcsicmp(name, L"GlassSymbols-x64.msi") == 0) return kProductSymbolsX64;
     if (_wcsicmp(name, L"GlassSymbols-x86.msi") == 0) return kProductSymbolsX86;
-    if (_wcsicmp(name, L"OpenGlassResources-x64.msi") == 0) return kProductOpenGlassResourcesX64;
     if (_wcsicmp(name, L"OpenGlass-x64.msi") == 0) return kProductOpenGlass;
     if (_wcsicmp(name, L"GlassSettings-x64.msi") == 0) return kProductSettingsX64;
     if (_wcsicmp(name, L"GlassSettings-x86.msi") == 0) return kProductSettingsX86;
@@ -278,9 +255,9 @@ std::wstring UninsExePathForProduct(const std::wstring& productCode, const std::
     return {};
 }
 
-// Graphics MSI keeps Windows Installer ownership, but its ARP Change action
+// Add-on MSI keeps Windows Installer ownership, but its ARP Change action
 // opens the trusted product-aware controller, not a UI-less msiexec /i run.
-static bool PatchResourcesMaintenance(const wchar_t* productCode=kProductOpenGlassResourcesX64,bool is64=true) {
+static bool PatchAddonMaintenance(const wchar_t* productCode,bool is64) {
     std::wstring detail;
     if(!IsProductInstalled(productCode)||
        CheckProductContexts(productCode,detail)!=ProductPathCheck::Safe)return false;
@@ -319,8 +296,8 @@ static bool PatchResourcesMaintenance(const wchar_t* productCode=kProductOpenGla
 // и снимаем WindowsInstaller, чтобы Параметры Windows вызывали наш WebView2-деинсталлятор.
 bool PatchArpUninstallString(const std::wstring& productCode, const std::wstring& installDir) noexcept {
     try {
-        if(_wcsicmp(productCode.c_str(),kProductSymbolsX64)==0)return PatchResourcesMaintenance(kProductSymbolsX64,true);
-        if(_wcsicmp(productCode.c_str(),kProductSymbolsX86)==0)return PatchResourcesMaintenance(kProductSymbolsX86,false);
+        if(_wcsicmp(productCode.c_str(),kProductSymbolsX64)==0)return PatchAddonMaintenance(kProductSymbolsX64,true);
+        if(_wcsicmp(productCode.c_str(),kProductSymbolsX86)==0)return PatchAddonMaintenance(kProductSymbolsX86,false);
         bool managed=false;
         for(const auto* code:{kProductPlatformX64,kProductPlatformX86,kProductSettingsX64,kProductSettingsX86,
             kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass,kProductSecureUxThemeX64,kProductSecureUxThemeX86})
@@ -502,11 +479,10 @@ bool RefreshManagedArp(const std::wstring& x64Dir,const std::wstring& x86Dir,con
             }
         }
         for(const auto* code:{kProductSymbolsX64,kProductSymbolsX86}) {
-            if(IsProductInstalled(code))ok=PatchResourcesMaintenance(code,code==kProductSymbolsX64)&&ok;
+            if(IsProductInstalled(code))ok=PatchAddonMaintenance(code,code==kProductSymbolsX64)&&ok;
             else RemoveOrphanUninstallEntry(code);
         }
-        if(IsProductInstalled(kProductOpenGlassResourcesX64))ok=PatchResourcesMaintenance()&&ok;
-        else RemoveOrphanUninstallEntry(kProductOpenGlassResourcesX64);
+        RemoveOrphanUninstallEntry(kLegacyOpenGlassResourcesX64);
         ok=RefreshOpenGlassFileArp(openGlassDir)&&ok;
         ok=PatchOfficialOpenGlassMaintenance()&&ok;
         GlassAppsNotification::Changed();

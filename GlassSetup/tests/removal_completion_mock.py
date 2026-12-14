@@ -41,12 +41,13 @@ bool Publish(int,const Blob* blobs,std::size_t count,unsigned,std::wstring*,std:
  ++publishes;for(std::size_t i=0;i<count;++i)published.emplace_back(blobs[i].name);return publishOk;
 }
 }
+namespace GlassLegacyResourcesCleanup {unsigned calls=0;bool Run(){++calls;return true;}}
 namespace GlassInstallMsi {
 bool RefreshManagedArp(const std::wstring&,const std::wstring&,const std::wstring&){++arps;return arpOk;}
 }
 struct InstallEngine {
  GlassProducts::Selection selection_;
- bool mixedOpenGlass_=false,suppressHostLaunch_=false;struct {std::wstring workspaceDir;} officialResourcesRollback_;bool scanNativeX64_=true;int instance_=0,warnings=0;
+ bool mixedOpenGlass_=false;bool scanNativeX64_=true;int instance_=0,warnings=0;
  std::wstring tempDir_=L"temp",x64Dir_,x86Dir_,openGlassDir_;
  void AddFinishWarning(const std::wstring& title,const std::wstring&){++warnings;warningTitles.push_back(title);}
  void LaunchSelectedProducts() noexcept;
@@ -90,7 +91,7 @@ int main(){
   assert(publishes==0&&arps==1&&e.warnings==1);}
  // Mixed apply/remove keeps the existing source filtering and cache publication.
  {Reset();InstallEngine e;e.selection_=Removal(1);e.selection_.settings32=true;e.LaunchSelectedProducts();
-  assert(publishes==1&&published.size()==7);for(const auto& name:published)assert(name!=L"Glass-x64.msi");}
+  assert(publishes==1&&published.size()==6);for(const auto& name:published)assert(name!=L"Glass-x64.msi");}
  auto platform=Removal(0);platform.platform64=true;assert(NeedsHostLaunch(platform,existing));
  auto og=Removal(0);og.openGlass=true;assert(NeedsHostLaunch(og,existing)); // 2026-11-27: запуск при обновлении разрешён (сторож DWM)
  assert(NeedsHostLaunch(og,fresh));

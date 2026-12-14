@@ -69,8 +69,8 @@ namespace GlassInstallLog { template<class... T>void LineFormat(const wchar_t*,T
 namespace GlassInstallMsi {
  constexpr const wchar_t* kProductSymbolsX64=L"symbols64",*kProductSymbolsX86=L"symbols32";
 
- constexpr wchar_t kProductPlatformX64[]=L"p64",kProductPlatformX86[]=L"p86",kProductSettingsX64[]=L"gs64",
-  kProductSettingsX86[]=L"gs86",kProductSecureUxThemeX64[]=L"sut64",kProductSecureUxThemeX86[]=L"sut86",kProductOpenGlassResourcesX64[]=L"res",kProductOpenGlass[]=L"og",kLegacyPlatformX64[]=L"old64",
+  constexpr wchar_t kProductPlatformX64[]=L"p64",kProductPlatformX86[]=L"p86",kProductSettingsX64[]=L"gs64",
+  kProductSettingsX86[]=L"gs86",kProductSecureUxThemeX64[]=L"sut64",kProductSecureUxThemeX86[]=L"sut86",kProductOpenGlass[]=L"og",kLegacyPlatformX64[]=L"old64",
   kLegacyPlatformX86[]=L"old86",kLegacyOpenGlass[]=L"oldog";
  enum class ProductPathCheck {Safe,OutsideRoot,Unverifiable,Cancelled};
  ProductPathCheck CheckProductFileRoots(const wchar_t*,const std::wstring&,const std::wstring&,std::wstring&){return ProductPathCheck::Safe;}
@@ -122,12 +122,12 @@ int main(){
  {reset();SessionState s;fake.settingReparse=true;
   assert(!ExecuteRollback(s,nullptr,RestoreScope::SettingsX64));assert(s.copyError==ERROR_NOT_SUPPORTED && fake.copies.empty());}
  {reset();SessionState s;s.productMask=64;s.backupX64=s.backupX86=s.backupOpenGlass=L"";
-  s.backupResources=L"graphics-backup";
+  s.backupSymbols64=L"symbols-backup";
   assert(ExecuteRollback(s,nullptr,RestoreScope::AllProducts));
-  assert(fake.copies==std::vector<std::wstring>{L"graphics-backup -> resources"});}
- {reset();SessionState s;s.backupResources=L"graphics-backup";s.productMask=4;
+  assert(fake.copies==std::vector<std::wstring>{L"symbols-backup -> root64"});}
+ {reset();SessionState s;s.backupSymbols64=L"symbols-backup";s.productMask=4;
   assert(ExecuteRollback(s,nullptr,RestoreScope::SettingsX64));
-  for(const auto& copy:fake.copies)assert(copy.find(L"graphics-backup")==std::wstring::npos);}
+  for(const auto& copy:fake.copies)assert(copy.find(L"symbols-backup")==std::wstring::npos);}
  {reset();SessionState s;assert(ExecuteRollback(s,nullptr,RestoreScope::AllProducts));
   assert(fake.copies.size()==3 && fake.registryCalls==1);}
  {reset();SessionState s;fake.otherFilesLocked=true;assert(!ExecuteRollback(s,nullptr,RestoreScope::AllProducts));

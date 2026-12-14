@@ -43,7 +43,7 @@ print('NOTE: no Windows compilation, SVG.NET render, WIC or DWM runtime exercise
 
 # Unified vector sources retain the exact geometry/alpha of the former Dark asset.
 ns = '{http://www.w3.org/2000/svg}'
-assets = root / 'OpenGlass/Resources/GlassReflection/Pattern'
+assets = root / 'Resources/GlassReflection/Pattern'
 assert all(path.suffix.lower() == '.svg' for path in assets.iterdir() if path.is_file())
 assert not list(assets.glob('*_Dark.*')) and not list(assets.glob('*_Lite.*'))
 for name in ('SilkWave', 'FoldedVeil', 'PrismGlints', 'LiquidCaustics'):
@@ -69,7 +69,7 @@ print('PASS: single SVG source per composition complies with renderer profile; c
 # (element/attribute allowlists, 256 KiB, 512 nodes, viewBox) so unsupported markup
 # such as <use> never reaches GlassSettings.
 svg_ns = '{http://www.w3.org/2000/svg}'
-for svg in sorted((root / 'OpenGlass/Resources/GlassReflection/Pattern').glob('*.svg')):
+for svg in sorted((root / 'Resources/GlassReflection/Pattern').glob('*.svg')):
     data = svg.read_bytes()
     assert len(data) <= 262144, f'{svg.name}: {len(data)} bytes > 256 KiB'
     tree = ET.parse(svg)

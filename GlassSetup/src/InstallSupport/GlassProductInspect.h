@@ -67,9 +67,6 @@ struct Report {
     bool catalogTransport = false;
     bool openGlassRetiredMsi = false, openGlassRetiredReceipt = false;
     ProductReport og;
-    // Graphics MSI inventory is independent of upstream OG, its files/services.
-    ProductReport openGlassResources;
-    bool openGlassResourcesPrerequisite = false;
 };
 
 struct Inputs {
