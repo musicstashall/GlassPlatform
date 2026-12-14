@@ -26,8 +26,8 @@ namespace GlassSettingsNative::AtlasPreview
 	// конфликтующие с TMT_ATLASRECT/TMT_SIZINGMARGINS из этого заголовка).
 	constexpr int TMT_DISKSTREAM = 213;
 
-	// Preview собирается только из частей активной (focused) рамки DWMWindow (Win10/11).
-	// Не использовать INACTIVE/SHADOW/DARK/SQUEEGEE/SMALL* part ID.
+	// Preview собирается из частей активной (focused) рамки и активных теней DWMWindow (Win10/11).
+	// Не использовать INACTIVE/DARK/SQUEEGEE/SMALL* part ID.
 	constexpr bool ActiveFrameOnly = true;
 
 	// Карта частей класса DWMWindow (схема aerolite / Win10 layout, части 1–91).
@@ -39,6 +39,12 @@ namespace GlassSettingsNative::AtlasPreview
 	constexpr int DWMW_FRAMERIGHT = 33;
 	constexpr int DWMW_FRAMETOP_ACTIVE = 46;
 	constexpr int DWMW_FRAMETOP_INACTIVE = 44;
+
+	// Тени активной рамки (uDWM PartShadowBottom / Left / Right / Top)
+	constexpr int DWMW_SHADOW_BOTTOM = 2;
+	constexpr int DWMW_SHADOW_LEFT = 32;
+	constexpr int DWMW_SHADOW_RIGHT = 34;
+	constexpr int DWMW_SHADOW_TOP = 47;
 
 	// Кнопки заголовка DWMWindow (схема Win10/11, подтверждено по uDWM CreateNCButtons /
 	// UpdateButtonVisuals):

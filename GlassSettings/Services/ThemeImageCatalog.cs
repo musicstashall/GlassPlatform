@@ -55,8 +55,8 @@ public static class ThemeImageCatalog
         Path.Combine("Resources", "Atlas Theme"),
     ];
 
-    public const uint AtlasPreviewWidth = 170;
-    public const uint AtlasPreviewHeight = 38;
+    public const uint AtlasPreviewWidth = 204;
+    public const uint AtlasPreviewHeight = 100;
 
     /// <summary>Альфа слоя отражения в миниатюрах коллекции атласов (native percent).</summary>
     public const uint CatalogAtlasReflectionAlphaPercent = 100;

@@ -682,26 +682,26 @@ namespace GlassSettingsNative::AtlasPreview
 		};
 
 		// В скруглённых Aero-атласах (Windows Vista Aero, Windows 7 Aero, Rounded Corners)
-		// пиксели TOPFRAME снаружи скруглённого угла содержат запечённую полупрозрачную
-		// тёмную тень окна (R=G=B=0, A=37..146). На живом окне DWM она переходит в части
-		// SHADOW (32/34/47), а в прямоугольном превью без внешней тени образует тёмные
-		// прямые уголки за скруглением.
+		// пиксели TOPFRAME / FRAMEBOTTOM снаружи скруглённого угла содержат запечённую
+		// полупрозрачную тёмную тень окна (R=G=B=0, A=37..146), а в Windows 7 Basic —
+		// прозрачный уголок (A=0). На живом окне DWM подложка стекла и отражение обрезаны
+		// по скруглённой дуге, поэтому за дугой лежит чистая тень (переходящая в SHADOW_*).
 		//
 		// Детектор активируется ТОЛЬКО когда угловой пиксель существенно прозрачнее
 		// прямой внешней грани (cornerA < 80% edgeA) — квадратные темы (cornerA == edgeA)
-		// гарантированно не затрагиваются. Для скруглённых тем с уже прозрачным углом
-		// (Windows 7 Basic: cornerA == 0) маска убирает 1px слой отражения под этим углом.
+		// гарантированно не затрагиваются.
 		CornerCutMask DetectRoundedCornerShadowCuts(
 			const BYTE* atlasBuffer,
 			UINT atlasWidth,
 			UINT atlasHeight,
 			UINT atlasStride,
-			const RECT& topRect,
-			bool isRight) noexcept
+			const RECT& stripRect,
+			bool isRight,
+			bool isBottom) noexcept
 		{
 			CornerCutMask mask{};
-			const int tw = RectWidth(topRect);
-			const int th = RectHeight(topRect);
+			const int tw = RectWidth(stripRect);
+			const int th = RectHeight(stripRect);
 			if (tw < 6 || th < 4 || atlasWidth == 0 || atlasHeight == 0)
 				return mask;
 
@@ -714,15 +714,18 @@ namespace GlassSettingsNative::AtlasPreview
 				return (off + 3 < atlasSize) ? (atlasBuffer + off) : nullptr;
 			};
 
-			const BYTE* topMid = samplePixel(topRect.left + tw / 2, topRect.top);
-			const int sideY = topRect.top + MinInt(th - 1, MaxInt(4, th / 2));
-			const int edgeX = isRight ? (topRect.right - 1) : topRect.left;
+			const int edgeY = isBottom ? (stripRect.bottom - 1) : stripRect.top;
+			const int sideY = isBottom
+				? (stripRect.bottom - 1 - MinInt(th - 1, MaxInt(3, th / 2)))
+				: (stripRect.top + MinInt(th - 1, MaxInt(4, th / 2)));
+			const int edgeX = isRight ? (stripRect.right - 1) : stripRect.left;
+			const BYTE* midEdge = samplePixel(stripRect.left + tw / 2, edgeY);
 			const BYTE* sideMid = samplePixel(edgeX, sideY);
-			const BYTE* cornerPx = samplePixel(edgeX, topRect.top);
-			if (!topMid || !sideMid || !cornerPx)
+			const BYTE* cornerPx = samplePixel(edgeX, edgeY);
+			if (!midEdge || !sideMid || !cornerPx)
 				return mask;
 
-			const int edgeA = MinInt(topMid[3], sideMid[3]);
+			const int edgeA = MinInt(midEdge[3], sideMid[3]);
 			if (edgeA < 32)
 				return mask;
 
@@ -737,11 +740,11 @@ namespace GlassSettingsNative::AtlasPreview
 			int prevCut = maxScanX;
 			for (int dy = 0; dy < maxScanY; ++dy)
 			{
+				const int y = isBottom ? (stripRect.bottom - 1 - dy) : (stripRect.top + dy);
 				int cut = 0;
 				for (int dx = 0; dx < prevCut; ++dx)
 				{
-					const int x = isRight ? (topRect.right - 1 - dx) : (topRect.left + dx);
-					const int y = topRect.top + dy;
+					const int x = isRight ? (stripRect.right - 1 - dx) : (stripRect.left + dx);
 					const BYTE* p = samplePixel(x, y);
 					if (!p)
 						break;
@@ -751,9 +754,10 @@ namespace GlassSettingsNative::AtlasPreview
 
 					// Если внутренний сосед (по X или Y) уже яркий — текущий пиксель является
 					// 1px тёмной окантовкой самой скруглённой дуги: сохраняем его.
-					const int xIn = isRight ? (topRect.right - 1 - (dx + 1)) : (topRect.left + (dx + 1));
+					const int xIn = isRight ? (stripRect.right - 1 - (dx + 1)) : (stripRect.left + dx + 1);
+					const int yIn = isBottom ? (stripRect.bottom - 1 - (dy + 1)) : (stripRect.top + dy + 1);
 					const BYTE* pInX = (dx + 1 < tw) ? samplePixel(xIn, y) : nullptr;
-					const BYTE* pInY = (dy + 1 < th) ? samplePixel(x, y + 1) : nullptr;
+					const BYTE* pInY = (dy + 1 < th) ? samplePixel(x, yIn) : nullptr;
 					if ((pInX && PremulPixelLuma(pInX) >= 60) || (pInY && PremulPixelLuma(pInY) >= 60))
 						break;
 
@@ -772,23 +776,29 @@ namespace GlassSettingsNative::AtlasPreview
 		HRESULT ClearRoundedCornerMask(
 			IWICBitmap* preview,
 			const CornerCutMask& mask,
+			int winL,
+			int winT,
+			int winR,
+			int winB,
 			int srcCapWidth,
 			int dstBorderWidth,
-			int captionHeight,
-			bool isRight) noexcept
+			bool isRight,
+			bool isBottom) noexcept
 		{
-			if (mask.rowCount <= 0 || dstBorderWidth <= 0 || captionHeight <= 0)
+			const int winW = winR - winL;
+			const int winH = winB - winT;
+			if (mask.rowCount <= 0 || dstBorderWidth <= 0 || winW <= 0 || winH <= 0)
 				return S_OK;
 
 			UINT previewW{}, previewH{};
 			RETURN_IF_FAILED(preview->GetSize(&previewW, &previewH));
 			const int outW = static_cast<int>(previewW);
 			const int outH = static_cast<int>(previewH);
-			const int rows = MinInt(mask.rowCount, MinInt(captionHeight, outH));
-			if (rows <= 0 || outW <= 0)
+			const int rows = MinInt(mask.rowCount, winH);
+			if (rows <= 0 || outW <= 0 || outH <= 0)
 				return S_OK;
 
-			WICRect lockRect{ 0, 0, outW, rows };
+			WICRect lockRect{ 0, 0, outW, outH };
 			wil::com_ptr<IWICBitmapLock> lock;
 			RETURN_IF_FAILED(preview->Lock(&lockRect, WICBitmapLockWrite, lock.put()));
 
@@ -798,10 +808,14 @@ namespace GlassSettingsNative::AtlasPreview
 			RETURN_IF_FAILED(lock->GetStride(&dstStride));
 			RETURN_IF_FAILED(lock->GetDataPointer(&dstBufferSize, &dstBuffer));
 
-			const int maxCutX = MinInt(dstBorderWidth, outW / 2);
-			for (int y = 0; y < rows; ++y)
+			const int maxCutX = MinInt(dstBorderWidth, winW / 2);
+			for (int dy = 0; dy < rows; ++dy)
 			{
-				int cut = mask.cuts[y];
+				const int y = isBottom ? (winB - 1 - dy) : (winT + dy);
+				if (y < 0 || y >= outH)
+					continue;
+
+				int cut = mask.cuts[dy];
 				if (srcCapWidth > 0 && dstBorderWidth < srcCapWidth)
 					cut = (cut * dstBorderWidth + srcCapWidth / 2) / srcCapWidth;
 				cut = ClampInt(cut, 0, maxCutX);
@@ -809,9 +823,11 @@ namespace GlassSettingsNative::AtlasPreview
 				BYTE* row = dstBuffer + static_cast<size_t>(y) * dstStride;
 				for (int dx = 0; dx < cut; ++dx)
 				{
-					const int x = isRight ? (outW - 1 - dx) : dx;
+					const int x = isRight ? (winR - 1 - dx) : (winL + dx);
+					if (x < 0 || x >= outW)
+						continue;
 					const size_t off = static_cast<size_t>(x) * 4;
-					if (off + 3 < dstBufferSize)
+					if (static_cast<size_t>(y) * dstStride + off + 3 < dstBufferSize)
 					{
 						row[off] = 0;
 						row[off + 1] = 0;
@@ -824,148 +840,574 @@ namespace GlassSettingsNative::AtlasPreview
 			return S_OK;
 		}
 
-		// Отрисовка рамки окна по алгоритму uDWM (CTopLevelWindow::GetNCAreaHelper +
+		// Для скруглённых атласов, у которых угловой пиксель рамки прозрачен (A=0, без запечённой
+		// угловой тени — например Windows 7 Basic), но вокруг окна есть части SHADOW_*,
+		// заполняет оставшийся A=0 уголок плавным продолжением соседних пикселей тени.
+		HRESULT FillTransparentCornerShadowNotches(
+			IWICBitmap* preview,
+			const CornerCutMask& mask,
+			int winL,
+			int winT,
+			int winR,
+			int winB,
+			int srcCapWidth,
+			int dstBorderWidth,
+			bool isRight,
+			bool isBottom) noexcept
+		{
+			const int winW = winR - winL;
+			const int winH = winB - winT;
+			if (mask.rowCount <= 0 || dstBorderWidth <= 0 || winW <= 0 || winH <= 0)
+				return S_OK;
+
+			UINT previewW{}, previewH{};
+			RETURN_IF_FAILED(preview->GetSize(&previewW, &previewH));
+			const int outW = static_cast<int>(previewW);
+			const int outH = static_cast<int>(previewH);
+			const int rows = MinInt(mask.rowCount, winH);
+			if (rows <= 0 || outW <= 0 || outH <= 0)
+				return S_OK;
+
+			WICRect lockRect{ 0, 0, outW, outH };
+			wil::com_ptr<IWICBitmapLock> lock;
+			RETURN_IF_FAILED(preview->Lock(&lockRect, WICBitmapLockWrite, lock.put()));
+
+			UINT dstStride{};
+			UINT dstBufferSize{};
+			BYTE* dstBuffer{};
+			RETURN_IF_FAILED(lock->GetStride(&dstStride));
+			RETURN_IF_FAILED(lock->GetDataPointer(&dstBufferSize, &dstBuffer));
+
+			const auto getPx = [&](int x, int y) noexcept -> BYTE*
+			{
+				if (x < 0 || y < 0 || x >= outW || y >= outH)
+					return nullptr;
+				const size_t off = static_cast<size_t>(y) * dstStride + static_cast<size_t>(x) * 4;
+				return (off + 3 < dstBufferSize) ? (dstBuffer + off) : nullptr;
+			};
+
+			const int outSideX = isRight ? winR : (winL - 1);
+			const int outVertY = isBottom ? winB : (winT - 1);
+			const int maxCutX = MinInt(dstBorderWidth, winW / 2);
+
+			for (int dy = 0; dy < rows; ++dy)
+			{
+				const int y = isBottom ? (winB - 1 - dy) : (winT + dy);
+				int cut = mask.cuts[dy];
+				if (srcCapWidth > 0 && dstBorderWidth < srcCapWidth)
+					cut = (cut * dstBorderWidth + srcCapWidth / 2) / srcCapWidth;
+				cut = ClampInt(cut, 0, maxCutX);
+
+				for (int dx = 0; dx < cut; ++dx)
+				{
+					const int x = isRight ? (winR - 1 - dx) : (winL + dx);
+					BYTE* px = getPx(x, y);
+					if (!px || px[3] != 0)
+						continue;
+
+					const BYTE* pSide = getPx(outSideX, y);
+					const BYTE* pVert = getPx(x, outVertY);
+					const bool hasSide = pSide && pSide[3] > 0;
+					const bool hasVert = pVert && pVert[3] > 0;
+					if (hasSide && hasVert)
+					{
+						px[0] = static_cast<BYTE>((static_cast<int>(pSide[0]) + pVert[0] + 1) / 2);
+						px[1] = static_cast<BYTE>((static_cast<int>(pSide[1]) + pVert[1] + 1) / 2);
+						px[2] = static_cast<BYTE>((static_cast<int>(pSide[2]) + pVert[2] + 1) / 2);
+						px[3] = static_cast<BYTE>((static_cast<int>(pSide[3]) + pVert[3] + 1) / 2);
+					}
+					else if (hasSide)
+					{
+						px[0] = pSide[0]; px[1] = pSide[1]; px[2] = pSide[2]; px[3] = pSide[3];
+					}
+					else if (hasVert)
+					{
+						px[0] = pVert[0]; px[1] = pVert[1]; px[2] = pVert[2]; px[3] = pVert[3];
+					}
+				}
+			}
+
+			return S_OK;
+		}
+
+		// Заливка «стекла» строго внутри области окна [winL..winR, winT..winB].
+		// Цвет соответствует PreviewGlassFillBrush (#59AECCE6) в Resources/PreviewBrushes.xaml.
+		HRESULT FillGlassSubstrate(
+			IWICBitmap* preview,
+			int winL,
+			int winT,
+			int winR,
+			int winB) noexcept
+		{
+			UINT previewW{}, previewH{};
+			RETURN_IF_FAILED(preview->GetSize(&previewW, &previewH));
+
+			const int x0 = MaxInt(0, winL);
+			const int y0 = MaxInt(0, winT);
+			const int x1 = MinInt(static_cast<int>(previewW), winR);
+			const int y1 = MinInt(static_cast<int>(previewH), winB);
+			if (x0 >= x1 || y0 >= y1)
+				return S_OK;
+
+			WICRect lockRect{ x0, y0, x1 - x0, y1 - y0 };
+			wil::com_ptr<IWICBitmapLock> lock;
+			RETURN_IF_FAILED(preview->Lock(&lockRect, WICBitmapLockWrite, lock.put()));
+
+			UINT dstStride{};
+			UINT dstBufferSize{};
+			BYTE* dstBuffer{};
+			RETURN_IF_FAILED(lock->GetStride(&dstStride));
+			RETURN_IF_FAILED(lock->GetDataPointer(&dstBufferSize, &dstBuffer));
+
+			// #59AECCE6 в premultiplied 32bppPBGRA (B, G, R, A).
+			constexpr BYTE kA = 0x59;
+			constexpr BYTE kR = static_cast<BYTE>((0xAE * kA + 127) / 255);
+			constexpr BYTE kG = static_cast<BYTE>((0xCC * kA + 127) / 255);
+			constexpr BYTE kB = static_cast<BYTE>((0xE6 * kA + 127) / 255);
+
+			const int w = x1 - x0;
+			const int h = y1 - y0;
+			for (int y = 0; y < h; ++y)
+			{
+				BYTE* row = dstBuffer + static_cast<size_t>(y) * dstStride;
+				for (int x = 0; x < w; ++x)
+				{
+					const size_t off = static_cast<size_t>(x) * 4;
+					if (static_cast<size_t>(y) * dstStride + off + 3 < dstBufferSize)
+					{
+						row[off] = kB;
+						row[off + 1] = kG;
+						row[off + 2] = kR;
+						row[off + 3] = kA;
+					}
+				}
+			}
+
+			return S_OK;
+		}
+
+		enum class ShadowSide
+		{
+			Left,
+			Right,
+			Top,
+			Bottom
+		};
+
+		// Измеряет видимую толщину тени (от грани окна наружу, alpha >= threshold),
+		// чтобы невидимые пустые поля по краям PNG (например в Windows 10) не съедали холст.
+		int MeasureShadowVisibleExtent(
+			const BYTE* atlas,
+			UINT atlasW,
+			UINT atlasH,
+			UINT atlasStride,
+			const RECT& r,
+			ShadowSide side,
+			BYTE threshold = 2) noexcept
+		{
+			const int l = MaxInt(0, r.left);
+			const int t = MaxInt(0, r.top);
+			const int rr = MinInt(static_cast<int>(atlasW), r.right);
+			const int bb = MinInt(static_cast<int>(atlasH), r.bottom);
+			if (rr <= l || bb <= t)
+				return 0;
+
+			const auto atlasSize = static_cast<size_t>(atlasStride) * atlasH;
+			const auto alphaAt = [&](int x, int y) noexcept -> BYTE
+			{
+				const size_t off = static_cast<size_t>(y) * atlasStride + static_cast<size_t>(x) * 4 + 3;
+				return off < atlasSize ? atlas[off] : 0;
+			};
+
+			switch (side)
+			{
+			case ShadowSide::Left:
+				for (int x = l; x < rr; ++x)
+				{
+					for (int y = t; y < bb; ++y)
+					{
+						if (alphaAt(x, y) >= threshold)
+							return rr - x;
+					}
+				}
+				return 0;
+
+			case ShadowSide::Right:
+				for (int x = rr - 1; x >= l; --x)
+				{
+					for (int y = t; y < bb; ++y)
+					{
+						if (alphaAt(x, y) >= threshold)
+							return (x - l) + 1;
+					}
+				}
+				return 0;
+
+			case ShadowSide::Top:
+				for (int y = t; y < bb; ++y)
+				{
+					for (int x = l; x < rr; ++x)
+					{
+						if (alphaAt(x, y) >= threshold)
+							return bb - y;
+					}
+				}
+				return 0;
+
+			case ShadowSide::Bottom:
+				for (int y = bb - 1; y >= t; --y)
+				{
+					for (int x = l; x < rr; ++x)
+					{
+						if (alphaAt(x, y) >= threshold)
+							return (y - t) + 1;
+					}
+				}
+				return 0;
+			}
+			return 0;
+		}
+
+		// Отрисовка горизонтальной полосы тени (SHADOW_TOP / SHADOW_BOTTOM) с точным
+		// выравниванием угловых сегментов относительно [winL, winR]:
+		//  • левый угловой сегмент [nomL - srcL .. nomL] -> [winL - dstL .. winL];
+		//  • центральная полоса [nomL .. sw - nomR] -> [winL .. winR] (9-grid с остаточными 3601);
+		//  • правый угловой сегмент [sw - nomR .. sw - nomR + srcR] -> [winR .. winR + dstR].
+		// При 1:1 (srcL == dstL == nomL, srcR == dstR == nomR) попиксельно совпадает с uDWM.
+		HRESULT DrawHorizontalShadowStrip(
+			IWICBitmap* preview,
+			const BYTE* atlasBuffer,
+			UINT atlasWidth,
+			UINT atlasHeight,
+			UINT atlasStride,
+			const RECT& srcStrip,
+			const ThemeMargins& stripSizing,
+			int nomL,
+			int nomR,
+			int srcL,
+			int srcR,
+			int dstL,
+			int dstR,
+			int winL,
+			int winR,
+			int dstY,
+			int dstH) noexcept
+		{
+			const int sw = RectWidth(srcStrip);
+			const int sh = RectHeight(srcStrip);
+			const int winW = winR - winL;
+			if (sw <= 0 || sh <= 0 || dstH <= 0 || winW <= 0)
+				return S_OK;
+
+			if (nomL + nomR < sw)
+			{
+				if (srcL > 0 && dstL > 0)
+				{
+					const RECT leftSrc{
+						srcStrip.left + MaxInt(0, nomL - srcL),
+						srcStrip.top,
+						srcStrip.left + nomL,
+						srcStrip.bottom
+					};
+					RETURN_IF_FAILED(BlitStretch(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						leftSrc, winL - dstL, dstY, dstL, dstH));
+				}
+
+				const RECT midSrc{
+					srcStrip.left + nomL,
+					srcStrip.top,
+					srcStrip.right - nomR,
+					srcStrip.bottom
+				};
+				const ThemeMargins midMargins{
+					MaxInt(0, stripSizing.cxLeftWidth - nomL),
+					MaxInt(0, stripSizing.cxRightWidth - nomR),
+					stripSizing.cyTopHeight,
+					stripSizing.cyBottomHeight
+				};
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					midSrc, midMargins, winL, dstY, winW, dstH));
+
+				if (srcR > 0 && dstR > 0)
+				{
+					const RECT rightSrc{
+						srcStrip.right - nomR,
+						srcStrip.top,
+						MinInt(srcStrip.right, srcStrip.right - nomR + srcR),
+						srcStrip.bottom
+					};
+					RETURN_IF_FAILED(BlitStretch(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						rightSrc, winR, dstY, dstR, dstH));
+				}
+				return S_OK;
+			}
+
+			return BlitNineGrid(
+				preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+				srcStrip, stripSizing,
+				winL - dstL, dstY, winW + dstL + dstR, dstH);
+		}
+
+		// Отрисовка 4 частей тени окна по алгоритму uDWM (CTopLevelWindow::UpdatePinnedParts):
+		//  • SHADOW_LEFT  (32) — [winL - dstL, winT, winL, winB];
+		//  • SHADOW_RIGHT (34) — [winR, winT, winR + dstR, winB];
+		//  • SHADOW_TOP   (47) — [winL - dstL, winT - dstT, winR + dstR, winT];
+		//  • SHADOW_BOT   (2)  — [winL - dstL, winB, winR + dstR, winB + dstB].
+		// Когда хватает места (use >= vis), тень рисуется 1:1 по номинальному размеру
+		// (невидимое поле за границей холста мягко отсекается в BlitStretch).
+		// На тесных холстах (например 220×72 в каскаде «Стилизации») видимая полоса тени
+		// плавно сжимается в отведённый отступ без обрыва градиента.
+		HRESULT DrawWindowShadows(
+			IWICBitmap* preview,
+			const BYTE* atlasBuffer,
+			UINT atlasWidth,
+			UINT atlasHeight,
+			UINT atlasStride,
+			const MarginsMap& margins,
+			const std::optional<ResolvedPart>& shLeftPart,
+			const std::optional<ResolvedPart>& shRightPart,
+			const std::optional<ResolvedPart>& shTopPart,
+			const std::optional<ResolvedPart>& shBotPart,
+			const RECT& shLeftRect,
+			const RECT& shRightRect,
+			const RECT& shTopRect,
+			const RECT& shBotRect,
+			int visL,
+			int visR,
+			int visT,
+			int visB,
+			int useL,
+			int useR,
+			int useT,
+			int useB,
+			int winL,
+			int winT,
+			int winR,
+			int winB) noexcept
+		{
+			const int winH = winB - winT;
+			if (winR <= winL || winH <= 0)
+				return S_OK;
+
+			const int nomL = RectWidth(shLeftRect);
+			const int nomR = RectWidth(shRightRect);
+			const int nomT = RectHeight(shTopRect);
+			const int nomB = RectHeight(shBotRect);
+
+			const auto resolveSide = [](int nom, int vis, int use, int& outSrc, int& outDst) noexcept
+			{
+				if (nom <= 0 || vis <= 0 || use <= 0)
+				{
+					outSrc = 0;
+					outDst = 0;
+					return;
+				}
+				if (use >= vis)
+				{
+					outSrc = nom;
+					outDst = nom;
+				}
+				else
+				{
+					outSrc = vis;
+					outDst = use;
+				}
+			};
+
+			int srcL{}, dstL{}, srcR{}, dstR{}, srcT{}, dstT{}, srcB{}, dstB{};
+			resolveSide(nomL, visL, useL, srcL, dstL);
+			resolveSide(nomR, visR, useR, srcR, dstR);
+			resolveSide(nomT, visT, useT, srcT, dstT);
+			resolveSide(nomB, visB, useB, srcB, dstB);
+
+			if (dstL > 0 && shLeftPart && RectHeight(shLeftRect) > 0)
+			{
+				const ThemeMargins m = GetMarginsOrZero(margins, shLeftPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS);
+				const RECT sr{ shLeftRect.right - srcL, shLeftRect.top, shLeftRect.right, shLeftRect.bottom };
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					sr, m, winL - dstL, winT, dstL, winH));
+			}
+
+			if (dstR > 0 && shRightPart && RectHeight(shRightRect) > 0)
+			{
+				const ThemeMargins m = GetMarginsOrZero(margins, shRightPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS);
+				const RECT sr{ shRightRect.left, shRightRect.top, shRightRect.left + srcR, shRightRect.bottom };
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					sr, m, winR, winT, dstR, winH));
+			}
+
+			if (dstT > 0 && shTopPart && RectWidth(shTopRect) > 0)
+			{
+				const ThemeMargins m = GetMarginsOrZero(margins, shTopPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS);
+				const RECT sr{ shTopRect.left, shTopRect.bottom - srcT, shTopRect.right, shTopRect.bottom };
+				RETURN_IF_FAILED(DrawHorizontalShadowStrip(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					sr, m, nomL, nomR, srcL, srcR, dstL, dstR,
+					winL, winR, winT - dstT, dstT));
+			}
+
+			if (dstB > 0 && shBotPart && RectWidth(shBotRect) > 0)
+			{
+				const ThemeMargins m = GetMarginsOrZero(margins, shBotPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS);
+				const RECT sr{ shBotRect.left, shBotRect.top, shBotRect.right, shBotRect.top + srcB };
+				RETURN_IF_FAILED(DrawHorizontalShadowStrip(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					sr, m, nomL, nomR, srcL, srcR, dstL, dstR,
+					winL, winR, winB, dstB));
+			}
+
+			return S_OK;
+		}
+
+		// Отрисовка горизонтальной полосы рамки (TOPFRAME или FRAMEBOTTOM) по uDWM
+		// GetNCAreaHorizontalStripHelper: разбиение по cxCap на левый угол, центр и правый угол.
+		HRESULT DrawHorizontalFrameStrip(
+			IWICBitmap* preview,
+			const BYTE* atlasBuffer,
+			UINT atlasWidth,
+			UINT atlasHeight,
+			UINT atlasStride,
+			const RECT& stripRect,
+			const ThemeMargins& stripSizing,
+			const ThemeMargins& leftSizing,
+			const ThemeMargins& rightSizing,
+			int cxCap,
+			int cxLeft,
+			int cxRight,
+			int winL,
+			int winR,
+			int dstY,
+			int dstH) noexcept
+		{
+			const int sw = RectWidth(stripRect);
+			const int sh = RectHeight(stripRect);
+			const int winW = winR - winL;
+			if (sw <= 0 || sh <= 0 || dstH <= 0 || winW <= 0)
+				return S_OK;
+
+			if (cxCap > 0 && cxCap * 2 < sw)
+			{
+				const ThemeMargins leftCornerMargins{
+					leftSizing.cxLeftWidth,
+					leftSizing.cxRightWidth,
+					stripSizing.cyTopHeight,
+					stripSizing.cyBottomHeight
+				};
+				const RECT srcLeft{ stripRect.left, stripRect.top, stripRect.left + cxCap, stripRect.bottom };
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					srcLeft, leftCornerMargins, winL, dstY, cxLeft, dstH));
+
+				const int midSrcW = sw - 2 * cxCap;
+				const int midDstW = winW - cxLeft - cxRight;
+				if (midSrcW > 0 && midDstW > 0)
+				{
+					const ThemeMargins midMargins{
+						MaxInt(0, stripSizing.cxLeftWidth - cxCap),
+						MaxInt(0, stripSizing.cxRightWidth - cxCap),
+						stripSizing.cyTopHeight,
+						stripSizing.cyBottomHeight
+					};
+					const RECT srcMid{
+						stripRect.left + cxCap,
+						stripRect.top,
+						stripRect.right - cxCap,
+						stripRect.bottom
+					};
+					RETURN_IF_FAILED(BlitNineGrid(
+						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+						srcMid, midMargins, winL + cxLeft, dstY, midDstW, dstH));
+				}
+
+				const ThemeMargins rightCornerMargins{
+					rightSizing.cxLeftWidth,
+					rightSizing.cxRightWidth,
+					stripSizing.cyTopHeight,
+					stripSizing.cyBottomHeight
+				};
+				const RECT srcRight{ stripRect.right - cxCap, stripRect.top, stripRect.right, stripRect.bottom };
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					srcRight, rightCornerMargins, winR - cxRight, dstY, cxRight, dstH));
+			}
+			else
+			{
+				RETURN_IF_FAILED(BlitNineGrid(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					stripRect, stripSizing, winL, dstY, winW, dstH));
+			}
+
+			return S_OK;
+		}
+
+		// Отрисовка полной замкнутой рамки окна по алгоритму uDWM (CTopLevelWindow::GetNCAreaHelper +
 		// GetNCAreaHorizontalStripHelper + UpdatePinnedParts):
-		//  • TOPFRAME (46 / fallback 44) режется по cxCap = 3602.cxLeftWidth на
-		//    PartTopLeft, PartTop, PartTopRight;
+		//  • TOPFRAME (46 / fallback 44) и FRAMEBOTTOM (1) режутся по cxCap = TOPFRAME.3602.cxLeftWidth
+		//    на 3 части (левый угол, центральная полоса, правый угол);
 		//  • углы используют горизонтальные 3601 из FRAMELEFT/FRAMERIGHT и вертикальные
-		//    3601 из TOPFRAME;
-		//  • центральная полоса PartTop использует остаточные горизонтальные 3601
-		//    max(0, top.3601 - cxCap), чтобы на узких Win8/Win10-рамках не было дыры слева;
-		//  • ниже заголовка рисуются FRAMELEFT (31) и FRAMERIGHT (33) той же ширины cxLeft/cxRight;
-		//  • для скруглённых углов с запечённой внешней тенью (Vista/Win7 Aero, Rounded Corners)
-		//    пиксели снаружи дуги скругления очищаются в прозрачный (включая слой отражения).
+		//    3601 из TOPFRAME/FRAMEBOTTOM;
+		//  • центральные полосы используют остаточные горизонтальные 3601 max(0, strip.3601 - cxCap);
+		//  • между заголовком и нижней рамкой рисуются FRAMELEFT (31) и FRAMERIGHT (33).
 		HRESULT DrawFrameChrome(
 			IWICBitmap* preview,
 			const BYTE* atlasBuffer,
 			UINT atlasWidth,
 			UINT atlasHeight,
 			UINT atlasStride,
-			const RectMap& rects,
-			const MarginsMap& margins,
-			int outWidth,
-			int outHeight,
+			const RECT& topRect,
+			const RECT& leftRect,
+			const RECT& rightRect,
+			const RECT& botRect,
+			const ThemeMargins& topSizing,
+			const ThemeMargins& leftSizing,
+			const ThemeMargins& rightSizing,
+			const ThemeMargins& botSizing,
+			int cxCapTop,
+			int cxCapBot,
+			int cxLeft,
+			int cxRight,
+			int winL,
+			int winT,
+			int winR,
+			int winB,
 			int captionHeight,
-			int& outLeftBorder,
-			int& outRightBorder) noexcept
+			int cyBottom) noexcept
 		{
-			const auto topPart = ResolveFirstPart(rects, { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE });
-			const auto leftPart = ResolveFirstPart(rects, { DWMW_FRAMELEFT });
-			const auto rightPart = ResolveFirstPart(rects, { DWMW_FRAMERIGHT });
+			RETURN_IF_FAILED(DrawHorizontalFrameStrip(
+				preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+				topRect, topSizing, leftSizing, rightSizing,
+				cxCapTop, cxLeft, cxRight,
+				winL, winR, winT, captionHeight));
 
-			const ThemeMargins topSizing = topPart
-				? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
-				: ThemeMargins{};
-			const ThemeMargins topContent = topPart
-				? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_CONTENTMARGINS)
-				: ThemeMargins{};
-			const ThemeMargins leftSizing = leftPart
-				? GetMarginsOrZero(margins, leftPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
-				: ThemeMargins{};
-			const ThemeMargins rightSizing = rightPart
-				? GetMarginsOrZero(margins, rightPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
-				: ThemeMargins{};
-
-			const RECT topRect = topPart ? GetAtlasStateRect(topPart->rect, kFrameStateCount, 0) : RECT{};
-			const RECT leftRect = leftPart ? GetAtlasStateRect(leftPart->rect, kFrameStateCount, 0) : RECT{};
-			const RECT rightRect = rightPart ? GetAtlasStateRect(rightPart->rect, kFrameStateCount, 0) : RECT{};
-
-			const int maxSideW = MaxInt(1, outWidth / 4);
-			const int rawLeftW = RectWidth(leftRect) > 0
-				? RectWidth(leftRect)
-				: (topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : 6);
-			const int rawRightW = RectWidth(rightRect) > 0 ? RectWidth(rightRect) : rawLeftW;
-			const int cxLeft = ClampInt(rawLeftW, 1, maxSideW);
-			const int cxRight = ClampInt(rawRightW, 1, maxSideW);
-
-			outLeftBorder = cxLeft;
-			outRightBorder = cxRight;
-
-			const int tw = RectWidth(topRect);
-			const int th = RectHeight(topRect);
-			if (tw > 0 && th > 0 && captionHeight > 0)
-			{
-				int cxCap = topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : MinInt(cxLeft, tw / 3);
-				if (cxCap * 2 >= tw)
-					cxCap = MaxInt(0, (tw - 1) / 2);
-
-				if (cxCap > 0)
-				{
-					const ThemeMargins topLeftMargins{
-						leftSizing.cxLeftWidth,
-						leftSizing.cxRightWidth,
-						topSizing.cyTopHeight,
-						topSizing.cyBottomHeight
-					};
-					const RECT srcTopLeft{ topRect.left, topRect.top, topRect.left + cxCap, topRect.bottom };
-					RETURN_IF_FAILED(BlitNineGrid(
-						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						srcTopLeft, topLeftMargins, 0, 0, cxLeft, captionHeight));
-
-					const int midSrcW = tw - 2 * cxCap;
-					const int midDstW = outWidth - cxLeft - cxRight;
-					if (midSrcW > 0 && midDstW > 0)
-					{
-						const ThemeMargins midMargins{
-							MaxInt(0, topSizing.cxLeftWidth - cxCap),
-							MaxInt(0, topSizing.cxRightWidth - cxCap),
-							topSizing.cyTopHeight,
-							topSizing.cyBottomHeight
-						};
-						const RECT srcTopMid{
-							topRect.left + cxCap,
-							topRect.top,
-							topRect.right - cxCap,
-							topRect.bottom
-						};
-						RETURN_IF_FAILED(BlitNineGrid(
-							preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-							srcTopMid, midMargins, cxLeft, 0, midDstW, captionHeight));
-					}
-
-					const ThemeMargins topRightMargins{
-						rightSizing.cxLeftWidth,
-						rightSizing.cxRightWidth,
-						topSizing.cyTopHeight,
-						topSizing.cyBottomHeight
-					};
-					const RECT srcTopRight{ topRect.right - cxCap, topRect.top, topRect.right, topRect.bottom };
-					RETURN_IF_FAILED(BlitNineGrid(
-						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						srcTopRight, topRightMargins, outWidth - cxRight, 0, cxRight, captionHeight));
-				}
-				else
-				{
-					RETURN_IF_FAILED(BlitNineGrid(
-						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						topRect, topSizing, 0, 0, outWidth, captionHeight));
-				}
-
-				const CornerCutMask tlMask = DetectRoundedCornerShadowCuts(
-					atlasBuffer, atlasWidth, atlasHeight, atlasStride, topRect, false);
-				const CornerCutMask trMask = DetectRoundedCornerShadowCuts(
-					atlasBuffer, atlasWidth, atlasHeight, atlasStride, topRect, true);
-				RETURN_IF_FAILED(ClearRoundedCornerMask(
-					preview, tlMask, cxCap > 0 ? cxCap : cxLeft, cxLeft, captionHeight, false));
-				RETURN_IF_FAILED(ClearRoundedCornerMask(
-					preview, trMask, cxCap > 0 ? cxCap : cxRight, cxRight, captionHeight, true));
-			}
-
-			const int bodyHeight = outHeight - captionHeight;
+			const int bodyHeight = (winB - winT) - captionHeight - cyBottom;
 			if (bodyHeight > 0)
 			{
 				if (RectWidth(leftRect) > 0 && RectHeight(leftRect) > 0)
 				{
 					RETURN_IF_FAILED(BlitNineGrid(
 						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						leftRect, leftSizing, 0, captionHeight, cxLeft, bodyHeight));
+						leftRect, leftSizing, winL, winT + captionHeight, cxLeft, bodyHeight));
 				}
 				if (RectWidth(rightRect) > 0 && RectHeight(rightRect) > 0)
 				{
 					RETURN_IF_FAILED(BlitNineGrid(
 						preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
-						rightRect, rightSizing, outWidth - cxRight, captionHeight, cxRight, bodyHeight));
+						rightRect, rightSizing, winR - cxRight, winT + captionHeight, cxRight, bodyHeight));
 				}
+			}
+
+			if (cyBottom > 0)
+			{
+				RETURN_IF_FAILED(DrawHorizontalFrameStrip(
+					preview, atlasBuffer, atlasWidth, atlasHeight, atlasStride,
+					botRect, botSizing, leftSizing, rightSizing,
+					cxCapBot, cxLeft, cxRight,
+					winL, winR, winB - cyBottom, cyBottom));
 			}
 
 			return S_OK;
@@ -1320,13 +1762,136 @@ namespace GlassSettingsNative::AtlasPreview
 		constexpr int kButtonCount = 3;
 		constexpr int kDwmCaptionHeight = 30;
 		constexpr int kDwmButtonWidth = 46;
+		constexpr int kMinWindowBodyHeight = 14;
+		constexpr int kMinLeftTitlebarSpace = 16;
+		// Единый базовый отступ под тени всех 12 встроенных атласов (включая Windows 10 и Rounded Corners):
+		// сохраняет одинаковый габарит импровизированного окна (170×66 на холсте 204×100) во всей сетке карточек.
+		constexpr int kBaselineShadowL = 15;
+		constexpr int kBaselineShadowR = 19;
+		constexpr int kBaselineShadowT = 14;
+		constexpr int kBaselineShadowB = 20;
+
 		const int outWidth = static_cast<int>(targetWidth);
 		const int outHeight = static_cast<int>(targetHeight);
 
-		// Масштаб 1:1 к реальному окну Windows 10/11 при 96 DPI для всех превью —
-		// и в каскаде «Стилизации» (220×72), и в плитках коллекции (170×38):
-		// высота заголовка фиксирована на 30 px (уменьшается только если холст ниже 30 px).
-		const int captionHeight = MinInt(kDwmCaptionHeight, outHeight);
+		// Резолв частей рамки и теней заранее: от их размеров зависят отступы окна и теней.
+		const auto topPart = ResolveFirstPart(rects, { DWMW_FRAMETOP_ACTIVE, DWMW_FRAMETOP_INACTIVE });
+		const auto leftPart = ResolveFirstPart(rects, { DWMW_FRAMELEFT });
+		const auto rightPart = ResolveFirstPart(rects, { DWMW_FRAMERIGHT });
+		const auto botPart = ResolveFirstPart(rects, { DWMW_FRAMEBOTTOM });
+
+		const auto shLeftPart = ResolveFirstPart(rects, { DWMW_SHADOW_LEFT });
+		const auto shRightPart = ResolveFirstPart(rects, { DWMW_SHADOW_RIGHT });
+		const auto shTopPart = ResolveFirstPart(rects, { DWMW_SHADOW_TOP });
+		const auto shBotPart = ResolveFirstPart(rects, { DWMW_SHADOW_BOTTOM });
+
+		const ThemeMargins topSizing = topPart
+			? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+			: ThemeMargins{};
+		const ThemeMargins topContent = topPart
+			? GetMarginsOrZero(margins, topPart->partId, STATE_NORMAL, TMT_CONTENTMARGINS)
+			: ThemeMargins{};
+		const ThemeMargins leftSizing = leftPart
+			? GetMarginsOrZero(margins, leftPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+			: ThemeMargins{};
+		const ThemeMargins rightSizing = rightPart
+			? GetMarginsOrZero(margins, rightPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+			: ThemeMargins{};
+		const ThemeMargins botSizing = botPart
+			? GetMarginsOrZero(margins, botPart->partId, STATE_NORMAL, TMT_SIZINGMARGINS)
+			: ThemeMargins{};
+
+		const RECT topRect = topPart ? GetAtlasStateRect(topPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT leftRect = leftPart ? GetAtlasStateRect(leftPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT rightRect = rightPart ? GetAtlasStateRect(rightPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT botRect = botPart ? GetAtlasStateRect(botPart->rect, kFrameStateCount, 0) : RECT{};
+
+		const RECT shLeftRect = shLeftPart ? GetAtlasStateRect(shLeftPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT shRightRect = shRightPart ? GetAtlasStateRect(shRightPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT shTopRect = shTopPart ? GetAtlasStateRect(shTopPart->rect, kFrameStateCount, 0) : RECT{};
+		const RECT shBotRect = shBotPart ? GetAtlasStateRect(shBotPart->rect, kFrameStateCount, 0) : RECT{};
+
+		const int visL = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shLeftRect, ShadowSide::Left);
+		const int visR = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shRightRect, ShadowSide::Right);
+		const int visT = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shTopRect, ShadowSide::Top);
+		const int visB = MeasureShadowVisibleExtent(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, shBotRect, ShadowSide::Bottom);
+		const bool hasAnyShadow = (visL > 0) || (visR > 0) || (visT > 0) || (visB > 0);
+
+		const int rawLeftW = RectWidth(leftRect) > 0
+			? RectWidth(leftRect)
+			: (topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : 6);
+		const int rawRightW = RectWidth(rightRect) > 0 ? RectWidth(rightRect) : rawLeftW;
+		const int rawBotH = RectHeight(botRect) > 0 ? RectHeight(botRect) : 0;
+
+		const int desL = hasAnyShadow ? MaxInt(kBaselineShadowL, visL) : 0;
+		const int desR = hasAnyShadow ? MaxInt(kBaselineShadowR, visR) : 0;
+		const int desT = hasAnyShadow ? MaxInt(kBaselineShadowT, visT) : 0;
+		const int desB = hasAnyShadow ? MaxInt(kBaselineShadowB, visB) : 0;
+
+		// Сохраняем масштаб 1:1 реального окна Windows 10/11 (заголовок 30 px, кнопки 46 px,
+		// видимое тело окна и нижняя рамка), размещая все части включая тени внутри [outWidth×outHeight].
+		const int minWinW = MinInt(
+			outWidth,
+			kButtonCount * kDwmButtonWidth + MaxInt(4, rawRightW - 2) + rawLeftW + kMinLeftTitlebarSpace);
+		const int minWinH = MinInt(
+			outHeight,
+			kDwmCaptionHeight + kMinWindowBodyHeight + rawBotH);
+
+		int useL = desL;
+		int useR = desR;
+		const int availShadowH = MaxInt(0, outWidth - minWinW);
+		if (desL + desR > availShadowH && (desL + desR) > 0)
+		{
+			const double sc = static_cast<double>(availShadowH) / static_cast<double>(desL + desR);
+			useL = static_cast<int>(std::lround(static_cast<double>(desL) * sc));
+			useR = MaxInt(0, availShadowH - useL);
+		}
+
+		int useT = desT;
+		int useB = desB;
+		const int availShadowV = MaxInt(0, outHeight - minWinH);
+		if (desT + desB > availShadowV && (desT + desB) > 0)
+		{
+			const double sc = static_cast<double>(availShadowV) / static_cast<double>(desT + desB);
+			useT = static_cast<int>(std::lround(static_cast<double>(desT) * sc));
+			useB = MaxInt(0, availShadowV - useT);
+		}
+
+		const int winL = useL;
+		const int winR = outWidth - useR;
+		const int winT = useT;
+		const int winB = outHeight - useB;
+		const int winW = MaxInt(1, winR - winL);
+		const int winH = MaxInt(1, winB - winT);
+
+		const int maxSideW = MaxInt(1, winW / 4);
+		const int cxLeft = ClampInt(rawLeftW, 1, maxSideW);
+		const int cxRight = ClampInt(rawRightW, 1, maxSideW);
+		const int captionHeight = MinInt(kDwmCaptionHeight, winH);
+		const int cyBottom = ClampInt(rawBotH, 0, MaxInt(0, winH - captionHeight));
+
+		const int topW = RectWidth(topRect);
+		int cxCapTop = topContent.cxLeftWidth > 0 ? topContent.cxLeftWidth : MinInt(cxLeft, topW / 3);
+		if (cxCapTop * 2 >= topW)
+			cxCapTop = MaxInt(0, (topW - 1) / 2);
+
+		const int botW = RectWidth(botRect);
+		int cxCapBot = cxCapTop;
+		if (cxCapBot * 2 >= botW)
+			cxCapBot = MaxInt(0, (botW - 1) / 2);
+
+		const CornerCutMask tlMask = (topW > 0)
+			? DetectRoundedCornerShadowCuts(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, topRect, false, false)
+			: CornerCutMask{};
+		const CornerCutMask trMask = (topW > 0)
+			? DetectRoundedCornerShadowCuts(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, topRect, true, false)
+			: CornerCutMask{};
+		const CornerCutMask blMask = (botW > 0 && cyBottom > 0)
+			? DetectRoundedCornerShadowCuts(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, botRect, false, true)
+			: CornerCutMask{};
+		const CornerCutMask brMask = (botW > 0 && cyBottom > 0)
+			? DetectRoundedCornerShadowCuts(atlasBuffer.get(), atlasWidth, atlasHeight, atlasStride, botRect, true, true)
+			: CornerCutMask{};
 
 		wil::com_ptr<IWICBitmap> preview;
 		RETURN_IF_FAILED(wicFactory->CreateBitmap(
@@ -1348,49 +1913,131 @@ namespace GlassSettingsNative::AtlasPreview
 			ZeroMemory(buffer, bufferSize);
 		}
 
-		// ПЕРВЫЙ СЛОЙ (фон): отражение «стекла» из OpenGlass.dll (PNG 102). Берём кусок
-		// от верхнего левого угла БЕЗ масштабирования (1:1) и кладём в (0,0). Поверх
-		// смешиваются рамка и кнопки. Отражение полупрозрачно (alpha мал), поэтому
-		// сквозь тело окна по-прежнему читается шахматка-индикатор из XAML.
-		if (reflectionAlphaPercent > 0 && reflectionDllPath && *reflectionDllPath)
+		// ПЕРВЫЙ СЛОЙ (только для плиток коллекции, reflectionAlphaPercent > 0):
+		//  • полупрозрачная подложка стекла (#59AECCE6) строго внутри [winL..winR, winT..winB];
+		//  • отражение «стекла» из OpenGlass.dll (PNG 102) 1:1 в ту же область окна;
+		//  • обрезка скруглённых уголков подложки и отражения до рисования тени/рамки,
+		//    чтобы стекло никогда не проступало за скруглённой дугой под внешней тенью.
+		if (reflectionAlphaPercent > 0)
 		{
-			std::unique_ptr<BYTE[]> reflBuffer;
-			UINT reflW{}, reflH{}, reflStride{};
-			const HRESULT reflHr = LoadReflectionPixels(
-				wicFactory, reflectionDllPath, reflBuffer, reflW, reflH, reflStride);
-			if (SUCCEEDED(reflHr) && reflBuffer)
+			RETURN_IF_FAILED(FillGlassSubstrate(preview.get(), winL, winT, winR, winB));
+
+			if (reflectionDllPath && *reflectionDllPath)
 			{
-				const int cropW = reflW < static_cast<UINT>(outWidth)
-					? static_cast<int>(reflW) : outWidth;
-				const int cropH = reflH < static_cast<UINT>(outHeight)
-					? static_cast<int>(reflH) : outHeight;
-				const RECT reflSrc{ 0, 0, cropW, cropH };
-				RETURN_IF_FAILED(BlitStretchAlphaScaled(
-					preview.get(), reflBuffer.get(), reflW, reflH, reflStride,
-					reflSrc, 0, 0, cropW, cropH, reflectionAlphaPercent));
+				std::unique_ptr<BYTE[]> reflBuffer;
+				UINT reflW{}, reflH{}, reflStride{};
+				const HRESULT reflHr = LoadReflectionPixels(
+					wicFactory, reflectionDllPath, reflBuffer, reflW, reflH, reflStride);
+				if (SUCCEEDED(reflHr) && reflBuffer)
+				{
+					const int cropW = reflW < static_cast<UINT>(winW)
+						? static_cast<int>(reflW) : winW;
+					const int cropH = reflH < static_cast<UINT>(winH)
+						? static_cast<int>(reflH) : winH;
+					const RECT reflSrc{ 0, 0, cropW, cropH };
+					RETURN_IF_FAILED(BlitStretchAlphaScaled(
+						preview.get(), reflBuffer.get(), reflW, reflH, reflStride,
+						reflSrc, winL, winT, cropW, cropH, reflectionAlphaPercent));
+				}
+				else
+				{
+					LogNativeHr(L"LoadReflectionPixels failed (continue without)", reflHr);
+				}
 			}
-			else
-			{
-				LogNativeHr(L"LoadReflectionPixels failed (continue without)", reflHr);
-			}
+
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), tlMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxLeft, cxLeft, false, false));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), trMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxRight, cxRight, true, false));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), blMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxLeft, cxLeft, false, true));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), brMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxRight, cxRight, true, true));
 		}
 
-		// ВТОРОЙ СЛОЙ: рамка окна (TOPFRAME 46 + FRAMELEFT 31 + FRAMERIGHT 33) по схеме uDWM.
-		int cxLeft = 6;
-		int cxRight = 6;
+		// ВТОРОЙ СЛОЙ: внешние тени окна (SHADOW_LEFT/RIGHT/TOP/BOTTOM) по схеме uDWM.
+		if (hasAnyShadow)
+		{
+			RETURN_IF_FAILED(DrawWindowShadows(
+				preview.get(),
+				atlasBuffer.get(),
+				atlasWidth,
+				atlasHeight,
+				atlasStride,
+				margins,
+				shLeftPart,
+				shRightPart,
+				shTopPart,
+				shBotPart,
+				shLeftRect,
+				shRightRect,
+				shTopRect,
+				shBotRect,
+				visL,
+				visR,
+				visT,
+				visB,
+				useL,
+				useR,
+				useT,
+				useB,
+				winL,
+				winT,
+				winR,
+				winB));
+		}
+
+		// ТРЕТИЙ СЛОЙ: полная замкнутая рамка окна (TOPFRAME 46 + FRAMELEFT 31 + FRAMERIGHT 33 + FRAMEBOTTOM 1).
 		RETURN_IF_FAILED(DrawFrameChrome(
 			preview.get(),
 			atlasBuffer.get(),
 			atlasWidth,
 			atlasHeight,
 			atlasStride,
-			rects,
-			margins,
-			outWidth,
-			outHeight,
-			captionHeight,
+			topRect,
+			leftRect,
+			rightRect,
+			botRect,
+			topSizing,
+			leftSizing,
+			rightSizing,
+			botSizing,
+			cxCapTop,
+			cxCapBot,
 			cxLeft,
-			cxRight));
+			cxRight,
+			winL,
+			winT,
+			winR,
+			winB,
+			captionHeight,
+			cyBottom));
+
+		if (hasAnyShadow)
+		{
+			// Для тем вроде Windows 7 Basic, где угловой пиксель TOPFRAME прозрачен (A=0),
+			// а внешние SHADOW_* присутствуют, плавно заполняем 1px просвет соседней тенью.
+			RETURN_IF_FAILED(FillTransparentCornerShadowNotches(
+				preview.get(), tlMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxLeft, cxLeft, false, false));
+			RETURN_IF_FAILED(FillTransparentCornerShadowNotches(
+				preview.get(), trMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxRight, cxRight, true, false));
+			RETURN_IF_FAILED(FillTransparentCornerShadowNotches(
+				preview.get(), blMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxLeft, cxLeft, false, true));
+			RETURN_IF_FAILED(FillTransparentCornerShadowNotches(
+				preview.get(), brMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxRight, cxRight, true, true));
+		}
+		else
+		{
+			// Если в кастомном атласе вообще нет частей SHADOW_*, очищаем запечённые тёмные уголки за скруглением.
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), tlMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxLeft, cxLeft, false, false));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), trMask, winL, winT, winR, winB, cxCapTop > 0 ? cxCapTop : cxRight, cxRight, true, false));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), blMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxLeft, cxLeft, false, true));
+			RETURN_IF_FAILED(ClearRoundedCornerMask(
+				preview.get(), brMask, winL, winT, winR, winB, cxCapBot > 0 ? cxCapBot : cxRight, cxRight, true, true));
+		}
 
 		// Выбор состояния кнопок на уровне всей группы:
 		//  • по умолчанию state 0 (NORMAL) — как на реальном активном окне (в Win10 все фоны
@@ -1438,26 +2085,26 @@ namespace GlassSettingsNative::AtlasPreview
 			}
 		}
 
-		// ТРЕТИЙ СЛОЙ: кнопки заголовка (MIN, MAX, CLOSE) вплотную без зазора справа налево
+		// ЧЕТВЁРТЫЙ СЛОЙ: кнопки заголовка (MIN, MAX, CLOSE) вплотную без зазора справа налево
 		// в реальном масштабе 1:1 Windows 10/OpenGlass (uDWM UpdateNCAreaPositionsAndSizes +
 		// CMeshButton::AppendMesh):
 		//  • rightInset = max(4, cxRight - 2);
-		//  • btnTop = 1 (сразу под 1px внешней тёмной гранью TOPFRAME), btnH = captionH - 2;
-		//  • ширина каждой кнопки = 46 px (1:1 для всех превью — и 220×72, и 170×38;
-		//    сжимается только если 3 кнопки физически не помещаются между левой рамкой
-		//    и правым отступом);
+		//  • btnTop = winT + 1 (сразу под 1px внешней гранью TOPFRAME), btnH = captionH - 2;
+		//  • ширина каждой кнопки = 46 px (1:1 для всех превью — и 220×72, и 204×100;
+		//    сжимается только если 3 кнопки физически не помещаются в ширину окна);
 		//  • фон кнопки рисуется 9-slice по TMT_SIZINGMARGINS (3601);
 		//  • глиф центрируется в области TMT_CONTENTMARGINS (3602) без увеличения (scale ≤ 1.0)
 		//    и без обрезки ContentBBox (сохраняется авторская базовая линия символов -, □, ✕).
 		const int rightInset = MaxInt(4, cxRight - 2);
-		const int buttonTop = (captionHeight >= 16) ? 1 : 0;
-		const int buttonHeight = MaxInt(1, captionHeight - buttonTop - 1);
+		const int buttonTopOffset = (captionHeight >= 16) ? 1 : 0;
+		const int buttonTop = winT + buttonTopOffset;
+		const int buttonHeight = MaxInt(1, captionHeight - buttonTopOffset - 1);
 
 		const int baseButtonW = (captionHeight >= 24)
 			? kDwmButtonWidth
 			: MaxInt(16, static_cast<int>(std::lround(static_cast<double>(kDwmButtonWidth) * captionHeight / kDwmCaptionHeight)));
 		int buttonWidths[kButtonCount] = { baseButtonW, baseButtonW, baseButtonW };
-		const int maxGroupW = MaxInt(kButtonCount * 12, outWidth - rightInset - cxLeft - 4);
+		const int maxGroupW = MaxInt(kButtonCount * 12, winW - rightInset - cxLeft - 4);
 		const int rawGroupW = buttonWidths[0] + buttonWidths[1] + buttonWidths[2];
 		if (rawGroupW > maxGroupW && rawGroupW > 0)
 		{
@@ -1467,7 +2114,7 @@ namespace GlassSettingsNative::AtlasPreview
 		}
 
 		int buttonXs[kButtonCount]{};
-		int xCursor = outWidth - rightInset;
+		int xCursor = winR - rightInset;
 		for (int i = kButtonCount - 1; i >= 0; --i)
 		{
 			xCursor -= buttonWidths[i];
@@ -1475,11 +2122,13 @@ namespace GlassSettingsNative::AtlasPreview
 		}
 
 		{
-			WCHAR sizeLog[200]{};
+			WCHAR sizeLog[256]{};
 			swprintf_s(
 				sizeLog,
-				L"Composite canvas=%dx%d caption=%d borders=%d/%d state=%d btns=%d/%d/%d",
-				outWidth, outHeight, captionHeight, cxLeft, cxRight, buttonState,
+				L"Composite canvas=%dx%d win=[%d,%d,%d,%d] caption=%d bot=%d borders=%d/%d shadows=%d/%d/%d/%d state=%d btns=%d/%d/%d",
+				outWidth, outHeight, winL, winT, winR, winB,
+				captionHeight, cyBottom, cxLeft, cxRight,
+				useL, useR, useT, useB, buttonState,
 				buttonWidths[0], buttonWidths[1], buttonWidths[2]);
 			LogNative(sizeLog);
 		}

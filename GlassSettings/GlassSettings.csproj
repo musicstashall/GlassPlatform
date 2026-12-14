@@ -144,6 +144,13 @@
     <GlassSettingsNativePlatform Condition="'$(GlassSettingsNativePlatform)' == ''">$(Platform)</GlassSettingsNativePlatform>
     <GlassBeforeCSharpVersionTargets>BuildGlassSettingsNative</GlassBeforeCSharpVersionTargets>
   </PropertyGroup>
+  <!-- Входы для VS Fast Up-To-Date Check: правки Native\*.cpp/.h/.vcxproj или пересборка
+       GlassSettings.Native.dll должны запускать сборку/копирование DLL рядом с exe. -->
+  <ItemGroup>
+    <UpToDateCheckInput Include="Native\*.cpp;Native\*.h;Native\*.vcxproj" />
+    <UpToDateCheckInput Include="$(BaseOutputPath)$(Platform)\$(Configuration)\GlassSettings.Native.dll"
+                        Condition="Exists('$(BaseOutputPath)$(Platform)\$(Configuration)\GlassSettings.Native.dll')" />
+  </ItemGroup>
   <Target Name="BuildGlassSettingsNative" Condition="'$(GlassSettingsSkipNativeBuild)' != 'true'">
     <MSBuild Projects="$(GlassSettingsNativeProject)"
              Targets="Build"

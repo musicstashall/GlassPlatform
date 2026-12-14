@@ -418,7 +418,7 @@
                             <UniformGridLayout
                                 MinColumnSpacing="12"
                                 MinRowSpacing="12"
-                                MaximumRowsOrColumns="5" />
+                                MaximumRowsOrColumns="4" />
                         </ItemsView.Layout>
                         <ItemsView.ItemTemplate>
                             <DataTemplate x:DataType="dwm:AtlasImageTileModel">

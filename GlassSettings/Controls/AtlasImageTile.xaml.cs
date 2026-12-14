@@ -49,7 +49,7 @@ public sealed partial class AtlasImageTile : UserControl
     public AtlasImageTile()
     {
         InitializeComponent();
-        CheckerboardImage.Source = TransparencyCheckerboard.CreateImage(178, 92);
+        CheckerboardImage.Source = TransparencyCheckerboard.CreateImage(210, 106);
         Loaded += (_, _) =>
         {
             UpdateSelectionVisualState();

@@ -39,8 +39,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private const double PolicyCardBesidePreviewMinWidth = 340;
     private const double PolicyLayoutHysteresis = 16;
     private const double GridTileWidth = 150;
+    private const double AtlasGridTileWidth = 212;
     private const double GridTileGap = 12;
     private const int MaxTileColumns = 5;
+    private const int MaxAtlasTileColumns = 4;
 
     private readonly ObservableCollection<ReflectionImageTileModel> _reflectionItems = [];
     private readonly ObservableCollection<ReflectionImageTileModel> _materialItems = [];
@@ -1878,23 +1880,25 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         UpdateTilesLayout(_materialItems.Count, MaterialItemsHost, MaterialItems);
 
     private void UpdateAtlasTilesLayout() =>
-        UpdateTilesLayout(_atlasItems.Count, AtlasItemsHost, AtlasItems);
+        UpdateTilesLayout(_atlasItems.Count, AtlasItemsHost, AtlasItems, AtlasGridTileWidth, MaxAtlasTileColumns);
 
     private static void UpdateTilesLayout(
         int itemCount,
         Grid host,
-        ItemsView itemsView)
+        ItemsView itemsView,
+        double tileWidth = GridTileWidth,
+        int maxTileColumns = MaxTileColumns)
     {
         if (itemCount == 0) return;
 
         var hostWidth = host.ActualWidth;
         if (hostWidth <= 0) return;
 
-        var tileUnit = GridTileWidth + GridTileGap;
-        var maxColumns = Math.Clamp((int)((hostWidth + GridTileGap) / tileUnit), 1, MaxTileColumns);
+        var tileUnit = tileWidth + GridTileGap;
+        var maxColumns = Math.Clamp((int)((hostWidth + GridTileGap) / tileUnit), 1, maxTileColumns);
         // Ширина ряда по числу «условных» слотов (maxColumns), чтобы коллекции с 1–4 плитками
         // выравнивались по левому краю с полными рядами (отражение ↔ материал).
-        var gridWidth = maxColumns * GridTileWidth + Math.Max(0, maxColumns - 1) * GridTileGap;
+        var gridWidth = maxColumns * tileWidth + Math.Max(0, maxColumns - 1) * GridTileGap;
 
         if (itemsView.Layout is UniformGridLayout layout)
             layout.MaximumRowsOrColumns = maxColumns;
