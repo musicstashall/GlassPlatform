@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _startupProgressRevealTimer;
     private int _startupResourceSyncPercent;
     private bool _startupProgressPanelRevealed;
+    private bool _startupResourceSyncActive;
     private Task? _startupResourceSyncTask;
     private static readonly TimeSpan StartupResourceSyncTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500);
@@ -264,20 +265,30 @@ public sealed partial class MainWindow : Window
     private async Task StartStartupResourceSyncAsync()
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+        {
+            Debug.WriteLine("[OnlineResources] startup sync skipped: OpenGlass not available");
             return;
+        }
 
         var enabledCollections = ThemeResourcePolicy.GetStartupEnabledCollections();
         if (enabledCollections.Count == 0)
+        {
+            Debug.WriteLine("[OnlineResources] startup sync skipped: no enabled collections in HKCU/HKLM");
             return;
+        }
 
         // Быстрый офлайн-пропуск: без сети не задерживаем заставку ни на миллисекунду.
         if (!NetworkConnectivityService.IsInternetAvailable())
+        {
+            Debug.WriteLine("[OnlineResources] startup sync skipped: offline");
             return;
+        }
 
         var cts = new CancellationTokenSource(StartupResourceSyncTimeout);
         _startupResourceSyncCts = cts;
         _startupResourceSyncPercent = 0;
         _startupProgressPanelRevealed = false;
+        _startupResourceSyncActive = true;
         StartStartupProgressRevealTimer();
 
         var progress = new Progress<ResourceSyncProgress>(p =>
@@ -289,19 +300,21 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            await OnlineResourceCatalogService.SyncCollectionsAsync(enabledCollections, clearIgnore: false, progress, cts.Token)
+            var result = await OnlineResourceCatalogService.SyncCollectionsAsync(enabledCollections, clearIgnore: false, progress, cts.Token)
                 .ConfigureAwait(true);
+            Debug.WriteLine($"[OnlineResources] startup sync done: downloaded={result.DownloadedCount}, failed={result.FailedCount}, offline={result.Offline}, timedOut={result.TimedOut}, skipped={result.Skipped}");
         }
         catch (OperationCanceledException)
         {
-            // Таймаут 10 с или закрытие окна: открываем оболочку, недогруженные элементы останутся карточками-облачками.
+            Debug.WriteLine("[OnlineResources] startup sync cancelled (timeout or shutdown)");
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"GlassSettings startup resource sync failed: {ex.Message}");
+            Debug.WriteLine($"[OnlineResources] startup sync error: {ex.Message}");
         }
         finally
         {
+            _startupResourceSyncActive = false;
             StopStartupProgressRevealTimer();
             if (ReferenceEquals(_startupResourceSyncCts, cts))
                 _startupResourceSyncCts = null;
@@ -318,11 +331,14 @@ public sealed partial class MainWindow : Window
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            if (_closeInProgress || _contentReady)
+            if (_closeInProgress || _contentReady || !_startupResourceSyncActive)
                 return;
             _startupProgressPanelRevealed = true;
             UpdateStartupProgressPanel();
-            StartupSplashProgressPanel.Visibility = Visibility.Visible;
+            // При долгой сетевой загрузке заменяем иконку приложения на «бублик» + прогресс.
+            StartupSplashIconHost.Visibility = Visibility.Collapsed;
+            StartupSplashSlowDownloadHost.Visibility = Visibility.Visible;
+            StartupSplashProgressRing.IsActive = true;
         };
         _startupProgressRevealTimer = timer;
         timer.Start();
@@ -397,7 +413,7 @@ public sealed partial class MainWindow : Window
         WindowBlurSourceHost.Opacity = 1;
         StopStartupProgressRevealTimer();
         StartupSplashProgressRing.IsActive = false;
-        StartupSplashProgressPanel.Visibility = Visibility.Collapsed;
+        StartupSplashSlowDownloadHost.Visibility = Visibility.Collapsed;
         StartupSplash.Visibility = Visibility.Collapsed;
         WindowBlurSourceHost.IsHitTestVisible = true;
         _contentReady = true;
@@ -488,7 +504,11 @@ public sealed partial class MainWindow : Window
         WindowBackdropService.AttachStartupBackdrop(this, RootGrid);
         TitleBarThemeHelper.ApplyDwmDarkMode(this);
         TrySetWindowIcon();
-        StartupPhaseTrace.Mark("splash:prepared");
+        var icon = AppIconSourceFactory.CreateSplashImageSource();
+        StartupSplashIcon.Source = icon;
+        if (icon is null)
+            StartupSplashIconFallback.Visibility = Visibility.Visible;
+        StartupPhaseTrace.Mark(icon is not null ? "splash:prepared" : "splash:prepared fallback-icon");
     }
 
     private void ApplyDeferredWindowChrome()

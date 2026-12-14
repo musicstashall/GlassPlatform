@@ -58,7 +58,28 @@ public static class OnlineResourceCatalogService
     public const string RawResourcesBaseUrl =
         "https://raw.githubusercontent.com/musicstashall/GlassPlatform/master/Resources/";
 
-    public const string CatalogUrl = RawResourcesBaseUrl + "catalog.json";
+    public static string EffectiveResourcesBaseUrl => ResolveResourcesBaseUrl();
+
+    public static string CatalogUrl => EffectiveResourcesBaseUrl + "catalog.json";
+
+    private static string ResolveResourcesBaseUrl()
+    {
+#if DEBUG
+        var env = Environment.GetEnvironmentVariable("GLASS_ONLINE_RESOURCES_BASE_URL")?.Trim();
+        if (!string.IsNullOrEmpty(env)
+            && Uri.TryCreate(env, UriKind.Absolute, out var uri)
+            && ((uri.Scheme == Uri.UriSchemeHttps && string.Equals(uri.Host, "raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+                || (uri.Scheme == Uri.UriSchemeHttp && (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))))
+        {
+            var normalized = env.EndsWith('/') ? env : env + "/";
+            return normalized;
+        }
+#endif
+        return RawResourcesBaseUrl;
+    }
+
+    private static void LogDebug(string message) =>
+        System.Diagnostics.Debug.WriteLine($"[OnlineResources] {message}");
 
     private const int SupportedSchemaVersion = 1;
     private const int MaxCatalogBytes = 512 * 1024;
@@ -405,20 +426,26 @@ public static class OnlineResourceCatalogService
 
         var cached = TryReadCachedCatalog();
         if (!NetworkConnectivityService.IsInternetAvailable())
+        {
+            LogDebug($"catalog refresh skipped (offline), cached={(cached is not null)}");
             return cached;
+        }
 
+        var catalogUrl = CatalogUrl;
         try
         {
             var state = ReadSyncState();
-            using var request = new HttpRequestMessage(HttpMethod.Get, CatalogUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, catalogUrl);
             if (cached is not null && !string.IsNullOrWhiteSpace(state.CatalogEtag))
                 request.Headers.TryAddWithoutValidation("If-None-Match", state.CatalogEtag);
 
+            LogDebug($"GET {catalogUrl}");
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
 
             if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
             {
+                LogDebug("catalog 304 NotModified (using cache)");
                 WriteSyncState(new SyncStateFile
                 {
                     CatalogEtag = state.CatalogEtag,
@@ -428,15 +455,26 @@ public static class OnlineResourceCatalogService
             }
 
             if (!response.IsSuccessStatusCode)
+            {
+                LogDebug($"catalog HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {catalogUrl}");
                 return cached;
+            }
 
             var bytes = await ReadBoundedBytesAsync(response.Content, MaxCatalogBytes, ct).ConfigureAwait(false);
             if (bytes is null)
+            {
+                LogDebug("catalog response empty or exceeded size limit");
                 return cached;
+            }
 
             var text = Encoding.UTF8.GetString(bytes);
             if (!TryParseCatalogJson(text, out var parsed) || parsed is null)
+            {
+                LogDebug("catalog JSON schema validation failed");
                 return cached;
+            }
+
+            LogDebug($"catalog loaded: {parsed.Items.Count} item(s)");
 
             EnsureCacheDirectory(PlatformPaths.OnlineResourcesCacheDirectory);
             WriteFileAtomic(CatalogFilePath, bytes);
@@ -464,6 +502,7 @@ public static class OnlineResourceCatalogService
         }
         catch (Exception ex)
         {
+            LogDebug($"catalog refresh exception: {ex.GetType().Name}: {ex.Message}");
             System.Diagnostics.Trace.TraceWarning("OnlineResourceCatalogService: catalog refresh failed: {0}", ex.Message);
             return cached;
         }
@@ -537,9 +576,12 @@ public static class OnlineResourceCatalogService
 
         if (toDownload.Count == 0)
         {
+            LogDebug($"sync up to date for [{string.Join(", ", targetSet)}]");
             progress?.Report(new ResourceSyncProgress(1, 1, 100));
             return new ResourceSyncResult(Skipped: false, Offline: false, TimedOut: false, DownloadedCount: 0, FailedCount: 0);
         }
+
+        LogDebug($"sync starting: {toDownload.Count} item(s) for [{string.Join(", ", targetSet)}]");
 
         var total = toDownload.Count;
         var completed = 0;
@@ -632,15 +674,24 @@ public static class OnlineResourceCatalogService
                 using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
                     .ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
+                {
+                    LogDebug($"asset HTTP {(int)response.StatusCode} {response.ReasonPhrase} for {url}");
                     return false;
+                }
 
                 var bytes = await ReadBoundedBytesAsync(response.Content, MaxAssetBytes, ct).ConfigureAwait(false);
                 if (bytes is null || bytes.LongLength != file.Size)
+                {
+                    LogDebug($"asset size mismatch for {file.RelativePath}: expected={file.Size}, actual={(bytes?.LongLength ?? -1)}");
                     return false;
+                }
 
                 var actualSha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
                 if (!string.Equals(actualSha, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    LogDebug($"asset SHA-256 mismatch for {file.RelativePath}");
                     return false;
+                }
 
                 var tempPath = Path.Combine(dir, $".dl-{Guid.NewGuid():N}.tmp");
                 await File.WriteAllBytesAsync(tempPath, bytes, ct).ConfigureAwait(false);
@@ -663,6 +714,7 @@ public static class OnlineResourceCatalogService
         }
         catch (Exception ex)
         {
+            LogDebug($"asset download exception for {item.PrimaryPath}: {ex.GetType().Name}: {ex.Message}");
             System.Diagnostics.Trace.TraceWarning("OnlineResourceCatalogService: download failed for {0}: {1}",
                 item.PrimaryPath, ex.Message);
             return false;
@@ -690,7 +742,7 @@ public static class OnlineResourceCatalogService
             throw new InvalidDataException($"Unsafe resource path: {relativePath}");
 
         var escaped = string.Join("/", relativePath.Split('/').Select(Uri.EscapeDataString));
-        return RawResourcesBaseUrl + escaped;
+        return EffectiveResourcesBaseUrl + escaped;
     }
 
     public static bool TryParseCatalogJson(string jsonText, out OnlineResourceCatalog? catalog)

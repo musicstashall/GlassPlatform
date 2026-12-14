@@ -176,16 +176,37 @@
         </Grid>
         <!-- Без полнооконной Background-кисти: splash не создаёт отдельную surface поверх window backdrop. -->
         <Grid x:Name="StartupSplash">
+            <Grid x:Name="StartupSplashIconHost" IsHitTestVisible="False">
+                <Image
+                    x:Name="StartupSplashIcon"
+                    Width="108"
+                    Height="108"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsHitTestVisible="False"
+                    Stretch="Uniform" />
+                <FontIcon
+                    x:Name="StartupSplashIconFallback"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    FontSize="72"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    Glyph="&#xE713;"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed" />
+            </Grid>
             <StackPanel
+                x:Name="StartupSplashSlowDownloadHost"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                IsHitTestVisible="False">
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
                 <ProgressRing
                     x:Name="StartupSplashProgressRing"
                     Width="56"
                     Height="56"
                     HorizontalAlignment="Center"
-                    IsActive="True"
+                    IsActive="False"
                     IsHitTestVisible="False" />
                 <StackPanel
                     x:Name="StartupSplashProgressPanel"
@@ -193,7 +214,6 @@
                     Margin="0,16,0,0"
                     HorizontalAlignment="Center"
                     Spacing="6"
-                    Visibility="Collapsed"
                     IsHitTestVisible="False">
                     <ProgressBar
                         x:Name="StartupSplashProgressBar"

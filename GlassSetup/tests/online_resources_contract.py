@@ -136,14 +136,18 @@ for path in (
 
 # 6. Splash screen and WindowBusyOverlay timeout
 main_xaml = read("GlassSettings/MainWindow.xaml")
-assert "StartupSplashIcon" not in main_xaml
+assert "StartupSplashIconHost" in main_xaml
+assert "StartupSplashIcon" in main_xaml
+assert "StartupSplashSlowDownloadHost" in main_xaml
 assert "StartupSplashProgressRing" in main_xaml
 assert "StartupSplashProgressPanel" in main_xaml
 assert "StartupSplashProgressBar" in main_xaml
 assert "StartupSplashProgressText" in main_xaml
 
 main_cs = read("GlassSettings/MainWindow.xaml.cs")
-assert "StartupSplashIcon" not in main_cs
+assert "StartupSplashIcon.Source" in main_cs
+assert "StartupSplashIconHost.Visibility = Visibility.Collapsed" in main_cs
+assert "StartupSplashSlowDownloadHost.Visibility = Visibility.Visible" in main_cs
 assert "StartupResourceSyncTimeout = TimeSpan.FromSeconds(10)" in main_cs
 assert "StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500)" in main_cs
 assert "NetworkConnectivityService.IsInternetAvailable()" in main_cs
