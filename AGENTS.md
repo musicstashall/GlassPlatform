@@ -178,8 +178,8 @@ the cleanup rules in [glass-merge](contributing/skills/glass-merge/SKILL.md).
   are prohibited); GlassUnins does not remove the certificate. Do not suggest
   manual steps (regedit, certlm, PowerShell) when a button is available.
 - **The only platform folder in the user profile is `%LOCALAPPDATA%\GlassPlatform`**
-  (logs in `Logs\`, dumps in `Crashes\`). Do not create `AppData\Local\GlassProject`
-  or other directories.
+  (logs in `Logs\`, dumps in `Crashes\`, crash reports in `Reports\`). Do not
+  create `AppData\Local\GlassProject` or other directories.
 - **SecureUxTheme is a separate per-machine MSI** (System32/SysWOW64, IFEO/COM via
   package custom action). Before removal, GlassSettings and GlassUnins only switch
   the current user's normal style (`GlassSettings_SecureUxThemeSetupV1W`); remove
@@ -270,15 +270,23 @@ enable a disabled service/task as a side effect.
 Shared tracked skills (read by all agents, regardless of IDE):
 
 - [glass-merge](contributing/skills/glass-merge/SKILL.md) — mandatory PR and merge gates.
-
 - [glass-changelog](contributing/skills/glass-changelog/SKILL.md) — Unreleased,
   merge-time approval, and pre-release audit.
 - [glass-release](contributing/skills/glass-release/SKILL.md) — local Windows-agent
   publication using the standard script.
+- [glass-crashdump-cloud](contributing/skills/glass-crashdump-cloud/SKILL.md) —
+  cloud/Linux crash-report and minidump analysis via pure Python 3
+  `contributing/tools/resolve_crash_report.py`.
+- [glass-crashdump-local](contributing/skills/glass-crashdump-local/SKILL.md) —
+  local Windows crash-dump and report analysis via `cdb.exe` and
+  `contributing/tools/Resolve-CrashReport.ps1`.
 
 These rule versions are stored in Git; local instructions cannot authorize bypassing
 their approvals or checks. Other local skills — `glass-workflow`, `glass-bwm-port`,
-`crashdump`, `build`, `glass-release-local` — are under `.kilo/skills/`.
+`build`, `glass-release-local` — are under `.kilo/skills/`.
 
-For any crash/dump (`.dmp`, WER, `CrashDumps`, FailFast, CFG), read the `crashdump`
-skill first.
+For any crash/dump (`.dmp`, `.report.txt`, WER, `CrashDumps`, FailFast, CFG),
+read [glass-crashdump-cloud](contributing/skills/glass-crashdump-cloud/SKILL.md)
+(cloud/Linux agents) or
+[glass-crashdump-local](contributing/skills/glass-crashdump-local/SKILL.md)
+(local Windows agents) first.
