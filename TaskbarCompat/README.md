@@ -78,14 +78,13 @@ so later retry or Stop can unadvise and restore the partial session.
   fails, the result does not prove that LVT released the callback.
 - **Advise retry:** `TaskbarTapSite::RetryPendingSession` is SEH-protected and runs
   from `WM_TIMER(kTrayIxdeRetryTimerId)` or `WM_GLASS_TASKBAR_IXDE_RETRY`. Backoff
-  is 2, 4, 8, 16, then 20 seconds, with at most five delayed attempts. Each failed
-  `Advise` must be followed by a successful `Unadvise` before another attempt is
-  scheduled. If `Unadvise` fails or the retry budget is exhausted, retries stop,
-  the session remains inactive, and retained references prevent unsafe unload.
-  On success, the session is published and patch timers are scheduled at 1.2, 2.8,
-  and 5.2 seconds to catch pending rectangles and reapply patches. Without a pending
-  session, the existing IXDE burst retry is scheduled through
-  `TaskbarCompat_ScheduleIxdeRetry`.
+  is 2, 4, 8, 16, then 20 seconds; delayed retries continue at the capped interval
+  until `Advise` succeeds or shutdown begins. Each failed `Advise` must be followed
+  by a successful `Unadvise` before another attempt is scheduled. If `Unadvise`
+  fails, retries stop and retained references prevent unsafe unload. On success, the
+  session is published and patch timers are scheduled at 1.2, 2.8, and 5.2 seconds
+  to catch pending rectangles and reapply patches. Without a pending session, the
+  existing IXDE burst retry is scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
 - **Diagnostics:** `DiagTaskbar` means the TaskbarCompat module is loaded;
   `DiagTaskbarVisualTree` is set only after successful `Advise` and publication.
   The subsystem matrix uses the latter for the green XAML VisualTree indicator;

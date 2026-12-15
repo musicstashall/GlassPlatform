@@ -46,10 +46,10 @@ If the initial `AdviseVisualTreeChange` fails, `TaskbarTapSite` retains the watc
 and `IVisualTreeService3` in `g_pendingWatcher` / `g_pendingVts`. Timer
 `kTrayIxdeRetryTimerId` and `WM_GLASS_TASKBAR_IXDE_RETRY` (`WM_APP + 0x907`) call
 `RetryPendingSession` on the marshal window; backoff is `2 → 4 → 8 → 16 → 20`
-seconds, with at most five delayed attempts. Another attempt is scheduled only
-when the preceding failed `Advise` is followed by a successful `Unadvise`. If
-`Unadvise` fails or the retry budget is exhausted, timer retries stop and the
-pending references remain held so a potentially live callback cannot enter
+seconds, continuing at the capped interval until `Advise` succeeds or shutdown
+begins. Another attempt is scheduled only when the preceding failed `Advise` is
+followed by a successful `Unadvise`. If `Unadvise` fails, timer retries stop and
+the pending references remain held so a potentially live callback cannot enter
 released code. If no stash exists, retry runs the previous IXDE-install burst.
 
 On stop, active and pending sessions are cleaned up with `RestoreAllFills`,
