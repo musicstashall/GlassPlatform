@@ -26,6 +26,10 @@
 #pragma comment(lib, "wintrust.lib")
 #pragma comment(lib, "crypt32.lib")
 
+#ifndef SYM_STKWALK_DEFAULT
+#define SYM_STKWALK_DEFAULT 0
+#endif
+
 namespace
 {
     constexpr DWORD kMaxFramesPerThread = 64;
@@ -1636,10 +1640,31 @@ extern "C"
         wt.dwUnionChoice = WTD_CHOICE_FILE;
         wt.pFile = &fileInfo;
         wt.dwStateAction = WTD_STATEACTION_VERIFY;
-        wt.dwProvFlags = WTD_SAFER_FLAG | WTD_CACHE_ONLY_URL_RETRIEVAL;
+        wt.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
 
         GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         const LONG status = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wt);
+
+        if (status == ERROR_SUCCESS && signerOut && cchSigner > 0 && wt.hWVTStateData)
+        {
+            if (CRYPT_PROVIDER_DATA* provData = WTHelperProvDataFromStateData(wt.hWVTStateData))
+            {
+                if (CRYPT_PROVIDER_SGNR* sgnr = WTHelperGetProvSignerFromChain(provData, 0, FALSE, 0))
+                {
+                    if (CRYPT_PROVIDER_CERT* provCert = WTHelperGetProvCertFromChain(sgnr, 0);
+                        provCert && provCert->pCert)
+                    {
+                        (void)CertGetNameStringW(
+                            provCert->pCert,
+                            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                            0,
+                            nullptr,
+                            signerOut,
+                            cchSigner);
+                    }
+                }
+            }
+        }
 
         wt.dwStateAction = WTD_STATEACTION_CLOSE;
         (void)WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wt);
@@ -1647,7 +1672,7 @@ extern "C"
         if (status != ERROR_SUCCESS)
             return HRESULT_FROM_WIN32(static_cast<DWORD>(status));
 
-        if (signerOut && cchSigner > 0)
+        if (signerOut && cchSigner > 0 && signerOut[0] == L'\0')
         {
             HCERTSTORE hStore = nullptr;
             HCRYPTMSG hMsg = nullptr;

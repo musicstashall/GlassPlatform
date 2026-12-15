@@ -258,8 +258,9 @@ internal static class CrashDumpReportDialogService
                 FooterDividerFullWidth = true,
             };
 
-            await HostedDialogService.ShowAsync(spec, _ =>
+            await HostedDialogService.ShowAsync(spec, hostContext =>
             {
+                _ = hostContext;
                 _ = RunAnalysisAsync();
             }).ConfigureAwait(true);
         }
