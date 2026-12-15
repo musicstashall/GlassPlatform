@@ -114,10 +114,16 @@ public static class WindowsNotificationService
                 // Fallback: если кэш GlassSetup отсутствует (например, портативный/dev-запуск),
                 // открываем список изменений / страницу релиза вместо тихого бездействия.
                 var isOpenGlass = uri.Query.Contains("product=openglass", StringComparison.OrdinalIgnoreCase);
+                var isSecureUxTheme = uri.Query.Contains("product=secureuxtheme", StringComparison.OrdinalIgnoreCase);
                 if (isOpenGlass)
                 {
                     var ogUrl = GlassSettingsRegistry.ReadOpenGlassUpdatePendingUrl();
-                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(ogUrl) ? ogUrl : GlassSupportLinks.Releases);
+                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(ogUrl) ? ogUrl : OpenGlassReleaseUpdateService.ReleasesPageUrl);
+                }
+                else if (isSecureUxTheme)
+                {
+                    var suxUrl = GlassSettingsRegistry.ReadSecureUxThemeUpdatePendingUrl();
+                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(suxUrl) ? suxUrl : SecureUxThemeReleaseUpdateService.ReleasesPageUrl);
                 }
                 else
                 {
@@ -138,19 +144,19 @@ public static class WindowsNotificationService
     /// <summary>
     /// Показывает уведомление в Панели уведомлений Windows о готовом отчёте по минидампу.
     /// </summary>
-    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary)
+    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary = null)
     {
         if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
             return false;
         if (string.IsNullOrWhiteSpace(reportPath))
             return false;
 
-        return ShowCrashReportToast(reportPath, summary);
+        _ = summary;
+        return ShowCrashReportToast(reportPath);
     }
 
     private static bool ShowCrashReportToast(
         string reportPath,
-        CrashDumpReportSummary? summary,
         string? tagOverride = null)
     {
         try
@@ -159,16 +165,6 @@ public static class WindowsNotificationService
             var folderPath = Path.GetDirectoryName(reportPath);
 
             var title = GlassSettingsResources.Get("Toast_CrashReportTitle");
-            var line1 = summary is not null && !string.IsNullOrWhiteSpace(summary.ProcessDisplay)
-                ? string.Format(
-                    CultureInfo.CurrentCulture,
-                    GlassSettingsResources.Get("Toast_CrashReportBody"),
-                    summary.ProcessDisplay,
-                    fileName)
-                : fileName;
-            var line2 = summary is not null && !string.IsNullOrWhiteSpace(summary.LikelyOwner)
-                ? summary.LikelyOwner
-                : string.Empty;
 
             var reportUri = TryToFileUri(reportPath);
             var folderUri = TryToFileUri(folderPath);
@@ -186,8 +182,8 @@ public static class WindowsNotificationService
                 tag: tag,
                 group: ToastGroupCrashReports,
                 title: title,
-                line1: line1,
-                line2: line2,
+                line1: fileName,
+                line2: string.Empty,
                 launchUri: reportUri,
                 actions: actions);
         }
@@ -334,7 +330,7 @@ public static class WindowsNotificationService
             GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
             version);
 
-        return ShowUpdateToast(tag, title, body, releaseUrl, allowInstaller: false, productId: "secureuxtheme");
+        return ShowUpdateToast(tag, title, body, releaseUrl, allowInstaller: true, productId: "secureuxtheme");
     }
 
 #if DEBUG
@@ -362,15 +358,6 @@ public static class WindowsNotificationService
                 return 0;
 
             var demoReportPath = PrepareDebugDemoCrashReportFile();
-            var demoCrashSummary = new CrashDumpReportSummary(
-                Engine: "DbgHelp",
-                SymbolMode: "local",
-                ProcessDisplay: "explorer.exe (PID=4212, Arch=x64)",
-                ExceptionDisplay: "0xC0000005 (EXCEPTION_ACCESS_VIOLATION)",
-                FaultingModuleDisplay: "GlassCompat.dll",
-                LikelyOwner: "Glass Platform (faulting IP inside GlassCompat.dll)",
-                GlassInFaultingStack: true,
-                GlassLoadedInProcess: true);
 
             var glassVersion = GlassReleaseUpdateService.TryReadPendingRelease()?.Version
                 ?? GlassSettingsRegistry.ReadGlassUpdatePendingVersion();
@@ -393,7 +380,7 @@ public static class WindowsNotificationService
 
             Action[] steps =
             [
-                () => ShowCrashReportToast(demoReportPath, demoCrashSummary, tagOverride: "demo_cr"),
+                () => ShowCrashReportToast(demoReportPath, tagOverride: "demo_cr"),
                 () => ShowGlassUpdateToast(glassVersion, tag: "demo_upd_glass"),
                 () => ShowOpenGlassUpdateToast(ogVersion, ogUrl, tag: "demo_upd_og"),
                 () => ShowSecureUxThemeUpdateToast(suxVersion, suxUrl, tag: "demo_upd_sux"),
@@ -555,8 +542,6 @@ public static class WindowsNotificationService
 
             string[] candidates =
             [
-                Path.Combine(baseDir, "Assets", "Square150x150Logo.scale-200.png"),
-                Path.Combine(baseDir, "Assets", "StoreLogo.png"),
                 Path.Combine(baseDir, "Assets", "app.ico"),
             ];
 
