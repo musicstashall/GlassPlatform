@@ -113,6 +113,8 @@ public static class CrashReportCatalog
         string? owner = null;
         string? engine = null;
         string? symbolMode = null;
+        var glassInStack = false;
+        var glassLoaded = false;
 
         using var reader = new StringReader(reportText);
         var lineCount = 0;
@@ -123,28 +125,38 @@ public static class CrashReportCatalog
                 process ??= trimmed["Process:".Length..].Trim();
             else if (trimmed.StartsWith("Exception:", StringComparison.OrdinalIgnoreCase))
                 exception ??= trimmed["Exception:".Length..].Trim();
+            else if (trimmed.StartsWith("FaultingModule:", StringComparison.OrdinalIgnoreCase))
+                module ??= trimmed["FaultingModule:".Length..].Trim();
             else if (trimmed.StartsWith("Faulting module:", StringComparison.OrdinalIgnoreCase))
                 module ??= trimmed["Faulting module:".Length..].Trim();
+            else if (trimmed.StartsWith("LikelyOwner:", StringComparison.OrdinalIgnoreCase))
+                owner ??= trimmed["LikelyOwner:".Length..].Trim();
             else if (trimmed.StartsWith("Likely owner:", StringComparison.OrdinalIgnoreCase))
                 owner ??= trimmed["Likely owner:".Length..].Trim();
             else if (trimmed.StartsWith("Engine:", StringComparison.OrdinalIgnoreCase))
                 engine ??= trimmed["Engine:".Length..].Trim();
+            else if (trimmed.StartsWith("SymbolMode:", StringComparison.OrdinalIgnoreCase))
+                symbolMode ??= trimmed["SymbolMode:".Length..].Trim();
             else if (trimmed.StartsWith("Symbol mode:", StringComparison.OrdinalIgnoreCase))
                 symbolMode ??= trimmed["Symbol mode:".Length..].Trim();
+            else if (trimmed.StartsWith("GlassInFaultingStack:", StringComparison.OrdinalIgnoreCase))
+                glassInStack = trimmed["GlassInFaultingStack:".Length..].Trim().StartsWith("yes", StringComparison.OrdinalIgnoreCase);
+            else if (trimmed.StartsWith("GlassLoadedInProcess:", StringComparison.OrdinalIgnoreCase))
+                glassLoaded = trimmed["GlassLoadedInProcess:".Length..].Trim().StartsWith("yes", StringComparison.OrdinalIgnoreCase);
         }
 
         if (process is null && exception is null && module is null && owner is null && engine is null)
             return null;
 
-        return new CrashDumpReportSummary
-        {
-            ProcessDisplay = process ?? fallbackEntry?.ProcessName ?? "—",
-            ExceptionDisplay = exception ?? "—",
-            FaultingModuleDisplay = module ?? "—",
-            LikelyOwner = owner ?? "—",
-            Engine = engine ?? "—",
-            SymbolMode = symbolMode ?? "—",
-        };
+        return new CrashDumpReportSummary(
+            Engine: engine ?? "—",
+            SymbolMode: symbolMode ?? "—",
+            ProcessDisplay: process ?? fallbackEntry?.ProcessName ?? "—",
+            ExceptionDisplay: exception ?? "—",
+            FaultingModuleDisplay: module ?? "—",
+            LikelyOwner: owner ?? "—",
+            GlassInFaultingStack: glassInStack,
+            GlassLoadedInProcess: glassLoaded);
     }
 
     private static void CollectFolder(

@@ -164,6 +164,9 @@ def test_source_contracts():
     report_cat = (ROOT / "GlassSettings/Services/CrashReportCatalog.cs").read_text(encoding="utf-8")
     assert "EnumerateAll(bool excludeIgnored = true)" in report_cat
     assert "TryParseSummaryFromReportText" in report_cat
+    assert "new CrashDumpReportSummary(" in report_cat
+    assert "FaultingModule:" in report_cat
+    assert "LikelyOwner:" in report_cat
     report_send = (ROOT / "GlassSettings/Services/CrashReportSendService.cs").read_text(encoding="utf-8")
     assert "SendViaGitHub" in report_send
     assert "SendViaTelegram" in report_send
