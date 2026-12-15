@@ -7,6 +7,7 @@ using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace GlassSettings.Services;
 
@@ -68,6 +69,9 @@ internal static class CrashDumpReportDialogService
         var suppressTextChanged = false;
         var hasUnsavedEdits = false;
 
+        string? pendingFeedbackAttachmentPath = null;
+        CrashDumpReportSummary? pendingFeedbackSummary = null;
+
         try
         {
             var topStack = new StackPanel { Spacing = 12 };
@@ -92,7 +96,7 @@ internal static class CrashDumpReportDialogService
             progressPanel.Children.Add(progressBar);
             topStack.Children.Add(progressPanel);
 
-            // Сообщение об ошибке / сохранении / отправке
+            // Сообщение об ошибке / сохранении
             var infoBar = new InfoBar
             {
                 IsClosable = false,
@@ -134,25 +138,9 @@ internal static class CrashDumpReportDialogService
                 Content = GlassSettingsResources.Get("CrashReportDialog_Save"),
                 IsEnabled = false,
             };
-
-            var sendFlyout = new MenuFlyout();
-            var sendGitHubItem = new MenuFlyoutItem
-            {
-                Text = GlassSettingsResources.Get("CrashReportSend_GitHub"),
-                Icon = new FontIcon { Glyph = "\uE774" },
-            };
-            var sendTelegramItem = new MenuFlyoutItem
-            {
-                Text = GlassSettingsResources.Get("CrashReportSend_Telegram"),
-                Icon = new FontIcon { Glyph = "\uE724" },
-            };
-            sendFlyout.Items.Add(sendGitHubItem);
-            sendFlyout.Items.Add(sendTelegramItem);
-
-            var sendButton = new DropDownButton
+            var sendButton = new Button
             {
                 Content = GlassSettingsResources.Get("CrashReportDialog_Send"),
-                Flyout = sendFlyout,
                 IsEnabled = false,
             };
 
@@ -354,32 +342,15 @@ internal static class CrashDumpReportDialogService
                 SetReportContent(result.ReportText, result.Summary);
             }
 
-            async Task<bool> SaveCurrentReportAsync(bool forceSaveInPlace)
+            string ResolveDefaultReportPath() =>
+                !string.IsNullOrWhiteSpace(activeReportPath)
+                    ? activeReportPath
+                    : !string.IsNullOrWhiteSpace(sourceDumpPath)
+                        ? CrashDumpReportService.GetDefaultReportFilePath(sourceDumpPath)
+                        : CrashReportCatalog.GetReportFilePathForDump(titleFileName);
+
+            async Task<string?> WriteReportFileAsync(string targetPath, bool showSavedNotice)
             {
-                if (string.IsNullOrEmpty(currentReport))
-                    return false;
-
-                string? targetPath;
-                if (forceSaveInPlace && !string.IsNullOrWhiteSpace(activeReportPath))
-                {
-                    targetPath = activeReportPath;
-                }
-                else if (isExistingMode && !string.IsNullOrWhiteSpace(activeReportPath))
-                {
-                    targetPath = activeReportPath;
-                }
-                else
-                {
-                    var defaultPath = !string.IsNullOrWhiteSpace(activeReportPath)
-                        ? activeReportPath
-                        : !string.IsNullOrWhiteSpace(sourceDumpPath)
-                            ? CrashDumpReportService.GetDefaultReportFilePath(sourceDumpPath)
-                            : Path.Combine(CrashDumpCatalog.ResolvePlatformFolder(), titleFileName);
-                    targetPath = TryPickSavePath(defaultPath);
-                    if (string.IsNullOrWhiteSpace(targetPath))
-                        return false;
-                }
-
                 try
                 {
                     var dir = Path.GetDirectoryName(targetPath);
@@ -394,14 +365,17 @@ internal static class CrashDumpReportDialogService
 
                     activeReportPath = targetPath;
                     hasUnsavedEdits = false;
-                    ShowInfo(
-                        InfoBarSeverity.Success,
-                        string.Empty,
-                        string.Format(
-                            CultureInfo.CurrentCulture,
-                            GlassSettingsResources.Get("CrashReportDialog_SavedNotice"),
-                            targetPath));
-                    return true;
+                    if (showSavedNotice)
+                    {
+                        ShowInfo(
+                            InfoBarSeverity.Success,
+                            string.Empty,
+                            string.Format(
+                                CultureInfo.CurrentCulture,
+                                GlassSettingsResources.Get("CrashReportDialog_SavedNotice"),
+                                targetPath));
+                    }
+                    return targetPath;
                 }
                 catch (Exception ex)
                 {
@@ -409,8 +383,35 @@ internal static class CrashDumpReportDialogService
                         InfoBarSeverity.Error,
                         GlassSettingsResources.Get("CrashReportDialog_ErrorTitle"),
                         ex.Message);
-                    return false;
+                    return null;
                 }
+            }
+
+            async Task SaveCurrentReportInteractiveAsync()
+            {
+                if (string.IsNullOrEmpty(currentReport))
+                    return;
+
+                string? targetPath;
+                if (isExistingMode && !string.IsNullOrWhiteSpace(activeReportPath))
+                {
+                    targetPath = activeReportPath;
+                }
+                else
+                {
+                    var defaultPath = ResolveDefaultReportPath();
+                    var defaultDir = Path.GetDirectoryName(defaultPath);
+                    if (!string.IsNullOrWhiteSpace(defaultDir))
+                    {
+                        try { Directory.CreateDirectory(defaultDir); } catch { }
+                    }
+
+                    targetPath = TryPickSavePath(defaultPath);
+                    if (string.IsNullOrWhiteSpace(targetPath))
+                        return;
+                }
+
+                _ = await WriteReportFileAsync(targetPath, showSavedNotice: true).ConfigureAwait(true);
             }
 
             copyButton.Click += async (_, _) =>
@@ -419,7 +420,9 @@ internal static class CrashDumpReportDialogService
                     return;
                 try
                 {
-                    CrashReportSendService.TryCopyToClipboard(currentReport);
+                    var pkg = new DataPackage();
+                    pkg.SetText(currentReport);
+                    Clipboard.SetContent(pkg);
                     copyButton.Content = GlassSettingsResources.Get("CrashReportDialog_Copied");
                     await Task.Delay(1800, dialogCts.Token).ConfigureAwait(true);
                     if (!dialogCts.IsCancellationRequested)
@@ -430,34 +433,32 @@ internal static class CrashDumpReportDialogService
                 }
             };
 
-            saveButton.Click += (_, _) => _ = SaveCurrentReportAsync(forceSaveInPlace: isExistingMode);
+            saveButton.Click += (_, _) => _ = SaveCurrentReportInteractiveAsync();
 
-            sendGitHubItem.Click += async (_, _) =>
+            sendButton.Click += async (_, _) =>
             {
                 if (string.IsNullOrEmpty(currentReport))
                     return;
-                if (hasUnsavedEdits && !string.IsNullOrWhiteSpace(activeReportPath))
-                    await SaveCurrentReportAsync(forceSaveInPlace: true).ConfigureAwait(true);
 
-                CrashReportSendService.SendViaGitHub(currentReport, titleFileName, currentSummary);
-                ShowInfo(
-                    InfoBarSeverity.Success,
-                    string.Empty,
-                    GlassSettingsResources.Get("CrashReportSend_CopiedGitHub"));
-            };
+                // Перед открытием диалога «Сообщить о проблеме» гарантированно сохраняем
+                // актуальный файл отчёта в выделенный каталог отчётов, чтобы прикрепить его файлом.
+                var targetPath = ResolveDefaultReportPath();
+                string? savedPath;
+                if (!hasUnsavedEdits && !string.IsNullOrWhiteSpace(activeReportPath) && File.Exists(activeReportPath))
+                {
+                    savedPath = activeReportPath;
+                }
+                else
+                {
+                    savedPath = await WriteReportFileAsync(targetPath, showSavedNotice: false).ConfigureAwait(true);
+                }
 
-            sendTelegramItem.Click += async (_, _) =>
-            {
-                if (string.IsNullOrEmpty(currentReport))
+                if (string.IsNullOrWhiteSpace(savedPath))
                     return;
-                if (hasUnsavedEdits && !string.IsNullOrWhiteSpace(activeReportPath))
-                    await SaveCurrentReportAsync(forceSaveInPlace: true).ConfigureAwait(true);
 
-                CrashReportSendService.SendViaTelegram(currentReport, activeReportPath);
-                ShowInfo(
-                    InfoBarSeverity.Success,
-                    string.Empty,
-                    GlassSettingsResources.Get("CrashReportSend_CopiedTelegram"));
+                pendingFeedbackAttachmentPath = savedPath;
+                pendingFeedbackSummary = currentSummary;
+                hostContext?.CloseDismissed();
             };
 
             rebuildButton.Click += (_, _) => _ = RunAnalysisAsync();
@@ -496,6 +497,15 @@ internal static class CrashDumpReportDialogService
             try { runCts?.Cancel(); } catch { }
             runCts?.Dispose();
             _isShowing = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(pendingFeedbackAttachmentPath) &&
+            App.ShellWindow?.Content?.XamlRoot is { } xamlRoot)
+        {
+            await FeedbackDialogService.ShowAsync(
+                xamlRoot,
+                initialAttachmentPath: pendingFeedbackAttachmentPath,
+                crashReportSummary: pendingFeedbackSummary).ConfigureAwait(true);
         }
     }
 

@@ -299,31 +299,8 @@ public static class CrashDumpReportService
         }
     }
 
-    private static string ResolveAutoReportOutputPath(string dumpPath)
-    {
-        var defaultPath = GetDefaultReportFilePath(dumpPath);
-        try
-        {
-            var dumpDir = Path.GetDirectoryName(Path.GetFullPath(dumpPath));
-            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (!string.IsNullOrWhiteSpace(dumpDir) &&
-                !string.IsNullOrWhiteSpace(localAppData) &&
-                dumpDir.StartsWith(localAppData, StringComparison.OrdinalIgnoreCase))
-            {
-                return defaultPath;
-            }
-        }
-        catch
-        {
-        }
-
-        // Если дамп вне %LOCALAPPDATA% — пишем в пользовательскую папку отчётов платформы.
-        var platformDir = CrashDumpCatalog.ResolvePlatformFolder();
-        var fileName = Path.GetFileName(defaultPath);
-        return !string.IsNullOrWhiteSpace(platformDir)
-            ? Path.Combine(platformDir, fileName)
-            : defaultPath;
-    }
+    private static string ResolveAutoReportOutputPath(string dumpPath) =>
+        CrashReportCatalog.GetReportFilePathForDump(dumpPath);
 
     private static bool WaitForDumpFileStable(string dumpPath)
     {
@@ -491,12 +468,8 @@ public static class CrashDumpReportService
         }
     }
 
-    public static string GetDefaultReportFilePath(string dumpPath)
-    {
-        if (dumpPath.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase))
-            return dumpPath[..^4] + ".report.txt";
-        return dumpPath + ".report.txt";
-    }
+    public static string GetDefaultReportFilePath(string dumpPath) =>
+        CrashReportCatalog.GetReportFilePathForDump(dumpPath);
 
     internal static string RedactSensitivePaths(string text)
     {

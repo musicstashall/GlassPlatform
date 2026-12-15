@@ -1440,10 +1440,6 @@
   <data name="CrashReports_Empty" xml:space="preserve"><value>Сформированных отчётов пока нет</value></data>
   <data name="CrashReports_Send" xml:space="preserve"><value>Отправить</value></data>
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Отправить</value></data>
-  <data name="CrashReportSend_Title" xml:space="preserve"><value>Отправить отчёт о падении</value></data>
-  <data name="CrashReportSend_Intro" xml:space="preserve"><value>Выберите способ отправки отчёта разработчику. Текст отчёта будет автоматически скопирован в буфер обмена.</value></data>
-  <data name="CrashReportSend_GitHub" xml:space="preserve"><value>Создать обращение на GitHub</value></data>
-  <data name="CrashReportSend_Telegram" xml:space="preserve"><value>Отправить в группу Telegram</value></data>
-  <data name="CrashReportSend_CopiedGitHub" xml:space="preserve"><value>Отчёт скопирован в буфер обмена. Страница обращения на GitHub открыта в браузере.</value></data>
-  <data name="CrashReportSend_CopiedTelegram" xml:space="preserve"><value>Отчёт скопирован в буфер обмена. Группа Telegram и папка с файлом отчёта открыты.</value></data>
+  <data name="Feedback_Or" xml:space="preserve"><value>или</value></data>
+  <data name="Feedback_GitHubIssue" xml:space="preserve"><value>создайте обращение на GitHub</value></data>
 </root>

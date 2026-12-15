@@ -1435,10 +1435,6 @@
   <data name="CrashReports_Empty" xml:space="preserve"><value>No crash reports yet</value></data>
   <data name="CrashReports_Send" xml:space="preserve"><value>Send</value></data>
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Send</value></data>
-  <data name="CrashReportSend_Title" xml:space="preserve"><value>Send crash report</value></data>
-  <data name="CrashReportSend_Intro" xml:space="preserve"><value>Choose how to send the report to the developer. The report text will be copied to the clipboard automatically.</value></data>
-  <data name="CrashReportSend_GitHub" xml:space="preserve"><value>Open GitHub issue</value></data>
-  <data name="CrashReportSend_Telegram" xml:space="preserve"><value>Send to Telegram group</value></data>
-  <data name="CrashReportSend_CopiedGitHub" xml:space="preserve"><value>Report copied to the clipboard. GitHub issue page opened in your browser.</value></data>
-  <data name="CrashReportSend_CopiedTelegram" xml:space="preserve"><value>Report copied to the clipboard. Telegram group and report folder opened.</value></data>
+  <data name="Feedback_Or" xml:space="preserve"><value>or</value></data>
+  <data name="Feedback_GitHubIssue" xml:space="preserve"><value>open a GitHub issue</value></data>
 </root>

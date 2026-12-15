@@ -229,7 +229,7 @@ System fonts are read and written by the Text page as `REG_BINARY` under
 | `CrashReportEnabled` | `1` enables crash report generation in `GlassSettings` (gate switch on System page; default `0`). |
 | `CrashReportAllowWinDbgDownload` | `1` permits using Microsoft WinDbg (`cdb.exe`) for dump analysis when installed (default `0`). |
 | `CrashReportAllowSymbolDownload` | `1` permits downloading Microsoft public symbols into `%SystemDrive%\Symbols` (`C:\Symbols`; default `0`). |
-| `CrashReportAutoGenerate` | `1` automatically generates `<dump>.report.txt` for new crash dumps while `CrashReportEnabled` is `1` (default `0`). |
+| `CrashReportAutoGenerate` | `1` automatically generates `<dump>.report.txt` inside `%LOCALAPPDATA%\GlassPlatform\Reports` for new crash dumps while `CrashReportEnabled` is `1` (default `0`). |
 | `CrashReportIncludeSystemInfo` | `1` includes OS and installed product versions in crash reports (default `1`). |
 | `CrashReportIncludeModules` | `1` includes loaded modules and PDB RSDS identifiers in crash reports (default `1`). |
 | `CrashReportIncludeExtendedContext` | `1` includes extended platform context (`MINIDUMP_USER_STREAM` `0x474C0001`, unloaded modules, hook/overlay hints, `.managed.log`, raw stack CALL candidates; default `1`). |

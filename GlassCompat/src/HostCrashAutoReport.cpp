@@ -463,14 +463,23 @@ namespace
         return g_ignoreCache.entriesLower.find(proc + L".exe") != g_ignoreCache.entriesLower.end();
     }
 
+    [[nodiscard]] std::wstring ResolveReportsFolder()
+    {
+        const std::wstring localAppData = ResolveLocalAppData();
+        return localAppData.empty() ? std::wstring{} : (localAppData + L"\\GlassPlatform\\Reports");
+    }
+
     [[nodiscard]] std::wstring DefaultReportPathForDump(const std::wstring& dumpPath)
     {
-        if (dumpPath.size() > 4 &&
-            _wcsicmp(dumpPath.c_str() + dumpPath.size() - 4, L".dmp") == 0)
-        {
-            return dumpPath.substr(0, dumpPath.size() - 4) + L".report.txt";
-        }
-        return dumpPath + L".report.txt";
+        const size_t sep = dumpPath.find_last_of(L"\\/");
+        const std::wstring fileName = (sep == std::wstring::npos) ? dumpPath : dumpPath.substr(sep + 1);
+        const std::wstring reportName = (fileName.size() > 4 &&
+            _wcsicmp(fileName.c_str() + fileName.size() - 4, L".dmp") == 0)
+            ? (fileName.substr(0, fileName.size() - 4) + L".report.txt")
+            : (fileName + L".report.txt");
+
+        const std::wstring reportsFolder = ResolveReportsFolder();
+        return reportsFolder.empty() ? reportName : (reportsFolder + L"\\" + reportName);
     }
 
     [[nodiscard]] ULONGLONG FileTimeToU64(const FILETIME& ft) noexcept

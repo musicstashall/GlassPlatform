@@ -42,7 +42,7 @@ public sealed class HostedDialogSpec
     public bool BodyHandlesScroll { get; init; }
 
     /// <summary>Разделитель footer без горизонтальных inset (edge-to-edge на chrome grid).</summary>
-    public bool FooterDividerFullWidth { get; init; }
+    public bool FooterDividerFullWidth { get; init; } = true;
 
     /// <summary>Отступ над разделителем footer (между body и линией).</summary>
     public double FooterDividerTopMargin { get; init; } = 8;

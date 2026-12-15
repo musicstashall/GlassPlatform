@@ -3,53 +3,58 @@ using System.Globalization;
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Каталог текстовых отчётов о падениях (<c>*.report.txt</c>) в пользовательском
-/// и системном каталогах минидампов. Учитывает общий файл игнора (<see cref="CrashDumpIgnoreList"/>).
+/// Каталог текстовых отчётов о падениях (<c>*.report.txt</c>).
+/// Отчёты хранятся в отдельном каталоге <c>%LOCALAPPDATA%\GlassPlatform\Reports</c>,
+/// не смешиваясь с минидампами (<c>Crashes</c> / <c>CrashDumps</c>).
+/// Учитывает общий файл игнора (<see cref="CrashDumpIgnoreList"/>).
 /// </summary>
 public static class CrashReportCatalog
 {
+    public const string DefaultReportsFolderTpl = @"%LOCALAPPDATA%\GlassPlatform\Reports";
     public const string ReportSuffix = ".report.txt";
     public const string SearchPattern = "*.report.txt";
 
+    /// <summary>Отдельный каталог хранения сформированных текстовых отчётов.</summary>
+    public static string ResolveReportsFolder() =>
+        Environment.ExpandEnvironmentVariables(DefaultReportsFolderTpl).TrimEnd('\\', '/');
+
+    /// <summary>
+    /// Стандартный путь файла отчёта для минидампа в выделенном каталоге отчётов:
+    /// <c>%LOCALAPPDATA%\GlassPlatform\Reports\{dumpFileNameWithoutDmp}.report.txt</c>.
+    /// </summary>
+    public static string GetReportFilePathForDump(string dumpPath)
+    {
+        var fileName = Path.GetFileName(dumpPath ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(fileName))
+            fileName = "crash";
+
+        var reportFileName = fileName.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase)
+            ? fileName[..^4] + ReportSuffix
+            : fileName + ReportSuffix;
+
+        return Path.Combine(ResolveReportsFolder(), reportFileName);
+    }
+
     public static IReadOnlyList<CrashReportEntry> EnumerateAll(bool excludeIgnored = true)
     {
-        var platformFolder = CrashDumpCatalog.ResolvePlatformFolder();
-        var systemFolder = CrashDumpCatalog.ResolveSystemFolder();
-
+        var reportsFolder = ResolveReportsFolder();
         var ignored = excludeIgnored ? CrashDumpIgnoreList.ReadIgnoredProcesses() : null;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = new List<CrashReportEntry>();
 
-        CollectFolder(platformFolder, isSystemFolder: false, ignored, seen, list);
-        if (!string.Equals(platformFolder, systemFolder, StringComparison.OrdinalIgnoreCase))
-            CollectFolder(systemFolder, isSystemFolder: true, ignored, seen, list);
+        CollectFolder(reportsFolder, ignored, list);
 
         list.Sort(static (a, b) => b.Timestamp.CompareTo(a.Timestamp));
         return list;
     }
 
-    public static int CountAllFilesOnDisk()
-    {
-        var platformFolder = CrashDumpCatalog.ResolvePlatformFolder();
-        var systemFolder = CrashDumpCatalog.ResolveSystemFolder();
-        var total = CountFolder(platformFolder);
-        if (!string.Equals(platformFolder, systemFolder, StringComparison.OrdinalIgnoreCase))
-            total += CountFolder(systemFolder);
-        return total;
-    }
+    public static int CountAllFilesOnDisk() =>
+        CountFolder(ResolveReportsFolder());
 
     public static bool DeleteOne(string fullPath) =>
         CrashDumpCatalog.DeleteOne(fullPath);
 
-    public static int DeleteAll()
-    {
-        var platformFolder = CrashDumpCatalog.ResolvePlatformFolder();
-        var systemFolder = CrashDumpCatalog.ResolveSystemFolder();
-        var deleted = DeleteFolder(platformFolder);
-        if (!string.Equals(platformFolder, systemFolder, StringComparison.OrdinalIgnoreCase))
-            deleted += DeleteFolder(systemFolder);
-        return deleted;
-    }
+    public static int DeleteAll() =>
+        DeleteFolder(ResolveReportsFolder());
 
     /// <summary>
     /// Извлекает имя процесса из имени файла отчёта:
@@ -161,9 +166,7 @@ public static class CrashReportCatalog
 
     private static void CollectFolder(
         string folder,
-        bool isSystemFolder,
         IReadOnlySet<string>? ignored,
-        HashSet<string> seen,
         List<CrashReportEntry> target)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
@@ -179,12 +182,12 @@ public static class CrashReportCatalog
             return;
         }
 
+        var platformDumpFolder = CrashDumpCatalog.ResolvePlatformFolder();
+        var systemDumpFolder = CrashDumpCatalog.ResolveSystemFolder();
+
         foreach (var path in files)
         {
-            if (!seen.Add(path))
-                continue;
-
-            var entry = TryCreateEntry(path, isSystemFolder);
+            var entry = TryCreateEntry(path, platformDumpFolder, systemDumpFolder);
             if (entry is null)
                 continue;
 
@@ -195,7 +198,10 @@ public static class CrashReportCatalog
         }
     }
 
-    private static CrashReportEntry? TryCreateEntry(string fullPath, bool isSystemFolder)
+    private static CrashReportEntry? TryCreateEntry(
+        string fullPath,
+        string platformDumpFolder,
+        string systemDumpFolder)
     {
         FileInfo info;
         try
@@ -227,11 +233,20 @@ public static class CrashReportCatalog
         }
 
         string? companionDump = null;
-        if (fullPath.EndsWith(ReportSuffix, StringComparison.OrdinalIgnoreCase))
+        if (fileName.EndsWith(ReportSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            var candidate = fullPath[..^ReportSuffix.Length] + ".dmp";
-            if (File.Exists(candidate))
-                companionDump = candidate;
+            var dumpFileName = fileName[..^ReportSuffix.Length] + ".dmp";
+            var platformCandidate = Path.Combine(platformDumpFolder, dumpFileName);
+            if (File.Exists(platformCandidate))
+            {
+                companionDump = platformCandidate;
+            }
+            else if (!string.Equals(platformDumpFolder, systemDumpFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                var systemCandidate = Path.Combine(systemDumpFolder, dumpFileName);
+                if (File.Exists(systemCandidate))
+                    companionDump = systemCandidate;
+            }
         }
 
         return new CrashReportEntry
@@ -243,7 +258,6 @@ public static class CrashReportCatalog
             Timestamp = timestamp,
             Pid = pid,
             SizeBytes = info.Length,
-            IsSystemFolder = isSystemFolder,
             CompanionDumpPath = companionDump,
             DateText = timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture),
             SizeText = CrashDumpCatalog.FormatSize(info.Length),
@@ -307,7 +321,6 @@ public sealed class CrashReportEntry
     public DateTime Timestamp { get; init; }
     public uint? Pid { get; init; }
     public long SizeBytes { get; init; }
-    public bool IsSystemFolder { get; init; }
     public string? CompanionDumpPath { get; init; }
     public required string DateText { get; init; }
     public required string SizeText { get; init; }

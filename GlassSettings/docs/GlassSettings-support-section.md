@@ -20,7 +20,8 @@ Disabled mode is automatic when `GlassFeedbackEndpoint` is absent, or can be for
 
 - Category, description input, attachment selection/removal, and Submit are disabled. Cancel and the close button remain available.
 - The description field is excluded from Tab navigation and cannot receive focus.
-- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered `Feedback_Unavailable` text (“This feature is not implemented yet. Please contact us in the”) followed by the clickable `Feedback_TelegramChat` link (“Telegram chat”), which points to the same group as Get help. The message width is 250 px and wraps to about two lines in Russian.
+- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered `Feedback_Unavailable` text (“This feature is not implemented yet. Please contact us in the”) followed by the clickable `Feedback_TelegramChat` link (“Telegram chat”) and `Feedback_Or` + `Feedback_GitHubIssue` (“or open a GitHub issue”). When the dialog is opened from a crash report, the saved `.report.txt` from `%LOCALAPPDATA%\GlassPlatform\Reports` is automatically pre-attached as an attachment card, and clicking the GitHub link opens a pre-titled issue template without copying the report text to the clipboard.
+- The footer separator uses `FooterDividerFullWidth = true` (edge-to-edge without horizontal insets).
 - Disabled mode does not automatically open Telegram and does not send HTTP requests.
 
 ### Enabled mode and report metadata

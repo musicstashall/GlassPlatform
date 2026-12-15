@@ -48,8 +48,7 @@ public sealed partial class ProcessesPage : Page
     private bool _crashReportsGateBusy;
     private CrashDumpFolderWatcher? _platformCrashDumpWatcher;
     private CrashDumpFolderWatcher? _systemCrashDumpWatcher;
-    private CrashDumpFolderWatcher? _platformCrashReportWatcher;
-    private CrashDumpFolderWatcher? _systemCrashReportWatcher;
+    private CrashDumpFolderWatcher? _crashReportWatcher;
     private CrashDumpFolderWatcher? _ignoreFileWatcher;
     private IReadOnlyList<CrashDumpEntry> _platformCrashDumps = Array.Empty<CrashDumpEntry>();
     private IReadOnlyList<CrashDumpEntry> _systemCrashDumps = Array.Empty<CrashDumpEntry>();
@@ -356,9 +355,30 @@ public sealed partial class ProcessesPage : Page
         CrashReportsExpander.IconGlyph = "\uE9F9";
         CrashReportsExpander.IsExpanded = false;
         CrashReportsTable.OpenRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowExistingReportAsync(entry);
-        CrashReportsTable.SendRequested += (_, entry) => _ = CrashReportSendService.ShowSendDialogAsync(entry);
+        CrashReportsTable.SendRequested += (_, entry) => _ = OpenFeedbackForCrashReportAsync(entry);
         CrashReportsTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         CrashReportsTable.DeleteRequested += (_, entry) => DeleteCrashReport(entry);
+    }
+
+    private async Task OpenFeedbackForCrashReportAsync(CrashReportEntry entry)
+    {
+        if (entry is null || string.IsNullOrWhiteSpace(entry.FullPath) || !File.Exists(entry.FullPath))
+            return;
+
+        CrashDumpReportSummary? summary = null;
+        try
+        {
+            var text = await File.ReadAllTextAsync(entry.FullPath, System.Text.Encoding.UTF8).ConfigureAwait(true);
+            summary = CrashReportCatalog.TryParseSummaryFromReportText(text, entry);
+        }
+        catch
+        {
+        }
+
+        await FeedbackDialogService.ShowAsync(
+            XamlRoot,
+            initialAttachmentPath: entry.FullPath,
+            crashReportSummary: summary).ConfigureAwait(true);
     }
 
     private void OnCrashIgnoreListChanged(object? sender, EventArgs e) =>
@@ -401,6 +421,7 @@ public sealed partial class ProcessesPage : Page
     {
         var platformFolder = CrashDumpCatalog.ResolvePlatformFolder();
         var systemFolder = CrashDumpCatalog.ResolveSystemFolder();
+        var reportsFolder = CrashReportCatalog.ResolveReportsFolder();
 
         if (_platformCrashDumpWatcher is null)
         {
@@ -416,19 +437,11 @@ public sealed partial class ProcessesPage : Page
             _systemCrashDumpWatcher.Start(systemFolder, "*.dmp");
         }
 
-        if (_platformCrashReportWatcher is null)
+        if (_crashReportWatcher is null)
         {
-            _platformCrashReportWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
-            _platformCrashReportWatcher.Changed += OnCrashReportFolderChanged;
-            _platformCrashReportWatcher.Start(platformFolder, CrashReportCatalog.SearchPattern);
-        }
-
-        if (_systemCrashReportWatcher is null
-            && !string.Equals(platformFolder, systemFolder, StringComparison.OrdinalIgnoreCase))
-        {
-            _systemCrashReportWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
-            _systemCrashReportWatcher.Changed += OnCrashReportFolderChanged;
-            _systemCrashReportWatcher.Start(systemFolder, CrashReportCatalog.SearchPattern);
+            _crashReportWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
+            _crashReportWatcher.Changed += OnCrashReportFolderChanged;
+            _crashReportWatcher.Start(reportsFolder, CrashReportCatalog.SearchPattern);
         }
 
         if (_ignoreFileWatcher is null)
@@ -455,18 +468,11 @@ public sealed partial class ProcessesPage : Page
             _systemCrashDumpWatcher = null;
         }
 
-        if (_platformCrashReportWatcher is not null)
+        if (_crashReportWatcher is not null)
         {
-            _platformCrashReportWatcher.Changed -= OnCrashReportFolderChanged;
-            _platformCrashReportWatcher.Dispose();
-            _platformCrashReportWatcher = null;
-        }
-
-        if (_systemCrashReportWatcher is not null)
-        {
-            _systemCrashReportWatcher.Changed -= OnCrashReportFolderChanged;
-            _systemCrashReportWatcher.Dispose();
-            _systemCrashReportWatcher = null;
+            _crashReportWatcher.Changed -= OnCrashReportFolderChanged;
+            _crashReportWatcher.Dispose();
+            _crashReportWatcher = null;
         }
 
         if (_ignoreFileWatcher is not null)

@@ -160,17 +160,20 @@ def test_source_contracts():
     assert "IsDumpFileNameIgnored" in host_cpp
     assert "ResolvePlatformDumpFolder()" in host_cpp
 
-    # 4e. Report log (CrashReportCatalog, CrashReportTable menu order, editable dialog + send)
+    # 4e. Report log in separate Reports folder + editable dialog + Send opens FeedbackDialogService
+    assert not (ROOT / "GlassSettings/Services/CrashReportSendService.cs").exists()
     report_cat = (ROOT / "GlassSettings/Services/CrashReportCatalog.cs").read_text(encoding="utf-8")
+    assert r'%LOCALAPPDATA%\GlassPlatform\Reports' in report_cat
+    assert "ResolveReportsFolder()" in report_cat
+    assert "GetReportFilePathForDump(" in report_cat
     assert "EnumerateAll(bool excludeIgnored = true)" in report_cat
     assert "TryParseSummaryFromReportText" in report_cat
     assert "new CrashDumpReportSummary(" in report_cat
     assert "FaultingModule:" in report_cat
     assert "LikelyOwner:" in report_cat
-    report_send = (ROOT / "GlassSettings/Services/CrashReportSendService.cs").read_text(encoding="utf-8")
-    assert "SendViaGitHub" in report_send
-    assert "SendViaTelegram" in report_send
-    assert "ShowSendDialogAsync" in report_send
+    assert r'L"\\GlassPlatform\\Reports"' in host_cpp
+    assert "ResolveReportsFolder()" in host_cpp
+
     report_table = (ROOT / "GlassSettings/Controls/CrashReportTable.xaml.cs").read_text(encoding="utf-8")
     idx_open = report_table.index("flyout.Items.Add(openItem);")
     idx_send = report_table.index("flyout.Items.Add(sendItem);")
@@ -185,6 +188,18 @@ def test_source_contracts():
     assert "ShowExistingReportAsync" in dlg_cs
     assert "IsReadOnly = false" in dlg_cs
     assert "CrashReportDialog_Send" in dlg_cs
+    assert "FeedbackDialogService.ShowAsync(" in dlg_cs
+    assert "DropDownButton" not in dlg_cs
+
+    # 4f. FeedbackDialogService: pre-attached report, GitHub issue link without clipboard dump, full-width footer divider
+    fb_cs = (ROOT / "GlassSettings/Services/FeedbackDialogService.cs").read_text(encoding="utf-8")
+    assert "string? initialAttachmentPath = null" in fb_cs
+    assert "Feedback_GitHubIssue" in fb_cs
+    assert "OpenGitHubIssue" in fb_cs
+    assert "FooterDividerFullWidth = true" in fb_cs
+    assert "Clipboard.SetContent" not in fb_cs
+    hosted_types = (ROOT / "GlassSettings/Services/HostedDialogTypes.cs").read_text(encoding="utf-8")
+    assert "FooterDividerFullWidth { get; init; } = true;" in hosted_types
 
     # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, ignore check, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
@@ -231,13 +246,14 @@ def test_source_contracts():
         "System_CrashReport",
         "CrashReportDialog_",
         "CrashReports_",
-        "CrashReportSend_",
         "Crashes_GenerateReport",
         "Crashes_Ignore",
         "System_Notifications",
         "Toast_",
+        "Feedback_Or",
+        "Feedback_GitHubIssue",
     ))]
-    assert len(new_keys) >= 60
+    assert len(new_keys) >= 58
     for k in new_keys:
         assert k in en and en[k], f"Missing English resource for {k}"
 

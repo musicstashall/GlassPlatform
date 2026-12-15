@@ -32,7 +32,10 @@ internal static class FeedbackDialogService
 
     private static bool _isShowing;
 
-    public static async Task ShowAsync(XamlRoot? xamlRoot)
+    public static async Task ShowAsync(
+        XamlRoot? xamlRoot,
+        string? initialAttachmentPath = null,
+        CrashDumpReportSummary? crashReportSummary = null)
     {
         if (_isShowing || xamlRoot is null)
             return;
@@ -80,8 +83,11 @@ internal static class FeedbackDialogService
                 MaxLength = MaxDescriptionLength - categoryLabels.Max(label => label.Length) - 2,
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            FrameworkElement messageField = CreateMessageField(text,
-                unavailable: isDisabled && !AllowMessageFieldTestingWhileDisabled);
+            FrameworkElement messageField = CreateMessageField(
+                text,
+                unavailable: isDisabled && !AllowMessageFieldTestingWhileDisabled,
+                initialAttachmentPath,
+                crashReportSummary);
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -96,7 +102,7 @@ internal static class FeedbackDialogService
 
             using var attachments = new AttachmentSelection();
             var attachmentsRow = BuildAttachmentsRow(dispatcher, attachments, () => hostContext, RefreshPrimary,
-                cancellationToken, ShowError, dropTrace, out var setAttachmentsEnabled, out var pasteImage, out var dropFiles, out var dropPaths);
+                cancellationToken, ShowError, dropTrace, out var setAttachmentsEnabled, out var pasteImage, out var dropFiles, out var dropPaths, out var addInitialPaths);
             setAttachmentsEnabled(!isDisabled || AllowAttachmentTestingWhileDisabled);
             var lowerContent = new StackPanel { Spacing = 12 };
             lowerContent.Children.Add(attachmentsRow);
@@ -139,6 +145,8 @@ internal static class FeedbackDialogService
                 Title = GlassSettingsResources.Get("Feedback_Title"),
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(responsiveBody),
                 BodyHandlesScroll = true,
+                FooterDividerFullWidth = true,
+                FooterDividerTopMargin = 12,
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Feedback_Submit"),
@@ -270,6 +278,8 @@ internal static class FeedbackDialogService
                 result = await HostedDialogService.ShowAsync(spec, context =>
                 {
                     hostContext = context;
+                    if (!string.IsNullOrWhiteSpace(initialAttachmentPath) && File.Exists(initialAttachmentPath))
+                        _ = addInitialPaths([initialAttachmentPath]);
                     text.TextChanged += (_, _) => RefreshPrimary();
                     context.PrimaryButton.Click += async (_, _) =>
                     {
@@ -358,7 +368,11 @@ internal static class FeedbackDialogService
     }
 
     /// <summary>Сохраняет поле и его высоту; уведомление занимает только область ввода, без заголовка.</summary>
-    private static Grid CreateMessageField(TextBox text, bool unavailable)
+    private static Grid CreateMessageField(
+        TextBox text,
+        bool unavailable,
+        string? initialAttachmentPath,
+        CrashDumpReportSummary? crashReportSummary)
     {
         var field = new Grid { Height = text.Height };
         field.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -376,7 +390,7 @@ internal static class FeedbackDialogService
 
         // Отдельный слой в тех же координатах, добавленный ПОСЛЕ TextBox:
         // он перекрывает область ввода, но не заголовок и не меняет высоту поля.
-        // Подсказка пустого поля пропускает ввод/drop в TextBox. В Disabled ссылка активна.
+        // Подсказка пустого поля пропускает ввод/drop в TextBox. В Disabled ссылки активны.
         var overlay = new Grid { IsHitTestVisible = unavailable };
         Grid.SetRow(overlay, 1);
         field.Children.Add(overlay);
@@ -385,7 +399,7 @@ internal static class FeedbackDialogService
         message.TextAlignment = TextAlignment.Center;
         message.HorizontalAlignment = HorizontalAlignment.Center;
         message.VerticalAlignment = VerticalAlignment.Center;
-        message.MaxWidth = unavailable ? 250 : 360;
+        message.MaxWidth = unavailable ? 340 : 360;
         message.Margin = new Thickness(12, 0, 12, 0);
         if (unavailable)
         {
@@ -394,6 +408,12 @@ internal static class FeedbackDialogService
             chatLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_TelegramChat") });
             chatLink.Click += (_, _) => GlassSupportLinks.Open(GlassSupportLinks.TelegramGroup);
             message.Inlines.Add(chatLink);
+
+            message.Inlines.Add(new Run { Text = " " + GlassSettingsResources.Get("Feedback_Or") + " " });
+            var githubLink = new Hyperlink { Foreground = message.Foreground };
+            githubLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_GitHubIssue") });
+            githubLink.Click += (_, _) => OpenGitHubIssue(initialAttachmentPath, crashReportSummary);
+            message.Inlines.Add(githubLink);
         }
         else
         {
@@ -407,6 +427,57 @@ internal static class FeedbackDialogService
         }
         overlay.Children.Add(message);
         return field;
+    }
+
+    private static void OpenGitHubIssue(string? attachmentPath, CrashDumpReportSummary? summary)
+    {
+        if (string.IsNullOrWhiteSpace(attachmentPath) && summary is null)
+        {
+            GlassSupportLinks.Open($"{GlassSupportLinks.Repository}/issues/new");
+            return;
+        }
+
+        var fileName = !string.IsNullOrWhiteSpace(attachmentPath)
+            ? Path.GetFileName(attachmentPath)
+            : "crash.report.txt";
+
+        var title = BuildGitHubIssueTitle(fileName, summary);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("### Crash report");
+        sb.AppendLine($"- Attached report file: `{fileName}`");
+        if (summary is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(summary.ProcessDisplay) && summary.ProcessDisplay != "—")
+                sb.AppendLine($"- Process: `{summary.ProcessDisplay}`");
+            if (!string.IsNullOrWhiteSpace(summary.ExceptionDisplay) && summary.ExceptionDisplay != "—")
+                sb.AppendLine($"- Exception: `{summary.ExceptionDisplay}`");
+            if (!string.IsNullOrWhiteSpace(summary.FaultingModuleDisplay) && summary.FaultingModuleDisplay != "—")
+                sb.AppendLine($"- Faulting module: `{summary.FaultingModuleDisplay}`");
+            if (!string.IsNullOrWhiteSpace(summary.LikelyOwner) && summary.LikelyOwner != "—")
+                sb.AppendLine($"- Likely source: `{summary.LikelyOwner}`");
+        }
+        sb.AppendLine();
+        sb.AppendLine("<!-- Please attach the saved .report.txt file from %LOCALAPPDATA%\\GlassPlatform\\Reports to this issue. -->");
+
+        var url = $"{GlassSupportLinks.Repository}/issues/new?title={Uri.EscapeDataString(title)}&body={Uri.EscapeDataString(sb.ToString())}";
+        GlassSupportLinks.Open(url);
+    }
+
+    private static string BuildGitHubIssueTitle(string fileName, CrashDumpReportSummary? summary)
+    {
+        if (summary is not null && !string.IsNullOrWhiteSpace(summary.ProcessDisplay) && summary.ProcessDisplay != "—")
+        {
+            var proc = summary.ProcessDisplay.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? fileName;
+            if (!string.IsNullOrWhiteSpace(summary.ExceptionDisplay) && summary.ExceptionDisplay != "—")
+            {
+                var exCode = summary.ExceptionDisplay.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(exCode))
+                    return $"Crash report: {proc} ({exCode})";
+            }
+            return $"Crash report: {proc}";
+        }
+
+        return $"Crash report: {fileName}";
     }
 
     /// <summary>Локальный список вложений: без ограничений типа, размера и количества до реализации бота.</summary>
@@ -429,7 +500,8 @@ internal static class FeedbackDialogService
         out Action<bool> setEnabled,
         out Func<DataPackageView, Task> pasteImage,
         out Func<DataPackageView, Task> dropFiles,
-        out Func<IReadOnlyList<string>, Task> dropPaths)
+        out Func<IReadOnlyList<string>, Task> dropPaths,
+        out Func<IReadOnlyList<string>, Task> addInitialPaths)
     {
         var pick = new Button { Content = GlassSettingsResources.Get("Feedback_DumpPick") };
         var cards = new FeedbackAttachmentPanel
@@ -590,6 +662,7 @@ internal static class FeedbackDialogService
             return paths;
         });
         dropPaths = paths => ImportFilesAsync("Shell", () => Task.FromResult(paths));
+        addInitialPaths = AddPathsAsync;
 
         pick.Click += async (_, _) =>
         {
@@ -683,7 +756,7 @@ internal static class FeedbackDialogService
             MaxWidth = 360,
         };
 
-        ToolTipService.SetToolTip(card, fileName.Text);
+        ToolTipService.SetToolTip(card, path);
         clearButton = clear;
         iconHost = fileIcon;
         return card;
@@ -719,6 +792,7 @@ internal static class FeedbackDialogService
             MaxWidth = 900,
             MaxHeight = 560,
             BodyHandlesScroll = true,
+            FooterDividerFullWidth = true,
             DeferPrimaryCloseToHost = true,
             Footer = new HostedDialogFooterSpec
             {
