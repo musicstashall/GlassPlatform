@@ -1426,6 +1426,7 @@
   <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Open folder</value></data>
   <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>{0} update available</value></data>
   <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>New version {0} is available</value></data>
+  <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Open changelog</value></data>
   <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Open release</value></data>
   <data name="Toast_UpdateActionInstall" xml:space="preserve"><value>Install</value></data>
   <data name="Crashes_Ignore" xml:space="preserve"><value>Ignore</value></data>

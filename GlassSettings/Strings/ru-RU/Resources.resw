@@ -1431,6 +1431,7 @@
   <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Открыть папку</value></data>
   <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>Доступно обновление {0}</value></data>
   <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>Вышла новая версия {0}</value></data>
+  <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Открыть изменения</value></data>
   <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Открыть релиз</value></data>
   <data name="Toast_UpdateActionInstall" xml:space="preserve"><value>Установить</value></data>
   <data name="Crashes_Ignore" xml:space="preserve"><value>Игнорировать</value></data>

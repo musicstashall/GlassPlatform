@@ -134,9 +134,13 @@ def test_source_contracts():
     notif_reg = (ROOT / "GlassSettings/Core/Registry/GlassSettingsRegistry.Notifications.cs").read_text(encoding="utf-8")
     assert "ReadWindowsNotificationsEnabled(bool defaultValue = false)" in notif_reg
     notif_svc = (ROOT / "GlassSettings/Services/WindowsNotificationService.cs").read_text(encoding="utf-8")
+    support_links = (ROOT / "GlassSettings/Services/GlassSupportLinks.cs").read_text(encoding="utf-8")
+    assert 'public const string Changelog = "https://glass-platform.ru/#changelog";' in support_links
+    assert "GlassSupportLinks.Changelog" in notif_svc
     assert "ToastNotificationManager.CreateToastNotifier" in notif_svc
     assert "TryNotifyCrashReportGenerated" in notif_svc
     assert "TryNotifyPendingUpdates" in notif_svc
+    assert "Toast_UpdateActionOpenChangelog" in notif_svc
     assert "Toast_UpdateActionOpenRelease" in notif_svc
     assert "Toast_UpdateActionInstall" in notif_svc
     assert "glassplatform-settings" in notif_svc

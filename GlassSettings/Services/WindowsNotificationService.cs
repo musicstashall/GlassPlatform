@@ -106,9 +106,17 @@ public static class WindowsNotificationService
                 }
 
                 // Fallback: если кэш GlassSetup отсутствует (например, портативный/dev-запуск),
-                // открываем страницу релиза вместо тихого бездействия.
-                var fallbackUrl = GlassSettingsRegistry.ReadGlassUpdatePendingUrl();
-                GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(fallbackUrl) ? fallbackUrl : GlassSupportLinks.Releases);
+                // открываем список изменений / страницу релиза вместо тихого бездействия.
+                var isOpenGlass = uri.Query.Contains("product=openglass", StringComparison.OrdinalIgnoreCase);
+                if (isOpenGlass)
+                {
+                    var ogUrl = GlassSettingsRegistry.ReadOpenGlassUpdatePendingUrl();
+                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(ogUrl) ? ogUrl : GlassSupportLinks.Releases);
+                }
+                else
+                {
+                    GlassSupportLinks.Open(GlassSupportLinks.Changelog);
+                }
                 return 0;
             }
 
@@ -197,9 +205,6 @@ public static class WindowsNotificationService
 
             var pending = GlassReleaseUpdateService.TryReadPendingRelease();
             var version = pending?.Version ?? GlassSettingsRegistry.ReadGlassUpdatePendingVersion();
-            var url = pending?.HtmlUrl ?? GlassSettingsRegistry.ReadGlassUpdatePendingUrl();
-            if (string.IsNullOrWhiteSpace(url))
-                url = GlassSupportLinks.Releases;
             if (string.IsNullOrWhiteSpace(version))
                 return;
 
@@ -216,8 +221,17 @@ public static class WindowsNotificationService
                 GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
                 version);
 
-            if (ShowUpdateToast("upd_glass", title, body, url, allowInstaller: true, productId: "glass"))
+            if (ShowUpdateToast(
+                "upd_glass",
+                title,
+                body,
+                GlassSupportLinks.Changelog,
+                allowInstaller: true,
+                productId: "glass",
+                openActionResourceKey: "Toast_UpdateActionOpenChangelog"))
+            {
                 GlassSettingsRegistry.WriteGlassUpdateNotifiedVersion(version);
+            }
         }
         catch (Exception ex)
         {
@@ -300,12 +314,13 @@ public static class WindowsNotificationService
         string body,
         string? releaseUrl,
         bool allowInstaller,
-        string productId)
+        string productId,
+        string openActionResourceKey = "Toast_UpdateActionOpenRelease")
     {
         var safeUrl = TryToHttpsUri(releaseUrl);
         var actions = new List<(string Content, string Uri)>(2);
         if (!string.IsNullOrWhiteSpace(safeUrl))
-            actions.Add((GlassSettingsResources.Get("Toast_UpdateActionOpenRelease"), safeUrl));
+            actions.Add((GlassSettingsResources.Get(openActionResourceKey), safeUrl));
         if (allowInstaller)
         {
             var installUri = $"{ProtocolScheme}://{InstallUpdateActionHost}?product={Uri.EscapeDataString(productId)}";
