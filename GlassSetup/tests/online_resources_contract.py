@@ -91,6 +91,10 @@ assert "MarkDeletedInIgnoreIfCatalogItem" in catalog_cs
 assert "RefreshCollectionAsync" in catalog_cs
 assert "DownloadSingleItemAsync" in catalog_cs
 assert "GetMissingCatalogItems" in catalog_cs
+assert "bool includeIgnored = false" in catalog_cs
+assert "RemoveManyFromIgnore" in catalog_cs
+assert "DownloadItemsConcurrentlyAsync" in catalog_cs
+assert "EnableMultipleHttp2Connections = true" in catalog_cs
 assert "GetCorruptCatalogPrimaryPaths" in catalog_cs
 assert "RangeHeaderValue" in catalog_cs
 assert "PauseTransientRetryAsync" in catalog_cs
@@ -171,20 +175,26 @@ overlay_cs = read("GlassSettings/Services/WindowBusyOverlayService.cs")
 assert "RunWithTimeoutAsync" in overlay_cs
 assert "DefaultOperationTimeout" in overlay_cs
 
-# 7. Stylization UI: cloud-download cards, refresh buttons, toggle ON/OFF hooks
+# 7. Stylization UI: Mine/All scope combos, independent download button + per-tile progress, toggle ON/OFF hooks
 detail_xaml = read("GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml")
-assert detail_xaml.count("&#xE72C;") == 3, "Each of the 3 collections must have a refresh button"
-assert "ReflectionRefreshButton" in detail_xaml
-assert "MaterialRefreshButton" in detail_xaml
-assert "AtlasRefreshButton" in detail_xaml
-assert "IsCloudDownload=\"{x:Bind IsCloudDownload}\"" in detail_xaml
+assert "&#xE72C;" not in detail_xaml, "Refresh buttons must be replaced by Mine/All ComboBoxes"
+assert "ReflectionScopeCombo" in detail_xaml
+assert "MaterialScopeCombo" in detail_xaml
+assert "AtlasScopeCombo" in detail_xaml
+assert 'IsCloudDownload="{x:Bind IsCloudDownload, Mode=OneWay}"' in detail_xaml
+assert 'IsDownloading="{x:Bind IsDownloading, Mode=OneWay}"' in detail_xaml
+assert 'DownloadProgress="{x:Bind DownloadProgress, Mode=OneWay}"' in detail_xaml
 
 for tile_xaml in (
     "GlassSettings/Controls/ReflectionImageTile.xaml",
     "GlassSettings/Controls/AtlasImageTile.xaml",
 ):
-    assert "&#xE896;" in read(tile_xaml), tile_xaml
-    assert "CloudDownloadHost" in read(tile_xaml), tile_xaml
+    x = read(tile_xaml)
+    assert "&#xE896;" in x, tile_xaml
+    assert "CloudDownloadHost" in x, tile_xaml
+    assert "CloudDownloadButton" in x, tile_xaml
+    assert "CloudDownloadProgressBar" in x, tile_xaml
+    assert 'Style="{StaticResource SubtleButtonStyle}"' in x, tile_xaml
 
 for tile_cs in (
     "GlassSettings/Controls/ReflectionImageTile.xaml.cs",
@@ -192,7 +202,11 @@ for tile_cs in (
 ):
     t = read(tile_cs)
     assert "IsCloudDownloadProperty" in t, tile_cs
-    assert "if (IsCloudDownload)" in t, tile_cs
+    assert "IsDownloadingProperty" in t, tile_cs
+    assert "DownloadProgressProperty" in t, tile_cs
+    assert "CloudDownloadButton_OnClick" in t, tile_cs
+    assert "RequestDownloadAll()" in t, tile_cs
+    assert "if (IsCloudDownload || IsDownloading)" in t, tile_cs
 
 detail_cs = read("GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs")
 assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResourceCollection.GlassReflection, _hive)" in detail_cs
@@ -200,9 +214,13 @@ assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResource
 assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResourceCollection.AtlasTheme, _hive)" in detail_cs
 assert "AppliedThemeResourceService.PublishForDwm(" in detail_cs
 assert "AppliedThemeResourceService.ResolveSourceForDisplay(" in detail_cs
-assert "OnlineResourceCatalogService.RefreshCollectionAsync(" in detail_cs
+assert "OnlineResourceCatalogService.DownloadItemsConcurrentlyAsync(" in detail_cs
 assert "OnlineResourceCatalogService.DownloadSingleItemAsync(" in detail_cs
 assert "OnlineResourceCatalogService.GetMissingCatalogItems(" in detail_cs
+assert "includeIgnored: _reflectionShowAll" in detail_cs
+assert "includeIgnored: _materialShowAll" in detail_cs
+assert "includeIgnored: _atlasShowAll" in detail_cs
+assert "if (model.IsDownloading) return;" in detail_cs
 assert "WindowBusyOverlayService.RunWithTimeoutAsync(" in detail_cs
 
 # 8. Localized strings parity (ru-RU & en-US)
@@ -213,10 +231,13 @@ for resw in (
     tree = ET.parse(REPO / resw)
     keys = {el.attrib["name"] for el in tree.findall(".//data")}
     assert "GlassUpdate_Name_Resources" not in keys, resw
+    assert "Dwm_CollectionRefreshTooltip" not in keys, resw
     for required in (
         "Startup_PreparingProgressFormat",
-        "Dwm_CollectionRefreshTooltip",
+        "Dwm_ResourceScopeMine",
+        "Dwm_ResourceScopeAll",
         "Dwm_ResourceCloudDownloadTooltip",
+        "Dwm_ResourceDownloadAllTooltip",
     ):
         assert required in keys, f"{resw} missing {required}"
 

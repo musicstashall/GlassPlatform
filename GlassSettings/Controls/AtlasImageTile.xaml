@@ -52,15 +52,25 @@
                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                 Visibility="Collapsed">
                 <StackPanel
-                    Margin="10,0"
+                    Margin="10,0,10,4"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Spacing="6">
-                    <FontIcon
+                    Spacing="4">
+                    <Button
+                        x:Name="CloudDownloadButton"
+                        Width="38"
+                        Height="38"
+                        Padding="0"
                         HorizontalAlignment="Center"
-                        FontSize="24"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Glyph="&#xE896;" />
+                        AllowFocusOnInteraction="False"
+                        Click="CloudDownloadButton_OnClick"
+                        CornerRadius="19"
+                        PointerEntered="CloudDownloadButton_OnPointerEntered"
+                        PointerExited="CloudDownloadButton_OnPointerExited"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        Tapped="CloudDownloadButton_OnTapped">
+                        <FontIcon FontSize="22" Glyph="&#xE896;" />
+                    </Button>
                     <TextBlock
                         x:Name="CloudTitleText"
                         HorizontalAlignment="Center"
@@ -70,6 +80,17 @@
                         TextAlignment="Center"
                         TextTrimming="CharacterEllipsis" />
                 </StackPanel>
+                <ProgressBar
+                    x:Name="CloudDownloadProgressBar"
+                    Height="3"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    IsHitTestVisible="False"
+                    IsIndeterminate="False"
+                    Maximum="100"
+                    Minimum="0"
+                    Visibility="Collapsed"
+                    Value="0" />
             </Grid>
 
             <Border

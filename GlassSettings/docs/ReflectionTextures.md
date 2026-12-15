@@ -13,14 +13,20 @@ DACL (`S-1-5-90-0` read/execute) via `AppliedThemeResourceService` so `dwm.exe`
 can read them without accessing `%LOCALAPPDATA%`. Turning a collection toggle
 OFF deletes its working files from `%PROGRAMDATA%` (when the opposite HKCU/HKLM
 hive is not using the collection) while keeping the `%LOCALAPPDATA%` cache
-intact and staging in-memory backups for `SettingsSession.Revert`. Missing or
-hash-mismatched catalog entries not listed in per-collection `.ignore` appear as
-cloud-download tiles (`&#xE896;`) and can be fetched individually or restored
-via each collection's refresh button (`&#xE72C;`). Downloads reconnect
-automatically with exponential backoff and HTTP `Range` resumption on transient
-transport drops (matching `GlassSetup`), while `DownloadHealthWatchdog` monitors
-live byte throughput and cancels only on a genuine stall (15 s without data),
-sustained crawl (< 16 KB/s for 12 s), or the absolute safety ceiling.
+intact and staging in-memory backups for `SettingsSession.Revert`. Each
+collection exposes a **Mine / All** scope selector (`ComboBox`): **Mine**
+filters missing catalog entries against per-collection `.ignore`, while **All**
+lists every catalog entry unconditionally (showing missing or hash-mismatched
+entries with an independent download button `&#xE896;`). Clicking a cloud card
+downloads that item; clicking its independent download button launches
+concurrent per-item downloads for all missing items in the currently visible
+list (for Reflections, the active subsection tab), removes downloaded items from
+`.ignore`, ignores clicks on cards currently downloading, and displays a thin
+per-card progress bar. Downloads reconnect automatically with exponential
+backoff and HTTP `Range` resumption on transient transport drops (matching
+`GlassSetup`), while `DownloadHealthWatchdog` monitors live byte throughput and
+cancels only on a genuine stall (15 s without data), sustained crawl
+(< 16 KB/s for 12 s), or the absolute safety ceiling.
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in

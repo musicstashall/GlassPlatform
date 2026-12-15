@@ -4,6 +4,17 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ctrl="using:GlassSettings.Controls"
     xmlns:dwm="using:GlassSettings.Pages.Dwm">
+    <Page.Resources>
+        <Style x:Key="CollectionScopeComboStyle" TargetType="ComboBox">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="MinWidth" Value="96" />
+            <Setter Property="Padding" Value="10,4,28,4" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </Page.Resources>
     <ctrl:SettingsPageShell x:Name="PageShell">
         <StackPanel Spacing="16">
             <ctrl:DwmHiveScopeBanner x:Name="HiveScopeBanner" />
@@ -262,18 +273,12 @@
                             <PivotItem x:Name="ReflectionPatternTab" />
                             <PivotItem x:Name="ReflectionOtherTab" />
                         </Pivot>
-                        <Button
-                            x:Name="ReflectionRefreshButton"
+                        <ComboBox
+                            x:Name="ReflectionScopeCombo"
                             Grid.Column="1"
-                            Width="32"
-                            Height="32"
-                            Padding="0"
                             VerticalAlignment="Center"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            Click="ReflectionRefreshButton_OnClick">
-                            <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                        </Button>
+                            SelectionChanged="ReflectionScopeCombo_OnSelectionChanged"
+                            Style="{StaticResource CollectionScopeComboStyle}" />
                     </Grid>
                     <Border
                         Grid.Row="1"
@@ -319,12 +324,15 @@
                                     <ctrl:ReflectionImageTile
                                         Tag="{x:Bind}"
                                         DisplayTitle="{x:Bind Title}"
+                                        DownloadProgress="{x:Bind DownloadProgress, Mode=OneWay}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image}"
                                         ImageStyle="{x:Bind ImageStyle}"
-                                        IsCloudDownload="{x:Bind IsCloudDownload}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload, Mode=OneWay}"
+                                        IsDownloadIndeterminate="{x:Bind IsDownloadIndeterminate, Mode=OneWay}"
+                                        IsDownloading="{x:Bind IsDownloading, Mode=OneWay}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
-                                        TooltipText="{x:Bind TileTooltip}" />
+                                        TooltipText="{x:Bind TileTooltip, Mode=OneWay}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>
@@ -345,20 +353,14 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Button
-                        x:Name="MaterialRefreshButton"
+                    <ComboBox
+                        x:Name="MaterialScopeCombo"
                         Grid.Row="0"
-                        Width="32"
-                        Height="32"
                         Margin="0,0,0,8"
-                        Padding="0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Click="MaterialRefreshButton_OnClick">
-                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                    </Button>
+                        SelectionChanged="MaterialScopeCombo_OnSelectionChanged"
+                        Style="{StaticResource CollectionScopeComboStyle}" />
                     <Border
                         x:Name="MaterialEmptyStateHost"
                         Grid.Row="1"
@@ -403,12 +405,15 @@
                                     <ctrl:ReflectionImageTile
                                         Tag="{x:Bind}"
                                         DisplayTitle="{x:Bind Title}"
+                                        DownloadProgress="{x:Bind DownloadProgress, Mode=OneWay}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image}"
                                         ImageStyle="{x:Bind ImageStyle}"
-                                        IsCloudDownload="{x:Bind IsCloudDownload}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload, Mode=OneWay}"
+                                        IsDownloadIndeterminate="{x:Bind IsDownloadIndeterminate, Mode=OneWay}"
+                                        IsDownloading="{x:Bind IsDownloading, Mode=OneWay}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
-                                        TooltipText="{x:Bind TileTooltip}" />
+                                        TooltipText="{x:Bind TileTooltip, Mode=OneWay}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>
@@ -432,20 +437,14 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Button
-                        x:Name="AtlasRefreshButton"
+                    <ComboBox
+                        x:Name="AtlasScopeCombo"
                         Grid.Row="0"
-                        Width="32"
-                        Height="32"
                         Margin="0,0,0,8"
-                        Padding="0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Click="AtlasRefreshButton_OnClick">
-                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
-                    </Button>
+                        SelectionChanged="AtlasScopeCombo_OnSelectionChanged"
+                        Style="{StaticResource CollectionScopeComboStyle}" />
                     <Border
                         x:Name="AtlasEmptyStateHost"
                         Grid.Row="1"
@@ -490,12 +489,15 @@
                                     <ctrl:AtlasImageTile
                                         Tag="{x:Bind}"
                                         DisplayTitle="{x:Bind Title}"
+                                        DownloadProgress="{x:Bind DownloadProgress, Mode=OneWay}"
                                         FilePath="{x:Bind FilePath}"
                                         Image="{x:Bind Image, Mode=OneWay}"
-                                        IsCloudDownload="{x:Bind IsCloudDownload}"
+                                        IsCloudDownload="{x:Bind IsCloudDownload, Mode=OneWay}"
+                                        IsDownloadIndeterminate="{x:Bind IsDownloadIndeterminate, Mode=OneWay}"
+                                        IsDownloading="{x:Bind IsDownloading, Mode=OneWay}"
                                         IsSelected="{x:Bind IsSelected, Mode=OneWay}"
                                         PreviewState="{x:Bind PreviewState, Mode=OneWay}"
-                                        TooltipText="{x:Bind TileTooltip}" />
+                                        TooltipText="{x:Bind TileTooltip, Mode=OneWay}" />
                                 </ItemContainer>
                             </DataTemplate>
                         </ItemsView.ItemTemplate>

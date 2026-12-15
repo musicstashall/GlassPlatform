@@ -288,12 +288,29 @@ public static class OnlineResourceCatalogService
     }
 
     /// <summary>
-    /// Возвращает элементы каталога данной коллекции, которые НЕ в <c>.ignore</c>
-    /// и отсутствуют в кэше (или имеют несовпадающий SHA-256) — для показа карточек с облачком загрузки.
+    /// Возвращает элементы каталога данной коллекции, отсутствующие в кэше (или с несовпадающим SHA-256)
+    /// для показа карточек с кнопкой загрузки. При <paramref name="includeIgnored"/> == false (режим «Мои»)
+    /// элементы из <c>.ignore</c> исключаются; при true (режим «Все») возвращаются безусловно все.
     /// </summary>
     public static IReadOnlyList<OnlineResourceItem> GetMissingCatalogItems(
         ThemeResourceCollection collection,
-        string? subCategoryFilter = null)
+        string? subCategoryFilter = null,
+        bool includeIgnored = false) =>
+        GetMissingCatalogItems(
+            collection,
+            subCategoryFilter is null
+                ? null
+                : item => string.Equals(item.SubCategory, subCategoryFilter, StringComparison.OrdinalIgnoreCase),
+            includeIgnored);
+
+    /// <summary>
+    /// Перегрузка <see cref="GetMissingCatalogItems(ThemeResourceCollection, string?, bool)"/> с произвольным
+    /// фильтром подкатегории (в том числе для подраздела «Другие» у отражений).
+    /// </summary>
+    public static IReadOnlyList<OnlineResourceItem> GetMissingCatalogItems(
+        ThemeResourceCollection collection,
+        Func<OnlineResourceItem, bool>? predicate,
+        bool includeIgnored = false)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return Array.Empty<OnlineResourceItem>();
@@ -302,18 +319,15 @@ public static class OnlineResourceCatalogService
         if (catalog is null)
             return Array.Empty<OnlineResourceItem>();
 
-        var ignored = ReadIgnoreSet(collection);
+        var ignored = includeIgnored ? null : ReadIgnoreSet(collection);
         var missing = new List<OnlineResourceItem>();
         foreach (var item in catalog.Items)
         {
             if (item.Collection != collection)
                 continue;
-            if (subCategoryFilter is not null
-                && !string.Equals(item.SubCategory, subCategoryFilter, StringComparison.OrdinalIgnoreCase))
-            {
+            if (predicate is not null && !predicate(item))
                 continue;
-            }
-            if (ignored.Contains(NormalizeIgnoreKey(item.PrimaryPath)))
+            if (ignored is not null && ignored.Contains(NormalizeIgnoreKey(item.PrimaryPath)))
                 continue;
             if (!IsItemLocallyValid(item))
                 missing.Add(item);
@@ -385,16 +399,40 @@ public static class OnlineResourceCatalogService
 
     public static void RemoveFromIgnore(ThemeResourceCollection collection, string primaryPath)
     {
-        if (!ThemeResourcePolicy.IsOpenGlassAvailable() || string.IsNullOrWhiteSpace(primaryPath))
+        if (string.IsNullOrWhiteSpace(primaryPath))
+            return;
+        RemoveManyFromIgnore(collection, [primaryPath]);
+    }
+
+    /// <summary>Пакетно удаляет указанные ресурсы из <c>.ignore</c> за одну атомарную запись.</summary>
+    public static void RemoveManyFromIgnore(ThemeResourceCollection collection, IEnumerable<string> primaryPaths)
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return;
 
-        var key = NormalizeIgnoreKey(primaryPath);
+        var keys = new List<string>();
+        foreach (var path in primaryPaths)
+        {
+            if (!string.IsNullOrWhiteSpace(path))
+                keys.Add(NormalizeIgnoreKey(path));
+        }
+
+        if (keys.Count == 0)
+            return;
+
         lock (IgnoreGate)
         {
             try
             {
                 var set = ReadIgnoreSetUnlocked(collection);
-                if (!set.Remove(key))
+                var removedAny = false;
+                foreach (var key in keys)
+                {
+                    if (set.Remove(key))
+                        removedAny = true;
+                }
+
+                if (!removedAny)
                     return;
 
                 WriteIgnoreSetUnlocked(collection, set);
@@ -706,10 +744,17 @@ public static class OnlineResourceCatalogService
     }
 
     /// <summary>
-    /// Точечная загрузка одного элемента каталога (клик по карточке с облачком).
+    /// Точечная загрузка одного элемента каталога (клик по карточке ресурса).
     /// Снимает элемент с <c>.ignore</c> своей коллекции, скачивает все файлы пары с переподключением и проверкой SHA-256.
     /// </summary>
-    public static async Task<bool> DownloadSingleItemAsync(OnlineResourceItem item, CancellationToken ct = default)
+    public static Task<bool> DownloadSingleItemAsync(OnlineResourceItem item, CancellationToken ct = default) =>
+        DownloadSingleItemAsync(item, progress: null, ct);
+
+    /// <summary>Точечная загрузка одного элемента каталога с побайтовым прогрессом (0..100).</summary>
+    public static async Task<bool> DownloadSingleItemAsync(
+        OnlineResourceItem item,
+        IProgress<double>? progress,
+        CancellationToken ct = default)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return false;
@@ -719,15 +764,120 @@ public static class OnlineResourceCatalogService
 
         RemoveFromIgnore(item.Collection, item.PrimaryPath);
 
+        long totalBytes = 0;
+        foreach (var f in item.Files)
+            totalBytes += f.Size;
+        totalBytes = Math.Max(1, totalBytes);
+
+        long receivedBytes = 0;
+        var lastReportedPct = -1;
+
+        void OnBytesDelta(long delta)
+        {
+            var cur = Interlocked.Add(ref receivedBytes, delta);
+            if (progress is null)
+                return;
+
+            var pct = Math.Clamp((int)Math.Floor(Math.Max(0, cur) * 100.0 / totalBytes), 0, 99);
+            var prev = Volatile.Read(ref lastReportedPct);
+            if (pct != prev && Interlocked.CompareExchange(ref lastReportedPct, pct, prev) == prev)
+                progress.Report(pct);
+        }
+
         using var watchdog = new DownloadHealthWatchdog(ct, maxAbsoluteDuration: SingleItemMaxDuration);
         try
         {
-            return await DownloadItemCoreAsync(item, watchdog, onBytesDelta: null, watchdog.Token).ConfigureAwait(false);
+            var ok = await DownloadItemCoreAsync(item, watchdog, OnBytesDelta, watchdog.Token).ConfigureAwait(false);
+            if (ok)
+                progress?.Report(100.0);
+            return ok;
         }
         catch (OperationCanceledException)
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Одновременно скачивает все переданные элементы в отдельных потоках (без последовательной очереди),
+    /// предварительно снимая их с <c>.ignore</c> своих коллекций и сообщая побайтовый прогресс и результат
+    /// для каждой карточки независимо.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, bool>> DownloadItemsConcurrentlyAsync(
+        IReadOnlyList<OnlineResourceItem> items,
+        Action<OnlineResourceItem, double>? onItemProgress = null,
+        Action<OnlineResourceItem, bool>? onItemCompleted = null,
+        CancellationToken ct = default)
+    {
+        var results = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable() || items.Count == 0)
+            return results;
+
+        if (!NetworkConnectivityService.IsInternetAvailable())
+        {
+            foreach (var item in items)
+            {
+                results[item.PrimaryPath] = false;
+                onItemCompleted?.Invoke(item, false);
+            }
+            return results;
+        }
+
+        foreach (var group in items.GroupBy(static i => i.Collection))
+            RemoveManyFromIgnore(group.Key, group.Select(static i => i.PrimaryPath));
+
+        LogDebug($"parallel batch download starting: {items.Count} item(s)");
+
+        using var watchdog = new DownloadHealthWatchdog(ct, maxAbsoluteDuration: BatchMaxDuration);
+        var groupCt = watchdog.Token;
+
+        var tasks = new Task[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            tasks[i] = Task.Run(async () =>
+            {
+                long totalBytes = 0;
+                foreach (var f in item.Files)
+                    totalBytes += f.Size;
+                totalBytes = Math.Max(1, totalBytes);
+
+                long receivedBytes = 0;
+                var lastReportedPct = -1;
+
+                void OnBytesDelta(long delta)
+                {
+                    var cur = Interlocked.Add(ref receivedBytes, delta);
+                    if (onItemProgress is null)
+                        return;
+
+                    var pct = Math.Clamp((int)Math.Floor(Math.Max(0, cur) * 100.0 / totalBytes), 0, 99);
+                    var prev = Volatile.Read(ref lastReportedPct);
+                    if (pct != prev && Interlocked.CompareExchange(ref lastReportedPct, pct, prev) == prev)
+                        onItemProgress(item, pct);
+                }
+
+                var ok = false;
+                try
+                {
+                    ok = await DownloadItemCoreAsync(item, watchdog, OnBytesDelta, groupCt).ConfigureAwait(false);
+                    if (ok)
+                        onItemProgress?.Invoke(item, 100.0);
+                }
+                catch (OperationCanceledException)
+                {
+                    ok = false;
+                }
+                finally
+                {
+                    results[item.PrimaryPath] = ok;
+                    onItemCompleted?.Invoke(item, ok);
+                }
+            }, CancellationToken.None);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        return results;
     }
 
     private static async Task<bool> DownloadItemCoreAsync(
@@ -1291,7 +1441,8 @@ public static class OnlineResourceCatalogService
             AllowAutoRedirect = false,
             UseCookies = false,
             ConnectTimeout = ConnectTimeout,
-            MaxConnectionsPerServer = 8,
+            MaxConnectionsPerServer = 64,
+            EnableMultipleHttp2Connections = true,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2)
         })
         {

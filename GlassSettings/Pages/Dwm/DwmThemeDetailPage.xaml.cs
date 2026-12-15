@@ -89,6 +89,20 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private string? _lastThemeFilePath;
     private DwmRegistryHive _hive = DwmRegistryHive.Hkcu;
 
+    private sealed class ActiveTileDownload
+    {
+        public double Progress { get; set; }
+        public bool IsIndeterminate { get; set; } = true;
+    }
+
+    private readonly Dictionary<string, ActiveTileDownload> _activeTileDownloads =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<CancellationTokenSource> _pageDownloadCtsList = new();
+    private bool _reflectionShowAll;
+    private bool _materialShowAll;
+    private bool _atlasShowAll;
+    private bool _updatingScopeCombos;
+
     private readonly struct PolicyChromeLayoutState(
         bool heroSideBySide,
         PolicyLayoutMode mode) : IEquatable<PolicyChromeLayoutState>
@@ -243,10 +257,9 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         EmptyText.Text = GlassSettingsResources.Get("Dwm_ReflectionEmpty");
         MaterialEmptyText.Text = GlassSettingsResources.Get("Dwm_MaterialEmpty");
         AtlasEmptyText.Text = GlassSettingsResources.Get("Dwm_AtlasEmpty");
-        var refreshTooltip = GlassSettingsResources.Get("Dwm_CollectionRefreshTooltip");
-        ConfigureRefreshButton(ReflectionRefreshButton, refreshTooltip);
-        ConfigureRefreshButton(MaterialRefreshButton, refreshTooltip);
-        ConfigureRefreshButton(AtlasRefreshButton, refreshTooltip);
+        ConfigureScopeCombo(ReflectionScopeCombo, _reflectionShowAll);
+        ConfigureScopeCombo(MaterialScopeCombo, _materialShowAll);
+        ConfigureScopeCombo(AtlasScopeCombo, _atlasShowAll);
         UpdateReflectionSyncBanner();
         ReflectionInfoBlock.Title = GlassSettingsResources.Get("Dwm_ReflectionInfoTitle");
         ReflectionInfoBlock.Message = GlassSettingsResources.Get("Dwm_ReflectionInfoMessage");
@@ -267,10 +280,20 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         }
     }
 
-    private static void ConfigureRefreshButton(Button button, string tooltip)
+    private void ConfigureScopeCombo(ComboBox combo, bool showAll)
     {
-        GlassSettingsToolTipService.SetToolTip(button, tooltip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);
+        _updatingScopeCombos = true;
+        try
+        {
+            combo.Items.Clear();
+            combo.Items.Add(GlassSettingsResources.Get("Dwm_ResourceScopeMine"));
+            combo.Items.Add(GlassSettingsResources.Get("Dwm_ResourceScopeAll"));
+            combo.SelectedIndex = showAll ? 1 : 0;
+        }
+        finally
+        {
+            _updatingScopeCombos = false;
+        }
     }
 
     private static void SetPolicyCheckboxLabel(CheckBox checkBox, string text)
@@ -398,10 +421,23 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         SettingsSession.Current.DirtyChanged -= Session_OnDirtyChanged;
         UnhookEnvironmentWatcher();
         _themeReloadTimer?.Stop();
+        CancelActivePageDownloads();
         // Уход со страницы во время подготовки полотна не должен оставить штору
         // висеть на следующей странице.
         while (Interlocked.Exchange(ref _reflectionApplyDepth, 0) > 0)
             WindowBusyOverlayService.Pop();
+    }
+
+    private void CancelActivePageDownloads()
+    {
+        var active = _pageDownloadCtsList.ToArray();
+        _pageDownloadCtsList.Clear();
+        _activeTileDownloads.Clear();
+        foreach (var cts in active)
+        {
+            try { cts.Cancel(); } catch { /* ignore */ }
+            cts.Dispose();
+        }
     }
 
     private void HookEnvironmentWatcher()
@@ -820,7 +856,8 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             EmptyStateHost,
             ReflectionItems,
             UpdateReflectionTilesLayout,
-            model => _ = TryDeleteReflectionImageAsync(model));
+            model => _ = TryDeleteReflectionImageAsync(model),
+            () => _ = StartBatchDownloadCurrentListAsync(ThemeResourceCollection.GlassReflection));
         UpdateReflectionTileSelection();
     }
 
@@ -831,7 +868,8 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             MaterialEmptyStateHost,
             MaterialItems,
             UpdateMaterialTilesLayout,
-            model => _ = TryDeleteMaterialImageAsync(model));
+            model => _ = TryDeleteMaterialImageAsync(model),
+            () => _ = StartBatchDownloadCurrentListAsync(ThemeResourceCollection.ThemeMaterial));
 
     private void LoadAtlasImages()
     {
@@ -844,10 +882,13 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             _ = GenerateAtlasPreviewsAsync(localItems);
     }
 
-    private static IReadOnlyList<ThemeImageItem> BuildAtlasItemsWithCloud()
+    private IReadOnlyList<ThemeImageItem> BuildAtlasItemsWithCloud()
     {
         var local = ThemeImageCatalog.LoadAtlasImages();
-        var missing = OnlineResourceCatalogService.GetMissingCatalogItems(ThemeResourceCollection.AtlasTheme);
+        var missing = OnlineResourceCatalogService.GetMissingCatalogItems(
+            ThemeResourceCollection.AtlasTheme,
+            subCategoryFilter: null,
+            includeIgnored: _atlasShowAll);
         return MergeLocalAndCloudItems(local, missing);
     }
 
@@ -897,6 +938,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         {
             var model = new AtlasImageTileModel(item);
             model.DeleteRequested += (_, _) => _ = TryDeleteAtlasImageAsync(model);
+            model.DownloadAllRequested += (_, _) => _ = StartBatchDownloadCurrentListAsync(ThemeResourceCollection.AtlasTheme);
+            var key = NormalizePath(model.FilePath) ?? model.FilePath;
+            if (model.IsCloudDownload && _activeTileDownloads.TryGetValue(key, out var active))
+                model.SetDownloading(active.Progress, active.IsIndeterminate);
             _atlasItems.Add(model);
         }
 
@@ -954,13 +999,14 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         }
     }
 
-    private static void PopulateCollection(
+    private void PopulateCollection(
         ObservableCollection<ReflectionImageTileModel> target,
         IReadOnlyList<ThemeImageItem> items,
         Border emptyHost,
         ItemsView itemsView,
         Action updateLayout,
-        Action<ReflectionImageTileModel> onDeleteRequested)
+        Action<ReflectionImageTileModel> onDeleteRequested,
+        Action onDownloadAllRequested)
     {
         target.Clear();
 
@@ -975,6 +1021,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         {
             var model = new ReflectionImageTileModel(item);
             model.DeleteRequested += (_, _) => onDeleteRequested(model);
+            model.DownloadAllRequested += (_, _) => onDownloadAllRequested();
+            var key = NormalizePath(model.FilePath) ?? model.FilePath;
+            if (model.IsCloudDownload && _activeTileDownloads.TryGetValue(key, out var active))
+                model.SetDownloading(active.Progress, active.IsIndeterminate);
             target.Add(model);
         }
 
@@ -988,14 +1038,15 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         var category = Math.Max(0, ReflectionCategoryPivot.SelectedIndex);
         var local = ThemeImageCatalog.LoadReflectionImages()
             .Where(item => ReflectionCategory(item.FilePath) == category);
-        var subCategory = category switch
+        Func<OnlineResourceItem, bool> subFilter = category switch
         {
-            0 => "Textured",
-            1 => "Pattern",
-            _ => string.Empty,
+            0 => static item => string.Equals(item.SubCategory, "Textured", StringComparison.OrdinalIgnoreCase),
+            1 => static item => string.Equals(item.SubCategory, "Pattern", StringComparison.OrdinalIgnoreCase),
+            _ => static item => !string.Equals(item.SubCategory, "Textured", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(item.SubCategory, "Pattern", StringComparison.OrdinalIgnoreCase),
         };
         var missing = OnlineResourceCatalogService.GetMissingCatalogItems(
-            ThemeResourceCollection.GlassReflection, subCategory);
+            ThemeResourceCollection.GlassReflection, subFilter, includeIgnored: _reflectionShowAll);
         var items = MergeLocalAndCloudItems(local, missing);
         if (category != ReflectionOtherCategory) return items;
         // Системное отражение OpenGlass — не «рисунок», а вариант по умолчанию,
@@ -1013,10 +1064,13 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     /// Плитка системного материала — маркер: изображение декодирует сама плитка, чтобы
     /// сборка списка на UI-потоке не ждала ресурс Windows.
     /// </summary>
-    private static IReadOnlyList<ThemeImageItem> BuildMaterialItemsWithDefault()
+    private IReadOnlyList<ThemeImageItem> BuildMaterialItemsWithDefault()
     {
         var local = ThemeImageCatalog.LoadMaterialImages();
-        var missing = OnlineResourceCatalogService.GetMissingCatalogItems(ThemeResourceCollection.ThemeMaterial);
+        var missing = OnlineResourceCatalogService.GetMissingCatalogItems(
+            ThemeResourceCollection.ThemeMaterial,
+            subCategoryFilter: null,
+            includeIgnored: _materialShowAll);
         var items = MergeLocalAndCloudItems(local, missing);
         items.Insert(0, new ThemeImageItem
         {
@@ -1501,27 +1555,59 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
         Reload();
     }
 
-    private async void ReflectionRefreshButton_OnClick(object sender, RoutedEventArgs e) =>
-        await RefreshCollectionAsync(ThemeResourceCollection.GlassReflection).ConfigureAwait(true);
+    private async void ReflectionScopeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingScopeCombos) return;
+        _reflectionShowAll = ReflectionScopeCombo.SelectedIndex == 1;
+        ReloadSingleCollectionUi(ThemeResourceCollection.GlassReflection);
+        if (_reflectionShowAll)
+            await EnsureCatalogForScopeAllAsync(ThemeResourceCollection.GlassReflection).ConfigureAwait(true);
+    }
 
-    private async void MaterialRefreshButton_OnClick(object sender, RoutedEventArgs e) =>
-        await RefreshCollectionAsync(ThemeResourceCollection.ThemeMaterial).ConfigureAwait(true);
+    private async void MaterialScopeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingScopeCombos) return;
+        _materialShowAll = MaterialScopeCombo.SelectedIndex == 1;
+        ReloadSingleCollectionUi(ThemeResourceCollection.ThemeMaterial);
+        if (_materialShowAll)
+            await EnsureCatalogForScopeAllAsync(ThemeResourceCollection.ThemeMaterial).ConfigureAwait(true);
+    }
 
-    private async void AtlasRefreshButton_OnClick(object sender, RoutedEventArgs e) =>
-        await RefreshCollectionAsync(ThemeResourceCollection.AtlasTheme).ConfigureAwait(true);
+    private async void AtlasScopeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingScopeCombos) return;
+        _atlasShowAll = AtlasScopeCombo.SelectedIndex == 1;
+        ReloadSingleCollectionUi(ThemeResourceCollection.AtlasTheme);
+        if (_atlasShowAll)
+            await EnsureCatalogForScopeAllAsync(ThemeResourceCollection.AtlasTheme).ConfigureAwait(true);
+    }
 
-    private async Task RefreshCollectionAsync(ThemeResourceCollection collection)
+    private async Task EnsureCatalogForScopeAllAsync(ThemeResourceCollection collection)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return;
+        if (OnlineResourceCatalogService.TryGetCatalog() is not null)
+            return;
+        if (!NetworkConnectivityService.IsInternetAvailable())
+            return;
 
-        await WindowBusyOverlayService.RunWithTimeoutAsync(
-            ct => OnlineResourceCatalogService.RefreshCollectionAsync(collection, ct),
-            timeout: OnlineResourceCatalogService.BatchMaxDuration,
-            showProgress: true).ConfigureAwait(true);
-
-        if (IsLoaded)
-            ReloadSingleCollectionUi(collection);
+        var cts = new CancellationTokenSource();
+        _pageDownloadCtsList.Add(cts);
+        try
+        {
+            var catalog = await OnlineResourceCatalogService.RefreshCatalogAsync(cts.Token).ConfigureAwait(true);
+            if (catalog is not null && IsLoaded)
+                ReloadSingleCollectionUi(collection);
+        }
+        catch (OperationCanceledException)
+        {
+            // Page unloaded.
+        }
+        finally
+        {
+            if (_pageDownloadCtsList.Remove(cts))
+                cts.Dispose();
+        }
     }
 
     private async Task SyncCollectionOnGateEnabledAsync(ThemeResourceCollection collection)
@@ -1545,22 +1631,265 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
             ReloadSingleCollectionUi(collection);
     }
 
-    private async Task DownloadCloudTileAsync(ThemeResourceCollection collection, OnlineResourceItem cloudItem)
+    private async Task StartSingleTileDownloadAsync(ThemeResourceCollection collection, OnlineResourceItem cloudItem)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return;
 
-        var (completed, downloaded) = await WindowBusyOverlayService.RunWithTimeoutAsync(
-            ct => OnlineResourceCatalogService.DownloadSingleItemAsync(cloudItem, ct),
-            fallbackOnTimeout: false,
-            timeout: OnlineResourceCatalogService.SingleItemMaxDuration,
-            showProgress: true).ConfigureAwait(true);
+        var key = NormalizePath(cloudItem.LocalPrimaryPath) ?? cloudItem.LocalPrimaryPath;
+        if (_activeTileDownloads.ContainsKey(key))
+            return;
 
-        if (completed && downloaded)
+        _activeTileDownloads[key] = new ActiveTileDownload();
+        UpdateLiveTileDownloadState(collection, key, 0.0, isIndeterminate: true);
+
+        var cts = new CancellationTokenSource();
+        _pageDownloadCtsList.Add(cts);
+
+        var progress = new Progress<double>(pct =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                if (_activeTileDownloads.TryGetValue(key, out var active))
+                {
+                    active.IsIndeterminate = false;
+                    active.Progress = pct;
+                }
+                UpdateLiveTileDownloadState(collection, key, pct, isIndeterminate: false);
+            });
+        });
+
+        var downloaded = false;
+        try
+        {
+            downloaded = await OnlineResourceCatalogService.DownloadSingleItemAsync(cloudItem, progress, cts.Token)
+                .ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            downloaded = false;
+        }
+        finally
+        {
+            if (_pageDownloadCtsList.Remove(cts))
+                cts.Dispose();
+            _activeTileDownloads.Remove(key);
+            if (IsLoaded)
+                FinishLiveTileDownload(collection, cloudItem, key, downloaded);
+        }
+    }
+
+    /// <summary>
+    /// Запускает одновременное скачивание в отдельных потоках всех незакачанных ресурсов
+    /// в текущем видимом списке коллекции (для отражений — только в открытом подразделе).
+    /// </summary>
+    private async Task StartBatchDownloadCurrentListAsync(ThemeResourceCollection collection)
+    {
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
+            return;
+
+        var pending = CollectPendingCloudItemsInCurrentList(collection);
+        if (pending.Count == 0)
+            return;
+
+        foreach (var item in pending)
+        {
+            var key = NormalizePath(item.LocalPrimaryPath) ?? item.LocalPrimaryPath;
+            _activeTileDownloads[key] = new ActiveTileDownload();
+            UpdateLiveTileDownloadState(collection, key, 0.0, isIndeterminate: true);
+        }
+
+        var cts = new CancellationTokenSource();
+        _pageDownloadCtsList.Add(cts);
+        try
+        {
+            await OnlineResourceCatalogService.DownloadItemsConcurrentlyAsync(
+                pending,
+                onItemProgress: (item, pct) =>
+                {
+                    var key = NormalizePath(item.LocalPrimaryPath) ?? item.LocalPrimaryPath;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        if (_activeTileDownloads.TryGetValue(key, out var active))
+                        {
+                            active.IsIndeterminate = false;
+                            active.Progress = pct;
+                        }
+                        UpdateLiveTileDownloadState(collection, key, pct, isIndeterminate: false);
+                    });
+                },
+                onItemCompleted: (item, ok) =>
+                {
+                    var key = NormalizePath(item.LocalPrimaryPath) ?? item.LocalPrimaryPath;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        _activeTileDownloads.Remove(key);
+                        if (!IsLoaded) return;
+                        FinishLiveTileDownload(collection, item, key, ok);
+                    });
+                },
+                ct: cts.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Handled per-item in onItemCompleted.
+        }
+        finally
+        {
+            if (_pageDownloadCtsList.Remove(cts))
+                cts.Dispose();
+        }
+    }
+
+    private List<OnlineResourceItem> CollectPendingCloudItemsInCurrentList(ThemeResourceCollection collection)
+    {
+        var items = new List<OnlineResourceItem>();
+        switch (collection)
+        {
+            case ThemeResourceCollection.GlassReflection:
+                foreach (var model in _reflectionItems)
+                {
+                    if (model.CloudItem is { } cloud && !model.IsDownloading)
+                    {
+                        var key = NormalizePath(cloud.LocalPrimaryPath) ?? cloud.LocalPrimaryPath;
+                        if (!_activeTileDownloads.ContainsKey(key))
+                            items.Add(cloud);
+                    }
+                }
+                break;
+            case ThemeResourceCollection.ThemeMaterial:
+                foreach (var model in _materialItems)
+                {
+                    if (model.CloudItem is { } cloud && !model.IsDownloading)
+                    {
+                        var key = NormalizePath(cloud.LocalPrimaryPath) ?? cloud.LocalPrimaryPath;
+                        if (!_activeTileDownloads.ContainsKey(key))
+                            items.Add(cloud);
+                    }
+                }
+                break;
+            case ThemeResourceCollection.AtlasTheme:
+                foreach (var model in _atlasItems)
+                {
+                    if (model.CloudItem is { } cloud && !model.IsDownloading)
+                    {
+                        var key = NormalizePath(cloud.LocalPrimaryPath) ?? cloud.LocalPrimaryPath;
+                        if (!_activeTileDownloads.ContainsKey(key))
+                            items.Add(cloud);
+                    }
+                }
+                break;
+        }
+
+        return items;
+    }
+
+    private void UpdateLiveTileDownloadState(
+        ThemeResourceCollection collection,
+        string normalizedKey,
+        double progress,
+        bool isIndeterminate)
+    {
+        switch (collection)
+        {
+            case ThemeResourceCollection.GlassReflection:
+                FindReflectionModel(_reflectionItems, normalizedKey)?.SetDownloading(progress, isIndeterminate);
+                break;
+            case ThemeResourceCollection.ThemeMaterial:
+                FindReflectionModel(_materialItems, normalizedKey)?.SetDownloading(progress, isIndeterminate);
+                break;
+            case ThemeResourceCollection.AtlasTheme:
+                FindAtlasModel(normalizedKey)?.SetDownloading(progress, isIndeterminate);
+                break;
+        }
+    }
+
+    private void FinishLiveTileDownload(
+        ThemeResourceCollection collection,
+        OnlineResourceItem cloudItem,
+        string normalizedKey,
+        bool downloaded)
+    {
+        if (downloaded)
             ReflectionImageCache.Invalidate(cloudItem.LocalPrimaryPath);
 
-        if (IsLoaded)
-            ReloadSingleCollectionUi(collection);
+        switch (collection)
+        {
+            case ThemeResourceCollection.GlassReflection:
+            {
+                var model = FindReflectionModel(_reflectionItems, normalizedKey);
+                if (model is null) break;
+                if (downloaded)
+                {
+                    model.MarkDownloaded();
+                    UpdateReflectionTileSelection();
+                }
+                else
+                {
+                    model.ClearDownloading();
+                }
+                break;
+            }
+            case ThemeResourceCollection.ThemeMaterial:
+            {
+                var model = FindReflectionModel(_materialItems, normalizedKey);
+                if (model is null) break;
+                if (downloaded)
+                {
+                    model.MarkDownloaded();
+                    UpdateMaterialTileSelection();
+                }
+                else
+                {
+                    model.ClearDownloading();
+                }
+                break;
+            }
+            case ThemeResourceCollection.AtlasTheme:
+            {
+                var model = FindAtlasModel(normalizedKey);
+                if (model is null) break;
+                if (downloaded)
+                {
+                    model.MarkDownloaded();
+                    UpdateAtlasTileSelection();
+                    _ = GenerateAtlasPreviewsAsync([new ThemeImageItem
+                    {
+                        Title = model.Title,
+                        FilePath = model.FilePath
+                    }]);
+                }
+                else
+                {
+                    model.ClearDownloading();
+                }
+                break;
+            }
+        }
+    }
+
+    private static ReflectionImageTileModel? FindReflectionModel(
+        ObservableCollection<ReflectionImageTileModel> list,
+        string normalizedKey)
+    {
+        foreach (var model in list)
+        {
+            if (SamePath(model.FilePath, normalizedKey))
+                return model;
+        }
+        return null;
+    }
+
+    private AtlasImageTileModel? FindAtlasModel(string normalizedKey)
+    {
+        foreach (var model in _atlasItems)
+        {
+            if (SamePath(model.FilePath, normalizedKey))
+                return model;
+        }
+        return null;
     }
 
     private void ReloadSingleCollectionUi(ThemeResourceCollection collection)
@@ -1585,9 +1914,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private async void AtlasItems_OnItemInvoked(ItemsView sender, ItemsViewItemInvokedEventArgs e)
     {
         if (e.InvokedItem is not AtlasImageTileModel model) return;
+        if (model.IsDownloading) return;
         if (model.CloudItem is { } cloudItem)
         {
-            await DownloadCloudTileAsync(ThemeResourceCollection.AtlasTheme, cloudItem).ConfigureAwait(true);
+            await StartSingleTileDownloadAsync(ThemeResourceCollection.AtlasTheme, cloudItem).ConfigureAwait(true);
             return;
         }
         TrySelectCustomImage(AtlasRegistryKey, model.FilePath);
@@ -1596,9 +1926,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private async void ReflectionItems_OnItemInvoked(ItemsView sender, ItemsViewItemInvokedEventArgs e)
     {
         if (e.InvokedItem is not ReflectionImageTileModel model) return;
+        if (model.IsDownloading) return;
         if (model.CloudItem is { } cloudItem)
         {
-            await DownloadCloudTileAsync(ThemeResourceCollection.GlassReflection, cloudItem).ConfigureAwait(true);
+            await StartSingleTileDownloadAsync(ThemeResourceCollection.GlassReflection, cloudItem).ConfigureAwait(true);
             return;
         }
         await ApplyReflectionSourceAsync(model.FilePath);
@@ -1696,9 +2027,10 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     private async void MaterialItems_OnItemInvoked(ItemsView sender, ItemsViewItemInvokedEventArgs e)
     {
         if (e.InvokedItem is not ReflectionImageTileModel model) return;
+        if (model.IsDownloading) return;
         if (model.CloudItem is { } cloudItem)
         {
-            await DownloadCloudTileAsync(ThemeResourceCollection.ThemeMaterial, cloudItem).ConfigureAwait(true);
+            await StartSingleTileDownloadAsync(ThemeResourceCollection.ThemeMaterial, cloudItem).ConfigureAwait(true);
             return;
         }
         TrySelectCustomImage(MaterialRegistryKey, model.FilePath);
@@ -2168,31 +2500,86 @@ public sealed class ReflectionImageTileModel : INotifyPropertyChanged, IThemeIma
 {
     private bool _isSelected;
     private ImageSource? _image;
+    private OnlineResourceItem? _cloudItem;
+    private bool _isDownloading;
+    private double _downloadProgress;
+    private bool _isDownloadIndeterminate;
 
     public ReflectionImageTileModel(ThemeImageItem item)
     {
         Title = item.Title;
         FilePath = item.FilePath;
         ImageStyle = item.ImageStyle;
-        CloudItem = item.OnlineCatalogItem;
+        _cloudItem = item.OnlineCatalogItem;
         _image = item.Image;
     }
 
     /// <summary>Откуда плитка берёт изображение: каталог, системное отражение, материал.</summary>
     public ThemeImageStyle ImageStyle { get; }
 
-    public OnlineResourceItem? CloudItem { get; }
-    public bool IsCloudDownload => CloudItem is not null;
+    public OnlineResourceItem? CloudItem => _cloudItem;
+    public bool IsCloudDownload => _cloudItem is not null;
+    public bool IsDownloading => _isDownloading;
+    public double DownloadProgress => _downloadProgress;
+    public bool IsDownloadIndeterminate => _isDownloadIndeterminate;
+
     public string TileTooltip => IsCloudDownload
         ? $"{Title} — {GlassSettingsResources.Get("Dwm_ResourceCloudDownloadTooltip")}"
         : Title;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? DeleteRequested;
+    public event EventHandler? DownloadAllRequested;
     public string Title { get; }
     public string FilePath { get; }
 
     public void RequestDelete() => DeleteRequested?.Invoke(this, EventArgs.Empty);
+    public void RequestDownloadAll() => DownloadAllRequested?.Invoke(this, EventArgs.Empty);
+
+    public void SetDownloading(double progress, bool isIndeterminate)
+    {
+        var changedDownloading = !_isDownloading;
+        var clamped = Math.Clamp(progress, 0.0, 100.0);
+        var changedProgress = Math.Abs(_downloadProgress - clamped) >= 0.05;
+        var changedIndeterminate = _isDownloadIndeterminate != isIndeterminate;
+
+        _isDownloading = true;
+        _downloadProgress = clamped;
+        _isDownloadIndeterminate = isIndeterminate;
+
+        if (changedDownloading)
+            Notify(nameof(IsDownloading));
+        if (changedIndeterminate)
+            Notify(nameof(IsDownloadIndeterminate));
+        if (changedProgress)
+            Notify(nameof(DownloadProgress));
+    }
+
+    public void ClearDownloading()
+    {
+        if (!_isDownloading && _downloadProgress == 0.0 && !_isDownloadIndeterminate)
+            return;
+
+        _isDownloading = false;
+        _downloadProgress = 0.0;
+        _isDownloadIndeterminate = false;
+        Notify(nameof(IsDownloading));
+        Notify(nameof(IsDownloadIndeterminate));
+        Notify(nameof(DownloadProgress));
+    }
+
+    public void MarkDownloaded()
+    {
+        _cloudItem = null;
+        _isDownloading = false;
+        _downloadProgress = 0.0;
+        _isDownloadIndeterminate = false;
+        Notify(nameof(IsDownloading));
+        Notify(nameof(IsDownloadIndeterminate));
+        Notify(nameof(DownloadProgress));
+        Notify(nameof(IsCloudDownload));
+        Notify(nameof(TileTooltip));
+    }
 
     public ImageSource? Image
     {
@@ -2201,7 +2588,7 @@ public sealed class ReflectionImageTileModel : INotifyPropertyChanged, IThemeIma
         {
             if (_image == value) return;
             _image = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Image)));
+            Notify(nameof(Image));
         }
     }
 
@@ -2217,12 +2604,15 @@ public sealed class ReflectionImageTileModel : INotifyPropertyChanged, IThemeIma
         {
             if (_isSelected == value) return;
             _isSelected = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedVisibility)));
+            Notify(nameof(IsSelected));
+            Notify(nameof(SelectedVisibility));
         }
     }
 
     public Visibility SelectedVisibility => IsSelected ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Notify(string name) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 public enum AtlasPreviewState
@@ -2237,28 +2627,85 @@ public sealed class AtlasImageTileModel : INotifyPropertyChanged, IThemeImageTil
     private bool _isSelected;
     private ImageSource? _image;
     private AtlasPreviewState _previewState = AtlasPreviewState.Loading;
+    private OnlineResourceItem? _cloudItem;
+    private bool _isDownloading;
+    private double _downloadProgress;
+    private bool _isDownloadIndeterminate;
 
     public AtlasImageTileModel(ThemeImageItem item)
     {
         Title = item.Title;
         FilePath = item.FilePath;
-        CloudItem = item.OnlineCatalogItem;
+        _cloudItem = item.OnlineCatalogItem;
         _image = item.Image;
         _previewState = item.Image is null ? AtlasPreviewState.Loading : AtlasPreviewState.Ready;
     }
 
-    public OnlineResourceItem? CloudItem { get; }
-    public bool IsCloudDownload => CloudItem is not null;
+    public OnlineResourceItem? CloudItem => _cloudItem;
+    public bool IsCloudDownload => _cloudItem is not null;
+    public bool IsDownloading => _isDownloading;
+    public double DownloadProgress => _downloadProgress;
+    public bool IsDownloadIndeterminate => _isDownloadIndeterminate;
+
     public string TileTooltip => IsCloudDownload
         ? $"{Title} — {GlassSettingsResources.Get("Dwm_ResourceCloudDownloadTooltip")}"
         : Title;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? DeleteRequested;
+    public event EventHandler? DownloadAllRequested;
     public string Title { get; }
     public string FilePath { get; }
 
     public void RequestDelete() => DeleteRequested?.Invoke(this, EventArgs.Empty);
+    public void RequestDownloadAll() => DownloadAllRequested?.Invoke(this, EventArgs.Empty);
+
+    public void SetDownloading(double progress, bool isIndeterminate)
+    {
+        var changedDownloading = !_isDownloading;
+        var clamped = Math.Clamp(progress, 0.0, 100.0);
+        var changedProgress = Math.Abs(_downloadProgress - clamped) >= 0.05;
+        var changedIndeterminate = _isDownloadIndeterminate != isIndeterminate;
+
+        _isDownloading = true;
+        _downloadProgress = clamped;
+        _isDownloadIndeterminate = isIndeterminate;
+
+        if (changedDownloading)
+            Notify(nameof(IsDownloading));
+        if (changedIndeterminate)
+            Notify(nameof(IsDownloadIndeterminate));
+        if (changedProgress)
+            Notify(nameof(DownloadProgress));
+    }
+
+    public void ClearDownloading()
+    {
+        if (!_isDownloading && _downloadProgress == 0.0 && !_isDownloadIndeterminate)
+            return;
+
+        _isDownloading = false;
+        _downloadProgress = 0.0;
+        _isDownloadIndeterminate = false;
+        Notify(nameof(IsDownloading));
+        Notify(nameof(IsDownloadIndeterminate));
+        Notify(nameof(DownloadProgress));
+    }
+
+    public void MarkDownloaded()
+    {
+        _cloudItem = null;
+        _isDownloading = false;
+        _downloadProgress = 0.0;
+        _isDownloadIndeterminate = false;
+        _previewState = AtlasPreviewState.Loading;
+        Notify(nameof(IsDownloading));
+        Notify(nameof(IsDownloadIndeterminate));
+        Notify(nameof(DownloadProgress));
+        Notify(nameof(PreviewState));
+        Notify(nameof(IsCloudDownload));
+        Notify(nameof(TileTooltip));
+    }
 
     public ImageSource? Image
     {
@@ -2267,7 +2714,7 @@ public sealed class AtlasImageTileModel : INotifyPropertyChanged, IThemeImageTil
         {
             if (_image == value) return;
             _image = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Image)));
+            Notify(nameof(Image));
         }
     }
 
@@ -2278,7 +2725,7 @@ public sealed class AtlasImageTileModel : INotifyPropertyChanged, IThemeImageTil
         {
             if (_previewState == value) return;
             _previewState = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PreviewState)));
+            Notify(nameof(PreviewState));
         }
     }
 
@@ -2301,7 +2748,10 @@ public sealed class AtlasImageTileModel : INotifyPropertyChanged, IThemeImageTil
         {
             if (_isSelected == value) return;
             _isSelected = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            Notify(nameof(IsSelected));
         }
     }
+
+    private void Notify(string name) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

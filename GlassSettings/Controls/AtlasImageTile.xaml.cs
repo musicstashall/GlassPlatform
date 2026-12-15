@@ -60,14 +60,42 @@ public sealed partial class AtlasImageTile : UserControl
             typeof(AtlasImageTile),
             new PropertyMetadata(string.Empty, OnDisplayTitleChanged));
 
+    public static readonly DependencyProperty IsDownloadingProperty =
+        DependencyProperty.Register(
+            nameof(IsDownloading),
+            typeof(bool),
+            typeof(AtlasImageTile),
+            new PropertyMetadata(false, OnDownloadStateChanged));
+
+    public static readonly DependencyProperty DownloadProgressProperty =
+        DependencyProperty.Register(
+            nameof(DownloadProgress),
+            typeof(double),
+            typeof(AtlasImageTile),
+            new PropertyMetadata(0.0, OnDownloadStateChanged));
+
+    public static readonly DependencyProperty IsDownloadIndeterminateProperty =
+        DependencyProperty.Register(
+            nameof(IsDownloadIndeterminate),
+            typeof(bool),
+            typeof(AtlasImageTile),
+            new PropertyMetadata(false, OnDownloadStateChanged));
+
+    private bool _pointerOverRoot;
+    private bool _pointerOverDownloadButton;
+
     public AtlasImageTile()
     {
         InitializeComponent();
+        var downloadAllTooltip = GlassSettingsResources.Get("Dwm_ResourceDownloadAllTooltip");
+        GlassSettingsToolTipService.SetToolTip(CloudDownloadButton, downloadAllTooltip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CloudDownloadButton, downloadAllTooltip);
         CheckerboardImage.Source = TransparencyCheckerboard.CreateImage(210, 106);
         Loaded += (_, _) =>
         {
             UpdateSelectionVisualState();
             ApplyPreviewVisual();
+            ApplyDownloadProgressVisual();
         };
         RootBorder.ContextRequested += OnRootContextRequested;
     }
@@ -114,6 +142,24 @@ public sealed partial class AtlasImageTile : UserControl
         set => SetValue(DisplayTitleProperty, value);
     }
 
+    public bool IsDownloading
+    {
+        get => (bool)GetValue(IsDownloadingProperty);
+        set => SetValue(IsDownloadingProperty, value);
+    }
+
+    public double DownloadProgress
+    {
+        get => (double)GetValue(DownloadProgressProperty);
+        set => SetValue(DownloadProgressProperty, value);
+    }
+
+    public bool IsDownloadIndeterminate
+    {
+        get => (bool)GetValue(IsDownloadIndeterminateProperty);
+        set => SetValue(IsDownloadIndeterminateProperty, value);
+    }
+
     private static void OnImageChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is AtlasImageTile tile)
@@ -155,6 +201,12 @@ public sealed partial class AtlasImageTile : UserControl
             tile.CloudTitleText.Text = e.NewValue as string ?? string.Empty;
     }
 
+    private static void OnDownloadStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is AtlasImageTile tile)
+            tile.ApplyDownloadProgressVisual();
+    }
+
     private void ApplyPreviewVisual()
     {
         CloudTitleText.Text = DisplayTitle ?? string.Empty;
@@ -163,10 +215,13 @@ public sealed partial class AtlasImageTile : UserControl
             PreviewContentHost.Visibility = Visibility.Collapsed;
             ErrorHost.Visibility = Visibility.Collapsed;
             CloudDownloadHost.Visibility = Visibility.Visible;
+            ApplyDownloadProgressVisual();
             return;
         }
 
+        _pointerOverDownloadButton = false;
         CloudDownloadHost.Visibility = Visibility.Collapsed;
+        ApplyDownloadProgressVisual();
 
         if (PreviewState == AtlasPreviewState.Failed)
         {
@@ -189,6 +244,16 @@ public sealed partial class AtlasImageTile : UserControl
         PreviewImage.Visibility = Visibility.Collapsed;
     }
 
+    private void ApplyDownloadProgressVisual()
+    {
+        var active = IsCloudDownload && IsDownloading;
+        CloudDownloadButton.IsEnabled = !active;
+        CloudDownloadProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        CloudDownloadProgressBar.IsIndeterminate = active && IsDownloadIndeterminate;
+        CloudDownloadProgressBar.Value = active ? Math.Clamp(DownloadProgress, 0.0, 100.0) : 0.0;
+        UpdatePointerHoverVisual();
+    }
+
     private void UpdateSelectionVisualState()
     {
         SelectionBorder.Visibility = IsSelected ? Visibility.Visible : Visibility.Collapsed;
@@ -198,7 +263,7 @@ public sealed partial class AtlasImageTile : UserControl
 
     private void OnRootContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (IsCloudDownload)
+        if (IsCloudDownload || IsDownloading)
             return;
 
         if (!args.TryGetPosition(RootBorder, out var position))
@@ -219,9 +284,45 @@ public sealed partial class AtlasImageTile : UserControl
         args.Handled = true;
     }
 
-    private void RootBorder_OnPointerEntered(object sender, PointerRoutedEventArgs e) =>
-        VisualStateManager.GoToState(this, "PointerOver", true);
+    private void CloudDownloadButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!IsCloudDownload || IsDownloading)
+            return;
+        if (Tag is IThemeImageTileModel model)
+            model.RequestDownloadAll();
+    }
 
-    private void RootBorder_OnPointerExited(object sender, PointerRoutedEventArgs e) =>
-        VisualStateManager.GoToState(this, "Normal", true);
+    private void CloudDownloadButton_OnTapped(object sender, TappedRoutedEventArgs e) =>
+        e.Handled = true;
+
+    private void CloudDownloadButton_OnPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverDownloadButton = true;
+        UpdatePointerHoverVisual();
+    }
+
+    private void CloudDownloadButton_OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverDownloadButton = false;
+        UpdatePointerHoverVisual();
+    }
+
+    private void RootBorder_OnPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverRoot = true;
+        UpdatePointerHoverVisual();
+    }
+
+    private void RootBorder_OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverRoot = false;
+        _pointerOverDownloadButton = false;
+        UpdatePointerHoverVisual();
+    }
+
+    private void UpdatePointerHoverVisual()
+    {
+        var showTileHover = _pointerOverRoot && !_pointerOverDownloadButton && !IsDownloading;
+        VisualStateManager.GoToState(this, showTileHover ? "PointerOver" : "Normal", true);
+    }
 }
