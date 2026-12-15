@@ -23,6 +23,7 @@ GlassShared/Cache/
 
 # ---- Локальные инструкции и окружение агентов ----
 /.agent-temp/
+/tmp/
 /.claude/
 /.cursor/
 /.opencode/

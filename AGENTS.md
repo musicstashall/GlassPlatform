@@ -149,9 +149,10 @@ not in the temporary folder.
 
 ## Repository hygiene
 
-One-off scripts belong only in `.claude/tmp/` and must be removed after the task. Do
-not create `_tmp*.py` in the root. See
-the cleanup rules in [glass-merge](contributing/skills/glass-merge/SKILL.md).
+One-off scripts and temporary working directories belong in the ignored repository-root
+`tmp/` directory and must be removed after the task. Do not create `_tmp*.py` in
+the repository root. See the cleanup rules in
+[glass-merge](contributing/skills/glass-merge/SKILL.md).
 
 ## Do not touch without an explicit request
 

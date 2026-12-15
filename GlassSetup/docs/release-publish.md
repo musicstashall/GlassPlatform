@@ -149,18 +149,19 @@ gh release upload <tag> <files> --clobber --repo musicstashall/GlassPlatform
 ```
 
 6. Update release notes if Setup FileVersion or `payloadVersion` changed. Put a
-   draft only in `.claude/tmp/` and remove it after `gh release edit`. Do not change
-   the title when the bundle is unchanged. Preserve the notes; change only numbers
-   that actually changed. Use these external-product descriptions:
+   draft only in the repository-root `tmp/` directory and remove it after
+   `gh release edit`. Do not change the title when the bundle is unchanged.
+   Preserve the notes; change only numbers that actually changed. Use these
+   external-product descriptions:
 
 `OpenGlass` — uses the official installer from the [author's release](https://github.com/ALTaleX531/OpenGlass/releases/latest).
 
 `SecureUxTheme` — uses the official installer from the [author's release](https://github.com/namazso/SecureUxTheme/releases/latest).
 
 7. Upload `version.json` last, using `gh release upload --clobber` as well.
-8. Download the uploaded files and `version.json` to a separate `.claude/tmp/`
-   directory and compare SHA-256 with local files. Matching size without a hash is
-   not verification. Delete temporary copies and the notes draft.
+8. Download the uploaded files and `version.json` to a separate directory under
+   the repository-root `tmp/` and compare SHA-256 with local files. Matching size
+   without a hash is not verification. Delete temporary copies and the notes draft.
 9. Respond with the release URL, list replaced files, and list versions that did not
    change. If Setup was already open, close and relaunch it: a running process keeps
    its old catalog snapshot, and retrying the download button does not refresh it.
@@ -252,8 +253,8 @@ package-version table is not generated; exact versions and hashes remain in
 release as Latest. OpenGlass and SecureUxTheme installers are not uploaded to our
 bundle; links to the authors' official releases remain in the notes. Do not
 attribute third-party product changes to the platform. File snapshots and
-verification downloads are temporarily stored in `.claude/tmp/` and removed on
-completion.
+verification downloads are temporarily stored in the repository-root `tmp/` and
+removed on completion.
 
 ### Completing the prerelease changelog and recovery
 

@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить опу�
 $release = ($release -join "`n") | ConvertFrom-Json
 if ($release.draft -or -not $release.published_at) { throw 'Релиз не опубликован; Wiki не изменена.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
-$work = Join-Path $root ('.claude\tmp\wiki-finalize-' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path $root ('tmp\wiki-finalize-' + [guid]::NewGuid().ToString('N'))
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 try {
     New-Item -ItemType Directory -Force -Path $work | Out-Null
