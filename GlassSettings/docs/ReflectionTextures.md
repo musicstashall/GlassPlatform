@@ -17,16 +17,17 @@ intact and staging in-memory backups for `SettingsSession.Revert`. Each
 collection exposes a **Mine / All** scope selector (`ComboBox`): **Mine**
 filters missing catalog entries against per-collection `.ignore`, while **All**
 lists every catalog entry unconditionally (showing missing or hash-mismatched
-entries with an independent download button `&#xE896;`). Clicking a cloud card
-downloads that item; clicking its independent download button launches
-concurrent per-item downloads for all missing items in the currently visible
-list (for Reflections, the active subsection tab), removes downloaded items from
-`.ignore`, ignores clicks on cards currently downloading, and displays a thin
-per-card progress bar. Downloads reconnect automatically with exponential
-backoff and HTTP `Range` resumption on transient transport drops (matching
-`GlassSetup`), while `DownloadHealthWatchdog` monitors live byte throughput and
-cancels only on a genuine stall (15 s without data), sustained crawl
-(< 16 KB/s for 12 s), or the absolute safety ceiling.
+entries with the download glyph `&#xE896;`). Batch resource synchronization runs
+exclusively during application startup (after all background startup tasks
+finish, showing the progress bar and status line whenever resources are being
+downloaded, then swapping the splash app icon for the progress ring). On the
+Stylization page, clicking a cloud card downloads only that item, removes it
+from `.ignore`, ignores repeat clicks on the card while downloading, and
+displays a thin per-card progress bar. Downloads reconnect automatically with
+exponential backoff and HTTP `Range` resumption on transient transport drops
+(matching `GlassSetup`), while `DownloadHealthWatchdog` monitors live byte
+throughput and cancels only on a genuine stall (15 s without data), sustained
+crawl (< 16 KB/s for 12 s), or the absolute safety ceiling.
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in

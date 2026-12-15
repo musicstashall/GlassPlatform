@@ -305,7 +305,6 @@
   <data name="Dwm_ResourceScopeMine" xml:space="preserve"><value>Мои</value></data>
   <data name="Dwm_ResourceScopeAll" xml:space="preserve"><value>Все</value></data>
   <data name="Dwm_ResourceCloudDownloadTooltip" xml:space="preserve"><value>Нажмите, чтобы загрузить ресурс</value></data>
-  <data name="Dwm_ResourceDownloadAllTooltip" xml:space="preserve"><value>Скачать все незагруженные ресурсы в списке</value></data>
   <data name="Startup_PreparingProgressFormat" xml:space="preserve"><value>Подготовка {0}%</value></data>
   <data name="Dwm_Intensity" xml:space="preserve"><value>Интенсивность</value></data>
   <data name="Dwm_CaptionButtons" xml:space="preserve"><value>CaptionButtons</value></data>

@@ -40,7 +40,7 @@ public sealed class OnlineResourceCatalog
     public required IReadOnlyList<OnlineResourceItem> Items { get; init; }
 }
 
-public readonly record struct ResourceSyncProgress(int Completed, int Total, int Percent);
+public readonly record struct ResourceSyncProgress(int Completed, int Total, int Percent, bool IsDownloading = true);
 
 public sealed record ResourceSyncResult(
     bool Skipped,
@@ -399,25 +399,7 @@ public static class OnlineResourceCatalogService
 
     public static void RemoveFromIgnore(ThemeResourceCollection collection, string primaryPath)
     {
-        if (string.IsNullOrWhiteSpace(primaryPath))
-            return;
-        RemoveManyFromIgnore(collection, [primaryPath]);
-    }
-
-    /// <summary>Пакетно удаляет указанные ресурсы из <c>.ignore</c> за одну атомарную запись.</summary>
-    public static void RemoveManyFromIgnore(ThemeResourceCollection collection, IEnumerable<string> primaryPaths)
-    {
-        if (!ThemeResourcePolicy.IsOpenGlassAvailable())
-            return;
-
-        var keys = new List<string>();
-        foreach (var path in primaryPaths)
-        {
-            if (!string.IsNullOrWhiteSpace(path))
-                keys.Add(NormalizeIgnoreKey(path));
-        }
-
-        if (keys.Count == 0)
+        if (!ThemeResourcePolicy.IsOpenGlassAvailable() || string.IsNullOrWhiteSpace(primaryPath))
             return;
 
         lock (IgnoreGate)
@@ -425,16 +407,8 @@ public static class OnlineResourceCatalogService
             try
             {
                 var set = ReadIgnoreSetUnlocked(collection);
-                var removedAny = false;
-                foreach (var key in keys)
-                {
-                    if (set.Remove(key))
-                        removedAny = true;
-                }
-
-                if (!removedAny)
+                if (!set.Remove(NormalizeIgnoreKey(primaryPath)))
                     return;
-
                 WriteIgnoreSetUnlocked(collection, set);
             }
             catch (Exception ex)
@@ -444,7 +418,7 @@ public static class OnlineResourceCatalogService
         }
     }
 
-    /// <summary>Очищает <c>.ignore</c> только для указанной коллекции (кнопка «Обновить»).</summary>
+    /// <summary>Очищает <c>.ignore</c> только для указанной коллекции.</summary>
     public static void ClearIgnore(ThemeResourceCollection collection)
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
@@ -596,12 +570,6 @@ public static class OnlineResourceCatalogService
         return SyncCollectionsAsync(enabled, clearIgnore: false, progress, ct);
     }
 
-    /// <summary>Обновление одной коллекции по кнопке «Обновить» (очищает только её <c>.ignore</c>).</summary>
-    public static Task<ResourceSyncResult> RefreshCollectionAsync(
-        ThemeResourceCollection collection,
-        CancellationToken ct = default) =>
-        SyncCollectionsAsync([collection], clearIgnore: true, progress: null, ct);
-
     /// <summary>
     /// Синхронизирует выбранные коллекции: при <paramref name="clearIgnore"/> == true предварительно
     /// очищает их <c>.ignore</c>. Использует динамический <see cref="DownloadHealthWatchdog"/>
@@ -660,7 +628,7 @@ public static class OnlineResourceCatalogService
         if (toDownload.Count == 0)
         {
             LogDebug($"sync up to date for [{string.Join(", ", targetSet)}]");
-            progress?.Report(new ResourceSyncProgress(1, 1, 100));
+            progress?.Report(new ResourceSyncProgress(1, 1, 100, IsDownloading: false));
             return new ResourceSyncResult(Skipped: false, Offline: false, TimedOut: false, DownloadedCount: 0, FailedCount: 0);
         }
 
@@ -796,88 +764,6 @@ public static class OnlineResourceCatalogService
         {
             return false;
         }
-    }
-
-    /// <summary>
-    /// Одновременно скачивает все переданные элементы в отдельных потоках (без последовательной очереди),
-    /// предварительно снимая их с <c>.ignore</c> своих коллекций и сообщая побайтовый прогресс и результат
-    /// для каждой карточки независимо.
-    /// </summary>
-    public static async Task<IReadOnlyDictionary<string, bool>> DownloadItemsConcurrentlyAsync(
-        IReadOnlyList<OnlineResourceItem> items,
-        Action<OnlineResourceItem, double>? onItemProgress = null,
-        Action<OnlineResourceItem, bool>? onItemCompleted = null,
-        CancellationToken ct = default)
-    {
-        var results = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        if (!ThemeResourcePolicy.IsOpenGlassAvailable() || items.Count == 0)
-            return results;
-
-        if (!NetworkConnectivityService.IsInternetAvailable())
-        {
-            foreach (var item in items)
-            {
-                results[item.PrimaryPath] = false;
-                onItemCompleted?.Invoke(item, false);
-            }
-            return results;
-        }
-
-        foreach (var group in items.GroupBy(static i => i.Collection))
-            RemoveManyFromIgnore(group.Key, group.Select(static i => i.PrimaryPath));
-
-        LogDebug($"parallel batch download starting: {items.Count} item(s)");
-
-        using var watchdog = new DownloadHealthWatchdog(ct, maxAbsoluteDuration: BatchMaxDuration);
-        var groupCt = watchdog.Token;
-
-        var tasks = new Task[items.Count];
-        for (var i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            tasks[i] = Task.Run(async () =>
-            {
-                long totalBytes = 0;
-                foreach (var f in item.Files)
-                    totalBytes += f.Size;
-                totalBytes = Math.Max(1, totalBytes);
-
-                long receivedBytes = 0;
-                var lastReportedPct = -1;
-
-                void OnBytesDelta(long delta)
-                {
-                    var cur = Interlocked.Add(ref receivedBytes, delta);
-                    if (onItemProgress is null)
-                        return;
-
-                    var pct = Math.Clamp((int)Math.Floor(Math.Max(0, cur) * 100.0 / totalBytes), 0, 99);
-                    var prev = Volatile.Read(ref lastReportedPct);
-                    if (pct != prev && Interlocked.CompareExchange(ref lastReportedPct, pct, prev) == prev)
-                        onItemProgress(item, pct);
-                }
-
-                var ok = false;
-                try
-                {
-                    ok = await DownloadItemCoreAsync(item, watchdog, OnBytesDelta, groupCt).ConfigureAwait(false);
-                    if (ok)
-                        onItemProgress?.Invoke(item, 100.0);
-                }
-                catch (OperationCanceledException)
-                {
-                    ok = false;
-                }
-                finally
-                {
-                    results[item.PrimaryPath] = ok;
-                    onItemCompleted?.Invoke(item, ok);
-                }
-            }, CancellationToken.None);
-        }
-
-        await Task.WhenAll(tasks).ConfigureAwait(false);
-        return results;
     }
 
     private static async Task<bool> DownloadItemCoreAsync(

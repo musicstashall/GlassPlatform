@@ -72,12 +72,11 @@ public sealed partial class MainWindow : Window
     private int _windowBusyDepth;
     private readonly Stack<bool> _windowBusyProgressStack = new();
     private CancellationTokenSource? _startupResourceSyncCts;
-    private DispatcherQueueTimer? _startupProgressRevealTimer;
+    private DispatcherQueueTimer? _startupRingSwapTimer;
     private int _startupResourceSyncPercent;
     private bool _startupProgressPanelRevealed;
     private bool _startupResourceSyncActive;
-    private Task? _startupResourceSyncTask;
-    private static readonly TimeSpan StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan StartupRingSwapDelay = TimeSpan.FromMilliseconds(1500);
     private TaskCompletionSource<HostedDialogResult>? _hostedDialogTcs;
     private bool _topLevelHostedDialogActive;
     private HostedDialogSnapshot? _hostedDialogParentSnapshot;
@@ -154,7 +153,6 @@ public sealed partial class MainWindow : Window
         {
             StartupPhaseTrace.Mark("preload:begin");
             DesktopWallpaperImageCache.BeginLoad(DispatcherQueue);
-            _startupResourceSyncTask = StartStartupResourceSyncAsync();
             await Task.Run(LoadStartupSettings).ConfigureAwait(true);
             if (_closeInProgress)
                 return;
@@ -239,20 +237,21 @@ public sealed partial class MainWindow : Window
                 await Task.WhenAny(wallpaperLoad, Task.Delay(250)).ConfigureAwait(true);
             try { await processNames.ConfigureAwait(true); }
             catch (Exception ex) { Debug.WriteLine($"GlassSettings startup process names: {ex}"); }
-            if (_startupResourceSyncTask is { IsCompleted: false } resourceSync)
-            {
-                try { await resourceSync.ConfigureAwait(true); }
-                catch (Exception ex) { Debug.WriteLine($"GlassSettings startup resource sync: {ex}"); }
-            }
-            StopStartupProgressRevealTimer();
+            if (_closeInProgress)
+                return;
+
+            if (DesktopWallpaperImageCache.IsReady)
+                home.RefreshWallpaperPreviewUnderSplash();
+
+            // Порядок старта: иконка приложения → все фоновые операции → скачивание ресурсов + прогресс → бублик.
+            await RunStartupResourceSyncAsync().ConfigureAwait(true);
+            StopStartupRingSwapTimer();
             if (_closeInProgress)
                 return;
 
             // Прогрев миниатюр уже после стартовой синхронизации онлайн-ресурсов.
             ReflectionImageCache.BeginPreload(DispatcherQueue);
 
-            if (DesktopWallpaperImageCache.IsReady)
-                home.RefreshWallpaperPreviewUnderSplash();
             RevealStartupShell();
         }
         catch (Exception ex)
@@ -261,7 +260,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task StartStartupResourceSyncAsync()
+    private async Task RunStartupResourceSyncAsync()
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
         {
@@ -289,14 +288,9 @@ public sealed partial class MainWindow : Window
         _startupResourceSyncPercent = 0;
         _startupProgressPanelRevealed = false;
         _startupResourceSyncActive = true;
-        StartStartupProgressRevealTimer();
 
         var progress = new Progress<ResourceSyncProgress>(p =>
-        {
-            _startupResourceSyncPercent = Math.Clamp(p.Percent, 0, 100);
-            if (_startupProgressPanelRevealed)
-                DispatcherQueue.TryEnqueue(UpdateStartupProgressPanel);
-        });
+            DispatcherQueue.TryEnqueue(() => ApplyStartupSyncProgress(p)));
 
         try
         {
@@ -315,41 +309,55 @@ public sealed partial class MainWindow : Window
         finally
         {
             _startupResourceSyncActive = false;
-            StopStartupProgressRevealTimer();
+            StopStartupRingSwapTimer();
             if (ReferenceEquals(_startupResourceSyncCts, cts))
                 _startupResourceSyncCts = null;
             cts.Dispose();
         }
     }
 
-    private void StartStartupProgressRevealTimer()
+    private void ApplyStartupSyncProgress(ResourceSyncProgress p)
     {
-        StopStartupProgressRevealTimer();
+        if (_closeInProgress || _contentReady || !_startupResourceSyncActive || !p.IsDownloading)
+            return;
+
+        _startupResourceSyncPercent = Math.Clamp(p.Percent, 0, 100);
+        if (!_startupProgressPanelRevealed)
+        {
+            // Всегда показываем прогресс и его смежную строку при реальном скачивании ресурсов на старте.
+            _startupProgressPanelRevealed = true;
+            StartupSplashProgressPanel.Visibility = Visibility.Visible;
+            StartStartupRingSwapTimer();
+        }
+        UpdateStartupProgressPanel();
+    }
+
+    private void StartStartupRingSwapTimer()
+    {
+        StopStartupRingSwapTimer();
         var timer = DispatcherQueue.CreateTimer();
-        timer.Interval = StartupProgressRevealDelay;
+        timer.Interval = StartupRingSwapDelay;
         timer.IsRepeating = false;
         timer.Tick += (_, _) =>
         {
             timer.Stop();
             if (_closeInProgress || _contentReady || !_startupResourceSyncActive)
                 return;
-            _startupProgressPanelRevealed = true;
-            UpdateStartupProgressPanel();
-            // При долгой сетевой загрузке заменяем иконку приложения на «бублик» + прогресс.
+            // После показа прогресса заменяем иконку приложения на «бублик», оставляя прогресс на месте.
             StartupSplashIconHost.Visibility = Visibility.Collapsed;
-            StartupSplashSlowDownloadHost.Visibility = Visibility.Visible;
+            StartupSplashProgressRing.Visibility = Visibility.Visible;
             StartupSplashProgressRing.IsActive = true;
         };
-        _startupProgressRevealTimer = timer;
+        _startupRingSwapTimer = timer;
         timer.Start();
     }
 
-    private void StopStartupProgressRevealTimer()
+    private void StopStartupRingSwapTimer()
     {
-        if (_startupProgressRevealTimer is { } timer)
+        if (_startupRingSwapTimer is { } timer)
         {
             timer.Stop();
-            _startupProgressRevealTimer = null;
+            _startupRingSwapTimer = null;
         }
     }
 
@@ -411,9 +419,10 @@ public sealed partial class MainWindow : Window
         Win10SwcaBackdropService.EnableWindowEvents();
         CompositionTarget.Rendered += OnStartupShellRendered;
         WindowBlurSourceHost.Opacity = 1;
-        StopStartupProgressRevealTimer();
+        StopStartupRingSwapTimer();
         StartupSplashProgressRing.IsActive = false;
-        StartupSplashSlowDownloadHost.Visibility = Visibility.Collapsed;
+        StartupSplashProgressRing.Visibility = Visibility.Collapsed;
+        StartupSplashProgressPanel.Visibility = Visibility.Collapsed;
         StartupSplash.Visibility = Visibility.Collapsed;
         WindowBlurSourceHost.IsHitTestVisible = true;
         _contentReady = true;

@@ -83,9 +83,6 @@ public sealed partial class ReflectionImageTile : UserControl
     public ReflectionImageTile()
     {
         InitializeComponent();
-        var downloadAllTooltip = GlassSettingsResources.Get("Dwm_ResourceDownloadAllTooltip");
-        GlassSettingsToolTipService.SetToolTip(CloudDownloadButton, downloadAllTooltip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CloudDownloadButton, downloadAllTooltip);
         Loaded += (_, _) =>
         {
             UpdateSelectionVisualState();
@@ -158,7 +155,6 @@ public sealed partial class ReflectionImageTile : UserControl
 
     private int _imageRevision;
     private bool _pointerOverRoot;
-    private bool _pointerOverDownloadButton;
 
     // FilePath, Image and Style arrive as separate bindings and a recycled tile may keep
     // the previous picture; ApplyImage therefore always re-resolves from FilePath + Style.
@@ -229,7 +225,6 @@ public sealed partial class ReflectionImageTile : UserControl
             return;
         }
 
-        _pointerOverDownloadButton = false;
         CloudDownloadHost.Visibility = Visibility.Collapsed;
         ApplyDownloadProgressVisual();
         ApplyImage(Image);
@@ -238,7 +233,6 @@ public sealed partial class ReflectionImageTile : UserControl
     private void ApplyDownloadProgressVisual()
     {
         var active = IsCloudDownload && IsDownloading;
-        CloudDownloadButton.IsEnabled = !active;
         CloudDownloadProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         CloudDownloadProgressBar.IsIndeterminate = active && IsDownloadIndeterminate;
         CloudDownloadProgressBar.Value = active ? Math.Clamp(DownloadProgress, 0.0, 100.0) : 0.0;
@@ -331,29 +325,6 @@ public sealed partial class ReflectionImageTile : UserControl
         VisualStateManager.GoToState(this, IsSelected ? "Active" : "Inactive", true);
     }
 
-    private void CloudDownloadButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (!IsCloudDownload || IsDownloading)
-            return;
-        if (Tag is IThemeImageTileModel model)
-            model.RequestDownloadAll();
-    }
-
-    private void CloudDownloadButton_OnTapped(object sender, TappedRoutedEventArgs e) =>
-        e.Handled = true;
-
-    private void CloudDownloadButton_OnPointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        _pointerOverDownloadButton = true;
-        UpdatePointerHoverVisual();
-    }
-
-    private void CloudDownloadButton_OnPointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        _pointerOverDownloadButton = false;
-        UpdatePointerHoverVisual();
-    }
-
     private void RootBorder_OnPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         _pointerOverRoot = true;
@@ -363,13 +334,12 @@ public sealed partial class ReflectionImageTile : UserControl
     private void RootBorder_OnPointerExited(object sender, PointerRoutedEventArgs e)
     {
         _pointerOverRoot = false;
-        _pointerOverDownloadButton = false;
         UpdatePointerHoverVisual();
     }
 
     private void UpdatePointerHoverVisual()
     {
-        var showTileHover = _pointerOverRoot && !_pointerOverDownloadButton && !IsDownloading;
+        var showTileHover = _pointerOverRoot && !IsDownloading;
         VisualStateManager.GoToState(this, showTileHover ? "PointerOver" : "Normal", true);
     }
 }

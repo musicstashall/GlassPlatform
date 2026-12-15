@@ -55,22 +55,12 @@
                     Margin="10,0,10,4"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Spacing="4">
-                    <Button
-                        x:Name="CloudDownloadButton"
-                        Width="38"
-                        Height="38"
-                        Padding="0"
+                    Spacing="6">
+                    <FontIcon
                         HorizontalAlignment="Center"
-                        AllowFocusOnInteraction="False"
-                        Click="CloudDownloadButton_OnClick"
-                        CornerRadius="19"
-                        PointerEntered="CloudDownloadButton_OnPointerEntered"
-                        PointerExited="CloudDownloadButton_OnPointerExited"
-                        Style="{StaticResource SubtleButtonStyle}"
-                        Tapped="CloudDownloadButton_OnTapped">
-                        <FontIcon FontSize="22" Glyph="&#xE896;" />
-                    </Button>
+                        FontSize="24"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                        Glyph="&#xE896;" />
                     <TextBlock
                         x:Name="CloudTitleText"
                         HorizontalAlignment="Center"
