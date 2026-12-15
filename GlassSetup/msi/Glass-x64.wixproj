@@ -19,6 +19,8 @@
     <None Include="GlassSetupPayload.targets" />
     <None Include="scripts\Generate-HarvestWxs.ps1" />
     <None Include="scripts\Generate-PlatformWxs.ps1" />
+    <None Include="scripts\GlassSymbolIdentity.cs" />
+    <None Include="scripts\Package-PlatformSymbols.ps1" />
   </ItemGroup>
   <Import Project="GlassSetupPayload.targets" />
 </Project>

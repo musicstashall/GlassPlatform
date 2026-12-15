@@ -1388,7 +1388,7 @@
   <data name="System_CrashReportPanelDescription" xml:space="preserve"><value>Настройте разрешения и состав диагностических отчётов о падениях</value></data>
   <data name="System_CrashReportPermissionsHeading" xml:space="preserve"><value>Разрешения и инструменты</value></data>
   <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Разрешить использовать WinDbg</value></data>
-  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Разрешить скачивание системных символов Microsoft ({0})</value></data>
+  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Разрешить скачивание символов отладки (Microsoft и GlassPlatform, {0})</value></data>
   <data name="System_CrashReportAutoGenerate" xml:space="preserve"><value>Автоматически формировать отчёт при падении</value></data>
   <data name="System_CrashReportContentHeading" xml:space="preserve"><value>Состав и приватность отчёта</value></data>
   <data name="System_CrashReportIncludeSystem" xml:space="preserve"><value>Сведения о системе и установленных продуктах</value></data>

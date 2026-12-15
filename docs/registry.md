@@ -228,7 +228,7 @@ System fonts are read and written by the Text page as `REG_BINARY` under
 | `UpdateCheckInterval` | Update checks: `0` daily, `1` weekly, `2` monthly, `3` never. |
 | `CrashReportEnabled` | `1` enables crash report generation in `GlassSettings` (gate switch on System page; default `0`). |
 | `CrashReportAllowWinDbgDownload` | `1` permits using Microsoft WinDbg (`cdb.exe`) for dump analysis when installed (default `0`). |
-| `CrashReportAllowSymbolDownload` | `1` permits downloading Microsoft public symbols into `%SystemDrive%\Symbols` (`C:\Symbols`; default `0`). |
+| `CrashReportAllowSymbolDownload` | `1` permits downloading Microsoft public symbols and SHA-256-verified GlassPlatform PDB archives (`GlassSymbols-{x64,x86}.zip` from GitHub Releases, matched by RSDS `GUID+Age`) into `%SystemDrive%\Symbols` (`C:\Symbols`; default `0`). |
 | `CrashReportAutoGenerate` | `1` automatically generates `<dump>.report.txt` inside `%LOCALAPPDATA%\GlassPlatform\Reports` for new crash dumps while `CrashReportEnabled` is `1` (default `0`). |
 | `CrashReportIncludeSystemInfo` | `1` includes OS and installed product versions in crash reports (default `1`). |
 | `CrashReportIncludeModules` | `1` includes loaded modules and PDB RSDS identifiers in crash reports (default `1`). |

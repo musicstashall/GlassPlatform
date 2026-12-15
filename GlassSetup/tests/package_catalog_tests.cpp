@@ -59,6 +59,10 @@ int main() {
     legacyCatalog["products"].push_back(legacySym64);
     legacyCatalog["products"].push_back(legacySym32);
     assert(Parse(legacyCatalog.dump(),out,error));
+    // Top-level symbols.{x64,x86} ZIP archives for on-demand crash dump analysis are ignored safely by Setup's MSI catalog.
+    auto withSymbols=good;
+    withSymbols["symbols"]={{"x64",MakeAsset("GlassSymbols-x64.zip")},{"x86",MakeAsset("GlassSymbols-x86.zip")}};
+    assert(Parse(withSymbols.dump(),out,error) && error.empty());
     assert(Parse(good.dump(),out,error));
     // A partial product release may link to a different release tag and version.
     auto partial=good;partial["products"][3]["version"]="2.0.0.5";

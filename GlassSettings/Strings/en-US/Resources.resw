@@ -1383,7 +1383,7 @@
   <data name="System_CrashReportPanelDescription" xml:space="preserve"><value>Configure permissions and content of diagnostic crash reports</value></data>
   <data name="System_CrashReportPermissionsHeading" xml:space="preserve"><value>Permissions &amp; tools</value></data>
   <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Allow using WinDbg</value></data>
-  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Allow downloading Microsoft system symbols ({0})</value></data>
+  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Allow downloading debug symbols (Microsoft and GlassPlatform, {0})</value></data>
   <data name="System_CrashReportAutoGenerate" xml:space="preserve"><value>Automatically generate a report when a crash occurs</value></data>
   <data name="System_CrashReportContentHeading" xml:space="preserve"><value>Report content &amp; privacy</value></data>
   <data name="System_CrashReportIncludeSystem" xml:space="preserve"><value>System and installed product versions</value></data>

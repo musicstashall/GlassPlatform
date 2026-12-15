@@ -39,6 +39,52 @@ public static class SymbolCacheService
             : string.Empty;
     }
 
+    /// <summary>Проверяет, что имя PDB является плоским безопасным именем файла.</summary>
+    public static bool IsSafePdbFileName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > 128)
+            return false;
+        if (!fileName.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (fileName.Contains("..", StringComparison.Ordinal)
+            || fileName.IndexOfAny(['\\', '/', ':']) >= 0)
+            return false;
+        return fileName.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    }
+
+    /// <summary>Проверяет канонический идентификатор SymSrv (<c>32 hex GUID + 1..8 hex Age</c>).</summary>
+    public static bool IsValidPdbId(string? pdbId)
+    {
+        if (string.IsNullOrWhiteSpace(pdbId) || pdbId.Length is < 33 or > 40)
+            return false;
+        foreach (var ch in pdbId)
+        {
+            if (ch is not ((>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F')))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Возвращает стандартный путь SymSrv в общесистемном кэше:
+    /// <c>%SystemDrive%\Symbols\&lt;PdbFileName&gt;\&lt;PdbId&gt;\&lt;PdbFileName&gt;</c>.
+    /// </summary>
+    public static string? TryGetCachedPdbPath(string? pdbFileName, string? pdbId)
+    {
+        if (!IsSafePdbFileName(pdbFileName) || !IsValidPdbId(pdbId))
+            return null;
+
+        var cacheRoot = Path.GetFullPath(GetCacheDirectory());
+        var normalizedId = pdbId!.ToUpperInvariant();
+        var candidate = Path.GetFullPath(Path.Combine(cacheRoot, pdbFileName!, normalizedId, pdbFileName!));
+        var rootWithSep = cacheRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? cacheRoot
+            : cacheRoot + Path.DirectorySeparatorChar;
+        if (!candidate.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return candidate;
+    }
+
     /// <summary>
     /// Создаёт <c>%SystemDrive%\Symbols</c> и задаёт безопасный общемашинный DACL
     /// (SYSTEM и Administrators — полный доступ, Users — чтение и выполнение).

@@ -15,7 +15,8 @@ public sealed record MinidumpModuleInfo(
     string? PdbId,
     bool IsGlass,
     bool IsSystem,
-    bool IsKnownHook);
+    bool IsKnownHook,
+    string ProductVersion = "");
 
 public sealed record MinidumpUnloadedModuleInfo(
     ulong BaseAddress,
@@ -214,11 +215,18 @@ public static class MinidumpReader
                 var stamp = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 16, 4));
                 var nameRva = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 20, 4));
 
-                // VS_FIXEDFILEINFO starts at off + 24 (52 bytes): dwFileVersionMS at +8, dwFileVersionLS at +12
+                // VS_FIXEDFILEINFO starts at off + 24 (52 bytes):
+                // dwFileVersionMS at +8 (off+32), dwFileVersionLS at +12 (off+36),
+                // dwProductVersionMS at +16 (off+40), dwProductVersionLS at +20 (off+44).
                 var verMs = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 32, 4));
                 var verLs = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 36, 4));
                 var fileVer = (verMs != 0 || verLs != 0)
                     ? $"{verMs >> 16}.{verMs & 0xFFFF}.{verLs >> 16}.{verLs & 0xFFFF}"
+                    : string.Empty;
+                var prodMs = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 40, 4));
+                var prodLs = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 44, 4));
+                var prodVer = (prodMs != 0 || prodLs != 0)
+                    ? $"{prodMs >> 16}.{prodMs & 0xFFFF}.{prodLs >> 16}.{prodLs & 0xFFFF}"
                     : string.Empty;
 
                 // CvRecord MINIDUMP_LOCATION_DESCRIPTOR at off + 76 (DataSize, Rva)
@@ -252,7 +260,8 @@ public static class MinidumpReader
                     pdbId,
                     isGlass,
                     isSystem,
-                    isHook));
+                    isHook,
+                    prodVer));
             }
         }
 

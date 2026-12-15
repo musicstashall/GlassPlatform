@@ -46,7 +46,7 @@ public static class CrashDumpReportService
 
     private const string AutoReportMutexName = @"Local\GlassPlatform.AutoReport.Lock";
     private const int CdbTimeoutMs = 120_000;
-    private const int WorkerTimeoutMs = 180_000;
+    private const int WorkerTimeoutMs = 240_000;
     private const int MaxWindbgExcerptChars = 12 * 1024;
 
     private static readonly Regex UserProfileSegmentRegex = new(
@@ -121,7 +121,7 @@ public static class CrashDumpReportService
                 TryKillTree(proc);
                 if (cancellationToken.IsCancellationRequested)
                     return new CrashDumpReportResult(false, true, string.Empty, null);
-                return new CrashDumpReportResult(false, false, string.Empty, null, "Dump analysis timed out after 180 seconds.");
+                return new CrashDumpReportResult(false, false, string.Empty, null, "Dump analysis timed out after 240 seconds.");
             }
 
             string stderr = string.Empty;
@@ -397,8 +397,12 @@ public static class CrashDumpReportService
         try
         {
             var meta = MinidumpReader.Read(dumpPath);
+            var glassSymbols = await GlassSymbolDownloadService.EnsureSymbolsForDumpAsync(
+                meta,
+                options.AllowSymbolDownload,
+                cancellationToken).ConfigureAwait(false);
             var symbolPath = SymbolCacheService.BuildSymbolPath(options.AllowSymbolDownload);
-            var symbolMode = DescribeSymbolMode(options.AllowSymbolDownload, symbolPath);
+            var symbolMode = DescribeSymbolMode(options.AllowSymbolDownload, symbolPath, glassSymbols);
 
             var winDbg = options.AllowWinDbgDownload
                 ? WinDbgInstallerService.DetectInstalled()
@@ -513,14 +517,22 @@ public static class CrashDumpReportService
         IncludeExtendedContext: (f & (1u << 6)) != 0,
         RedactUserPaths: (f & (1u << 7)) != 0);
 
-    private static string DescribeSymbolMode(bool allowRemote, string symbolPath)
+    private static string DescribeSymbolMode(
+        bool allowRemote,
+        string symbolPath,
+        GlassSymbolPrepareResult? glassSymbols = null)
     {
         var cacheDir = SymbolCacheService.GetCacheDirectory();
-        if (allowRemote)
-            return $"Microsoft Symbol Server ({cacheDir})";
-        if (!string.IsNullOrWhiteSpace(symbolPath))
-            return $"Local symbol cache only ({cacheDir})";
-        return "Offline (no symbol cache)";
+        var baseMode = allowRemote
+            ? $"Microsoft Symbol Server + GlassPlatform ({cacheDir})"
+            : !string.IsNullOrWhiteSpace(symbolPath)
+                ? $"Local symbol cache only ({cacheDir})"
+                : "Offline (no symbol cache)";
+
+        var glassNote = glassSymbols?.FormatShortSummary();
+        return string.IsNullOrWhiteSpace(glassNote)
+            ? baseMode
+            : $"{baseMode}; {glassNote}";
     }
 
     private sealed class CdbAnalysisData

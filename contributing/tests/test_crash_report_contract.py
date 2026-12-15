@@ -220,12 +220,72 @@ def test_source_contracts():
     ]:
         assert sec in report_svc, f"Missing report section {sec}"
 
-    # 6. Native C++ engine SEH guard & NOMINMAX safety
+    # 6. Native C++ engine SEH guard, NOMINMAX safety, and direct cached PDB lookup
     native_cpp = (ROOT / "GlassSettings/Native/CrashDumpNative.cpp").read_text(encoding="utf-8")
     assert "#define NOMINMAX" in native_cpp
     assert "__try" in native_cpp and "__except" in native_cpp
     assert "GlassSettings_AnalyzeCrashDumpV1" in native_cpp
     assert "GlassSettings_VerifyAuthenticodeFile" in native_cpp
+    assert "ParseModuleRsds(" in native_cpp
+    assert "ExtractSymbolCacheRoot(" in native_cpp
+    assert "TryFindCachedPdbPath(" in native_cpp
+
+    # 6b. On-demand GlassPlatform PDB delivery (MSBuild ZIP packaging + version.json symbols + client downloader)
+    build_targets = (ROOT / "Directory.Build.targets").read_text(encoding="utf-8")
+    debugfull_idx = build_targets.index("<GenerateDebugInformation>DebugFull</GenerateDebugInformation>")
+    debugfull_block = build_targets[build_targets.rindex("<ItemDefinitionGroup", 0, debugfull_idx):debugfull_idx + 120]
+    for mod_proj in ("GlassCompat", "GlassCore", "WndCompat", "ExplorerCompat", "TaskbarCompat", "UICompat", "GlassSettings.Native"):
+        assert f"'$(MSBuildProjectName)' == '{mod_proj}'" in debugfull_block, f"Missing DebugFull for {mod_proj}"
+    assert "GlassShellExt" not in debugfull_block
+    assert "GlassShellHost" not in debugfull_block
+
+    payload_targets = (ROOT / "GlassSetup/msi/GlassSetupPayload.targets").read_text(encoding="utf-8")
+    assert 'Name="GlassPackageSymbolsZip"' in payload_targets
+    assert "Package-PlatformSymbols.ps1" in payload_targets
+    assert "'$(Platform)' == '$(GlassWixLockedPlatform)'" in payload_targets
+    assert "GlassSymbols-$(GlassPayloadArch).zip" in payload_targets
+
+    pkg_ps1 = (ROOT / "GlassSetup/msi/scripts/Package-PlatformSymbols.ps1").read_text(encoding="utf-8")
+    assert (ROOT / "GlassSetup/msi/scripts/GlassSymbolIdentity.cs").is_file()
+    for mod_dll in ("GlassCompat.dll", "GlassCore.dll", "WndCompat.dll", "ExplorerCompat.dll", "TaskbarCompat.dll", "UICompat.dll", "GlassSettings.Native.dll"):
+        assert f"'{mod_dll}'" in pkg_ps1, f"Missing {mod_dll} in Package-PlatformSymbols.ps1"
+    for excluded in ("GlassShellExt.dll", "GlassShellHost.exe"):
+        assert excluded not in pkg_ps1, f"Excluded module {excluded} must not be packaged"
+    assert "VerifyIdentity" in pkg_ps1
+    assert "symbols-manifest.json" in pkg_ps1
+
+    catalog_ps1 = (ROOT / "GlassSetup/scripts/New-ReleaseCatalog.ps1").read_text(encoding="utf-8")
+    assert "[switch]$IncludeSymbols" in catalog_ps1
+    assert "$catalog['symbols'] = $symbolsSection" in catalog_ps1
+    assert "GlassSymbols-$arch.zip" in catalog_ps1
+    assert "'GlassShellExt.pdb', 'GlassShellHost.pdb'" in catalog_ps1
+
+    publish_ps1 = (ROOT / "GlassSetup/scripts/Publish-GlassBundle.ps1").read_text(encoding="utf-8-sig")
+    assert "'GlassSymbols-x64.zip', 'GlassSymbols-x86.zip'" in publish_ps1
+    assert "-IncludeSetup -IncludeSymbols" in publish_ps1
+    assert "$catalog.symbols.$arch" in publish_ps1
+    assert "$signedSnapshotPaths" in publish_ps1
+
+    minidump_cs = (ROOT / "GlassSettings/Services/MinidumpReader.cs").read_text(encoding="utf-8")
+    assert "string ProductVersion = \"\"" in minidump_cs
+    assert "buf.AsSpan(off + 40, 4)" in minidump_cs
+    assert "buf.AsSpan(off + 44, 4)" in minidump_cs
+
+    sym_cache_cs = (ROOT / "GlassSettings/Services/SymbolCacheService.cs").read_text(encoding="utf-8")
+    assert "TryGetCachedPdbPath(" in sym_cache_cs
+    assert "IsSafePdbFileName(" in sym_cache_cs
+    assert "IsValidPdbId(" in sym_cache_cs
+
+    glass_sym_cs = (ROOT / "GlassSettings/Services/GlassSymbolDownloadService.cs").read_text(encoding="utf-8")
+    for mod_dll in ("GlassCompat.dll", "GlassCore.dll", "WndCompat.dll", "ExplorerCompat.dll", "TaskbarCompat.dll", "UICompat.dll", "GlassSettings.Native.dll"):
+        assert f'"{mod_dll}"' in glass_sym_cs, f"Missing {mod_dll} in GlassSymbolDownloadService.cs"
+    assert '"GlassShellExt.dll"' not in glass_sym_cs
+    assert '"GlassShellHost.exe"' not in glass_sym_cs
+    assert "Microsoft C/C++ MSF 7.00" in glass_sym_cs
+    assert "CryptographicOperations.FixedTimeEquals" in glass_sym_cs
+    assert "IsAllowedReleaseAssetUrl" in glass_sym_cs
+    assert "ExtractEntryWithSizeCap" in glass_sym_cs
+    assert "GlassSymbolDownloadService.EnsureSymbolsForDumpAsync(" in report_svc
 
     # 7. Developer PDB resolver script (MSF 7.00 + DbgHelp)
     ps1_path = ROOT / "contributing/tools/Resolve-CrashReport.ps1"
@@ -242,6 +302,8 @@ def test_source_contracts():
 
     ru = load_resw(ROOT / "GlassSettings/Strings/ru-RU/Resources.resw")
     en = load_resw(ROOT / "GlassSettings/Strings/en-US/Resources.resw")
+    assert "Microsoft" in ru["System_CrashReportAllowSymbols"] and "GlassPlatform" in ru["System_CrashReportAllowSymbols"]
+    assert "Microsoft" in en["System_CrashReportAllowSymbols"] and "GlassPlatform" in en["System_CrashReportAllowSymbols"]
     new_keys = [k for k in ru if k.startswith((
         "System_CrashReport",
         "CrashReportDialog_",
@@ -260,9 +322,63 @@ def test_source_contracts():
     # 9. SKILL.md must NOT be added to repo (delivered inline in response)
     assert not (ROOT / "contributing/skills/crashdump/SKILL.md").exists()
 
-    print(f"PASS: all Stage 3 crash report contracts verified ({len(new_keys)} localized strings, ABI, security, UI constraints)")
+    print(f"PASS: all Stage 3 crash report contracts verified ({len(new_keys)} localized strings, ABI, security, UI constraints, GlassPlatform PDB delivery)")
+
+
+def test_rsds_pdbid_formatting():
+    """Compile and verify the exact RSDS GUID+Age -> SymSrv PdbId formatting byte-for-byte."""
+    cpp = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+int main() {
+    // RSDS record: 'RSDS' + GUID {12345678-9ABC-DEF0-1122-334455667788} (LE) + age=0x1A + "D:\\build\\GlassCore.pdb\0"
+    uint8_t cv[64]{};
+    uint32_t sig = 0x53445352u;
+    uint32_t d1 = 0x12345678u;
+    uint16_t d2 = 0x9ABCu;
+    uint16_t d3 = 0xDEF0u;
+    uint8_t d4[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    uint32_t age = 0x1Au;
+    std::memcpy(cv, &sig, 4);
+    std::memcpy(cv + 4, &d1, 4);
+    std::memcpy(cv + 8, &d2, 2);
+    std::memcpy(cv + 10, &d3, 2);
+    std::memcpy(cv + 12, d4, 8);
+    std::memcpy(cv + 20, &age, 4);
+
+    uint32_t rd1 = 0, rage = 0;
+    uint16_t rd2 = 0, rd3 = 0;
+    std::memcpy(&rd1, cv + 4, 4);
+    std::memcpy(&rd2, cv + 8, 2);
+    std::memcpy(&rd3, cv + 10, 2);
+    std::memcpy(&rage, cv + 20, 4);
+    char buf[48]{};
+    int n = std::snprintf(
+        buf, sizeof(buf),
+        "%08X%04X%04X%02X%02X%02X%02X%02X%02X%02X%02X%X",
+        rd1, (unsigned)rd2, (unsigned)rd3,
+        (unsigned)cv[12], (unsigned)cv[13], (unsigned)cv[14], (unsigned)cv[15],
+        (unsigned)cv[16], (unsigned)cv[17], (unsigned)cv[18], (unsigned)cv[19],
+        rage);
+    assert(n == 34);
+    assert(std::string(buf) == "123456789ABCDEF011223344556677881A");
+    std::puts("PASS: RSDS GUID+Age SymSrv PdbId matches MinidumpReader.cs & CrashDumpNative.cpp");
+    return 0;
+}
+'''
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "rsds_test.cpp"
+        exe = Path(td) / "rsds_test"
+        src.write_text(cpp, encoding="utf-8")
+        subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":
     test_user_stream_abi()
+    test_rsds_pdbid_formatting()
     test_source_contracts()

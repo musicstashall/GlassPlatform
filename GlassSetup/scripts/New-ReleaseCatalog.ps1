@@ -5,6 +5,7 @@ param(
     [ValidateSet('platform64','platform32','settings64','settings32')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
     [string]$BaseManifest,
     [switch]$IncludeSetup,
+    [switch]$IncludeSymbols,
     [string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
@@ -126,6 +127,52 @@ if ($IncludeSetup) {
     if ($version -eq '0.0.0.0') { throw 'Setup numeric FileVersion is missing or zero' }
     $catalog['setupPackage'] = New-Asset 'GlassSetup.exe' $version
     $catalog['setup'] = $version
+}
+if ($IncludeSymbols) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $requiredPdbs = @(
+        'GlassCompat.pdb', 'GlassCore.pdb', 'WndCompat.pdb',
+        'ExplorerCompat.pdb', 'TaskbarCompat.pdb', 'UICompat.pdb',
+        'GlassSettings.Native.pdb'
+    )
+    $symbolsSection = [ordered]@{}
+    foreach ($arch in @('x64', 'x86')) {
+        $zipFile = "GlassSymbols-$arch.zip"
+        $zipPath = Join-Path $directory $zipFile
+        $info = Get-Item -LiteralPath $zipPath
+        if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -lt 512 -or $info.Length -gt 256MB) {
+            throw "Invalid symbol archive file: $zipPath"
+        }
+        $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+        try {
+            $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+            foreach ($name in $entryNames) {
+                if ($name.Contains('/') -or $name.Contains('\') -or $name.Contains('..')) {
+                    throw "Unexpected nested path in ${zipFile}: $name"
+                }
+            }
+            $manifestEntry = $archive.GetEntry('symbols-manifest.json')
+            if ($null -eq $manifestEntry) { throw "Missing symbols-manifest.json in $zipPath" }
+            $reader = New-Object IO.StreamReader($manifestEntry.Open(), [Text.UTF8Encoding]::new($false, $true))
+            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($manifest.schemaVersion -ne 1 -or $manifest.architecture -cne $arch) {
+                throw "Invalid symbols-manifest.json metadata in $zipPath"
+            }
+            $symVersion = [string]$manifest.version
+            Test-Version $symVersion
+            foreach ($pdb in $requiredPdbs) {
+                if ($pdb -notin $entryNames) { throw "Missing required PDB $pdb in $zipPath" }
+            }
+            foreach ($forbidden in @('GlassShellExt.pdb', 'GlassShellHost.pdb')) {
+                if ($forbidden -in $entryNames) { throw "Unexpected PDB $forbidden in $zipPath" }
+            }
+        } finally {
+            $archive.Dispose()
+        }
+        $symbolsSection[$arch] = New-Asset $zipFile $symVersion
+    }
+    $catalog['symbols'] = $symbolsSection
 }
 # Legacy scalar refers to Platform, never to a newer Settings-only/Setup-only build.
 $legacyPlatform = $null

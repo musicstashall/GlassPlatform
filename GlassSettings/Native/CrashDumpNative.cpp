@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -200,6 +201,8 @@ namespace
         uint32_t checkSum;
         std::wstring fullPath;
         std::wstring baseName;
+        std::wstring pdbFileName;
+        std::wstring pdbId;
         bool isGlass;
 
         // Verified local image mapping (TimeDateStamp + SizeOfImage matched).
@@ -302,6 +305,178 @@ namespace
         WideCharToMultiByte(
             CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), needed, nullptr, nullptr);
         return out;
+    }
+
+    [[nodiscard]] std::wstring Utf8ToWide(std::string_view s)
+    {
+        if (s.empty())
+            return {};
+        const int needed = MultiByteToWideChar(
+            CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        if (needed <= 0)
+            return {};
+        std::wstring out(static_cast<size_t>(needed), L'\0');
+        MultiByteToWideChar(
+            CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+        return out;
+    }
+
+    [[nodiscard]] bool IsSafeFlatPdbName(std::wstring_view name) noexcept
+    {
+        if (name.size() < 5 || name.size() > 128)
+            return false;
+        if (!EqualsIgnoreCase(name.substr(name.size() - 4), L".pdb"))
+            return false;
+        if (name.find(L"..") != std::wstring_view::npos)
+            return false;
+        for (const wchar_t ch : name)
+        {
+            if (ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' || ch == L'?' ||
+                ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|' || ch < 0x20)
+                return false;
+        }
+        return true;
+    }
+
+    void ParseModuleRsds(
+        const DumpAnalysisContext& ctx,
+        const MINIDUMP_LOCATION_DESCRIPTOR& cvLoc,
+        std::wstring& outPdbName,
+        std::wstring& outPdbId)
+    {
+        outPdbName.clear();
+        outPdbId.clear();
+        if (cvLoc.DataSize < 25 || cvLoc.DataSize > 4096)
+            return;
+        const uint64_t endOff = static_cast<uint64_t>(cvLoc.Rva) + cvLoc.DataSize;
+        if (!ctx.dumpBase || endOff > ctx.dumpSize)
+            return;
+
+        const uint8_t* cv = ctx.dumpBase + cvLoc.Rva;
+        uint32_t sig = 0;
+        std::memcpy(&sig, cv, sizeof(sig));
+        if (sig != 0x53445352u) // 'RSDS'
+            return;
+
+        uint32_t d1 = 0;
+        uint16_t d2 = 0;
+        uint16_t d3 = 0;
+        uint32_t age = 0;
+        std::memcpy(&d1, cv + 4, 4);
+        std::memcpy(&d2, cv + 8, 2);
+        std::memcpy(&d3, cv + 10, 2);
+        const uint8_t* d4 = cv + 12;
+        std::memcpy(&age, cv + 20, 4);
+
+        const size_t nameMax = static_cast<size_t>(cvLoc.DataSize) - 24;
+        size_t nameLen = 0;
+        while (nameLen < nameMax && cv[24 + nameLen] != 0)
+            ++nameLen;
+        if (nameLen == 0)
+            return;
+
+        const std::wstring rawName = Utf8ToWide(std::string_view(reinterpret_cast<const char*>(cv + 24), nameLen));
+        const std::wstring basePdb = WideBaseName(rawName);
+        if (!IsSafeFlatPdbName(basePdb))
+            return;
+
+        wchar_t idBuf[48]{};
+        const int written = swprintf_s(
+            idBuf,
+            std::size(idBuf),
+            L"%08X%04X%04X%02X%02X%02X%02X%02X%02X%02X%02X%X",
+            d1,
+            static_cast<unsigned>(d2),
+            static_cast<unsigned>(d3),
+            static_cast<unsigned>(d4[0]),
+            static_cast<unsigned>(d4[1]),
+            static_cast<unsigned>(d4[2]),
+            static_cast<unsigned>(d4[3]),
+            static_cast<unsigned>(d4[4]),
+            static_cast<unsigned>(d4[5]),
+            static_cast<unsigned>(d4[6]),
+            static_cast<unsigned>(d4[7]),
+            age);
+        if (written < 33)
+            return;
+
+        outPdbName = basePdb;
+        outPdbId.assign(idBuf, static_cast<size_t>(written));
+    }
+
+    [[nodiscard]] std::wstring ExtractSymbolCacheRoot(const wchar_t* symbolPath)
+    {
+        if (!symbolPath || !symbolPath[0])
+            return {};
+
+        const std::wstring_view full(symbolPath);
+        size_t pos = 0;
+        while (pos < full.size())
+        {
+            const size_t semi = full.find(L';', pos);
+            const std::wstring_view seg = (semi == std::wstring_view::npos)
+                ? full.substr(pos)
+                : full.substr(pos, semi - pos);
+            pos = (semi == std::wstring_view::npos) ? full.size() : (semi + 1);
+
+            if (seg.empty())
+                continue;
+
+            std::wstring_view candidate;
+            if (StartsWithIgnoreCase(seg, L"srv*") || StartsWithIgnoreCase(seg, L"cache*"))
+            {
+                const size_t firstStar = seg.find(L'*');
+                const size_t secondStar = seg.find(L'*', firstStar + 1);
+                candidate = (secondStar == std::wstring_view::npos)
+                    ? seg.substr(firstStar + 1)
+                    : seg.substr(firstStar + 1, secondStar - (firstStar + 1));
+            }
+            else if (seg.find(L'*') == std::wstring_view::npos)
+            {
+                candidate = seg;
+            }
+
+            if (candidate.empty())
+                continue;
+
+            std::wstring dir(candidate);
+            while (dir.size() > 3 && (dir.back() == L'\\' || dir.back() == L'/'))
+                dir.pop_back();
+
+            const DWORD attrs = GetFileAttributesW(dir.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+                (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+            {
+                return dir;
+            }
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::wstring TryFindCachedPdbPath(
+        const std::wstring& cacheRoot,
+        const DumpModuleEntry& m)
+    {
+        if (cacheRoot.empty() || m.pdbFileName.empty() || m.pdbId.empty())
+            return {};
+
+        std::wstring path = cacheRoot;
+        if (!path.empty() && path.back() != L'\\' && path.back() != L'/')
+            path.push_back(L'\\');
+        path += m.pdbFileName;
+        path.push_back(L'\\');
+        path += m.pdbId;
+        path.push_back(L'\\');
+        path += m.pdbFileName;
+
+        const DWORD attrs = GetFileAttributesW(path.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES ||
+            (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+        {
+            return {};
+        }
+        return path;
     }
 
     void AppendJsonEscaped(std::string& out, std::string_view s)
@@ -1254,6 +1429,7 @@ namespace
                 (void)ReadDumpString(ctx, m.ModuleNameRva, entry.fullPath);
                 entry.baseName = WideBaseName(entry.fullPath);
                 entry.isGlass = IsGlassModuleName(entry.baseName);
+                ParseModuleRsds(ctx, m.CvRecord, entry.pdbFileName, entry.pdbId);
                 TryAttachLocalImage(entry);
                 ctx.modules.push_back(std::move(entry));
             }
@@ -1309,10 +1485,28 @@ namespace
 
         if (symOk)
         {
+            const std::wstring cacheRoot = ExtractSymbolCacheRoot(effectiveSymPath);
             for (const auto& m : ctx.modules)
             {
-                const wchar_t* imgName = !m.fullPath.empty() ? m.fullPath.c_str() : m.baseName.c_str();
-                (void)SymLoadModuleExW(hSym, nullptr, imgName, nullptr, m.base, m.size, nullptr, 0);
+                DWORD64 loadedBase = 0;
+                const std::wstring cachedPdb = TryFindCachedPdbPath(cacheRoot, m);
+                if (!cachedPdb.empty())
+                {
+                    loadedBase = SymLoadModuleExW(
+                        hSym,
+                        nullptr,
+                        cachedPdb.c_str(),
+                        !m.baseName.empty() ? m.baseName.c_str() : nullptr,
+                        m.base,
+                        m.size,
+                        nullptr,
+                        0);
+                }
+                if (loadedBase == 0)
+                {
+                    const wchar_t* imgName = !m.fullPath.empty() ? m.fullPath.c_str() : m.baseName.c_str();
+                    (void)SymLoadModuleExW(hSym, nullptr, imgName, nullptr, m.base, m.size, nullptr, 0);
+                }
             }
         }
 

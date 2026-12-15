@@ -197,4 +197,33 @@
     <Error Condition="!Exists('$(_GlassBuiltMsi)')" Text="Glass MSI was not produced: $(_GlassBuiltMsi)" />
     <Message Importance="high" Text="Glass MSI built: $(_GlassBuiltMsi)" />
   </Target>
+
+  <Target Name="GlassSymbolsZipForceRebuild" BeforeTargets="BeforeRebuild"
+          Condition="'$(GlassPayloadArch)' == 'x64' or '$(GlassPayloadArch)' == 'x86'">
+    <PropertyGroup>
+      <_GlassSymbolsZipForce>-Force</_GlassSymbolsZipForce>
+    </PropertyGroup>
+  </Target>
+
+  <!-- Package verified full PDBs (6 platform modules + GlassSettings.Native) into
+       Build\GlassSetup\Release\GlassSymbols-{x64,x86}.zip alongside the built MSI. -->
+  <Target Name="GlassPackageSymbolsZip" AfterTargets="GlassVerifyBuiltMsi"
+          DependsOnTargets="GlassBundleImportSessionProps"
+          Condition="'$(Configuration)' == 'Release' and ('$(GlassPayloadArch)' == 'x64' or '$(GlassPayloadArch)' == 'x86') and '$(Platform)' == '$(GlassWixLockedPlatform)'">
+    <PropertyGroup>
+      <_GlassSymbolsScript>$(MSBuildThisFileDirectory)scripts\Package-PlatformSymbols.ps1</_GlassSymbolsScript>
+      <_GlassSymbolsZipPath>$(OutputPath)GlassSymbols-$(GlassPayloadArch).zip</_GlassSymbolsZipPath>
+      <_GlassSymbolsStatePath>$(IntermediateOutputPath)PlatformSymbolsZip.state.json</_GlassSymbolsStatePath>
+      <_GlassSymbolsVersion Condition="'$(GlassBundleVersionEffective)' != ''">$(GlassBundleVersionEffective)</_GlassSymbolsVersion>
+      <_GlassSymbolsVersion Condition="'$(_GlassSymbolsVersion)' == ''">$(GlassMsiBundleVersion)</_GlassSymbolsVersion>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" Condition="!Exists('$(IntermediateOutputPath)')" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(_GlassSymbolsScript)&quot; -Architecture $(GlassPayloadArch) -SourceDirectory &quot;$(GlassBuildRelease)&quot; -OutputZipPath &quot;$(_GlassSymbolsZipPath)&quot; -StatePath &quot;$(_GlassSymbolsStatePath)&quot; -Version &quot;$(_GlassSymbolsVersion)&quot; $(_GlassSymbolsZipForce)" />
+    <Error Condition="!Exists('$(_GlassSymbolsZipPath)')" Text="Glass symbol archive was not produced: $(_GlassSymbolsZipPath)" />
+  </Target>
+
+  <Target Name="GlassCleanSymbolsZip" AfterTargets="Clean"
+          Condition="('$(GlassPayloadArch)' == 'x64' or '$(GlassPayloadArch)' == 'x86') and '$(Platform)' == '$(GlassWixLockedPlatform)'">
+    <Delete Files="$(IntermediateOutputPath)PlatformSymbolsZip.state.json" />
+  </Target>
 </Project>
