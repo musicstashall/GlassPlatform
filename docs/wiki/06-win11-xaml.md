@@ -42,8 +42,33 @@ flowchart BT
 
 ## Retrying TAP installation after `Advise` fails
 
-If `AdviseVisualTreeChange` still fails after brief retries, `TaskbarTapSite` retains the watcher and `IVisualTreeService3` in `g_pendingWatcher` / `g_pendingVts` and schedules another attempt. Timer `kTrayIxdeRetryTimerId` and `WM_GLASS_TASKBAR_IXDE_RETRY` (`WM_APP + 0x907`) call `RetryPendingSession` on the marshal window; backoff is `2 → 4 → 8 → 16 → 20` seconds. Successful `Advise` publishes the active TAP session and resumes patch timers. If no stash exists, retry runs the previous IXDE-install burst.
+If the initial `AdviseVisualTreeChange` fails, `TaskbarTapSite` retains the watcher
+and `IVisualTreeService3` in `g_pendingWatcher` / `g_pendingVts`. Timer
+`kTrayIxdeRetryTimerId` and `WM_GLASS_TASKBAR_IXDE_RETRY` (`WM_APP + 0x907`) call
+`RetryPendingSession` on the marshal window; backoff is `2 → 4 → 8 → 16 → 20`
+seconds, with at most five delayed attempts. Another attempt is scheduled only
+when the preceding failed `Advise` is followed by a successful `Unadvise`. If
+`Unadvise` fails or the retry budget is exhausted, timer retries stop and the
+pending references remain held so a potentially live callback cannot enter
+released code. If no stash exists, retry runs the previous IXDE-install burst.
 
-On stop, active and pending sessions are cleaned up with `RestoreAllFills`, defensive `UnadviseVisualTreeChange`, and `Release`. If the stash is being used by `SetSite`/retry, the owning thread removes it after checking the stop signal. This retry does not update diagnostic `DiagTaskbar`; see [section 14](14-glasssettings-ui-indicators) for its meaning and limitations.
+On stop, active and pending sessions are cleaned up with `RestoreAllFills`,
+`UnadviseVisualTreeChange`, and `Release` only when detachment succeeds. If
+`Unadvise` fails, session references are intentionally retained and the module
+must remain mapped. If the stash is being used by `SetSite`/retry, the owning
+thread handles it after checking the stop signal.
+
+`DiagTaskbar` reports the loaded TaskbarCompat module. The separate
+`DiagTaskbarVisualTree` flag is set only after `Advise` succeeds and the TAP
+session is published; the subsystem matrix uses that flag for the green
+`XAML VisualTree` indicator. See [section 14](14-glasssettings-ui-indicators)
+for the diagnostic matrix.
+
+Reference implementation: [Windhawk Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler),
+its [TAP/VisualTreeWatcher source](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-taskbar-styler.wh.cpp#L11774-L11823),
+and the [reported `E_UNEXPECTED` issue](https://github.com/ramensoftware/windhawk-mods/issues/1192).
+Windhawk also stops automatic retry on Advise failure and prompts for an Explorer
+restart; this is a reference, not evidence that replacing a watcher is safe in
+GlassPlatform when Unadvise fails.
 
 Source: [docs.html · section 06](https://glass-platform.ru/docs.html) · ← [05](05-window-classifier) · → [07](07-appcontainer)

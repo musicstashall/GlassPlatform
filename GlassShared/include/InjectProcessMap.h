@@ -48,6 +48,8 @@ namespace Shared::InjectProcessMap
     };
 
     /// Флаги подсистем (пишут Startup/Shutdown / Install/Uninstall владельцы).
+    /// DiagTaskbar описывает загруженный TaskbarCompat; DiagTaskbarVisualTree —
+    /// отдельно подтверждённую публикацию TAP после успешного Advise.
     enum DiagFlags : std::uint32_t
     {
         DiagHooks = 1u << 0,
@@ -59,6 +61,7 @@ namespace Shared::InjectProcessMap
         DiagCrashGuard = 1u << 6,   // GlassCompat CrashGuard
         DiagUICompat = 1u << 7,     // UICompat CoreWindow IXDE
         DiagLoader = 1u << 8,       // Loader: загрузка/выгрузка модулей
+        DiagTaskbarVisualTree = 1u << 9, // Taskbar TAP: Advise completed and session published
     };
 
     /// Фазы выгрузки модулей (координация shutdown через shared memory).
@@ -95,6 +98,7 @@ namespace Shared::InjectProcessMap
         DiagLifecycleCrashGuard       = DiagCrashGuard,
         DiagLifecycleUICompat         = DiagUICompat,
         DiagLifecycleLoader           = DiagLoader,
+        DiagLifecycleTaskbarVisualTree = DiagTaskbarVisualTree,
     };
 
 #pragma pack(push, 4)

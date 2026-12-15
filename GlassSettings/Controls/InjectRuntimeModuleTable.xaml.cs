@@ -93,7 +93,7 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
             NativeHostInterop.InjectModuleBits.Wnd, true),
         new("XAML Islands", NativeHostInterop.InjectDiagFlags.Explorer,
             NativeHostInterop.InjectModuleBits.Explorer, false),
-        new("XAML VisualTree", NativeHostInterop.InjectDiagFlags.Taskbar,
+        new("XAML VisualTree", NativeHostInterop.InjectDiagFlags.TaskbarVisualTree,
             NativeHostInterop.InjectModuleBits.Taskbar, false),
         new("IXDE", NativeHostInterop.InjectDiagFlags.UICompat,
             NativeHostInterop.InjectModuleBits.UICompat, false),
@@ -717,12 +717,12 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
             var brush = InjectRuntimeRowModel.BrushFor(entry.Beacon);
             var bits = (NativeHostInterop.InjectModuleBits)entry.ModuleBits;
 
-            // TaskbarCompat загружен (ModuleBits.Taskbar), но IXDE/визуальное дерево
-            // не активировано (DiagFlags.Taskbar не установлен) — панель не получила
-            // патчи. Точка в колонке Task окрашивается предупреждающим цветом с tooltip.
+            // TaskbarCompat загружен (ModuleBits.Taskbar), но TAP не опубликовал
+            // активную VisualTree-сессию — получение XAML callbacks не подтверждено.
+            // Точка в колонке Task окрашивается предупреждающим цветом с tooltip.
             bool taskbarLoaded = bits.HasFlag(NativeHostInterop.InjectModuleBits.Taskbar);
-            bool taskbarIxdeActive = (entry.DiagFlags & (uint)NativeHostInterop.InjectDiagFlags.Taskbar) != 0;
-            var taskbarWarningBrush = (taskbarLoaded && !taskbarIxdeActive)
+            bool taskbarVisualTreeActive = (entry.DiagFlags & (uint)NativeHostInterop.InjectDiagFlags.TaskbarVisualTree) != 0;
+            var taskbarWarningBrush = (taskbarLoaded && !taskbarVisualTreeActive)
                 ? ProcessStatusColors.Starting
                 : null;
 

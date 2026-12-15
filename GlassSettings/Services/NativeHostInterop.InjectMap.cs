@@ -58,6 +58,7 @@ public static partial class NativeHostInterop
         CrashGuard = 1u << 6,
         UICompat = 1u << 7,
         Loader = 1u << 8,
+        TaskbarVisualTree = 1u << 9,
     }
 
     [Flags]
@@ -72,6 +73,7 @@ public static partial class NativeHostInterop
         CrashGuard = 1u << 6,
         UICompat = 1u << 7,
         Loader = 1u << 8,
+        TaskbarVisualTree = 1u << 9,
     }
 
     public enum InjectShutdownPhase : uint

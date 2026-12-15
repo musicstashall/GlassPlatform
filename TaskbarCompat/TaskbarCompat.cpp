@@ -124,6 +124,11 @@ extern "C" __declspec(dllexport) BOOL WINAPI TaskbarCompat_Initialize(HMODULE)
     return TRUE;
 }
 
+extern "C" __declspec(dllexport) DWORD WINAPI TaskbarCompat_GetXamlVisualTreeDiagState() noexcept
+{
+    return TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState();
+}
+
 extern "C" __declspec(dllexport) void WINAPI TaskbarCompat_ReapplyXamlBackgroundPatches() noexcept
 {
     TaskbarCompat::TaskbarTapSite::ReloadSettingsAndReapply();
