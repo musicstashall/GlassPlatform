@@ -79,6 +79,20 @@ public partial class App : Application
             return;
         }
 
+#if DEBUG
+        // TEMPORARY DEBUG DEMO: демонстрация всех системных уведомлений Windows с интервалом 10 с.
+        if (WindowsNotificationService.IsDebugDemoCommandLine(cmdArgs))
+        {
+            UiLanguageService.ApplyAtStartup();
+            _ = Task.Run(() =>
+            {
+                var code = WindowsNotificationService.ExecuteDebugDemoSequence();
+                Environment.Exit(code);
+            });
+            return;
+        }
+#endif
+
         if (!SingleInstance.TryAcquire())
         {
             Exit();
