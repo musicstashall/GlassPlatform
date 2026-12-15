@@ -162,6 +162,7 @@
     <ClInclude Include="src\InstallSupport\GlassOpenGlassRelease.h" />
     <ClInclude Include="src\InstallSupport\GlassMaintenanceLaunch.h" />
     <ClInclude Include="src\InstallSupport\GlassLegacyResourcesCleanup.h" />
+    <ClInclude Include="src\InstallSupport\GlassLegacySymbolsCleanup.h" />
     <ClInclude Include="src\InstallSupport\GlassUserDataCleanup.h" />
     <ClInclude Include="src\InstallSupport\GlassCacheDiagnostics.h" />
     <ClInclude Include="src\GdiPlusCompat.h" />

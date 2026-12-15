@@ -1,4 +1,4 @@
-﻿<Page
+<Page
 
     x:Class="GlassSettings.Pages.SystemPage"
 
@@ -164,6 +164,123 @@
                         </ctrl:SettingsParameterPanel>
                     </Grid>
                 </StackPanel>
+            </ctrl:SettingsSystemGateExpander>
+
+            <ctrl:SettingsSystemGateExpander
+                x:Name="CrashReportExpander"
+                ShowGateSwitch="True"
+                AllowExpandWhenGateOff="False"
+                GateToggled="CrashReportExpander_OnGateToggled"
+                HorizontalAlignment="Stretch">
+                <ctrl:SettingsParameterPanel x:Name="CrashReportPanel">
+                    <StackPanel Spacing="12" Margin="0,0,0,20">
+                        <TextBlock
+                            x:Name="CrashReportPermissionsHeading"
+                            FontWeight="SemiBold"
+                            TextWrapping="Wrap" />
+
+                        <StackPanel Spacing="4">
+                            <CheckBox
+                                x:Name="CrashReportAllowWinDbgCheck"
+                                MinWidth="0"
+                                Checked="CrashReportAllowWinDbg_OnChanged"
+                                Unchecked="CrashReportAllowWinDbg_OnChanged" />
+                            <Grid Margin="28,0,0,0" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock
+                                        x:Name="CrashReportWinDbgStatusText"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        TextWrapping="Wrap" />
+                                    <ProgressBar
+                                        x:Name="CrashReportWinDbgProgress"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        Visibility="Collapsed" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button
+                                        x:Name="CrashReportWinDbgInstallButton"
+                                        MinWidth="0"
+                                        Visibility="Collapsed"
+                                        Click="CrashReportWinDbgInstall_OnClick" />
+                                    <Button
+                                        x:Name="CrashReportWinDbgCancelButton"
+                                        MinWidth="0"
+                                        Visibility="Collapsed"
+                                        Click="CrashReportWinDbgCancel_OnClick" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <CheckBox
+                                x:Name="CrashReportAllowSymbolsCheck"
+                                MinWidth="0"
+                                Checked="CrashReportAllowSymbols_OnChanged"
+                                Unchecked="CrashReportAllowSymbols_OnChanged" />
+                            <Grid Margin="28,0,0,0" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock
+                                    x:Name="CrashReportSymbolsStatusText"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    TextWrapping="Wrap"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    x:Name="CrashReportClearSymbolsButton"
+                                    Grid.Column="1"
+                                    MinWidth="0"
+                                    Visibility="Collapsed"
+                                    Click="CrashReportClearSymbols_OnClick" />
+                            </Grid>
+                        </StackPanel>
+
+                        <CheckBox
+                            x:Name="CrashReportAutoGenerateCheck"
+                            MinWidth="0"
+                            Checked="CrashReportOption_OnChanged"
+                            Unchecked="CrashReportOption_OnChanged" />
+
+                        <Border
+                            Height="1"
+                            Margin="0,4"
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <TextBlock
+                            x:Name="CrashReportContentHeading"
+                            FontWeight="SemiBold"
+                            TextWrapping="Wrap" />
+
+                        <CheckBox
+                            x:Name="CrashReportIncludeSystemCheck"
+                            MinWidth="0"
+                            Checked="CrashReportOption_OnChanged"
+                            Unchecked="CrashReportOption_OnChanged" />
+                        <CheckBox
+                            x:Name="CrashReportIncludeModulesCheck"
+                            MinWidth="0"
+                            Checked="CrashReportOption_OnChanged"
+                            Unchecked="CrashReportOption_OnChanged" />
+                        <CheckBox
+                            x:Name="CrashReportIncludeExtendedCheck"
+                            MinWidth="0"
+                            Checked="CrashReportOption_OnChanged"
+                            Unchecked="CrashReportOption_OnChanged" />
+                        <CheckBox
+                            x:Name="CrashReportRedactPathsCheck"
+                            MinWidth="0"
+                            Checked="CrashReportOption_OnChanged"
+                            Unchecked="CrashReportOption_OnChanged" />
+                    </StackPanel>
+                </ctrl:SettingsParameterPanel>
             </ctrl:SettingsSystemGateExpander>
 
         </StackPanel>

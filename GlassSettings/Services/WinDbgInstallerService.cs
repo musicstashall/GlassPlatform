@@ -1,0 +1,541 @@
+using System.Net;
+using System.Net.Http;
+using System.Xml.Linq;
+using Windows.ApplicationModel;
+using Windows.Management.Deployment;
+
+namespace GlassSettings.Services;
+
+public sealed record WinDbgInstallInfo(
+    bool IsInstalled,
+    string? Version,
+    string? InstallRoot,
+    string? CdbX64Path,
+    string? CdbX86Path,
+    bool IsStorePackage)
+{
+    public string? SelectCdbForArchitecture(bool dumpIs64Bit)
+    {
+        if (dumpIs64Bit)
+            return CdbX64Path ?? CdbX86Path;
+        return CdbX86Path ?? CdbX64Path;
+    }
+}
+
+public enum WinDbgInstallStage
+{
+    Checking,
+    FetchingManifest,
+    Downloading,
+    Verifying,
+    Installing,
+    Completed,
+    Failed,
+    Cancelled
+}
+
+public readonly record struct WinDbgInstallProgress(
+    WinDbgInstallStage Stage,
+    double Percent,
+    long BytesDownloaded,
+    long? TotalBytes,
+    string? Detail = null);
+
+public sealed record WinDbgInstallResult(
+    bool Succeeded,
+    bool Cancelled,
+    WinDbgInstallInfo Info,
+    string? ErrorMessage = null);
+
+/// <summary>
+/// Поиск установленного WinDbg (Microsoft Store MSIX или Windows SDK Debuggers) и безопасная
+/// автоматическая установка актуальной версии по официальному appinstaller-манифесту Microsoft.
+/// </summary>
+public static class WinDbgInstallerService
+{
+    public const string WinDbgPackageFamilyName = "Microsoft.WinDbg_8wekyb3d8bbwe";
+    public const string OfficialAppInstallerUrl = "https://aka.ms/windbg/download";
+
+    private const int MaxRedirects = 8;
+    private const int MaxDownloadRetries = 3;
+    private const int ReadBufferSize = 128 * 1024;
+    private const long MaxBundleSizeBytes = 1024L * 1024L * 1024L; // 1 GiB guard
+
+    private static readonly SemaphoreSlim InstallGate = new(1, 1);
+
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    /// <summary>
+    /// Обнаруживает установленный <c>cdb.exe</c> без жёсткой привязки к версии пакета.
+    /// </summary>
+    public static WinDbgInstallInfo DetectInstalled()
+    {
+        var store = TryDetectStorePackage();
+        if (store is not null)
+            return store;
+
+        var sdk = TryDetectWindowsSdkDebuggers();
+        if (sdk is not null)
+            return sdk;
+
+        return new WinDbgInstallInfo(
+            IsInstalled: false,
+            Version: null,
+            InstallRoot: null,
+            CdbX64Path: null,
+            CdbX86Path: null,
+            IsStorePackage: false);
+    }
+
+    public static async Task<WinDbgInstallResult> InstallAsync(
+        IProgress<WinDbgInstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        await InstallGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        string? tempBundlePath = null;
+        try
+        {
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Checking, 0, 0, null));
+            var existing = DetectInstalled();
+            if (existing.IsInstalled)
+            {
+                progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Completed, 100, 0, null, existing.Version));
+                return new WinDbgInstallResult(true, false, existing);
+            }
+
+            // 1. Скачать официальный .appinstaller (только доверенные домены Microsoft).
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.FetchingManifest, 5, 0, null));
+            var manifestXml = await FetchTrustedStringAsync(new Uri(OfficialAppInstallerUrl), cancellationToken)
+                .ConfigureAwait(false);
+
+            var bundleUri = ParseMainBundleUri(manifestXml);
+            if (bundleUri is null || !IsTrustedMicrosoftDownloadUri(bundleUri))
+            {
+                return new WinDbgInstallResult(
+                    false,
+                    false,
+                    existing,
+                    "Official WinDbg manifest did not contain a trusted Microsoft package URL.");
+            }
+
+            // 2. Скачать .msixbundle во временный файл с динамическим watchdog и переподключением.
+            var ext = Path.GetExtension(bundleUri.AbsolutePath);
+            if (string.IsNullOrWhiteSpace(ext) || ext.Length > 16)
+                ext = ".msixbundle";
+            tempBundlePath = Path.Combine(Path.GetTempPath(), $"GlassSettings-WinDbg-{Guid.NewGuid():N}{ext}");
+
+            await DownloadTrustedFileAsync(bundleUri, tempBundlePath, progress, cancellationToken)
+                .ConfigureAwait(false);
+
+            // 3. Проверка цифровой подписи Microsoft через WinVerifyTrust.
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Verifying, 82, 0, null));
+            var verifyHr = NativeHostInterop.VerifyAuthenticodeFile(tempBundlePath, out var signer);
+            if (verifyHr < 0 || string.IsNullOrWhiteSpace(signer) ||
+                !signer.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
+            {
+                return new WinDbgInstallResult(
+                    false,
+                    false,
+                    existing,
+                    $"WinDbg package signature verification failed (HR=0x{unchecked((uint)verifyHr):X8}, signer='{signer}').");
+            }
+
+            // 4. Установка через WinRT PackageManager.
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Installing, 88, 0, null));
+            var pm = new PackageManager();
+            var op = pm.AddPackageAsync(new Uri(tempBundlePath), null, DeploymentOptions.None);
+            op.Progress = (_, deployProgress) =>
+            {
+                var pct = 88.0 + (Math.Clamp(deployProgress.percentage, 0u, 100u) * 0.11);
+                progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Installing, pct, 0, null));
+            };
+
+            var deployResult = await op.AsTask(cancellationToken).ConfigureAwait(false);
+            if (deployResult.ExtendedErrorCode is not null)
+            {
+                var msg = !string.IsNullOrWhiteSpace(deployResult.ErrorText)
+                    ? deployResult.ErrorText
+                    : deployResult.ExtendedErrorCode.Message;
+                return new WinDbgInstallResult(false, false, DetectInstalled(), msg);
+            }
+
+            var installed = DetectInstalled();
+            if (!installed.IsInstalled)
+            {
+                return new WinDbgInstallResult(
+                    false,
+                    false,
+                    installed,
+                    "WinDbg package installation completed, but cdb.exe could not be located.");
+            }
+
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Completed, 100, 0, null, installed.Version));
+            return new WinDbgInstallResult(true, false, installed);
+        }
+        catch (OperationCanceledException)
+        {
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Cancelled, 0, 0, null));
+            return new WinDbgInstallResult(false, true, DetectInstalled());
+        }
+        catch (Exception ex)
+        {
+            progress?.Report(new WinDbgInstallProgress(WinDbgInstallStage.Failed, 0, 0, null, ex.Message));
+            return new WinDbgInstallResult(false, false, DetectInstalled(), ex.Message);
+        }
+        finally
+        {
+            TryDeleteQuietly(tempBundlePath);
+            InstallGate.Release();
+        }
+    }
+
+    internal static bool IsTrustedMicrosoftDownloadUri(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var host = uri.Host;
+        return host.Equals("aka.ms", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("microsoft.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".microsoft.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".azureedge.net", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".windowsupdate.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".msecnd.net", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Uri? ParseMainBundleUri(string manifestXml)
+    {
+        if (string.IsNullOrWhiteSpace(manifestXml))
+            return null;
+
+        try
+        {
+            var doc = XDocument.Parse(manifestXml);
+            var root = doc.Root;
+            if (root is null)
+                return null;
+
+            foreach (var elem in root.Descendants())
+            {
+                var local = elem.Name.LocalName;
+                if (!local.Equals("MainBundle", StringComparison.OrdinalIgnoreCase) &&
+                    !local.Equals("MainPackage", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var raw = elem.Attribute("Uri")?.Value?.Trim();
+                if (!string.IsNullOrWhiteSpace(raw) && Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+                    return uri;
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private static WinDbgInstallInfo? TryDetectStorePackage()
+    {
+        try
+        {
+            var pm = new PackageManager();
+            var candidates = new List<Package>();
+
+            try
+            {
+                foreach (var pkg in pm.FindPackagesForUser(string.Empty, WinDbgPackageFamilyName))
+                    candidates.Add(pkg);
+            }
+            catch
+            {
+            }
+
+            if (candidates.Count == 0)
+            {
+                try
+                {
+                    foreach (var pkg in pm.FindPackages())
+                    {
+                        if (string.Equals(pkg.Id.FamilyName, WinDbgPackageFamilyName, StringComparison.OrdinalIgnoreCase))
+                            candidates.Add(pkg);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            Package? best = null;
+            foreach (var pkg in candidates)
+            {
+                if (best is null || CompareVersion(pkg.Id.Version, best.Id.Version) > 0)
+                    best = pkg;
+            }
+
+            if (best is null)
+                return null;
+
+            string? installPath = null;
+            try { installPath = best.InstalledPath; } catch { }
+            if (string.IsNullOrWhiteSpace(installPath))
+            {
+                try { installPath = best.InstalledLocation?.Path; } catch { }
+            }
+            if (string.IsNullOrWhiteSpace(installPath) || !Directory.Exists(installPath))
+                return null;
+
+            var cdbX64 = FindExistingFile(
+                Path.Combine(installPath, "amd64", "cdb.exe"),
+                Path.Combine(installPath, "x64", "cdb.exe"),
+                Path.Combine(installPath, "cdb.exe"));
+            var cdbX86 = FindExistingFile(
+                Path.Combine(installPath, "x86", "cdb.exe"),
+                Path.Combine(installPath, "cdbX86.exe"));
+
+            if (cdbX64 is null && cdbX86 is null)
+                return null;
+
+            var v = best.Id.Version;
+            var verStr = $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
+            return new WinDbgInstallInfo(
+                IsInstalled: true,
+                Version: verStr,
+                InstallRoot: installPath,
+                CdbX64Path: cdbX64,
+                CdbX86Path: cdbX86,
+                IsStorePackage: true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WinDbgInstallerService.TryDetectStorePackage failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static WinDbgInstallInfo? TryDetectWindowsSdkDebuggers()
+    {
+        var roots = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "Debuggers"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Kits", "10", "Debuggers"),
+        };
+
+        foreach (var root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                continue;
+
+            var cdbX64 = FindExistingFile(Path.Combine(root, "x64", "cdb.exe"));
+            var cdbX86 = FindExistingFile(Path.Combine(root, "x86", "cdb.exe"));
+            if (cdbX64 is null && cdbX86 is null)
+                continue;
+
+            var probe = cdbX64 ?? cdbX86!;
+            PlatformModuleVersions.TryReadFileVersion(probe, out var ver);
+            return new WinDbgInstallInfo(
+                IsInstalled: true,
+                Version: string.IsNullOrWhiteSpace(ver) ? "Windows SDK" : ver,
+                InstallRoot: root,
+                CdbX64Path: cdbX64,
+                CdbX86Path: cdbX86,
+                IsStorePackage: false);
+        }
+
+        return null;
+    }
+
+    private static async Task<string> FetchTrustedStringAsync(Uri initialUri, CancellationToken cancellationToken)
+    {
+        using var response = await SendWithTrustedRedirectsAsync(initialUri, 0, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task DownloadTrustedFileAsync(
+        Uri initialUri,
+        string destinationPath,
+        IProgress<WinDbgInstallProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        long downloaded = 0;
+        long? totalBytes = null;
+
+        for (var attempt = 0; attempt < MaxDownloadRetries; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var watchdog = new DownloadHealthWatchdog(
+                cancellationToken,
+                stallTimeout: TimeSpan.FromSeconds(25),
+                warmupDuration: TimeSpan.FromSeconds(8),
+                slowGraceTimeout: TimeSpan.FromSeconds(20),
+                maxAbsoluteDuration: TimeSpan.FromMinutes(20),
+                minBytesPerSecond: 16 * 1024);
+
+            try
+            {
+                using var response = await SendWithTrustedRedirectsAsync(initialUri, downloaded, watchdog.Token)
+                    .ConfigureAwait(false);
+                watchdog.ReportActivity();
+
+                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable &&
+                    totalBytes.HasValue && downloaded >= totalBytes.Value)
+                {
+                    return;
+                }
+
+                response.EnsureSuccessStatusCode();
+
+                var resumed = response.StatusCode == HttpStatusCode.PartialContent && downloaded > 0;
+                if (!resumed)
+                    downloaded = 0;
+
+                if (resumed && response.Content.Headers.ContentRange?.Length is long fullLen)
+                    totalBytes = fullLen;
+                else if (response.Content.Headers.ContentLength is long cl)
+                    totalBytes = resumed ? downloaded + cl : cl;
+
+                if (totalBytes.HasValue && totalBytes.Value > MaxBundleSizeBytes)
+                    throw new InvalidOperationException("WinDbg package size exceeds safety limit.");
+
+                var mode = resumed ? FileMode.Append : FileMode.Create;
+                await using var netStream = await response.Content.ReadAsStreamAsync(watchdog.Token)
+                    .ConfigureAwait(false);
+                await using var fileStream = new FileStream(
+                    destinationPath,
+                    mode,
+                    FileAccess.Write,
+                    FileShare.None,
+                    ReadBufferSize,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+                var buffer = new byte[ReadBufferSize];
+                long lastReportedBytes = -1;
+                while (true)
+                {
+                    var read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), watchdog.Token)
+                        .ConfigureAwait(false);
+                    if (read == 0)
+                        break;
+
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), watchdog.Token).ConfigureAwait(false);
+                    downloaded += read;
+                    watchdog.ReportBytes(read);
+
+                    if (downloaded > MaxBundleSizeBytes)
+                        throw new InvalidOperationException("WinDbg package size exceeds safety limit.");
+
+                    if (downloaded - lastReportedBytes >= 256 * 1024 || (totalBytes.HasValue && downloaded >= totalBytes.Value))
+                    {
+                        lastReportedBytes = downloaded;
+                        var pct = totalBytes is > 0
+                            ? 10.0 + Math.Clamp((double)downloaded / totalBytes.Value, 0.0, 1.0) * 70.0
+                            : 35.0;
+                        progress?.Report(new WinDbgInstallProgress(
+                            WinDbgInstallStage.Downloading,
+                            pct,
+                            downloaded,
+                            totalBytes));
+                    }
+                }
+
+                if (totalBytes.HasValue && downloaded < totalBytes.Value)
+                    throw new IOException($"Incomplete WinDbg download ({downloaded} / {totalBytes.Value} bytes).");
+
+                return;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception) when (attempt + 1 < MaxDownloadRetries)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(attempt + 1), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task<HttpResponseMessage> SendWithTrustedRedirectsAsync(
+        Uri startUri,
+        long rangeStart,
+        CancellationToken cancellationToken)
+    {
+        var current = startUri;
+        for (var i = 0; i <= MaxRedirects; i++)
+        {
+            if (!IsTrustedMicrosoftDownloadUri(current))
+                throw new InvalidOperationException($"Blocked redirect to untrusted host '{current.Host}'.");
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, current);
+            if (rangeStart > 0)
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(rangeStart, null);
+
+            var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            var code = (int)response.StatusCode;
+            if (code is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } loc)
+            {
+                var next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
+                response.Dispose();
+                current = next;
+                continue;
+            }
+
+            return response;
+        }
+
+        throw new InvalidOperationException("Too many redirects while downloading WinDbg.");
+    }
+
+    private static int CompareVersion(PackageVersion a, PackageVersion b)
+    {
+        if (a.Major != b.Major) return a.Major.CompareTo(b.Major);
+        if (a.Minor != b.Minor) return a.Minor.CompareTo(b.Minor);
+        if (a.Build != b.Build) return a.Build.CompareTo(b.Build);
+        return a.Revision.CompareTo(b.Revision);
+    }
+
+    private static string? FindExistingFile(params string[] candidates)
+    {
+        foreach (var path in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                return path;
+        }
+
+        return null;
+    }
+
+    private static void TryDeleteQuietly(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+        }
+    }
+
+    private static HttpClient CreateHttpClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        };
+        var client = new HttpClient(handler)
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("GlassSettings/2.0");
+        return client;
+    }
+}

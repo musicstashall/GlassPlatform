@@ -468,6 +468,45 @@ namespace Shared::InjectProcessMap
         return TryClearPidFromMapping(kMappingName, pid);
     }
 
+    bool TryReadSlotForPid(DWORD pid, Slot& outSlot) noexcept
+    {
+        outSlot = {};
+        if (pid == 0)
+            return false;
+
+        Header* header = MapHeaderView(FILE_MAP_READ);
+        if (!header)
+            return false;
+
+        Slot* slot = FindSlotByPid(header, pid);
+        if (!slot)
+        {
+            UnmapViewOfFile(header);
+            return false;
+        }
+
+        bool ok = false;
+        for (int attempt = 0; attempt < 4; ++attempt)
+        {
+            const LONG seq1 = InterlockedCompareExchange(&slot->seq, 0, 0);
+            if ((seq1 & 1) != 0)
+                continue;
+            MemoryBarrier();
+            Slot copy = *slot;
+            MemoryBarrier();
+            const LONG seq2 = InterlockedCompareExchange(&slot->seq, 0, 0);
+            if (seq1 == seq2 && copy.pid == pid && copy.state != State::Empty)
+            {
+                outSlot = copy;
+                ok = true;
+                break;
+            }
+        }
+
+        UnmapViewOfFile(header);
+        return ok;
+    }
+
     bool TryReadSlots(Slot* outSlots, DWORD maxSlots, DWORD* outCount) noexcept
     {
         return TryReadSlotsFromMapping(kMappingName, outSlots, maxSlots, outCount);

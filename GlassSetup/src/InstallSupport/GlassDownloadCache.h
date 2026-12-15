@@ -18,7 +18,7 @@
 namespace GlassDownloadCache {
 
 inline constexpr wchar_t kManifest[] = L"downloads.json";
-inline constexpr std::size_t kSlots = 8; // слоты как у DownloadSelection (5 — SecureUxTheme, 6 — Symbols64, 7 — Symbols32)
+inline constexpr std::size_t kSlots = 6; // слоты как у DownloadSelection (0..4 — каталог, 5 — SecureUxTheme)
 
 // Прерванная установка: восстановить выбор, кроме продукта, который уже новее
 // скачанного файла или новее версии, которую установка предложила бы сейчас.
@@ -128,24 +128,13 @@ inline bool ReadManifestLocked(Manifest& out, bool* legacyMigrated = nullptr) no
         }
         const auto json = nlohmann::json::parse(text, nullptr, false);
         if (json.is_discarded() || !json.is_object() || json.value("format", 0) != 1) return false;
-        bool legacyNineSlots = false;
-        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && (it->size() == kSlots || it->size() == 9 || it->size() == 7)) {
+        if (const auto it = json.find("selection"); it != json.end() && it->is_array() && (it->size() == kSlots || it->size() == 7 || it->size() == 8 || it->size() == 9)) {
             for (std::size_t i = 0; i < it->size(); ++i)
                 if (!(*it)[i].is_boolean()) return false;
-            if (it->size() == kSlots) {
-                for (std::size_t i = 0; i < kSlots; ++i) out.selection[i] = (*it)[i].get<bool>();
-            } else if (it->size() == 9) {
-                // Legacy 9-slot manifest: slot 6 was OpenGlassResources, slots 7/8 were Symbols64/32.
-                legacyNineSlots = true;
-                if (legacyMigrated) *legacyMigrated = true;
-                for (std::size_t i = 0; i < 6; ++i) out.selection[i] = (*it)[i].get<bool>();
-                out.selection[6] = (*it)[7].get<bool>();
-                out.selection[7] = (*it)[8].get<bool>();
-            } else {
-                // Legacy 7-slot manifest: slot 6 was OpenGlassResources.
-                if (legacyMigrated) *legacyMigrated = true;
-                for (std::size_t i = 0; i < 6; ++i) out.selection[i] = (*it)[i].get<bool>();
-            }
+            if (it->size() != kSlots && legacyMigrated) *legacyMigrated = true;
+            // Slots 0..5 are identical across 6-, 7-, 8-, and 9-slot manifests;
+            // slots 6..8 held retired OpenGlassResources / GlassSymbols entries.
+            for (std::size_t i = 0; i < kSlots; ++i) out.selection[i] = (*it)[i].get<bool>();
             out.hasSelection = true;
         }
         if (const auto it = json.find("entries"); it != json.end()) {
@@ -158,13 +147,11 @@ inline bool ReadManifestLocked(Manifest& out, bool* legacyMigrated = nullptr) no
                 entry.version = item.value("version", std::string{});
                 entry.sha256 = item.value("sha256", std::string{});
                 if (!SafeName(entry.file) || entry.version.empty()) return false;
-                if (_wcsicmp(entry.file.c_str(), L"OpenGlassResources-x64.msi") == 0) {
+                if (_wcsicmp(entry.file.c_str(), L"OpenGlassResources-x64.msi") == 0 ||
+                    _wcsicmp(entry.file.c_str(), L"GlassSymbols-x64.msi") == 0 ||
+                    _wcsicmp(entry.file.c_str(), L"GlassSymbols-x86.msi") == 0) {
                     if (legacyMigrated) *legacyMigrated = true;
                     continue;
-                }
-                if (legacyNineSlots && (entry.slot == 7u || entry.slot == 8u)) {
-                    entry.slot -= 1u;
-                    if (legacyMigrated) *legacyMigrated = true;
                 }
                 if (entry.slot >= kSlots) return false;
                 out.entries.push_back(std::move(entry));

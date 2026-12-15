@@ -37,6 +37,14 @@ constexpr Rule kGlassSettingsRules[] = {
     { L"OpenGlassUpdateCachedTag", ValueKind::Text },
     { L"OpenGlassUpdateCachedUrl", ValueKind::Text },
     { L"OpenGlassUpdateDismissedTag", ValueKind::Text },
+    { L"CrashReportEnabled", ValueKind::DwordBool },
+    { L"CrashReportAllowWinDbgDownload", ValueKind::DwordBool },
+    { L"CrashReportAllowSymbolDownload", ValueKind::DwordBool },
+    { L"CrashReportAutoGenerate", ValueKind::DwordBool },
+    { L"CrashReportIncludeSystemInfo", ValueKind::DwordBool },
+    { L"CrashReportIncludeModules", ValueKind::DwordBool },
+    { L"CrashReportIncludeExtendedContext", ValueKind::DwordBool },
+    { L"CrashReportRedactUserPaths", ValueKind::DwordBool },
 };
 
 constexpr Rule kGlassPlatformRootRules[] = {

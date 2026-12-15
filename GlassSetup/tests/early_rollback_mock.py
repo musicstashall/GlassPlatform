@@ -121,13 +121,6 @@ int main(){
   assert(!ExecuteRollback(s,nullptr,RestoreScope::SettingsX64));assert(s.copyError==ERROR_GEN_FAILURE && fake.copies.empty());}
  {reset();SessionState s;fake.settingReparse=true;
   assert(!ExecuteRollback(s,nullptr,RestoreScope::SettingsX64));assert(s.copyError==ERROR_NOT_SUPPORTED && fake.copies.empty());}
- {reset();SessionState s;s.productMask=64;s.backupX64=s.backupX86=s.backupOpenGlass=L"";
-  s.backupSymbols64=L"symbols-backup";
-  assert(ExecuteRollback(s,nullptr,RestoreScope::AllProducts));
-  assert(fake.copies==std::vector<std::wstring>{L"symbols-backup -> root64"});}
- {reset();SessionState s;s.backupSymbols64=L"symbols-backup";s.productMask=4;
-  assert(ExecuteRollback(s,nullptr,RestoreScope::SettingsX64));
-  for(const auto& copy:fake.copies)assert(copy.find(L"symbols-backup")==std::wstring::npos);}
  {reset();SessionState s;assert(ExecuteRollback(s,nullptr,RestoreScope::AllProducts));
   assert(fake.copies.size()==3 && fake.registryCalls==1);}
  {reset();SessionState s;fake.otherFilesLocked=true;assert(!ExecuteRollback(s,nullptr,RestoreScope::AllProducts));

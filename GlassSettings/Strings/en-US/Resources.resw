@@ -1378,4 +1378,44 @@
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Sending multiple or arbitrary files requires a bot update. All attachments remain in the form.</value></data>
   <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Could not paste the clipboard image. Try copying it again.</value></data>
   <data name="Feedback_DropFailed" xml:space="preserve"><value>Could not add the dropped files. Try using the file picker.</value></data>
+  <data name="System_CrashReportTitle" xml:space="preserve"><value>Crash reports</value></data>
+  <data name="System_CrashReportDescription" xml:space="preserve"><value>Analyze crash minidumps for diagnostics and bug reports</value></data>
+  <data name="System_CrashReportPanelDescription" xml:space="preserve"><value>Configure permissions and content of diagnostic crash reports</value></data>
+  <data name="System_CrashReportPermissionsHeading" xml:space="preserve"><value>Permissions &amp; tools</value></data>
+  <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Allow downloading and installing WinDbg</value></data>
+  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Allow downloading Microsoft system symbols ({0})</value></data>
+  <data name="System_CrashReportAutoGenerate" xml:space="preserve"><value>Automatically generate a report when a crash occurs</value></data>
+  <data name="System_CrashReportContentHeading" xml:space="preserve"><value>Report content &amp; privacy</value></data>
+  <data name="System_CrashReportIncludeSystem" xml:space="preserve"><value>System and installed product versions</value></data>
+  <data name="System_CrashReportIncludeModules" xml:space="preserve"><value>Modules and PDB identifiers (RSDS)</value></data>
+  <data name="System_CrashReportIncludeExtended" xml:space="preserve"><value>Extended platform context (unload state, hooks, .NET log)</value></data>
+  <data name="System_CrashReportRedactPaths" xml:space="preserve"><value>Redact username in file paths (%USERPROFILE%)</value></data>
+  <data name="System_CrashReportWinDbgInstalled" xml:space="preserve"><value>WinDbg installed ({0})</value></data>
+  <data name="System_CrashReportWinDbgNotInstalled" xml:space="preserve"><value>WinDbg not installed — built-in analysis will be used</value></data>
+  <data name="System_CrashReportWinDbgFetching" xml:space="preserve"><value>Fetching WinDbg manifest…</value></data>
+  <data name="System_CrashReportWinDbgDownloading" xml:space="preserve"><value>Downloading WinDbg… {0:0}%</value></data>
+  <data name="System_CrashReportWinDbgVerifying" xml:space="preserve"><value>Verifying Microsoft digital signature…</value></data>
+  <data name="System_CrashReportWinDbgInstalling" xml:space="preserve"><value>Installing WinDbg…</value></data>
+  <data name="System_CrashReportWinDbgFailed" xml:space="preserve"><value>Failed to install WinDbg: {0}</value></data>
+  <data name="System_CrashReportWinDbgInstallAction" xml:space="preserve"><value>Install</value></data>
+  <data name="System_CrashReportWinDbgCancelAction" xml:space="preserve"><value>Cancel</value></data>
+  <data name="System_CrashReportSymbolsEmpty" xml:space="preserve"><value>Cache {0} is empty</value></data>
+  <data name="System_CrashReportSymbolsStats" xml:space="preserve"><value>Cache {0}: {1} files, {2}</value></data>
+  <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Clear cache</value></data>
+  <data name="Crashes_GenerateReport" xml:space="preserve"><value>Generate report</value></data>
+  <data name="CrashReportDialog_Title" xml:space="preserve"><value>Crash report</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Analyzing minidump {0}…</value></data>
+  <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Copy</value></data>
+  <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Copied</value></data>
+  <data name="CrashReportDialog_Save" xml:space="preserve"><value>Save…</value></data>
+  <data name="CrashReportDialog_SavedNotice" xml:space="preserve"><value>Report saved: {0}</value></data>
+  <data name="CrashReportDialog_Rebuild" xml:space="preserve"><value>Rebuild</value></data>
+  <data name="CrashReportDialog_ErrorTitle" xml:space="preserve"><value>Failed to generate report</value></data>
+  <data name="CrashReportDialog_LabelProcess" xml:space="preserve"><value>Process:</value></data>
+  <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Exception:</value></data>
+  <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Module:</value></data>
+  <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Likely source:</value></data>
+  <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Analyzer:</value></data>
+  <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Text reports (*.txt)</value></data>
+  <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>All files (*.*)</value></data>
 </root>

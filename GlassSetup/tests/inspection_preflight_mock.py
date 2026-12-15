@@ -83,15 +83,15 @@ int main(){
   assert(r.x64.integrityKnown&&checked==std::vector<std::wstring>{code});
   assert(fetches==0&&workspaces==0&&prepares==0&&cleanups==0);
  }
- for(const auto* code:{L"old32",L"symbols64"}){
-  Reset();installed.insert(code);Report r;auto& product=std::wstring(code)==L"old32"?r.x86:r.symbols64;
+ for(const auto* code:{L"old32",L"s64"}){
+  Reset();installed.insert(code);Report r;auto& product=std::wstring(code)==L"old32"?r.x86:r.settings64;
   product.installed=true;Inputs in;in.inspectSources=false;Inspect(in,r);
   assert(product.integrityKnown&&checked==std::vector<std::wstring>{code});
  }
  {Reset();installed={L"p64",L"old64"};Report r;r.x64.installed=true;Inputs in;in.inspectSources=false;Inspect(in,r);
   assert(checked==std::vector<std::wstring>{L"p64"});}
  {Reset();installed={L"s32"};Report r;r.settings32.installed=true;Inputs in;Inspect(in,r);
-  assert(fetches==1&&workspaces==0&&prepares==6&&cleanups==0&&r.settings32.integrityKnown&&r.settings32.nativeSourceCompared&&!r.settings32.nativeSourceDiffers);
+  assert(fetches==1&&workspaces==0&&prepares==4&&cleanups==0&&r.settings32.integrityKnown&&r.settings32.nativeSourceCompared&&!r.settings32.nativeSourceDiffers);
   assert(r.og.targetPayloadVersion.empty()&&r.og.targetVersion.empty()); // upstream OG is not an MSI source
   assert(r.x64.targetPayloadVersion.empty());}
  for(bool unsafe:{false,true}){

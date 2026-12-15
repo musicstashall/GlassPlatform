@@ -32,7 +32,7 @@ int main(){
  }
  GlassProducts::Selection vendor;vendor.platform64=vendor.platform32=vendor.glassSettings=vendor.openGlass=false;vendor.secureUxThemeRemove=true;
  assert(GlassProducts::FullRemovalSelected(vendor,0,true));assert(!GlassProducts::FullRemovalSelected(vendor,1,true));
- assert(MaintenanceProductAbsent(L"symbols64"));assert(MaintenanceProductAbsent(L"p64"));result=ERROR_UNKNOWN_PRODUCT;assert(MaintenanceProductAbsent(L"s32"));
+ assert(MaintenanceProductAbsent(L"p64"));result=ERROR_UNKNOWN_PRODUCT;assert(MaintenanceProductAbsent(L"s32"));
  result=0;assert(!MaintenanceProductAbsent(L"p64"));result=5;assert(!MaintenanceProductAbsent(L"p64"));
  result=ERROR_NO_MORE_ITEMS;
  for(const auto* og:{L"og",L"oldog"}){

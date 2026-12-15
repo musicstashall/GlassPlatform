@@ -123,7 +123,7 @@ void RemoveOrphanUninstallEntry(const wchar_t* productCode) noexcept {
     if(!productCode||!productCode[0])return;
     bool owned=false;
     for(const auto* code:{kProductPlatformX64,kProductPlatformX86,kProductSettingsX64,kProductSettingsX86,
-        kProductSymbolsX64,kProductSymbolsX86,kLegacyOpenGlassResourcesX64,kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass})
+        kLegacySymbolsX64,kLegacySymbolsX86,kLegacyOpenGlassResourcesX64,kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass})
         owned=owned||_wcsicmp(code,productCode)==0;
     if(!owned)return; // Never remove upstream OG/Inno, SUT or arbitrary ARP entries.
     const auto absent=[productCode]() {
@@ -215,8 +215,6 @@ std::wstring KnownProductCodeFromFileName(const std::wstring& msiPath) {
     if (!name) return L"";
     if (_wcsicmp(name, L"Glass-x64.msi") == 0) return kProductPlatformX64;
     if (_wcsicmp(name, L"Glass-x86.msi") == 0) return kProductPlatformX86;
-    if (_wcsicmp(name, L"GlassSymbols-x64.msi") == 0) return kProductSymbolsX64;
-    if (_wcsicmp(name, L"GlassSymbols-x86.msi") == 0) return kProductSymbolsX86;
     if (_wcsicmp(name, L"OpenGlass-x64.msi") == 0) return kProductOpenGlass;
     if (_wcsicmp(name, L"GlassSettings-x64.msi") == 0) return kProductSettingsX64;
     if (_wcsicmp(name, L"GlassSettings-x86.msi") == 0) return kProductSettingsX86;
@@ -255,49 +253,10 @@ std::wstring UninsExePathForProduct(const std::wstring& productCode, const std::
     return {};
 }
 
-// Add-on MSI keeps Windows Installer ownership, but its ARP Change action
-// opens the trusted product-aware controller, not a UI-less msiexec /i run.
-static bool PatchAddonMaintenance(const wchar_t* productCode,bool is64) {
-    std::wstring detail;
-    if(!IsProductInstalled(productCode)||
-       CheckProductContexts(productCode,detail)!=ProductPathCheck::Safe)return false;
-    const auto setup=GlassMaintenanceCache::CurrentFile(L"GlassSetup.exe");
-    if(setup.empty())return false; // Never redirect to an untrusted/absent controller.
-    wchar_t system[MAX_PATH]{};
-    const UINT length=GetSystemDirectoryW(system,MAX_PATH);
-    if(!length||length>=MAX_PATH)return false;
-    const auto uninstall=L"\""+std::wstring(system)+L"\\msiexec.exe\" /x \""+productCode+L"\"";
-    const auto modify=L"\""+setup+L"\" --modify --product \""+productCode+L"\"";
-    const auto path=L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"+std::wstring(productCode);
-    HKEY key=nullptr;
-    if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,path.c_str(),0,KEY_SET_VALUE|(is64?KEY_WOW64_64KEY:KEY_WOW64_32KEY),&key)!=ERROR_SUCCESS)return false;
-    const auto put=[&](const wchar_t* name,const std::wstring& value) {
-        return RegSetValueExW(key,name,0,REG_SZ,reinterpret_cast<const BYTE*>(value.c_str()),
-            static_cast<DWORD>((value.size()+1)*sizeof(wchar_t)))==ERROR_SUCCESS;
-    };
-    bool ok=IsProductInstalled(productCode)&&
-        CheckProductContexts(productCode,detail)==ProductPathCheck::Safe;
-    if(ok) {
-        ok=put(L"DisplayIcon",setup+L",0")&&put(L"ModifyPath",modify)&&put(L"UninstallString",uninstall)&&put(L"QuietUninstallString",uninstall+L" /qn /norestart");
-        const DWORD zero=0,one=1;
-        ok=RegSetValueExW(key,L"NoModify",0,REG_DWORD,reinterpret_cast<const BYTE*>(&zero),sizeof(zero))==ERROR_SUCCESS&&ok;
-        ok=RegSetValueExW(key,L"NoRepair",0,REG_DWORD,reinterpret_cast<const BYTE*>(&one),sizeof(one))==ERROR_SUCCESS&&ok;
-        if(ok) {
-            const auto removed=RegDeleteValueW(key,L"WindowsInstaller");
-            ok=removed==ERROR_SUCCESS||removed==ERROR_FILE_NOT_FOUND;
-        }
-    }
-    RegCloseKey(key);
-    GlassInstallLog::LineFormat(L"Add-on ARP maintenance redirect: %s",ok?L"ok":L"incomplete");
-    return ok;
-}
-
 // PublishProduct пишет msiexec + WindowsInstaller=1. Переключаем ARP на unins000.exe --product "{GUID}"
 // и снимаем WindowsInstaller, чтобы Параметры Windows вызывали наш WebView2-деинсталлятор.
 bool PatchArpUninstallString(const std::wstring& productCode, const std::wstring& installDir) noexcept {
     try {
-        if(_wcsicmp(productCode.c_str(),kProductSymbolsX64)==0)return PatchAddonMaintenance(kProductSymbolsX64,true);
-        if(_wcsicmp(productCode.c_str(),kProductSymbolsX86)==0)return PatchAddonMaintenance(kProductSymbolsX86,false);
         bool managed=false;
         for(const auto* code:{kProductPlatformX64,kProductPlatformX86,kProductSettingsX64,kProductSettingsX86,
             kProductOpenGlass,kLegacyPlatformX64,kLegacyPlatformX86,kLegacyOpenGlass,kProductSecureUxThemeX64,kProductSecureUxThemeX86})
@@ -478,11 +437,9 @@ bool RefreshManagedArp(const std::wstring& x64Dir,const std::wstring& x86Dir,con
                 GlassInstallLog::LineFormat(L"Remaining ARP refresh refused/failed: product=%s",code);ok=false;
             }
         }
-        for(const auto* code:{kProductSymbolsX64,kProductSymbolsX86}) {
-            if(IsProductInstalled(code))ok=PatchAddonMaintenance(code,code==kProductSymbolsX64)&&ok;
-            else RemoveOrphanUninstallEntry(code);
-        }
         RemoveOrphanUninstallEntry(kLegacyOpenGlassResourcesX64);
+        RemoveOrphanUninstallEntry(kLegacySymbolsX64);
+        RemoveOrphanUninstallEntry(kLegacySymbolsX86);
         ok=RefreshOpenGlassFileArp(openGlassDir)&&ok;
         ok=PatchOfficialOpenGlassMaintenance()&&ok;
         GlassAppsNotification::Changed();

@@ -86,7 +86,7 @@ void reset(InstallEngine& e,Product p){s={};e.selection_.platform64=false;e.sele
  e.selection_.independentSettings=true;e.selection_.removeMask=1u<<Index(p);e.executionPlan_.rows[Index(p)].action=Action::Remove;}
 bool Run(InstallEngine& e,Product p){e.rollbackSession_.oldProducts.clear();for(auto& [code,present]:s.installed)if(present)e.rollbackSession_.oldProducts.push_back({code});return e.RemoveManagedProduct(p);}
 int main(){
- for(auto [p,code]:{std::pair{Product::Platform64,L"p64"},{Product::Platform32,L"p32"},{Product::Settings64,L"s64"},{Product::Settings32,L"s32"},{Product::OpenGlass,L"og"},{Product::Symbols64,L"sym64"},{Product::Symbols32,L"sym32"}}){
+ for(auto [p,code]:{std::pair{Product::Platform64,L"p64"},{Product::Platform32,L"p32"},{Product::Settings64,L"s64"},{Product::Settings32,L"s32"},{Product::OpenGlass,L"og"}}){
   InstallEngine e;reset(e,p);s.installed[code]=true;assert(Run(e,p));assert(s.modified==std::vector<std::wstring>{code});assert(!s.installed[code]);
  }
  {InstallEngine e;reset(e,Product::Platform32);s.installed[L"old32"]=true;assert(Run(e,Product::Platform32));assert(s.calls==std::vector<std::wstring>{L"old32"});}

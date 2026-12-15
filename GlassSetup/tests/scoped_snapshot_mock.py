@@ -56,18 +56,16 @@ namespace GlassInstallRollback {
 // BODY
 }
 int main(){using namespace GlassInstallRollback;
- for(unsigned mask=0;mask<256;++mask){if(mask&16)continue;f={};symbolCopies=0;SessionState s;std::atomic_bool cancel{false};
+ for(unsigned mask=0;mask<64;++mask){if(mask&16)continue;f={};SessionState s;std::atomic_bool cancel{false};
   assert(CreateSnapshot(s,L"root64",L"root32",L"root64\\OpenGlass",false,nullptr,&cancel,mask));
   std::vector<std::wstring> expected;
   if(mask&5)expected.push_back(mask&1?L"root64":L"root64\\GlassSettings");
   if(mask&34)expected.push_back(mask&2?L"root32":L"root32\\GlassSettings");
   if(mask&8)expected.push_back(L"root64\\OpenGlass");
   assert(f.copies==expected&&f.measured==expected&&f.mask==mask);
-  assert(s.backupSymbols64.empty()==!(mask&64));assert(s.backupSymbols32.empty()==!(mask&128));
-  assert(symbolCopies==8u*(unsigned(bool(mask&64))+unsigned(bool(mask&128))));
   assert(s.backupX64.empty()==!(mask&5));assert(s.backupX86.empty()==!(mask&34));assert(s.backupOpenGlass.empty()==!(mask&8));
  }
- std::cout<<"PASS: actual CreateSnapshot: all 128 row unions including symbols-only PDB snapshots; only touched roots/Settings leaves measured and copied, OG independent\n";
+ std::cout<<"PASS: actual CreateSnapshot: all 32 row unions; only touched roots/Settings leaves measured and copied, OG independent\n";
 }
 '''.replace('// BODY',body)
 with tempfile.TemporaryDirectory(prefix='ScopedSnapshot-') as d:

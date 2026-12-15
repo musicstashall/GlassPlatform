@@ -23,6 +23,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\InstallSupport\GlassLegacyResourcesCleanup.h"><Filter>src\InstallSupport</Filter></ClInclude>
+    <ClInclude Include="src\InstallSupport\GlassLegacySymbolsCleanup.h"><Filter>src\InstallSupport</Filter></ClInclude>
     <ClInclude Include="src\InstallSupport\GlassUserDataCleanup.h"><Filter>src\InstallSupport</Filter></ClInclude>
     <ClInclude Include="src\InstallSupport\GlassRegisteredMsi.h"><Filter>src\InstallSupport</Filter></ClInclude>
     <ClInclude Include="src\InstallSupport\GlassCacheDiagnostics.h"><Filter>src\InstallSupport</Filter></ClInclude>

@@ -4,6 +4,8 @@
 
 #include <DebugLog.h>
 #include <DbgHelp.h>
+#include <GlassCrashUserStream.h>
+#include <GlassPlatformTask.h>
 #include <InjectProcessMap.h>
 #include <cstring>
 #include <cstdio>
@@ -47,16 +49,38 @@ namespace
                 base = p + 1;
         }
         if (_wcsicmp(base, L"GlassCompat.dll") == 0)
-            return 1;
+            return Shared::CrashUserStream::GlassModCompat;
         if (_wcsicmp(base, L"GlassCore.dll") == 0)
-            return 2;
+            return Shared::CrashUserStream::GlassModCore;
         if (_wcsicmp(base, L"WndCompat.dll") == 0)
-            return 4;
+            return Shared::CrashUserStream::GlassModWnd;
         if (_wcsicmp(base, L"ExplorerCompat.dll") == 0)
-            return 8;
+            return Shared::CrashUserStream::GlassModExplorer;
+        if (_wcsicmp(base, L"TaskbarCompat.dll") == 0)
+            return Shared::CrashUserStream::GlassModTaskbar;
+        if (_wcsicmp(base, L"UICompat.dll") == 0)
+            return Shared::CrashUserStream::GlassModUiCompat;
         if (_wcsnicmp(base, L"Glass", 5) == 0 || _wcsnicmp(base, L"WndCompat", 9) == 0)
-            return 16;
+            return Shared::CrashUserStream::GlassModOther;
         return 0;
+    }
+
+    [[nodiscard]] unsigned ProbeLoadedGlassModules() noexcept
+    {
+        unsigned glassLoaded = 0;
+        if (GetModuleHandleW(L"GlassCompat.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModCompat;
+        if (GetModuleHandleW(L"GlassCore.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModCore;
+        if (GetModuleHandleW(L"WndCompat.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModWnd;
+        if (GetModuleHandleW(L"ExplorerCompat.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModExplorer;
+        if (GetModuleHandleW(L"TaskbarCompat.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModTaskbar;
+        if (GetModuleHandleW(L"UICompat.dll"))
+            glassLoaded |= Shared::CrashUserStream::GlassModUiCompat;
+        return glassLoaded;
     }
 
     void LogFaultingModuleProbe(EXCEPTION_POINTERS* info, const char* where) noexcept
@@ -90,15 +114,7 @@ namespace
                 faultBase = p + 1;
         }
 
-        unsigned glassLoaded = 0;
-        if (GetModuleHandleW(L"GlassCompat.dll"))
-            glassLoaded |= 1;
-        if (GetModuleHandleW(L"GlassCore.dll"))
-            glassLoaded |= 2;
-        if (GetModuleHandleW(L"WndCompat.dll"))
-            glassLoaded |= 4;
-        if (GetModuleHandleW(L"ExplorerCompat.dll"))
-            glassLoaded |= 8;
+        const unsigned glassLoaded = ProbeLoadedGlassModules();
 
         const unsigned faultGlass = ClassifyGlassModule(faultMod);
 
@@ -312,17 +328,143 @@ namespace
         return _wcsicmp(base, L"explorer.exe") == 0;
     }
 
+    void ProbeNamedEventFlag(
+        const wchar_t* eventName,
+        std::uint32_t openBit,
+        std::uint32_t signaledBit,
+        std::uint32_t& flags) noexcept
+    {
+        if (!eventName || !eventName[0])
+            return;
+        HANDLE h = OpenEventW(SYNCHRONIZE, FALSE, eventName);
+        if (!h)
+            return;
+        flags |= openBit;
+        if (WaitForSingleObject(h, 0) == WAIT_OBJECT_0)
+            flags |= signaledBit;
+        CloseHandle(h);
+    }
+
+    void BuildCrashSnapshot(
+        EXCEPTION_POINTERS* info,
+        std::uint32_t captureSite,
+        Shared::CrashUserStream::GlassCrashSnapshotV1& out) noexcept
+    {
+        out = {};
+        out.magic = Shared::CrashUserStream::kMagic;
+        out.version = Shared::CrashUserStream::kVersion;
+        out.structSize = sizeof(out);
+#if defined(_WIN64)
+        out.archBits = 64u;
+#else
+        out.archBits = 32u;
+#endif
+        const DWORD pid = GetCurrentProcessId();
+        out.pid = pid;
+        out.tid = GetCurrentThreadId();
+        out.captureSite = captureSite;
+
+        FILETIME nowFt{};
+        GetSystemTimeAsFileTime(&nowFt);
+        std::memcpy(&out.fileTimeUtc, &nowFt, sizeof(out.fileTimeUtc));
+
+        void* faultIp = nullptr;
+        if (info && info->ExceptionRecord)
+        {
+            out.exceptionCode = static_cast<std::uint32_t>(info->ExceptionRecord->ExceptionCode);
+            faultIp = info->ExceptionRecord->ExceptionAddress;
+            out.exceptionAddress = reinterpret_cast<std::uintptr_t>(faultIp);
+        }
+
+        HMODULE faultMod = nullptr;
+        if (faultIp)
+        {
+            (void)GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(faultIp),
+                &faultMod);
+        }
+
+        out.faultGlassMask = ClassifyGlassModule(faultMod);
+        out.glassLoadedMask = ProbeLoadedGlassModules();
+
+        if (faultMod)
+        {
+            wchar_t path[MAX_PATH]{};
+            if (GetModuleFileNameW(faultMod, path, MAX_PATH))
+            {
+                const wchar_t* base = path;
+                for (const wchar_t* p = path; *p; ++p)
+                {
+                    if (*p == L'\\' || *p == L'/')
+                        base = p + 1;
+                }
+                (void)WideCharToMultiByte(
+                    CP_UTF8, 0, base, -1, out.faultModuleName, static_cast<int>(sizeof(out.faultModuleName)), nullptr, nullptr);
+                out.faultModuleName[sizeof(out.faultModuleName) - 1] = '\0';
+            }
+        }
+
+        out.hostPid = ReadHostPid();
+
+        std::uint32_t eventFlags = 0;
+        ProbeNamedEventFlag(
+            kStopEventName,
+            Shared::CrashUserStream::EventStopOpen,
+            Shared::CrashUserStream::EventStopSignaled,
+            eventFlags);
+        ProbeNamedEventFlag(
+            GlassShared::GlassPlatformTask::kHostShutdownEventName,
+            Shared::CrashUserStream::EventHostShutdownOpen,
+            Shared::CrashUserStream::EventHostShutdownSignaled,
+            eventFlags);
+
+        wchar_t unloadEventName[96]{};
+        Shared::InjectProcessMap::FormatUnloadRequestName(unloadEventName, std::size(unloadEventName), pid);
+        ProbeNamedEventFlag(
+            unloadEventName,
+            Shared::CrashUserStream::EventUnloadRequestOpen,
+            Shared::CrashUserStream::EventUnloadRequestSignaled,
+            eventFlags);
+
+        const bool explorer = IsCurrentProcessExplorer();
+        if (explorer)
+        {
+            eventFlags |= Shared::CrashUserStream::EventIsExplorer;
+            out.explorerCrashSeriesCount = GlassCompat::ReadExplorerCrashSeriesCount();
+        }
+
+        Shared::InjectProcessMap::Slot slot{};
+        if (Shared::InjectProcessMap::TryReadSlotForPid(pid, slot))
+        {
+            eventFlags |= Shared::CrashUserStream::EventInjectSlotFound;
+            out.slotKind = static_cast<std::uint32_t>(slot.kind);
+            out.slotPath = static_cast<std::uint32_t>(slot.path);
+            out.slotState = static_cast<std::uint32_t>(slot.state);
+            out.slotModuleBits = slot.moduleBits;
+            out.slotUnloadResult = slot.unloadResult;
+            out.slotDiagFlags = slot.diagFlags;
+            out.slotDiagLifecycle = slot.diagLifecycle;
+            out.slotShutdownPhase = slot.shutdownPhase;
+            out.slotSubclassWindowTotal = slot.subclassWindowTotal;
+            out.slotSubclassKindMask = slot.subclassKindMask;
+        }
+
+        out.eventFlags = eventFlags;
+    }
+
     [[nodiscard]] bool InvokeMiniDumpWriteDump(
         DWORD pid,
         HANDLE hFile,
         MINIDUMP_TYPE dtype,
-        MINIDUMP_EXCEPTION_INFORMATION* mei) noexcept
+        MINIDUMP_EXCEPTION_INFORMATION* mei,
+        MINIDUMP_USER_STREAM_INFORMATION* userStream) noexcept
     {
-        return MiniDumpWriteDump(GetCurrentProcess(), pid, hFile, dtype, mei, nullptr, nullptr) != FALSE;
+        return MiniDumpWriteDump(GetCurrentProcess(), pid, hFile, dtype, mei, userStream, nullptr) != FALSE;
     }
 
     // Несколько корней и понижение типа дампа — повышают шанс записи при нехватке места / сбое dbghelp.
-    void TryWriteProcessMiniDump(EXCEPTION_POINTERS* info) noexcept
+    void TryWriteProcessMiniDump(EXCEPTION_POINTERS* info, std::uint32_t captureSite) noexcept
     {
         if (!info)
             return;
@@ -386,6 +528,16 @@ namespace
         const MINIDUMP_TYPE tier3 = MiniDumpNormal;
         const MINIDUMP_TYPE attempts[] = { tier1, tier2, tier3 };
 
+        Shared::CrashUserStream::GlassCrashSnapshotV1 snapshot{};
+        BuildCrashSnapshot(info, captureSite, snapshot);
+        MINIDUMP_USER_STREAM userStreamEntry{};
+        userStreamEntry.Type = Shared::CrashUserStream::kStreamType;
+        userStreamEntry.BufferSize = sizeof(snapshot);
+        userStreamEntry.Buffer = &snapshot;
+        MINIDUMP_USER_STREAM_INFORMATION userStreamInfo{};
+        userStreamInfo.UserStreamCount = 1;
+        userStreamInfo.UserStreamArray = &userStreamEntry;
+
         const DWORD exCode = info->ExceptionRecord
             ? static_cast<DWORD>(info->ExceptionRecord->ExceptionCode)
             : 0;
@@ -407,63 +559,75 @@ namespace
             {
                 mei.ClientPointers = (pass == 1) ? TRUE : FALSE;
 
-                for (MINIDUMP_TYPE dtype : attempts)
+                for (size_t attemptIdx = 0; attemptIdx < std::size(attempts); ++attemptIdx)
                 {
-                    HANDLE hFile = CreateFileW(
-                        path,
-                        GENERIC_READ | GENERIC_WRITE,
-                        FILE_SHARE_READ,
-                        nullptr,
-                        CREATE_ALWAYS,
-                        FILE_ATTRIBUTE_NORMAL,
-                        nullptr);
-                    if (hFile == INVALID_HANDLE_VALUE)
+                    const MINIDUMP_TYPE dtype = attempts[attemptIdx];
+                    // Последняя попытка (tier3 / MiniDumpNormal) — ещё раз без UserStream, если dbghelp его отклонил.
+                    const bool tryWithAndWithoutStream = (attemptIdx + 1 == std::size(attempts));
+                    for (int streamPass = 0; streamPass < (tryWithAndWithoutStream ? 2 : 1); ++streamPass)
                     {
-                        wchar_t line[512]{};
-                        swprintf_s(
-                            line,
-                            L"[GlassCompat][CrashGuard] CreateFile дампа не удалось: le=%lu path=%s\n",
-                            GetLastError(),
-                            path);
-                        DbgDumpLine(line);
-                        break;
-                    }
+                        MINIDUMP_USER_STREAM_INFORMATION* const usi =
+                            (streamPass == 0) ? &userStreamInfo : nullptr;
 
-                    const bool ok = InvokeMiniDumpWriteDump(pid, hFile, dtype, &mei);
-                    const DWORD gle = ok ? 0 : GetLastError();
-                    CloseHandle(hFile);
-
-                    if (ok)
-                    {
-                        s_lastSuccessfulDumpMs64.store(GetTickCount64(), std::memory_order_relaxed);
-                        wchar_t line[MAX_PATH * 4 + 160]{};
-                        swprintf_s(
-                            line,
-                            L"[GlassCompat][CrashGuard] MiniDump OK: %s (dtype=%u pass=%d clientPtr=%d)\n",
+                        HANDLE hFile = CreateFileW(
                             path,
+                            GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ,
+                            nullptr,
+                            CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL,
+                            nullptr);
+                        if (hFile == INVALID_HANDLE_VALUE)
+                        {
+                            wchar_t line[512]{};
+                            swprintf_s(
+                                line,
+                                L"[GlassCompat][CrashGuard] CreateFile дампа не удалось: le=%lu path=%s\n",
+                                GetLastError(),
+                                path);
+                            DbgDumpLine(line);
+                            goto next_pass;
+                        }
+
+                        const bool ok = InvokeMiniDumpWriteDump(pid, hFile, dtype, &mei, usi);
+                        const DWORD gle = ok ? 0 : GetLastError();
+                        CloseHandle(hFile);
+
+                        if (ok)
+                        {
+                            s_lastSuccessfulDumpMs64.store(GetTickCount64(), std::memory_order_relaxed);
+                            wchar_t line[MAX_PATH * 4 + 160]{};
+                            swprintf_s(
+                                line,
+                                L"[GlassCompat][CrashGuard] MiniDump OK: %s (dtype=%u pass=%d clientPtr=%d ustream=%d)\n",
+                                path,
+                                static_cast<unsigned>(dtype),
+                                pass,
+                                mei.ClientPointers ? 1 : 0,
+                                usi ? 1 : 0);
+                            DbgDumpLine(line);
+                            DebugLog(
+                                DBG_IMPORTANT,
+                                L"[GlassCompat][CrashGuard] MiniDump записан: %s",
+                                path);
+                            return;
+                        }
+
+                        (void)DeleteFileW(path);
+
+                        wchar_t err[320]{};
+                        swprintf_s(
+                            err,
+                            L"[GlassCompat][CrashGuard] MiniDump fail: gle=%lu dtype=%u pass=%d ustream=%d path=%s\n",
+                            gle,
                             static_cast<unsigned>(dtype),
                             pass,
-                            mei.ClientPointers ? 1 : 0);
-                        DbgDumpLine(line);
-                        DebugLog(
-                            DBG_IMPORTANT,
-                            L"[GlassCompat][CrashGuard] MiniDump записан: %s",
+                            usi ? 1 : 0,
                             path);
-                        return;
+                        DbgDumpLine(err);
                     }
-
-                    (void)DeleteFileW(path);
-
-                    wchar_t err[320]{};
-                    swprintf_s(
-                        err,
-                        L"[GlassCompat][CrashGuard] MiniDump fail: gle=%lu dtype=%u pass=%d path=%s\n",
-                        gle,
-                        static_cast<unsigned>(dtype),
-                        pass,
-                        path);
-                    DbgDumpLine(err);
                 }
+                next_pass:;
             }
         }
 
@@ -626,7 +790,7 @@ namespace
                 code,
                 static_cast<unsigned>(GetCurrentThreadId()),
                 explorer ? 1 : 0);
-            TryWriteProcessMiniDump(info);
+            TryWriteProcessMiniDump(info, Shared::CrashUserStream::CaptureSiteVeh);
         }
 
         return EXCEPTION_CONTINUE_SEARCH;
@@ -638,7 +802,7 @@ namespace
         LogFaultingModuleProbe(info, "UEF");
         // Сначала дамп — пока контекст гарантированно доступен.
         if (IsMiniDumpEnabled())
-            TryWriteProcessMiniDump(info);
+            TryWriteProcessMiniDump(info, Shared::CrashUserStream::CaptureSiteUef);
 
         // Счётчик для хоста. Диалог в умирающем Explorer не показываем: кнопки не нажимаются.
         RecordExplorerCrashOnce();

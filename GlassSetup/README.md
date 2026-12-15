@@ -24,7 +24,7 @@ procedures live in the linked documents:
 | Product actions and dependencies | [Product-state contract](docs/product-state-contract.md) · [Procedure map](docs/procedure-map.md) |
 | Controller handoff, source cache, and Windows acceptance | [Servicing policy](docs/installer-servicing-policy.md) · [Cache/profile contract](docs/cache-profile-maintenance-contract.md) · [Windows acceptance](docs/controller-windows-acceptance.md) |
 | OpenGlass and SecureUxTheme | [OpenGlass install](docs/openglass-official-install.md) · [MSI versions](docs/msi-product-versions.md) |
-| Symbols and release process | [Platform symbols](docs/platform-symbols.md) · [Release checklist](docs/release-checklist.md) · [Release publication](docs/release-publish.md) |
+| Release process | [Release checklist](docs/release-checklist.md) · [Release publication](docs/release-publish.md) |
 | Settings shortcut after partial removal | [Shortcut maintenance](docs/settings-shortcut-maintenance.md) |
 | UI mockups and preview server | [Mockup catalog](docs/mockups/README.md) |
 

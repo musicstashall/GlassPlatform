@@ -18,11 +18,11 @@ const dom=new JSDOM(html,{url:'https://glassplatform.invalid/?lang=ru',runScript
  w.chrome={webview:{addEventListener(t,cb){if(t==='message')receive=cb;},postMessage(m){messages.push(m);}}};}});
 const d=dom.window.document;
 const base={installed:false,checked:false,locked:false,applySupported:false,recommendationEligible:false,operation:'install',warning:''};
-const rows=[{...base,id:'symbols64',title:'Symbols x64',catalogBlocked:true,catalogHint:'Проверка не выполнена',catalogError:'HTTP (503)'},
+const rows=[{...base,id:'x64',title:'Glass Platform x64',catalogBlocked:true,catalogHint:'Проверка не выполнена',catalogError:'HTTP (503)'},
  {...base,id:'openglass',title:'OpenGlass',metadataBlocked:true,metadataError:'HTTP 403'}];
 function send(components){receive({data:{type:'state',appMode:'setup',page:'components',locale:'ru',components,componentsLoading:false}});}
 send(rows);
-for(const [id,message] of [['symbols64','catalog-retry'],['openglass','metadata-retry:openglass']]){
+for(const [id,message] of [['x64','catalog-retry'],['openglass','metadata-retry:openglass']]){
  const card=d.querySelector('#components-grid [data-product="'+id+'"]');
  const retry=card.querySelector('.download-retry');assert.ok(retry);assert.ok(retry.getAttribute('aria-label'));
  assert.equal(retry.querySelector('svg[aria-hidden="true"] path').getAttribute('d'),'M20 10a8 8 0 1 0-2.2 7.5M20 4v6h-6');
@@ -34,9 +34,9 @@ assert.equal(d.querySelectorAll('#components-grid .download-retry').length,0);
 assert.equal(d.querySelectorAll('#components-grid .card-check-spin').length,2);
 send(rows);assert.equal(d.querySelectorAll('#components-grid .download-retry').length,2);
 // A successful catalog lookup with no local/remote offer must ALSO expose retry.
-const unavailable={...base,id:'symbols32',title:'Symbols x86',packageUnavailable:true};
+const unavailable={...base,id:'x86',title:'Glass Platform x86',packageUnavailable:true};
 send([unavailable]);
-let missingCard=d.querySelector('#components-grid [data-product="symbols32"]');
+let missingCard=d.querySelector('#components-grid [data-product="x86"]');
 assert.ok(missingCard.classList.contains('package-unavailable'));
 assert.ok(missingCard.classList.contains('idle'));
 assert.equal(missingCard.classList.contains('active'),false);
@@ -44,17 +44,17 @@ assert.ok(!html.includes('.c-card.package-unavailable{'),'unavailable must inher
 assert.equal(missingCard.querySelector('.catalog-check-note').textContent,'Пакет недоступен');
 assert.equal(missingCard.querySelector('.comp-decision').disabled,true);
 missingCard.querySelector('.download-retry').click();assert.equal(messages.at(-1),'catalog-retry');
-assert.equal(d.getElementById('product-symbols32').checked,false);
+assert.equal(d.getElementById('product-x86').checked,false);
 send([{...unavailable,catalogRetrying:true}]);
 assert.ok(d.querySelector('.package-unavailable .card-check-spin'));
 assert.equal(d.querySelector('.package-unavailable .download-retry'),null);
 // Recovery from the retry clears the unavailable state without auto-selecting.
 send([{...unavailable,packageUnavailable:false,applySupported:true,targetVersion:'2.0.0.134',localPackageVersion:'2.0.0.134'}]);
-missingCard=d.querySelector('#components-grid [data-product="symbols32"]');
+missingCard=d.querySelector('#components-grid [data-product="x86"]');
 assert.equal(missingCard.classList.contains('package-unavailable'),false);
 assert.equal(missingCard.querySelector('.catalog-check-note'),null);
 assert.equal(missingCard.querySelector('.download-retry'),null);
-assert.equal(d.getElementById('product-symbols32').checked,false);
+assert.equal(d.getElementById('product-x86').checked,false);
 assert.equal(missingCard.querySelector('.comp-decision').disabled,false);
 // Never paint the installed shelf as unavailable or interfere with removal.
 send([{...unavailable,installed:true,removeSupported:true,installedPackageVersion:'2.0.0.133'}]);

@@ -195,6 +195,7 @@
     <ClInclude Include="include\PlatformPresenceMonitor.h" />
     <ClInclude Include="include\PlatformPresenceState.h" />
     <ClInclude Include="include\InjectProcessMap.h" />
+    <ClInclude Include="include\GlassCrashUserStream.h" />
     <ClInclude Include="include\InjectModuleScan.h" />
     <ClInclude Include="include\ForceUnloadGlassModules.h" />
     <ClInclude Include="include\ForceUnloadAgent.h" />

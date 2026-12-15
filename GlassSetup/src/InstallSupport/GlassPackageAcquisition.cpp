@@ -30,16 +30,9 @@ const Spec specs[] = {
     {GlassInstallMsi::kProductPlatformX86,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5020}",L"Intel"},
     {GlassInstallMsi::kProductSettingsX64,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}",L"x64"},
     {GlassInstallMsi::kProductSettingsX86,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}",L"Intel"},
-    {GlassInstallMsi::kProductOpenGlass,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5030}",L"x64"},
-    {GlassInstallMsi::kProductSymbolsX64,L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}",L"x64"},
-    {GlassInstallMsi::kProductSymbolsX86,L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}",L"Intel"}
+    {GlassInstallMsi::kProductOpenGlass,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5030}",L"x64"}
 };
 static_assert(sizeof(specs)/sizeof(specs[0])==GlassPackageCatalog::kCount);
-bool NativeProductSupported(GlassPackageCatalog::Product product) {
-    if(product!=GlassPackageCatalog::Product::Symbols64)return true;
-    SYSTEM_INFO system{};GetNativeSystemInfo(&system);
-    return system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_AMD64;
-}
 bool Fail(std::wstring& error,const std::wstring& text) {error=text;return false;}
 std::string Narrow(const std::wstring& text) {
     std::string out;
@@ -281,7 +274,7 @@ static bool Discover(GlassPackageCatalog::Product product,const GlassPackageCata
     std::vector<std::wstring>& sources,std::wstring& diagnostics,std::wstring& error,
     std::vector<std::wstring>* labels=nullptr) {
         const auto i=static_cast<std::size_t>(product);
-        if(i>=GlassPackageCatalog::kCount||cancel.load()||!NativeProductSupported(product))return false;
+        if(i>=GlassPackageCatalog::kCount||cancel.load())return false;
         const auto& spec=specs[i];const auto& remote=catalog.products[i];
         const auto name=Wide(GlassPackageCatalog::kFiles[i]);
         wchar_t exe[32768]{};const DWORD length=GetModuleFileNameW(nullptr,exe,32768);
@@ -387,7 +380,7 @@ bool Prepare(GlassPackageCatalog::Product product,const GlassPackageCatalog::Cat
     std::wstring staged,part;
     try {
         const auto i=static_cast<std::size_t>(product);
-        if(i>=GlassPackageCatalog::kCount||!NativeProductSupported(product)||!GlassMaintenanceCache::TrustedDirectory(workspace))
+        if(i>=GlassPackageCatalog::kCount||!GlassMaintenanceCache::TrustedDirectory(workspace))
             return Fail(error,L"Invalid package workspace/product");
         if(cancel.load())return Fail(error,L"Package acquisition cancelled");
         const auto& spec=specs[i];const auto& remote=catalog.products[i];

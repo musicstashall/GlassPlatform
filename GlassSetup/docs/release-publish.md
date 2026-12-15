@@ -54,7 +54,7 @@ publish a release or make unapproved Wiki changes.
 |---|---|
 | Repository | `musicstashall/GlassPlatform` |
 | File directory | `Build\GlassSetup\Release\` |
-| Our files | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi`, `GlassSetup.exe`, `version.json` |
+| Our files | `Glass-x64.msi`, `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`, `GlassSetup.exe`, `version.json` |
 
 Official OpenGlass and SecureUxTheme installers are not included in this directory
 or the release asset list. Release notes link to their authors' releases.
@@ -76,7 +76,6 @@ the release list. Delete an old release only on direct request.
 | `GlassSetup.exe`, `setup` and `setupPackage.version` fields | Numeric EXE FileVersion (`FileMajorPart`…`FilePrivatePart`), not ProductVersion |
 | `Glass-x64.msi`, `Glass-x86.msi` | MSI ProductVersion |
 | `GlassSettings-*.msi` in the release-notes table | `payloadVersion`: FileVersion of `GlassSettings.exe` from the MSI File table. x64 and x86 may differ. Do not put MSI ProductVersion in this cell. |
-| `GlassSymbols-x64.msi`, `GlassSymbols-x86.msi` | MSI ProductVersion; in a full bundle it matches the platform build number |
 
 Do not edit `version.json` manually. Equal file size does not prove the catalog is
 unchanged: version and hash strings have the same length.
@@ -106,16 +105,15 @@ publisher's machine, signing usually reports `Valid`.
 Run the command in the current PowerShell session. Passing a single quoted
 `-Products` argument through `powershell -File` breaks `ValidateSet`.
 
-Full catalog of six MSIs and Setup, when all these files are in
+Full catalog of four MSIs and Setup, when all these files are in
 `Build\GlassSetup\Release\` and those exact bytes are to remain in the release:
 
 ```powershell
 & .\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag v<bundle> -IncludeSetup `
-  -Products platform64,platform32,settings64,settings32,symbols64,symbols32
+  -Products platform64,platform32,settings64,settings32
 ```
 
-Specify `symbols64` and `symbols32` explicitly: without
-`-Products`, the catalog contains only four products. Generate the catalog after
+Generate the catalog after
 signing and from the files that will be uploaded. Do not keep the new Setup hash
 with MSI hashes from the previous publication if local MSIs have changed.
 
@@ -229,9 +227,9 @@ current `HEAD`. Other paths and a commit can be specified explicitly:
 An explicit `-BuildNumber` skips interactive confirmation entirely. `-CheckOnly`
 never prompts: it uses the explicit number or the bundle counter and never publishes.
 
-The entered number does **not** change file versions. Glass, GlassSettings, and
-Symbols MSI versions must numerically match it; Setup FileVersion is read
-independently. All six MSIs and `GlassSetup.exe` are required.
+The entered number does **not** change file versions. Glass and GlassSettings
+MSI versions must numerically match it; Setup FileVersion is read
+independently. All four MSIs and `GlassSetup.exe` are required.
 The script verifies signatures with the existing `Invoke-GlassSign.ps1` and the
 pinned thumbprint from `docs/signing.md`. When the official certificate changes,
 update the script's thumbprint together with the documentation.

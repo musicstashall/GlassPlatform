@@ -555,13 +555,10 @@ Report Run(const Inputs& in)
         { GlassInstallMsi::kProductSecureUxThemeX64, nullptr, &report.secureUxTheme },
         { GlassInstallMsi::kProductSecureUxThemeX86, nullptr, &report.secureUxTheme },
         { GlassInstallMsi::kProductOpenGlass, GlassInstallMsi::kLegacyOpenGlass, &report.og },
-        { GlassInstallMsi::kProductSymbolsX64, nullptr, &report.symbols64 },
-        { GlassInstallMsi::kProductSymbolsX86, nullptr, &report.symbols32 },
     };
 
     for (const auto& product : products)
     {
-        if(!in.os64 && product.report==&report.symbols64)continue;
         const bool modern = GlassInstallMsi::IsProductInstalled(product.modernCode);
         const bool legacy = product.legacyCode && GlassInstallMsi::IsProductInstalled(product.legacyCode);
         if (!modern && !legacy)
@@ -625,12 +622,9 @@ Report Run(const Inputs& in)
         {GlassPackageCatalog::Product::Platform32,&report.x86,GlassInstallMsi::kProductPlatformX86,GlassInstallMsi::kLegacyPlatformX86},
         {GlassPackageCatalog::Product::Settings64,&report.settings64,GlassInstallMsi::kProductSettingsX64,nullptr},
         {GlassPackageCatalog::Product::Settings32,&report.settings32,GlassInstallMsi::kProductSettingsX86,nullptr},
-        {GlassPackageCatalog::Product::OpenGlass,&report.og,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass},
-        {GlassPackageCatalog::Product::Symbols64,&report.symbols64,GlassInstallMsi::kProductSymbolsX64,nullptr},
-        {GlassPackageCatalog::Product::Symbols32,&report.symbols32,GlassInstallMsi::kProductSymbolsX86,nullptr}};
+        {GlassPackageCatalog::Product::OpenGlass,&report.og,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass}};
     for(const auto& job:jobs) {
         if(cancel.load())return report;
-        if(!in.os64 && job.product==GlassPackageCatalog::Product::Symbols64)continue;
         if(job.product==GlassPackageCatalog::Product::OpenGlass)continue; // Upstream file product, never adjacent/cached Glass MSI.
         std::wstring offerPath;
         if(in.inspectSources && GlassPackageAcquisition::Describe(job.product,catalog,cancel,

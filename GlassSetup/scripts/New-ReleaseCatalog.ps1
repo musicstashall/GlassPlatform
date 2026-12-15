@@ -2,7 +2,7 @@
 param(
     [string]$PackageDirectory = '',
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_.-]{1,128}$')][string]$ReleaseTag,
-    [ValidateSet('platform64','platform32','settings64','settings32','symbols64','symbols32')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
+    [ValidateSet('platform64','platform32','settings64','settings32')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
     [string]$BaseManifest,
     [switch]$IncludeSetup,
     [string]$OutputPath
@@ -22,8 +22,7 @@ $directory = [IO.Path]::GetFullPath($PackageDirectory)
 if (-not $OutputPath) { $OutputPath = Join-Path $directory 'version.json' }
 $files = @{
     platform64='Glass-x64.msi'; platform32='Glass-x86.msi'; settings64='GlassSettings-x64.msi';
-    settings32='GlassSettings-x86.msi';
-    symbols64='GlassSymbols-x64.msi'; symbols32='GlassSymbols-x86.msi'
+    settings32='GlassSettings-x86.msi'
 }
 $upgradeSuffix = @{platform64='5010';platform32='5020';settings64='5040';settings32='5050'}
 function ConvertTo-ComArguments([object[]]$Arguments) {
@@ -87,13 +86,11 @@ foreach ($id in $Products) {
         $properties[$name] = Read-Com $row 'StringData' @(1)
         Invoke-Com $view 'Close' @() | Out-Null
     }
-    $expectedUpgrade = if ($id -eq 'symbols64') { '9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1' } elseif ($id -eq 'symbols32') { 'A9267E94-E60C-4537-B658-5A13E37DA8BE' } else { 'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F' + $upgradeSuffix[$id] }
-    if ($id -eq 'symbols64' -and [guid]$properties.ProductCode -ne [guid]'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5078') { throw "Unexpected Symbols x64 ProductCode: $path" }
-    if ($id -eq 'symbols32' -and [guid]$properties.ProductCode -ne [guid]'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5079') { throw "Unexpected Symbols x86 ProductCode: $path" }
+    $expectedUpgrade = 'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F' + $upgradeSuffix[$id]
     if ([guid]$properties.UpgradeCode -ne [guid]$expectedUpgrade) { throw "Unexpected UpgradeCode: $path" }
     $summary = Read-Com $db 'SummaryInformation' @(0)
     $template = [string](Read-Com $summary 'Property' @(7))
-    $expectedArch = if ($id -in @('platform32','settings32','symbols32')) {'Intel'} else {'x64'}
+    $expectedArch = if ($id -in @('platform32','settings32')) {'Intel'} else {'x64'}
     if ($template.Split(';')[0] -ne $expectedArch) { throw "Unexpected MSI architecture: $path ($template)" }
     $asset = New-Asset $files[$id] $properties.ProductVersion
     if ($id -in @('settings64','settings32')) {

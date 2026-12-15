@@ -25,6 +25,7 @@ namespace GlassInstallUtil{bool IsOs64Bit(){return true;}}
 namespace GlassMaintenanceCache{unsigned collections=0;bool CollectAfterRemoval(){++collections;return true;}}
 namespace GlassDownloadCache{bool Clear(){return true;}}
 namespace GlassLegacyResourcesCleanup{unsigned calls=0;bool Run(){++calls;return true;}}
+namespace GlassLegacySymbolsCleanup{unsigned calls=0;bool Run(){++calls;return true;}}
 namespace GlassInstallRollback {struct SessionState{std::wstring workspaceDir=L"snapshot";};void CleanupSnapshot(SessionState& s){s.workspaceDir.clear();}}
 namespace InstallLog{void Line(const wchar_t*){} template<class... Args>void LineFormat(const wchar_t*,Args...) {}}
 void ClearPlatformWindowsBuild(bool,bool){}
@@ -53,10 +54,10 @@ struct InstallEngine{
  static DWORD WINAPI WorkerThread(LPVOID p) noexcept;
 };
 // WRAPPER
-void reset(){GlassMaintenanceCache::collections=0;GlassLegacyResourcesCleanup::calls=0;expectedRemoval=false;prep=glass=vendor=true;preparations=glassRuns=vendorRuns=standalone=cleanups=0;order.clear();}
+void reset(){GlassMaintenanceCache::collections=0;GlassLegacyResourcesCleanup::calls=0;GlassLegacySymbolsCleanup::calls=0;expectedRemoval=false;prep=glass=vendor=true;preparations=glassRuns=vendorRuns=standalone=cleanups=0;order.clear();}
 int main(){
  reset();InstallEngine ok;ok.selection_.platform32=false;ok.selection_.glassSettings=false;
- InstallEngine::WorkerThread(&ok);assert(ok.succeeded_&&ok.finished_&&!ok.launchingPhase_&&ok.selection_.openGlass&&order=="prepare;glass;vendor;cleanup;"&&GlassLegacyResourcesCleanup::calls==1);
+ InstallEngine::WorkerThread(&ok);assert(ok.succeeded_&&ok.finished_&&!ok.launchingPhase_&&ok.selection_.openGlass&&order=="prepare;glass;vendor;cleanup;"&&GlassLegacyResourcesCleanup::calls==1&&GlassLegacySymbolsCleanup::calls==1);
  reset();prep=false;InstallEngine failedPrep;InstallEngine::WorkerThread(&failedPrep);assert(!failedPrep.succeeded_&&glassRuns==0&&vendorRuns==0&&failedPrep.finished_);
  reset();glass=false;InstallEngine failedGlass;InstallEngine::WorkerThread(&failedGlass);assert(!failedGlass.succeeded_&&vendorRuns==0&&failedGlass.selection_.openGlass&&failedGlass.finished_);
  reset();vendor=false;InstallEngine partial;InstallEngine::WorkerThread(&partial);assert(partial.preserveSnapshot_&&!partial.rollbackSession_.workspaceDir.empty());assert(!partial.succeeded_&&!partial.rollbackSucceeded_&&!partial.error.empty()&&glassRuns==1&&vendorRuns==1&&partial.finished_);
@@ -79,13 +80,13 @@ int main(){
   if(!(mask&8))assert(vendorRuns==0&&glassRuns==1);
  }
  reset();expectedRemoval=true;InstallEngine all;all.selection_.platform64=all.selection_.platform32=all.selection_.glassSettings=all.selection_.openGlass=false;
- all.selection_.removeMask=0xef;all.procedureMask_=0xef;all.selection_.secureUxThemeRemove=true;
+ all.selection_.removeMask=0x2f;all.procedureMask_=0x2f;all.selection_.secureUxThemeRemove=true;
  InstallEngine::WorkerThread(&all);assert(all.succeeded_&&glassRuns==1&&vendorRuns==1);
  reset();expectedRemoval=true;InstallEngine cleaned;cleaned.selection_.platform64=cleaned.selection_.platform32=cleaned.selection_.glassSettings=cleaned.selection_.openGlass=false;
- cleaned.selection_.removeMask=0xef;cleaned.procedureMask_=0xef;cleaned.selection_.cleanupUserData=true;
+ cleaned.selection_.removeMask=0x2f;cleaned.procedureMask_=0x2f;cleaned.selection_.cleanupUserData=true;
  InstallEngine::WorkerThread(&cleaned);assert(cleaned.succeeded_&&order=="prepare;cleanup-preflight;glass;vendor;data-cleanup;cleanup;");
  reset();expectedRemoval=true;glass=false;InstallEngine failRemove;failRemove.selection_.platform64=failRemove.selection_.platform32=failRemove.selection_.glassSettings=failRemove.selection_.openGlass=false;
- failRemove.selection_.removeMask=0x48;failRemove.procedureMask_=0x48;InstallEngine::WorkerThread(&failRemove);assert(!failRemove.succeeded_&&vendorRuns==0);
+ failRemove.selection_.removeMask=0x28;failRemove.procedureMask_=0x28;InstallEngine::WorkerThread(&failRemove);assert(!failRemove.succeeded_&&vendorRuns==0);
  reset();InstallEngine ordinary;ordinary.selection_.openGlass=false;InstallEngine::WorkerThread(&ordinary);assert(ordinary.succeeded_&&preparations==0&&glassRuns==1&&vendorRuns==0);
  reset();InstallEngine only;only.selection_.platform64=only.selection_.platform32=only.selection_.glassSettings=false;InstallEngine::WorkerThread(&only);assert(only.succeeded_&&standalone==1&&glassRuns==0);
  // SUT alone is sufficient to select the mixed route.

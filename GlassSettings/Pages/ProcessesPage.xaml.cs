@@ -161,6 +161,9 @@ public sealed partial class ProcessesPage : Page
     {
         base.OnNavigatedTo(e);
         CollapseAllExpanders();
+        ApplyCrashReportGateToTables();
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportSettingsChanged;
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportSettingsChanged;
 
         // Реестр, ItemsView, дампы и runtime — не внутри Frame.Navigate:
         // оттуда WinUI возвращает E_BOUNDS и 0x8000FFFF, переход зависает.
@@ -287,6 +290,7 @@ public sealed partial class ProcessesPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportSettingsChanged;
         _pendingSearchAnchor = null;
         _itemsBindGeneration++;
         StopCrashDumpWatcher();
@@ -314,12 +318,25 @@ public sealed partial class ProcessesPage : Page
     {
         CrashesExpander.IconGlyph = "\uE7BA";
         CrashesExpander.IsExpanded = false;
+        ApplyCrashReportGateToTables();
         PlatformCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        PlatformCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
         PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         PlatformCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
         SystemCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        SystemCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
         SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
         SystemCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
+    }
+
+    private void OnCrashReportSettingsChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(ApplyCrashReportGateToTables);
+
+    private void ApplyCrashReportGateToTables()
+    {
+        var enabled = Core.Registry.GlassSettingsRegistry.ReadCrashReportEnabled();
+        PlatformCrashesTable.IsGenerateReportEnabled = enabled;
+        SystemCrashesTable.IsGenerateReportEnabled = enabled;
     }
 
     private void StartCrashDumpWatcher()

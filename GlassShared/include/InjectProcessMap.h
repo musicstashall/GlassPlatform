@@ -161,6 +161,7 @@ namespace Shared::InjectProcessMap
     /// Очистка слота в конкретной карте (x64/x86/legacy) — для GS dual-arch.
     [[nodiscard]] bool TryClearPidFromMapping(const wchar_t* mappingName, DWORD pid) noexcept;
 
+    [[nodiscard]] bool TryReadSlotForPid(DWORD pid, Slot& outSlot) noexcept;
     [[nodiscard]] bool TryReadSlots(Slot* outSlots, DWORD maxSlots, DWORD* outCount) noexcept;
     [[nodiscard]] bool TryReadSlotsFromMapping(
         const wchar_t* mappingName,

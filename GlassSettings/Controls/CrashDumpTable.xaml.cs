@@ -60,7 +60,10 @@ public sealed partial class CrashDumpTable : UserControl
     private SortColumn _sortColumn = SortColumn.Date;
     private bool _sortAscending;
 
+    public bool IsGenerateReportEnabled { get; set; }
+
     public event EventHandler<CrashDumpEntry>? OpenRequested;
+    public event EventHandler<CrashDumpEntry>? GenerateReportRequested;
     public event EventHandler<CrashDumpEntry>? ShowInFolderRequested;
     public event EventHandler<CrashDumpEntry>? DeleteRequested;
 
@@ -545,6 +548,15 @@ public sealed partial class CrashDumpTable : UserControl
         };
         openItem.Click += (_, _) => OpenRequested?.Invoke(this, entry);
 
+        // При выключенном переключателе на вкладке «Система» пункт неактивен и без tooltip.
+        var generateReportItem = new MenuFlyoutItem
+        {
+            Text = GlassSettingsResources.Get("Crashes_GenerateReport"),
+            Icon = new FontIcon { Glyph = "\uE9D9" },
+            IsEnabled = IsGenerateReportEnabled,
+        };
+        generateReportItem.Click += (_, _) => GenerateReportRequested?.Invoke(this, entry);
+
         // Проводник с выделенным файлом: select в папке + прокрутка к нему.
         var showInFolderItem = new MenuFlyoutItem
         {
@@ -561,6 +573,7 @@ public sealed partial class CrashDumpTable : UserControl
         deleteItem.Click += (_, _) => DeleteRequested?.Invoke(this, entry);
 
         flyout.Items.Add(openItem);
+        flyout.Items.Add(generateReportItem);
         flyout.Items.Add(showInFolderItem);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(deleteItem);

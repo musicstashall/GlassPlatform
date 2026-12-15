@@ -174,7 +174,7 @@ namespace GlassMaintenanceCache {
     }
 }
 namespace GlassDownloadCache {
-    constexpr std::size_t kSlots = 8;
+    constexpr std::size_t kSlots = 6;
     struct Entry { unsigned slot = 0; std::wstring file; std::string version, sha256; };
     struct Manifest { std::array<bool, kSlots> selection{}; bool hasSelection = false; std::vector<Entry> entries; };
     namespace Detail {
@@ -274,7 +274,7 @@ int main() {
         assert(fake.uninstalled.size() == 1 && fake.orphanCleaned.empty());
     }
 
-    // 7. Legacy 9-slot downloads.json migration: drops slot 6 (OpenGlassResources) and shifts slots 7/8 -> 6/7.
+    // 7. Legacy 9-slot downloads.json migration: drops OpenGlassResources and GlassSymbols entries.
     {
         const std::string h(64, 'a');
         nlohmann::json legacy9 = {
@@ -292,14 +292,12 @@ int main() {
         assert(GlassDownloadCache::Detail::ParseManifest(legacy9.dump(), out, &migrated));
         assert(migrated);
         assert(out.hasSelection);
-        assert(out.selection == (std::array<bool, 8>{true, false, true, false, true, false, true, true}));
-        assert(out.entries.size() == 3);
+        assert(out.selection == (std::array<bool, 6>{true, false, true, false, true, false}));
+        assert(out.entries.size() == 1);
         assert(out.entries[0].slot == 0 && out.entries[0].file == L"Glass-x64.msi");
-        assert(out.entries[1].slot == 6 && out.entries[1].file == L"GlassSymbols-x64.msi");
-        assert(out.entries[2].slot == 7 && out.entries[2].file == L"GlassSymbols-x86.msi");
     }
 
-    // 8. Legacy 7-slot downloads.json migration: drops slot 6 (OpenGlassResources).
+    // 8. Legacy 7-slot and 8-slot downloads.json migration: drops retired slots 6..7.
     {
         const std::string h(64, 'b');
         nlohmann::json legacy7 = {
@@ -314,7 +312,7 @@ int main() {
         assert(GlassDownloadCache::Detail::ParseManifest(legacy7.dump(), out, &migrated));
         assert(migrated);
         assert(out.hasSelection);
-        assert(out.selection == (std::array<bool, 8>{true, true, false, false, false, true, false, false}));
+        assert(out.selection == (std::array<bool, 6>{true, true, false, false, false, true}));
         assert(out.entries.empty());
     }
 

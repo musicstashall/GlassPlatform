@@ -761,7 +761,7 @@ bool RunWebView2Bootstrapper(const std::wstring& installerPath,
 
 [[nodiscard]] bool AnyGlassProductInstalled(const InstallEngine::ComponentSelection& installed) noexcept {
     return installed.platform64 || installed.platform32 || installed.glassSettings ||
-        installed.openGlass || installed.secureUxTheme || installed.symbols64 || installed.symbols32;
+        installed.openGlass || installed.secureUxTheme;
 }
 
 bool HasCommandLineSwitch(const wchar_t* name) {
@@ -1223,7 +1223,7 @@ bool VendorMetadataUnavailable(const std::wstring& error) noexcept {
         ||error.find(L"GitHub HTTP error")!=std::wstring::npos;
 }
 // OpenGlass is an upstream EXE that is always staged again. Catalog MSIs and SecureUxTheme are not.
-bool CatalogMsiSlot(std::size_t slot) noexcept { return slot!=4&&slot<8; }
+bool CatalogMsiSlot(std::size_t slot) noexcept { return slot!=4&&slot<GlassDownloadCache::kSlots; }
 }
 
 class Installer {
@@ -1371,7 +1371,7 @@ private:
     HWND cleanupOg_ = nullptr;
     static constexpr int kCleanupOgId=4921;
     HWND eula_ = nullptr, accept_ = nullptr, progress_ = nullptr, webHost_ = nullptr;
-    HWND component64_ = nullptr, component32_ = nullptr, componentSettings_ = nullptr, componentSettings32_ = nullptr, componentOpenGlass_ = nullptr, componentSecureUxTheme_ = nullptr, componentSymbols64_ = nullptr, componentSymbols32_ = nullptr;
+    HWND component64_ = nullptr, component32_ = nullptr, componentSettings_ = nullptr, componentSettings32_ = nullptr, componentOpenGlass_ = nullptr, componentSecureUxTheme_ = nullptr;
     HWND certInstall_ = nullptr, certSkip_ = nullptr; // GDI fallback of the certificate page
     HFONT font_ = nullptr, heading_ = nullptr, small_ = nullptr, title_ = nullptr, footerFont_ = nullptr;
     HBRUSH darkBrush_ = nullptr, licenseBrush_ = nullptr, buttonBrush_ = nullptr;
@@ -1571,7 +1571,7 @@ private:
         font_ = create(14,FW_NORMAL); small_ = create(12,FW_NORMAL);
         footerFont_ = create(8.5,FW_NORMAL);
         heading_ = create(28,FW_NORMAL); title_ = create(39,FW_LIGHT);
-        for (HWND c : {back_,next_,cancel_,languageCombo_,languageNext_,languageCancel_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentSymbols64_,componentSymbols32_,catalogRetry_,certInstall_,certSkip_,errorDetails_.Get()})
+        for (HWND c : {back_,next_,cancel_,languageCombo_,languageNext_,languageCancel_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,catalogRetry_,certInstall_,certSkip_,errorDetails_.Get()})
             if (c) SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(font_),FALSE);
     }
     void InitializeLoading() {
@@ -1598,8 +1598,6 @@ private:
         component32_ = Control(L"BUTTON",Text(IDS_COMP_P32_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT32);
         componentSettings32_ = Control(L"BUTTON",Text(IDS_COMP_GS32_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_SETTINGS32);
         componentSettings_ = Control(L"BUTTON",Text(IDS_COMP_GS64_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_SETTINGS);
-        componentSymbols64_ = Control(L"BUTTON",Text(IDS_COMP_SYMBOLS64_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_SYMBOLS64);
-        componentSymbols32_ = Control(L"BUTTON",Text(IDS_COMP_SYMBOLS32_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_SYMBOLS32);
         catalogRetry_ = Control(L"BUTTON",Text(IDS_COMP_CATALOG_RETRY),BS_PUSHBUTTON | WS_TABSTOP,IDC_CATALOG_RETRY);
         componentOpenGlass_ = Control(L"BUTTON",Text(IDS_COMP_OG_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_OG);
         componentSecureUxTheme_ = Control(L"BUTTON",Text(IDS_COMP_SUT_TITLE),BS_AUTOCHECKBOX | WS_TABSTOP,IDC_COMPONENT_SUT);
@@ -1690,10 +1688,6 @@ private:
                         GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSettingsX86);
                 if (!startupStop_.load(std::memory_order_acquire))
                     result.installed.openGlass=GlassOpenGlassInstall::HasProduct();
-                if (!startupStop_.load(std::memory_order_acquire)) {
-                    result.installed.symbols64=result.os64&&GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSymbolsX64);
-                    result.installed.symbols32=GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSymbolsX86);
-                }
                 // Discovery is read-only: orphan ARP cleanup must not run before
                 // user consent, including during the explicit debug page tour.
                 if (!startupStop_.load(std::memory_order_acquire))
@@ -2069,8 +2063,6 @@ private:
         installedSelection_.independentSettings=true;
         installedSelection_.settings64=GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSettingsX64);
         installedSelection_.settings32=GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSettingsX86);
-        installedSelection_.symbols64=result.os64&&GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSymbolsX64);
-        installedSelection_.symbols32=GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kProductSymbolsX86);
         installedSelection_.SyncSettings(result.os64);
         selection_.independentSettings=true;
         secureUxThemeState_=result.secureUxThemeState;
@@ -2084,7 +2076,6 @@ private:
         selection_.settings32=false;
         selection_.SyncSettings(os64);
         selection_.openGlass=false;
-        selection_.symbols64=false;selection_.symbols32=false;
         selection_.secureUxTheme=false;
         ClampSecureUxThemeSelection();
         if(launchCmd_.modify&&!launchCmd_.productCode.empty()&&MaintenanceProductAbsent(launchCmd_.productCode)) {
@@ -2134,7 +2125,6 @@ private:
         Move(component64_,60,203,360,32); Move(component32_,510,203,360,32);
         Move(componentSettings_,60,273,400,32); Move(componentSettings32_,510,273,400,32); Move(componentOpenGlass_,60,343,400,32);
         Move(componentSecureUxTheme_,510,343,420,28);
-        Move(componentSymbols64_,60,403,410,28);Move(componentSymbols32_,510,403,410,28);
         Move(catalogRetry_,760,148,180,28);
         Move(certInstall_,60,318,560,28); Move(certSkip_,60,386,560,28);
     }
@@ -2155,7 +2145,7 @@ private:
             errorDetails_.Update(false,{});
             EnableWindow(next_,FALSE);EnableWindow(back_,FALSE);
             for(HWND control:{back_,next_,eula_,accept_,cleanupOg_,component64_,component32_,componentSettings_,
-                componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentSymbols64_,componentSymbols32_,catalogRetry_,certInstall_,certSkip_,progress_})
+                componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,catalogRetry_,certInstall_,certSkip_,progress_})
                 if(control)ShowWindow(control,SW_HIDE);
             // Preserve an already displayed language WebView. For a new host,
             // keep the empty placeholder hidden until it has navigated.
@@ -2188,14 +2178,7 @@ private:
         ShowWindow(componentSettings32_,nativeComponents?SW_SHOWNA:SW_HIDE);
         ShowWindow(componentOpenGlass_,nativeComponents && os64?SW_SHOWNA:SW_HIDE);
         ShowWindow(componentSecureUxTheme_,nativeComponents?SW_SHOWNA:SW_HIDE);
-        ShowWindow(componentSymbols64_,nativeComponents&&os64?SW_SHOWNA:SW_HIDE);
-        ShowWindow(componentSymbols32_,nativeComponents?SW_SHOWNA:SW_HIDE);
         if (nativeComponents) {
-            SetWindowTextW(componentSymbols64_,Text(IDS_COMP_SYMBOLS64_TITLE).c_str());
-            SetWindowTextW(componentSymbols32_,Text(IDS_COMP_SYMBOLS32_TITLE).c_str());
-            SendMessageW(componentSymbols64_,BM_SETCHECK,selection_.symbols64?BST_CHECKED:BST_UNCHECKED,0);
-            SendMessageW(componentSymbols32_,BM_SETCHECK,selection_.symbols32?BST_CHECKED:BST_UNCHECKED,0);
-            EnableWindow(componentSymbols64_,os64);EnableWindow(componentSymbols32_,TRUE);
             UpdateNextText();
             const std::wstring mandatory=L" ("+Text(IDS_COMP_MANDATORY)+L")";
             SetWindowTextW(component64_,(Text(IDS_COMP_P64_TITLE)+(os64?mandatory:L"")).c_str());
@@ -2233,7 +2216,7 @@ private:
             }
         } else if(catalogRetry_) ShowWindow(catalogRetry_,SW_HIDE);
         if (DebugDemoLocksControls()) {
-            for (HWND control:{accept_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,componentSymbols64_,componentSymbols32_,catalogRetry_})
+            for (HWND control:{accept_,component64_,component32_,componentSettings_,componentSettings32_,componentOpenGlass_,componentSecureUxTheme_,catalogRetry_})
                 EnableWindow(control,FALSE);
         }
         const bool nativeCertificate=!webVisible && page_==Page::Certificate && !transitioning_;
@@ -2496,7 +2479,7 @@ private:
             checked=checked||removing;
             if (json.size()>1) json+=L",";
             auto condition=ConditionOf(rep,rep!=nullptr&&rep->installed);
-            const int catalogIndex=wcscmp(id,L"x64")==0?0:wcscmp(id,L"x86")==0?1:wcscmp(id,L"settings64")==0?2:wcscmp(id,L"settings32")==0?3:wcscmp(id,L"openglass")==0?4:wcscmp(id,L"symbols64")==0?5:wcscmp(id,L"symbols32")==0?6:-1;
+            const int catalogIndex=wcscmp(id,L"x64")==0?0:wcscmp(id,L"x86")==0?1:wcscmp(id,L"settings64")==0?2:wcscmp(id,L"settings32")==0?3:wcscmp(id,L"openglass")==0?4:-1;
             const bool catalogProduct=catalogIndex>=0&&wcscmp(id,L"openglass")!=0;
             const bool catalogFailed=catalogProduct&&!inspect_.catalogError.empty();
             std::wstring remoteVersion,targetVersion=rep?rep->targetVersion:L"";
@@ -2531,7 +2514,6 @@ private:
             if (rep&&rep->installed&&!rep->damaged)
                 condition=hasUpdate?GlassProducts::ProductCondition::UpdateAvailable:GlassProducts::ProductCondition::Healthy;
             const auto actionCondition=!openGlass&&hasUpdate?GlassProducts::ProductCondition::UpdateAvailable:condition;
-            const bool symbols=wcscmp(id,L"symbols64")==0||wcscmp(id,L"symbols32")==0;
             const bool packageApplyable=!targetVersion.empty()&&(!rep||!rep->installed||rep->installedPackageVersion.empty()||!VersionOlder(targetVersion,rep->installedPackageVersion));
             const bool applySupported=(!openGlass||!ogMetadataBlocked_||ogMetadataLocal_)&&(openGlass?
                 GlassOpenGlassRelease::CanPlanApply(rep&&rep->installed?rep->installedPayloadVersion:L"",targetVersion):
@@ -2562,7 +2544,7 @@ private:
                 reasons+=JsStringLiteral(Text(IDS_INSPECT_VERSION));
                 firstReason=false;
             }
-            if (condition==GlassProducts::ProductCondition::NotInstalled&&!openGlass&&!symbols) {
+            if (condition==GlassProducts::ProductCondition::NotInstalled&&!openGlass) {
                 if(!firstReason)reasons+=L",";
                 // Initial selection is a recommendation, not a mandatory install lock.
                 // Returning a pending card to Available must remain an explicit choice.
@@ -2613,7 +2595,7 @@ private:
                 L",\"compatibilityRisk\":"+(compatibilityRisk?L"true":L"false")+
                 L",\"legacyWindows\":"+(legacyWindows?L"true":L"false")+
                 L",\"offerWarning\":"+JsStringLiteral(offerWarning)+
-                L",\"recommendationEligible\":"+((symbols?!GlassProducts::SymbolsUpdateOffer(rep&&rep->installed,hasUpdate):(openGlass&&!hasUpdate))?L"false":L"true")+
+                L",\"recommendationEligible\":"+((openGlass&&!hasUpdate)?L"false":L"true")+
                  L",\"recommended\":"+(sameVersionNativeFix?L"true":L"false")+
                  L",\"nativeSourceCompared\":"+((rep&&rep->nativeSourceCompared)?L"true":L"false")+
                  L",\"nativeSourceDiffers\":"+(sameVersionNativeFix?L"true":L"false")+
@@ -2634,7 +2616,7 @@ private:
                 L",\"attachedPayloadVersion\":"+JsStringLiteral(rep?rep->attachedPayloadVersion:L"")+
                 L",\"attachedPackagePath\":"+JsStringLiteral(rep?rep->attachedPackagePath:L"")+
                 L",\"selectedPackagePath\":"+JsStringLiteral(rep?rep->selectedPackagePath:L"")+
-                L",\"downloadRequired\":"+(DownloadRequiredLocked(catalogIndex>=5?static_cast<std::size_t>(catalogIndex)+1:static_cast<std::size_t>(catalogIndex))?L"true":L"false")+
+                L",\"downloadRequired\":"+(DownloadRequiredLocked(static_cast<std::size_t>(catalogIndex))?L"true":L"false")+
                 L",\"localPackageVersion\":"+JsStringLiteral(rep&&rep->sourceVerified?rep->targetVersion:L"")+
                 L",\"packageSize\":"+std::to_wstring(packageSize)+
                  L",\"operation\":"+JsStringLiteral(removing?L"remove":actionCondition==GlassProducts::ProductCondition::NotInstalled?L"install":actionCondition==GlassProducts::ProductCondition::UpdateAvailable?L"update":L"repair")+
@@ -2652,8 +2634,6 @@ private:
         item(L"settings64",IDS_COMP_GS64_TITLE,IDS_COMP_GS_DESC,selection_.settings64,false,!os64,&inspect_.settings64);
         item(L"settings32",IDS_COMP_GS32_TITLE,IDS_COMP_GS_DESC,selection_.settings32,false,false,&inspect_.settings32);
         item(L"openglass",IDS_COMP_OG_TITLE,IDS_COMP_OG_DESC,selection_.openGlass,false,!os64,&inspect_.og);
-        item(L"symbols64",IDS_COMP_SYMBOLS64_TITLE,IDS_COMP_SYMBOLS_DESC,selection_.symbols64,false,!os64,&inspect_.symbols64);
-        item(L"symbols32",IDS_COMP_SYMBOLS32_TITLE,IDS_COMP_SYMBOLS_DESC,selection_.symbols32,false,false,&inspect_.symbols32);
         const auto& sutOffer=inspect_.secureUxOffer;
         const bool sutFile=sutOffer.localVerified&&!sutOffer.localVersion.empty();
         // Current хранит MSI уже установленного SUT. Это не пакет рядом с установщиком.
@@ -2777,11 +2757,11 @@ private:
         }
         return json+L"]";
     }
-    std::array<bool,8> DownloadSelection() const {
+    std::array<bool,GlassDownloadCache::kSlots> DownloadSelection() const {
         const bool os64=GlassInstallUtil::IsOs64Bit();
         return {{os64&&selection_.platform64&&!selection_.Removes(0),selection_.platform32&&!selection_.Removes(1),
             selection_.Settings64(os64)&&!selection_.Removes(2),selection_.Settings32(os64)&&!selection_.Removes(5),
-            os64&&selection_.openGlass&&!selection_.Removes(3),selection_.secureUxTheme&&!selection_.secureUxThemeRemove,os64&&selection_.symbols64&&!selection_.Removes(6),selection_.symbols32&&!selection_.Removes(7)}};
+            os64&&selection_.openGlass&&!selection_.Removes(3),selection_.secureUxTheme&&!selection_.secureUxThemeRemove}};
     }
     bool DownloadsReady() const {return SimulationBuild()||downloads_.Ready(DownloadSelection());}
     void ReconcileDownloads() {
@@ -2922,7 +2902,7 @@ private:
         return Text(IDS_DOWNLOAD_PROGRESS_PREFIX)+std::to_wstring(percent)+L"% ("+std::to_wstring(ready)+L"/"+std::to_wstring(count)+L")";
     }
     std::wstring DownloadsJson() const {
-        static constexpr const wchar_t* ids[]={L"x64",L"x86",L"settings64",L"settings32",L"openglass",L"secureUxTheme",L"symbols64",L"symbols32"};
+        static constexpr const wchar_t* ids[]={L"x64",L"x86",L"settings64",L"settings32",L"openglass",L"secureUxTheme"};
         std::wstring result=L"[";
         for(std::size_t i=0;i<downloads_.jobs.size();++i)if(const auto& job=downloads_.jobs[i]) {
             if(job->cancel.load())continue;
@@ -3121,11 +3101,11 @@ private:
                 const bool releaseNewer=file&&!offer.releaseVersion.empty()&&VersionOlder(offer.localVersion,offer.releaseVersion);
                 return !(file&&!releaseNewer);
             }
-            if(slot>7)return false;
+            if(slot>=4)return false;
             const GlassProductInspect::ProductReport& rep=slot==0?inspect_.x64:slot==1?inspect_.x86:
-                slot==2?inspect_.settings64:slot==3?inspect_.settings32:slot==6?inspect_.symbols64:inspect_.symbols32;
+                slot==2?inspect_.settings64:inspect_.settings32;
             std::wstring target=rep.targetVersion;
-            const auto& asset=releaseCatalog_.products[slot>=6?slot-1:slot];
+            const auto& asset=releaseCatalog_.products[slot];
             if(asset&&asset->downloadable) {
                 const auto& v=asset->version.parts;
                 const auto remote=std::to_wstring(v[0])+L"."+std::to_wstring(v[1])+L"."+std::to_wstring(v[2])+L"."+std::to_wstring(v[3]);
@@ -3175,7 +3155,7 @@ private:
         if(text!=current)SetWindowTextW(next_,text.c_str()); // без лишней перерисовки
     }
     [[nodiscard]] bool HasSelectedComponent() const noexcept {
-        return selection_.removeMask || selection_.platform64 || selection_.platform32 || selection_.glassSettings || selection_.openGlass || selection_.secureUxTheme || selection_.secureUxThemeRemove || selection_.symbols64 || selection_.symbols32;
+        return selection_.removeMask || selection_.platform64 || selection_.platform32 || selection_.glassSettings || selection_.openGlass || selection_.secureUxTheme || selection_.secureUxThemeRemove;
     }
     // «Установить» доступен, когда анализ завершён и есть выбранные продукты.
     [[nodiscard]] bool ComponentsReady() const noexcept {
@@ -3196,7 +3176,7 @@ private:
             GlassDownloadCache::Manifest manifest;
             if(!GlassDownloadCache::ReadManifest(manifest))return;
             if(manifest.entries.empty()&&!manifest.hasSelection)return;
-            std::array<bool,8> current{},catalogKnown{},aheadOfCache{},aheadOfOffer{},saved{};
+            std::array<bool,GlassDownloadCache::kSlots> current{},catalogKnown{},aheadOfCache{},aheadOfOffer{},saved{};
             if(manifest.hasSelection)saved=manifest.selection;
             {
                 std::lock_guard<std::mutex> lock(inspectMutex_);
@@ -3207,8 +3187,6 @@ private:
                     if(slot==3)return &inspect_.settings32;
                     if(slot==4)return &inspect_.og;
                     if(slot==5)return &inspect_.secureUxTheme;
-                    if(slot==6)return &inspect_.symbols64;
-                    if(slot==7)return &inspect_.symbols32;
                     return nullptr;
                 };
                 const auto installedOf=[&](std::size_t slot)->std::wstring {
@@ -3227,7 +3205,7 @@ private:
                     }
                     const auto* rep=reportOf(slot);
                     std::wstring target=rep?rep->targetVersion:L"";
-                    const auto& asset=releaseCatalog_.products[slot>=6?slot-1:slot];
+                    const auto& asset=releaseCatalog_.products[slot];
                     if(asset&&asset->downloadable) {
                         const auto& v=asset->version.parts;
                         const auto remote=std::to_wstring(v[0])+L"."+std::to_wstring(v[1])+L"."+std::to_wstring(v[2])+L"."+std::to_wstring(v[3]);
@@ -3239,7 +3217,7 @@ private:
                     return !installed.empty()&&!other.empty()&&VersionOlder(other,installed);
                 };
                 for(const auto& e:manifest.entries) {
-                    if(e.slot>=8)continue;
+                    if(e.slot>=GlassDownloadCache::kSlots)continue;
                     const bool present=!GlassDownloadCache::Path(e.file).empty();
                     const auto installed=installedOf(e.slot);
                     const auto cached=GlassDownloadCache::Detail::WideAscii(e.version);
@@ -3253,7 +3231,7 @@ private:
                             GlassDownloadCache::Detail::Narrow(offer.localVersion)==e.version;
                         continue;
                     }
-                    const auto& asset=releaseCatalog_.products[e.slot>=6?e.slot-1:e.slot];
+                    const auto& asset=releaseCatalog_.products[e.slot];
                     catalogKnown[e.slot]=asset&&asset->downloadable;
                     const auto* rep=reportOf(e.slot);
                     GlassPackageRules::Version cachedVersion,target;
@@ -3262,10 +3240,10 @@ private:
                         GlassPackageRules::ParseVersion(GlassDownloadCache::Detail::Narrow(rep->targetVersion),target)&&
                         GlassPackageRules::Compare(target,cachedVersion)==0;
                 }
-                for(std::size_t slot=0;slot<8;++slot) aheadOfOffer[slot]=newer(installedOf(slot),offerOf(slot));
+                for(std::size_t slot=0;slot<GlassDownloadCache::kSlots;++slot) aheadOfOffer[slot]=newer(installedOf(slot),offerOf(slot));
             }
             for(const auto& e:manifest.entries) {
-                if(e.slot>=8||!catalogKnown[e.slot]||current[e.slot])continue;
+                if(e.slot>=GlassDownloadCache::kSlots||!catalogKnown[e.slot]||current[e.slot])continue;
                 InstallLog::LineFormat(L"Download cache: stale entry removed slot=%u file=%s",e.slot,e.file.c_str());
                 if(!GlassDownloadCache::Remove(e.file))InstallLog::LineFormat(L"Download cache: cannot remove %s",e.file.c_str());
             }
@@ -3280,7 +3258,6 @@ private:
             selection_.settings32=keep(3);
             selection_.SyncSettings(os64);
             selection_.openGlass=os64&&keep(4);
-            selection_.symbols64=os64&&keep(6);selection_.symbols32=keep(7);
             {
                 std::lock_guard<std::mutex> lock(inspectMutex_);
                 selection_.secureUxTheme=keep(5)&&(!sutMetadataBlocked_||sutMetadataLocal_)&&
@@ -3288,7 +3265,7 @@ private:
                 ClampSecureUxThemeSelection();
             }
             unsigned skipped=0;
-            for(std::size_t slot=0;slot<8;++slot) if(saved[slot]&&(aheadOfCache[slot]||aheadOfOffer[slot])) {
+            for(std::size_t slot=0;slot<GlassDownloadCache::kSlots;++slot) if(saved[slot]&&(aheadOfCache[slot]||aheadOfOffer[slot])) {
                 ++skipped;
                 InstallLog::LineFormat(L"Download cache: slot=%u not restored; installed version is newer than the cached or offered package",static_cast<unsigned>(slot));
             }
@@ -3312,15 +3289,13 @@ private:
             const bool os64=GlassInstallUtil::IsOs64Bit();
             existingInstallationDetected_=existingInstallationDetected_||inspect_.x64.installed||inspect_.x86.installed||
                 inspect_.settings64.installed||inspect_.settings32.installed||inspect_.og.installed||
-                inspect_.symbols64.installed||inspect_.symbols32.installed||inspect_.secureUxTheme.installed;
+                inspect_.secureUxTheme.installed;
             selection_.platform64=os64 && GlassProducts::DefaultSelectedFor(ConditionOf(&inspect_.x64,installedSelection_.platform64),MaintenanceUi());
             selection_.platform32=GlassProducts::DefaultSelectedFor(ConditionOf(&inspect_.x86,installedSelection_.platform32),MaintenanceUi());
             selection_.settings64=os64 && GlassProducts::DefaultSelectedFor(ConditionOf(&inspect_.settings64,installedSelection_.settings64),MaintenanceUi());
             selection_.settings32=GlassProducts::DefaultSelectedFor(ConditionOf(&inspect_.settings32,installedSelection_.settings32),MaintenanceUi());
             selection_.SyncSettings(os64);
             installedSelection_.openGlass=inspect_.og.installed||inspect_.og.residual;
-            installedSelection_.symbols64=os64&&inspect_.symbols64.installed;
-            installedSelection_.symbols32=inspect_.symbols32.installed;
             selection_.openGlass=os64 && GlassProducts::DefaultSelectedFor(ConditionOf(&inspect_.og,installedSelection_.openGlass),MaintenanceUi());
             // Original vendor repair/upgrade is not implemented; never select a
             // no-op reinstall automatically. Fresh SUT remains explicit opt-in.
@@ -3594,7 +3569,7 @@ private:
         unsigned installed=0;bool vendor=false;
         {std::lock_guard<std::mutex> lock(inspectMutex_);
             const bool present[]={inspect_.x64.installed,inspect_.x86.installed,inspect_.settings64.installed,
-                inspect_.og.installed||inspect_.og.residual,false,inspect_.settings32.installed,inspect_.symbols64.installed,inspect_.symbols32.installed};
+                inspect_.og.installed||inspect_.og.residual,false,inspect_.settings32.installed};
             for(unsigned i=0;i<std::size(present);++i)if(present[i])installed|=1u<<i;
             vendor=inspect_.secureUxTheme.installed;
         }
@@ -4616,7 +4591,7 @@ private:
             if((ogMetadataBlocked_&&!ogMetadataLocal_&&message==L"component:openglass:1")||
                (sutMetadataBlocked_&&!sutMetadataLocal_&&message==L"component:secureUxTheme:1")){SyncWebViewState();return S_OK;}
             const bool planEdited=message.rfind(L"component:",0)==0||message==L"components:select-all";
-            static constexpr const wchar_t* downloadIds[]={L"x64",L"x86",L"settings64",L"settings32",L"openglass",L"secureUxTheme",L"symbols64",L"symbols32"};
+            static constexpr const wchar_t* downloadIds[]={L"x64",L"x86",L"settings64",L"settings32",L"openglass",L"secureUxTheme"};
             for(std::size_t i=0;i<std::size(downloadIds);++i)if(message==L"download-retry:"+std::wstring(downloadIds[i])) {
                 downloads_.Retry(i);SyncWebViewState();return S_OK;
             }
@@ -4625,25 +4600,23 @@ private:
             // Выбор карточки не тянет за собой основную платформу: принудительная
             // отметка уместна только при установке с нуля/обновлении, где карточка
             // уже отмечена и заблокирована.
-            unsigned managedRow=8;
-            for(const auto& entry:{std::pair<const wchar_t*,unsigned>{L"x64",0},{L"x86",1},{L"settings64",2},{L"openglass",3},{L"settings32",5},{L"symbols64",6},{L"symbols32",7}})
+            unsigned managedRow=6;
+            for(const auto& entry:{std::pair<const wchar_t*,unsigned>{L"x64",0},{L"x86",1},{L"settings64",2},{L"openglass",3},{L"settings32",5}})
                 if(message==L"component:"+std::wstring(entry.first)+L":remove" ||
                    message==L"component:"+std::wstring(entry.first)+L":0" ||
                    message==L"component:"+std::wstring(entry.first)+L":1")managedRow=entry.second;
-            if(managedRow<8) {
-                if(message==L"component:"+std::wstring(managedRow==0?L"x64":managedRow==1?L"x86":managedRow==2?L"settings64":managedRow==3?L"openglass":managedRow==6?L"symbols64":managedRow==7?L"symbols32":L"settings32")+L":remove") {
+            if(managedRow<6) {
+                if(message==L"component:"+std::wstring(managedRow==0?L"x64":managedRow==1?L"x86":managedRow==2?L"settings64":managedRow==3?L"openglass":L"settings32")+L":remove") {
                     bool present=false;
                     {std::lock_guard<std::mutex> lock(inspectMutex_);
-                        present=managedRow==0?inspect_.x64.installed:managedRow==1?inspect_.x86.installed:managedRow==2?inspect_.settings64.installed:managedRow==3?(inspect_.og.installed||(inspect_.og.residual&&inspect_.og.residualSafe)):managedRow==6?inspect_.symbols64.installed:managedRow==7?inspect_.symbols32.installed:inspect_.settings32.installed;}
-                    if(inspectReady_.load(std::memory_order_acquire)&&present&&(os64||(managedRow!=0&&managedRow!=2&&managedRow!=3&&managedRow!=6))) {
+                        present=managedRow==0?inspect_.x64.installed:managedRow==1?inspect_.x86.installed:managedRow==2?inspect_.settings64.installed:managedRow==3?(inspect_.og.installed||(inspect_.og.residual&&inspect_.og.residualSafe)):inspect_.settings32.installed;}
+                    if(inspectReady_.load(std::memory_order_acquire)&&present&&(os64||(managedRow!=0&&managedRow!=2&&managedRow!=3))) {
                         selection_.removeMask|=1u<<managedRow;
                         if(managedRow==0)selection_.platform64=false;
                         if(managedRow==1)selection_.platform32=false;
                         if(managedRow==2)selection_.settings64=false;
                         if(managedRow==3)selection_.openGlass=false;
                         if(managedRow==5)selection_.settings32=false;
-                        if(managedRow==6)selection_.symbols64=false;
-                        if(managedRow==7)selection_.symbols32=false;
                         selection_.SyncSettings(os64);
                     }
                 }else if(message.back()==L'0'||message.back()==L'1')selection_.removeMask&=~(1u<<managedRow);
@@ -4662,8 +4635,6 @@ private:
             else if (message==L"component:settings32:1" || message==L"component:settings32:0") {
                 selection_.settings32=message.back()==L'1';selection_.SyncSettings(os64);
             }
-            else if(message==L"component:symbols64:1"||message==L"component:symbols64:0") selection_.symbols64=os64&&message.back()==L'1';
-            else if(message==L"component:symbols32:1"||message==L"component:symbols32:0") selection_.symbols32=message.back()==L'1';
             else if (message==L"component:openglass:1" || message==L"component:openglass:0") selection_.openGlass=os64 && message.back()==L'1';
             else if(message==L"component:secureUxTheme:remove") {
                 std::lock_guard<std::mutex> lock(inspectMutex_);
@@ -5082,8 +5053,6 @@ private:
                  msiState(selection_.platform32,inspect_.x86,510,238);
                  if (os64) msiState(selection_.settings64,inspect_.settings64,60,307);
                  msiState(selection_.settings32,inspect_.settings32,510,307);
-                 if(os64)msiState(selection_.symbols64,inspect_.symbols64,60,465);
-                 msiState(selection_.symbols32,inspect_.symbols32,510,465);
              }
              if (os64) state(selection_.openGlass,installedSelection_.openGlass?GlassProducts::ProductCondition::Healthy:
                  GlassProducts::ProductCondition::NotInstalled,false,60,377);
@@ -5496,7 +5465,7 @@ private:
                     SyncWebViewState();
                 }
                 return 0;
-            case IDC_COMPONENT64: case IDC_COMPONENT32: case IDC_COMPONENT_SETTINGS32: case IDC_COMPONENT_SETTINGS: case IDC_COMPONENT_OG: case IDC_COMPONENT_SUT: case IDC_COMPONENT_SYMBOLS64: case IDC_COMPONENT_SYMBOLS32:
+            case IDC_COMPONENT64: case IDC_COMPONENT32: case IDC_COMPONENT_SETTINGS32: case IDC_COMPONENT_SETTINGS: case IDC_COMPONENT_OG: case IDC_COMPONENT_SUT:
                 if (page_==Page::Components && HIWORD(w)==BN_CLICKED && !webReady_ && !DebugDemoLocksControls()) {
                     const bool os64=GlassInstallUtil::IsOs64Bit();
                     fullCleanupReviewed_=false;selection_.cleanupUserData=selection_.cleanupOpenGlassConfig=false;
@@ -5505,16 +5474,10 @@ private:
                     if(LOWORD(w)==IDC_COMPONENT_SETTINGS)selection_.removeMask&=~4u;
                     if(LOWORD(w)==IDC_COMPONENT_OG)selection_.removeMask&=~8u;
                     if(LOWORD(w)==IDC_COMPONENT_SETTINGS32)selection_.removeMask&=~32u;
-                    if(LOWORD(w)==IDC_COMPONENT_SYMBOLS64)selection_.removeMask&=~64u;
-                    if(LOWORD(w)==IDC_COMPONENT_SYMBOLS32)selection_.removeMask&=~128u;
                     if(LOWORD(w)==IDC_COMPONENT_SETTINGS || LOWORD(w)==IDC_COMPONENT_SETTINGS32){
                         selection_.settings64=GlassInstallUtil::IsOs64Bit() && SendMessageW(componentSettings_,BM_GETCHECK,0,0)==BST_CHECKED;
                         selection_.settings32=SendMessageW(componentSettings32_,BM_GETCHECK,0,0)==BST_CHECKED;
                         selection_.SyncSettings(GlassInstallUtil::IsOs64Bit());
-                    } else if(LOWORD(w)==IDC_COMPONENT_SYMBOLS64){
-                        selection_.symbols64=os64&&SendMessageW(componentSymbols64_,BM_GETCHECK,0,0)==BST_CHECKED;
-                    } else if(LOWORD(w)==IDC_COMPONENT_SYMBOLS32){
-                        selection_.symbols32=SendMessageW(componentSymbols32_,BM_GETCHECK,0,0)==BST_CHECKED;
                     } else if(LOWORD(w)==IDC_COMPONENT_SUT){
                         const bool checked=SendMessageW(componentSecureUxTheme_,BM_GETCHECK,0,0)==BST_CHECKED;
                         std::lock_guard<std::mutex> lock(inspectMutex_);

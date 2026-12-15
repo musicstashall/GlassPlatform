@@ -45,13 +45,13 @@ The MSI files are external to `GlassSetup.exe`. Final WiX outputs are written
 straight to `Build\GlassSetup\Release\`:
 
 - `Glass-x64.msi`, `Glass-x86.msi`;
-- `GlassSettings-x64.msi`, `GlassSettings-x86.msi`;
-- optionally `GlassSymbols-x64.msi` and `GlassSymbols-x86.msi`.
+- `GlassSettings-x64.msi`, `GlassSettings-x86.msi`.
 
-There is no first-party OpenGlass MSI or OpenGlass Resources MSI. OpenGlass uses
-its official upstream EXE; SecureUxTheme uses its official upstream MSI. OpenGlass
-visual resources (`Resources/`) are delivered online by `GlassSettings` on demand,
-and `GlassSetup` automatically retires legacy `OpenGlassResources-x64.msi`
+There is no first-party OpenGlass MSI, OpenGlass Resources MSI, or GlassSymbols
+MSI. OpenGlass uses its official upstream EXE; SecureUxTheme uses its official
+upstream MSI. OpenGlass visual resources (`Resources/`) are delivered online by
+`GlassSettings` on demand, and `GlassSetup` automatically retires legacy
+`OpenGlassResources-x64.msi` and `GlassSymbols-x64/x86.msi` packages when found.
 (`{6D6046DB-6B28-4F2C-8A7D-EB6CF13CBBD9}`) installations during any committed plan.
 
 WiX intermediate state is isolated under `Cache\<project>`. Payload staging is
