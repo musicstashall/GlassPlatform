@@ -206,7 +206,7 @@
                                     <Button
                                         x:Name="CrashReportWinDbgInstallButton"
                                         MinWidth="0"
-                                        Visibility="Collapsed"
+                                        IsEnabled="False"
                                         Click="CrashReportWinDbgInstall_OnClick" />
                                     <Button
                                         x:Name="CrashReportWinDbgCancelButton"

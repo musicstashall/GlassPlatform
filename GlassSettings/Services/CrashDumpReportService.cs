@@ -237,8 +237,10 @@ public static class CrashDumpReportService
             var symbolPath = SymbolCacheService.BuildSymbolPath(options.AllowSymbolDownload);
             var symbolMode = DescribeSymbolMode(options.AllowSymbolDownload, symbolPath);
 
-            var winDbg = WinDbgInstallerService.DetectInstalled();
-            var cdbPath = winDbg.SelectCdbForArchitecture(meta.Is64BitProcess);
+            var winDbg = options.AllowWinDbgDownload
+                ? WinDbgInstallerService.DetectInstalled()
+                : null;
+            var cdbPath = winDbg?.SelectCdbForArchitecture(meta.Is64BitProcess);
 
             CdbAnalysisData? cdbData = null;
             string? cdbFailureReason = null;
@@ -269,7 +271,7 @@ public static class CrashDumpReportService
             }
 
             var engineName = cdbData is not null
-                ? $"WinDbg cdb.exe ({winDbg.Version ?? "unknown"})"
+                ? $"WinDbg cdb.exe ({winDbg?.Version ?? "unknown"})"
                 : nativeData is not null
                     ? "Built-in DbgHelp StackWalkEx"
                     : "Minidump metadata only";

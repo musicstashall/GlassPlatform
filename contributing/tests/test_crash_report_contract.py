@@ -100,10 +100,21 @@ def test_source_contracts():
     assert not re.search(r"Microsoft\.WinDbg_\d+\.", windbg), "WinDbg version must not be hardcoded"
 
     sys_cr = (ROOT / "GlassSettings/Pages/SystemPage.CrashReports.cs").read_text(encoding="utf-8")
-    assert "await StartWinDbgInstallAsync()" in sys_cr
+    assert "CrashReportWinDbgInstallButton.IsEnabled = false" in sys_cr
+    assert "CrashReportWinDbgInstallButton.IsEnabled = true" in sys_cr
+    on_changed = sys_cr.split("CrashReportAllowWinDbg_OnChanged", 1)[1].split("CrashReportWinDbgInstall_OnClick", 1)[0]
+    assert "StartWinDbgInstallAsync" not in on_changed, "WinDbg checkbox must only permit usage, not trigger download/install"
 
-    # 5. Isolated worker, cdb single-command with '; q', and path redaction
+    dlg_svc = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert "HostedDialogLayout.WrapBodyWithContentPadding" in dlg_svc
+    assert "FitHeightToContent = true" in dlg_svc
+    assert "CrashDumpReportBodyPanel" in dlg_svc
+    body_panel = (ROOT / "GlassSettings/Controls/CrashDumpReportBodyPanel.cs").read_text(encoding="utf-8")
+    assert "MinimumPreviewHeight = 200" in body_panel
+
+    # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
+    assert "options.AllowWinDbgDownload" in report_svc
     assert '"--analyze-dump"' in report_svc
     assert "; q\"" in report_svc
     assert "%USERPROFILE%" in report_svc

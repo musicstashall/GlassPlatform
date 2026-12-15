@@ -10,7 +10,6 @@ public sealed partial class SystemPage
 {
     private bool _crashReportSuppress;
     private bool _winDbgInstalling;
-    private WinDbgInstallInfo? _lastWinDbgInfo;
     private CancellationTokenSource? _winDbgInstallCts;
 
     private void ApplyCrashReportStrings()
@@ -68,7 +67,6 @@ public sealed partial class SystemPage
     private async Task RefreshCrashReportEnvironmentAsync()
     {
         var winDbg = await Task.Run(WinDbgInstallerService.DetectInstalled).ConfigureAwait(true);
-        _lastWinDbgInfo = winDbg;
         if (!_winDbgInstalling)
             UpdateWinDbgStatusUi(winDbg, errorMessage: null);
 
@@ -103,7 +101,7 @@ public sealed partial class SystemPage
     {
         CrashReportWinDbgProgress.Visibility = Visibility.Collapsed;
         CrashReportWinDbgCancelButton.Visibility = Visibility.Collapsed;
-        CrashReportAllowWinDbgCheck.IsEnabled = true;
+        CrashReportWinDbgInstallButton.Visibility = Visibility.Visible;
 
         if (info.IsInstalled)
         {
@@ -111,7 +109,7 @@ public sealed partial class SystemPage
                 CultureInfo.CurrentCulture,
                 GlassSettingsResources.Get("System_CrashReportWinDbgInstalled"),
                 info.Version ?? "WinDbg");
-            CrashReportWinDbgInstallButton.Visibility = Visibility.Collapsed;
+            CrashReportWinDbgInstallButton.IsEnabled = false;
             return;
         }
 
@@ -127,9 +125,7 @@ public sealed partial class SystemPage
             CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgNotInstalled");
         }
 
-        CrashReportWinDbgInstallButton.Visibility = CrashReportAllowWinDbgCheck.IsChecked == true
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        CrashReportWinDbgInstallButton.IsEnabled = true;
     }
 
     private void CrashReportExpander_OnGateToggled(object? sender, RoutedEventArgs e)
@@ -147,7 +143,7 @@ public sealed partial class SystemPage
             CancelPendingWinDbgInstall();
     }
 
-    private async void CrashReportAllowWinDbg_OnChanged(object sender, RoutedEventArgs e)
+    private void CrashReportAllowWinDbg_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_crashReportSuppress)
             return;
@@ -155,25 +151,6 @@ public sealed partial class SystemPage
         var allowed = CrashReportAllowWinDbgCheck.IsChecked == true;
         GlassSettingsRegistry.WriteCrashReportAllowWinDbgDownload(allowed);
         SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
-
-        if (!allowed)
-        {
-            CancelPendingWinDbgInstall();
-            if (_lastWinDbgInfo is not null)
-                UpdateWinDbgStatusUi(_lastWinDbgInfo, errorMessage: null);
-            return;
-        }
-
-        var detected = await Task.Run(WinDbgInstallerService.DetectInstalled).ConfigureAwait(true);
-        _lastWinDbgInfo = detected;
-        if (detected.IsInstalled)
-        {
-            UpdateWinDbgStatusUi(detected, errorMessage: null);
-            return;
-        }
-
-        // По требованию пользователя: при включении галки сразу скачиваем и устанавливаем WinDbg.
-        await StartWinDbgInstallAsync().ConfigureAwait(true);
     }
 
     private async void CrashReportWinDbgInstall_OnClick(object sender, RoutedEventArgs e)
@@ -196,7 +173,6 @@ public sealed partial class SystemPage
         _winDbgInstallCts = new CancellationTokenSource();
         var ct = _winDbgInstallCts.Token;
 
-        CrashReportAllowWinDbgCheck.IsEnabled = false;
         CrashReportWinDbgInstallButton.Visibility = Visibility.Collapsed;
         CrashReportWinDbgCancelButton.Visibility = Visibility.Visible;
         CrashReportWinDbgProgress.IsIndeterminate = true;
@@ -239,7 +215,6 @@ public sealed partial class SystemPage
         try
         {
             var result = await WinDbgInstallerService.InstallAsync(progress, ct).ConfigureAwait(true);
-            _lastWinDbgInfo = result.Info;
             UpdateWinDbgStatusUi(result.Info, result.Succeeded || result.Cancelled ? null : result.ErrorMessage);
         }
         finally

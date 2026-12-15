@@ -227,7 +227,7 @@ System fonts are read and written by the Text page as `REG_BINARY` under
 | `AppUiLanguage` | BCP-47 string (`ru-RU`, `en-US`). Missing means system language. |
 | `UpdateCheckInterval` | Update checks: `0` daily, `1` weekly, `2` monthly, `3` never. |
 | `CrashReportEnabled` | `1` enables crash report generation in `GlassSettings` (gate switch on System page; default `0`). |
-| `CrashReportAllowWinDbgDownload` | `1` permits downloading and installing Microsoft WinDbg (`cdb.exe`) on demand (default `0`). |
+| `CrashReportAllowWinDbgDownload` | `1` permits using Microsoft WinDbg (`cdb.exe`) for dump analysis when installed (default `0`). |
 | `CrashReportAllowSymbolDownload` | `1` permits downloading Microsoft public symbols into `%SystemDrive%\Symbols` (`C:\Symbols`; default `0`). |
 | `CrashReportAutoGenerate` | `1` automatically generates `<dump>.report.txt` for new crash dumps while `CrashReportEnabled` is `1` (default `0`). |
 | `CrashReportIncludeSystemInfo` | `1` includes OS and installed product versions in crash reports (default `1`). |

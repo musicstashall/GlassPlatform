@@ -1382,7 +1382,7 @@
   <data name="System_CrashReportDescription" xml:space="preserve"><value>Analyze crash minidumps for diagnostics and bug reports</value></data>
   <data name="System_CrashReportPanelDescription" xml:space="preserve"><value>Configure permissions and content of diagnostic crash reports</value></data>
   <data name="System_CrashReportPermissionsHeading" xml:space="preserve"><value>Permissions &amp; tools</value></data>
-  <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Allow downloading and installing WinDbg</value></data>
+  <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Allow using WinDbg</value></data>
   <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Allow downloading Microsoft system symbols ({0})</value></data>
   <data name="System_CrashReportAutoGenerate" xml:space="preserve"><value>Automatically generate a report when a crash occurs</value></data>
   <data name="System_CrashReportContentHeading" xml:space="preserve"><value>Report content &amp; privacy</value></data>

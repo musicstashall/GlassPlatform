@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using GlassSettings.Controls;
 using GlassSettings.Core.Registry;
 using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
@@ -15,6 +16,11 @@ namespace GlassSettings.Services;
 /// </summary>
 internal static class CrashDumpReportDialogService
 {
+    private const double DialogMinWidth = 440;
+    private const double AnalyzingDialogMaxWidth = 500;
+    private const double ReportReadyDialogMaxWidth = 680;
+    private const double DialogMaxHeight = 680;
+
     private static bool _isShowing;
 
     public static async Task ShowAsync(CrashDumpEntry entry)
@@ -25,11 +31,12 @@ internal static class CrashDumpReportDialogService
         _isShowing = true;
         using var dialogCts = new CancellationTokenSource();
         CancellationTokenSource? runCts = null;
+        HostedDialogHostContext? hostContext = null;
         string currentReport = string.Empty;
 
         try
         {
-            var root = new StackPanel { Spacing = 12 };
+            var topStack = new StackPanel { Spacing = 12 };
 
             // Индикатор прогресса
             var progressPanel = new StackPanel { Spacing = 8 };
@@ -45,7 +52,7 @@ internal static class CrashDumpReportDialogService
             var progressBar = new ProgressBar { IsIndeterminate = true };
             progressPanel.Children.Add(progressText);
             progressPanel.Children.Add(progressBar);
-            root.Children.Add(progressPanel);
+            topStack.Children.Add(progressPanel);
 
             // Сообщение об ошибке / сохранении
             var infoBar = new InfoBar
@@ -53,7 +60,7 @@ internal static class CrashDumpReportDialogService
                 IsClosable = false,
                 Visibility = Visibility.Collapsed,
             };
-            root.Children.Add(infoBar);
+            topStack.Children.Add(infoBar);
 
             // Сводная карточка
             var summaryGrid = new Grid { RowSpacing = 4, ColumnSpacing = 12 };
@@ -76,7 +83,7 @@ internal static class CrashDumpReportDialogService
                 Child = summaryGrid,
                 Visibility = Visibility.Collapsed,
             };
-            root.Children.Add(summaryCard);
+            topStack.Children.Add(summaryCard);
 
             // Панель действий
             var copyButton = new Button
@@ -102,9 +109,9 @@ internal static class CrashDumpReportDialogService
                 Visibility = Visibility.Collapsed,
                 Children = { copyButton, saveButton, rebuildButton },
             };
-            root.Children.Add(actionsBar);
+            topStack.Children.Add(actionsBar);
 
-            // Моноширинный предпросмотр текста отчёта
+            // Моноширинный предпросмотр текста отчёта в 1* Grid, чтобы его высотой управлял CrashDumpReportBodyPanel (200..360 px)
             var previewBox = new TextBox
             {
                 IsReadOnly = true,
@@ -112,13 +119,23 @@ internal static class CrashDumpReportDialogService
                 TextWrapping = TextWrapping.NoWrap,
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
                 FontSize = 11.5,
-                Height = 360,
+                Height = double.NaN,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Visibility = Visibility.Collapsed,
+                VerticalAlignment = VerticalAlignment.Stretch,
             };
             ScrollViewer.SetHorizontalScrollBarVisibility(previewBox, ScrollBarVisibility.Auto);
             ScrollViewer.SetVerticalScrollBarVisibility(previewBox, ScrollBarVisibility.Auto);
-            root.Children.Add(previewBox);
+
+            var previewHost = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Visibility = Visibility.Collapsed,
+            };
+            previewHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            previewHost.Children.Add(previewBox);
+
+            var bodyPanel = new CrashDumpReportBodyPanel(topStack, previewHost);
 
             async Task RunAnalysisAsync()
             {
@@ -132,11 +149,13 @@ internal static class CrashDumpReportDialogService
                 infoBar.IsOpen = false;
                 summaryCard.Visibility = Visibility.Collapsed;
                 actionsBar.Visibility = Visibility.Collapsed;
-                previewBox.Visibility = Visibility.Collapsed;
+                previewHost.Visibility = Visibility.Collapsed;
                 progressPanel.Visibility = Visibility.Visible;
                 copyButton.IsEnabled = false;
                 saveButton.IsEnabled = false;
                 rebuildButton.IsEnabled = false;
+                bodyPanel.ResetScrollAndInvalidate();
+                hostContext?.UpdateMaxWidth(AnalyzingDialogMaxWidth);
                 HostedDialogService.RefreshDialogClip();
 
                 var options = GlassSettingsRegistry.ReadCrashReportOptions();
@@ -160,6 +179,8 @@ internal static class CrashDumpReportDialogService
                     infoBar.Message = result.ErrorMessage ?? string.Empty;
                     infoBar.Visibility = Visibility.Visible;
                     infoBar.IsOpen = true;
+                    bodyPanel.ResetScrollAndInvalidate();
+                    hostContext?.RequestBoundsRefresh();
                     HostedDialogService.RefreshDialogClip();
                     return;
                 }
@@ -176,9 +197,11 @@ internal static class CrashDumpReportDialogService
                 }
 
                 previewBox.Text = currentReport;
-                previewBox.Visibility = Visibility.Visible;
+                previewHost.Visibility = Visibility.Visible;
                 copyButton.IsEnabled = true;
                 saveButton.IsEnabled = true;
+                bodyPanel.ResetScrollAndInvalidate();
+                hostContext?.UpdateMaxWidth(ReportReadyDialogMaxWidth);
                 HostedDialogService.RefreshDialogClip();
             }
 
@@ -227,6 +250,8 @@ internal static class CrashDumpReportDialogService
                         chosenPath);
                     infoBar.Visibility = Visibility.Visible;
                     infoBar.IsOpen = true;
+                    bodyPanel.InvalidateMeasure();
+                    hostContext?.RequestBoundsRefresh();
                     HostedDialogService.RefreshDialogClip();
                 }
                 catch (Exception ex)
@@ -236,6 +261,8 @@ internal static class CrashDumpReportDialogService
                     infoBar.Message = ex.Message;
                     infoBar.Visibility = Visibility.Visible;
                     infoBar.IsOpen = true;
+                    bodyPanel.InvalidateMeasure();
+                    hostContext?.RequestBoundsRefresh();
                     HostedDialogService.RefreshDialogClip();
                 }
             };
@@ -245,22 +272,25 @@ internal static class CrashDumpReportDialogService
             var spec = new HostedDialogSpec
             {
                 Title = $"{GlassSettingsResources.Get("CrashReportDialog_Title")} — {entry.FileName}",
-                Body = root,
+                Body = HostedDialogLayout.WrapBodyWithContentPadding(bodyPanel),
                 Footer = new HostedDialogFooterSpec
                 {
                     PrimaryButtonText = GlassSettingsResources.Get("Dialog_Close"),
                     PrimaryButtonWidth = 104,
                     IsPrimaryEnabled = true,
                 },
-                MinWidth = 640,
-                MaxWidth = 860,
+                MinWidth = DialogMinWidth,
+                MaxWidth = AnalyzingDialogMaxWidth,
+                MaxHeight = DialogMaxHeight,
+                FitHeightToContent = true,
                 BodyHandlesScroll = true,
                 FooterDividerFullWidth = true,
+                FooterDividerTopMargin = 12,
             };
 
-            await HostedDialogService.ShowAsync(spec, hostContext =>
+            await HostedDialogService.ShowAsync(spec, host =>
             {
-                _ = hostContext;
+                hostContext = host;
                 _ = RunAnalysisAsync();
             }).ConfigureAwait(true);
         }
