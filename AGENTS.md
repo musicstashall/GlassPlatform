@@ -277,16 +277,12 @@ Shared tracked skills (read by all agents, regardless of IDE):
 - [glass-crashdump-cloud](contributing/skills/glass-crashdump-cloud/SKILL.md) —
   cloud/Linux crash-report and minidump analysis via pure Python 3
   `contributing/tools/resolve_crash_report.py`.
-- [glass-crashdump-local](contributing/skills/glass-crashdump-local/SKILL.md) —
-  local Windows crash-dump and report analysis via `cdb.exe` and
-  `contributing/tools/Resolve-CrashReport.ps1`.
 
 These rule versions are stored in Git; local instructions cannot authorize bypassing
 their approvals or checks. Other local skills — `glass-workflow`, `glass-bwm-port`,
-`build`, `glass-release-local` — are under `.kilo/skills/`.
+`crashdump`, `build`, `glass-release-local` — are under `.kilo/skills/`.
 
 For any crash/dump (`.dmp`, `.report.txt`, WER, `CrashDumps`, FailFast, CFG),
 read [glass-crashdump-cloud](contributing/skills/glass-crashdump-cloud/SKILL.md)
-(cloud/Linux agents) or
-[glass-crashdump-local](contributing/skills/glass-crashdump-local/SKILL.md)
-(local Windows agents) first.
+(cloud/Linux agents) or the local `crashdump` skill (local Windows agents using
+`cdb.exe` and `contributing/tools/Resolve-CrashReport.ps1`) first.

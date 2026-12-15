@@ -24,7 +24,8 @@ a new catalog.
       plus `GlassSettings.Native.dll` are packaged into `GlassSymbols-{x64,x86}.zip`,
       indexed in `version.json` under `symbols.{x64,x86}`, and fetched on demand into
       `%SystemDrive%\Symbols` during crash-dump analysis (with offline developer
-      resolution still available via `contributing/tools/Resolve-CrashReport.ps1`).
+      resolution available via `contributing/tools/Resolve-CrashReport.ps1` on
+      Windows and `contributing/tools/resolve_crash_report.py` cross-platform).
 - [ ] OG is the separate official `OpenGlassSetup.Signed.exe` from the upstream
       release; SUT is a separate official upstream MSI. Do not re-sign or include
       them in the first-party product catalog. VC++/WebView2 prerequisites use

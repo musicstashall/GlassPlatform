@@ -913,26 +913,21 @@ class ResolveCrashReportTests(unittest.TestCase):
     def test_tracked_skills_and_agents_contract(self) -> None:
         cloud_skill = REPO_ROOT / "contributing" / "skills" / "glass-crashdump-cloud" / "SKILL.md"
         local_skill = REPO_ROOT / "contributing" / "skills" / "glass-crashdump-local" / "SKILL.md"
+        ps_resolver = REPO_ROOT / "contributing" / "tools" / "Resolve-CrashReport.ps1"
         self.assertTrue(cloud_skill.is_file(), f"Missing {cloud_skill}")
-        self.assertTrue(local_skill.is_file(), f"Missing {local_skill}")
+        self.assertFalse(local_skill.exists(), f"Local skill must not be tracked in Git: {local_skill}")
+        self.assertTrue(ps_resolver.is_file(), f"Missing {ps_resolver}")
 
         cloud_text = cloud_skill.read_text(encoding="utf-8")
-        local_text = local_skill.read_text(encoding="utf-8")
-
         self.assertIn("name: glass-crashdump-cloud", cloud_text)
         self.assertIn("resolve_crash_report.py", cloud_text)
         self.assertIn("test_resolve_crash_report.py", cloud_text)
         self.assertIn("GlassSymbols-x64.zip", cloud_text)
-
-        self.assertIn("name: glass-crashdump-local", local_text)
-        self.assertIn("Resolve-CrashReport.ps1", local_text)
-        self.assertIn("cdb.exe", local_text)
-        self.assertIn(r"%LOCALAPPDATA%\GlassPlatform\Reports", local_text)
-        self.assertIn(r"C:\Symbols", local_text)
+        self.assertNotIn("glass-crashdump-local", cloud_text)
 
         agents_text = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("contributing/skills/glass-crashdump-cloud/SKILL.md", agents_text)
-        self.assertIn("contributing/skills/glass-crashdump-local/SKILL.md", agents_text)
+        self.assertNotIn("glass-crashdump-local", agents_text)
 
 
 if __name__ == "__main__":

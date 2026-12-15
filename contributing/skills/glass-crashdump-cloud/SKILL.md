@@ -7,8 +7,8 @@ description: Cloud/Linux crash-report (.report.txt) and minidump (.dmp) analysis
 
 Applies to cloud agents running in Linux or headless environments where Windows
 debuggers (`cdb.exe`, `DbgHelp.dll`, PowerShell `Resolve-CrashReport.ps1`) are
-unavailable. For local Windows analysis with `cdb.exe` and `Resolve-CrashReport.ps1`,
-use [glass-crashdump-local](../glass-crashdump-local/SKILL.md).
+unavailable. For local Windows analysis with `cdb.exe` and
+`contributing/tools/Resolve-CrashReport.ps1`, use the local `crashdump` skill.
 
 ## Temporary notes and verification matrices
 
@@ -56,8 +56,8 @@ ran in a cloud sandbox.
   return-address candidates in pure Python 3, **without** Windows PE unwind-table
   (`RUNTIME_FUNCTION`) walking. If full optimized stack unwinding or CLR
   `!pe` / `!clrstack` inspection is required, ask for a `.report.txt` generated
-  by GlassSettings or hand off to a local Windows agent using
-  [glass-crashdump-local](../glass-crashdump-local/SKILL.md).
+  by GlassSettings or hand off to a local Windows agent using the local
+  `crashdump` skill (`cdb.exe` + `contributing/tools/Resolve-CrashReport.ps1`).
 
 ## Step 0 — Inventory artifacts and keep the repository clean
 
@@ -214,8 +214,8 @@ Exception code map:
 
 ## Step 6 — Required report format
 
-End every crash analysis with this structured block (keeping parity with
-[glass-crashdump-local](../glass-crashdump-local/SKILL.md)):
+End every crash analysis with this structured block (keeping parity with the
+local Windows `crashdump` skill):
 
 ```text
 Dump / Report: <filename, date>
