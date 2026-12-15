@@ -15,7 +15,7 @@ Assert ((Resolve-GlassPublishVersion '65535') -ceq '2.0.0.65535') 'Wrong maximum
 foreach ($value in @('', '0', '65536', '-1', 'v2.0.0.0136', '2.0.1.0136', '1.5', 'abc')) {
     Reject { Resolve-GlassPublishVersion $value }
 }
-$root = Join-Path $PSScriptRoot ('..\..\.claude\tmp\publish-version-test-' + [guid]::NewGuid().ToString('N'))
+$root = Join-Path $PSScriptRoot ('..\..\tmp\publish-version-test-' + [guid]::NewGuid().ToString('N'))
 try {
     New-Item -ItemType Directory -Force -Path (Join-Path $root 'Build') | Out-Null
     Reject { Read-GlassPublishCounter $root }

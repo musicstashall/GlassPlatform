@@ -54,9 +54,10 @@ Do not move detailed history back into the index. Preserve `<!-- releases -->`
 markers in the index and sidebar: publication inserts new links there.
 
 Wiki is a separate Git repository: `https://github.com/musicstashall/GlassPlatform.wiki.git`.
-A source commit does not save Wiki. Put temporary clones only in `.claude/tmp/`
-and remove them after the task. Preserve other pages and entries. Before pushing,
-inspect the diff: only approved text in the intended section. Never force-push.
+A source commit does not save Wiki. Put temporary clones only in the repository-root
+`tmp/` directory and remove them after the task. Preserve other pages and entries.
+Before pushing, inspect the diff: only approved text in the intended section. Never
+force-push.
 On conflicts, reread the current page; do not overwrite or duplicate others' entries.
 If consolidation changes the approved meaning, seek approval again. Report failed
 persistence honestly; do not claim completion.

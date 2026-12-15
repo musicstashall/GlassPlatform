@@ -46,7 +46,7 @@ class DocumentationCheckTests(unittest.TestCase):
         self.assertEqual(check.findings(text, {1, 2}), [2])
 
     def test_real_git_baseline_untracked_and_utf8(self):
-        parent = SCRIPT.parents[1] / '.claude' / 'tmp'
+        parent = SCRIPT.parents[1] / 'tmp'
         parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='documentation-test-', dir=parent) as work:
             def git(*args):

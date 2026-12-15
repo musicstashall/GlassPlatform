@@ -144,7 +144,7 @@ foreach ($existing in @($releases)) {
 . (Join-Path $PSScriptRoot 'ReleaseNotes.ps1')
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 
-$tempRoot = Join-Path $root '.claude\tmp'
+$tempRoot = Join-Path $root 'tmp'
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 $work = Join-Path $tempRoot ('publish-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null

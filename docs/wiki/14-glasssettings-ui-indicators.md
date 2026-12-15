@@ -29,10 +29,10 @@ may not be applied. This is a failure/degraded indicator, not proof of a
 particular HRESULT or root cause.
 
 A successful initial `Advise` or `RetryPendingSession` publishes the active flag.
-Failed `Advise` attempts leave the session inactive. Timer retries are limited to
-five delayed attempts and continue only when `Unadvise` succeeded; if `Unadvise`
-fails, references are retained to avoid releasing code that XAML may still call.
-See [section 06](06-win11-xaml) for the retry and teardown policy.
+Failed `Advise` attempts leave the session inactive. Timer retries continue with a
+capped backoff only when `Unadvise` succeeded; if `Unadvise` fails, references are
+retained to avoid releasing code that XAML may still call. See
+[section 06](06-win11-xaml) for the retry and teardown policy.
 
 ## Related implementation
 

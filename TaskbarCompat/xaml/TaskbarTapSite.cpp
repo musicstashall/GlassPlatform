@@ -55,7 +55,6 @@ namespace TaskbarCompat
         constexpr UINT_PTR kTrayIxdeRetryTimerId          = 0x5487;
         constexpr unsigned kTrayIxdeRetryIntervalMs       = 20000; // потолок бэкоффа повтора Advise/IXDE
         constexpr unsigned kIxdeRetryInitialMs            = 2000;  // первый повтор — быстро (гонка XAML-хоста рассасывается за секунды)
-        constexpr unsigned kMaxScheduledAdviseRetries     = 5;     // после ~50 с — показать неактивное состояние и остановить таймер
         unsigned           s_ixdeRetryDelayMs             = kIxdeRetryInitialMs;
         unsigned           s_scheduledAdviseRetries       = 0;     // защищён g_setSiteBusy
         // 0=inactive, 1=starting, 2=active; GlassCompat reads this during map republish.
@@ -161,8 +160,9 @@ namespace TaskbarCompat
         }
 
         // Таймер повтора Advise запускается из TaskbarCompat_ResetIxdeSchedulingAfterFailure только после
-        // успешного Unadvise; повтор с pending stash ограничен пятью отложенными попытками. Для случая без
-        // stash таймер сохраняет прежний сценарий повторного IXDE-бёрста, если пришёл новый триггер.
+        // успешного Unadvise; pending session продолжает повторяться с ограниченным сверху интервалом,
+        // пока Advise не удастся или shutdown не начнётся. Для случая без stash сохраняется прежний
+        // сценарий повторного IXDE-бёрста, если пришёл новый триггер.
         void StartIxdeRetryTimerImpl() noexcept
         {
             if (IsTapShutdownRequested())
@@ -940,29 +940,13 @@ namespace TaskbarCompat
                 }
 
                 ++s_scheduledAdviseRetries;
-                if (s_scheduledAdviseRetries >= kMaxScheduledAdviseRetries)
-                {
-                    SetTaskbarVisualTreeInactive();
-                    SafeDebugLog(
-                        DBG_CRITICAL,
-                        L"[TaskbarCompat][TapSite] Advise не восстановился после %u отложенных попыток "
-                        L"(hr=0x%08X; Unadvise hr=0x%08X); таймерные повторы остановлены, "
-                        L"проверьте конфликт XAML Diagnostics / перезапустите Explorer",
-                        s_scheduledAdviseRetries,
-                        static_cast<unsigned>(hrAdvise),
-                        static_cast<unsigned>(hrUnadvise));
-                    ResolvePendingSessionIfStopping();
-                    return;
-                }
-
                 SafeDebugLog(
                     DBG_WARNING,
                     L"[TaskbarCompat][TapSite] Retry Advise failed hr=0x%08X; Unadvise hr=0x%08X — "
-                    L"retry %u/%u через %u мс",
+                    L"retry %u; следующий повтор через %u мс",
                     static_cast<unsigned>(hrAdvise),
                     static_cast<unsigned>(hrUnadvise),
                     s_scheduledAdviseRetries,
-                    kMaxScheduledAdviseRetries,
                     s_ixdeRetryDelayMs);
                 ResolvePendingSessionIfStopping();
                 if (!IsTapShutdownRequested())
