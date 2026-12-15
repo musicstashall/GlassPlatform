@@ -1112,7 +1112,7 @@ public sealed partial class MainWindow : Window
         await HostedDialogRevealAnimator.RevealAsync(DialogShadowRect).ConfigureAwait(true);
         UpdateHostedDialogSurfaceClip();
         ApplyHostedDialogBounds(liveResize: true);
-        _hostedDialogBackdropDismissEnabled = true;
+        _hostedDialogBackdropDismissEnabled = spec.AllowBackdropDismiss;
 
         _hostedDialogTcs = new TaskCompletionSource<HostedDialogResult>();
         var panelHiddenForProcedure = false;
@@ -1194,7 +1194,7 @@ public sealed partial class MainWindow : Window
         ApplyHostedDialogTheme();
         UpdateHostedDialogSurfaceClip();
         ApplyHostedDialogBounds(liveResize: true);
-        _hostedDialogBackdropDismissEnabled = true;
+        _hostedDialogBackdropDismissEnabled = spec.AllowBackdropDismiss;
 
         var result = await childTcs.Task.ConfigureAwait(true);
 

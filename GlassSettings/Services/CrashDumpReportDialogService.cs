@@ -312,6 +312,7 @@ internal static class CrashDumpReportDialogService
                 saveButton.IsEnabled = false;
                 sendButton.IsEnabled = false;
                 rebuildButton.IsEnabled = false;
+                hostContext?.SetPrimaryText(GlassSettingsResources.Get("Dialog_Cancel"));
                 bodyPanel.ResetScrollAndInvalidate();
                 hostContext?.UpdateMaxWidth(AnalyzingDialogMaxWidth);
                 HostedDialogService.RefreshDialogClip();
@@ -329,6 +330,7 @@ internal static class CrashDumpReportDialogService
                 progressPanel.Visibility = Visibility.Collapsed;
                 actionsBar.Visibility = Visibility.Visible;
                 rebuildButton.IsEnabled = canRebuild;
+                hostContext?.SetPrimaryText(GlassSettingsResources.Get("Dialog_Close"));
 
                 if (!result.Succeeded)
                 {
@@ -469,10 +471,11 @@ internal static class CrashDumpReportDialogService
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(bodyPanel),
                 Footer = new HostedDialogFooterSpec
                 {
-                    PrimaryButtonText = GlassSettingsResources.Get("Dialog_Close"),
+                    PrimaryButtonText = GlassSettingsResources.Get(isExistingMode ? "Dialog_Close" : "Dialog_Cancel"),
                     PrimaryButtonWidth = 104,
                     IsPrimaryEnabled = true,
                 },
+                AllowBackdropDismiss = false,
                 MinWidth = DialogMinWidth,
                 MaxWidth = isExistingMode ? ReportReadyDialogMaxWidth : AnalyzingDialogMaxWidth,
                 MaxHeight = DialogMaxHeight,

@@ -43,7 +43,7 @@ The fill mode is stored in `GlassSettings\WindowBusyOverlayMode` in the registry
 - By default (`HostedDialogSpec.ManageOverlay = true`), a centered chrome panel is shown over `WindowBusyOverlayService.Push(false)`. On Windows 11 the panel uses in-app Acrylic; on Windows 10 it uses translucent solid chrome that does not cover SWCA.
 - **Panel reveal:** opacity 0→1 over **250 ms** (`HostedDialogRevealAnimator` in `MainWindow.RunHostedDialogAsync`), consistently for all hosted dialogs.
 - The **close button** dismisses the dialog without a “Close” footer button.
-- Clicking the **curtain** outside the panel returns `Dismissed`, but only after the hosted panel has appeared.
+- Clicking the **curtain** outside the panel returns `Dismissed` after the hosted panel has appeared when `HostedDialogSpec.AllowBackdropDismiss` is `true` (default). Setting `AllowBackdropDismiss = false` disables backdrop-click dismissal (used by dialogs with long-running work or unsaved edits such as crash report generation/editing) while keeping footer buttons, the close button, and `Escape` active.
 - Footer: secondary (cancel) and primary buttons; button width **88 px**; separator above the footer bar.
 - Panel theme is resolved by `AppThemeVisualResolver` from the `AppTheme` registry setting.
 
