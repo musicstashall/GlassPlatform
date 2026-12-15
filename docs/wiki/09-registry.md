@@ -37,7 +37,7 @@ flowchart TB
 
 The UI offers ET 0–8 on Windows 11 and limits Windows 10 to 0–4. Root defaults are ET 6 on Windows 11 and ET 4 on Windows 10; popup defaults are ET 5 and ET 4, respectively. On Windows 10, explicitly configured ET 5–8 fall back to legacy Acrylic. On Windows 11, ET 6/8 fall back to Acrylic before build 22621. For ET 7, the legacy Mica attribute is written on builds 22001–22620 and `DWMWA_SYSTEMBACKDROP_TYPE` (`DWMSBT_MAINWINDOW`) from build 22621. Build 22000 matches neither Mica-attribute path and is not converted to Acrylic by the code. `GradientColor` is not used for ET 6–8 when a system backdrop is selected.
 
-`GradientColor` is stored as `AARRGGBB` and converted to the `ACCENT_POLICY` format for SWCA. Root effect and color can differ for active and inactive windows. `SeparateActiveInactive=1` enables separate values; `0` reads only `Root\\`. If unset, state-specific values enable automatic detection. In split mode, `Root\\Active` / `Root\\Inactive` takes precedence and missing values fall back to `Root\\`.
+`GradientColor` is stored as `AARRGGBB` and converted to the `ACCENT_POLICY` format for SWCA. Root effect and color can differ for active and inactive windows. `SeparateActiveInactive=1` enables separate values; `0` reads only `Root\\`. If unset, state-specific values enable automatic detection. In split mode, `Root\\Active` / `Root\\Inactive` takes precedence and missing values fall back to `Root\\`. `GlassDrawThemeConstantAlpha` uses the same state resolution and falls back to the default `255`; scope and rendering are described in [16](16-element-transparency).
 
 ## Root backdrop and OpenGlass
 
@@ -69,5 +69,30 @@ flowchart TD
 For a Windows 10 Explorer shell root, `ShouldPreserveWin10ExplorerChromeForOpenGlass` returns true when `RootBackdropMode=1` or the OpenGlass backdrop pipeline is active. SWCA setters and related clipping paths then return, while `RelinquishGlassRootToOpenGlass` clears Glass-owned animation/cache/tracking. This does **not** mean the DWM apply path skips reset: `OnRootDwmBackdropApplyImpl` continues to make DWM blur/frame calls on Windows 10 and marks successfully enabled Glass blur with `GlassPlatform.Win10DwmBlurApplied`. `OnRootDetach` disables only DWM blur carrying that marker; it does not reset OpenGlass margins or NC attributes.
 
 Animation settings `Root\\StateTintAnimation` and `Root\\StateTintAnimationDuration` control supported active/inactive tint transitions. The complete backdrop application matrix, Windows 10 clipping geometry, Acrylic kick, Windows 11 titlebar path, and animation flow are documented in [section 15](15-set-window-backdrop). For every registry key and its inheritance rules, see the [registry reference](https://github.com/musicstashall/GlassPlatform/blob/master/docs/registry.md).
+
+## Crash reporting and Windows notifications (`GlassSettings` & `Crashes`)
+
+Crash-dump report generation and Windows Notification Center integration are opt-in (off by default) and store their settings under `HKCU\Software\StanislavKa\GlassPlatform\GlassSettings` (validated by `Shared::RegistrySanity`), while dump location overrides live under `Crashes`:
+
+| Value | Type | Default | Description |
+|---|---|---|---|
+| `Crashes\DumpFolder` | `REG_SZ` / `REG_EXPAND_SZ` | `%LOCALAPPDATA%\GlassPlatform\Crashes` | Minidump directory override. Lookup order: `Crashes\DumpFolder` → `GlassPlatform\DumpFolder` → `HKCU\Software\Glass\CrashGuard\DumpFolder` → default path. |
+| `CrashReportEnabled` | `DWORD` | `0` | Master opt-in switch for crash report generation in `GlassSettings` and host auto-reporting (`HostCrashAutoReport`). |
+| `CrashReportAllowWinDbgDownload` | `DWORD` | `0` | Permits using installed Microsoft WinDbg (`cdb.exe`) for dump analysis. |
+| `CrashReportAllowSymbolDownload` | `DWORD` | `0` | Permits downloading Microsoft public symbols and SHA-256-verified `GlassSymbols-{x64,x86}.zip` PDB archives (matched by RSDS `GUID+Age`) into `%SystemDrive%\Symbols`. |
+| `CrashReportAutoGenerate` | `DWORD` | `0` | While `CrashReportEnabled=1`, instructs the platform host (`HostCrashAutoReport`) to automatically generate `<dump>.report.txt` in `%LOCALAPPDATA%\GlassPlatform\Reports` for new minidumps (excluding processes listed in `ignore.txt`). |
+| `CrashReportIncludeSystemInfo` | `DWORD` | `1` | Includes OS and installed product versions in crash reports. |
+| `CrashReportIncludeModules` | `DWORD` | `1` | Includes loaded modules and PDB RSDS identifiers in crash reports. |
+| `CrashReportIncludeExtendedContext` | `DWORD` | `1` | Includes `MINIDUMP_USER_STREAM` `0x474C0001` (`GlassCrashSnapshotV1`), unloaded modules, hook/overlay hints, `.managed.log`, and raw stack `CALL` candidates. |
+| `CrashReportRedactUserPaths` | `DWORD` | `1` | Redacts `%USERPROFILE%` and `\Users\<name>\` segments in generated reports. |
+| `WindowsNotificationsEnabled` | `DWORD` | `0` | Enables Windows Notification Center toast notifications for auto-generated crash reports and pending product updates (`GlassPlatform`, `OpenGlass`, `SecureUxTheme`), and allows `HostCrashAutoReport` to trigger background update checks according to `UpdateCheckInterval`. |
+| `GlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `GlassPlatform` version already notified via Windows toast. |
+| `OpenGlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `OpenGlass` update identity already notified via Windows toast. |
+| `SecureUxThemeUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `SecureUxTheme` version already notified via Windows toast. |
+
+For unpackaged WinUI 3 toast activation, `GlassSettings` (`WindowsNotificationService`) also registers two per-user keys under `HKCU\Software\Classes\`:
+
+- `AppUserModelId\StanislavKa.GlassPlatform.Settings` (`DisplayName`, `IconBackgroundColor`, `IconUri`)
+- `glassplatform-settings` (`(Default)`, `URL Protocol`, `shell\open\command` → `"<GlassSettings.exe>" --uri "%1"`)
 
 Source: [docs.html · section 09](https://glass-platform.ru/docs.html) · ← [08](08-ipc) · → [10](10-unload)
