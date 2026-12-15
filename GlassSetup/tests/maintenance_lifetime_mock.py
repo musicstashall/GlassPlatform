@@ -64,7 +64,6 @@ int main(){using namespace GlassMaintenanceLifetime;
  reset();fileProduct=true;assert(!RetireUnused());fileProduct=false;rootsKnown=false;assert(!RetireUnused());rootsKnown=true;
  reset();officialProduct=true;assert(!RetireUnused());officialProduct=false;
  reset();sutOnly=true;assert(HasProducts()&&!HasProducts(false));assert(!RetireUnused());sutOnly=false;
- reset();symbolsOnly=true;assert(!RetireUnused());symbolsOnly=false;
  reset();registration=0;assert(!RetireUnused()&&files.count(L"root\\Installer\\Active"));
  registration=5;assert(!RetireUnused()); // Incomplete registration discovery is not absence.
  reset();busy=true;assert(!RetireUnused()&&files.count(L"root\\Installer\\Active"));

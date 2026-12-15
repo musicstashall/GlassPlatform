@@ -50,20 +50,19 @@ int main() {
     assert(Parse(good.dump(),out,error) && error.empty() && out.setup->downloadable);
     for(const auto& product:out.products) assert(product && product->downloadable);
     static_assert(PreparedIndex(Product::OpenGlass)==4);
-    static_assert(PreparedIndex(Product::Symbols64)==6&&PreparedIndex(Product::Symbols32)==7);
-    auto preSymbols=good;preSymbols["products"].erase(6);preSymbols["products"].erase(5);
-    assert(Parse(preSymbols.dump(),out,error)&&!out.products[5]&&!out.products[6]&&out.products[4]);
-    for(auto i:{5u,6u}) {
-        auto symbolsOnly=json{{"products",json::array({good["products"][i]})}};
-        assert(Parse(symbolsOnly.dump(),out,error)&&out.products[i]);
-        symbolsOnly["products"][0]["file"]="Glass-x64.msi";
-        assert(!Parse(symbolsOnly.dump(),out,error));
-    }
-    // Discontinued openglassResources entries in older remote catalogs are ignored safely.
+    // Discontinued openglassResources and symbols64/symbols32 entries in older remote catalogs are ignored safely.
     auto legacyCatalog=good;
     auto legacyAsset=MakeAsset("OpenGlassResources-x64.msi");legacyAsset["id"]="openglassResources";
+    auto legacySym64=MakeAsset("GlassSymbols-x64.msi");legacySym64["id"]="symbols64";
+    auto legacySym32=MakeAsset("GlassSymbols-x86.msi");legacySym32["id"]="symbols32";
     legacyCatalog["products"].push_back(legacyAsset);
+    legacyCatalog["products"].push_back(legacySym64);
+    legacyCatalog["products"].push_back(legacySym32);
     assert(Parse(legacyCatalog.dump(),out,error));
+    // Top-level symbols.{x64,x86} ZIP archives for on-demand crash dump analysis are ignored safely by Setup's MSI catalog.
+    auto withSymbols=good;
+    withSymbols["symbols"]={{"x64",MakeAsset("GlassSymbols-x64.zip")},{"x86",MakeAsset("GlassSymbols-x86.zip")}};
+    assert(Parse(withSymbols.dump(),out,error) && error.empty());
     assert(Parse(good.dump(),out,error));
     // A partial product release may link to a different release tag and version.
     auto partial=good;partial["products"][3]["version"]="2.0.0.5";

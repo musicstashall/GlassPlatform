@@ -29,6 +29,9 @@ internal static class GlassSupportLinks
     /// <summary>Якорь раздела поддержки проекта (донаты).</summary>
     public const string Support = "https://glass-platform.ru/#support";
 
+    /// <summary>Якорь списка изменений (changelog) на сайте проекта.</summary>
+    public const string Changelog = "https://glass-platform.ru/#changelog";
+
     public const string DonateOzon = "https://finance.ozon.ru/apps/sbp/ozonbankpay/019cbe0a-e2a6-7e6f-9761-cc7515ce4d2d";
 
     public const string DonateYouMoney = "https://yoomoney.ru/to/4100117452955847";

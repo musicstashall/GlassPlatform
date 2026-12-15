@@ -5,6 +5,7 @@
 #include "InstallSupport/GlassMaintenanceCache.h"
 #include "InstallSupport/GlassDownloadCache.h"
 #include "InstallSupport/GlassLegacyResourcesCleanup.h"
+#include "InstallSupport/GlassLegacySymbolsCleanup.h"
 #include "InstallSupport/GlassPackageAcquisition.h"
 #include "InstallEngine.h"
 #include "InstallSupport/GlassMaintenanceLifetime.h"
@@ -695,8 +696,9 @@ DWORD WINAPI InstallEngine::WorkerThread(LPVOID p) noexcept {
         InstallLog::LineFormat(L"Incomplete mixed plan: recovery snapshot retained at %s",self->rollbackSession_.workspaceDir.c_str());
     }
     if (self->succeeded_) {
-        // Retire discontinued OpenGlassResources-x64 MSI & cached MSI files on any committed plan.
+        // Retire discontinued OpenGlassResources-x64 and GlassSymbols-{x64,x86} MSIs & cached MSI files on any committed plan.
         (void)GlassLegacyResourcesCleanup::Run();
+        (void)GlassLegacySymbolsCleanup::Run();
         ClearPlatformWindowsBuild(self->selection_.Removes(0), self->selection_.Removes(1));
     }
     if (self->succeeded_ && (self->selection_.platform64 || self->selection_.platform32)) {
@@ -1441,9 +1443,7 @@ bool InstallEngine::ExtractPayload(HINSTANCE instance) noexcept {
         {Product::Platform32,selection_.platform32},
         {Product::Settings64,selection_.Settings64(os64)},
         {Product::Settings32,selection_.Settings32(os64)},
-        {Product::OpenGlass,os64&&selection_.openGlass},
-        {Product::Symbols64,os64&&selection_.symbols64},
-        {Product::Symbols32,selection_.symbols32}
+        {Product::OpenGlass,os64&&selection_.openGlass}
     };
     int total=0,done=0;
     for(const auto& p:packages)if(p.selected)++total;
@@ -1500,8 +1500,6 @@ bool InstallEngine::RecheckRelatedProducts(const wchar_t* productCode) noexcept 
         {GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5030}"},
         {GlassInstallMsi::kProductSettingsX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5040}"},
         {GlassInstallMsi::kProductSettingsX86,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5050}"},
-        {GlassInstallMsi::kProductSymbolsX64,nullptr,L"{9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1}"},
-        {GlassInstallMsi::kProductSymbolsX86,nullptr,L"{A9267E94-E60C-4537-B658-5A13E37DA8BE}"},
         {GlassInstallMsi::kProductSecureUxThemeX64,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5080}"},
         {GlassInstallMsi::kProductSecureUxThemeX86,nullptr,L"{B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5090}"},
     };
@@ -1967,8 +1965,6 @@ bool InstallEngine::BuildExecutionPlan() noexcept {
             {P::Product::Platform32,GlassInstallMsi::kProductPlatformX86,GlassInstallMsi::kLegacyPlatformX86,L"Glass-x86.msi",selection_.platform32,&report.x86},
             {P::Product::Settings64,GlassInstallMsi::kProductSettingsX64,nullptr,L"GlassSettings-x64.msi",selection_.Settings64(scanNativeX64_),&report.settings64},
             {P::Product::Settings32,GlassInstallMsi::kProductSettingsX86,nullptr,L"GlassSettings-x86.msi",selection_.Settings32(scanNativeX64_),&report.settings32},
-            {P::Product::Symbols64,GlassInstallMsi::kProductSymbolsX64,nullptr,L"GlassSymbols-x64.msi",selection_.symbols64,&report.symbols64},
-            {P::Product::Symbols32,GlassInstallMsi::kProductSymbolsX86,nullptr,L"GlassSymbols-x86.msi",selection_.symbols32,&report.symbols32},
             {P::Product::OpenGlass,GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyOpenGlass,L"OpenGlass-x64.msi",selection_.openGlass,&report.og}
         };
         std::array<P::Facts,P::kProductCount> facts{};
@@ -2155,7 +2151,7 @@ bool InstallEngine::PrepareFullRemovalCleanup() noexcept {
     try {
         unsigned installed=0;
         const wchar_t* codes[]={GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
-            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86,GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86};
+            GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductOpenGlass,nullptr,GlassInstallMsi::kProductSettingsX86};
         for(unsigned i=0;i<std::size(codes);++i)if(codes[i]&&GlassInstallMsi::IsProductInstalled(codes[i]))installed|=1u<<i;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX64))installed|=1;
         if(GlassInstallMsi::IsProductInstalled(GlassInstallMsi::kLegacyPlatformX86))installed|=2;
@@ -2248,8 +2244,6 @@ bool InstallEngine::RemoveManagedProduct(GlassProductPlan::Product product) noex
     case P::Product::Platform64:current=GlassInstallMsi::kProductPlatformX64;legacy=GlassInstallMsi::kLegacyPlatformX64;title=L"Platform x64";break;
     case P::Product::Platform32:current=GlassInstallMsi::kProductPlatformX86;legacy=GlassInstallMsi::kLegacyPlatformX86;title=L"Platform x86";break;
     case P::Product::Settings64:current=GlassInstallMsi::kProductSettingsX64;title=L"GlassSettings x64";break;
-    case P::Product::Symbols64:current=GlassInstallMsi::kProductSymbolsX64;title=L"Glass Platform Symbols x64";break;
-    case P::Product::Symbols32:current=GlassInstallMsi::kProductSymbolsX86;title=L"Glass Platform Symbols x86";break;
     case P::Product::Settings32:current=GlassInstallMsi::kProductSettingsX86;title=L"GlassSettings x86";break;
     case P::Product::OpenGlass:current=GlassInstallMsi::kProductOpenGlass;legacy=GlassInstallMsi::kLegacyOpenGlass;title=L"OpenGlass";break;
     default:return false;
@@ -2351,8 +2345,6 @@ bool InstallEngine::RunMsiSequence() noexcept {
     plan.rows[P::Index(P::Product::SecureUxTheme)].action=P::Action::Keep;
     for(auto product:GlassMaintenanceExecutor::kInstallOrder) {
         if(!P::IsMutation(plan.rows[P::Index(product)].action))continue;
-        if(product==P::Product::Symbols64)steps.push_back({product,L"GlassSymbols-x64.msi",x64Dir_,L"Glass Platform Symbols x64"});
-        if(product==P::Product::Symbols32)steps.push_back({product,L"GlassSymbols-x86.msi",x86Dir_,L"Glass Platform Symbols x86"});
         if(product==P::Product::Platform64)steps.push_back({P::Product::Platform64,L"Glass-x64.msi",x64Dir_,labels_.platform64});
         if(product==P::Product::Platform32)steps.push_back({P::Product::Platform32,L"Glass-x86.msi",x86Dir_,labels_.platform32});
     }
@@ -2608,14 +2600,15 @@ bool InstallEngine::EnsureOpenGlassBeforePlatform() noexcept {
 void InstallEngine::LaunchSelectedProducts() noexcept {
     const bool is64 = scanNativeX64_;
     const bool ru=PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_RUSSIAN;
-    // Retire legacy OpenGlassResources-x64 BEFORE Publish() so RetainReferencedSources
-    // never copies it into Retained and Current is built without it.
+    // Retire legacy OpenGlassResources-x64 and GlassSymbols-{x64,x86} BEFORE Publish()
+    // so RetainReferencedSources never copies them into Retained and Current is built without them.
     (void)GlassLegacyResourcesCleanup::Run();
+    (void)GlassLegacySymbolsCleanup::Run();
     if(GlassProducts::HasPackageApply(selection_)) {
         // Publish the actual acquired sources, not stale embedded packages. Keep
         // sources for unmodified installed products in Current across partial updates.
         const wchar_t* names[]={L"Glass-x64.msi",L"Glass-x86.msi",L"GlassSettings-x64.msi",
-            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi",L"GlassSymbols-x64.msi",L"GlassSymbols-x86.msi"};
+            L"GlassSettings-x86.msi",is64?L"SecureUxTheme_x64.msi":L"SecureUxTheme_x86.msi"};
         std::vector<std::wstring> sources;
         sources.reserve(std::size(names));
         for(const auto* name:names) {
@@ -2624,7 +2617,7 @@ void InstallEngine::LaunchSelectedProducts() noexcept {
                 acquired:GlassMaintenanceCache::CurrentFile(name));
         }
         std::vector<GlassMaintenanceCache::Blob> cacheBlobs;
-        constexpr unsigned sourceRows[]={0,1,2,5,4,6,7};
+        constexpr unsigned sourceRows[]={0,1,2,5,4};
         for(std::size_t i=0;i<std::size(names);++i)if(!sources[i].empty() && !selection_.Removes(sourceRows[i]))
             cacheBlobs.push_back({0,names[i],sources[i].c_str(),sources[i]==tempDir_+L"\\"+names[i]});
         std::wstring cacheFailure;
@@ -3062,7 +3055,7 @@ bool InstallEngine::UndoCleanInstall() noexcept {
         // A failed MSI can leave an unexpected registration that was never
         // recorded as successfully installed. Do not call a partial cleanup a
         // successful clean rollback or guess which product owns it.
-        const wchar_t* known[]={GlassInstallMsi::kProductSymbolsX64,GlassInstallMsi::kProductSymbolsX86,GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
+        const wchar_t* known[]={GlassInstallMsi::kProductPlatformX64,GlassInstallMsi::kProductPlatformX86,
             GlassInstallMsi::kProductSettingsX64,GlassInstallMsi::kProductSettingsX86,
             GlassInstallMsi::kProductSecureUxThemeX64,GlassInstallMsi::kProductSecureUxThemeX86,
             GlassInstallMsi::kProductOpenGlass,GlassInstallMsi::kLegacyPlatformX64,

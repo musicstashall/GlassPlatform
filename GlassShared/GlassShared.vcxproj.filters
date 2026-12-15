@@ -268,6 +268,9 @@
     <ClInclude Include="include\InjectProcessMap.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\GlassCrashUserStream.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\InjectModuleScan.h">
       <Filter>include</Filter>
     </ClInclude>

@@ -35,7 +35,6 @@ struct Selection {
     bool openGlass = true;
     // Optional SecureUxTheme product selection (per-machine MSI).
     bool secureUxTheme = false;
-    bool symbols64 = false, symbols32 = false; // Explicit opt-in; never fresh-install recommendations.
     // Explicit original-MSI removal, not an unchecked install selection.
     bool secureUxThemeRemove = false;
     // Explicit interactive risk acceptance; valid only while BOTH Settings MSI
@@ -44,7 +43,7 @@ struct Selection {
     // Same row indices as GlassProductPlan::Product. SUT has its separate protocol.
     std::uint32_t removeMask = 0;
     constexpr bool Removes(unsigned row) const noexcept { return (removeMask & (1u<<row))!=0; }
-    static constexpr std::uint32_t kManagedRemovalMask = 0xEFu;
+    static constexpr std::uint32_t kManagedRemovalMask = 0x2Fu;
     // Windows 11 certificate page: the user chose to add the author certificate
     // (signer of GlassShellSparse.msix) to LocalMachine\TrustedPeople so the
     // compact menu can be registered. Off when the page was not shown.
@@ -65,13 +64,13 @@ struct Selection {
 
 // Temporary official-EXE lane: reject unsupported combinations before mutation.
 constexpr bool StandaloneOpenGlassApply(const Selection& s,bool forceClean,bool os64) noexcept {
-    return !s.symbols64&&!s.symbols32&&os64&&s.openGlass&&!s.platform64&&!s.platform32&&!s.glassSettings&&
+    return os64&&s.openGlass&&!s.platform64&&!s.platform32&&!s.glassSettings&&
         !s.settings64&&!s.settings32&&!s.secureUxTheme&&!s.secureUxThemeRemove&&
         !s.removeMask&&!s.cleanupUserData&&!s.trustSigner&&!forceClean;
 }
 
 constexpr bool StandaloneOpenGlassRemoval(const Selection& s,bool forceClean,bool os64) noexcept {
-    return !s.symbols64&&!s.symbols32&&os64&&!s.openGlass&&s.removeMask==(1u<<3)&&!s.platform64&&!s.platform32&&
+    return os64&&!s.openGlass&&s.removeMask==(1u<<3)&&!s.platform64&&!s.platform32&&
         !s.glassSettings&&!s.settings64&&!s.settings32&&!s.secureUxTheme&&!s.secureUxThemeRemove&&
         !s.cleanupUserData&&!s.trustSigner&&!forceClean;
 }
@@ -80,13 +79,13 @@ constexpr bool StandaloneOpenGlassRemoval(const Selection& s,bool forceClean,boo
 // SecureUxTheme commits inside the managed worker; OG follows.
 // Later vendor failure retains committed managed/SUT changes (no global rollback).
 constexpr bool MixedOpenGlassApply(const Selection& s,bool forceClean,bool os64) noexcept {
-    return os64&&s.openGlass&&(s.symbols64||s.symbols32||s.platform64||s.platform32||s.Settings64(os64)||s.Settings32(os64)||s.secureUxTheme||s.secureUxThemeRemove)&&
+    return os64&&s.openGlass&&(s.platform64||s.platform32||s.Settings64(os64)||s.Settings32(os64)||s.secureUxTheme||s.secureUxThemeRemove)&&
         !s.removeMask&&!s.cleanupUserData&&!forceClean;
 }
 
 // Managed apply can precede official OG removal just as it precedes OG apply.
 constexpr bool MixedOpenGlassRemoval(const Selection& s,bool forceClean,bool os64) noexcept {
-    return !s.symbols64&&!s.symbols32&&os64&&!s.openGlass&&s.Removes(3)&&
+    return os64&&!s.openGlass&&s.Removes(3)&&
         !(s.removeMask&~Selection::kManagedRemovalMask)&&
         (s.platform64||s.platform32||s.Settings64(os64)||s.Settings32(os64)||
          (s.removeMask&~8u)||s.secureUxThemeRemove)&&
@@ -96,7 +95,7 @@ constexpr bool MixedOpenGlassRemoval(const Selection& s,bool forceClean,bool os6
 // Pure managed removal needs the installed MSI baseline, not new release media.
 constexpr bool OnlyManagedRemoval(const Selection& choice) noexcept {
     return choice.removeMask && !choice.secureUxTheme && !choice.secureUxThemeRemove &&
-        !choice.platform64 && !choice.platform32 && !choice.openGlass && !choice.symbols64&&!choice.symbols32 &&
+        !choice.platform64 && !choice.platform32 && !choice.openGlass &&
         !choice.glassSettings && !choice.settings64 && !choice.settings32;
 }
 
@@ -104,7 +103,7 @@ constexpr bool OnlyManagedRemoval(const Selection& choice) noexcept {
 // is separately authorized and may reset the current user style).
 constexpr bool OnlySecureUxThemeRemoval(const Selection& choice) noexcept {
     return !choice.removeMask && choice.secureUxThemeRemove && !choice.secureUxTheme &&
-        !choice.platform64 && !choice.platform32 && !choice.openGlass && !choice.symbols64&&!choice.symbols32 &&
+        !choice.platform64 && !choice.platform32 && !choice.openGlass &&
         !choice.glassSettings && !choice.settings64 && !choice.settings32;
 }
 
@@ -120,7 +119,7 @@ constexpr bool PlatformCleanupSelected(const Selection& choice,unsigned installe
 constexpr bool FullRemovalSelected(const Selection& choice,unsigned installedMask,bool vendorInstalled) noexcept {
     const bool removalOnly=(choice.removeMask||choice.secureUxThemeRemove)&&
         !choice.secureUxTheme&&!choice.platform64&&!choice.platform32&&!choice.openGlass&&
-        !choice.symbols64&&!choice.symbols32&&!choice.glassSettings&&!choice.settings64&&!choice.settings32;
+        !choice.glassSettings&&!choice.settings64&&!choice.settings32;
     // Glass data can be reviewed when all Glass products are removed even if
     // original SUT is retained. Its own registration/configuration is not ours.
     return removalOnly&&((installedMask&&(choice.removeMask&installedMask)==installedMask)||
@@ -144,7 +143,7 @@ constexpr bool ShouldStartOpenGlass(const OpenGlassStartupState& startup) noexce
 
 // Removal has no new media/controller to publish. Keep the running cache intact.
 constexpr bool HasPackageApply(const Selection& s) noexcept {
-    return s.platform64||s.platform32||s.glassSettings||s.settings64||s.settings32||s.openGlass||s.secureUxTheme||s.symbols64||s.symbols32;
+    return s.platform64||s.platform32||s.glassSettings||s.settings64||s.settings32||s.openGlass||s.secureUxTheme;
 }
 // Only an explicitly selected startup-capable product owns the launch page.
 // Restoring a previously running, temporarily stopped retained host is part of
@@ -183,8 +182,6 @@ constexpr InstallAction ActionForCondition(bool selected, ProductCondition condi
 
 // Installed health is information, not consent to mutate. Repair/update must
 // be chosen explicitly, including a fresh install.
-constexpr bool SymbolsUpdateOffer(bool installed, bool newer) noexcept { return installed && newer; }
-
 constexpr bool DefaultSelectedFor(ProductCondition condition, bool maintenance = false) noexcept {
     (void)condition;(void)maintenance;
     return false;
@@ -195,7 +192,6 @@ constexpr Selection NormalizeInstall(Selection choice, bool os64) noexcept {
     // продукт остаётся снятым (Setup его не трогает), а её обязательность держит
     // замок карточки, когда по ней нужна обработка (установка/обновление/ремонт).
     if (!os64) {
-        choice.symbols64 = false;
         choice.platform64 = false;
         choice.openGlass = false;
     }
@@ -204,8 +200,6 @@ constexpr Selection NormalizeInstall(Selection choice, bool os64) noexcept {
 }
 
 constexpr Selection NormalizeRemoval(Selection choice, Selection installed, bool os64) noexcept {
-    choice.symbols64 = os64 && choice.symbols64 && installed.symbols64;
-    choice.symbols32 = choice.symbols32 && installed.symbols32;
     choice.platform64 = os64 && choice.platform64 && installed.platform64;
     choice.platform32 = choice.platform32 && installed.platform32;
     choice.glassSettings = choice.glassSettings && installed.glassSettings;

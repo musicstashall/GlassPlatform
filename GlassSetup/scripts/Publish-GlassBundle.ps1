@@ -98,7 +98,9 @@ Write-Host "Выбрана версия комплекта: $BuildNumber"
 $tag = "v$BuildNumber"
 $version = [version]$BuildNumber
 $directory = (Resolve-Path -LiteralPath $PackageDirectory).ProviderPath
-$files = @('Glass-x64.msi', 'Glass-x86.msi', 'GlassSettings-x64.msi', 'GlassSettings-x86.msi', 'GlassSymbols-x64.msi', 'GlassSymbols-x86.msi', 'GlassSetup.exe')
+$signedFiles = @('Glass-x64.msi', 'Glass-x86.msi', 'GlassSettings-x64.msi', 'GlassSettings-x86.msi', 'GlassSetup.exe')
+$symbolFiles = @('GlassSymbols-x64.zip', 'GlassSymbols-x86.zip')
+$files = @($signedFiles) + @($symbolFiles)
 $paths = @($files | ForEach-Object { Join-Path $directory $_ })
 foreach ($path in $paths) {
     $item = Get-Item -LiteralPath $path
@@ -174,22 +176,29 @@ try {
     # Snapshot artifacts so a concurrent local rebuild cannot change uploaded bytes.
     foreach ($path in $paths) { Copy-Item -LiteralPath $path -Destination $work }
     $snapshotPaths = @($files | ForEach-Object { Join-Path $work $_ })
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Shared\scripts\Invoke-GlassSign.ps1') -Mode Verify -Policy Require -Thumbprint $thumbprint -RequireFiles -Paths ($snapshotPaths -join ';')
+    $signedSnapshotPaths = @($signedFiles | ForEach-Object { Join-Path $work $_ })
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $root 'Shared\scripts\Invoke-GlassSign.ps1') -Mode Verify -Policy Require -Thumbprint $thumbprint -RequireFiles -Paths ($signedSnapshotPaths -join ';')
     if ($LASTEXITCODE -ne 0) { throw 'Проверка подписей не пройдена.' }
     $manifestPath = Join-Path $work 'version.json'
     # Isolate Windows Installer COM handles: process exit releases MSI locks before cleanup.
     # -File cannot marshal the Products array on Windows PowerShell 5.1. Use an
     # encoded command with escaped literals (also handles spaces/apostrophes in paths).
     $catalogScript = Join-Path $PSScriptRoot 'New-ReleaseCatalog.ps1'
-    $catalogCommand = "& '{0}' -PackageDirectory '{1}' -ReleaseTag '{2}' -Products @('platform64','platform32','settings64','settings32','symbols64','symbols32') -IncludeSetup -OutputPath '{3}'" -f $catalogScript.Replace("'", "''"), $work.Replace("'", "''"), $tag.Replace("'", "''"), $manifestPath.Replace("'", "''")
+    $catalogCommand = "& '{0}' -PackageDirectory '{1}' -ReleaseTag '{2}' -Products @('platform64','platform32','settings64','settings32') -IncludeSetup -IncludeSymbols -OutputPath '{3}'" -f $catalogScript.Replace("'", "''"), $work.Replace("'", "''"), $tag.Replace("'", "''"), $manifestPath.Replace("'", "''")
     $catalogCommand = '$ErrorActionPreference = "Stop"; ' + $catalogCommand
     $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($catalogCommand))
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encodedCommand
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось сформировать каталог релиза.' }
     $catalog = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    foreach ($id in @('platform64','platform32','settings64','settings32','symbols64','symbols32')) {
+    foreach ($id in @('platform64','platform32','settings64','settings32')) {
         $product = @($catalog.products | Where-Object { $_.id -eq $id })
         if ($product.Count -ne 1 -or [version]$product[0].version -ne $version) { throw "Версия MSI не совпадает с версией комплекта: $id и $BuildNumber." }
+    }
+    foreach ($arch in @('x64','x86')) {
+        $symAsset = $catalog.symbols.$arch
+        if ($null -eq $symAsset -or [version]$symAsset.version -ne $version) {
+            throw "Версия архива символов не совпадает с версией комплекта: $arch и $BuildNumber."
+        }
     }
     $notesPath = Join-Path $work 'notes.md'
     [IO.File]::WriteAllText($notesPath, $notes, [Text.UTF8Encoding]::new($false))

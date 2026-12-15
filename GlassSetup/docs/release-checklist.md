@@ -16,10 +16,16 @@ a new catalog.
       GlassSetup (C++ projects Release|Win32, solution-target mapping x86). Package
       the current Unins.
 - [ ] In `Build/GlassSetup/Release`: `GlassSetup.exe`, `Glass-x64.msi`,
-      `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi` (plus
-      `GlassSymbols-x64.msi` and `GlassSymbols-x86.msi` when publishing symbols).
-      There is no custom OpenGlass MSI or `OpenGlassResources-x64.msi` anymore;
-      visual resources live in `Resources/` with `Resources/catalog.json`.
+      `Glass-x86.msi`, `GlassSettings-x64.msi`, `GlassSettings-x86.msi`,
+      `GlassSymbols-x64.zip`, `GlassSymbols-x86.zip`.
+      There is no custom OpenGlass MSI, `OpenGlassResources-x64.msi`, or
+      `GlassSymbols-x64/x86.msi` anymore; visual resources live in `Resources/`
+      with `Resources/catalog.json`. Verified full PDBs for the 6 platform modules
+      plus `GlassSettings.Native.dll` are packaged into `GlassSymbols-{x64,x86}.zip`,
+      indexed in `version.json` under `symbols.{x64,x86}`, and fetched on demand into
+      `%SystemDrive%\Symbols` during crash-dump analysis (with offline developer
+      resolution available via `contributing/tools/Resolve-CrashReport.ps1` on
+      Windows and `contributing/tools/resolve_crash_report.py` cross-platform).
 - [ ] OG is the separate official `OpenGlassSetup.Signed.exe` from the upstream
       release; SUT is a separate official upstream MSI. Do not re-sign or include
       them in the first-party product catalog. VC++/WebView2 prerequisites use
@@ -28,7 +34,7 @@ a new catalog.
 ## 2. Signing and portable regression checks
 
 - [ ] Sign current first-party PEs, Unins, Setup, shell MSIX, and all first-party
-      MSIs (`Glass-x64/x86`, `GlassSettings-x64/x86`, `GlassSymbols-x64/x86`).
+      MSIs (`Glass-x64/x86`, `GlassSettings-x64/x86`).
       Run `Shared/scripts/Test-GlassSignatures.ps1`.
 - [ ] Check the certificate thumbprint against [docs/signing.md](../../docs/signing.md),
       signature integrity, and expiration. A matching CN alone is not proof.
@@ -55,13 +61,12 @@ Upload order, partial updates, and release notes are described in
 - [ ] Generate the catalog **from the final signed files of one build**:
 
 ```powershell
-.\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag <release-tag> -IncludeSetup `
-  -Products platform64,platform32,settings64,settings32,symbols64,symbols32
+.\GlassSetup\scripts\New-ReleaseCatalog.ps1 -ReleaseTag <release-tag> -IncludeSetup -IncludeSymbols `
+  -Products platform64,platform32,settings64,settings32
 ```
 
 - [ ] Check the product entries, Setup version, exact filenames, SHA-256,
-      sizes, and allowlisted URLs. Symbols must be specified explicitly: default
-      Products contains four. Do not combine `version.json` from a new build with
+      sizes, and allowlisted URLs. Do not combine `version.json` from a new build with
       MSIs from an earlier one.
 - [ ] Upload the first-party MSIs and Setup, then `version.json` last. For partial
       publication use `-BaseManifest` and retain the other entries. Do not upload an

@@ -1,6 +1,7 @@
 #include "CompatPch.h"
 #include <GlassStop.h>
 #include "CrashGuard.h"
+#include "HostCrashAutoReport.h"
 #include "HostShellWatchdog.h"
 
 #include <atomic>
@@ -32,6 +33,10 @@ namespace
 
     void SignalPlatformStopBothArch() noexcept
     {
+        // Перед остановкой платформы из-за серии падений Explorer отправляем
+        // все свежие необработанные минидампы на фоновую генерацию отчёта.
+        GlassCompat::HostFlushCrashAutoReportOnStop();
+
         for (const auto arch : { Shared::GlassStop::PlatformArch::X64,
                                  Shared::GlassStop::PlatformArch::X86 })
         {

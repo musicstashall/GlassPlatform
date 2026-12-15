@@ -2,9 +2,10 @@
 param(
     [string]$PackageDirectory = '',
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_.-]{1,128}$')][string]$ReleaseTag,
-    [ValidateSet('platform64','platform32','settings64','settings32','symbols64','symbols32')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
+    [ValidateSet('platform64','platform32','settings64','settings32')][string[]]$Products = @('platform64','platform32','settings64','settings32'),
     [string]$BaseManifest,
     [switch]$IncludeSetup,
+    [switch]$IncludeSymbols,
     [string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
@@ -22,8 +23,7 @@ $directory = [IO.Path]::GetFullPath($PackageDirectory)
 if (-not $OutputPath) { $OutputPath = Join-Path $directory 'version.json' }
 $files = @{
     platform64='Glass-x64.msi'; platform32='Glass-x86.msi'; settings64='GlassSettings-x64.msi';
-    settings32='GlassSettings-x86.msi';
-    symbols64='GlassSymbols-x64.msi'; symbols32='GlassSymbols-x86.msi'
+    settings32='GlassSettings-x86.msi'
 }
 $upgradeSuffix = @{platform64='5010';platform32='5020';settings64='5040';settings32='5050'}
 function ConvertTo-ComArguments([object[]]$Arguments) {
@@ -87,13 +87,11 @@ foreach ($id in $Products) {
         $properties[$name] = Read-Com $row 'StringData' @(1)
         Invoke-Com $view 'Close' @() | Out-Null
     }
-    $expectedUpgrade = if ($id -eq 'symbols64') { '9B25EDB6-09AE-48C1-AB39-ED8EB9CCB0A1' } elseif ($id -eq 'symbols32') { 'A9267E94-E60C-4537-B658-5A13E37DA8BE' } else { 'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F' + $upgradeSuffix[$id] }
-    if ($id -eq 'symbols64' -and [guid]$properties.ProductCode -ne [guid]'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5078') { throw "Unexpected Symbols x64 ProductCode: $path" }
-    if ($id -eq 'symbols32' -and [guid]$properties.ProductCode -ne [guid]'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F5079') { throw "Unexpected Symbols x86 ProductCode: $path" }
+    $expectedUpgrade = 'B5E8F3A1-4C2D-4E5F-9A0B-1C2D3E4F' + $upgradeSuffix[$id]
     if ([guid]$properties.UpgradeCode -ne [guid]$expectedUpgrade) { throw "Unexpected UpgradeCode: $path" }
     $summary = Read-Com $db 'SummaryInformation' @(0)
     $template = [string](Read-Com $summary 'Property' @(7))
-    $expectedArch = if ($id -in @('platform32','settings32','symbols32')) {'Intel'} else {'x64'}
+    $expectedArch = if ($id -in @('platform32','settings32')) {'Intel'} else {'x64'}
     if ($template.Split(';')[0] -ne $expectedArch) { throw "Unexpected MSI architecture: $path ($template)" }
     $asset = New-Asset $files[$id] $properties.ProductVersion
     if ($id -in @('settings64','settings32')) {
@@ -129,6 +127,52 @@ if ($IncludeSetup) {
     if ($version -eq '0.0.0.0') { throw 'Setup numeric FileVersion is missing or zero' }
     $catalog['setupPackage'] = New-Asset 'GlassSetup.exe' $version
     $catalog['setup'] = $version
+}
+if ($IncludeSymbols) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $requiredPdbs = @(
+        'GlassCompat.pdb', 'GlassCore.pdb', 'WndCompat.pdb',
+        'ExplorerCompat.pdb', 'TaskbarCompat.pdb', 'UICompat.pdb',
+        'GlassSettings.Native.pdb'
+    )
+    $symbolsSection = [ordered]@{}
+    foreach ($arch in @('x64', 'x86')) {
+        $zipFile = "GlassSymbols-$arch.zip"
+        $zipPath = Join-Path $directory $zipFile
+        $info = Get-Item -LiteralPath $zipPath
+        if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -lt 512 -or $info.Length -gt 256MB) {
+            throw "Invalid symbol archive file: $zipPath"
+        }
+        $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+        try {
+            $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+            foreach ($name in $entryNames) {
+                if ($name.Contains('/') -or $name.Contains('\') -or $name.Contains('..')) {
+                    throw "Unexpected nested path in ${zipFile}: $name"
+                }
+            }
+            $manifestEntry = $archive.GetEntry('symbols-manifest.json')
+            if ($null -eq $manifestEntry) { throw "Missing symbols-manifest.json in $zipPath" }
+            $reader = New-Object IO.StreamReader($manifestEntry.Open(), [Text.UTF8Encoding]::new($false, $true))
+            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($manifest.schemaVersion -ne 1 -or $manifest.architecture -cne $arch) {
+                throw "Invalid symbols-manifest.json metadata in $zipPath"
+            }
+            $symVersion = [string]$manifest.version
+            Test-Version $symVersion
+            foreach ($pdb in $requiredPdbs) {
+                if ($pdb -notin $entryNames) { throw "Missing required PDB $pdb in $zipPath" }
+            }
+            foreach ($forbidden in @('GlassShellExt.pdb', 'GlassShellHost.pdb')) {
+                if ($forbidden -in $entryNames) { throw "Unexpected PDB $forbidden in $zipPath" }
+            }
+        } finally {
+            $archive.Dispose()
+        }
+        $symbolsSection[$arch] = New-Asset $zipFile $symVersion
+    }
+    $catalog['symbols'] = $symbolsSection
 }
 # Legacy scalar refers to Platform, never to a newer Settings-only/Setup-only build.
 $legacyPlatform = $null

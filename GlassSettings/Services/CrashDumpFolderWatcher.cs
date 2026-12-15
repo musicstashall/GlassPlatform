@@ -23,9 +23,9 @@ public sealed class CrashDumpFolderWatcher : IDisposable
     }
 
     /// <summary>Старт с папкой платформы (совместимость).</summary>
-    public void Start() => Start(CrashDumpCatalog.ResolvePlatformFolder());
+    public void Start() => Start(CrashDumpCatalog.ResolvePlatformFolder(), "*.dmp");
 
-    public void Start(string folder)
+    public void Start(string folder, string filter = "*.dmp")
     {
         lock (_gate)
         {
@@ -51,7 +51,7 @@ public sealed class CrashDumpFolderWatcher : IDisposable
             FileSystemWatcher watcher;
             try
             {
-                watcher = new FileSystemWatcher(folder, "*.dmp")
+                watcher = new FileSystemWatcher(folder, string.IsNullOrWhiteSpace(filter) ? "*.dmp" : filter)
                 {
                     NotifyFilter = NotifyFilters.FileName
                         | NotifyFilters.LastWrite

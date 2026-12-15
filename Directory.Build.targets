@@ -152,9 +152,10 @@
     <Message Importance="high" Text="Glass $(MSBuildProjectName): платформа $(Platform) пропущена, MSI собирается только как $(GlassWixLockedPlatform)." />
   </Target>
 
-  <!-- Standalone symbol MSI must carry full linker PDBs, not FASTLINK references
-       to private compiler/intermediate files. Only the shipped platform modules. -->
-  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'GlassCompat' or '$(MSBuildProjectName)' == 'GlassCore' or '$(MSBuildProjectName)' == 'WndCompat' or '$(MSBuildProjectName)' == 'ExplorerCompat' or '$(MSBuildProjectName)' == 'TaskbarCompat' or '$(MSBuildProjectName)' == 'UICompat' or '$(MSBuildProjectName)' == 'GlassShellExt' or '$(MSBuildProjectName)' == 'GlassShellHost')">
+  <!-- Standalone symbol archives must carry full linker PDBs, not FASTLINK references
+       to private compiler/intermediate files. Covers the 6 shipped platform modules plus
+       GlassSettings.Native (excluding GlassShellExt and GlassShellHost). -->
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release' and ('$(MSBuildProjectName)' == 'GlassCompat' or '$(MSBuildProjectName)' == 'GlassCore' or '$(MSBuildProjectName)' == 'WndCompat' or '$(MSBuildProjectName)' == 'ExplorerCompat' or '$(MSBuildProjectName)' == 'TaskbarCompat' or '$(MSBuildProjectName)' == 'UICompat' or '$(MSBuildProjectName)' == 'GlassSettings.Native')">
     <ClCompile><DebugInformationFormat>ProgramDatabase</DebugInformationFormat></ClCompile>
     <Link>
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>

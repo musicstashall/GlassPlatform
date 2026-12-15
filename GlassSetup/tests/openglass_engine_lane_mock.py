@@ -41,7 +41,7 @@ int main(){
  assert(!StandaloneOpenGlassApply(s,false,false));
  for(bool Selection::* member:{&Selection::platform64,&Selection::platform32,&Selection::glassSettings,
  &Selection::settings64,&Selection::settings32,&Selection::secureUxTheme,&Selection::secureUxThemeRemove,
- &Selection::cleanupUserData,&Selection::trustSigner,&Selection::symbols64,&Selection::symbols32}){
+ &Selection::cleanupUserData,&Selection::trustSigner}){
  s.*member=true;assert(!StandaloneOpenGlassApply(s,false,true));s.*member=false;
  }
  for(unsigned i=0;i<8;++i){s.removeMask=1u<<i;assert(!StandaloneOpenGlassApply(s,false,true));}

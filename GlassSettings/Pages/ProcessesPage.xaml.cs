@@ -45,10 +45,17 @@ public sealed partial class ProcessesPage : Page
     private bool _runtimeSubscribed;
     private string _runtimeDescriptionKey = string.Empty;
     private bool _crashesGateBusy;
+    private bool _crashReportsGateBusy;
     private CrashDumpFolderWatcher? _platformCrashDumpWatcher;
     private CrashDumpFolderWatcher? _systemCrashDumpWatcher;
+    private CrashDumpFolderWatcher? _crashReportWatcher;
+    private CrashDumpFolderWatcher? _ignoreFileWatcher;
     private IReadOnlyList<CrashDumpEntry> _platformCrashDumps = Array.Empty<CrashDumpEntry>();
     private IReadOnlyList<CrashDumpEntry> _systemCrashDumps = Array.Empty<CrashDumpEntry>();
+    private IReadOnlyList<CrashReportEntry> _crashReports = Array.Empty<CrashReportEntry>();
+    private int _platformCrashDumpsDiskCount;
+    private int _systemCrashDumpsDiskCount;
+    private int _crashReportsDiskCount;
     private Button? _unloadAllButton;
     private bool _unloadAllBusy;
     private ProcessViewMode _viewMode = ProcessViewMode.List;
@@ -76,6 +83,7 @@ public sealed partial class ProcessesPage : Page
     private int _itemsBindGeneration;
     private bool _runtimeExpandHooked;
     private bool _crashesExpandHooked;
+    private bool _crashReportsExpandHooked;
     private double _lastProcessItemsHostWidth;
     private double _lastBlockListItemsHostWidth;
     private const int ExpanderAnimationMs = 260;
@@ -145,6 +153,7 @@ public sealed partial class ProcessesPage : Page
         ConfigureBlockListExpander();
         ConfigureRuntimeExpander();
         ConfigureCrashesExpander();
+        ConfigureCrashReportsExpander();
         ApplyLocalizedStrings();
         Loaded += (_, _) =>
         {
@@ -152,6 +161,7 @@ public sealed partial class ProcessesPage : Page
             HookSearchTargetExpanders();
             HookRuntimeTableOnExpand();
             HookCrashTablesOnExpand();
+            HookCrashReportsTableOnExpand();
             ProcessItemsHost.SizeChanged += ProcessItemsHost_OnSizeChanged;
             BlockListItemsHost.SizeChanged += BlockListItemsHost_OnSizeChanged;
         };
@@ -161,6 +171,11 @@ public sealed partial class ProcessesPage : Page
     {
         base.OnNavigatedTo(e);
         CollapseAllExpanders();
+        ApplyCrashReportGateToTables();
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportSettingsChanged;
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportSettingsChanged;
+        CrashDumpIgnoreList.Changed -= OnCrashIgnoreListChanged;
+        CrashDumpIgnoreList.Changed += OnCrashIgnoreListChanged;
 
         // Реестр, ItemsView, дампы и runtime — не внутри Frame.Navigate:
         // оттуда WinUI возвращает E_BOUNDS и 0x8000FFFF, переход зависает.
@@ -181,6 +196,7 @@ public sealed partial class ProcessesPage : Page
                 StartRuntimeMonitor();
                 StartCrashDumpWatcher();
                 RefreshCrashDumps();
+                RefreshCrashReports();
             }
             catch (Exception ex)
             {
@@ -271,6 +287,10 @@ public sealed partial class ProcessesPage : Page
                 AdvancedExpander.IsExpanded = true;
                 CrashesExpander.IsExpanded = true;
                 return CrashesExpander;
+            case ProcessesSearchAnchors.CrashReports:
+                AdvancedExpander.IsExpanded = true;
+                CrashReportsExpander.IsExpanded = true;
+                return CrashReportsExpander;
             default:
                 return null;
         }
@@ -281,12 +301,15 @@ public sealed partial class ProcessesPage : Page
         AdvancedExpander.IsExpanded = false;
         RuntimeExpander.IsExpanded = false;
         CrashesExpander.IsExpanded = false;
+        CrashReportsExpander.IsExpanded = false;
         ProcessListExpander.IsExpanded = false;
         BlockListExpander.IsExpanded = false;
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
+        Core.Registry.GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportSettingsChanged;
+        CrashDumpIgnoreList.Changed -= OnCrashIgnoreListChanged;
         _pendingSearchAnchor = null;
         _itemsBindGeneration++;
         StopCrashDumpWatcher();
@@ -314,28 +337,118 @@ public sealed partial class ProcessesPage : Page
     {
         CrashesExpander.IconGlyph = "\uE7BA";
         CrashesExpander.IsExpanded = false;
+        ApplyCrashReportGateToTables();
         PlatformCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        PlatformCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
         PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
+        PlatformCrashesTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         PlatformCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
         SystemCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
+        SystemCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
         SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
+        SystemCrashesTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         SystemCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
+    }
+
+    private void ConfigureCrashReportsExpander()
+    {
+        CrashReportsExpander.IconGlyph = "\uE9F9";
+        CrashReportsExpander.IsExpanded = false;
+        CrashReportsTable.OpenRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowExistingReportAsync(entry);
+        CrashReportsTable.SendRequested += (_, entry) => _ = OpenFeedbackForCrashReportAsync(entry);
+        CrashReportsTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
+        CrashReportsTable.DeleteRequested += (_, entry) => DeleteCrashReport(entry);
+    }
+
+    private async Task OpenFeedbackForCrashReportAsync(CrashReportEntry entry)
+    {
+        if (entry is null || string.IsNullOrWhiteSpace(entry.FullPath) || !File.Exists(entry.FullPath))
+            return;
+
+        CrashDumpReportSummary? summary = null;
+        try
+        {
+            var text = await File.ReadAllTextAsync(entry.FullPath, System.Text.Encoding.UTF8).ConfigureAwait(true);
+            summary = CrashReportCatalog.TryParseSummaryFromReportText(text, entry);
+        }
+        catch
+        {
+        }
+
+        await FeedbackDialogService.ShowAsync(
+            XamlRoot,
+            initialAttachmentPath: entry.FullPath,
+            crashReportSummary: summary).ConfigureAwait(true);
+    }
+
+    private void OnCrashIgnoreListChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_crashesGateBusy)
+                RefreshCrashDumps();
+            if (!_crashReportsGateBusy)
+                RefreshCrashReports();
+        });
+
+    private void IgnoreCrashProcess(string processName)
+    {
+        if (!CrashDumpIgnoreList.AddIgnoredProcess(processName))
+            return;
+
+        RefreshCrashDumps();
+        RefreshCrashReports();
+    }
+
+    private void DeleteCrashReport(CrashReportEntry entry)
+    {
+        if (!CrashReportCatalog.DeleteOne(entry.FullPath))
+            return;
+
+        RefreshCrashReports();
+    }
+
+    private void OnCrashReportSettingsChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(ApplyCrashReportGateToTables);
+
+    private void ApplyCrashReportGateToTables()
+    {
+        var enabled = Core.Registry.GlassSettingsRegistry.ReadCrashReportEnabled();
+        PlatformCrashesTable.IsGenerateReportEnabled = enabled;
+        SystemCrashesTable.IsGenerateReportEnabled = enabled;
     }
 
     private void StartCrashDumpWatcher()
     {
+        var platformFolder = CrashDumpCatalog.ResolvePlatformFolder();
+        var systemFolder = CrashDumpCatalog.ResolveSystemFolder();
+        var reportsFolder = CrashReportCatalog.ResolveReportsFolder();
+
         if (_platformCrashDumpWatcher is null)
         {
             _platformCrashDumpWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
             _platformCrashDumpWatcher.Changed += OnPlatformCrashDumpFolderChanged;
-            _platformCrashDumpWatcher.Start(CrashDumpCatalog.ResolvePlatformFolder());
+            _platformCrashDumpWatcher.Start(platformFolder, "*.dmp");
         }
 
         if (_systemCrashDumpWatcher is null)
         {
             _systemCrashDumpWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
             _systemCrashDumpWatcher.Changed += OnSystemCrashDumpFolderChanged;
-            _systemCrashDumpWatcher.Start(CrashDumpCatalog.ResolveSystemFolder());
+            _systemCrashDumpWatcher.Start(systemFolder, "*.dmp");
+        }
+
+        if (_crashReportWatcher is null)
+        {
+            _crashReportWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
+            _crashReportWatcher.Changed += OnCrashReportFolderChanged;
+            _crashReportWatcher.Start(reportsFolder, CrashReportCatalog.SearchPattern);
+        }
+
+        if (_ignoreFileWatcher is null)
+        {
+            _ignoreFileWatcher = new CrashDumpFolderWatcher(DispatcherQueue);
+            _ignoreFileWatcher.Changed += OnCrashIgnoreListChanged;
+            _ignoreFileWatcher.Start(platformFolder, CrashDumpIgnoreList.IgnoreFileName);
         }
     }
 
@@ -354,6 +467,28 @@ public sealed partial class ProcessesPage : Page
             _systemCrashDumpWatcher.Dispose();
             _systemCrashDumpWatcher = null;
         }
+
+        if (_crashReportWatcher is not null)
+        {
+            _crashReportWatcher.Changed -= OnCrashReportFolderChanged;
+            _crashReportWatcher.Dispose();
+            _crashReportWatcher = null;
+        }
+
+        if (_ignoreFileWatcher is not null)
+        {
+            _ignoreFileWatcher.Changed -= OnCrashIgnoreListChanged;
+            _ignoreFileWatcher.Dispose();
+            _ignoreFileWatcher = null;
+        }
+    }
+
+    private void OnCrashReportFolderChanged(object? sender, EventArgs e)
+    {
+        if (_crashReportsGateBusy)
+            return;
+
+        RefreshCrashReports();
     }
 
     private void OnPlatformCrashDumpFolderChanged(object? sender, EventArgs e)
@@ -401,7 +536,9 @@ public sealed partial class ProcessesPage : Page
 
     private void RefreshPlatformCrashDumps()
     {
-        _platformCrashDumps = CrashDumpCatalog.Enumerate(CrashDumpCatalog.ResolvePlatformFolder());
+        var folder = CrashDumpCatalog.ResolvePlatformFolder();
+        _platformCrashDumpsDiskCount = CrashDumpCatalog.CountAllFilesOnDisk(folder);
+        _platformCrashDumps = CrashDumpCatalog.Enumerate(folder, excludeIgnored: true);
         if (CrashesExpander.IsExpanded)
             ApplyCrashDumpTable(
                 PlatformCrashesTable,
@@ -411,12 +548,84 @@ public sealed partial class ProcessesPage : Page
 
     private void RefreshSystemCrashDumps()
     {
-        _systemCrashDumps = CrashDumpCatalog.Enumerate(CrashDumpCatalog.ResolveSystemFolder());
+        var folder = CrashDumpCatalog.ResolveSystemFolder();
+        _systemCrashDumpsDiskCount = CrashDumpCatalog.CountAllFilesOnDisk(folder);
+        _systemCrashDumps = CrashDumpCatalog.Enumerate(folder, excludeIgnored: true);
         if (CrashesExpander.IsExpanded)
             ApplyCrashDumpTable(
                 SystemCrashesTable,
                 SystemCrashesEmptyText,
                 _systemCrashDumps);
+    }
+
+    private void RefreshCrashReports()
+    {
+        _crashReportsDiskCount = CrashReportCatalog.CountAllFilesOnDisk();
+        _crashReports = CrashReportCatalog.EnumerateAll(excludeIgnored: true);
+        if (CrashReportsExpander.IsExpanded)
+            BindCrashReportsTable();
+        ApplyCrashReportsDescription();
+        ApplyCrashReportsGateState();
+    }
+
+    private void BindCrashReportsTable()
+    {
+        var hasRows = _crashReports.Count > 0;
+        CrashReportsTable.SetEntries(hasRows ? _crashReports : Array.Empty<CrashReportEntry>());
+        CrashReportsTable.Visibility = hasRows ? Visibility.Visible : Visibility.Collapsed;
+        CrashReportsEmptyText.Visibility = hasRows ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ApplyCrashReportsGateState()
+    {
+        if (_crashReportsDiskCount == 0)
+        {
+            CrashReportsExpander.IsGateSwitchEnabled = false;
+            CrashReportsExpander.IsGateOn = false;
+            return;
+        }
+
+        CrashReportsExpander.IsGateSwitchEnabled = true;
+        CrashReportsExpander.IsGateOn = true;
+        CrashReportsExpander.GateSwitchControl.IsEnabled = true;
+        CrashReportsExpander.GateSwitchControl.SyncInnerEnabled();
+    }
+
+    private void ApplyCrashReportsDescription()
+    {
+        var baseDesc = GlassSettingsResources.Get("CrashReports_SectionDesc");
+        var count = _crashReports.Count;
+        var suffix = count > 0
+            ? GlassSettingsResources.Format("Crashes_CountFound", count)
+            : GlassSettingsResources.Get("CrashReports_CountNone");
+        CrashReportsExpander.Description = $"{baseDesc} {suffix}";
+    }
+
+    private async void CrashReportsExpander_OnGateToggled(object sender, RoutedEventArgs e)
+    {
+        if (_crashReportsGateBusy)
+            return;
+
+        if (CrashReportsExpander.IsGateOn)
+        {
+            RefreshCrashReports();
+            return;
+        }
+
+        _crashReportsGateBusy = true;
+        CrashReportsExpander.IsGateSwitchEnabled = false;
+        try
+        {
+            await Task.Run(() => CrashReportCatalog.DeleteAll()).ConfigureAwait(true);
+            RefreshCrashReports();
+            if (_crashReportsDiskCount == 0)
+                CrashReportsExpander.IsExpanded = false;
+        }
+        finally
+        {
+            _crashReportsGateBusy = false;
+            RefreshCrashReports();
+        }
     }
 
     private void BindCrashTables()
@@ -443,13 +652,13 @@ public sealed partial class ProcessesPage : Page
     }
 
     /// <summary>
-    /// Есть дампы хотя бы в одной папке → gate ON и switch enabled.
-    /// Обе пусты → gate OFF и switch disabled.
+    /// Есть дампы на диске хотя бы в одной папке (включая исключённые) → gate ON и switch enabled.
+    /// Обе папки пусты → gate OFF и switch disabled.
     /// </summary>
     private void ApplyActiveCrashesGateState()
     {
-        var total = _platformCrashDumps.Count + _systemCrashDumps.Count;
-        if (total == 0)
+        var totalOnDisk = _platformCrashDumpsDiskCount + _systemCrashDumpsDiskCount;
+        if (totalOnDisk == 0)
         {
             CrashesExpander.IsGateSwitchEnabled = false;
             CrashesExpander.IsGateOn = false;
@@ -496,8 +705,8 @@ public sealed partial class ProcessesPage : Page
                 CrashDumpCatalog.DeleteAll(CrashDumpCatalog.ResolveSystemFolder());
             }).ConfigureAwait(true);
             RefreshCrashDumps();
-            // Сворачивать только когда обе папки пусты.
-            if (_platformCrashDumps.Count + _systemCrashDumps.Count == 0)
+            // Сворачивать только когда обе папки пусты на диске (включая исключённые).
+            if (_platformCrashDumpsDiskCount + _systemCrashDumpsDiskCount == 0)
                 CrashesExpander.IsExpanded = false;
         }
         finally
@@ -716,6 +925,24 @@ public sealed partial class ProcessesPage : Page
             {
                 if (IsLoaded)
                     BindCrashTables();
+            });
+    }
+
+    private void HookCrashReportsTableOnExpand()
+    {
+        if (_crashReportsExpandHooked)
+            return;
+
+        var expander = FindDescendant<Expander>(CrashReportsExpander);
+        if (expander is null)
+            return;
+
+        _crashReportsExpandHooked = true;
+        expander.Expanding += (_, _) =>
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsLoaded)
+                    BindCrashReportsTable();
             });
     }
 
@@ -1013,6 +1240,10 @@ public sealed partial class ProcessesPage : Page
         PlatformCrashesTable.ApplyLocalizedStrings();
         SystemCrashesTable.ApplyLocalizedStrings();
         ApplyCrashesDescription();
+        CrashReportsExpander.Title = GlassSettingsResources.Get("CrashReports_Section");
+        CrashReportsEmptyText.Text = GlassSettingsResources.Get("CrashReports_Empty");
+        CrashReportsTable.ApplyLocalizedStrings();
+        ApplyCrashReportsDescription();
         BlockListExpander.Title = GlassSettingsResources.Get("BlockList_Section");
         BlockListExpander.Description = GlassSettingsResources.Get("BlockList_SectionDesc");
         EmptyText.Text = GlassSettingsResources.Get("Attach_EmptyList");

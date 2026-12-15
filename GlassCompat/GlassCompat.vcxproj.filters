@@ -28,6 +28,9 @@
     <ClCompile Include="src\GlassCompat.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\HostCrashAutoReport.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="src\HostShellWatchdog.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -46,6 +49,9 @@
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="Include\HostPidHelper.h">
+      <Filter>Include</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\HostCrashAutoReport.h">
       <Filter>Include</Filter>
     </ClInclude>
     <ClInclude Include="Include\HostShellWatchdog.h">

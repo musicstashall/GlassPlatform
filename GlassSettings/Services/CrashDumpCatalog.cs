@@ -39,10 +39,10 @@ public static class CrashDumpCatalog
     /// <summary>Совместимость: то же, что <see cref="ResolvePlatformFolder"/>.</summary>
     public static string ResolveFolder() => ResolvePlatformFolder();
 
-    public static IReadOnlyList<CrashDumpEntry> Enumerate() =>
-        Enumerate(ResolvePlatformFolder());
+    public static IReadOnlyList<CrashDumpEntry> Enumerate(bool excludeIgnored = true) =>
+        Enumerate(ResolvePlatformFolder(), excludeIgnored);
 
-    public static IReadOnlyList<CrashDumpEntry> Enumerate(string folder)
+    public static IReadOnlyList<CrashDumpEntry> Enumerate(string folder, bool excludeIgnored = true)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
             return Array.Empty<CrashDumpEntry>();
@@ -57,16 +57,36 @@ public static class CrashDumpCatalog
             return Array.Empty<CrashDumpEntry>();
         }
 
+        var ignored = excludeIgnored ? CrashDumpIgnoreList.ReadIgnoredProcesses() : null;
         var list = new List<CrashDumpEntry>(files.Length);
         foreach (var path in files)
         {
             var entry = TryCreateEntry(path);
-            if (entry is not null)
-                list.Add(entry);
+            if (entry is null)
+                continue;
+            if (ignored is not null && CrashDumpIgnoreList.IsProcessIgnored(entry.ProcessName, ignored))
+                continue;
+            list.Add(entry);
         }
 
         list.Sort(static (a, b) => b.Timestamp.CompareTo(a.Timestamp));
         return list;
+    }
+
+    /// <summary>Полное число файлов *.dmp в папке на диске (включая исключённые файлом игнора).</summary>
+    public static int CountAllFilesOnDisk(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            return 0;
+
+        try
+        {
+            return Directory.GetFiles(folder, "*.dmp", SearchOption.TopDirectoryOnly).Length;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
     }
 
     public static bool DeleteOne(string fullPath)

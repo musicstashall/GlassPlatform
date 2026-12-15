@@ -52,7 +52,7 @@ constexpr std::size_t kCount=7;
 struct Catalog {std::array<std::optional<Asset>,kCount> products{};};
 }
 namespace GlassDownloadCache {
-constexpr std::size_t kSlots=8;
+constexpr std::size_t kSlots=6;
 struct Entry {unsigned slot=0; std::wstring file; std::string version, sha256;};
 struct Manifest {std::array<bool,kSlots> selection{}; bool hasSelection=false; std::vector<Entry> entries;};
 inline bool RestoreInterruptedSelection(bool saved, bool installedNewerThanCache, bool installedNewerThanOffer) noexcept {
@@ -122,14 +122,13 @@ int main(){
     assert(!GlassDownloadCache::RestoreInterruptedSelection(false,false,false));
     App app;
     gManifest.hasSelection=true;
-    gManifest.selection={{true,true,true,false,true,true,true}};
+    gManifest.selection={{true,true,true,false,true,true}};
     // 0 current verified cache, 1 stale cache, 2 manually installed newer than cache and offer.
     Entry(0,"2.0.0.10"); Entry(1,"2.0.0.10"); Entry(2,"2.0.0.10");
-    Entry(4,"3.0.2.3749"); Entry(5,"1.2.0"); Entry(6,"2.0.0.10");
+    Entry(4,"3.0.2.3749"); Entry(5,"1.2.0");
     app.releaseCatalog_.products[0]=Asset("2.0.0.10");
     app.releaseCatalog_.products[1]=Asset("2.0.0.20");
     app.releaseCatalog_.products[2]=Asset("2.0.0.10");
-    app.releaseCatalog_.products[5]=Asset("2.0.0.10");
     app.inspect_.x64.sourceVerified=true; app.inspect_.x64.targetVersion=L"2.0.0.10";
     app.inspect_.x86.sourceVerified=true; app.inspect_.x86.targetVersion=L"2.0.0.10";
     app.inspect_.settings64.installed=true; app.inspect_.settings64.installedPackageVersion=L"2.0.0.30";
@@ -137,7 +136,6 @@ int main(){
     app.inspect_.og.remotePayloadVersion=L"3.0.2.3749";
     app.inspect_.secureUxOffer.localVerified=true; app.inspect_.secureUxOffer.localVersion=L"1.2.0";
     app.inspect_.secureUxOffer.releaseVersion=L"1.2.0"; app.inspect_.secureUxOffer.releaseTag=L"v1.2.0";
-    app.inspect_.symbols64.sourceVerified=true; app.inspect_.symbols64.targetVersion=L"2.0.0.10";
     app.RestoreDownloadCache();
     assert(app.selection_.platform64);
     assert(app.selection_.platform32);
@@ -145,12 +143,11 @@ int main(){
     assert(!app.selection_.settings32);
     assert(app.selection_.openGlass);
     assert(app.selection_.secureUxTheme);
-    assert(app.selection_.symbols64);
     assert(app.updates==1 && app.syncs==1);
     bool removedStale=false, removedCurrent=false;
     for(const auto& name:GlassDownloadCache::removed){
         removedStale|=name==L"slot1.msi";
-        removedCurrent|=name==L"slot0.msi"||name==L"slot5.msi"||name==L"slot6.msi";
+        removedCurrent|=name==L"slot0.msi"||name==L"slot5.msi";
     }
     assert(removedStale);
     assert(!removedCurrent);
@@ -162,7 +159,7 @@ int main(){
     App manual; manual.inspect_.x64.installed=true; manual.inspect_.x64.installedPackageVersion=L"2.0.0.40";
     manual.releaseCatalog_.products[0]=Asset("2.0.0.10");
     gManifest.entries.clear(); GlassDownloadCache::present.clear(); GlassDownloadCache::removed.clear();
-    gManifest.selection={{true,false,false,false,false,false,false}};
+    gManifest.selection={{true,false,false,false,false,false}};
     manual.RestoreDownloadCache();
     assert(!manual.selection_.platform64);
     assert(GlassDownloadCache::removed.empty());

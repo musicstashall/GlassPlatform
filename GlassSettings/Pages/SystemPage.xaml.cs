@@ -30,6 +30,7 @@ public sealed partial class SystemPage : Page
         InitializeComponent();
         ApplyLocalizedStrings();
         WireBackupLayout();
+        LoadCrashReportSettings();
         ConfigureUpdateIntervalRow();
         ShellExtensionRow.IconGlyph = SettingsSectionGlyphs.ForKind(SettingsSectionGlyphs.SectionKind.ShellExtension);
 
@@ -131,12 +132,14 @@ public sealed partial class SystemPage : Page
         RefreshGlassRowSubtitle();
         RefreshUpdateNotice();
         RefreshWindowsShellListReview();
+        _ = RefreshCrashReportEnvironmentAsync();
         _ogNav?.RefreshHeaderLayout();
         _glassNav?.RefreshHeaderLayout();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        CancelPendingWinDbgInstall();
         if (!_updateNoticeSubscribed)
             return;
 
@@ -208,11 +211,15 @@ public sealed partial class SystemPage : Page
         BackupExpander.Title = GlassSettingsResources.Get("System_BackupTitle");
         BackupExpander.IconGlyph = "\uE74E";
         ApplyBackupStrings();
+        ApplyCrashReportStrings();
         ShellExtensionRow.Title = GlassSettingsResources.Get("System_RowShellExtension");
         ShellExtensionRow.Description = GlassSettingsResources.Get("System_RowShellExtensionDesc");
         ShellMenuNoticeBlock.Title = GlassSettingsResources.Get("System_ShellMenuNoticeTitle");
         UpdateIntervalRow.Title = GlassSettingsResources.Get("System_UpdateIntervalTitle");
         UpdateIntervalRow.Description = GlassSettingsResources.Get("System_UpdateIntervalDesc");
+        NotificationsRow.IconGlyph = "\uEA8F";
+        NotificationsRow.Title = GlassSettingsResources.Get("System_NotificationsTitle");
+        NotificationsRow.Description = GlassSettingsResources.Get("System_NotificationsDesc");
     }
 
     private bool _guardNoticeActive; // «сторож DWM» quarantine-уведомление на полосе ActionNotice

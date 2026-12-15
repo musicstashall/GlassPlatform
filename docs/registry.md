@@ -226,6 +226,18 @@ System fonts are read and written by the Text page as `REG_BINARY` under
 | `WindowBusyOverlayMode` | Busy overlay: `0` Acrylic, `1` dimmed. `0` is not stored. |
 | `AppUiLanguage` | BCP-47 string (`ru-RU`, `en-US`). Missing means system language. |
 | `UpdateCheckInterval` | Update checks: `0` daily, `1` weekly, `2` monthly, `3` never. |
+| `CrashReportEnabled` | `1` enables crash report generation in `GlassSettings` (gate switch on System page; default `0`). |
+| `CrashReportAllowWinDbgDownload` | `1` permits using Microsoft WinDbg (`cdb.exe`) for dump analysis when installed (default `0`). |
+| `CrashReportAllowSymbolDownload` | `1` permits downloading Microsoft public symbols and SHA-256-verified GlassPlatform PDB archives (`GlassSymbols-{x64,x86}.zip` from GitHub Releases, matched by RSDS `GUID+Age`) into `%SystemDrive%\Symbols` (`C:\Symbols`; default `0`). |
+| `CrashReportAutoGenerate` | `1` automatically generates `<dump>.report.txt` inside `%LOCALAPPDATA%\GlassPlatform\Reports` for new crash dumps while `CrashReportEnabled` is `1` (default `0`). |
+| `CrashReportIncludeSystemInfo` | `1` includes OS and installed product versions in crash reports (default `1`). |
+| `CrashReportIncludeModules` | `1` includes loaded modules and PDB RSDS identifiers in crash reports (default `1`). |
+| `CrashReportIncludeExtendedContext` | `1` includes extended platform context (`MINIDUMP_USER_STREAM` `0x474C0001`, unloaded modules, hook/overlay hints, `.managed.log`, raw stack CALL candidates; default `1`). |
+| `CrashReportRedactUserPaths` | `1` redacts `%USERPROFILE%` and `\Users\<name>\` segments in generated crash reports (default `1`). |
+| `WindowsNotificationsEnabled` | `1` enables Windows Notification Center toast notifications for auto-generated crash reports and available product updates (default `0`). |
+| `GlassUpdateNotifiedVersion` | Last GlassPlatform pending version for which a Windows notification was already shown. |
+| `OpenGlassUpdateNotifiedVersion` | Last OpenGlass pending update identity for which a Windows notification was already shown. |
+| `SecureUxThemeUpdateNotifiedVersion` | Last SecureUxTheme pending version for which a Windows notification was already shown. |
 | `ExecutableFilePickerLastPath` | Last EXE picker directory. |
 | `BackupFilePickerLastPath` | Last `.glassbackup` picker directory. |
 | `LastAppliedThemeFilePath` | Most recently applied `.theme` file. |

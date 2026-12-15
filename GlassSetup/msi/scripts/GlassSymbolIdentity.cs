@@ -10,19 +10,27 @@ public static class GlassSymbolIdentity
         public Guid Guid;
         public uint Age;
         public string Name;
+        public string PdbId { get { return Guid.ToString("N").ToUpperInvariant() + Age.ToString("X"); } }
         public override string ToString() { return Guid.ToString("N") + ":" + Age; }
     }
+
     static void Range(byte[] b, long p, long n)
     {
         if (p < 0 || n < 0 || p > b.LongLength || n > b.LongLength - p)
             throw new InvalidDataException("Truncated symbol/debug data");
     }
+
     static uint U32(byte[] b, long p) { Range(b, p, 4); return BitConverter.ToUInt32(b, checked((int)p)); }
     static ushort U16(byte[] b, long p) { Range(b, p, 2); return BitConverter.ToUInt16(b, checked((int)p)); }
+
     static byte[] Slice(byte[] b, long p, int n)
     {
-        Range(b, p, n); var result = new byte[n]; Buffer.BlockCopy(b, checked((int)p), result, 0, n); return result;
+        Range(b, p, n);
+        var result = new byte[n];
+        Buffer.BlockCopy(b, checked((int)p), result, 0, n);
+        return result;
     }
+
     static long Rva(byte[] b, long sections, int count, uint rva, uint size)
     {
         for (int i = 0; i < count; i++)
@@ -31,11 +39,14 @@ public static class GlassSymbolIdentity
             uint address = U32(b, s + 12), rawSize = U32(b, s + 16), raw = U32(b, s + 20);
             if (rva >= address && (long)rva - address + size <= rawSize)
             {
-                long p = raw + (long)rva - address; Range(b, p, size); return p;
+                long p = raw + (long)rva - address;
+                Range(b, p, size);
+                return p;
             }
         }
         throw new InvalidDataException("Unmapped debug RVA");
     }
+
     public static Identity ReadPe(string path, string arch)
     {
         var b = File.ReadAllBytes(path);
@@ -67,12 +78,14 @@ public static class GlassSymbolIdentity
             if (end == limit) throw new InvalidDataException("Unterminated PDB name");
             // Build machine paths must not control the source or destination.
             string name = Encoding.UTF8.GetString(b, checked((int)raw + 24), end - checked((int)raw + 24));
-            name = name.Replace('\\', '/'); name = name.Substring(name.LastIndexOf('/') + 1);
+            name = name.Replace('\\', '/');
+            name = name.Substring(name.LastIndexOf('/') + 1);
             found = new Identity { Guid = new Guid(Slice(b, (long)raw + 4, 16)), Age = U32(b, (long)raw + 20), Name = name };
         }
         if (found == null) throw new InvalidDataException("Missing RSDS PDB identity");
         return found;
     }
+
     public static Identity ReadPdb(string path)
     {
         var b = File.ReadAllBytes(path);
@@ -104,11 +117,18 @@ public static class GlassSymbolIdentity
         long start = (long)info * block;
         return new Identity { Guid = new Guid(Slice(b, start + 12, 16)), Age = U32(b, start + 8), Name = Path.GetFileName(path) };
     }
-    public static string Verify(string binary, string pdb, string arch)
+
+    public static Identity VerifyIdentity(string binary, string pdb, string arch)
     {
-        var pe = ReadPe(binary, arch); var symbols = ReadPdb(pdb);
+        var pe = ReadPe(binary, arch);
+        var symbols = ReadPdb(pdb);
         if (!String.Equals(pe.Name, Path.GetFileName(pdb), StringComparison.OrdinalIgnoreCase) || pe.Guid != symbols.Guid || pe.Age != symbols.Age)
             throw new InvalidDataException("PDB does not match binary: " + binary);
-        return pe.ToString();
+        return pe;
+    }
+
+    public static string Verify(string binary, string pdb, string arch)
+    {
+        return VerifyIdentity(binary, pdb, arch).ToString();
     }
 }

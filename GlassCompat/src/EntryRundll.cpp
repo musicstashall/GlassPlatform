@@ -4,6 +4,7 @@
 #include "GlassCompat.h"
 #include "CrashGuard.h"
 #include "HostPidHelper.h"
+#include "HostCrashAutoReport.h"
 #include "HostShellWatchdog.h"
 #include "CoreWindowHostInject.h"
 #include "AttachList.h"
@@ -1257,10 +1258,12 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
             s_nextCoreWindowInjectMs = now + 3000;
         }
 
+        GlassCompat::HostPollCrashAutoReport();
         GlassCompat::HostPollExplorerShellWatchdog();
     }
 
 done:
+    GlassCompat::HostFlushCrashAutoReportOnStop();
     ReflectionProfileHost::Stop();
     DestroyHostCloseSinkWindow(hSelf);
 #if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)

@@ -278,4 +278,19 @@ extern "C"
     __declspec(dllexport) BOOL WINAPI GlassSettings_CopyBuiltInBlockListAt(
         DWORD index, wchar_t* buffer, DWORD cch) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_IsBuiltInBlockList(const wchar_t* exeName) noexcept;
+
+    /// Встроенный анализ минидампа (SEH-защищённый StackWalkEx x64/x86 + .pdata + CALL-кандидаты).
+    __declspec(dllexport) HRESULT WINAPI GlassSettings_AnalyzeCrashDumpV1(
+        const wchar_t* dumpPath,
+        const wchar_t* symbolPath,
+        BOOL allowRemoteSymbols,
+        char** outUtf8Json,
+        DWORD* outByteLen) noexcept;
+    __declspec(dllexport) void WINAPI GlassSettings_FreeCrashDumpText(char* ptr) noexcept;
+
+    /// Проверка цифровой подписи Authenticode файла (WinVerifyTrust + имя подписанта).
+    __declspec(dllexport) HRESULT WINAPI GlassSettings_VerifyAuthenticodeFile(
+        const wchar_t* filePath,
+        wchar_t* signerOut,
+        DWORD cchSigner) noexcept;
 }

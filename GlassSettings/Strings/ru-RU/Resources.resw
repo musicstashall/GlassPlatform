@@ -1383,4 +1383,64 @@
   <data name="Feedback_AttachmentTransportPending" xml:space="preserve"><value>Отправка нескольких или произвольных файлов станет доступна после обновления бота. Все вложения сохранены в форме.</value></data>
   <data name="Feedback_ClipboardFailed" xml:space="preserve"><value>Не удалось вставить изображение из буфера обмена. Попробуйте скопировать его ещё раз.</value></data>
   <data name="Feedback_DropFailed" xml:space="preserve"><value>Не удалось добавить перетаскиваемые файлы. Попробуйте выбрать их кнопкой «Выбрать файл».</value></data>
+  <data name="System_CrashReportTitle" xml:space="preserve"><value>Отчёты о падениях</value></data>
+  <data name="System_CrashReportDescription" xml:space="preserve"><value>Разбор минидампов сбоев для диагностики и отправки разработчикам</value></data>
+  <data name="System_CrashReportPanelDescription" xml:space="preserve"><value>Настройте разрешения и состав диагностических отчётов о падениях</value></data>
+  <data name="System_CrashReportPermissionsHeading" xml:space="preserve"><value>Разрешения и инструменты</value></data>
+  <data name="System_CrashReportAllowWinDbg" xml:space="preserve"><value>Разрешить использовать WinDbg</value></data>
+  <data name="System_CrashReportAllowSymbols" xml:space="preserve"><value>Разрешить скачивание символов отладки (Microsoft и GlassPlatform, {0})</value></data>
+  <data name="System_CrashReportAutoGenerate" xml:space="preserve"><value>Автоматически формировать отчёт при падении</value></data>
+  <data name="System_CrashReportContentHeading" xml:space="preserve"><value>Состав и приватность отчёта</value></data>
+  <data name="System_CrashReportIncludeSystem" xml:space="preserve"><value>Сведения о системе и установленных продуктах</value></data>
+  <data name="System_CrashReportIncludeModules" xml:space="preserve"><value>Модули и идентификаторы PDB (RSDS)</value></data>
+  <data name="System_CrashReportIncludeExtended" xml:space="preserve"><value>Расширенный контекст платформы (состояние выгрузки, хуки, журнал .NET)</value></data>
+  <data name="System_CrashReportRedactPaths" xml:space="preserve"><value>Скрывать имя пользователя в путях (%USERPROFILE%)</value></data>
+  <data name="System_CrashReportWinDbgInstalled" xml:space="preserve"><value>WinDbg установлен ({0})</value></data>
+  <data name="System_CrashReportWinDbgNotInstalled" xml:space="preserve"><value>WinDbg не установлен — используется встроенный анализ</value></data>
+  <data name="System_CrashReportWinDbgFetching" xml:space="preserve"><value>Получение манифеста WinDbg…</value></data>
+  <data name="System_CrashReportWinDbgDownloading" xml:space="preserve"><value>Загрузка WinDbg… {0:0}%</value></data>
+  <data name="System_CrashReportWinDbgVerifying" xml:space="preserve"><value>Проверка цифровой подписи Microsoft…</value></data>
+  <data name="System_CrashReportWinDbgInstalling" xml:space="preserve"><value>Установка WinDbg…</value></data>
+  <data name="System_CrashReportWinDbgFailed" xml:space="preserve"><value>Не удалось установить WinDbg: {0}</value></data>
+  <data name="System_CrashReportWinDbgInstallAction" xml:space="preserve"><value>Установить</value></data>
+  <data name="System_CrashReportWinDbgCancelAction" xml:space="preserve"><value>Отмена</value></data>
+  <data name="System_CrashReportSymbolsEmpty" xml:space="preserve"><value>Кэш {0} пуст</value></data>
+  <data name="System_CrashReportSymbolsStats" xml:space="preserve"><value>Кэш {0}: {1} файлов, {2}</value></data>
+  <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Очистить кэш</value></data>
+  <data name="Crashes_GenerateReport" xml:space="preserve"><value>Сформировать отчёт</value></data>
+  <data name="CrashReportDialog_Title" xml:space="preserve"><value>Отчёт о падении</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Анализ минидампа {0}…</value></data>
+  <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Копировать</value></data>
+  <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Скопировано</value></data>
+  <data name="CrashReportDialog_Save" xml:space="preserve"><value>Сохранить…</value></data>
+  <data name="CrashReportDialog_SavedNotice" xml:space="preserve"><value>Отчёт сохранён: {0}</value></data>
+  <data name="CrashReportDialog_Rebuild" xml:space="preserve"><value>Пересобрать</value></data>
+  <data name="CrashReportDialog_ErrorTitle" xml:space="preserve"><value>Не удалось сформировать отчёт</value></data>
+  <data name="CrashReportDialog_LabelProcess" xml:space="preserve"><value>Процесс:</value></data>
+  <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Исключение:</value></data>
+  <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Модуль:</value></data>
+  <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Источник:</value></data>
+  <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Анализатор:</value></data>
+  <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Текстовые отчёты (*.txt)</value></data>
+  <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>Все файлы (*.*)</value></data>
+  <data name="System_NotificationsTitle" xml:space="preserve"><value>Системные уведомления Windows</value></data>
+  <data name="System_NotificationsDesc" xml:space="preserve"><value>Показывать уведомления в панели уведомлений Windows о готовых отчётах о падениях и выходе новых версий продуктов</value></data>
+  <data name="Toast_CrashReportTitle" xml:space="preserve"><value>Отчёт о падении сформирован</value></data>
+  <data name="Toast_CrashReportBody" xml:space="preserve"><value>{0} — {1}</value></data>
+  <data name="Toast_CrashReportActionOpen" xml:space="preserve"><value>Открыть отчёт</value></data>
+  <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Открыть папку</value></data>
+  <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>Доступно обновление {0}</value></data>
+  <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>Вышла новая версия {0}</value></data>
+  <data name="Toast_UpdateActionOpenChangelog" xml:space="preserve"><value>Открыть изменения</value></data>
+  <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Открыть релиз</value></data>
+  <data name="Toast_UpdateActionInstall" xml:space="preserve"><value>Установить</value></data>
+  <data name="Crashes_Ignore" xml:space="preserve"><value>Игнорировать</value></data>
+  <data name="CrashReports_Section" xml:space="preserve"><value>Журнал отчётов</value></data>
+  <data name="CrashReports_SectionDesc" xml:space="preserve"><value>Текстовые отчёты о падениях</value></data>
+  <data name="CrashReports_CountNone" xml:space="preserve"><value>Отчётов нет</value></data>
+  <data name="CrashReports_Empty" xml:space="preserve"><value>Сформированных отчётов пока нет</value></data>
+  <data name="CrashReports_Send" xml:space="preserve"><value>Отправить</value></data>
+  <data name="CrashReportDialog_Send" xml:space="preserve"><value>Отправить</value></data>
+  <data name="Feedback_Or" xml:space="preserve"><value>или</value></data>
+  <data name="Feedback_GitHubIssue" xml:space="preserve"><value>создайте обращение на GitHub</value></data>
 </root>

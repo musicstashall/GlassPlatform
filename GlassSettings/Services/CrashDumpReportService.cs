@@ -1,0 +1,1414 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using GlassSettings.Core.Registry;
+
+namespace GlassSettings.Services;
+
+public sealed record CrashDumpReportSummary(
+    string Engine,
+    string SymbolMode,
+    string ProcessDisplay,
+    string ExceptionDisplay,
+    string FaultingModuleDisplay,
+    string LikelyOwner,
+    bool GlassInFaultingStack,
+    bool GlassLoadedInProcess);
+
+public sealed record CrashDumpReportResult(
+    bool Succeeded,
+    bool Cancelled,
+    string ReportText,
+    CrashDumpReportSummary? Summary,
+    string? ErrorMessage = null);
+
+public sealed record CrashDumpWorkerRequest(
+    string DumpPath,
+    string OutputReportPath,
+    string OutputMetaPath,
+    CrashReportOptions Options);
+
+/// <summary>
+/// Гибридный генератор отчётов по минидампам: запускает изолированный дочерний воркер
+/// (<c>GlassSettings.exe --analyze-dump ...</c>), который использует WinDbg <c>cdb.exe</c>
+/// (при наличии) с прозрачным fallback на встроенный SEH-защищённый движок
+/// <c>GlassSettings.Native.dll</c> (<c>StackWalkEx</c>) и объединяет результаты с
+/// <c>MinidumpReader</c> (<c>RSDS</c>, <c>UnloadedModules</c>, user-stream <c>0x474C0001</c>,
+/// <c>.managed.log</c>, системной информацией и редакцией путей).
+/// </summary>
+public static class CrashDumpReportService
+{
+    public const string WorkerArgFlag = "--analyze-dump";
+    public const string AutoReportArgFlag = "--auto-report";
+    public const string CheckUpdatesSilentArgFlag = "--check-updates-silent";
+
+    private const string AutoReportMutexName = @"Local\GlassPlatform.AutoReport.Lock";
+    private const int CdbTimeoutMs = 120_000;
+    private const int WorkerTimeoutMs = 240_000;
+    private const int MaxWindbgExcerptChars = 12 * 1024;
+
+    private static readonly Regex UserProfileSegmentRegex = new(
+        @"(?i)(\\Users\\)([^\\\r\n]+)(\\)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Запускает изолированный анализ дампа в отдельном процессе <c>GlassSettings.exe --analyze-dump</c>.
+    /// Падение или зависание <c>DbgHelp</c>/<c>cdb.exe</c> не затрагивает UI-процесс.
+    /// </summary>
+    public static async Task<CrashDumpReportResult> GenerateReportAsync(
+        string dumpPath,
+        CrashReportOptions options,
+        IProgress<string>? statusProgress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(dumpPath) || !File.Exists(dumpPath))
+            return new CrashDumpReportResult(false, false, string.Empty, null, "Dump file not found.");
+
+        if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
+            return new CrashDumpReportResult(false, false, string.Empty, null, "Process is in ignore list.");
+
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+        {
+            // Крайний fallback на in-process, если ProcessPath недоступен.
+            return await AnalyzeInProcessAsync(dumpPath, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        var token = Guid.NewGuid().ToString("N");
+        var tempDir = Path.GetTempPath();
+        var outReportPath = Path.Combine(tempDir, $"GlassCrashReport-{token}.txt");
+        var outMetaPath = Path.Combine(tempDir, $"GlassCrashReport-{token}.meta.json");
+
+        try
+        {
+            statusProgress?.Report("Starting isolated dump analysis worker...");
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.ArgumentList.Add(WorkerArgFlag);
+            psi.ArgumentList.Add(dumpPath);
+            psi.ArgumentList.Add("--out");
+            psi.ArgumentList.Add(outReportPath);
+            psi.ArgumentList.Add("--meta");
+            psi.ArgumentList.Add(outMetaPath);
+            psi.ArgumentList.Add("--flags");
+            psi.ArgumentList.Add(EncodeOptionsFlags(options).ToString(CultureInfo.InvariantCulture));
+
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return new CrashDumpReportResult(false, false, string.Empty, null, "Failed to start dump analysis worker.");
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(WorkerTimeoutMs);
+
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKillTree(proc);
+                if (cancellationToken.IsCancellationRequested)
+                    return new CrashDumpReportResult(false, true, string.Empty, null);
+                return new CrashDumpReportResult(false, false, string.Empty, null, "Dump analysis timed out after 240 seconds.");
+            }
+
+            string stderr = string.Empty;
+            try { stderr = (await stderrTask.ConfigureAwait(false)).Trim(); } catch { }
+            try { _ = await stdoutTask.ConfigureAwait(false); } catch { }
+
+            if (proc.ExitCode != 0 || !File.Exists(outReportPath))
+            {
+                var err = !string.IsNullOrWhiteSpace(stderr)
+                    ? stderr
+                    : $"Dump analysis worker exited with code {proc.ExitCode}.";
+                return new CrashDumpReportResult(false, false, string.Empty, null, err);
+            }
+
+            var reportText = await File.ReadAllTextAsync(outReportPath, Encoding.UTF8, cancellationToken)
+                .ConfigureAwait(false);
+            CrashDumpReportSummary? summary = null;
+            if (File.Exists(outMetaPath))
+            {
+                try
+                {
+                    var metaJson = await File.ReadAllTextAsync(outMetaPath, Encoding.UTF8, cancellationToken)
+                        .ConfigureAwait(false);
+                    summary = ParseSummaryJson(metaJson);
+                }
+                catch
+                {
+                }
+            }
+
+            return new CrashDumpReportResult(true, false, reportText, summary);
+        }
+        catch (OperationCanceledException)
+        {
+            return new CrashDumpReportResult(false, true, string.Empty, null);
+        }
+        catch (Exception ex)
+        {
+            return new CrashDumpReportResult(false, false, string.Empty, null, ex.Message);
+        }
+        finally
+        {
+            TryDeleteFile(outReportPath);
+            TryDeleteFile(outMetaPath);
+        }
+    }
+
+    public static bool IsWorkerCommandLine(string[] args) =>
+        args.Any(a => string.Equals(a, WorkerArgFlag, StringComparison.OrdinalIgnoreCase));
+
+    public static bool TryParseAutoReportArgs(string[] args, out string? dumpPath)
+    {
+        dumpPath = null;
+        var idx = Array.FindIndex(args, a => string.Equals(a, AutoReportArgFlag, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 || idx + 1 >= args.Length)
+            return false;
+
+        var candidate = args[idx + 1]?.Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        dumpPath = candidate;
+        return true;
+    }
+
+    public static bool IsSilentUpdateCheckCommandLine(string[] args) =>
+        args.Any(a => string.Equals(a, CheckUpdatesSilentArgFlag, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Headless-режим для хоста платформы (<c>GlassSettings.exe --auto-report &lt;dumpPath&gt;</c>):
+    /// использует те же методы анализа (<see cref="AnalyzeInProcessAsync"/>), сохраняет отчёт в папку
+    /// пользователя без подтверждений и отправляет уведомление в Панель уведомлений Windows.
+    /// </summary>
+    public static int ExecuteAutoReportRequest(string dumpPath)
+    {
+        try
+        {
+            var options = GlassSettingsRegistry.ReadCrashReportOptions();
+            if (!options.Enabled || !options.AutoGenerateOnCrash)
+                return 0;
+
+            if (string.IsNullOrWhiteSpace(dumpPath) || !File.Exists(dumpPath))
+                return 0;
+
+            if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
+                return 0;
+
+            var reportPath = ResolveAutoReportOutputPath(dumpPath);
+            if (string.IsNullOrWhiteSpace(reportPath))
+                return 1;
+
+            using var mutex = new Mutex(initiallyOwned: false, name: AutoReportMutexName);
+            var acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromMinutes(4));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (!acquired)
+                    return 3;
+
+                // Повторная проверка после входа в критическую секцию (защита от дублей).
+                options = GlassSettingsRegistry.ReadCrashReportOptions();
+                if (!options.Enabled || !options.AutoGenerateOnCrash)
+                    return 0;
+                if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
+                    return 0;
+                if (File.Exists(reportPath))
+                    return 0;
+
+                if (!WaitForDumpFileStable(dumpPath))
+                    return 0;
+
+                var result = AnalyzeInProcessAsync(dumpPath, options, CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+                if (!result.Succeeded || string.IsNullOrWhiteSpace(result.ReportText))
+                {
+                    Console.Error.WriteLine(result.ErrorMessage ?? "Auto crash report failed.");
+                    return 2;
+                }
+
+                var targetDir = Path.GetDirectoryName(reportPath);
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                    Directory.CreateDirectory(targetDir);
+
+                var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                var tmpPath = reportPath + ".tmp";
+                File.WriteAllText(tmpPath, result.ReportText, utf8NoBom);
+                File.Move(tmpPath, reportPath, overwrite: true);
+
+                WindowsNotificationService.TryNotifyCrashReportGenerated(reportPath, result.Summary);
+                return 0;
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Тихая проверка обновлений, запускаемая хостом платформы по расписанию
+    /// (<c>GlassSettings.exe --check-updates-silent</c>), с отправкой Windows-уведомлений.
+    /// </summary>
+    public static int ExecuteSilentUpdateCheck()
+    {
+        try
+        {
+            if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
+                return 0;
+
+            ProductUpdateCoordinator.RunStartupAsync().GetAwaiter().GetResult();
+            WindowsNotificationService.TryNotifyPendingUpdates();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    private static string ResolveAutoReportOutputPath(string dumpPath) =>
+        CrashReportCatalog.GetReportFilePathForDump(dumpPath);
+
+    private static bool WaitForDumpFileStable(string dumpPath)
+    {
+        long previousLength = -1;
+        for (var i = 0; i < 12; i++)
+        {
+            if (!File.Exists(dumpPath))
+                return false;
+
+            try
+            {
+                using var fs = new FileStream(dumpPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var len = fs.Length;
+                if (len >= 64 && len == previousLength)
+                    return true;
+                previousLength = len;
+            }
+            catch (IOException)
+            {
+                previousLength = -1;
+            }
+
+            Thread.Sleep(500);
+        }
+
+        return previousLength >= 64;
+    }
+
+    public static bool TryParseWorkerArgs(string[] args, out CrashDumpWorkerRequest? request)
+    {
+        request = null;
+        var idx = Array.FindIndex(args, a => string.Equals(a, WorkerArgFlag, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 || idx + 1 >= args.Length)
+            return false;
+
+        var dumpPath = args[idx + 1];
+        string? outPath = null;
+        string? metaPath = null;
+        uint flags = EncodeOptionsFlags(GlassSettingsRegistry.ReadCrashReportOptions());
+
+        for (var i = idx + 2; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--out", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                outPath = args[++i];
+            else if (string.Equals(args[i], "--meta", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                metaPath = args[++i];
+            else if (string.Equals(args[i], "--flags", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length &&
+                     uint.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                flags = parsed;
+        }
+
+        if (string.IsNullOrWhiteSpace(dumpPath) || string.IsNullOrWhiteSpace(outPath))
+            return false;
+
+        request = new CrashDumpWorkerRequest(
+            dumpPath,
+            outPath,
+            metaPath ?? string.Empty,
+            DecodeOptionsFlags(flags));
+        return true;
+    }
+
+    public static int ExecuteWorkerRequest(CrashDumpWorkerRequest request)
+    {
+        try
+        {
+            var result = AnalyzeInProcessAsync(request.DumpPath, request.Options, CancellationToken.None)
+                .GetAwaiter()
+                .GetResult();
+            if (!result.Succeeded)
+            {
+                Console.Error.WriteLine(result.ErrorMessage ?? "Dump analysis failed.");
+                return 2;
+            }
+
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            File.WriteAllText(request.OutputReportPath, result.ReportText, utf8NoBom);
+            if (!string.IsNullOrWhiteSpace(request.OutputMetaPath) && result.Summary is not null)
+                File.WriteAllText(request.OutputMetaPath, WriteSummaryJson(result.Summary), utf8NoBom);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    public static async Task<CrashDumpReportResult> AnalyzeInProcessAsync(
+        string dumpPath,
+        CrashReportOptions options,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var meta = MinidumpReader.Read(dumpPath);
+            var glassSymbols = await GlassSymbolDownloadService.EnsureSymbolsForDumpAsync(
+                meta,
+                options.AllowSymbolDownload,
+                cancellationToken).ConfigureAwait(false);
+            var symbolPath = SymbolCacheService.BuildSymbolPath(options.AllowSymbolDownload);
+            var symbolMode = DescribeSymbolMode(options.AllowSymbolDownload, symbolPath, glassSymbols);
+
+            var winDbg = options.AllowWinDbgDownload
+                ? WinDbgInstallerService.DetectInstalled()
+                : null;
+            var cdbPath = winDbg?.SelectCdbForArchitecture(meta.Is64BitProcess);
+
+            CdbAnalysisData? cdbData = null;
+            string? cdbFailureReason = null;
+
+            if (!string.IsNullOrWhiteSpace(cdbPath))
+            {
+                (cdbData, cdbFailureReason) = await TryRunCdbAsync(
+                    cdbPath,
+                    dumpPath,
+                    symbolPath,
+                    meta.Is64BitProcess,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            NativeAnalysisData? nativeData = null;
+            var needNative = cdbData is null
+                || (options.IncludeExtendedContext && (!meta.Is64BitProcess || cdbData.FaultingStackLines.Count < 4));
+
+            if (needNative)
+            {
+                var nativeHr = NativeHostInterop.AnalyzeCrashDumpNative(
+                    dumpPath,
+                    symbolPath,
+                    options.AllowSymbolDownload,
+                    out var nativeJson);
+                if (nativeHr >= 0 && !string.IsNullOrWhiteSpace(nativeJson))
+                    nativeData = ParseNativeJson(nativeJson);
+            }
+
+            var engineName = cdbData is not null
+                ? $"WinDbg cdb.exe ({winDbg?.Version ?? "unknown"})"
+                : nativeData is not null
+                    ? "Built-in DbgHelp StackWalkEx"
+                    : "Minidump metadata only";
+
+            var managedLog = options.IncludeExtendedContext
+                ? ManagedCrashLogger.TryReadSidecarForDump(dumpPath)
+                : null;
+
+            var (reportText, summary) = FormatUnifiedReport(
+                meta,
+                options,
+                engineName,
+                symbolMode,
+                cdbData,
+                cdbFailureReason,
+                nativeData,
+                managedLog);
+
+            if (options.RedactUserPaths)
+                reportText = RedactSensitivePaths(reportText);
+
+            return new CrashDumpReportResult(true, false, reportText, summary);
+        }
+        catch (OperationCanceledException)
+        {
+            return new CrashDumpReportResult(false, true, string.Empty, null);
+        }
+        catch (Exception ex)
+        {
+            return new CrashDumpReportResult(false, false, string.Empty, null, ex.Message);
+        }
+    }
+
+    public static string GetDefaultReportFilePath(string dumpPath) =>
+        CrashReportCatalog.GetReportFilePathForDump(dumpPath);
+
+    internal static string RedactSensitivePaths(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return text;
+
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(profile))
+            text = text.Replace(profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+
+        var userName = Environment.UserName;
+        if (!string.IsNullOrWhiteSpace(userName) && userName.Length >= 2)
+        {
+            text = UserProfileSegmentRegex.Replace(text, "$1%USERNAME%$3");
+        }
+
+        return text;
+    }
+
+    internal static uint EncodeOptionsFlags(CrashReportOptions o)
+    {
+        uint f = 0;
+        if (o.Enabled) f |= 1u << 0;
+        if (o.AllowWinDbgDownload) f |= 1u << 1;
+        if (o.AllowSymbolDownload) f |= 1u << 2;
+        if (o.AutoGenerateOnCrash) f |= 1u << 3;
+        if (o.IncludeSystemInfo) f |= 1u << 4;
+        if (o.IncludeModules) f |= 1u << 5;
+        if (o.IncludeExtendedContext) f |= 1u << 6;
+        if (o.RedactUserPaths) f |= 1u << 7;
+        return f;
+    }
+
+    internal static CrashReportOptions DecodeOptionsFlags(uint f) => new(
+        Enabled: (f & (1u << 0)) != 0,
+        AllowWinDbgDownload: (f & (1u << 1)) != 0,
+        AllowSymbolDownload: (f & (1u << 2)) != 0,
+        AutoGenerateOnCrash: (f & (1u << 3)) != 0,
+        IncludeSystemInfo: (f & (1u << 4)) != 0,
+        IncludeModules: (f & (1u << 5)) != 0,
+        IncludeExtendedContext: (f & (1u << 6)) != 0,
+        RedactUserPaths: (f & (1u << 7)) != 0);
+
+    private static string DescribeSymbolMode(
+        bool allowRemote,
+        string symbolPath,
+        GlassSymbolPrepareResult? glassSymbols = null)
+    {
+        var cacheDir = SymbolCacheService.GetCacheDirectory();
+        var baseMode = allowRemote
+            ? $"Microsoft Symbol Server + GlassPlatform ({cacheDir})"
+            : !string.IsNullOrWhiteSpace(symbolPath)
+                ? $"Local symbol cache only ({cacheDir})"
+                : "Offline (no symbol cache)";
+
+        var glassNote = glassSymbols?.FormatShortSummary();
+        return string.IsNullOrWhiteSpace(glassNote)
+            ? baseMode
+            : $"{baseMode}; {glassNote}";
+    }
+
+    private sealed class CdbAnalysisData
+    {
+        public string RawAnalyzeExcerpt { get; set; } = string.Empty;
+        public string? FailureBucketId { get; set; }
+        public string? ImageName { get; set; }
+        public string? ModuleName { get; set; }
+        public string? SymbolName { get; set; }
+        public List<string> RegistersLines { get; } = [];
+        public List<string> FaultingStackLines { get; } = [];
+        public List<string> DisasmLines { get; } = [];
+        public List<string> GlassThreadBlocks { get; } = [];
+    }
+
+    private static async Task<(CdbAnalysisData? Data, string? Error)> TryRunCdbAsync(
+        string cdbPath,
+        string dumpPath,
+        string symbolPath,
+        bool is64BitDump,
+        CancellationToken cancellationToken)
+    {
+        var disasmCmd = is64BitDump ? "u @rip-8 L8" : "u @eip-8 L8";
+        var script =
+            $".echo ===GLASS_ANALYZE_BEGIN===; !analyze -v; " +
+            $".echo ===GLASS_ECXR_BEGIN===; .ecxr; r; " +
+            $".echo ===GLASS_STACK_BEGIN===; kP 50; " +
+            $".echo ===GLASS_DISASM_BEGIN===; {disasmCmd}; " +
+            $".echo ===GLASS_THREADS_BEGIN===; ~*k 8; " +
+            $".echo ===GLASS_END===; q";
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = cdbPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("-z");
+        psi.ArgumentList.Add(dumpPath);
+        if (!string.IsNullOrWhiteSpace(symbolPath))
+        {
+            psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add(symbolPath);
+            psi.Environment["_NT_SYMBOL_PATH"] = symbolPath;
+        }
+        else
+        {
+            psi.Environment["_NT_SYMBOL_PATH"] = string.Empty;
+        }
+
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(script);
+
+        try
+        {
+            using var proc = Process.Start(psi);
+            if (proc is null)
+                return (null, "Failed to launch cdb.exe");
+
+            // Закрываем stdin, чтобы cdb никогда не завис в интерактивном ожидании.
+            try { proc.StandardInput.Close(); } catch { }
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(CdbTimeoutMs);
+
+            var outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            var errTask = proc.StandardError.ReadToEndAsync(cts.Token);
+
+            try
+            {
+                await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKillTree(proc);
+                if (cancellationToken.IsCancellationRequested)
+                    throw;
+                return (null, "cdb.exe timed out (120s)");
+            }
+
+            var stdout = await outTask.ConfigureAwait(false);
+            var stderr = await errTask.ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(stdout) || !stdout.Contains("===GLASS_ANALYZE_BEGIN===", StringComparison.Ordinal))
+            {
+                var detail = string.IsNullOrWhiteSpace(stderr) ? $"exit={proc.ExitCode}" : stderr.Trim();
+                return (null, $"cdb.exe produced no analysis output ({detail})");
+            }
+
+            return (ParseCdbOutput(stdout), null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    private static CdbAnalysisData ParseCdbOutput(string stdout)
+    {
+        var data = new CdbAnalysisData();
+        var analyzeSec = ExtractSection(stdout, "===GLASS_ANALYZE_BEGIN===", "===GLASS_ECXR_BEGIN===");
+        var ecxrSec = ExtractSection(stdout, "===GLASS_ECXR_BEGIN===", "===GLASS_STACK_BEGIN===");
+        var stackSec = ExtractSection(stdout, "===GLASS_STACK_BEGIN===", "===GLASS_DISASM_BEGIN===");
+        var disasmSec = ExtractSection(stdout, "===GLASS_DISASM_BEGIN===", "===GLASS_THREADS_BEGIN===");
+        var threadsSec = ExtractSection(stdout, "===GLASS_THREADS_BEGIN===", "===GLASS_END===");
+
+        if (!string.IsNullOrWhiteSpace(analyzeSec))
+        {
+            data.FailureBucketId = ExtractAnalyzeField(analyzeSec, "FAILURE_BUCKET_ID:");
+            data.ImageName = ExtractAnalyzeField(analyzeSec, "IMAGE_NAME:");
+            data.ModuleName = ExtractAnalyzeField(analyzeSec, "MODULE_NAME:");
+            data.SymbolName = ExtractAnalyzeField(analyzeSec, "SYMBOL_NAME:");
+
+            var cleaned = analyzeSec.Trim();
+            data.RawAnalyzeExcerpt = cleaned.Length > MaxWindbgExcerptChars
+                ? cleaned[..MaxWindbgExcerptChars] + "\r\n... [truncated]"
+                : cleaned;
+        }
+
+        foreach (var raw in SplitLines(ecxrSec))
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0 || line.StartsWith("0:0", StringComparison.Ordinal) || line.Contains("===", StringComparison.Ordinal))
+                continue;
+            data.RegistersLines.Add(line);
+        }
+
+        foreach (var raw in SplitLines(stackSec))
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0 || line.StartsWith("# ", StringComparison.Ordinal) ||
+                line.StartsWith("Child-SP", StringComparison.Ordinal) ||
+                line.StartsWith("ChildEBP", StringComparison.Ordinal) ||
+                line.Contains("===", StringComparison.Ordinal))
+                continue;
+            data.FaultingStackLines.Add(line);
+        }
+
+        foreach (var raw in SplitLines(disasmSec))
+        {
+            var line = raw.TrimEnd();
+            if (line.Length == 0 || line.Contains("===", StringComparison.Ordinal))
+                continue;
+            data.DisasmLines.Add(line);
+        }
+
+        // Разбираем блоки потоков из ~*k 8 и сохраняем только те, где встречаются модули Glass.
+        if (!string.IsNullOrWhiteSpace(threadsSec))
+        {
+            var current = new StringBuilder();
+            var hasGlass = false;
+            void FlushBlock()
+            {
+                if (hasGlass && current.Length > 0 && data.GlassThreadBlocks.Count < 12)
+                    data.GlassThreadBlocks.Add(current.ToString().TrimEnd());
+                current.Clear();
+                hasGlass = false;
+            }
+
+            foreach (var raw in SplitLines(threadsSec))
+            {
+                var trimmed = raw.TrimStart();
+                if (trimmed.Contains(" Id:", StringComparison.Ordinal) &&
+                    trimmed.Contains(" Suspend:", StringComparison.Ordinal))
+                {
+                    FlushBlock();
+                }
+
+                if (raw.Contains("Glass", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("WndCompat", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("ExplorerCompat", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("TaskbarCompat", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("UICompat", StringComparison.OrdinalIgnoreCase) ||
+                    raw.Contains("OpenGlass", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasGlass = true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(raw))
+                    current.AppendLine(raw.TrimEnd());
+            }
+
+            FlushBlock();
+        }
+
+        return data;
+    }
+
+    private sealed class NativeFrame
+    {
+        public string Pc { get; set; } = string.Empty;
+        public string Module { get; set; } = string.Empty;
+        public string Rva { get; set; } = string.Empty;
+        public bool IsGlass { get; set; }
+        public bool IsInline { get; set; }
+        public string Symbol { get; set; } = string.Empty;
+        public string Disp { get; set; } = string.Empty;
+        public string? File { get; set; }
+        public int Line { get; set; }
+    }
+
+    private sealed class NativeRawCandidate
+    {
+        public string Sp { get; set; } = string.Empty;
+        public string Target { get; set; } = string.Empty;
+        public string Module { get; set; } = string.Empty;
+        public string Rva { get; set; } = string.Empty;
+        public bool IsGlass { get; set; }
+        public bool CallVerified { get; set; }
+        public string Symbol { get; set; } = string.Empty;
+        public string Disp { get; set; } = string.Empty;
+    }
+
+    private sealed class NativeGlassThread
+    {
+        public uint Tid { get; set; }
+        public List<NativeFrame> Frames { get; } = [];
+    }
+
+    private sealed class NativeAnalysisData
+    {
+        public string Arch { get; set; } = "x64";
+        public int ThreadCount { get; set; }
+        public uint FaultingTid { get; set; }
+        public string CodeBytesSource { get; set; } = string.Empty;
+        public string CodeBytes { get; set; } = string.Empty;
+        public List<(string Name, string Value)> Registers { get; } = [];
+        public List<NativeFrame> FaultingStack { get; } = [];
+        public List<NativeRawCandidate> RawCandidates { get; } = [];
+        public List<NativeGlassThread> GlassThreads { get; } = [];
+    }
+
+    private static NativeAnalysisData? ParseNativeJson(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("ok", out var okProp) || !okProp.GetBoolean())
+                return null;
+
+            var data = new NativeAnalysisData
+            {
+                Arch = GetStr(root, "arch", "x64"),
+                ThreadCount = root.TryGetProperty("threadCount", out var tc) ? tc.GetInt32() : 0,
+                FaultingTid = root.TryGetProperty("faultingTid", out var ft) ? ft.GetUInt32() : 0,
+                CodeBytesSource = GetStr(root, "codeBytesSource"),
+                CodeBytes = GetStr(root, "codeBytes"),
+            };
+
+            if (root.TryGetProperty("registers", out var regs) && regs.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in regs.EnumerateObject())
+                    data.Registers.Add((prop.Name, prop.Value.GetString() ?? string.Empty));
+            }
+
+            if (root.TryGetProperty("faultingStack", out var fs) && fs.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in fs.EnumerateArray())
+                    data.FaultingStack.Add(ReadNativeFrame(el));
+            }
+
+            if (root.TryGetProperty("rawStackCandidates", out var raws) && raws.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in raws.EnumerateArray())
+                {
+                    data.RawCandidates.Add(new NativeRawCandidate
+                    {
+                        Sp = GetStr(el, "sp"),
+                        Target = GetStr(el, "target"),
+                        Module = GetStr(el, "module"),
+                        Rva = GetStr(el, "rva"),
+                        IsGlass = GetBool(el, "isGlass"),
+                        CallVerified = GetBool(el, "callVerified"),
+                        Symbol = GetStr(el, "symbol"),
+                        Disp = GetStr(el, "disp"),
+                    });
+                }
+            }
+
+            if (root.TryGetProperty("glassThreads", out var gts) && gts.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in gts.EnumerateArray())
+                {
+                    var gt = new NativeGlassThread
+                    {
+                        Tid = el.TryGetProperty("tid", out var tidP) ? tidP.GetUInt32() : 0,
+                    };
+                    if (el.TryGetProperty("frames", out var fl) && fl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var f in fl.EnumerateArray())
+                            gt.Frames.Add(ReadNativeFrame(f));
+                    }
+                    data.GlassThreads.Add(gt);
+                }
+            }
+
+            return data;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static NativeFrame ReadNativeFrame(JsonElement el) => new()
+    {
+        Pc = GetStr(el, "pc"),
+        Module = GetStr(el, "module"),
+        Rva = GetStr(el, "rva"),
+        IsGlass = GetBool(el, "isGlass"),
+        IsInline = GetBool(el, "isInline"),
+        Symbol = GetStr(el, "symbol"),
+        Disp = GetStr(el, "disp"),
+        File = el.TryGetProperty("file", out var fp) ? fp.GetString() : null,
+        Line = el.TryGetProperty("line", out var lp) ? lp.GetInt32() : 0,
+    };
+
+    private static (string Text, CrashDumpReportSummary Summary) FormatUnifiedReport(
+        MinidumpMetadata meta,
+        CrashReportOptions options,
+        string engineName,
+        string symbolMode,
+        CdbAnalysisData? cdb,
+        string? cdbFailureReason,
+        NativeAnalysisData? native,
+        string? managedLog)
+    {
+        var dumpFileName = Path.GetFileName(meta.DumpPath);
+        CrashDumpCatalog.TryParseFileName(dumpFileName, out var parsedProcess, out var parsedPid);
+        var mainModule = meta.Modules.FirstOrDefault();
+        var processName = !string.IsNullOrWhiteSpace(mainModule?.BaseName)
+            ? mainModule.BaseName
+            : (!string.IsNullOrWhiteSpace(parsedProcess) ? parsedProcess : dumpFileName);
+        var pid = meta.ProcessId ?? meta.GlassSnapshot?.Pid ?? parsedPid;
+        var archText = meta.Is64BitProcess ? "x64" : (meta.IsWow64 ? "x86 (WOW64)" : "x86");
+        var processDisplay = pid > 0 ? $"{processName} (PID={pid}, Arch={archText})" : $"{processName} (Arch={archText})";
+
+        var exCode = meta.Exception?.ExceptionCode ?? meta.GlassSnapshot?.ExceptionCode ?? 0u;
+        var exAddr = meta.Exception?.ExceptionAddress ?? meta.GlassSnapshot?.ExceptionAddress ?? 0UL;
+        var exName = FormatExceptionCodeName(exCode);
+
+        var faultingMod = FindModuleContaining(meta.Modules, exAddr);
+        var faultingModDisplay = FormatFaultingModuleSummary(faultingMod, exAddr, meta.GlassSnapshot?.FaultModuleName);
+        var exceptionDisplay = exCode != 0
+            ? $"0x{exCode:X8} ({exName}) at {FormatAddress(exAddr, meta.Is64BitProcess)}" +
+              (faultingMod is not null ? $" ({faultingMod.BaseName}+0x{exAddr - faultingMod.BaseAddress:X})" : string.Empty)
+            : "No exception stream";
+
+        var loadedGlassMods = meta.Modules.Where(m => m.IsGlass).Select(m => m.BaseName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var unloadedGlassMods = meta.UnloadedModules.Where(m => m.IsGlass).Select(m => m.BaseName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var glassInStack = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stackModuleNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (faultingMod is not null)
+        {
+            stackModuleNames.Add(faultingMod.BaseName);
+            if (faultingMod.IsGlass)
+                glassInStack.Add(faultingMod.BaseName);
+        }
+
+        if (cdb is not null)
+        {
+            foreach (var line in cdb.FaultingStackLines)
+            {
+                foreach (var mod in meta.Modules)
+                {
+                    var stem = Path.GetFileNameWithoutExtension(mod.BaseName);
+                    if (line.Contains(stem + "!", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains(stem + "+", StringComparison.OrdinalIgnoreCase))
+                    {
+                        stackModuleNames.Add(mod.BaseName);
+                        if (mod.IsGlass)
+                            glassInStack.Add(mod.BaseName);
+                    }
+                }
+            }
+        }
+        else if (native is not null)
+        {
+            foreach (var f in native.FaultingStack)
+            {
+                if (!string.IsNullOrWhiteSpace(f.Module))
+                {
+                    stackModuleNames.Add(f.Module);
+                    if (f.IsGlass)
+                        glassInStack.Add(f.Module);
+                }
+            }
+        }
+
+        var captureSite = meta.GlassSnapshot?.CaptureSite switch
+        {
+            1 => "GlassCompat VEH",
+            2 => "GlassCompat UEF",
+            _ => "WER / external"
+        };
+
+        var likelyOwner = ComputeLikelyOwner(faultingMod, glassInStack, loadedGlassMods, unloadedGlassMods);
+
+        var sb = new StringBuilder(16384);
+        sb.AppendLine("================================================================================");
+        sb.AppendLine("GLASS PLATFORM CRASH REPORT (v1)");
+        sb.AppendLine("================================================================================");
+        sb.AppendLine();
+        sb.AppendLine("[SUMMARY]");
+        sb.AppendLine($"ReportGeneratedUtc: {DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)}");
+        sb.AppendLine($"Engine: {engineName}");
+        if (!string.IsNullOrWhiteSpace(cdbFailureReason) && cdb is null)
+            sb.AppendLine($"WinDbgFallbackNote: {cdbFailureReason}");
+        sb.AppendLine($"SymbolMode: {symbolMode}");
+        var dumpTimeStr = meta.DumpTimeUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) ?? "unknown";
+        sb.AppendLine($"DumpFile: {dumpFileName} ({CrashDumpCatalog.FormatSize(meta.FileSizeBytes)}, {dumpTimeStr})");
+        sb.AppendLine($"Process: {processDisplay}");
+        sb.AppendLine($"Exception: {exceptionDisplay}");
+        if (TryFormatAccessViolationDetail(meta.Exception, meta.Is64BitProcess) is { } avDetail)
+            sb.AppendLine($"AccessViolation: {avDetail}");
+        sb.AppendLine($"FaultingModule: {faultingModDisplay}");
+        if (!string.IsNullOrWhiteSpace(cdb?.FailureBucketId))
+            sb.AppendLine($"FailureBucket: {cdb.FailureBucketId}");
+        sb.AppendLine($"GlassInFaultingStack: {(glassInStack.Count > 0 ? "yes (" + string.Join(", ", glassInStack) + ")" : "no")}");
+        sb.AppendLine($"GlassLoadedInProcess: {(loadedGlassMods.Count > 0 ? "yes (" + string.Join(", ", loadedGlassMods) + ")" : "no")}");
+        sb.AppendLine($"GlassUnloadedRecently: {(unloadedGlassMods.Count > 0 ? string.Join(", ", unloadedGlassMods) : "none")}");
+        sb.AppendLine($"CaptureSite: {captureSite}");
+        sb.AppendLine($"LikelyOwner: {likelyOwner}");
+
+        if (options.IncludeSystemInfo)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[SYSTEM_AND_PRODUCTS]");
+            sb.AppendLine($"HostOS: Windows {FeedbackSystemInfo.GetWindowsVersion()} ({FeedbackSystemInfo.GetArchitecture()})");
+            if (meta.OsMajor > 0)
+                sb.AppendLine($"DumpOS: {meta.OsMajor}.{meta.OsMinor}.{meta.OsBuild} (CPUs={meta.NumberOfProcessors})");
+            var products = FeedbackSystemInfo.GetProducts();
+            if (products.Count > 0)
+                sb.AppendLine("InstalledProducts: " + string.Join(", ", products.Select(kv => $"{kv.Key}={kv.Value}")));
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("[EXCEPTION_AND_REGISTERS]");
+        sb.AppendLine($"FaultingThreadId: {meta.Exception?.ThreadId ?? native?.FaultingTid ?? meta.GlassSnapshot?.Tid ?? 0}");
+        sb.AppendLine($"ExceptionCode: 0x{exCode:X8} ({exName})");
+        sb.AppendLine($"ExceptionAddress: {FormatAddress(exAddr, meta.Is64BitProcess)}");
+        if (meta.Exception is { Parameters.Count: > 0 })
+        {
+            sb.AppendLine("ExceptionParameters: " + string.Join(", ",
+                meta.Exception.Parameters.Select((p, i) => $"[{i}]={FormatAddress(p, meta.Is64BitProcess)}")));
+        }
+
+        if (cdb is { RegistersLines.Count: > 0 })
+        {
+            sb.AppendLine("Registers (cdb .ecxr):");
+            foreach (var line in cdb.RegistersLines)
+                sb.AppendLine("  " + line);
+        }
+        else if (native is { Registers.Count: > 0 })
+        {
+            sb.AppendLine("Registers:");
+            for (var i = 0; i < native.Registers.Count; i += 4)
+            {
+                var slice = native.Registers.Skip(i).Take(4).Select(r => $"{r.Name}={r.Value}");
+                sb.AppendLine("  " + string.Join("  ", slice));
+            }
+        }
+
+        if (cdb is { DisasmLines.Count: > 0 })
+        {
+            sb.AppendLine("DisassemblyAroundIP:");
+            foreach (var line in cdb.DisasmLines)
+                sb.AppendLine("  " + line);
+        }
+        else if (native is not null && !string.IsNullOrWhiteSpace(native.CodeBytes))
+        {
+            sb.AppendLine($"CodeBytesAroundIP ({native.CodeBytesSource}, IP-16..IP+16): {native.CodeBytes}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("[FAULTING_THREAD_STACK]");
+        if (cdb is { FaultingStackLines.Count: > 0 })
+        {
+            foreach (var line in cdb.FaultingStackLines)
+                sb.AppendLine(line);
+        }
+        else if (native is { FaultingStack.Count: > 0 })
+        {
+            for (var i = 0; i < native.FaultingStack.Count; i++)
+                sb.AppendLine(FormatNativeFrame(i, native.FaultingStack[i]));
+        }
+        else
+        {
+            sb.AppendLine("(no stack frames recovered)");
+        }
+
+        if (options.IncludeExtendedContext && native is { RawCandidates.Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("[RAW_STACK_CALL_CANDIDATES]");
+            foreach (var c in native.RawCandidates)
+            {
+                var tag = c.CallVerified ? "CALL" : "addr";
+                var glassTag = c.IsGlass ? " [Glass]" : string.Empty;
+                var sym = !string.IsNullOrWhiteSpace(c.Symbol) ? $"  ({c.Symbol}+{c.Disp})" : string.Empty;
+                sb.AppendLine($"  sp={c.Sp} -> {c.Target}  {c.Module}+{c.Rva} [{tag}]{glassTag}{sym}");
+            }
+        }
+
+        if (cdb is { GlassThreadBlocks.Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("[GLASS_RELATED_THREADS]");
+            foreach (var block in cdb.GlassThreadBlocks)
+            {
+                sb.AppendLine(block);
+                sb.AppendLine();
+            }
+        }
+        else if (native is { GlassThreads.Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("[GLASS_RELATED_THREADS]");
+            foreach (var t in native.GlassThreads)
+            {
+                sb.AppendLine($"Thread TID={t.Tid}:");
+                for (var i = 0; i < t.Frames.Count; i++)
+                    sb.AppendLine("  " + FormatNativeFrame(i, t.Frames[i]));
+            }
+        }
+
+        if (options.IncludeExtendedContext && meta.GlassSnapshot is { } gs)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[GLASS_STATE]");
+            sb.AppendLine($"CaptureSite: {captureSite} (code=0x{gs.ExceptionCode:X8}, tid={gs.Tid}, arch={gs.ArchBits}bit)");
+            sb.AppendLine($"FaultModuleProbe: {(string.IsNullOrWhiteSpace(gs.FaultModuleName) ? "<unknown>" : gs.FaultModuleName)} (faultGlassMask=0x{gs.FaultGlassMask:X}, glassLoadedMask=0x{gs.GlassLoadedMask:X})");
+            sb.AppendLine($"HostPid: {gs.HostPid}");
+            sb.AppendLine($"Events: StopEvent(open={HasFlag(gs.EventFlags, 1)}, signaled={HasFlag(gs.EventFlags, 2)}), " +
+                          $"HostShutdown(open={HasFlag(gs.EventFlags, 4)}, signaled={HasFlag(gs.EventFlags, 8)}), " +
+                          $"UnloadRequest(open={HasFlag(gs.EventFlags, 16)}, signaled={HasFlag(gs.EventFlags, 32)}), " +
+                          $"Explorer={HasFlag(gs.EventFlags, 128)}");
+            if (HasFlag(gs.EventFlags, 64))
+            {
+                sb.AppendLine($"InjectMapSlot: kind={FormatSlotKind(gs.SlotKind)} path={gs.SlotPath} state={FormatSlotState(gs.SlotState)} " +
+                              $"shutdownPhase={FormatShutdownPhase(gs.SlotShutdownPhase)}");
+                sb.AppendLine($"InjectMapFlags: moduleBits=0x{gs.SlotModuleBits:X} diagFlags=0x{gs.SlotDiagFlags:X} " +
+                              $"diagLifecycle=0x{gs.SlotDiagLifecycle:X} unloadResult=0x{gs.SlotUnloadResult:X}");
+                sb.AppendLine($"SubclassStats: windows={gs.SlotSubclassWindowTotal} kindMask=0x{gs.SlotSubclassKindMask:X}");
+            }
+            else
+            {
+                sb.AppendLine("InjectMapSlot: not found for this PID");
+            }
+            if (gs.ExplorerCrashSeriesCount > 0)
+                sb.AppendLine($"ExplorerCrashSeriesCount: {gs.ExplorerCrashSeriesCount}");
+        }
+
+        if (options.IncludeExtendedContext && !string.IsNullOrWhiteSpace(managedLog))
+        {
+            sb.AppendLine();
+            sb.AppendLine("[MANAGED_EXCEPTION]");
+            sb.AppendLine(managedLog.TrimEnd());
+        }
+
+        if (options.IncludeModules)
+        {
+            var glassMods = meta.Modules.Where(m => m.IsGlass).ToList();
+            if (glassMods.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("[GLASS_MODULES]");
+                foreach (var m in glassMods)
+                    sb.AppendLine(FormatModuleLine(m, meta.Is64BitProcess));
+            }
+
+            var interestingMods = meta.Modules
+                .Where(m => !m.IsGlass && (stackModuleNames.Contains(m.BaseName) || m.IsKnownHook))
+                .ToList();
+            if (interestingMods.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("[STACK_AND_HOOK_MODULES]");
+                foreach (var m in interestingMods)
+                {
+                    var role = m.IsKnownHook ? "[HOOK/OVERLAY] " : "[STACK] ";
+                    sb.AppendLine(role + FormatModuleLine(m, meta.Is64BitProcess));
+                }
+            }
+        }
+
+        if (options.IncludeExtendedContext && meta.UnloadedModules.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[UNLOADED_MODULES]");
+            foreach (var u in meta.UnloadedModules.Take(64))
+            {
+                var tag = u.IsGlass ? " [Glass]" : string.Empty;
+                sb.AppendLine($"  {u.BaseName}{tag}  base={FormatAddress(u.BaseAddress, meta.Is64BitProcess)} size=0x{u.SizeOfImage:X} ts=0x{u.TimeDateStamp:X8}");
+            }
+        }
+
+        if (options.IncludeModules && meta.Modules.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"[LOADED_MODULES] ({meta.Modules.Count})");
+            foreach (var m in meta.Modules)
+                sb.AppendLine(FormatModuleLine(m, meta.Is64BitProcess));
+        }
+
+        if (options.IncludeExtendedContext && cdb is not null && !string.IsNullOrWhiteSpace(cdb.RawAnalyzeExcerpt))
+        {
+            sb.AppendLine();
+            sb.AppendLine("[WINDBG_ANALYZE_EXCERPT]");
+            sb.AppendLine(cdb.RawAnalyzeExcerpt);
+        }
+
+        var summary = new CrashDumpReportSummary(
+            Engine: engineName,
+            SymbolMode: symbolMode,
+            ProcessDisplay: processDisplay,
+            ExceptionDisplay: exceptionDisplay,
+            FaultingModuleDisplay: faultingModDisplay,
+            LikelyOwner: likelyOwner,
+            GlassInFaultingStack: glassInStack.Count > 0,
+            GlassLoadedInProcess: loadedGlassMods.Count > 0);
+
+        return (sb.ToString(), summary);
+    }
+
+    private static string FormatModuleLine(MinidumpModuleInfo m, bool is64)
+    {
+        var ver = string.IsNullOrWhiteSpace(m.FileVersion) ? "-" : m.FileVersion;
+        var rsds = !string.IsNullOrWhiteSpace(m.PdbFileName) && !string.IsNullOrWhiteSpace(m.PdbId)
+            ? $"pdb={m.PdbFileName} id={m.PdbId}"
+            : "pdb=-";
+        return $"{m.BaseName} | v={ver} | base={FormatAddress(m.BaseAddress, is64)} | size=0x{m.SizeOfImage:X} | ts=0x{m.TimeDateStamp:X8} | {rsds} | {m.FullPath}";
+    }
+
+    private static string FormatNativeFrame(int index, NativeFrame f)
+    {
+        var modPart = !string.IsNullOrWhiteSpace(f.Module)
+            ? $"{f.Module}+{f.Rva}"
+            : "<unknown>";
+        var symPart = !string.IsNullOrWhiteSpace(f.Symbol)
+            ? $"  {f.Symbol}+{f.Disp}"
+            : string.Empty;
+        var srcPart = !string.IsNullOrWhiteSpace(f.File)
+            ? $"  [{Path.GetFileName(f.File)}:{f.Line}]"
+            : string.Empty;
+        var inlineTag = f.IsInline ? " [inline]" : string.Empty;
+        var glassTag = f.IsGlass ? " [Glass]" : string.Empty;
+        return $"#{index:00} {f.Pc}  {modPart}{symPart}{srcPart}{inlineTag}{glassTag}";
+    }
+
+    private static string FormatFaultingModuleSummary(
+        MinidumpModuleInfo? mod,
+        ulong exAddr,
+        string? snapshotModuleName)
+    {
+        if (mod is null)
+        {
+            return !string.IsNullOrWhiteSpace(snapshotModuleName)
+                ? $"{snapshotModuleName} (outside loaded module list; possibly unloaded)"
+                : "<unknown / outside loaded modules>";
+        }
+
+        var kind = mod.IsGlass ? "Glass" : (mod.IsKnownHook ? "Hook/Overlay" : (mod.IsSystem ? "System" : "Third-party"));
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(mod.FileVersion))
+            parts.Add("v" + mod.FileVersion);
+        if (!string.IsNullOrWhiteSpace(mod.PdbFileName))
+            parts.Add("PDB=" + mod.PdbFileName);
+        if (!string.IsNullOrWhiteSpace(mod.PdbId))
+            parts.Add("ID=" + mod.PdbId);
+        var rva = exAddr >= mod.BaseAddress ? $"RVA=0x{exAddr - mod.BaseAddress:X}" : string.Empty;
+        if (rva.Length > 0)
+            parts.Add(rva);
+        return $"{mod.BaseName} ({kind})" + (parts.Count > 0 ? $" [{string.Join(", ", parts)}]" : string.Empty);
+    }
+
+    private static string ComputeLikelyOwner(
+        MinidumpModuleInfo? faultingMod,
+        HashSet<string> glassInStack,
+        List<string> loadedGlassMods,
+        List<string> unloadedGlassMods)
+    {
+        if (faultingMod is { IsGlass: true })
+            return $"Glass Platform (faulting IP inside {faultingMod.BaseName})";
+        if (glassInStack.Count > 0)
+            return $"Glass Platform (present in faulting call stack: {string.Join(", ", glassInStack)})";
+        if (faultingMod is null && unloadedGlassMods.Count > 0)
+            return $"Possible Glass Platform unload UAF (faulting IP outside loaded modules; unloaded: {string.Join(", ", unloadedGlassMods)})";
+        if (faultingMod is { IsKnownHook: true })
+            return $"Third-party hook/overlay ({faultingMod.BaseName})";
+        if (loadedGlassMods.Count > 0)
+            return "OS / host / third-party (Glass loaded in process, not found in faulting stack)";
+        return "OS / host / third-party (Glass not loaded in process)";
+    }
+
+    private static MinidumpModuleInfo? FindModuleContaining(IReadOnlyList<MinidumpModuleInfo> modules, ulong addr)
+    {
+        if (addr == 0)
+            return null;
+        foreach (var m in modules)
+        {
+            if (addr >= m.BaseAddress && addr < m.BaseAddress + m.SizeOfImage)
+                return m;
+        }
+        return null;
+    }
+
+    private static string? TryFormatAccessViolationDetail(MinidumpExceptionInfo? ex, bool is64)
+    {
+        if (ex is null || ex.ExceptionCode != 0xC0000005u || ex.Parameters.Count < 2)
+            return null;
+        var op = ex.Parameters[0] switch
+        {
+            0 => "Read",
+            1 => "Write",
+            8 => "DEP/Execute",
+            _ => $"Op({ex.Parameters[0]})"
+        };
+        return $"{op} of address {FormatAddress(ex.Parameters[1], is64)}";
+    }
+
+    private static string FormatExceptionCodeName(uint code) => code switch
+    {
+        0xC0000005u => "STATUS_ACCESS_VIOLATION",
+        0xC0000409u => "STATUS_STACK_BUFFER_OVERRUN / FAST_FAIL",
+        0xC0000374u => "STATUS_HEAP_CORRUPTION",
+        0xC000027Bu => "STATUS_STOWED_EXCEPTION",
+        0xC00000FDu => "STATUS_STACK_OVERFLOW",
+        0xC000001Du => "STATUS_ILLEGAL_INSTRUCTION",
+        0xC0000094u => "STATUS_INTEGER_DIVIDE_BY_ZERO",
+        0xE06D7363u => "MSVC_CXX_EXCEPTION",
+        0xE0434352u => "CLR_MANAGED_EXCEPTION",
+        0x80000003u => "STATUS_BREAKPOINT",
+        _ => "NTSTATUS"
+    };
+
+    private static string FormatAddress(ulong addr, bool is64) =>
+        is64 ? $"0x{addr:X16}" : $"0x{(uint)(addr & 0xFFFFFFFFUL):X8}";
+
+    private static string FormatSlotKind(uint v) => v switch
+    {
+        0 => "None",
+        1 => "ActiveGui",
+        2 => "RejectedBlockList",
+        3 => "RejectedForbidden",
+        _ => v.ToString(CultureInfo.InvariantCulture)
+    };
+
+    private static string FormatSlotState(uint v) => v switch
+    {
+        0 => "Empty",
+        1 => "Alive",
+        2 => "Unloading",
+        3 => "Unloaded",
+        _ => v.ToString(CultureInfo.InvariantCulture)
+    };
+
+    private static string FormatShutdownPhase(uint v) => v switch
+    {
+        0 => "None(0)",
+        1 => "CoreDetaching(1)",
+        2 => "CoreDone(2)",
+        3 => "UiDetaching(3)",
+        4 => "UiDone(4)",
+        5 => "WndDetaching(5)",
+        6 => "WndDone(6)",
+        7 => "CompatDone(7)",
+        _ => v.ToString(CultureInfo.InvariantCulture)
+    };
+
+    private static bool HasFlag(uint flags, uint bit) => (flags & bit) != 0;
+
+    private static string ExtractSection(string text, string startMarker, string endMarker)
+    {
+        var s = text.IndexOf(startMarker, StringComparison.Ordinal);
+        if (s < 0)
+            return string.Empty;
+        s += startMarker.Length;
+        var e = text.IndexOf(endMarker, s, StringComparison.Ordinal);
+        return e > s ? text[s..e] : text[s..];
+    }
+
+    private static string? ExtractAnalyzeField(string text, string key)
+    {
+        foreach (var raw in SplitLines(text))
+        {
+            var t = raw.Trim();
+            if (t.StartsWith(key, StringComparison.OrdinalIgnoreCase))
+                return t[key.Length..].Trim();
+        }
+        return null;
+    }
+
+    private static IEnumerable<string> SplitLines(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            yield break;
+        using var sr = new StringReader(text);
+        while (sr.ReadLine() is { } line)
+            yield return line;
+    }
+
+    private static string WriteSummaryJson(CrashDumpReportSummary s)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("engine", s.Engine);
+            w.WriteString("symbolMode", s.SymbolMode);
+            w.WriteString("process", s.ProcessDisplay);
+            w.WriteString("exception", s.ExceptionDisplay);
+            w.WriteString("faultingModule", s.FaultingModuleDisplay);
+            w.WriteString("likelyOwner", s.LikelyOwner);
+            w.WriteBoolean("glassInStack", s.GlassInFaultingStack);
+            w.WriteBoolean("glassLoaded", s.GlassLoadedInProcess);
+            w.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static CrashDumpReportSummary? ParseSummaryJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        return new CrashDumpReportSummary(
+            Engine: GetStr(r, "engine"),
+            SymbolMode: GetStr(r, "symbolMode"),
+            ProcessDisplay: GetStr(r, "process"),
+            ExceptionDisplay: GetStr(r, "exception"),
+            FaultingModuleDisplay: GetStr(r, "faultingModule"),
+            LikelyOwner: GetStr(r, "likelyOwner"),
+            GlassInFaultingStack: GetBool(r, "glassInStack"),
+            GlassLoadedInProcess: GetBool(r, "glassLoaded"));
+    }
+
+    private static string GetStr(JsonElement el, string prop, string fallback = "") =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
+            ? (v.GetString() ?? fallback)
+            : fallback;
+
+    private static bool GetBool(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) && v.GetBoolean();
+
+    private static void TryKillTree(Process proc)
+    {
+        try
+        {
+            if (!proc.HasExited)
+                proc.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+        }
+    }
+}

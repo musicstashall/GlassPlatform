@@ -6,13 +6,13 @@
 
 namespace GlassPackageCatalog {
 using GlassPackageRules::Version;
-enum class Product : std::size_t { Platform64, Platform32, Settings64, Settings32, OpenGlass, Symbols64, Symbols32, Count };
+enum class Product : std::size_t { Platform64, Platform32, Settings64, Settings32, OpenGlass, Count };
 constexpr std::size_t kCount = static_cast<std::size_t>(Product::Count);
-inline constexpr const char* kIds[] = {"platform64", "platform32", "settings64", "settings32", "openglass", "symbols64", "symbols32"};
-inline constexpr const char* kFiles[] = {"Glass-x64.msi", "Glass-x86.msi", "GlassSettings-x64.msi", "GlassSettings-x86.msi", "OpenGlass-x64.msi", "GlassSymbols-x64.msi", "GlassSymbols-x86.msi"};
+inline constexpr const char* kIds[] = {"platform64", "platform32", "settings64", "settings32", "openglass"};
+inline constexpr const char* kFiles[] = {"Glass-x64.msi", "Glass-x86.msi", "GlassSettings-x64.msi", "GlassSettings-x86.msi", "OpenGlass-x64.msi"};
 // Prepared slot 5 belongs to SecureUxTheme, not this MSI catalog.
 constexpr std::size_t PreparedIndex(Product product) noexcept {
-    return product>=Product::Symbols64?static_cast<std::size_t>(product)+1:static_cast<std::size_t>(product);
+    return static_cast<std::size_t>(product);
 }
 struct Asset {
     Version version;

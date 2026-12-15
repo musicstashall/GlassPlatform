@@ -133,21 +133,6 @@ void Installed(InstallEngine& e,const wchar_t* code,const wchar_t* version){
  auto& r=GlassProductInspect::observation.x64;r.installed=true;r.integrityKnown=true;
 }
 int main(){
- // Both symbol rows use the actual adapter: independent install/update/repair/removal.
- for(bool is64:{false,true})for(const auto* version:{L"1.0.0",L"2.0.0",L"3.0.0"}) {
-  InstallEngine e;Reset(e);const auto product=is64?Product::Symbols64:Product::Symbols32;
-  const auto* code=is64?L"sym64":L"sym32";const auto row=Index(product);
-  auto& report=is64?GlassProductInspect::observation.symbols64:GlassProductInspect::observation.symbols32;
-  if(is64)e.selection_.symbols64=true;else e.selection_.symbols32=true;
-  GlassMaintenanceCache::media[is64?L"work\\GlassSymbols-x64.msi":L"work\\GlassSymbols-x86.msi"]={code,L"2.0.0"};
-  assert(e.BuildExecutionPlan());assert(e.executionPlan_.actionCount==1&&e.executionPlan_.rows[row].action==Action::Install);
-  Installed(e,code,version);report.installed=report.integrityKnown=true;
-  assert(e.BuildExecutionPlan()==(version[0]!=L'3'));
-  if(version[0]!=L'3')assert(e.executionPlan_.rows[row].action==(version[0]==L'1'?Action::Update:Action::Repair));
-  e.selection_.symbols64=e.selection_.symbols32=false;e.selection_.removeMask=1u<<row;
-  GlassMaintenanceCache::media.clear();assert(e.BuildExecutionPlan());
-  assert(e.executionPlan_.actionCount==1&&e.executionPlan_.rows[row].action==Action::Remove);
- }
  for(int left:{INSTALLSTATE_UNKNOWN,INSTALLSTATE_DEFAULT,INSTALLSTATE_ADVERTISED})for(int right:{INSTALLSTATE_UNKNOWN,INSTALLSTATE_DEFAULT,INSTALLSTATE_ADVERTISED}) {
   GlassInstallMsi::states[L"s64"]=left;GlassInstallMsi::states[L"s32"]=right;
   assert(GlassInstallUtil::GlassSettingsAbsentForSecureUxRemoval()==(left==INSTALLSTATE_UNKNOWN&&right==INSTALLSTATE_UNKNOWN));
@@ -244,12 +229,12 @@ int main(){
   assert(e.BuildExecutionPlan());assert(e.executionPlan_.rows[Index(Product::SecureUxTheme)].action==Action::Keep);}
 
  // Mixed original SUT + managed removal retains both independent authorities.
- for(auto product:{Product::Platform64,Product::Settings64,Product::Settings32,Product::Symbols64}){
+ for(auto product:{Product::Platform64,Product::Settings64,Product::Settings32}){
   InstallEngine e;Reset(e);const auto row=Index(product);e.selection_.removeMask=1u<<row;
   e.selection_.secureUxThemeRemove=true;e.secureUxRemoval_.ready=true;e.secureUxLoadedRemoval_=true;
-  const wchar_t* code=row==0?L"p64":row==2?L"s64":row==5?L"s32":L"sym64";
+  const wchar_t* code=row==0?L"p64":row==2?L"s64":L"s32";
   Installed(e,code,L"1.0.0");auto& report=GlassProductInspect::observation;
-  (row==0?report.x64:row==2?report.settings64:row==5?report.settings32:report.symbols64).installed=true;
+  (row==0?report.x64:row==2?report.settings64:report.settings32).installed=true;
   report.secureUxTheme.installed=true;report.officialSecureUxThemeCode=L"vendor";
   GlassInstallUtil::state=GlassInstallUtil::SecureUxThemeState::Active;
   assert(e.BuildExecutionPlan());assert(e.executionPlan_.rows[row].action==Action::Remove);
