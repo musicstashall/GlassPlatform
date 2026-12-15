@@ -1586,7 +1586,7 @@ public sealed partial class DwmThemeDetailPage : Page, ISettingsCommitScopeProvi
     {
         if (!ThemeResourcePolicy.IsOpenGlassAvailable())
             return;
-        if (OnlineResourceCatalogService.TryGetCatalog() is not null)
+        if (OnlineResourceCatalogService.TryReadCachedCatalog() is not null)
             return;
         if (!NetworkConnectivityService.IsInternetAvailable())
             return;
