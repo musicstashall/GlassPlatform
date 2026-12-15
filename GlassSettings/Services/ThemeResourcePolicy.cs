@@ -90,22 +90,4 @@ public static class ThemeResourcePolicy
     public static bool IsCollectionEnabledInAnyHive(ThemeResourceCollection collection) =>
         IsCollectionEnabledInHive(collection, DwmRegistryHive.Hkcu)
         || IsCollectionEnabledInHive(collection, DwmRegistryHive.Hklm);
-
-    public static bool ShouldSyncOnStartup(ThemeResourceCollection collection) =>
-        IsOpenGlassAvailable() && IsCollectionEnabledInAnyHive(collection);
-
-    public static IReadOnlyList<ThemeResourceCollection> GetStartupEnabledCollections()
-    {
-        if (!IsOpenGlassAvailable())
-            return Array.Empty<ThemeResourceCollection>();
-
-        var result = new List<ThemeResourceCollection>(AllCollections.Length);
-        foreach (var collection in AllCollections)
-        {
-            if (IsCollectionEnabledInAnyHive(collection))
-                result.Add(collection);
-        }
-
-        return result;
-    }
 }

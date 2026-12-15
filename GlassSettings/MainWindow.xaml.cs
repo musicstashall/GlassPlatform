@@ -268,13 +268,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var enabledCollections = ThemeResourcePolicy.GetStartupEnabledCollections();
-        if (enabledCollections.Count == 0)
-        {
-            Debug.WriteLine("[OnlineResources] startup sync skipped: no enabled collections in HKCU/HKLM");
-            return;
-        }
-
         // Быстрый офлайн-пропуск: без сети не задерживаем заставку ни на миллисекунду.
         if (!NetworkConnectivityService.IsInternetAvailable())
         {
@@ -294,7 +287,9 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var result = await OnlineResourceCatalogService.SyncCollectionsAsync(enabledCollections, clearIgnore: false, progress, cts.Token)
+            // На старте всегда проверяем все коллекции независимо от состояния тумблеров; единственное исключение — .ignore.
+            var result = await OnlineResourceCatalogService.SyncCollectionsAsync(
+                    ThemeResourcePolicy.AllCollections, clearIgnore: false, progress, cts.Token)
                 .ConfigureAwait(true);
             Debug.WriteLine($"[OnlineResources] startup sync done: downloaded={result.DownloadedCount}, failed={result.FailedCount}, offline={result.Offline}, timedOut={result.TimedOut}, skipped={result.Skipped}");
         }

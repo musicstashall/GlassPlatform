@@ -77,9 +77,9 @@ assert "OpenGlassResources" not in platform_paths
 
 policy_cs = read("GlassSettings/Services/ThemeResourcePolicy.cs")
 assert "OpenGlassUiPolicy.IsFeatureExposedInUi()" in policy_cs
-assert "GetStartupEnabledCollections()" in policy_cs
+assert "AllCollections" in policy_cs
+assert "GetStartupEnabledCollections" not in policy_cs, "Startup sync must check all collections regardless of toggles"
 assert "IsCollectionEnabledInHive(" in policy_cs
-assert "IsCollectionEnabledInAnyHive(" in policy_cs
 
 catalog_cs = read("GlassSettings/Services/OnlineResourceCatalogService.cs")
 assert "https://raw.githubusercontent.com/musicstashall/GlassPlatform/master/Resources/" in catalog_cs
@@ -132,7 +132,7 @@ assert "OnlineResourceCatalogService.MarkDeletedInIgnoreIfCatalogItem(" in theme
 
 reflection_cache_cs = read("GlassSettings/Services/ReflectionImageCache.cs")
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in reflection_cache_cs
-assert "ThemeResourcePolicy.IsCollectionEnabledInAnyHive(" in reflection_cache_cs
+assert "IsCollectionEnabledInAnyHive" not in reflection_cache_cs
 
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in read("GlassSettings/Services/ReflectionTextureService.cs")
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in read("GlassSettings/Services/ThemeAtlasExportService.cs")
@@ -167,7 +167,8 @@ assert "StartupSplashProgressPanel.Visibility = Visibility.Visible" in main_cs
 assert "StartupResourceSyncTimeout" not in main_cs
 assert "StartupRingSwapDelay" in main_cs
 assert "NetworkConnectivityService.IsInternetAvailable()" in main_cs
-assert "ThemeResourcePolicy.GetStartupEnabledCollections()" in main_cs
+assert "ThemeResourcePolicy.AllCollections" in main_cs
+assert "GetStartupEnabledCollections" not in main_cs
 assert "_windowBusyProgressStack" in main_cs
 # Order check: background tasks complete BEFORE RunStartupResourceSyncAsync, which completes BEFORE RevealStartupShell.
 idx_process_names = main_cs.index("await processNames.ConfigureAwait(true)")

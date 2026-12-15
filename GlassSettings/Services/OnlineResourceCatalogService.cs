@@ -561,14 +561,11 @@ public static class OnlineResourceCatalogService
         return cached;
     }
 
-    /// <summary>Стартовая синхронизация: только включённые коллекции и только когда OpenGlass установлен.</summary>
+    /// <summary>Стартовая синхронизация: проверяет все коллекции независимо от тумблеров (учитывая только <c>.ignore</c>), когда OpenGlass установлен.</summary>
     public static Task<ResourceSyncResult> SyncStartupCollectionsAsync(
         IProgress<ResourceSyncProgress>? progress = null,
-        CancellationToken ct = default)
-    {
-        var enabled = ThemeResourcePolicy.GetStartupEnabledCollections();
-        return SyncCollectionsAsync(enabled, clearIgnore: false, progress, ct);
-    }
+        CancellationToken ct = default) =>
+        SyncCollectionsAsync(ThemeResourcePolicy.AllCollections, clearIgnore: false, progress, ct);
 
     /// <summary>
     /// Синхронизирует выбранные коллекции: при <paramref name="clearIgnore"/> == true предварительно

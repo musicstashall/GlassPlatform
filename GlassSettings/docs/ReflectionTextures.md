@@ -19,9 +19,10 @@ filters missing catalog entries against per-collection `.ignore`, while **All**
 lists every catalog entry unconditionally (showing missing or hash-mismatched
 entries with the download glyph `&#xE896;`). Batch resource synchronization runs
 exclusively during application startup (after all background startup tasks
-finish, showing the progress bar and status line whenever resources are being
-downloaded, then swapping the splash app icon for the progress ring). On the
-Stylization page, clicking a cloud card downloads only that item, removes it
+finish, checking every collection unconditionally regardless of toggle state and
+respecting only per-collection `.ignore`, showing the progress bar and status
+line whenever resources are being downloaded, then swapping the splash app icon
+for the progress ring). On the Stylization page, clicking a cloud card downloads only that item, removes it
 from `.ignore`, ignores repeat clicks on the card while downloading, and
 displays a thin per-card progress bar. Downloads reconnect automatically with
 exponential backoff and HTTP `Range` resumption on transient transport drops
