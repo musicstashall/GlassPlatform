@@ -1828,7 +1828,7 @@ public sealed partial class MainWindow : Window
             return;
 
         _closeInProgress = true;
-        StopStartupProgressRevealTimer();
+        StopStartupRingSwapTimer();
         try { _startupResourceSyncCts?.Cancel(); } catch { /* ignore */ }
         RemoveCloseSubclass();
         SettingsSession.Current.BeginShutdown();
