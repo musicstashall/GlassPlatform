@@ -6,6 +6,7 @@ EXPORTS
     TaskbarCompat_IsShutdownComplete
     TaskbarCompat_IsLogWorkerAlive
     TaskbarCompat_HandleWinEvent
+    TaskbarCompat_GetXamlVisualTreeDiagState
     TaskbarCompat_NotifyContentBridgeWindow
     TaskbarCompat_NotifyTrayTrackBarHwnd
     TaskbarCompat_ReapplyXamlBackgroundPatches

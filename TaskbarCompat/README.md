@@ -73,17 +73,28 @@ so later retry or Stop can unadvise and restore the partial session.
   are retained from creation. Failure paths do not lose the objects. Existing
   visual-tree patches remain associated with the session; retry or Stop performs
   Unadvise/Restore through `ResolvePendingSessionIfStopping` /
-  `ShutdownActiveWatcher`. A defensive `UnadviseVisualTreeChange` on failure
-  prevents LVT from retaining the callback.
+  `ShutdownActiveWatcher`. Failure paths issue a defensive
+  `UnadviseVisualTreeChange` to clear any partial registration; if that call
+  fails, the result does not prove that LVT released the callback.
 - **Advise retry:** `TaskbarTapSite::RetryPendingSession` is SEH-protected and runs
   from `WM_TIMER(kTrayIxdeRetryTimerId)` or `WM_GLASS_TASKBAR_IXDE_RETRY`. Backoff
-  is 2, 4, 8, 16, then 20 seconds. On success, the session is published and patch
-  timers are scheduled at 1.2, 2.8, and 5.2 seconds to catch pending rectangles and
-  reapply patches. Without a pending session, the existing IXDE burst retry is
-  scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
+  is 2, 4, 8, 16, then 20 seconds, with at most five delayed attempts. Each failed
+  `Advise` must be followed by a successful `Unadvise` before another attempt is
+  scheduled. If `Unadvise` fails or the retry budget is exhausted, retries stop,
+  the session remains inactive, and retained references prevent unsafe unload.
+  On success, the session is published and patch timers are scheduled at 1.2, 2.8,
+  and 5.2 seconds to catch pending rectangles and reapply patches. Without a pending
+  session, the existing IXDE burst retry is scheduled through
+  `TaskbarCompat_ScheduleIxdeRetry`.
+- **Diagnostics:** `DiagTaskbar` means the TaskbarCompat module is loaded;
+  `DiagTaskbarVisualTree` is set only after successful `Advise` and publication.
+  The subsystem matrix uses the latter for the green XAML VisualTree indicator;
+  a loaded module without an active session is shown with a warning on its module
+  dot instead of being reported as running.
 - **Replacement by a new SetSite session:** the new session replaces the pending
-  one; `RunShutdownSession` cleans up the old session. This also recovers when the
-  XAML host rebuilds its TAP without a timer retry.
+  one; `RunShutdownSession` attempts to Unadvise, restore, and release the old
+  session. This also handles a XAML host rebuilding its TAP without a timer retry;
+  an `Unadvise` failure must not be treated as proof that the old callback is gone.
 - **Diagnostics:** quiet SetSite/Retry paths are written to LogViewer through
   `SafeDebugLog`. `DebugLog` is SEH-protected so a logger access violation does not
   terminate Explorer; the text is also sent to `OutputDebugString`.
@@ -91,6 +102,30 @@ so later retry or Stop can unadvise and restore the partial session.
 `g_setSiteBusy` serializes SetSite/Retry with `ShutdownActiveWatcher`. The thread
 holding the pending session does not have it cleaned up concurrently; that thread
 performs store-then-check cleanup through `ResolvePendingSessionIfStopping`.
+
+### External reference: Windhawk Windows 11 Taskbar Styler
+
+[Windhawk's Windows 11 Taskbar Styler](https://windhawk.net/mods/windows-11-taskbar-styler)
+uses the same XAML Diagnostics / TAP / `AdviseVisualTreeChange` mechanism. Its
+[source implementation](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-taskbar-styler.wh.cpp#L11774-L11823)
+starts `AdviseVisualTreeChange` on a worker thread because calling it on the
+current thread can hang in `Advising::RunOnUIThread`. If Advise fails, it logs
+the HRESULT and prompts for an Explorer restart; it does not retry indefinitely
+on the same watcher. On teardown or settings changes it detaches the watcher,
+Unadvises it, and waits (bounded to five seconds) for callback threads to pass a
+message barrier before releasing the old watcher
+([lifecycle code](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/windows-11-taskbar-styler.wh.cpp#L21800-L21864)).
+
+Windhawk also documents that XAML Diagnostics has a single-consumer constraint,
+so another diagnostics client can conflict with the Styler
+([mod notes](https://windhawk.net/mods/windows-11-taskbar-styler)). Its public
+[issue for `AdviseVisualTreeChange` returning `E_UNEXPECTED`](https://github.com/ramensoftware/windhawk-mods/issues/1192)
+shows the same HRESULT reported here, but does not establish a root cause or a
+general in-process recovery procedure. Treat this code as a reference for
+threading, teardown, and conflict investigation—not as evidence that replacing
+a failed watcher is safe when `UnadviseVisualTreeChange` itself fails. GlassPlatform
+retains its pending session and retry policy described above; any change must
+preserve the callback lifetime and module-unload guarantees.
 
 ## Startup ordering: WndCompat and TaskbarCompat
 

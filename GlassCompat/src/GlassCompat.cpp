@@ -451,6 +451,19 @@ namespace
         {
             (void)Shared::InjectProcessMap::TrySetDiagFlag(
                 pid, Shared::InjectProcessMap::DiagTaskbar, true);
+
+            using GetTaskbarVisualTreeDiagStateFn = DWORD(WINAPI*)();
+            const auto getVisualTreeState = reinterpret_cast<GetTaskbarVisualTreeDiagStateFn>(
+                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetXamlVisualTreeDiagState"));
+            const DWORD visualTreeState = getVisualTreeState ? getVisualTreeState() : 0;
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid,
+                Shared::InjectProcessMap::DiagTaskbarVisualTree,
+                visualTreeState == 2);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid,
+                Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree,
+                visualTreeState == 1);
         }
         if (g_hUICompat)
         {
@@ -486,6 +499,10 @@ namespace
             pid, Shared::InjectProcessMap::DiagExplorer, false);
         (void)Shared::InjectProcessMap::TrySetDiagFlag(
             pid, Shared::InjectProcessMap::DiagTaskbar, false);
+        (void)Shared::InjectProcessMap::TrySetDiagFlag(
+            pid, Shared::InjectProcessMap::DiagTaskbarVisualTree, false);
+        (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+            pid, Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree, false);
         (void)Shared::InjectProcessMap::TrySetDiagFlag(
             pid, Shared::InjectProcessMap::DiagUICompat, false);
         (void)Shared::InjectProcessMap::TrySetDiagFlag(

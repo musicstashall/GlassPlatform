@@ -552,10 +552,9 @@ __declspec(dllexport) void WINAPI TaskbarCompat_ResetIxdeSchedulingAfterFailure(
     g_ixdeKickRequested.store(false, std::memory_order_release);
     g_ixdeSurfaceInterestOrKick.store(0, std::memory_order_release);
 
-    // AdviseVisualTreeChange не удался (E_UNEXPECTED — раса с XAML-хостом при старте).
-    // Без этого таймера повтор установки возможен только при новом уведомлении о
-    // мосте трея — иначе таскбар остаётся без патчей до следующего цикла платформы.
-    // Таймер перезапускает бёрст IXDE с бэкоффом до успеха или остановки платформы.
+    // Caller допускает retry только если watcher ещё не создавался либо Unadvise
+    // подтвердил снятие частичной Advise-регистрации. Лимит и дальнейшие действия
+    // для pending-сессии контролирует TaskbarTapSite.
     TaskbarCompat::TaskbarTapSite::StartIxdeRetryTimer();
 }
 

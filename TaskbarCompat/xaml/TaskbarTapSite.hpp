@@ -36,6 +36,9 @@ namespace TaskbarCompat
         // применёнными, а watcher — в LVT без Unadvise (модуль не выгружается).
         static void ShutdownActiveWatcher() noexcept;
 
+        // 0=inactive, 1=starting, 2=active; used to republish diagnostics after map upsert.
+        static DWORD GetXamlVisualTreeDiagState() noexcept;
+
         // Повтор AdviseVisualTreeChange брошенной сессии (g_pending*, таймер
         // kTrayIxdeRetryTimerId); без stash — TaskbarCompat_ScheduleIxdeRetry
         // (перезапуск бёрста IXDE). SEH-обёртка: вызывается из marshal-wndproc.

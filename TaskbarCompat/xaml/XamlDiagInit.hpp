@@ -15,7 +15,7 @@ __declspec(dllexport) BOOL WINAPI TaskbarCompat_NotifyContentBridgeWindow(HWND h
 // Пара ContentBridge_Destroy / TrackBar_Detach к BumpSurfaceInterest().
 __declspec(dllexport) void WINAPI TaskbarCompat_ReleaseTrayIxdeSurfaceInterest() noexcept;
 
-// WndCompat: после финального FAILED бёрста сбросить счётчик перед повторными Attach-бампами.
+// Сбросить IXDE kick и поставить retry timer для пути, который ещё можно безопасно повторить.
 __declspec(dllexport) void WINAPI TaskbarCompat_ResetIxdeSchedulingAfterFailure() noexcept;
 
 // Повтор IXDE/TAP после неудачного AdviseVisualTreeChange (таймер marshal-окна TaskbarTapSite).
