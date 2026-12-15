@@ -130,18 +130,62 @@ def test_source_contracts():
     wd_cpp = (ROOT / "GlassCompat/src/HostShellWatchdog.cpp").read_text(encoding="utf-8")
     assert "HostFlushCrashAutoReportOnStop()" in wd_cpp
 
-    # 4c. Windows Notification Center (Toast) service + opt-in toggle + update integration
+    # 4c. Windows Notification Center (Toast) service + opt-in toggle + update integration + Install button
     notif_reg = (ROOT / "GlassSettings/Core/Registry/GlassSettingsRegistry.Notifications.cs").read_text(encoding="utf-8")
     assert "ReadWindowsNotificationsEnabled(bool defaultValue = false)" in notif_reg
     notif_svc = (ROOT / "GlassSettings/Services/WindowsNotificationService.cs").read_text(encoding="utf-8")
     assert "ToastNotificationManager.CreateToastNotifier" in notif_svc
     assert "TryNotifyCrashReportGenerated" in notif_svc
     assert "TryNotifyPendingUpdates" in notif_svc
+    assert "Toast_UpdateActionOpenRelease" in notif_svc
+    assert "Toast_UpdateActionInstall" in notif_svc
+    assert "glassplatform-settings" in notif_svc
+    assert "GlassMaintenanceSetupLaunchService.TryLaunch()" in notif_svc
+    assert "TryParseUriLaunchArgs" in app_cs
+    assert "ExecuteUriAction" in app_cs
     upd_coord = (ROOT / "GlassSettings/Services/ProductUpdateCoordinator.cs").read_text(encoding="utf-8")
     assert "WindowsNotificationService.TryNotifyPendingUpdates()" in upd_coord
 
-    # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, and path redaction
+    # 4d. Ignore list (ignore.txt in user folder only, applied to user + system folders, toggle still deletes all)
+    ignore_cs = (ROOT / "GlassSettings/Services/CrashDumpIgnoreList.cs").read_text(encoding="utf-8")
+    assert 'IgnoreFileName = "ignore.txt"' in ignore_cs
+    assert "ResolvePlatformFolder()" in ignore_cs
+    assert "ResolveSystemFolder" not in ignore_cs
+    dump_cat = (ROOT / "GlassSettings/Services/CrashDumpCatalog.cs").read_text(encoding="utf-8")
+    assert "bool excludeIgnored = true" in dump_cat
+    assert "CountAllFilesOnDisk" in dump_cat
+    assert "IgnoreRequested" in table
+    assert "Crashes_Ignore" in table
+    assert 'kIgnoreFileName[] = L"ignore.txt"' in host_cpp
+    assert "IsDumpFileNameIgnored" in host_cpp
+    assert "ResolvePlatformDumpFolder()" in host_cpp
+
+    # 4e. Report log (CrashReportCatalog, CrashReportTable menu order, editable dialog + send)
+    report_cat = (ROOT / "GlassSettings/Services/CrashReportCatalog.cs").read_text(encoding="utf-8")
+    assert "EnumerateAll(bool excludeIgnored = true)" in report_cat
+    assert "TryParseSummaryFromReportText" in report_cat
+    report_send = (ROOT / "GlassSettings/Services/CrashReportSendService.cs").read_text(encoding="utf-8")
+    assert "SendViaGitHub" in report_send
+    assert "SendViaTelegram" in report_send
+    assert "ShowSendDialogAsync" in report_send
+    report_table = (ROOT / "GlassSettings/Controls/CrashReportTable.xaml.cs").read_text(encoding="utf-8")
+    idx_open = report_table.index("flyout.Items.Add(openItem);")
+    idx_send = report_table.index("flyout.Items.Add(sendItem);")
+    idx_ignore = report_table.index("flyout.Items.Add(ignoreItem);")
+    idx_sep = report_table.index("flyout.Items.Add(new MenuFlyoutSeparator());")
+    idx_del = report_table.index("flyout.Items.Add(deleteItem);")
+    assert idx_open < idx_send < idx_ignore < idx_sep < idx_del
+    proc_xaml = (ROOT / "GlassSettings/Pages/ProcessesPage.xaml").read_text(encoding="utf-8")
+    assert 'x:Name="CrashReportsExpander"' in proc_xaml
+    assert 'x:Name="CrashReportsTable"' in proc_xaml
+    dlg_cs = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert "ShowExistingReportAsync" in dlg_cs
+    assert "IsReadOnly = false" in dlg_cs
+    assert "CrashReportDialog_Send" in dlg_cs
+
+    # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, ignore check, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
+    assert "CrashDumpIgnoreList.IsDumpFileIgnored" in report_svc
     assert "options.AllowWinDbgDownload" in report_svc
     assert '"--analyze-dump"' in report_svc
     assert "; q\"" in report_svc
@@ -180,8 +224,17 @@ def test_source_contracts():
 
     ru = load_resw(ROOT / "GlassSettings/Strings/ru-RU/Resources.resw")
     en = load_resw(ROOT / "GlassSettings/Strings/en-US/Resources.resw")
-    new_keys = [k for k in ru if k.startswith(("System_CrashReport", "CrashReportDialog_", "Crashes_GenerateReport", "System_Notifications", "Toast_"))]
-    assert len(new_keys) >= 48
+    new_keys = [k for k in ru if k.startswith((
+        "System_CrashReport",
+        "CrashReportDialog_",
+        "CrashReports_",
+        "CrashReportSend_",
+        "Crashes_GenerateReport",
+        "Crashes_Ignore",
+        "System_Notifications",
+        "Toast_",
+    ))]
+    assert len(new_keys) >= 60
     for k in new_keys:
         assert k in en and en[k], f"Missing English resource for {k}"
 

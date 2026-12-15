@@ -66,6 +66,9 @@ public static class CrashDumpReportService
         if (string.IsNullOrWhiteSpace(dumpPath) || !File.Exists(dumpPath))
             return new CrashDumpReportResult(false, false, string.Empty, null, "Dump file not found.");
 
+        if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
+            return new CrashDumpReportResult(false, false, string.Empty, null, "Process is in ignore list.");
+
         var exePath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
         {
@@ -203,6 +206,9 @@ public static class CrashDumpReportService
             if (string.IsNullOrWhiteSpace(dumpPath) || !File.Exists(dumpPath))
                 return 0;
 
+            if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
+                return 0;
+
             var reportPath = ResolveAutoReportOutputPath(dumpPath);
             if (string.IsNullOrWhiteSpace(reportPath))
                 return 1;
@@ -226,6 +232,8 @@ public static class CrashDumpReportService
                 // Повторная проверка после входа в критическую секцию (защита от дублей).
                 options = GlassSettingsRegistry.ReadCrashReportOptions();
                 if (!options.Enabled || !options.AutoGenerateOnCrash)
+                    return 0;
+                if (CrashDumpIgnoreList.IsDumpFileIgnored(dumpPath))
                     return 0;
                 if (File.Exists(reportPath))
                     return 0;

@@ -267,6 +267,25 @@
                             </PivotItem>
                         </Pivot>
                     </ctrl:SettingsSystemGateExpander>
+
+                    <ctrl:SettingsSystemGateExpander
+                        x:Name="CrashReportsExpander"
+                        ShowGateSwitch="True"
+                        HorizontalAlignment="Stretch"
+                        GateToggled="CrashReportsExpander_OnGateToggled">
+                        <StackPanel Spacing="0" Margin="0,8,0,0">
+                            <ctrl:CrashReportTable
+                                x:Name="CrashReportsTable"
+                                HorizontalAlignment="Stretch" />
+                            <TextBlock
+                                x:Name="CrashReportsEmptyText"
+                                Margin="0,16,0,0"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource BodyTextBlockStyle}"
+                                TextAlignment="Center"
+                                Visibility="Collapsed" />
+                        </StackPanel>
+                    </ctrl:SettingsSystemGateExpander>
                 </StackPanel>
             </ctrl:SettingsDividerExpander>
         </StackPanel>

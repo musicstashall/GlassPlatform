@@ -262,6 +262,7 @@ internal static class ProcessesSearchAnchors
     public const string BlockList = "block-list";
     public const string Runtime = "runtime";
     public const string Crashes = "crashes";
+    public const string CrashReports = "crash-reports";
 
     internal static readonly (string Key, string Anchor)[] AttachKeys =
     [
@@ -271,6 +272,7 @@ internal static class ProcessesSearchAnchors
         ("BlockList_Section", BlockList),
         ("Runtime_Section", Runtime),
         ("Crashes_Section", Crashes),
+        ("CrashReports_Section", CrashReports),
     ];
 
     internal static bool TryGet(string destination, string key, out string anchor)
@@ -292,5 +294,5 @@ internal static class ProcessesSearchAnchors
     }
 
     internal static bool IsKnown(string? anchor) =>
-        anchor is ProcessList or BlockList or Runtime or Crashes;
+        anchor is ProcessList or BlockList or Runtime or Crashes or CrashReports;
 }

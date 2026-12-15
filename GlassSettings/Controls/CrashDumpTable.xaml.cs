@@ -65,6 +65,7 @@ public sealed partial class CrashDumpTable : UserControl
     public event EventHandler<CrashDumpEntry>? OpenRequested;
     public event EventHandler<CrashDumpEntry>? GenerateReportRequested;
     public event EventHandler<CrashDumpEntry>? ShowInFolderRequested;
+    public event EventHandler<CrashDumpEntry>? IgnoreRequested;
     public event EventHandler<CrashDumpEntry>? DeleteRequested;
 
     public CrashDumpTable()
@@ -565,6 +566,13 @@ public sealed partial class CrashDumpTable : UserControl
         };
         showInFolderItem.Click += (_, _) => ShowInFolderRequested?.Invoke(this, entry);
 
+        var ignoreItem = new MenuFlyoutItem
+        {
+            Text = GlassSettingsResources.Get("Crashes_Ignore"),
+            Icon = new FontIcon { Glyph = "\uF140" },
+        };
+        ignoreItem.Click += (_, _) => IgnoreRequested?.Invoke(this, entry);
+
         var deleteItem = new MenuFlyoutItem
         {
             Text = GlassSettingsResources.Get("Crashes_Delete"),
@@ -575,6 +583,7 @@ public sealed partial class CrashDumpTable : UserControl
         flyout.Items.Add(openItem);
         flyout.Items.Add(generateReportItem);
         flyout.Items.Add(showInFolderItem);
+        flyout.Items.Add(ignoreItem);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(deleteItem);
 

@@ -7,12 +7,13 @@ using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace GlassSettings.Services;
 
 /// <summary>
-/// Hosted-диалог формирования, предпросмотра, копирования и сохранения текстового отчёта по минидампу.
+/// Hosted-диалог формирования, просмотра, редактирования, копирования, сохранения и отправки
+/// текстового отчёта по минидампу (используется и при генерации из списка дампов, и при открытии
+/// готовых отчётов из «Журнала отчётов»).
 /// </summary>
 internal static class CrashDumpReportDialogService
 {
@@ -23,29 +24,66 @@ internal static class CrashDumpReportDialogService
 
     private static bool _isShowing;
 
-    public static async Task ShowAsync(CrashDumpEntry entry)
+    /// <summary>Сформировать отчёт по минидампу и показать его в диалоге.</summary>
+    public static Task ShowAsync(CrashDumpEntry entry)
     {
-        if (_isShowing || entry is null || App.ShellWindow is null)
+        if (entry is null)
+            return Task.CompletedTask;
+
+        return ShowCoreAsync(
+            titleFileName: entry.FileName,
+            sourceDumpPath: entry.FullPath,
+            existingReportEntry: null);
+    }
+
+    /// <summary>Открыть готовый отчёт из «Журнала отчётов» для просмотра, редактирования и отправки.</summary>
+    public static Task ShowExistingReportAsync(CrashReportEntry reportEntry)
+    {
+        if (reportEntry is null)
+            return Task.CompletedTask;
+
+        return ShowCoreAsync(
+            titleFileName: reportEntry.FileName,
+            sourceDumpPath: reportEntry.CompanionDumpPath,
+            existingReportEntry: reportEntry);
+    }
+
+    private static async Task ShowCoreAsync(
+        string titleFileName,
+        string? sourceDumpPath,
+        CrashReportEntry? existingReportEntry)
+    {
+        if (_isShowing || App.ShellWindow is null)
             return;
 
         _isShowing = true;
         using var dialogCts = new CancellationTokenSource();
         CancellationTokenSource? runCts = null;
         HostedDialogHostContext? hostContext = null;
+
+        var isExistingMode = existingReportEntry is not null;
+        string? activeReportPath = existingReportEntry?.FullPath;
         string currentReport = string.Empty;
+        CrashDumpReportSummary? currentSummary = null;
+        var suppressTextChanged = false;
+        var hasUnsavedEdits = false;
 
         try
         {
             var topStack = new StackPanel { Spacing = 12 };
 
-            // Индикатор прогресса
-            var progressPanel = new StackPanel { Spacing = 8 };
+            // Индикатор прогресса (виден во время генерации/пересборки из дампа)
+            var progressPanel = new StackPanel
+            {
+                Spacing = 8,
+                Visibility = isExistingMode ? Visibility.Collapsed : Visibility.Visible,
+            };
             var progressText = new TextBlock
             {
                 Text = string.Format(
                     CultureInfo.CurrentCulture,
                     GlassSettingsResources.Get("CrashReportDialog_Analyzing"),
-                    entry.FileName),
+                    titleFileName),
                 Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
                 TextWrapping = TextWrapping.Wrap,
             };
@@ -54,7 +92,7 @@ internal static class CrashDumpReportDialogService
             progressPanel.Children.Add(progressBar);
             topStack.Children.Add(progressPanel);
 
-            // Сообщение об ошибке / сохранении
+            // Сообщение об ошибке / сохранении / отправке
             var infoBar = new InfoBar
             {
                 IsClosable = false,
@@ -96,10 +134,37 @@ internal static class CrashDumpReportDialogService
                 Content = GlassSettingsResources.Get("CrashReportDialog_Save"),
                 IsEnabled = false,
             };
+
+            var sendFlyout = new MenuFlyout();
+            var sendGitHubItem = new MenuFlyoutItem
+            {
+                Text = GlassSettingsResources.Get("CrashReportSend_GitHub"),
+                Icon = new FontIcon { Glyph = "\uE774" },
+            };
+            var sendTelegramItem = new MenuFlyoutItem
+            {
+                Text = GlassSettingsResources.Get("CrashReportSend_Telegram"),
+                Icon = new FontIcon { Glyph = "\uE724" },
+            };
+            sendFlyout.Items.Add(sendGitHubItem);
+            sendFlyout.Items.Add(sendTelegramItem);
+
+            var sendButton = new DropDownButton
+            {
+                Content = GlassSettingsResources.Get("CrashReportDialog_Send"),
+                Flyout = sendFlyout,
+                IsEnabled = false,
+            };
+
+            var canRebuild = !string.IsNullOrWhiteSpace(sourceDumpPath)
+                && File.Exists(sourceDumpPath)
+                && (!isExistingMode || GlassSettingsRegistry.ReadCrashReportEnabled());
+
             var rebuildButton = new Button
             {
                 Content = GlassSettingsResources.Get("CrashReportDialog_Rebuild"),
                 IsEnabled = false,
+                Visibility = canRebuild ? Visibility.Visible : Visibility.Collapsed,
             };
 
             var actionsBar = new StackPanel
@@ -107,14 +172,14 @@ internal static class CrashDumpReportDialogService
                 Orientation = Orientation.Horizontal,
                 Spacing = 8,
                 Visibility = Visibility.Collapsed,
-                Children = { copyButton, saveButton, rebuildButton },
+                Children = { copyButton, saveButton, sendButton, rebuildButton },
             };
             topStack.Children.Add(actionsBar);
 
-            // Моноширинный предпросмотр текста отчёта в 1* Grid, чтобы его высотой управлял CrashDumpReportBodyPanel (200..360 px)
+            // Редактируемое моноширинное поле отчёта в 1* Grid (высота 200..360 px через CrashDumpReportBodyPanel)
             var previewBox = new TextBox
             {
-                IsReadOnly = true,
+                IsReadOnly = false,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.NoWrap,
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, Courier New"),
@@ -125,6 +190,18 @@ internal static class CrashDumpReportDialogService
             };
             ScrollViewer.SetHorizontalScrollBarVisibility(previewBox, ScrollBarVisibility.Auto);
             ScrollViewer.SetVerticalScrollBarVisibility(previewBox, ScrollBarVisibility.Auto);
+
+            previewBox.TextChanged += (_, _) =>
+            {
+                if (suppressTextChanged)
+                    return;
+                currentReport = previewBox.Text ?? string.Empty;
+                hasUnsavedEdits = true;
+                var hasText = !string.IsNullOrEmpty(currentReport);
+                copyButton.IsEnabled = hasText;
+                saveButton.IsEnabled = hasText;
+                sendButton.IsEnabled = hasText;
+            };
 
             var previewHost = new Grid
             {
@@ -137,14 +214,106 @@ internal static class CrashDumpReportDialogService
 
             var bodyPanel = new CrashDumpReportBodyPanel(topStack, previewHost);
 
+            void ShowInfo(InfoBarSeverity severity, string title, string message)
+            {
+                infoBar.Severity = severity;
+                infoBar.Title = title;
+                infoBar.Message = message;
+                infoBar.Visibility = Visibility.Visible;
+                infoBar.IsOpen = true;
+                bodyPanel.InvalidateMeasure();
+                hostContext?.RequestBoundsRefresh();
+                HostedDialogService.RefreshDialogClip();
+            }
+
+            void ApplySummary(CrashDumpReportSummary? summary)
+            {
+                currentSummary = summary;
+                if (summary is null)
+                {
+                    summaryCard.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                summaryProcessVal.Text = summary.ProcessDisplay;
+                summaryExceptionVal.Text = summary.ExceptionDisplay;
+                summaryModuleVal.Text = summary.FaultingModuleDisplay;
+                summaryOwnerVal.Text = summary.LikelyOwner;
+                summaryEngineVal.Text = string.IsNullOrWhiteSpace(summary.SymbolMode) || summary.SymbolMode == "—"
+                    ? summary.Engine
+                    : $"{summary.Engine} · {summary.SymbolMode}";
+                summaryCard.Visibility = Visibility.Visible;
+            }
+
+            void SetReportContent(string text, CrashDumpReportSummary? summary)
+            {
+                currentReport = text;
+                hasUnsavedEdits = false;
+                ApplySummary(summary);
+                suppressTextChanged = true;
+                try
+                {
+                    previewBox.Text = currentReport;
+                }
+                finally
+                {
+                    suppressTextChanged = false;
+                }
+
+                previewHost.Visibility = Visibility.Visible;
+                actionsBar.Visibility = Visibility.Visible;
+                var hasText = !string.IsNullOrEmpty(currentReport);
+                copyButton.IsEnabled = hasText;
+                saveButton.IsEnabled = hasText;
+                sendButton.IsEnabled = hasText;
+                rebuildButton.IsEnabled = canRebuild;
+                bodyPanel.ResetScrollAndInvalidate();
+                hostContext?.UpdateMaxWidth(ReportReadyDialogMaxWidth);
+                HostedDialogService.RefreshDialogClip();
+            }
+
+            async Task LoadExistingReportAsync()
+            {
+                if (existingReportEntry is null)
+                    return;
+
+                try
+                {
+                    var text = await File.ReadAllTextAsync(
+                        existingReportEntry.FullPath,
+                        Encoding.UTF8,
+                        dialogCts.Token).ConfigureAwait(true);
+
+                    if (dialogCts.IsCancellationRequested)
+                        return;
+
+                    var summary = CrashReportCatalog.TryParseSummaryFromReportText(text, existingReportEntry);
+                    SetReportContent(text, summary);
+                }
+                catch (Exception ex)
+                {
+                    actionsBar.Visibility = Visibility.Visible;
+                    rebuildButton.IsEnabled = canRebuild;
+                    ShowInfo(
+                        InfoBarSeverity.Error,
+                        GlassSettingsResources.Get("CrashReportDialog_ErrorTitle"),
+                        ex.Message);
+                }
+            }
+
             async Task RunAnalysisAsync()
             {
+                if (string.IsNullOrWhiteSpace(sourceDumpPath))
+                    return;
+
                 runCts?.Cancel();
                 runCts?.Dispose();
                 runCts = CancellationTokenSource.CreateLinkedTokenSource(dialogCts.Token);
                 var ct = runCts.Token;
 
                 currentReport = string.Empty;
+                currentSummary = null;
+                hasUnsavedEdits = false;
                 infoBar.Visibility = Visibility.Collapsed;
                 infoBar.IsOpen = false;
                 summaryCard.Visibility = Visibility.Collapsed;
@@ -153,6 +322,7 @@ internal static class CrashDumpReportDialogService
                 progressPanel.Visibility = Visibility.Visible;
                 copyButton.IsEnabled = false;
                 saveButton.IsEnabled = false;
+                sendButton.IsEnabled = false;
                 rebuildButton.IsEnabled = false;
                 bodyPanel.ResetScrollAndInvalidate();
                 hostContext?.UpdateMaxWidth(AnalyzingDialogMaxWidth);
@@ -160,7 +330,7 @@ internal static class CrashDumpReportDialogService
 
                 var options = GlassSettingsRegistry.ReadCrashReportOptions();
                 var result = await CrashDumpReportService.GenerateReportAsync(
-                    entry.FullPath,
+                    sourceDumpPath,
                     options,
                     statusProgress: null,
                     ct).ConfigureAwait(true);
@@ -170,39 +340,77 @@ internal static class CrashDumpReportDialogService
 
                 progressPanel.Visibility = Visibility.Collapsed;
                 actionsBar.Visibility = Visibility.Visible;
-                rebuildButton.IsEnabled = true;
+                rebuildButton.IsEnabled = canRebuild;
 
                 if (!result.Succeeded)
                 {
-                    infoBar.Severity = InfoBarSeverity.Error;
-                    infoBar.Title = GlassSettingsResources.Get("CrashReportDialog_ErrorTitle");
-                    infoBar.Message = result.ErrorMessage ?? string.Empty;
-                    infoBar.Visibility = Visibility.Visible;
-                    infoBar.IsOpen = true;
-                    bodyPanel.ResetScrollAndInvalidate();
-                    hostContext?.RequestBoundsRefresh();
-                    HostedDialogService.RefreshDialogClip();
+                    ShowInfo(
+                        InfoBarSeverity.Error,
+                        GlassSettingsResources.Get("CrashReportDialog_ErrorTitle"),
+                        result.ErrorMessage ?? string.Empty);
                     return;
                 }
 
-                currentReport = result.ReportText;
-                if (result.Summary is { } s)
+                SetReportContent(result.ReportText, result.Summary);
+            }
+
+            async Task<bool> SaveCurrentReportAsync(bool forceSaveInPlace)
+            {
+                if (string.IsNullOrEmpty(currentReport))
+                    return false;
+
+                string? targetPath;
+                if (forceSaveInPlace && !string.IsNullOrWhiteSpace(activeReportPath))
                 {
-                    summaryProcessVal.Text = s.ProcessDisplay;
-                    summaryExceptionVal.Text = s.ExceptionDisplay;
-                    summaryModuleVal.Text = s.FaultingModuleDisplay;
-                    summaryOwnerVal.Text = s.LikelyOwner;
-                    summaryEngineVal.Text = $"{s.Engine} · {s.SymbolMode}";
-                    summaryCard.Visibility = Visibility.Visible;
+                    targetPath = activeReportPath;
+                }
+                else if (isExistingMode && !string.IsNullOrWhiteSpace(activeReportPath))
+                {
+                    targetPath = activeReportPath;
+                }
+                else
+                {
+                    var defaultPath = !string.IsNullOrWhiteSpace(activeReportPath)
+                        ? activeReportPath
+                        : !string.IsNullOrWhiteSpace(sourceDumpPath)
+                            ? CrashDumpReportService.GetDefaultReportFilePath(sourceDumpPath)
+                            : Path.Combine(CrashDumpCatalog.ResolvePlatformFolder(), titleFileName);
+                    targetPath = TryPickSavePath(defaultPath);
+                    if (string.IsNullOrWhiteSpace(targetPath))
+                        return false;
                 }
 
-                previewBox.Text = currentReport;
-                previewHost.Visibility = Visibility.Visible;
-                copyButton.IsEnabled = true;
-                saveButton.IsEnabled = true;
-                bodyPanel.ResetScrollAndInvalidate();
-                hostContext?.UpdateMaxWidth(ReportReadyDialogMaxWidth);
-                HostedDialogService.RefreshDialogClip();
+                try
+                {
+                    var dir = Path.GetDirectoryName(targetPath);
+                    if (!string.IsNullOrWhiteSpace(dir))
+                        Directory.CreateDirectory(dir);
+
+                    await File.WriteAllTextAsync(
+                        targetPath,
+                        currentReport,
+                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                        dialogCts.Token).ConfigureAwait(true);
+
+                    activeReportPath = targetPath;
+                    hasUnsavedEdits = false;
+                    ShowInfo(
+                        InfoBarSeverity.Success,
+                        string.Empty,
+                        string.Format(
+                            CultureInfo.CurrentCulture,
+                            GlassSettingsResources.Get("CrashReportDialog_SavedNotice"),
+                            targetPath));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    ShowInfo(
+                        InfoBarSeverity.Error,
+                        GlassSettingsResources.Get("CrashReportDialog_ErrorTitle"),
+                        ex.Message);
+                    return false;
+                }
             }
 
             copyButton.Click += async (_, _) =>
@@ -211,9 +419,7 @@ internal static class CrashDumpReportDialogService
                     return;
                 try
                 {
-                    var pkg = new DataPackage();
-                    pkg.SetText(currentReport);
-                    Clipboard.SetContent(pkg);
+                    CrashReportSendService.TryCopyToClipboard(currentReport);
                     copyButton.Content = GlassSettingsResources.Get("CrashReportDialog_Copied");
                     await Task.Delay(1800, dialogCts.Token).ConfigureAwait(true);
                     if (!dialogCts.IsCancellationRequested)
@@ -224,54 +430,41 @@ internal static class CrashDumpReportDialogService
                 }
             };
 
-            saveButton.Click += async (_, _) =>
+            saveButton.Click += (_, _) => _ = SaveCurrentReportAsync(forceSaveInPlace: isExistingMode);
+
+            sendGitHubItem.Click += async (_, _) =>
             {
                 if (string.IsNullOrEmpty(currentReport))
                     return;
+                if (hasUnsavedEdits && !string.IsNullOrWhiteSpace(activeReportPath))
+                    await SaveCurrentReportAsync(forceSaveInPlace: true).ConfigureAwait(true);
 
-                var defaultPath = CrashDumpReportService.GetDefaultReportFilePath(entry.FullPath);
-                var chosenPath = TryPickSavePath(defaultPath);
-                if (string.IsNullOrWhiteSpace(chosenPath))
+                CrashReportSendService.SendViaGitHub(currentReport, titleFileName, currentSummary);
+                ShowInfo(
+                    InfoBarSeverity.Success,
+                    string.Empty,
+                    GlassSettingsResources.Get("CrashReportSend_CopiedGitHub"));
+            };
+
+            sendTelegramItem.Click += async (_, _) =>
+            {
+                if (string.IsNullOrEmpty(currentReport))
                     return;
+                if (hasUnsavedEdits && !string.IsNullOrWhiteSpace(activeReportPath))
+                    await SaveCurrentReportAsync(forceSaveInPlace: true).ConfigureAwait(true);
 
-                try
-                {
-                    await File.WriteAllTextAsync(
-                        chosenPath,
-                        currentReport,
-                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-                        dialogCts.Token).ConfigureAwait(true);
-
-                    infoBar.Severity = InfoBarSeverity.Success;
-                    infoBar.Title = string.Empty;
-                    infoBar.Message = string.Format(
-                        CultureInfo.CurrentCulture,
-                        GlassSettingsResources.Get("CrashReportDialog_SavedNotice"),
-                        chosenPath);
-                    infoBar.Visibility = Visibility.Visible;
-                    infoBar.IsOpen = true;
-                    bodyPanel.InvalidateMeasure();
-                    hostContext?.RequestBoundsRefresh();
-                    HostedDialogService.RefreshDialogClip();
-                }
-                catch (Exception ex)
-                {
-                    infoBar.Severity = InfoBarSeverity.Error;
-                    infoBar.Title = GlassSettingsResources.Get("CrashReportDialog_ErrorTitle");
-                    infoBar.Message = ex.Message;
-                    infoBar.Visibility = Visibility.Visible;
-                    infoBar.IsOpen = true;
-                    bodyPanel.InvalidateMeasure();
-                    hostContext?.RequestBoundsRefresh();
-                    HostedDialogService.RefreshDialogClip();
-                }
+                CrashReportSendService.SendViaTelegram(currentReport, activeReportPath);
+                ShowInfo(
+                    InfoBarSeverity.Success,
+                    string.Empty,
+                    GlassSettingsResources.Get("CrashReportSend_CopiedTelegram"));
             };
 
             rebuildButton.Click += (_, _) => _ = RunAnalysisAsync();
 
             var spec = new HostedDialogSpec
             {
-                Title = $"{GlassSettingsResources.Get("CrashReportDialog_Title")} — {entry.FileName}",
+                Title = $"{GlassSettingsResources.Get("CrashReportDialog_Title")} — {titleFileName}",
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(bodyPanel),
                 Footer = new HostedDialogFooterSpec
                 {
@@ -280,7 +473,7 @@ internal static class CrashDumpReportDialogService
                     IsPrimaryEnabled = true,
                 },
                 MinWidth = DialogMinWidth,
-                MaxWidth = AnalyzingDialogMaxWidth,
+                MaxWidth = isExistingMode ? ReportReadyDialogMaxWidth : AnalyzingDialogMaxWidth,
                 MaxHeight = DialogMaxHeight,
                 FitHeightToContent = true,
                 BodyHandlesScroll = true,
@@ -291,7 +484,10 @@ internal static class CrashDumpReportDialogService
             await HostedDialogService.ShowAsync(spec, host =>
             {
                 hostContext = host;
-                _ = RunAnalysisAsync();
+                if (isExistingMode)
+                    _ = LoadExistingReportAsync();
+                else
+                    _ = RunAnalysisAsync();
             }).ConfigureAwait(true);
         }
         finally

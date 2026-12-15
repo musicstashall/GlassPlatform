@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using GlassSettings.Strings;
 using Microsoft.Win32;
@@ -14,12 +15,17 @@ namespace GlassSettings.Services;
 /// Нативные уведомления в Панели уведомлений Windows (Toast Notifications) для:
 /// 1) автоматически сформированных хостом платформы отчётов о падениях;
 /// 2) уведомлений о выходе новых версий продуктов (GlassPlatform, OpenGlass, SecureUxTheme).
-/// Работает для unpackaged WinUI 3 через регистрацию AUMID в HKCU и <see cref="ToastNotificationManager"/>.
+/// Работает для unpackaged WinUI 3 через регистрацию AUMID и HKCU URI-протокола <c>glassplatform-settings:</c>.
 /// </summary>
 public static class WindowsNotificationService
 {
     public const string AppUserModelId = "StanislavKa.GlassPlatform.Settings";
+    public const string ProtocolScheme = "glassplatform-settings";
+    public const string UriArgFlag = "--uri";
+
     private const string AumidRegPath = @"Software\Classes\AppUserModelId\" + AppUserModelId;
+    private const string ProtocolRegPath = @"Software\Classes\" + ProtocolScheme;
+    private const string InstallUpdateActionHost = "install-update";
     private const string ToastGroupCrashReports = "gp_crash";
     private const string ToastGroupUpdates = "gp_updates";
 
@@ -28,19 +34,90 @@ public static class WindowsNotificationService
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(AumidRegPath);
-            if (key is null)
-                return;
+            if (key is not null)
+            {
+                key.SetValue("DisplayName", "GlassPlatform", RegistryValueKind.String);
+                key.SetValue("IconBackgroundColor", "0", RegistryValueKind.String);
 
-            key.SetValue("DisplayName", "GlassPlatform", RegistryValueKind.String);
-            key.SetValue("IconBackgroundColor", "0", RegistryValueKind.String);
+                var iconPath = ResolveIconPath();
+                if (!string.IsNullOrWhiteSpace(iconPath))
+                    key.SetValue("IconUri", iconPath, RegistryValueKind.String);
+            }
 
-            var iconPath = ResolveIconPath();
-            if (!string.IsNullOrWhiteSpace(iconPath))
-                key.SetValue("IconUri", iconPath, RegistryValueKind.String);
+            EnsureProtocolRegistered();
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.EnsureAumidRegistered failed: {ex.Message}");
+        }
+    }
+
+    private static void EnsureProtocolRegistered()
+    {
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+            return;
+
+        using var root = Registry.CurrentUser.CreateSubKey(ProtocolRegPath);
+        if (root is null)
+            return;
+
+        root.SetValue(string.Empty, "URL:GlassPlatform Settings Protocol", RegistryValueKind.String);
+        root.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
+
+        using var cmd = root.CreateSubKey(@"shell\open\command");
+        cmd?.SetValue(string.Empty, $"\"{exePath}\" {UriArgFlag} \"%1\"", RegistryValueKind.String);
+    }
+
+    public static bool TryParseUriLaunchArgs(string[] args, out string? uri)
+    {
+        uri = null;
+        var idx = Array.FindIndex(args, a => string.Equals(a, UriArgFlag, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 || idx + 1 >= args.Length)
+            return false;
+
+        var candidate = args[idx + 1]?.Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        uri = candidate;
+        return true;
+    }
+
+    /// <summary>
+    /// Выполняет действие, пришедшее из кнопки системного уведомления по протоколу
+    /// <c>glassplatform-settings://...</c> (строгий allowlist без произвольных команд).
+    /// </summary>
+    public static int ExecuteUriAction(string rawUri)
+    {
+        try
+        {
+            if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var uri))
+                return 1;
+            if (!string.Equals(uri.Scheme, ProtocolScheme, StringComparison.OrdinalIgnoreCase))
+                return 1;
+
+            if (string.Equals(uri.Host, InstallUpdateActionHost, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.IsNullOrEmpty(GlassMaintenanceSetupPaths.SetupExecutablePath()) &&
+                    GlassMaintenanceSetupLaunchService.TryLaunch())
+                {
+                    return 0;
+                }
+
+                // Fallback: если кэш GlassSetup отсутствует (например, портативный/dev-запуск),
+                // открываем страницу релиза вместо тихого бездействия.
+                var fallbackUrl = GlassSettingsRegistry.ReadGlassUpdatePendingUrl();
+                GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(fallbackUrl) ? fallbackUrl : GlassSupportLinks.Releases);
+                return 0;
+            }
+
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.ExecuteUriAction failed: {ex.Message}");
+            return 1;
         }
     }
 
@@ -121,6 +198,8 @@ public static class WindowsNotificationService
             var pending = GlassReleaseUpdateService.TryReadPendingRelease();
             var version = pending?.Version ?? GlassSettingsRegistry.ReadGlassUpdatePendingVersion();
             var url = pending?.HtmlUrl ?? GlassSettingsRegistry.ReadGlassUpdatePendingUrl();
+            if (string.IsNullOrWhiteSpace(url))
+                url = GlassSupportLinks.Releases;
             if (string.IsNullOrWhiteSpace(version))
                 return;
 
@@ -137,7 +216,7 @@ public static class WindowsNotificationService
                 GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
                 version);
 
-            if (ShowUpdateToast("upd_glass", title, body, url))
+            if (ShowUpdateToast("upd_glass", title, body, url, allowInstaller: true, productId: "glass"))
                 GlassSettingsRegistry.WriteGlassUpdateNotifiedVersion(version);
         }
         catch (Exception ex)
@@ -172,7 +251,7 @@ public static class WindowsNotificationService
                 GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
                 version);
 
-            if (ShowUpdateToast("upd_og", title, body, url))
+            if (ShowUpdateToast("upd_og", title, body, url, allowInstaller: true, productId: "openglass"))
                 GlassSettingsRegistry.WriteOpenGlassUpdateNotifiedVersion(identity);
         }
         catch (Exception ex)
@@ -206,7 +285,7 @@ public static class WindowsNotificationService
                 GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
                 version);
 
-            if (ShowUpdateToast("upd_sux", title, body, url))
+            if (ShowUpdateToast("upd_sux", title, body, url, allowInstaller: false, productId: "secureuxtheme"))
                 GlassSettingsRegistry.WriteSecureUxThemeUpdateNotifiedVersion(version);
         }
         catch (Exception ex)
@@ -215,12 +294,23 @@ public static class WindowsNotificationService
         }
     }
 
-    private static bool ShowUpdateToast(string tag, string title, string body, string? releaseUrl)
+    private static bool ShowUpdateToast(
+        string tag,
+        string title,
+        string body,
+        string? releaseUrl,
+        bool allowInstaller,
+        string productId)
     {
         var safeUrl = TryToHttpsUri(releaseUrl);
-        var actions = new List<(string Content, string Uri)>(1);
+        var actions = new List<(string Content, string Uri)>(2);
         if (!string.IsNullOrWhiteSpace(safeUrl))
             actions.Add((GlassSettingsResources.Get("Toast_UpdateActionOpenRelease"), safeUrl));
+        if (allowInstaller)
+        {
+            var installUri = $"{ProtocolScheme}://{InstallUpdateActionHost}?product={Uri.EscapeDataString(productId)}";
+            actions.Add((GlassSettingsResources.Get("Toast_UpdateActionInstall"), installUri));
+        }
 
         return ShowProtocolToast(
             tag: tag,

@@ -1432,4 +1432,18 @@
   <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>Доступно обновление {0}</value></data>
   <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>Вышла новая версия {0}</value></data>
   <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Открыть релиз</value></data>
+  <data name="Toast_UpdateActionInstall" xml:space="preserve"><value>Установить</value></data>
+  <data name="Crashes_Ignore" xml:space="preserve"><value>Игнорировать</value></data>
+  <data name="CrashReports_Section" xml:space="preserve"><value>Журнал отчётов</value></data>
+  <data name="CrashReports_SectionDesc" xml:space="preserve"><value>Текстовые отчёты о падениях</value></data>
+  <data name="CrashReports_CountNone" xml:space="preserve"><value>Отчётов нет</value></data>
+  <data name="CrashReports_Empty" xml:space="preserve"><value>Сформированных отчётов пока нет</value></data>
+  <data name="CrashReports_Send" xml:space="preserve"><value>Отправить</value></data>
+  <data name="CrashReportDialog_Send" xml:space="preserve"><value>Отправить</value></data>
+  <data name="CrashReportSend_Title" xml:space="preserve"><value>Отправить отчёт о падении</value></data>
+  <data name="CrashReportSend_Intro" xml:space="preserve"><value>Выберите способ отправки отчёта разработчику. Текст отчёта будет автоматически скопирован в буфер обмена.</value></data>
+  <data name="CrashReportSend_GitHub" xml:space="preserve"><value>Создать обращение на GitHub</value></data>
+  <data name="CrashReportSend_Telegram" xml:space="preserve"><value>Отправить в группу Telegram</value></data>
+  <data name="CrashReportSend_CopiedGitHub" xml:space="preserve"><value>Отчёт скопирован в буфер обмена. Страница обращения на GitHub открыта в браузере.</value></data>
+  <data name="CrashReportSend_CopiedTelegram" xml:space="preserve"><value>Отчёт скопирован в буфер обмена. Группа Telegram и папка с файлом отчёта открыты.</value></data>
 </root>

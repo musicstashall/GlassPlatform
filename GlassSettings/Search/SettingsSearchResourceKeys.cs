@@ -174,7 +174,8 @@ internal static class SettingsSearchResourceKeys
             ],
             ["system"] =
             [
-                "Home_RowShellExtension", "Home_RowShellExtensionSub", "System_RowGlassPlatform", "System_RowGlassPlatformDesc",
+                "Home_RowShellExtension", "Home_RowShellExtensionSub", "System_CrashReportDesc", "System_CrashReportTitle",
+                "System_NotificationsDesc", "System_NotificationsTitle", "System_RowGlassPlatform", "System_RowGlassPlatformDesc",
                 "System_RowGlassPlatformX64", "System_RowGlassPlatformX86", "System_RowOpenGlass", "System_RowOpenGlassDesc",
                 "System_RowShellExtension", "System_RowShellExtensionDesc", "System_UpdateDaily", "System_UpdateIntervalDesc",
                 "System_UpdateIntervalTitle", "System_UpdateMonthly", "System_UpdateNever", "System_UpdateWeekly",
@@ -191,6 +192,7 @@ internal static class SettingsSearchResourceKeys
                 "Attach_Process_One", "Attach_SortByLabel", "Attach_SortMode", "Attach_SortNameAsc",
                 "Attach_SortNameDesc", "Attach_ViewCompact", "Attach_ViewDetails", "Attach_ViewLargeIcons",
                 "Attach_ViewList", "Attach_ViewTiles", "Attach_WindowPickDuplicateBody", "Attach_WindowPickDuplicateTitle",
+                "CrashReports_SectionDesc", "Crashes_SectionDesc",
                 "Home_RowProcessList", "Home_RowViewAllProcesses", "Runtime_ColProcess", "Runtime_CopyName",
                 "Runtime_EndTask", "Runtime_FlyoutSubclass", "Runtime_FlyoutSubsystems", "Runtime_Kill",
                 "Runtime_Section", "Runtime_SectionDesc", "Runtime_SubclassKinds", "Runtime_SubclassWindows",

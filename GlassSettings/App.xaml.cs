@@ -68,6 +68,17 @@ public partial class App : Application
             return;
         }
 
+        if (WindowsNotificationService.TryParseUriLaunchArgs(cmdArgs, out var launchUri) &&
+            !string.IsNullOrWhiteSpace(launchUri))
+        {
+            _ = Task.Run(() =>
+            {
+                var code = WindowsNotificationService.ExecuteUriAction(launchUri);
+                Environment.Exit(code);
+            });
+            return;
+        }
+
         if (!SingleInstance.TryAcquire())
         {
             Exit();

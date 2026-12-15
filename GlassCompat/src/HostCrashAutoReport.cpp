@@ -11,6 +11,13 @@ namespace
     constexpr wchar_t kSettingsKeyPath[] = L"Software\\StanislavKa\\GlassPlatform\\GlassSettings";
     constexpr wchar_t kInstallKeyPath[] = L"Software\\GlassPlatform";
     constexpr wchar_t kWatcherMutexName[] = L"Local\\GlassPlatform.HostAutoReportWatcher";
+    constexpr wchar_t kIgnoreFileName[] = L"ignore.txt";
+
+    constexpr const wchar_t* kDumpFolderRegPaths[] = {
+        L"Software\\StanislavKa\\GlassPlatform\\Crashes",
+        L"Software\\StanislavKa\\GlassPlatform",
+        L"Software\\Glass\\CrashGuard",
+    };
 
     constexpr ULONGLONG kDumpPollPeriodMs = 2000;
     constexpr ULONGLONG kInitialBaselineGrace100ns = 10ULL * 10'000'000ULL; // 10 seconds
@@ -26,6 +33,15 @@ namespace
         ULONGLONG firstSeenTickMs = 0;
     };
 
+    struct IgnoreCacheState
+    {
+        std::wstring filePath;
+        bool fileExists = false;
+        ULONGLONG fileSize = 0;
+        ULONGLONG lastWriteTime = 0;
+        std::unordered_set<std::wstring> entriesLower;
+    };
+
     HANDLE g_watcherMutex = nullptr;
     bool g_ownsWatcherMutex = false;
     bool g_baselineReady = false;
@@ -36,6 +52,7 @@ namespace
 
     std::unordered_set<std::wstring> g_seenDumps;
     std::unordered_map<std::wstring, PendingDumpState> g_pendingDumps;
+    IgnoreCacheState g_ignoreCache;
 
     [[nodiscard]] bool TryAcquireHostWatcherRole() noexcept
     {
@@ -214,18 +231,236 @@ namespace
         return {};
     }
 
-    [[nodiscard]] std::vector<std::wstring> ResolveDumpFolders()
+    [[nodiscard]] std::wstring ExpandEnvString(const std::wstring& raw)
     {
-        std::vector<std::wstring> folders;
+        if (raw.empty())
+            return {};
+        const DWORD needed = ExpandEnvironmentStringsW(raw.c_str(), nullptr, 0);
+        if (needed == 0 || needed > 32768)
+            return raw;
+        std::wstring out(needed, L'\0');
+        const DWORD written = ExpandEnvironmentStringsW(raw.c_str(), out.data(), needed);
+        if (written == 0 || written > needed)
+            return raw;
+        while (!out.empty() && out.back() == L'\0')
+            out.pop_back();
+        return out;
+    }
+
+    [[nodiscard]] std::wstring ResolveLocalAppData()
+    {
         wchar_t localAppData[MAX_PATH * 2]{};
         const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, static_cast<DWORD>(std::size(localAppData)));
         if (len == 0 || len >= std::size(localAppData))
-            return folders;
+            return {};
+        return TrimTrailingSlashes(std::wstring(localAppData, len));
+    }
 
-        const std::wstring base = TrimTrailingSlashes(std::wstring(localAppData, len));
-        folders.push_back(base + L"\\GlassPlatform\\Crashes");
-        folders.push_back(base + L"\\CrashDumps");
+    [[nodiscard]] std::wstring ResolvePlatformDumpFolder()
+    {
+        for (const wchar_t* regPath : kDumpFolderRegPaths)
+        {
+            const std::wstring raw = ReadRegString(HKEY_CURRENT_USER, regPath, L"DumpFolder");
+            if (!raw.empty())
+            {
+                const std::wstring expanded = TrimTrailingSlashes(ExpandEnvString(raw));
+                if (!expanded.empty())
+                    return expanded;
+            }
+        }
+
+        const std::wstring localAppData = ResolveLocalAppData();
+        return localAppData.empty() ? std::wstring{} : (localAppData + L"\\GlassPlatform\\Crashes");
+    }
+
+    [[nodiscard]] std::vector<std::wstring> ResolveDumpFolders()
+    {
+        std::vector<std::wstring> folders;
+        const std::wstring platformDir = ResolvePlatformDumpFolder();
+        if (!platformDir.empty())
+            folders.push_back(platformDir);
+
+        const std::wstring localAppData = ResolveLocalAppData();
+        if (!localAppData.empty())
+        {
+            const std::wstring sysDir = localAppData + L"\\CrashDumps";
+            if (platformDir.empty() || _wcsicmp(platformDir.c_str(), sysDir.c_str()) != 0)
+                folders.push_back(sysDir);
+        }
         return folders;
+    }
+
+    [[nodiscard]] std::wstring TrimWhitespace(const std::wstring& s)
+    {
+        size_t start = 0;
+        while (start < s.size() && std::iswspace(s[start]))
+            ++start;
+        size_t end = s.size();
+        while (end > start && std::iswspace(s[end - 1]))
+            --end;
+        return s.substr(start, end - start);
+    }
+
+    [[nodiscard]] std::wstring NormalizeIgnoreEntry(const std::wstring& raw)
+    {
+        std::wstring t = TrimWhitespace(raw);
+        if (t.empty() || t[0] == L'#' || t[0] == L';')
+            return {};
+        const size_t sep = t.find_last_of(L"\\/");
+        if (sep != std::wstring::npos)
+            t = TrimWhitespace(t.substr(sep + 1));
+        return ToLowerCopy(t);
+    }
+
+    void RefreshIgnoreCache(const std::wstring& platformFolder)
+    {
+        const std::wstring path = platformFolder.empty()
+            ? std::wstring{}
+            : (platformFolder + L"\\" + kIgnoreFileName);
+
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        const bool exists = !path.empty()
+            && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) != FALSE
+            && (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+
+        if (!exists)
+        {
+            g_ignoreCache.filePath = path;
+            g_ignoreCache.fileExists = false;
+            g_ignoreCache.fileSize = 0;
+            g_ignoreCache.lastWriteTime = 0;
+            g_ignoreCache.entriesLower.clear();
+            return;
+        }
+
+        const ULONGLONG fileSize =
+            (static_cast<ULONGLONG>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        ULARGE_INTEGER mtimeUi{};
+        mtimeUi.LowPart = fad.ftLastWriteTime.dwLowDateTime;
+        mtimeUi.HighPart = fad.ftLastWriteTime.dwHighDateTime;
+        const ULONGLONG mtime = mtimeUi.QuadPart;
+
+        if (g_ignoreCache.fileExists &&
+            g_ignoreCache.filePath == path &&
+            g_ignoreCache.fileSize == fileSize &&
+            g_ignoreCache.lastWriteTime == mtime)
+        {
+            return;
+        }
+
+        g_ignoreCache.filePath = path;
+        g_ignoreCache.fileExists = true;
+        g_ignoreCache.fileSize = fileSize;
+        g_ignoreCache.lastWriteTime = mtime;
+        g_ignoreCache.entriesLower.clear();
+
+        if (fileSize == 0 || fileSize > 256 * 1024)
+            return;
+
+        HANDLE hFile = CreateFileW(
+            path.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+        if (hFile == INVALID_HANDLE_VALUE)
+            return;
+
+        std::string utf8(static_cast<size_t>(fileSize), '\0');
+        DWORD bytesRead = 0;
+        const BOOL ok = ReadFile(hFile, utf8.data(), static_cast<DWORD>(utf8.size()), &bytesRead, nullptr);
+        CloseHandle(hFile);
+        if (!ok || bytesRead == 0)
+            return;
+
+        utf8.resize(bytesRead);
+        // Strip UTF-8 BOM if present.
+        if (utf8.size() >= 3 &&
+            static_cast<unsigned char>(utf8[0]) == 0xEF &&
+            static_cast<unsigned char>(utf8[1]) == 0xBB &&
+            static_cast<unsigned char>(utf8[2]) == 0xBF)
+        {
+            utf8.erase(0, 3);
+        }
+
+        const int wideLen = MultiByteToWideChar(
+            CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+        if (wideLen <= 0)
+            return;
+
+        std::wstring wide(static_cast<size_t>(wideLen), L'\0');
+        if (MultiByteToWideChar(
+                CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), wideLen) <= 0)
+            return;
+
+        size_t pos = 0;
+        while (pos < wide.size())
+        {
+            const size_t eol = wide.find_first_of(L"\r\n", pos);
+            const std::wstring line = (eol == std::wstring::npos)
+                ? wide.substr(pos)
+                : wide.substr(pos, eol - pos);
+            const std::wstring norm = NormalizeIgnoreEntry(line);
+            if (!norm.empty())
+                g_ignoreCache.entriesLower.insert(norm);
+
+            if (eol == std::wstring::npos)
+                break;
+            pos = eol + 1;
+            while (pos < wide.size() && (wide[pos] == L'\r' || wide[pos] == L'\n'))
+                ++pos;
+        }
+    }
+
+    [[nodiscard]] std::wstring ExtractProcessNameFromDumpFile(const wchar_t* fileName)
+    {
+        if (!fileName || !*fileName)
+            return {};
+
+        std::wstring s = TrimWhitespace(fileName);
+        if (s.size() > 4 && _wcsicmp(s.c_str() + s.size() - 4, L".dmp") == 0)
+            s.resize(s.size() - 4);
+
+        const size_t lastDot = s.find_last_of(L'.');
+        if (lastDot != std::wstring::npos && lastDot > 0 && lastDot + 1 < s.size())
+        {
+            bool allDigits = true;
+            for (size_t i = lastDot + 1; i < s.size(); ++i)
+            {
+                if (s[i] < L'0' || s[i] > L'9')
+                {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits)
+                s.resize(lastDot);
+        }
+
+        return ToLowerCopy(s);
+    }
+
+    [[nodiscard]] bool IsDumpFileNameIgnored(const wchar_t* fileName)
+    {
+        if (g_ignoreCache.entriesLower.empty())
+            return false;
+
+        const std::wstring proc = ExtractProcessNameFromDumpFile(fileName);
+        if (proc.empty())
+            return false;
+
+        if (g_ignoreCache.entriesLower.find(proc) != g_ignoreCache.entriesLower.end())
+            return true;
+
+        if (proc.size() > 4 && proc.compare(proc.size() - 4, 4, L".exe") == 0)
+        {
+            const std::wstring stem = proc.substr(0, proc.size() - 4);
+            return !stem.empty() && g_ignoreCache.entriesLower.find(stem) != g_ignoreCache.entriesLower.end();
+        }
+
+        return g_ignoreCache.entriesLower.find(proc + L".exe") != g_ignoreCache.entriesLower.end();
     }
 
     [[nodiscard]] std::wstring DefaultReportPathForDump(const std::wstring& dumpPath)
@@ -312,6 +547,8 @@ namespace
         if (folders.empty())
             return;
 
+        RefreshIgnoreCache(ResolvePlatformDumpFolder());
+
         const ULONGLONG nowFt = NowFileTimeU64();
 
         if (!g_baselineReady)
@@ -369,6 +606,13 @@ namespace
                 const std::wstring key = ToLowerCopy(full);
                 if (g_seenDumps.find(key) != g_seenDumps.end())
                     continue;
+
+                if (IsDumpFileNameIgnored(fd.cFileName))
+                {
+                    g_seenDumps.insert(key);
+                    g_pendingDumps.erase(key);
+                    continue;
+                }
 
                 if (IsExistingFile(DefaultReportPathForDump(full)))
                 {
