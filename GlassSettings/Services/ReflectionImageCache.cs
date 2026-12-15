@@ -257,12 +257,9 @@ internal static class ReflectionImageCache
         try
         {
             var paths = new List<string>();
-            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.GlassReflection))
-                paths.AddRange(ThemeImageCatalog.LoadReflectionImages().Select(item => item.FilePath));
-            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.ThemeMaterial))
-                paths.AddRange(ThemeImageCatalog.LoadMaterialImages().Select(item => item.FilePath));
-            if (ThemeResourcePolicy.IsCollectionEnabledInAnyHive(ThemeResourceCollection.AtlasTheme))
-                paths.AddRange(ThemeImageCatalog.LoadAtlasImages().Select(item => item.FilePath));
+            paths.AddRange(ThemeImageCatalog.LoadReflectionImages().Select(item => item.FilePath));
+            paths.AddRange(ThemeImageCatalog.LoadMaterialImages().Select(item => item.FilePath));
+            paths.AddRange(ThemeImageCatalog.LoadAtlasImages().Select(item => item.FilePath));
             return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
         catch (Exception error)

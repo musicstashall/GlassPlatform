@@ -302,7 +302,8 @@
   <data name="Dialog_ExportAtlasOverwriteConfirm" xml:space="preserve"><value>Перезаписать</value></data>
   <data name="Dwm_ExportAtlasSaved" xml:space="preserve"><value>Сохранено</value></data>
   <data name="Dwm_ExportAtlasFailed" xml:space="preserve"><value>Ошибка</value></data>
-  <data name="Dwm_CollectionRefreshTooltip" xml:space="preserve"><value>Обновить коллекцию</value></data>
+  <data name="Dwm_ResourceScopeMine" xml:space="preserve"><value>Мои</value></data>
+  <data name="Dwm_ResourceScopeAll" xml:space="preserve"><value>Все</value></data>
   <data name="Dwm_ResourceCloudDownloadTooltip" xml:space="preserve"><value>Нажмите, чтобы загрузить ресурс</value></data>
   <data name="Startup_PreparingProgressFormat" xml:space="preserve"><value>Подготовка {0}%</value></data>
   <data name="Dwm_Intensity" xml:space="preserve"><value>Интенсивность</value></data>

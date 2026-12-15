@@ -13,10 +13,22 @@ DACL (`S-1-5-90-0` read/execute) via `AppliedThemeResourceService` so `dwm.exe`
 can read them without accessing `%LOCALAPPDATA%`. Turning a collection toggle
 OFF deletes its working files from `%PROGRAMDATA%` (when the opposite HKCU/HKLM
 hive is not using the collection) while keeping the `%LOCALAPPDATA%` cache
-intact and staging in-memory backups for `SettingsSession.Revert`. Missing or
-hash-mismatched catalog entries not listed in per-collection `.ignore` appear as
-cloud-download tiles (`&#xE896;`) and can be fetched individually or restored via
-each collection's refresh button (`&#xE72C;`).
+intact and staging in-memory backups for `SettingsSession.Revert`. Each
+collection exposes a **Mine / All** scope selector (`ComboBox`): **Mine**
+filters missing catalog entries against per-collection `.ignore`, while **All**
+lists every catalog entry unconditionally (showing missing or hash-mismatched
+entries with the download glyph `&#xE896;`). Batch resource synchronization runs
+exclusively during application startup (after all background startup tasks
+finish, checking every collection unconditionally regardless of toggle state and
+respecting only per-collection `.ignore`, showing the progress bar and status
+line whenever resources are being downloaded, then swapping the splash app icon
+for the progress ring). On the Stylization page, clicking a cloud card downloads only that item, removes it
+from `.ignore`, ignores repeat clicks on the card while downloading, and
+displays a thin per-card progress bar. Downloads reconnect automatically with
+exponential backoff and HTTP `Range` resumption on transient transport drops
+(matching `GlassSetup`), while `DownloadHealthWatchdog` monitors live byte
+throughput and cancels only on a genuine stall (15 s without data), sustained
+crawl (< 16 KB/s for 12 s), or the absolute safety ceiling.
 
 How GS keeps OpenGlass on its own image (one decision table for startup, hot-plug,
 and Apply) is described in

@@ -195,39 +195,36 @@
                     IsHitTestVisible="False"
                     Visibility="Collapsed" />
             </Grid>
-            <StackPanel
-                x:Name="StartupSplashSlowDownloadHost"
+            <ProgressRing
+                x:Name="StartupSplashProgressRing"
+                Width="56"
+                Height="56"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
+                IsActive="False"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
+            <StackPanel
+                x:Name="StartupSplashProgressPanel"
+                Width="220"
+                Margin="0,164,0,0"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="6"
                 IsHitTestVisible="False"
                 Visibility="Collapsed">
-                <ProgressRing
-                    x:Name="StartupSplashProgressRing"
-                    Width="56"
-                    Height="56"
+                <ProgressBar
+                    x:Name="StartupSplashProgressBar"
+                    Height="3"
+                    Minimum="0"
+                    Maximum="100"
+                    Value="0"
+                    IsIndeterminate="False" />
+                <TextBlock
+                    x:Name="StartupSplashProgressText"
                     HorizontalAlignment="Center"
-                    IsActive="False"
-                    IsHitTestVisible="False" />
-                <StackPanel
-                    x:Name="StartupSplashProgressPanel"
-                    Width="220"
-                    Margin="0,16,0,0"
-                    HorizontalAlignment="Center"
-                    Spacing="6"
-                    IsHitTestVisible="False">
-                    <ProgressBar
-                        x:Name="StartupSplashProgressBar"
-                        Height="3"
-                        Minimum="0"
-                        Maximum="100"
-                        Value="0"
-                        IsIndeterminate="False" />
-                    <TextBlock
-                        x:Name="StartupSplashProgressText"
-                        HorizontalAlignment="Center"
-                        Style="{ThemeResource CaptionTextBlockStyle}"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </Grid>
         <Grid

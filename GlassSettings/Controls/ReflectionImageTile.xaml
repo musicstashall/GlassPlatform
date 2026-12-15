@@ -36,14 +36,14 @@
                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                 Visibility="Collapsed">
                 <StackPanel
-                    Margin="8,0"
+                    Margin="8,0,8,4"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Spacing="6">
                     <FontIcon
                         HorizontalAlignment="Center"
                         FontSize="22"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                         Glyph="&#xE896;" />
                     <TextBlock
                         x:Name="CloudTitleText"
@@ -54,6 +54,17 @@
                         TextAlignment="Center"
                         TextTrimming="CharacterEllipsis" />
                 </StackPanel>
+                <ProgressBar
+                    x:Name="CloudDownloadProgressBar"
+                    Height="3"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    IsHitTestVisible="False"
+                    IsIndeterminate="False"
+                    Maximum="100"
+                    Minimum="0"
+                    Visibility="Collapsed"
+                    Value="0" />
             </Grid>
             <Border
                 x:Name="SelectionBorder"

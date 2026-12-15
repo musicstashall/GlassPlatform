@@ -59,6 +59,27 @@ public sealed partial class ReflectionImageTile : UserControl
             typeof(ReflectionImageTile),
             new PropertyMetadata(string.Empty, OnDisplayTitleChanged));
 
+    public static readonly DependencyProperty IsDownloadingProperty =
+        DependencyProperty.Register(
+            nameof(IsDownloading),
+            typeof(bool),
+            typeof(ReflectionImageTile),
+            new PropertyMetadata(false, OnDownloadStateChanged));
+
+    public static readonly DependencyProperty DownloadProgressProperty =
+        DependencyProperty.Register(
+            nameof(DownloadProgress),
+            typeof(double),
+            typeof(ReflectionImageTile),
+            new PropertyMetadata(0.0, OnDownloadStateChanged));
+
+    public static readonly DependencyProperty IsDownloadIndeterminateProperty =
+        DependencyProperty.Register(
+            nameof(IsDownloadIndeterminate),
+            typeof(bool),
+            typeof(ReflectionImageTile),
+            new PropertyMetadata(false, OnDownloadStateChanged));
+
     public ReflectionImageTile()
     {
         InitializeComponent();
@@ -66,6 +87,7 @@ public sealed partial class ReflectionImageTile : UserControl
         {
             UpdateSelectionVisualState();
             ApplyCloudDownloadVisual();
+            ApplyDownloadProgressVisual();
         };
         RootBorder.ContextRequested += OnRootContextRequested;
     }
@@ -113,7 +135,26 @@ public sealed partial class ReflectionImageTile : UserControl
         set => SetValue(DisplayTitleProperty, value);
     }
 
+    public bool IsDownloading
+    {
+        get => (bool)GetValue(IsDownloadingProperty);
+        set => SetValue(IsDownloadingProperty, value);
+    }
+
+    public double DownloadProgress
+    {
+        get => (double)GetValue(DownloadProgressProperty);
+        set => SetValue(DownloadProgressProperty, value);
+    }
+
+    public bool IsDownloadIndeterminate
+    {
+        get => (bool)GetValue(IsDownloadIndeterminateProperty);
+        set => SetValue(IsDownloadIndeterminateProperty, value);
+    }
+
     private int _imageRevision;
+    private bool _pointerOverRoot;
 
     // FilePath, Image and Style arrive as separate bindings and a recycled tile may keep
     // the previous picture; ApplyImage therefore always re-resolves from FilePath + Style.
@@ -164,6 +205,12 @@ public sealed partial class ReflectionImageTile : UserControl
             tile.CloudTitleText.Text = e.NewValue as string ?? string.Empty;
     }
 
+    private static void OnDownloadStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is ReflectionImageTile tile)
+            tile.ApplyDownloadProgressVisual();
+    }
+
     private void ApplyCloudDownloadVisual()
     {
         CloudTitleText.Text = DisplayTitle ?? string.Empty;
@@ -174,16 +221,27 @@ public sealed partial class ReflectionImageTile : UserControl
             PreviewImage.Visibility = Visibility.Collapsed;
             PreviewFallback.Visibility = Visibility.Collapsed;
             CloudDownloadHost.Visibility = Visibility.Visible;
+            ApplyDownloadProgressVisual();
             return;
         }
 
         CloudDownloadHost.Visibility = Visibility.Collapsed;
+        ApplyDownloadProgressVisual();
         ApplyImage(Image);
+    }
+
+    private void ApplyDownloadProgressVisual()
+    {
+        var active = IsCloudDownload && IsDownloading;
+        CloudDownloadProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        CloudDownloadProgressBar.IsIndeterminate = active && IsDownloadIndeterminate;
+        CloudDownloadProgressBar.Value = active ? Math.Clamp(DownloadProgress, 0.0, 100.0) : 0.0;
+        UpdatePointerHoverVisual();
     }
 
     private void OnRootContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
-        if (IsCloudDownload)
+        if (IsCloudDownload || IsDownloading)
             return;
 
         if (!args.TryGetPosition(RootBorder, out var position))
@@ -267,9 +325,21 @@ public sealed partial class ReflectionImageTile : UserControl
         VisualStateManager.GoToState(this, IsSelected ? "Active" : "Inactive", true);
     }
 
-    private void RootBorder_OnPointerEntered(object sender, PointerRoutedEventArgs e) =>
-        VisualStateManager.GoToState(this, "PointerOver", true);
+    private void RootBorder_OnPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverRoot = true;
+        UpdatePointerHoverVisual();
+    }
 
-    private void RootBorder_OnPointerExited(object sender, PointerRoutedEventArgs e) =>
-        VisualStateManager.GoToState(this, "Normal", true);
+    private void RootBorder_OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _pointerOverRoot = false;
+        UpdatePointerHoverVisual();
+    }
+
+    private void UpdatePointerHoverVisual()
+    {
+        var showTileHover = _pointerOverRoot && !IsDownloading;
+        VisualStateManager.GoToState(this, showTileHover ? "PointerOver" : "Normal", true);
+    }
 }

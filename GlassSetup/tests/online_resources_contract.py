@@ -77,9 +77,9 @@ assert "OpenGlassResources" not in platform_paths
 
 policy_cs = read("GlassSettings/Services/ThemeResourcePolicy.cs")
 assert "OpenGlassUiPolicy.IsFeatureExposedInUi()" in policy_cs
-assert "GetStartupEnabledCollections()" in policy_cs
+assert "AllCollections" in policy_cs
+assert "GetStartupEnabledCollections" not in policy_cs, "Startup sync must check all collections regardless of toggles"
 assert "IsCollectionEnabledInHive(" in policy_cs
-assert "IsCollectionEnabledInAnyHive(" in policy_cs
 
 catalog_cs = read("GlassSettings/Services/OnlineResourceCatalogService.cs")
 assert "https://raw.githubusercontent.com/musicstashall/GlassPlatform/master/Resources/" in catalog_cs
@@ -87,11 +87,26 @@ assert "AllowAutoRedirect = false" in catalog_cs
 assert "SHA256.HashData" in catalog_cs
 assert "IsSafeRelativePath" in catalog_cs
 assert "ClearIgnore" in catalog_cs
+assert "RemoveFromIgnore" in catalog_cs
 assert "MarkDeletedInIgnoreIfCatalogItem" in catalog_cs
-assert "RefreshCollectionAsync" in catalog_cs
 assert "DownloadSingleItemAsync" in catalog_cs
 assert "GetMissingCatalogItems" in catalog_cs
+assert "bool includeIgnored = false" in catalog_cs
+assert "bool IsDownloading = true" in catalog_cs
+assert "EnableMultipleHttp2Connections = true" in catalog_cs
 assert "GetCorruptCatalogPrimaryPaths" in catalog_cs
+assert "RangeHeaderValue" in catalog_cs
+assert "PauseTransientRetryAsync" in catalog_cs
+assert "DownloadHealthWatchdog" in catalog_cs
+assert "Timeout.InfiniteTimeSpan" in catalog_cs
+assert "BatchMaxDuration" in catalog_cs
+assert "SingleItemMaxDuration" in catalog_cs
+
+watchdog_cs = read("GlassSettings/Services/DownloadHealthWatchdog.cs")
+assert "WatchdogCancelReason.Stall" in watchdog_cs
+assert "WatchdogCancelReason.TooSlow" in watchdog_cs
+assert "WatchdogCancelReason.MaxDuration" in watchdog_cs
+assert "ReportBytes(" in watchdog_cs
 
 applied_cs = read("GlassSettings/Services/AppliedThemeResourceService.cs")
 assert "PublishForDwm" in applied_cs
@@ -117,7 +132,7 @@ assert "OnlineResourceCatalogService.MarkDeletedInIgnoreIfCatalogItem(" in theme
 
 reflection_cache_cs = read("GlassSettings/Services/ReflectionImageCache.cs")
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in reflection_cache_cs
-assert "ThemeResourcePolicy.IsCollectionEnabledInAnyHive(" in reflection_cache_cs
+assert "IsCollectionEnabledInAnyHive" not in reflection_cache_cs
 
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in read("GlassSettings/Services/ReflectionTextureService.cs")
 assert "ThemeResourcePolicy.IsOpenGlassAvailable()" in read("GlassSettings/Services/ThemeAtlasExportService.cs")
@@ -134,44 +149,56 @@ for path in (
     assert "openglassResources" not in text, path
     assert "GlassUpdate_Name_Resources" not in text, path
 
-# 6. Splash screen and WindowBusyOverlay timeout
+# 6. Splash screen startup ordering and WindowBusyOverlay timeout
 main_xaml = read("GlassSettings/MainWindow.xaml")
 assert "StartupSplashIconHost" in main_xaml
 assert "StartupSplashIcon" in main_xaml
-assert "StartupSplashSlowDownloadHost" in main_xaml
 assert "StartupSplashProgressRing" in main_xaml
 assert "StartupSplashProgressPanel" in main_xaml
+assert 'Margin="0,164,0,0"' in main_xaml
 assert "StartupSplashProgressBar" in main_xaml
 assert "StartupSplashProgressText" in main_xaml
 
 main_cs = read("GlassSettings/MainWindow.xaml.cs")
 assert "StartupSplashIcon.Source" in main_cs
 assert "StartupSplashIconHost.Visibility = Visibility.Collapsed" in main_cs
-assert "StartupSplashSlowDownloadHost.Visibility = Visibility.Visible" in main_cs
-assert "StartupResourceSyncTimeout = TimeSpan.FromSeconds(10)" in main_cs
-assert "StartupProgressRevealDelay = TimeSpan.FromMilliseconds(2500)" in main_cs
+assert "StartupSplashProgressRing.Visibility = Visibility.Visible" in main_cs
+assert "StartupSplashProgressPanel.Visibility = Visibility.Visible" in main_cs
+assert "StartupResourceSyncTimeout" not in main_cs
+assert "StartupRingSwapDelay" in main_cs
 assert "NetworkConnectivityService.IsInternetAvailable()" in main_cs
-assert "ThemeResourcePolicy.GetStartupEnabledCollections()" in main_cs
+assert "ThemeResourcePolicy.AllCollections" in main_cs
+assert "GetStartupEnabledCollections" not in main_cs
 assert "_windowBusyProgressStack" in main_cs
+# Order check: background tasks complete BEFORE RunStartupResourceSyncAsync, which completes BEFORE RevealStartupShell.
+idx_process_names = main_cs.index("await processNames.ConfigureAwait(true)")
+idx_sync = main_cs.index("await RunStartupResourceSyncAsync().ConfigureAwait(true)")
+idx_reveal = main_cs.index("RevealStartupShell();", idx_sync)
+assert idx_process_names < idx_sync < idx_reveal, "Startup order violated"
 
 overlay_cs = read("GlassSettings/Services/WindowBusyOverlayService.cs")
 assert "RunWithTimeoutAsync" in overlay_cs
 assert "DefaultOperationTimeout" in overlay_cs
 
-# 7. Stylization UI: cloud-download cards, refresh buttons, toggle ON/OFF hooks
+# 7. Stylization UI: Mine/All scope combos, single-card click download + per-tile progress, toggle ON/OFF hooks
 detail_xaml = read("GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml")
-assert detail_xaml.count("&#xE72C;") == 3, "Each of the 3 collections must have a refresh button"
-assert "ReflectionRefreshButton" in detail_xaml
-assert "MaterialRefreshButton" in detail_xaml
-assert "AtlasRefreshButton" in detail_xaml
-assert "IsCloudDownload=\"{x:Bind IsCloudDownload}\"" in detail_xaml
+assert "&#xE72C;" not in detail_xaml, "Refresh buttons must be replaced by Mine/All ComboBoxes"
+assert "ReflectionScopeCombo" in detail_xaml
+assert "MaterialScopeCombo" in detail_xaml
+assert "AtlasScopeCombo" in detail_xaml
+assert 'IsCloudDownload="{x:Bind IsCloudDownload, Mode=OneWay}"' in detail_xaml
+assert 'IsDownloading="{x:Bind IsDownloading, Mode=OneWay}"' in detail_xaml
+assert 'DownloadProgress="{x:Bind DownloadProgress, Mode=OneWay}"' in detail_xaml
 
 for tile_xaml in (
     "GlassSettings/Controls/ReflectionImageTile.xaml",
     "GlassSettings/Controls/AtlasImageTile.xaml",
 ):
-    assert "&#xE896;" in read(tile_xaml), tile_xaml
-    assert "CloudDownloadHost" in read(tile_xaml), tile_xaml
+    x = read(tile_xaml)
+    assert "&#xE896;" in x, tile_xaml
+    assert "CloudDownloadHost" in x, tile_xaml
+    assert "CloudDownloadButton" not in x, f"Separate download button must be removed from {tile_xaml}"
+    assert "CloudDownloadProgressBar" in x, tile_xaml
 
 for tile_cs in (
     "GlassSettings/Controls/ReflectionImageTile.xaml.cs",
@@ -179,7 +206,10 @@ for tile_cs in (
 ):
     t = read(tile_cs)
     assert "IsCloudDownloadProperty" in t, tile_cs
-    assert "if (IsCloudDownload)" in t, tile_cs
+    assert "IsDownloadingProperty" in t, tile_cs
+    assert "DownloadProgressProperty" in t, tile_cs
+    assert "CloudDownloadButton" not in t, tile_cs
+    assert "if (IsCloudDownload || IsDownloading)" in t, tile_cs
 
 detail_cs = read("GlassSettings/Pages/Dwm/DwmThemeDetailPage.xaml.cs")
 assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResourceCollection.GlassReflection, _hive)" in detail_cs
@@ -187,10 +217,13 @@ assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResource
 assert "AppliedThemeResourceService.CleanupWorkingFilesOnToggleOff(ThemeResourceCollection.AtlasTheme, _hive)" in detail_cs
 assert "AppliedThemeResourceService.PublishForDwm(" in detail_cs
 assert "AppliedThemeResourceService.ResolveSourceForDisplay(" in detail_cs
-assert "OnlineResourceCatalogService.RefreshCollectionAsync(" in detail_cs
+assert "OnlineResourceCatalogService.SyncCollectionsAsync(" not in detail_cs, "Batch download belongs only to startup"
 assert "OnlineResourceCatalogService.DownloadSingleItemAsync(" in detail_cs
 assert "OnlineResourceCatalogService.GetMissingCatalogItems(" in detail_cs
-assert "WindowBusyOverlayService.RunWithTimeoutAsync(" in detail_cs
+assert "includeIgnored: _reflectionShowAll" in detail_cs
+assert "includeIgnored: _materialShowAll" in detail_cs
+assert "includeIgnored: _atlasShowAll" in detail_cs
+assert "if (model.IsDownloading) return;" in detail_cs
 
 # 8. Localized strings parity (ru-RU & en-US)
 for resw in (
@@ -200,9 +233,12 @@ for resw in (
     tree = ET.parse(REPO / resw)
     keys = {el.attrib["name"] for el in tree.findall(".//data")}
     assert "GlassUpdate_Name_Resources" not in keys, resw
+    assert "Dwm_CollectionRefreshTooltip" not in keys, resw
+    assert "Dwm_ResourceDownloadAllTooltip" not in keys, resw
     for required in (
         "Startup_PreparingProgressFormat",
-        "Dwm_CollectionRefreshTooltip",
+        "Dwm_ResourceScopeMine",
+        "Dwm_ResourceScopeAll",
         "Dwm_ResourceCloudDownloadTooltip",
     ):
         assert required in keys, f"{resw} missing {required}"
