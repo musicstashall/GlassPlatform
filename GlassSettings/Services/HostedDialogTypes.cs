@@ -24,6 +24,9 @@ public sealed class HostedDialogSpec
 
     public bool IsCloseButtonEnabled { get; init; } = true;
 
+    /// <summary>Если false — клик по шторе вне панели не закрывает диалог (только кнопки, крестик или Esc).</summary>
+    public bool AllowBackdropDismiss { get; init; } = true;
+
     public double MinWidth { get; init; } = 480;
 
     public double MaxWidth { get; set; } = 560;
@@ -114,6 +117,8 @@ public sealed class HostedDialogHostContext
     private readonly Func<HostedDialogSpec, Action<HostedDialogHostContext>?, Task<HostedDialogResult>>? _showChildDialogWithContext;
 
     public void SetPrimaryEnabled(bool enabled) => PrimaryButton.IsEnabled = enabled;
+
+    public void SetPrimaryText(string text) => PrimaryButton.Content = text;
 
     public void RequestBoundsRefresh() => _refreshBounds();
 

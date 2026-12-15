@@ -194,6 +194,9 @@ def test_source_contracts():
     assert "CrashReportDialog_Send" in dlg_cs
     assert "FeedbackDialogService.ShowAsync(" in dlg_cs
     assert "DropDownButton" not in dlg_cs
+    assert "AllowBackdropDismiss = false" in dlg_cs
+    assert 'SetPrimaryText(GlassSettingsResources.Get("Dialog_Cancel"))' in dlg_cs
+    assert 'SetPrimaryText(GlassSettingsResources.Get("Dialog_Close"))' in dlg_cs
 
     # 4f. FeedbackDialogService: pre-attached report, GitHub issue link without clipboard dump, full-width footer divider
     fb_cs = (ROOT / "GlassSettings/Services/FeedbackDialogService.cs").read_text(encoding="utf-8")
@@ -204,6 +207,10 @@ def test_source_contracts():
     assert "Clipboard.SetContent" not in fb_cs
     hosted_types = (ROOT / "GlassSettings/Services/HostedDialogTypes.cs").read_text(encoding="utf-8")
     assert "FooterDividerFullWidth { get; init; } = true;" in hosted_types
+    assert "AllowBackdropDismiss { get; init; } = true;" in hosted_types
+    assert "SetPrimaryText(string text)" in hosted_types
+    main_win = (ROOT / "GlassSettings/MainWindow.xaml.cs").read_text(encoding="utf-8")
+    assert main_win.count("_hostedDialogBackdropDismissEnabled = spec.AllowBackdropDismiss;") == 2
 
     # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, ignore check, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
