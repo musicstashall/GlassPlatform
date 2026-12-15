@@ -85,6 +85,7 @@ public static class ProductUpdateCoordinator
             && GlassReleaseUpdateService.ShouldRefreshNetworkCheck())
             await CheckNetworkForGlassAsync().ConfigureAwait(false);
 
+        WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
 
@@ -94,12 +95,14 @@ public static class ProductUpdateCoordinator
             return;
 
         await CheckNetworkForOpenGlassAsync().ConfigureAwait(false);
+        WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
 
     public static async Task RefreshSecureUxThemeFromNetworkAsync()
     {
         await CheckNetworkForSecureUxThemeAsync().ConfigureAwait(false);
+        WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
 
@@ -109,6 +112,7 @@ public static class ProductUpdateCoordinator
             return;
 
         await CheckNetworkForGlassAsync().ConfigureAwait(false);
+        WindowsNotificationService.TryNotifyPendingUpdates();
         NotifyChanged();
     }
 

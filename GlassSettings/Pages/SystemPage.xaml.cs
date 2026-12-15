@@ -217,6 +217,9 @@ public sealed partial class SystemPage : Page
         ShellMenuNoticeBlock.Title = GlassSettingsResources.Get("System_ShellMenuNoticeTitle");
         UpdateIntervalRow.Title = GlassSettingsResources.Get("System_UpdateIntervalTitle");
         UpdateIntervalRow.Description = GlassSettingsResources.Get("System_UpdateIntervalDesc");
+        NotificationsRow.IconGlyph = "\uEA8F";
+        NotificationsRow.Title = GlassSettingsResources.Get("System_NotificationsTitle");
+        NotificationsRow.Description = GlassSettingsResources.Get("System_NotificationsDesc");
     }
 
     private bool _guardNoticeActive; // «сторож DWM» quarantine-уведомление на полосе ActionNotice

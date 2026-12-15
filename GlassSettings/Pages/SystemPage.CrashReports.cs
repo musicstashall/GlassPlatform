@@ -57,11 +57,24 @@ public sealed partial class SystemPage
             CrashReportIncludeModulesCheck.IsChecked = opts.IncludeModules;
             CrashReportIncludeExtendedCheck.IsChecked = opts.IncludeExtendedContext;
             CrashReportRedactPathsCheck.IsChecked = opts.RedactUserPaths;
+            WindowsNotificationsSwitch.IsOn = GlassSettingsRegistry.ReadWindowsNotificationsEnabled();
         }
         finally
         {
             _crashReportSuppress = false;
         }
+    }
+
+    private void WindowsNotificationsSwitch_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_crashReportSuppress)
+            return;
+
+        var enabled = WindowsNotificationsSwitch.IsOn;
+        GlassSettingsRegistry.WriteWindowsNotificationsEnabled(enabled);
+        SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
+        if (enabled)
+            WindowsNotificationService.EnsureAumidRegistered();
     }
 
     private async Task RefreshCrashReportEnvironmentAsync()

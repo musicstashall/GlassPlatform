@@ -1423,4 +1423,13 @@
   <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Анализатор:</value></data>
   <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Текстовые отчёты (*.txt)</value></data>
   <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>Все файлы (*.*)</value></data>
+  <data name="System_NotificationsTitle" xml:space="preserve"><value>Системные уведомления Windows</value></data>
+  <data name="System_NotificationsDesc" xml:space="preserve"><value>Показывать уведомления в панели уведомлений Windows о готовых отчётах о падениях и выходе новых версий продуктов</value></data>
+  <data name="Toast_CrashReportTitle" xml:space="preserve"><value>Отчёт о падении сформирован</value></data>
+  <data name="Toast_CrashReportBody" xml:space="preserve"><value>{0} — {1}</value></data>
+  <data name="Toast_CrashReportActionOpen" xml:space="preserve"><value>Открыть отчёт</value></data>
+  <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Открыть папку</value></data>
+  <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>Доступно обновление {0}</value></data>
+  <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>Вышла новая версия {0}</value></data>
+  <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Открыть релиз</value></data>
 </root>

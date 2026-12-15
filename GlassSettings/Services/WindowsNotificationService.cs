@@ -1,0 +1,349 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml.Linq;
+using GlassSettings.Core.Registry;
+using GlassSettings.Strings;
+using Microsoft.Win32;
+using Windows.Data.Xml.Dom;
+using Windows.UI.Notifications;
+
+namespace GlassSettings.Services;
+
+/// <summary>
+/// Нативные уведомления в Панели уведомлений Windows (Toast Notifications) для:
+/// 1) автоматически сформированных хостом платформы отчётов о падениях;
+/// 2) уведомлений о выходе новых версий продуктов (GlassPlatform, OpenGlass, SecureUxTheme).
+/// Работает для unpackaged WinUI 3 через регистрацию AUMID в HKCU и <see cref="ToastNotificationManager"/>.
+/// </summary>
+public static class WindowsNotificationService
+{
+    public const string AppUserModelId = "StanislavKa.GlassPlatform.Settings";
+    private const string AumidRegPath = @"Software\Classes\AppUserModelId\" + AppUserModelId;
+    private const string ToastGroupCrashReports = "gp_crash";
+    private const string ToastGroupUpdates = "gp_updates";
+
+    public static void EnsureAumidRegistered()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(AumidRegPath);
+            if (key is null)
+                return;
+
+            key.SetValue("DisplayName", "GlassPlatform", RegistryValueKind.String);
+            key.SetValue("IconBackgroundColor", "0", RegistryValueKind.String);
+
+            var iconPath = ResolveIconPath();
+            if (!string.IsNullOrWhiteSpace(iconPath))
+                key.SetValue("IconUri", iconPath, RegistryValueKind.String);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.EnsureAumidRegistered failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Показывает уведомление в Панели уведомлений Windows о готовом отчёте по минидампу.
+    /// </summary>
+    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary)
+    {
+        if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
+            return false;
+        if (string.IsNullOrWhiteSpace(reportPath))
+            return false;
+
+        try
+        {
+            var fileName = Path.GetFileName(reportPath);
+            var folderPath = Path.GetDirectoryName(reportPath);
+
+            var title = GlassSettingsResources.Get("Toast_CrashReportTitle");
+            var line1 = summary is not null && !string.IsNullOrWhiteSpace(summary.ProcessDisplay)
+                ? string.Format(
+                    CultureInfo.CurrentCulture,
+                    GlassSettingsResources.Get("Toast_CrashReportBody"),
+                    summary.ProcessDisplay,
+                    fileName)
+                : fileName;
+            var line2 = summary is not null && !string.IsNullOrWhiteSpace(summary.LikelyOwner)
+                ? summary.LikelyOwner
+                : string.Empty;
+
+            var reportUri = TryToFileUri(reportPath);
+            var folderUri = TryToFileUri(folderPath);
+
+            var actions = new List<(string Content, string Uri)>(2);
+            if (!string.IsNullOrWhiteSpace(reportUri))
+                actions.Add((GlassSettingsResources.Get("Toast_CrashReportActionOpen"), reportUri));
+            if (!string.IsNullOrWhiteSpace(folderUri))
+                actions.Add((GlassSettingsResources.Get("Toast_CrashReportActionFolder"), folderUri));
+
+            var tag = "cr_" + ShortHash8(reportPath);
+            return ShowProtocolToast(
+                tag: tag,
+                group: ToastGroupCrashReports,
+                title: title,
+                line1: line1,
+                line2: line2,
+                launchUri: reportUri,
+                actions: actions);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyCrashReportGenerated failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Проверяет ожидающие обновления продуктов и однократно показывает Windows-уведомление
+    /// для каждой новой версии, о которой ещё не уведомляли.
+    /// </summary>
+    public static void TryNotifyPendingUpdates()
+    {
+        if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
+            return;
+
+        TryNotifyGlassUpdate();
+        TryNotifyOpenGlassUpdate();
+        TryNotifySecureUxThemeUpdate();
+    }
+
+    private static void TryNotifyGlassUpdate()
+    {
+        try
+        {
+            if (!ProductUpdateCoordinator.ShouldShowGlassNotice)
+                return;
+
+            var pending = GlassReleaseUpdateService.TryReadPendingRelease();
+            var version = pending?.Version ?? GlassSettingsRegistry.ReadGlassUpdatePendingVersion();
+            var url = pending?.HtmlUrl ?? GlassSettingsRegistry.ReadGlassUpdatePendingUrl();
+            if (string.IsNullOrWhiteSpace(version))
+                return;
+
+            var lastNotified = GlassSettingsRegistry.ReadGlassUpdateNotifiedVersion();
+            if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var title = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+                "GlassPlatform");
+            var body = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+                version);
+
+            if (ShowUpdateToast("upd_glass", title, body, url))
+                GlassSettingsRegistry.WriteGlassUpdateNotifiedVersion(version);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyGlassUpdate failed: {ex.Message}");
+        }
+    }
+
+    private static void TryNotifyOpenGlassUpdate()
+    {
+        try
+        {
+            if (!ProductUpdateCoordinator.ShouldShowOpenGlassNotice)
+                return;
+
+            var identity = GlassSettingsRegistry.ReadOpenGlassPendingIdentity();
+            var version = GlassSettingsRegistry.ReadOpenGlassUpdatePendingVersion();
+            var url = GlassSettingsRegistry.ReadOpenGlassUpdatePendingUrl();
+            if (string.IsNullOrWhiteSpace(identity) || string.IsNullOrWhiteSpace(version))
+                return;
+
+            var lastNotified = GlassSettingsRegistry.ReadOpenGlassUpdateNotifiedVersion();
+            if (string.Equals(lastNotified, identity, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var title = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+                "OpenGlass");
+            var body = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+                version);
+
+            if (ShowUpdateToast("upd_og", title, body, url))
+                GlassSettingsRegistry.WriteOpenGlassUpdateNotifiedVersion(identity);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyOpenGlassUpdate failed: {ex.Message}");
+        }
+    }
+
+    private static void TryNotifySecureUxThemeUpdate()
+    {
+        try
+        {
+            if (!ProductUpdateCoordinator.ShouldShowSecureUxThemeNotice)
+                return;
+
+            var version = GlassSettingsRegistry.ReadSecureUxThemeUpdatePendingVersion();
+            var url = GlassSettingsRegistry.ReadSecureUxThemeUpdatePendingUrl();
+            if (string.IsNullOrWhiteSpace(version))
+                return;
+
+            var lastNotified = GlassSettingsRegistry.ReadSecureUxThemeUpdateNotifiedVersion();
+            if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var title = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+                "SecureUxTheme");
+            var body = string.Format(
+                CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+                version);
+
+            if (ShowUpdateToast("upd_sux", title, body, url))
+                GlassSettingsRegistry.WriteSecureUxThemeUpdateNotifiedVersion(version);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifySecureUxThemeUpdate failed: {ex.Message}");
+        }
+    }
+
+    private static bool ShowUpdateToast(string tag, string title, string body, string? releaseUrl)
+    {
+        var safeUrl = TryToHttpsUri(releaseUrl);
+        var actions = new List<(string Content, string Uri)>(1);
+        if (!string.IsNullOrWhiteSpace(safeUrl))
+            actions.Add((GlassSettingsResources.Get("Toast_UpdateActionOpenRelease"), safeUrl));
+
+        return ShowProtocolToast(
+            tag: tag,
+            group: ToastGroupUpdates,
+            title: title,
+            line1: body,
+            line2: string.Empty,
+            launchUri: safeUrl,
+            actions: actions);
+    }
+
+    private static bool ShowProtocolToast(
+        string tag,
+        string group,
+        string title,
+        string line1,
+        string line2,
+        string? launchUri,
+        IReadOnlyList<(string Content, string Uri)> actions)
+    {
+        EnsureAumidRegistered();
+
+        var binding = new XElement("binding",
+            new XAttribute("template", "ToastGeneric"),
+            new XElement("text", title));
+
+        if (!string.IsNullOrWhiteSpace(line1))
+            binding.Add(new XElement("text", line1));
+        if (!string.IsNullOrWhiteSpace(line2))
+            binding.Add(new XElement("text", line2));
+
+        var toastElem = new XElement("toast",
+            new XElement("visual", binding));
+
+        if (!string.IsNullOrWhiteSpace(launchUri))
+        {
+            toastElem.Add(new XAttribute("activationType", "protocol"));
+            toastElem.Add(new XAttribute("launch", launchUri));
+        }
+
+        if (actions.Count > 0)
+        {
+            var actionsElem = new XElement("actions");
+            foreach (var (content, uri) in actions)
+            {
+                actionsElem.Add(new XElement("action",
+                    new XAttribute("content", content),
+                    new XAttribute("activationType", "protocol"),
+                    new XAttribute("arguments", uri)));
+            }
+            toastElem.Add(actionsElem);
+        }
+
+        var xmlDoc = new XmlDocument();
+        xmlDoc.LoadXml(toastElem.ToString(SaveOptions.DisableFormatting));
+
+        var toast = new ToastNotification(xmlDoc)
+        {
+            Tag = tag.Length > 16 ? tag[..16] : tag,
+            Group = group.Length > 16 ? group[..16] : group,
+        };
+
+        ToastNotificationManager.CreateToastNotifier(AppUserModelId).Show(toast);
+        return true;
+    }
+
+    private static string? ResolveIconPath()
+    {
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            if (string.IsNullOrWhiteSpace(baseDir))
+                return null;
+
+            string[] candidates =
+            [
+                Path.Combine(baseDir, "Assets", "Square150x150Logo.scale-200.png"),
+                Path.Combine(baseDir, "Assets", "StoreLogo.png"),
+                Path.Combine(baseDir, "Assets", "app.ico"),
+            ];
+
+            foreach (var path in candidates)
+            {
+                if (File.Exists(path))
+                    return path;
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private static string? TryToFileUri(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        try
+        {
+            return new Uri(Path.GetFullPath(path)).AbsoluteUri;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryToHttpsUri(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+        if (Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return uri.AbsoluteUri;
+        }
+        return null;
+    }
+
+    private static string ShortHash8(string text)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text.ToUpperInvariant()));
+        return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
+    }
+}

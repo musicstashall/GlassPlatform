@@ -36,6 +36,12 @@
 
             </ctrl:SettingsOptionRow>
 
+            <ctrl:SettingsOptionRow x:Name="NotificationsRow">
+
+                <ctrl:GlassSettingsLabeledToggleSwitch x:Name="WindowsNotificationsSwitch" Toggled="WindowsNotificationsSwitch_OnToggled" />
+
+            </ctrl:SettingsOptionRow>
+
             <ctrl:SettingsSystemGateExpander
                 x:Name="MaintenanceExpander"
                 AllowBodyExpand="False"

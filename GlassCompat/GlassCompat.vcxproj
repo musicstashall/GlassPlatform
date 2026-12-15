@@ -173,6 +173,7 @@
     <ClCompile Include="src\AttachList.cpp" />
     <ClCompile Include="src\CrashGuard.cpp" />
     <ClCompile Include="src\CoreWindowHostInject.cpp" />
+    <ClCompile Include="src\HostCrashAutoReport.cpp" />
     <ClCompile Include="src\HostShellWatchdog.cpp" />
     <ClCompile Include="src\EntryRundll.cpp" />
     <ClCompile Include="src\GlassCompat.cpp" />
@@ -181,6 +182,7 @@
     <ClInclude Include="include\CompatPch.h" />
     <ClInclude Include="Include\AttachList.h" />
     <ClInclude Include="Include\CrashGuard.h" />
+    <ClInclude Include="Include\HostCrashAutoReport.h" />
     <ClInclude Include="Include\HostShellWatchdog.h" />
     <ClInclude Include="Include\GlassCompat.h" />
     <ClInclude Include="Include\HostPidHelper.h" />

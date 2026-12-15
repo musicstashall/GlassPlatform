@@ -1418,4 +1418,13 @@
   <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Analyzer:</value></data>
   <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Text reports (*.txt)</value></data>
   <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>All files (*.*)</value></data>
+  <data name="System_NotificationsTitle" xml:space="preserve"><value>Windows notifications</value></data>
+  <data name="System_NotificationsDesc" xml:space="preserve"><value>Show notifications in Windows Notification Center when crash reports are generated or product updates are available</value></data>
+  <data name="Toast_CrashReportTitle" xml:space="preserve"><value>Crash report generated</value></data>
+  <data name="Toast_CrashReportBody" xml:space="preserve"><value>{0} — {1}</value></data>
+  <data name="Toast_CrashReportActionOpen" xml:space="preserve"><value>Open report</value></data>
+  <data name="Toast_CrashReportActionFolder" xml:space="preserve"><value>Open folder</value></data>
+  <data name="Toast_UpdateTitleFormat" xml:space="preserve"><value>{0} update available</value></data>
+  <data name="Toast_UpdateBodySimpleFormat" xml:space="preserve"><value>New version {0} is available</value></data>
+  <data name="Toast_UpdateActionOpenRelease" xml:space="preserve"><value>Open release</value></data>
 </root>

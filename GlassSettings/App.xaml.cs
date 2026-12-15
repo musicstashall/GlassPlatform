@@ -1,3 +1,4 @@
+using GlassSettings.Core.Registry;
 using GlassSettings.Services;
 using Microsoft.UI.Xaml;
 
@@ -6,7 +7,6 @@ namespace GlassSettings;
 public partial class App : Application
 {
     public static MainWindow? ShellWindow { get; private set; }
-    private static CrashDumpAutoReportService? _autoReportService;
 
     public App()
     {
@@ -33,12 +33,36 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        if (CrashDumpReportService.TryParseWorkerArgs(Environment.GetCommandLineArgs(), out var workerRequest) &&
+        var cmdArgs = Environment.GetCommandLineArgs();
+        if (CrashDumpReportService.TryParseWorkerArgs(cmdArgs, out var workerRequest) &&
             workerRequest is not null)
         {
             _ = Task.Run(() =>
             {
                 var code = CrashDumpReportService.ExecuteWorkerRequest(workerRequest);
+                Environment.Exit(code);
+            });
+            return;
+        }
+
+        if (CrashDumpReportService.TryParseAutoReportArgs(cmdArgs, out var autoDumpPath) &&
+            !string.IsNullOrWhiteSpace(autoDumpPath))
+        {
+            UiLanguageService.ApplyAtStartup();
+            _ = Task.Run(() =>
+            {
+                var code = CrashDumpReportService.ExecuteAutoReportRequest(autoDumpPath);
+                Environment.Exit(code);
+            });
+            return;
+        }
+
+        if (CrashDumpReportService.IsSilentUpdateCheckCommandLine(cmdArgs))
+        {
+            UiLanguageService.ApplyAtStartup();
+            _ = Task.Run(() =>
+            {
+                var code = CrashDumpReportService.ExecuteSilentUpdateCheck();
                 Environment.Exit(code);
             });
             return;
@@ -58,8 +82,8 @@ public partial class App : Application
 
         UiLanguageService.ApplyAtStartup();
 
-        _autoReportService ??= new CrashDumpAutoReportService();
-        _autoReportService.Start();
+        if (GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
+            WindowsNotificationService.EnsureAumidRegistered();
 
         var window = new MainWindow();
         ShellWindow = window;

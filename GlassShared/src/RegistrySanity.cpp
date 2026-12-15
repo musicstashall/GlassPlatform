@@ -45,6 +45,10 @@ constexpr Rule kGlassSettingsRules[] = {
     { L"CrashReportIncludeModules", ValueKind::DwordBool },
     { L"CrashReportIncludeExtendedContext", ValueKind::DwordBool },
     { L"CrashReportRedactUserPaths", ValueKind::DwordBool },
+    { L"WindowsNotificationsEnabled", ValueKind::DwordBool },
+    { L"GlassUpdateNotifiedVersion", ValueKind::Text },
+    { L"OpenGlassUpdateNotifiedVersion", ValueKind::Text },
+    { L"SecureUxThemeUpdateNotifiedVersion", ValueKind::Text },
 };
 
 constexpr Rule kGlassPlatformRootRules[] = {

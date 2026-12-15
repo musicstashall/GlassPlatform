@@ -41,7 +41,10 @@ public sealed record CrashDumpWorkerRequest(
 public static class CrashDumpReportService
 {
     public const string WorkerArgFlag = "--analyze-dump";
+    public const string AutoReportArgFlag = "--auto-report";
+    public const string CheckUpdatesSilentArgFlag = "--check-updates-silent";
 
+    private const string AutoReportMutexName = @"Local\GlassPlatform.AutoReport.Lock";
     private const int CdbTimeoutMs = 120_000;
     private const int WorkerTimeoutMs = 180_000;
     private const int MaxWindbgExcerptChars = 12 * 1024;
@@ -165,6 +168,181 @@ public static class CrashDumpReportService
 
     public static bool IsWorkerCommandLine(string[] args) =>
         args.Any(a => string.Equals(a, WorkerArgFlag, StringComparison.OrdinalIgnoreCase));
+
+    public static bool TryParseAutoReportArgs(string[] args, out string? dumpPath)
+    {
+        dumpPath = null;
+        var idx = Array.FindIndex(args, a => string.Equals(a, AutoReportArgFlag, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0 || idx + 1 >= args.Length)
+            return false;
+
+        var candidate = args[idx + 1]?.Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        dumpPath = candidate;
+        return true;
+    }
+
+    public static bool IsSilentUpdateCheckCommandLine(string[] args) =>
+        args.Any(a => string.Equals(a, CheckUpdatesSilentArgFlag, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Headless-режим для хоста платформы (<c>GlassSettings.exe --auto-report &lt;dumpPath&gt;</c>):
+    /// использует те же методы анализа (<see cref="AnalyzeInProcessAsync"/>), сохраняет отчёт в папку
+    /// пользователя без подтверждений и отправляет уведомление в Панель уведомлений Windows.
+    /// </summary>
+    public static int ExecuteAutoReportRequest(string dumpPath)
+    {
+        try
+        {
+            var options = GlassSettingsRegistry.ReadCrashReportOptions();
+            if (!options.Enabled || !options.AutoGenerateOnCrash)
+                return 0;
+
+            if (string.IsNullOrWhiteSpace(dumpPath) || !File.Exists(dumpPath))
+                return 0;
+
+            var reportPath = ResolveAutoReportOutputPath(dumpPath);
+            if (string.IsNullOrWhiteSpace(reportPath))
+                return 1;
+
+            using var mutex = new Mutex(initiallyOwned: false, name: AutoReportMutexName);
+            var acquired = false;
+            try
+            {
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromMinutes(4));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (!acquired)
+                    return 3;
+
+                // Повторная проверка после входа в критическую секцию (защита от дублей).
+                options = GlassSettingsRegistry.ReadCrashReportOptions();
+                if (!options.Enabled || !options.AutoGenerateOnCrash)
+                    return 0;
+                if (File.Exists(reportPath))
+                    return 0;
+
+                if (!WaitForDumpFileStable(dumpPath))
+                    return 0;
+
+                var result = AnalyzeInProcessAsync(dumpPath, options, CancellationToken.None)
+                    .GetAwaiter()
+                    .GetResult();
+                if (!result.Succeeded || string.IsNullOrWhiteSpace(result.ReportText))
+                {
+                    Console.Error.WriteLine(result.ErrorMessage ?? "Auto crash report failed.");
+                    return 2;
+                }
+
+                var targetDir = Path.GetDirectoryName(reportPath);
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                    Directory.CreateDirectory(targetDir);
+
+                var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                var tmpPath = reportPath + ".tmp";
+                File.WriteAllText(tmpPath, result.ReportText, utf8NoBom);
+                File.Move(tmpPath, reportPath, overwrite: true);
+
+                WindowsNotificationService.TryNotifyCrashReportGenerated(reportPath, result.Summary);
+                return 0;
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { mutex.ReleaseMutex(); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Тихая проверка обновлений, запускаемая хостом платформы по расписанию
+    /// (<c>GlassSettings.exe --check-updates-silent</c>), с отправкой Windows-уведомлений.
+    /// </summary>
+    public static int ExecuteSilentUpdateCheck()
+    {
+        try
+        {
+            if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
+                return 0;
+
+            ProductUpdateCoordinator.RunStartupAsync().GetAwaiter().GetResult();
+            WindowsNotificationService.TryNotifyPendingUpdates();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    private static string ResolveAutoReportOutputPath(string dumpPath)
+    {
+        var defaultPath = GetDefaultReportFilePath(dumpPath);
+        try
+        {
+            var dumpDir = Path.GetDirectoryName(Path.GetFullPath(dumpPath));
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(dumpDir) &&
+                !string.IsNullOrWhiteSpace(localAppData) &&
+                dumpDir.StartsWith(localAppData, StringComparison.OrdinalIgnoreCase))
+            {
+                return defaultPath;
+            }
+        }
+        catch
+        {
+        }
+
+        // Если дамп вне %LOCALAPPDATA% — пишем в пользовательскую папку отчётов платформы.
+        var platformDir = CrashDumpCatalog.ResolvePlatformFolder();
+        var fileName = Path.GetFileName(defaultPath);
+        return !string.IsNullOrWhiteSpace(platformDir)
+            ? Path.Combine(platformDir, fileName)
+            : defaultPath;
+    }
+
+    private static bool WaitForDumpFileStable(string dumpPath)
+    {
+        long previousLength = -1;
+        for (var i = 0; i < 12; i++)
+        {
+            if (!File.Exists(dumpPath))
+                return false;
+
+            try
+            {
+                using var fs = new FileStream(dumpPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var len = fs.Length;
+                if (len >= 64 && len == previousLength)
+                    return true;
+                previousLength = len;
+            }
+            catch (IOException)
+            {
+                previousLength = -1;
+            }
+
+            Thread.Sleep(500);
+        }
+
+        return previousLength >= 64;
+    }
 
     public static bool TryParseWorkerArgs(string[] args, out CrashDumpWorkerRequest? request)
     {

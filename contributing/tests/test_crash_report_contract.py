@@ -112,6 +112,34 @@ def test_source_contracts():
     body_panel = (ROOT / "GlassSettings/Controls/CrashDumpReportBodyPanel.cs").read_text(encoding="utf-8")
     assert "MinimumPreviewHeight = 200" in body_panel
 
+    # 4b. Auto-report belongs strictly to the platform host (not GlassSettings UI)
+    assert not (ROOT / "GlassSettings/Services/CrashDumpAutoReportService.cs").exists()
+    app_cs = (ROOT / "GlassSettings/App.xaml.cs").read_text(encoding="utf-8")
+    assert "CrashDumpAutoReportService" not in app_cs
+    assert "TryParseAutoReportArgs" in app_cs
+    assert "IsSilentUpdateCheckCommandLine" in app_cs
+
+    host_cpp = (ROOT / "GlassCompat/src/HostCrashAutoReport.cpp").read_text(encoding="utf-8")
+    assert "HostPollCrashAutoReport" in host_cpp
+    assert "HostFlushCrashAutoReportOnStop" in host_cpp
+    assert "--auto-report" in host_cpp
+    assert "--check-updates-silent" in host_cpp
+    entry_cpp = (ROOT / "GlassCompat/src/EntryRundll.cpp").read_text(encoding="utf-8")
+    assert "HostPollCrashAutoReport()" in entry_cpp
+    assert "HostFlushCrashAutoReportOnStop()" in entry_cpp
+    wd_cpp = (ROOT / "GlassCompat/src/HostShellWatchdog.cpp").read_text(encoding="utf-8")
+    assert "HostFlushCrashAutoReportOnStop()" in wd_cpp
+
+    # 4c. Windows Notification Center (Toast) service + opt-in toggle + update integration
+    notif_reg = (ROOT / "GlassSettings/Core/Registry/GlassSettingsRegistry.Notifications.cs").read_text(encoding="utf-8")
+    assert "ReadWindowsNotificationsEnabled(bool defaultValue = false)" in notif_reg
+    notif_svc = (ROOT / "GlassSettings/Services/WindowsNotificationService.cs").read_text(encoding="utf-8")
+    assert "ToastNotificationManager.CreateToastNotifier" in notif_svc
+    assert "TryNotifyCrashReportGenerated" in notif_svc
+    assert "TryNotifyPendingUpdates" in notif_svc
+    upd_coord = (ROOT / "GlassSettings/Services/ProductUpdateCoordinator.cs").read_text(encoding="utf-8")
+    assert "WindowsNotificationService.TryNotifyPendingUpdates()" in upd_coord
+
     # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
     assert "options.AllowWinDbgDownload" in report_svc
@@ -152,8 +180,8 @@ def test_source_contracts():
 
     ru = load_resw(ROOT / "GlassSettings/Strings/ru-RU/Resources.resw")
     en = load_resw(ROOT / "GlassSettings/Strings/en-US/Resources.resw")
-    new_keys = [k for k in ru if k.startswith(("System_CrashReport", "CrashReportDialog_", "Crashes_GenerateReport"))]
-    assert len(new_keys) >= 35
+    new_keys = [k for k in ru if k.startswith(("System_CrashReport", "CrashReportDialog_", "Crashes_GenerateReport", "System_Notifications", "Toast_"))]
+    assert len(new_keys) >= 48
     for k in new_keys:
         assert k in en and en[k], f"Missing English resource for {k}"
 
