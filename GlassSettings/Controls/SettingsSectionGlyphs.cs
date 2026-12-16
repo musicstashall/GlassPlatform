@@ -9,6 +9,7 @@ public static class SettingsSectionGlyphs
     public const string Dwm = "\uE771";
     public const string Glass = "\uE943";
     public const string GlassPlatform = "\uE950";
+    public const string GlassSettingsNavigation = "\uEC26";
     public const string Gradient = "\uE790";
     public const string Border = "\uE7B9";
     public const string Corners = "\uE8FC";
