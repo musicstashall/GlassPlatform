@@ -31,16 +31,16 @@ public sealed record GlassSymbolPrepareResult(
         if (MissingModules.Count == 0)
         {
             if (DownloadedFromReleaseCount > 0 && !string.IsNullOrWhiteSpace(DownloadedReleaseTag))
-                return $"GlassPlatform PDB {ResolvedCount}/{RequestedModules} ({DownloadedReleaseTag})";
+                return $"GlassPlatform PDB cache {ResolvedCount}/{RequestedModules} ({DownloadedReleaseTag})";
             if (ExtractedFromLocalCount > 0)
-                return $"GlassPlatform PDB {ResolvedCount}/{RequestedModules} (local archive)";
-            return $"GlassPlatform PDB {ResolvedCount}/{RequestedModules} (cached)";
+                return $"GlassPlatform PDB cache {ResolvedCount}/{RequestedModules} (local archive)";
+            return $"GlassPlatform PDB cache {ResolvedCount}/{RequestedModules} (cached)";
         }
 
         var missing = string.Join(", ", MissingModules);
         if (!string.IsNullOrWhiteSpace(DiagnosticNote))
-            return $"GlassPlatform PDB {ResolvedCount}/{RequestedModules} (missing: {missing}; {DiagnosticNote})";
-        return $"GlassPlatform PDB {ResolvedCount}/{RequestedModules} (missing: {missing})";
+            return $"GlassPlatform PDB cache {ResolvedCount}/{RequestedModules} (not verified by service: {missing}; {DiagnosticNote})";
+        return $"GlassPlatform PDB cache {ResolvedCount}/{RequestedModules} (not verified by service: {missing})";
     }
 }
 
@@ -66,8 +66,9 @@ public static class GlassSymbolDownloadService
     private const int DownloadTimeoutSeconds = 60;
     private const int LockWaitTimeoutMs = 30_000;
 
+    // The fixed-width escape keeps the following D and S out of the hex escape.
     private static readonly byte[] Msf7Magic =
-        Encoding.ASCII.GetBytes("Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0");
+        Encoding.ASCII.GetBytes("Microsoft C/C++ MSF 7.00\r\n\u001aDS\0\0\0");
 
     /// <summary>Ровно 7 нативных модулей, чьи PDB упаковываются в <c>GlassSymbols-{x64,x86}.zip</c>.</summary>
     public static readonly IReadOnlyList<string> PackagedModuleNames =
@@ -116,6 +117,7 @@ public static class GlassSymbolDownloadService
         public bool Seen { get; set; }
         public bool Unreadable { get; set; }
         public bool CacheFailed { get; set; }
+        public string? EntryFailure { get; set; }
         public HashSet<string> Ids { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -140,7 +142,7 @@ public static class GlassSymbolDownloadService
         var alreadyCached = 0;
         foreach (var item in required)
         {
-            if (IsValidCachedPdb(item.CachedPath))
+            if (IsValidCachedPdb(item.CachedPath, item.PdbId))
                 alreadyCached++;
             else
                 missing.Add(item);
@@ -164,7 +166,7 @@ public static class GlassSymbolDownloadService
         var stillMissing = new List<RequiredPdb>(missing.Count);
         foreach (var item in missing)
         {
-            if (IsValidCachedPdb(item.CachedPath))
+            if (IsValidCachedPdb(item.CachedPath, item.PdbId))
                 alreadyCached++;
             else
                 stillMissing.Add(item);
@@ -708,7 +710,7 @@ public static class GlassSymbolDownloadService
             if (entry.Length <= 56 || entry.Length > MaxSinglePdbBytes)
             {
                 if (observation is not null)
-                    observation.Unreadable = true;
+                    observation.EntryFailure = entry.Length <= 56 ? "PDB entry is too small" : "PDB entry exceeds size limit";
                 continue;
             }
 
@@ -726,11 +728,13 @@ public static class GlassSymbolDownloadService
                 catch (Exception)
                 {
                     // A ZIP/entry read failure is not a verified GUID/Age mismatch.
+                    if (observation is not null)
+                        observation.EntryFailure = "PDB entry could not be extracted";
                 }
                 if (!extracted)
                 {
                     if (observation is not null)
-                        observation.Unreadable = true;
+                        observation.EntryFailure ??= "PDB entry could not be extracted (size limit or truncated data)";
                     continue;
                 }
 
@@ -756,7 +760,7 @@ public static class GlassSymbolDownloadService
                 {
                     try
                     {
-                        stored = IsValidCachedPdb(destPath) || TryStorePdbAtomically(tempPdb, destPath);
+                        stored = IsValidCachedPdb(destPath, actualPdbId) || TryStorePdbAtomically(tempPdb, destPath);
                     }
                     catch (Exception)
                     {
@@ -802,6 +806,8 @@ public static class GlassSymbolDownloadService
             }
             else if (observation.Unreadable)
                 details.Add((2, $"{item.PdbFileName}: PDB identity could not be read"));
+            else if (!string.IsNullOrWhiteSpace(observation.EntryFailure))
+                details.Add((2, $"{item.PdbFileName}: {observation.EntryFailure}"));
             else
                 details.Add((2, $"{item.PdbFileName}: no PDB identity was verified"));
         }
@@ -962,14 +968,17 @@ public static class GlassSymbolDownloadService
         }
     }
 
-    private static bool IsValidCachedPdb(string path)
+    private static bool IsValidCachedPdb(string path, string expectedPdbId)
     {
         try
         {
             var info = new FileInfo(path);
             return info.Exists
                 && (info.Attributes & FileAttributes.ReparsePoint) == 0
-                && info.Length > 56;
+                && info.Length > 56
+                && info.Length <= MaxSinglePdbBytes
+                && TryReadPdbIdentity(path, out var actualPdbId)
+                && string.Equals(actualPdbId, expectedPdbId, StringComparison.OrdinalIgnoreCase);
         }
         catch
         {

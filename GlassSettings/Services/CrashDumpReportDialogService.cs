@@ -183,7 +183,7 @@ internal static class CrashDumpReportDialogService
             {
                 if (suppressTextChanged)
                     return;
-                currentReport = previewBox.Text ?? string.Empty;
+                currentReport = CrashDumpReportService.NormalizeLineEndings(previewBox.Text ?? string.Empty);
                 hasUnsavedEdits = true;
                 var hasText = !string.IsNullOrEmpty(currentReport);
                 copyButton.IsEnabled = hasText;
@@ -235,7 +235,7 @@ internal static class CrashDumpReportDialogService
 
             void SetReportContent(string text, CrashDumpReportSummary? summary)
             {
-                currentReport = text;
+                currentReport = CrashDumpReportService.NormalizeLineEndings(text);
                 hasUnsavedEdits = false;
                 ApplySummary(summary);
                 suppressTextChanged = true;

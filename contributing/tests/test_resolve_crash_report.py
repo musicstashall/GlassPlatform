@@ -21,6 +21,7 @@ import tempfile
 import unittest
 import uuid
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -473,10 +474,12 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
     dirs.append((rcr.MDMP_STREAM_MISC_INFO, sz, rva))
 
     # ModuleListStream (2 modules, 108-byte stride)
-    def _mod_entry(base: int, size: int, name_rva: int, ver_ms: int, ver_ls: int, csz: int, crva: int) -> bytes:
+    def _mod_entry(base: int, size: int, name_rva: int, ver_ms: int, ver_ls: int, csz: int, crva: int,
+                   prod_ms: int = 0, prod_ls: int = 0) -> bytes:
         entry = bytearray(108)
         struct.pack_into("<QIIII", entry, 0, base, size, 0, 0x67000001, name_rva)
         struct.pack_into("<II", entry, 32, ver_ms, ver_ls)
+        struct.pack_into("<II", entry, 40, prod_ms, prod_ls)
         struct.pack_into("<II", entry, 76, csz, crva)
         return bytes(entry)
 
@@ -484,7 +487,8 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
     mod_list = (
         struct.pack("<I", 2)
         + _mod_entry(0x00007FF700000000, 0x400000, exe_name_rva, 0x000A0000, 0x65F40001, 0, 0)
-        + _mod_entry(gc_base, 0x50000, gc_name_rva, 0x00020000, 0x0000002A, cv_size, cv_rva)
+        + _mod_entry(gc_base, 0x50000, gc_name_rva, 0x00020000, 0x0000002A, cv_size, cv_rva,
+                     0x00020000, 0x0000008B)
     )
     rva, sz = _append(mod_list)
     dirs.append((rcr.MDMP_STREAM_MODULE_LIST, sz, rva))
@@ -822,6 +826,8 @@ class ResolveCrashReportTests(unittest.TestCase):
             self.assertIn("FaultModuleProbe: GlassCompat.dll", text)
             self.assertIn("SubclassStats: windows=14 kindMask=0xF", text)
             self.assertIn("ExplorerCrashSeriesCount: 2", text)
+            self.assertIn("v=2.0.0.42", text)
+            self.assertIn("product=2.0.0.139", text)
             self.assertIn("GlassCompat::GuardHelper::CaptureMini+0x4", text)
             self.assertIn("GlassCompat::CrashGuard::WriteDump+0x4", text)
             self.assertIn("GlassCore::CoreHooks::HandleEvent+0x8", text)
@@ -837,6 +843,52 @@ class ResolveCrashReportTests(unittest.TestCase):
         )
         mod64 = rcr.ReportModule("GlassCompat.dll", "2.0.0.42", 0x00007FF810000000, 0x10000, 0, "GlassCompat.pdb", "AA1")
         self.assertEqual(rcr.detect_report_arches([], [mod64]), ["x64"])
+
+    def test_bundle_version_selection_and_report_product(self) -> None:
+        report = [
+            "InstalledProducts: platform-x64=2.0.0.139, platform-x86=2.0.0.138",
+            "GlassCompat.dll | v=2.0.0.1538 | base=0x00007FFA02D30000 | size=0xF0000 | ts=0x6B22514C | pdb=GlassCompat.pdb id=F29FB4C5FD8A4AB4AE585ED09C84224D1 | product=2.0.0.139 | C:\\Program Files\\GlassPlatform\\GlassCompat.dll",
+        ]
+        modules, _ = rcr.parse_report_modules(report)
+        module = modules["glasscompat.dll"]
+        self.assertEqual(module.version, "2.0.0.1538")
+        self.assertEqual(module.product_version, "2.0.0.139")
+        self.assertEqual(module.full_path, r"C:\Program Files\GlassPlatform\GlassCompat.dll")
+        self.assertEqual(rcr.detect_report_bundle_versions(report, ["x64"]), ["2.0.0.139"])
+        self.assertEqual(rcr.detect_report_bundle_versions(report, ["x86"]), ["2.0.0.138"])
+        self.assertEqual(rcr.normalize_bundle_version("v2.0.0.0139"), "2.0.0.139")
+        self.assertEqual(rcr.normalize_bundle_version("2.0.0.0"), "")
+        self.assertEqual(rcr.bundle_release_tags("2.0.0.139"), ["v2.0.0.0139", "v2.0.0.139", "2.0.0.139"])
+
+        asset = "https://github.com/musicstashall/GlassPlatform/releases/download/v2.0.0.0139/GlassSymbols-x64.zip"
+        calls = []
+
+        def fake_get(url, token=None, timeout=30):
+            calls.append(url)
+            if url.endswith("/tags/v2.0.0.0139"):
+                return json.dumps({"tag_name": "v2.0.0.0139", "assets": [
+                    {"name": "GlassSymbols-x64.zip", "browser_download_url": asset},
+                ]}).encode()
+            if url == asset:
+                return b"zip fixture"
+            raise AssertionError(f"unexpected URL: {url}")
+
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(rcr, "_get_gh_token", return_value=None), \
+             patch.object(rcr, "_http_get_bytes", side_effect=fake_get):
+            zips = rcr.fetch_github_release_symbols("auto", "musicstashall/GlassPlatform", ["x64"], [module], Path(td), ["2.0.0.140"])
+            self.assertEqual([path.name for path in zips], ["GlassSymbols-x64.zip"])
+            self.assertEqual(zips[0].read_bytes(), b"zip fixture")
+        self.assertTrue(calls[0].endswith("/tags/v2.0.0.0139"))
+        self.assertNotIn("latest", calls[0])
+
+        # A file counter alone must not become a release tag; latest remains a fallback only without a known bundle.
+        file_only = rcr.ReportModule("GlassCompat.dll", "2.0.0.1538", 0x1000, 0x1000, 0, "GlassCompat.pdb", "AA1")
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(rcr, "_get_gh_token", return_value=None), \
+             patch.object(rcr, "_http_get_bytes", return_value=b'{"tag_name":"v2.0.0.0140","assets":[]}') as get:
+            self.assertEqual(rcr.fetch_github_release_symbols("auto", "musicstashall/GlassPlatform", ["x64"], [file_only], Path(td)), [])
+            self.assertTrue(get.call_args.args[0].endswith("/latest"))
 
     def test_vs2022_lf_structure19_nested_block32_and_multiblock_stream(self) -> None:
         # 1. Verify LF_STRUCTURE_19 (0x1609) with two numeric leaves (count + size)

@@ -2,8 +2,11 @@
 """Contract & ABI tests for Stage 3 crash reporting, user stream, and PDB resolver."""
 import re
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -401,11 +404,16 @@ def test_cdb_script_and_output_contract():
         '0a 00000000`0012ff28 00007ffa`02d348c7 user32!DispatchMessageW+0x12',
         '#00 0x00007ffa02d348c7 GlassCompat.dll+0x48c7',
         '0012ff28 77e66063 ntdll!KiFastSystemCallRet+0x0',
+        '00000000`03a80f60 00007ffa`02d35028     GlassCompat!`anonymous namespace\'::TryReadDumpFolderFromRegistryPath(',
+        '(Inline Function) --------`--------     GlassCompat!?A0x821aaba5::TryReadRegistryDumpRoot(void)+0x13',
+        '(Inline Function) --------`--------     : --------`-------- --------`-------- : GlassCompat!Shared::InjectProcessMap::FindSlotByPid+0x1a',
+        '(Inline Function) --------     WndCompat!WndCompat::BackdropPolicyRescan::MarshalSyntheticCreateAttach+0xcc',
     )
     for raw in real_frames:
         assert frame.match(clean(raw).lstrip()), raw
     for raw in ('; kP 50; .echo', '# Child-SP RetAddr Call Site', 'ChildEBP RetAddr',
-                'WARNING: Frame IP not in any known module', 'rax=00007ffa02d348c7'):
+                'WARNING: Frame IP not in any known module', 'rax=00007ffa02d348c7',
+                '(Inline Function) no-address', '#  1  Id: 508.29b0 Suspend: 0 Teb: 00000000`00252000'):
         assert not frame.match(raw), raw
 
     assert 'FindCdbMarker(stdout, "===GLASS_ANALYZE_BEGIN===") is null' in source
@@ -431,6 +439,9 @@ def test_symbol_archive_diagnostic_contract():
 
     assert 'observation.Seen = true;' in extraction
     assert 'observation.Unreadable = true;' in extraction
+    assert 'observation.EntryFailure = entry.Length <= 56 ? "PDB entry is too small" : "PDB entry exceeds size limit";' in extraction
+    assert 'observation.EntryFailure = "PDB entry could not be extracted";' in extraction
+    assert 'observation.EntryFailure ??= "PDB entry could not be extracted (size limit or truncated data)";' in extraction
     assert 'observation.Ids.Add(actualPdbId);' in extraction
     assert 'observation.CacheFailed = true;' in extraction
     assert 'if (!indexAllVerifiedEntries && matchedIdx < 0)' in extraction
@@ -446,14 +457,114 @@ def test_symbol_archive_diagnostic_contract():
     assert 'observation.Ids.Count > 0 && !observation.Ids.Contains(item.PdbId)' in formatting
     assert 'GUID/Age differs (dump {item.PdbId}, archive {string.Join("/", ids)})' in formatting
     assert 'PDB identity could not be read' in formatting
+    assert 'observation.EntryFailure' in formatting
     assert 'no PDB identity was verified' in formatting
     assert 'OrderBy(static item => item.Priority)' in formatting
+    assert 'GlassPlatform PDB cache' in source
+    assert 'not verified by service' in source
 
     assert 'archiveNote = $"archive {asset.Version}: {details}";' in source
     assert 'archiveNote ?? lastNote' in source
     assert 'extraction.Diagnostics.Take(2)' in source
     assert 'did not match dump PDB GUID/Age' not in source
     print('PASS: symbol archive diagnostics distinguish absent, unreadable, cache and verified GUID/Age mismatch')
+
+
+def _csharp_ascii_literal(literal):
+    """Decode the escape subset used by the C# PDB magic, including variable-width \\x."""
+    def decode(match):
+        escape = match.group(1)
+        if escape.startswith(('u', 'x')):
+            return chr(int(escape[1:], 16))
+        return {'r': '\r', 'n': '\n', '0': '\0'}[escape]
+
+    return re.sub(r'\\(u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{1,4}|[rn0])', decode, literal).encode('ascii', 'replace')
+
+
+def test_pdb_magic_and_cache_identity_contract():
+    """A C# \\x escape consumes following hex digits; the actual MSF 7 magic must stay exact."""
+    source = (ROOT / 'GlassSettings/Services/GlassSymbolDownloadService.cs').read_text(encoding='utf-8')
+    literal = re.search(r'Msf7Magic =\s*Encoding\.ASCII\.GetBytes\("((?:\\.|[^"\\])*)"\);', source)
+    assert literal, 'MSF magic literal not found'
+    expected = b'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0'
+    assert _csharp_ascii_literal(literal.group(1)) == expected
+    assert _csharp_ascii_literal(r'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0') == b'Microsoft C/C++ MSF 7.00\r\n?S\0\0\0'
+    assert 'header.AsSpan(0, Msf7Magic.Length).SequenceEqual(Msf7Magic)' in source
+    assert source.count('IsValidCachedPdb(item.CachedPath, item.PdbId)') == 2
+    assert 'IsValidCachedPdb(destPath, actualPdbId)' in source
+    assert 'TryReadPdbIdentity(path, out var actualPdbId)' in source
+    assert 'string.Equals(actualPdbId, expectedPdbId, StringComparison.OrdinalIgnoreCase)' in source
+
+    # Build a spec-compliant two-stream MSF 7 PDB and verify the same fixture with
+    # the independent Python reader (no Windows debugger or release download needed).
+    guid = uuid.UUID('f29fb4c5-fd8a-4ab4-ae58-5ed09c84224d')
+    age = 1
+    block_size = 512
+    data = bytearray(6 * block_size)
+    data[:len(expected)] = expected
+    struct.pack_into('<IIIIII', data, 32, block_size, 1, 6, 16, 0, 3)
+    struct.pack_into('<I', data, 3 * block_size, 4)
+    struct.pack_into('<IIII', data, 4 * block_size, 2, 0, 28, 5)
+    struct.pack_into('<III', data, 5 * block_size, 20000404, 0x65432100, age)
+    data[5 * block_size + 12:5 * block_size + 28] = guid.bytes_le
+    sys.path.insert(0, str(ROOT / 'contributing/tools'))
+    import resolve_crash_report as resolver
+    identity = resolver.try_read_pdb_identity_bytes(bytes(data), 'GlassCompat.pdb', 'GlassCompat.pdb')
+    assert identity is not None and identity.rsds_id == 'F29FB4C5FD8A4AB4AE585ED09C84224D1'
+    bad = bytearray(data)
+    bad[:32] = _csharp_ascii_literal(r'Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0').ljust(32, b'\0')
+    assert resolver.try_read_pdb_identity_bytes(bytes(bad), 'bad.pdb', 'bad.pdb') is None
+    print('PASS: C# PDB magic, synthetic MSF identity and strict cache verification contract')
+
+
+def test_cdb_evidence_and_report_text_contract():
+    source = (ROOT / 'GlassSettings/Services/CrashDumpReportService.cs').read_text(encoding='utf-8')
+    dialog = (ROOT / 'GlassSettings/Services/CrashDumpReportDialogService.cs').read_text(encoding='utf-8')
+    regex = re.search(r'CdbNamedSymbolRegex = new\(\s*@"([^"]*)"', source)
+    assert regex
+    named = re.compile(re.sub(r'\(\?<([A-Za-z_]\w*)>', r'(?P<\1>', regex.group(1)))
+    for line, module in (
+        ('00000000`03a80f60 00007ffa`02d35028 GlassCompat!`anonymous namespace\'::TryReadDumpFolderFromRegistryPath(', 'GlassCompat'),
+        ('(Inline Function) --------`-------- WndCompat!WndCompat::BackdropPolicyRescan::MarshalSyntheticCreateAttach+0xcc', 'WndCompat'),
+        ('(Inline Function) --------`-------- TaskbarCompat!?A0x869b5115::InterruptibleSleepMs+0x1f', 'TaskbarCompat'),
+        ('00000000`03a80f60 00007ffa`02d35028 GlassSettings_Native!Foo+0x1', 'GlassSettings_Native'),
+    ):
+        match = named.search(line)
+        assert match and match.group('module') == module, line
+    assert 'char.IsDigit(symbol[0])' in source
+    assert "symbol[0] is '+' or '-' or '<'" in source
+    assert 'symbol.All(Uri.IsHexDigit)' in source
+    assert 'cdb named Glass symbols:' in source and 'source not verified' in source
+    assert 'GetCdbNamedGlassModules(cdb, modules)' in source
+    assert 'cdb.SymbolName' in source
+    assert 'cdb.FaultingStackLines.Where(IsCdbStackFrame)' in source
+    assert 'cdb.GlassThreadBlocks.SelectMany(SplitLines).Where(IsCdbStackFrame)' in source
+    assert "names.TryAdd(stem.Replace('.', '_'), mod.BaseName)" in source
+    assert 'InlineStackFrameCount' in source and 'CdbStackFrames:' in source
+    assert 'isCurrentThread = trimmed.StartsWith("#", StringComparison.Ordinal)' in source
+    assert 'isCurrentThread && data.FaultingStackWarning is null' in source
+    assert 'CdbStackWarning:' in source
+    assert 'stackRecovered = cdb is { StackFrameCount: > 0 } || native is { FaultingStack.Count: > 0 }' in source
+    assert 'unknown (no stack frames recovered)' in source
+    assert 'if (faultingMod is not null)\n            stackModuleNames.Add(faultingMod.BaseName);' in source
+    assert 'mod.IsGlass && !string.IsNullOrWhiteSpace(mod.ProductVersion)' in source
+    assert 'product={m.ProductVersion}' in source
+
+    assert 'text.Replace("\\r\\n", "\\n", StringComparison.Ordinal)' in source
+    assert ".Replace('\\r', '\\n')" in source
+    assert '.Replace("\\n", "\\r\\n", StringComparison.Ordinal)' in source
+    assert 'NormalizeLineEndings(await outTask.ConfigureAwait(false))' in source
+    assert 'reportText = NormalizeLineEndings(reportText)' in source
+    assert 'currentReport = CrashDumpReportService.NormalizeLineEndings(text)' in dialog
+    assert 'currentReport = CrashDumpReportService.NormalizeLineEndings(previewBox.Text ?? string.Empty)' in dialog
+    assert '... [middle of !analyze output truncated]' in source
+    assert "text.LastIndexOf('\\n', headLimit)" in source
+    assert "text.IndexOf('\\n', text.Length - tailLimit)" in source
+    mixed = 'A\rB\r\nC\nD'
+    normalized = mixed.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n')
+    assert normalized == 'A\r\nB\r\nC\r\nD'
+    assert normalized.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n') == normalized
+    print('PASS: cdb named Glass evidence, inline frames, stack warning, line endings and excerpt contract')
 
 
 def test_rsds_pdbid_formatting():
@@ -514,4 +625,6 @@ if __name__ == "__main__":
     test_rsds_pdbid_formatting()
     test_cdb_script_and_output_contract()
     test_symbol_archive_diagnostic_contract()
+    test_pdb_magic_and_cache_identity_contract()
+    test_cdb_evidence_and_report_text_contract()
     test_source_contracts()
