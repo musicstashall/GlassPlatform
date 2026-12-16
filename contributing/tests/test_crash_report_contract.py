@@ -421,6 +421,41 @@ def test_cdb_script_and_output_contract():
     print('PASS: cdb script, markers, command echoes and native stack fallback contract')
 
 
+def test_symbol_archive_diagnostic_contract():
+    """A zero match must not be reported as a GUID/Age mismatch without a valid archive PDB."""
+    source = (ROOT / "GlassSettings/Services/GlassSymbolDownloadService.cs").read_text(encoding="utf-8")
+    extraction = source.split('private static PdbArchiveExtraction ExtractPdbsFromZip(', 1)[1].split(
+        'private static List<string> FormatPdbArchiveDiagnostics(', 1)[0]
+    formatting = source.split('private static List<string> FormatPdbArchiveDiagnostics(', 1)[1].split(
+        'private static bool ExtractEntryWithSizeCap(', 1)[0]
+
+    assert 'observation.Seen = true;' in extraction
+    assert 'observation.Unreadable = true;' in extraction
+    assert 'observation.Ids.Add(actualPdbId);' in extraction
+    assert 'observation.CacheFailed = true;' in extraction
+    assert 'if (!indexAllVerifiedEntries && matchedIdx < 0)' in extraction
+    assert 'if (!indexAllVerifiedEntries && observation is null)' in extraction
+    assert 'missing.RemoveAt(matchedIdx);' in extraction
+    assert 'resolvedMissing++;' in extraction
+    assert 'FormatPdbArchiveDiagnostics(missing, observations)' in extraction
+
+    assert 'if (!observations.TryGetValue(item.PdbFileName, out var observation) || !observation.Seen)' in formatting
+    assert 'absent from archive' in formatting
+    assert 'observation.Ids.Contains(item.PdbId) && observation.CacheFailed' in formatting
+    assert 'matching PDB could not be cached' in formatting
+    assert 'observation.Ids.Count > 0 && !observation.Ids.Contains(item.PdbId)' in formatting
+    assert 'GUID/Age differs (dump {item.PdbId}, archive {string.Join("/", ids)})' in formatting
+    assert 'PDB identity could not be read' in formatting
+    assert 'no PDB identity was verified' in formatting
+    assert 'OrderBy(static item => item.Priority)' in formatting
+
+    assert 'archiveNote = $"archive {asset.Version}: {details}";' in source
+    assert 'archiveNote ?? lastNote' in source
+    assert 'extraction.Diagnostics.Take(2)' in source
+    assert 'did not match dump PDB GUID/Age' not in source
+    print('PASS: symbol archive diagnostics distinguish absent, unreadable, cache and verified GUID/Age mismatch')
+
+
 def test_rsds_pdbid_formatting():
     """Compile and verify the exact RSDS GUID+Age -> SymSrv PdbId formatting byte-for-byte."""
     cpp = r'''
@@ -478,4 +513,5 @@ if __name__ == "__main__":
     test_user_stream_abi()
     test_rsds_pdbid_formatting()
     test_cdb_script_and_output_contract()
+    test_symbol_archive_diagnostic_contract()
     test_source_contracts()

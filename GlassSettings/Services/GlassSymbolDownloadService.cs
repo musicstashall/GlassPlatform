@@ -111,6 +111,16 @@ public static class GlassSymbolDownloadService
         string? TagLabel,
         bool IsLatestFallback);
 
+    private sealed class ArchivePdbObservation
+    {
+        public bool Seen { get; set; }
+        public bool Unreadable { get; set; }
+        public bool CacheFailed { get; set; }
+        public HashSet<string> Ids { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed record PdbArchiveExtraction(int ResolvedCount, IReadOnlyList<string> Diagnostics);
+
     /// <summary>
     /// Проверяет наличие PDB для модулей GlassPlatform из минидампа в <c>%SystemDrive%\Symbols</c>;
     /// при отсутствии пробует локальные PDB/архивы <c>GlassSymbols-{arch}.zip</c>, а при
@@ -333,12 +343,12 @@ public static class GlassSymbolDownloadService
 
             try
             {
-                var matched = ExtractPdbsFromZip(
+                var extraction = ExtractPdbsFromZip(
                     zipPath,
                     missing,
                     indexAllVerifiedEntries: false,
                     cancellationToken);
-                totalResolved += matched;
+                totalResolved += extraction.ResolvedCount;
             }
             catch (OperationCanceledException)
             {
@@ -366,6 +376,7 @@ public static class GlassSymbolDownloadService
         var totalDownloaded = 0;
         string? matchedTag = null;
         string? lastNote = null;
+        string? archiveNote = null;
 
         foreach (var candidate in candidates)
         {
@@ -415,20 +426,23 @@ public static class GlassSymbolDownloadService
                 }
 
                 SymbolCacheService.TryEnsureCacheDirectoryReady();
-                var resolvedNow = ExtractPdbsFromZip(
+                var extraction = ExtractPdbsFromZip(
                     tempZip,
                     missing,
                     indexAllVerifiedEntries: true,
                     cancellationToken);
 
-                if (resolvedNow > 0)
+                if (extraction.ResolvedCount > 0)
                 {
-                    totalDownloaded += resolvedNow;
+                    totalDownloaded += extraction.ResolvedCount;
                     matchedTag ??= ExtractTagFromAssetUrl(asset.Url) ?? candidate.TagLabel ?? $"v{asset.Version}";
                 }
-                else
+                if (extraction.Diagnostics.Count > 0)
                 {
-                    lastNote = $"archive {asset.Version} did not match dump PDB GUID/Age";
+                    var details = string.Join("; ", extraction.Diagnostics.Take(2));
+                    if (extraction.Diagnostics.Count > 2)
+                        details += $"; {extraction.Diagnostics.Count - 2} more";
+                    archiveNote = $"archive {asset.Version}: {details}";
                 }
             }
             catch (OperationCanceledException)
@@ -445,7 +459,7 @@ public static class GlassSymbolDownloadService
             }
         }
 
-        return (totalDownloaded, matchedTag, missing.Count == 0 ? null : lastNote);
+        return (totalDownloaded, matchedTag, missing.Count == 0 ? null : archiveNote ?? lastNote);
     }
 
     private static HashSet<string> CollectExpectedBundleVersions(string arch, List<RequiredPdb> missing)
@@ -652,13 +666,20 @@ public static class GlassSymbolDownloadService
         return (true, null);
     }
 
-    private static int ExtractPdbsFromZip(
+    private static PdbArchiveExtraction ExtractPdbsFromZip(
         string zipPath,
         List<RequiredPdb> missing,
         bool indexAllVerifiedEntries,
         CancellationToken cancellationToken)
     {
         var resolvedMissing = 0;
+        var observations = new Dictionary<string, ArchivePdbObservation>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in missing)
+        {
+            if (!observations.ContainsKey(item.PdbFileName))
+                observations.Add(item.PdbFileName, new ArchivePdbObservation());
+        }
+
         using var archive = ZipFile.OpenRead(zipPath);
 
         foreach (var entry in archive.Entries)
@@ -678,23 +699,49 @@ public static class GlassSymbolDownloadService
             if (!PackagedPdbSet.Contains(fullName) || !SymbolCacheService.IsSafePdbFileName(fullName))
                 continue;
 
-            if (entry.Length <= 56 || entry.Length > MaxSinglePdbBytes)
+            observations.TryGetValue(fullName, out var observation);
+            if (observation is not null)
+                observation.Seen = true;
+            if (!indexAllVerifiedEntries && observation is null)
                 continue;
 
-            var neededByName = missing.Any(m => string.Equals(m.PdbFileName, fullName, StringComparison.OrdinalIgnoreCase));
-            if (!indexAllVerifiedEntries && !neededByName)
+            if (entry.Length <= 56 || entry.Length > MaxSinglePdbBytes)
+            {
+                if (observation is not null)
+                    observation.Unreadable = true;
                 continue;
+            }
 
             var tempPdb = Path.Combine(
                 Path.GetTempPath(),
                 $"GlassPdb-{Guid.NewGuid():N}.pdb");
             try
             {
-                if (!ExtractEntryWithSizeCap(entry, tempPdb, MaxSinglePdbBytes, cancellationToken))
+                var extracted = false;
+                try
+                {
+                    extracted = ExtractEntryWithSizeCap(entry, tempPdb, MaxSinglePdbBytes, cancellationToken);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception)
+                {
+                    // A ZIP/entry read failure is not a verified GUID/Age mismatch.
+                }
+                if (!extracted)
+                {
+                    if (observation is not null)
+                        observation.Unreadable = true;
                     continue;
+                }
 
                 if (!TryReadPdbIdentity(tempPdb, out var actualPdbId))
+                {
+                    if (observation is not null)
+                        observation.Unreadable = true;
                     continue;
+                }
+                if (observation is not null)
+                    observation.Ids.Add(actualPdbId);
 
                 var matchedIdx = missing.FindIndex(m =>
                     string.Equals(m.PdbFileName, fullName, StringComparison.OrdinalIgnoreCase)
@@ -704,11 +751,25 @@ public static class GlassSymbolDownloadService
                     continue;
 
                 var destPath = SymbolCacheService.TryGetCachedPdbPath(fullName, actualPdbId);
-                if (destPath is null)
+                var stored = false;
+                if (destPath is not null)
+                {
+                    try
+                    {
+                        stored = IsValidCachedPdb(destPath) || TryStorePdbAtomically(tempPdb, destPath);
+                    }
+                    catch (Exception)
+                    {
+                        // Cache failure is distinct from a verified identity mismatch.
+                    }
+                }
+                if (!stored)
+                {
+                    if (observation is not null && matchedIdx >= 0)
+                        observation.CacheFailed = true;
                     continue;
-
-                var stored = IsValidCachedPdb(destPath) || TryStorePdbAtomically(tempPdb, destPath);
-                if (stored && matchedIdx >= 0)
+                }
+                if (matchedIdx >= 0)
                 {
                     missing.RemoveAt(matchedIdx);
                     resolvedMissing++;
@@ -720,7 +781,31 @@ public static class GlassSymbolDownloadService
             }
         }
 
-        return resolvedMissing;
+        return new PdbArchiveExtraction(resolvedMissing, FormatPdbArchiveDiagnostics(missing, observations));
+    }
+
+    private static List<string> FormatPdbArchiveDiagnostics(
+        List<RequiredPdb> missing,
+        IReadOnlyDictionary<string, ArchivePdbObservation> observations)
+    {
+        var details = new List<(int Priority, string Text)>();
+        foreach (var item in missing)
+        {
+            if (!observations.TryGetValue(item.PdbFileName, out var observation) || !observation.Seen)
+                details.Add((3, $"{item.PdbFileName}: absent from archive"));
+            else if (observation.Ids.Contains(item.PdbId) && observation.CacheFailed)
+                details.Add((1, $"{item.PdbFileName}: matching PDB could not be cached"));
+            else if (observation.Ids.Count > 0 && !observation.Ids.Contains(item.PdbId))
+            {
+                var ids = observation.Ids.OrderBy(static id => id, StringComparer.OrdinalIgnoreCase).Take(2);
+                details.Add((0, $"{item.PdbFileName}: GUID/Age differs (dump {item.PdbId}, archive {string.Join("/", ids)})"));
+            }
+            else if (observation.Unreadable)
+                details.Add((2, $"{item.PdbFileName}: PDB identity could not be read"));
+            else
+                details.Add((2, $"{item.PdbFileName}: no PDB identity was verified"));
+        }
+        return details.OrderBy(static item => item.Priority).Select(static item => item.Text).ToList();
     }
 
     private static bool ExtractEntryWithSizeCap(
