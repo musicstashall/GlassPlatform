@@ -7,6 +7,8 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 header = root / "GlassSetup/src/InstallSupport/GlassLegacySymbolsCleanup.h"
+log_header = (root / "GlassSetup/src/InstallSupport/GlassInstallLog.h").read_text(encoding="utf-8")
+assert "void Line(const wchar_t* message) noexcept;" in log_header
 compiler = shutil.which("clang++") or shutil.which("g++")
 if not compiler:
     raise SystemExit("clang++ or g++ required")
@@ -57,7 +59,7 @@ inline bool TrustedDirectory(const std::wstring&) { return true; }
 inline bool TrustedPath(const std::wstring&, bool) { return true; }
 }
 namespace GlassDownloadCache { inline bool Remove(const std::wstring&) { return false; } }
-namespace GlassInstallLog { inline void Line(const std::wstring&) {} }
+namespace GlassInstallLog { inline void Line(const wchar_t*) noexcept {} }
 '''
 
 with tempfile.TemporaryDirectory(prefix="GlassLegacySymbolsAdapter-") as directory:
