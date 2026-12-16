@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using GlassSettings.Controls;
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using GlassSettings.Strings;
@@ -588,26 +589,52 @@ public static class WindowsNotificationService
     {
         try
         {
-            var baseDir = AppContext.BaseDirectory;
-            if (string.IsNullOrWhiteSpace(baseDir))
-                return null;
+            // The shell's attribution icon is independent of appLogoOverride. Render the
+            // same system font glyph as the navigation pane without redistributing the font.
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GlassPlatform", "NotificationAssets");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "identity-glassplatform-e950-v1.png");
+            if (File.Exists(path))
+                return path;
 
-            string[] candidates =
-            [
-                Path.Combine(baseDir, "Assets", "app.ico"),
-            ];
-
-            foreach (var path in candidates)
+            using var bitmap = new System.Drawing.Bitmap(128, 128, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            graphics.Clear(System.Drawing.Color.Transparent);
+            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var font = new System.Drawing.Font("Segoe MDL2 Assets", 88, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
+            using var format = new System.Drawing.StringFormat
             {
-                if (File.Exists(path))
-                    return path;
-            }
-        }
-        catch
-        {
-        }
+                Alignment = System.Drawing.StringAlignment.Center,
+                LineAlignment = System.Drawing.StringAlignment.Center,
+            };
+            graphics.DrawString(SettingsSectionGlyphs.GlassPlatform, font, System.Drawing.Brushes.White,
+                new System.Drawing.RectangleF(0, 0, 128, 128), format);
 
-        return null;
+            // Notifications may be sent by several short-lived processes at once.
+            var temporaryPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                bitmap.Save(temporaryPath, System.Drawing.Imaging.ImageFormat.Png);
+                File.Move(temporaryPath, path, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another sender already produced the same asset.
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            return path;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.ResolveIconPath failed: {ex.Message}");
+            return null;
+        }
     }
 
     private static string? TryToFileUri(string? path)
