@@ -582,6 +582,7 @@ public static class GlassSymbolDownloadService
             return false;
 
         if (string.IsNullOrWhiteSpace(version)
+            || file is null
             || !string.Equals(file, expectedFile, StringComparison.Ordinal)
             || !IsAllowedReleaseAssetUrl(url, expectedFile)
             || !IsLowerHexSha256(sha256)

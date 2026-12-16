@@ -5,8 +5,10 @@ namespace GlassSettings.Services;
 /// <summary>Debug-замеры фаз закрытия GlassSettings (Output / Debug.WriteLine).</summary>
 internal static class ShutdownPhaseTrace
 {
+#if DEBUG
     private static readonly Stopwatch Watch = new();
     private static long _lastMs;
+#endif
 
     public static void Begin()
     {

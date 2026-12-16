@@ -10,9 +10,11 @@ namespace GlassSettings.Services;
 /// </summary>
 internal static class StartupPhaseTrace
 {
+#if DEBUG
     private static readonly Stopwatch Watch = new();
     private static long _lastMs;
     private static bool _started;
+#endif
 
     public static void Begin()
     {

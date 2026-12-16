@@ -9,9 +9,11 @@ namespace GlassSettings.Controls;
 /// </summary>
 internal static class SettingsPickerBodyLayoutTrace
 {
+#if DEBUG
     private static int _initialized;
     private static bool _enabled;
     private static readonly Dictionary<string, string> LastMessages = new();
+#endif
 
     public static string Format(double value) =>
         value.ToString("F1", CultureInfo.InvariantCulture);

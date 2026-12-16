@@ -68,7 +68,7 @@ public sealed partial class HomeCustomizationFooterLine : UserControl
 
     /// <summary>Установить левую часть только.</summary>
     public void SetParts(bool hasLeft, string leftPrefix, string? leftLink)
-        => SetParts(hasLeft, leftPrefix, leftLink, false, null, null, null);
+        => SetParts(hasLeft, leftPrefix, leftLink, false, string.Empty, null, null);
 
     /// <summary>Установить правую часть только.</summary>
     public void SetParts(bool hasRight, string rightPrefix, string? rightLink, string? rightPlain)
