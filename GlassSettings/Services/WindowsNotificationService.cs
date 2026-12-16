@@ -34,6 +34,10 @@ public static class WindowsNotificationService
     private const string InstallUpdateActionHost = "install-update";
     private const string ToastGroupCrashReports = "gp_crash";
     private const string ToastGroupUpdates = "gp_updates";
+    private const string ToastIconCrashReport = "toast-crash-report.png";
+    private const string ToastIconUpdateGlass = "toast-update-glass.png";
+    private const string ToastIconUpdateOpenGlass = "toast-update-openglass.png";
+    private const string ToastIconUpdateSecureUxTheme = "toast-update-secureuxtheme.png";
 
     public static void EnsureAumidRegistered()
     {
@@ -185,7 +189,8 @@ public static class WindowsNotificationService
                 line1: fileName,
                 line2: string.Empty,
                 launchUri: reportUri,
-                actions: actions);
+                actions: actions,
+                appLogoFileName: ToastIconCrashReport);
         }
         catch (Exception ex)
         {
@@ -251,6 +256,7 @@ public static class WindowsNotificationService
             GlassSupportLinks.Changelog,
             allowInstaller: true,
             productId: "glass",
+            appLogoFileName: ToastIconUpdateGlass,
             openActionResourceKey: "Toast_UpdateActionOpenChangelog");
     }
 
@@ -291,7 +297,14 @@ public static class WindowsNotificationService
             GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
             version);
 
-        return ShowUpdateToast(tag, title, body, releaseUrl, allowInstaller: true, productId: "openglass");
+        return ShowUpdateToast(
+            tag,
+            title,
+            body,
+            releaseUrl,
+            allowInstaller: true,
+            productId: "openglass",
+            appLogoFileName: ToastIconUpdateOpenGlass);
     }
 
     private static void TryNotifySecureUxThemeUpdate()
@@ -330,7 +343,14 @@ public static class WindowsNotificationService
             GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
             version);
 
-        return ShowUpdateToast(tag, title, body, releaseUrl, allowInstaller: true, productId: "secureuxtheme");
+        return ShowUpdateToast(
+            tag,
+            title,
+            body,
+            releaseUrl,
+            allowInstaller: true,
+            productId: "secureuxtheme",
+            appLogoFileName: ToastIconUpdateSecureUxTheme);
     }
 
 #if DEBUG
@@ -455,6 +475,7 @@ public static class WindowsNotificationService
         string? releaseUrl,
         bool allowInstaller,
         string productId,
+        string appLogoFileName,
         string openActionResourceKey = "Toast_UpdateActionOpenRelease")
     {
         var safeUrl = TryToHttpsUri(releaseUrl);
@@ -474,7 +495,8 @@ public static class WindowsNotificationService
             line1: body,
             line2: string.Empty,
             launchUri: safeUrl,
-            actions: actions);
+            actions: actions,
+            appLogoFileName: appLogoFileName);
     }
 
     private static bool ShowProtocolToast(
@@ -484,7 +506,8 @@ public static class WindowsNotificationService
         string line1,
         string line2,
         string? launchUri,
-        IReadOnlyList<(string Content, string Uri)> actions)
+        IReadOnlyList<(string Content, string Uri)> actions,
+        string? appLogoFileName = null)
     {
         EnsureAumidRegistered();
 
@@ -496,6 +519,15 @@ public static class WindowsNotificationService
             binding.Add(new XElement("text", line1));
         if (!string.IsNullOrWhiteSpace(line2))
             binding.Add(new XElement("text", line2));
+
+        var appLogoUri = ResolveNotificationIconUri(appLogoFileName);
+        if (!string.IsNullOrWhiteSpace(appLogoUri))
+        {
+            binding.Add(new XElement("image",
+                new XAttribute("placement", "appLogoOverride"),
+                new XAttribute("hint-crop", "none"),
+                new XAttribute("src", appLogoUri)));
+        }
 
         var toastElem = new XElement("toast",
             new XElement("visual", binding));
@@ -530,6 +562,26 @@ public static class WindowsNotificationService
 
         ToastNotificationManager.CreateToastNotifier(AppUserModelId).Show(toast);
         return true;
+    }
+
+    private static string? ResolveNotificationIconUri(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return null;
+
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            if (string.IsNullOrWhiteSpace(baseDir))
+                return null;
+
+            var path = Path.Combine(baseDir, "Assets", "Notifications", fileName);
+            return File.Exists(path) ? TryToFileUri(path) : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? ResolveIconPath()
