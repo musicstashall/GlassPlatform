@@ -2256,7 +2256,7 @@ public sealed partial class MainWindow : Window
         AddNav("home", GlassSettingsResources.Get("NavHome"), "\uE80F");
         AddNav("system", GlassSettingsResources.Get("NavSystem"), SettingsSectionGlyphs.GlassPlatform);
         AddNav("dwm", GlassSettingsResources.Get("NavDwm"), SettingsSectionGlyphs.OpenGlass);
-        AddNav("glass", GlassSettingsResources.Get("NavGlass"), "\uEC26");
+        AddNav("glass", GlassSettingsResources.Get("NavGlass"), SettingsSectionGlyphs.GlassSettingsNavigation);
         AddNav("themes", GlassSettingsResources.Get("NavThemes"), "\uE790");
         AddNav("text", GlassSettingsResources.Get("NavText"), "\uE8D2");
         AddNav("attach", GlassSettingsResources.Get("NavAttach"), SettingsSectionGlyphs.Processes);
