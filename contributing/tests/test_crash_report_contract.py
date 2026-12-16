@@ -212,12 +212,12 @@ def test_source_contracts():
     main_win = (ROOT / "GlassSettings/MainWindow.xaml.cs").read_text(encoding="utf-8")
     assert main_win.count("_hostedDialogBackdropDismissEnabled = spec.AllowBackdropDismiss;") == 2
 
-    # 5. Isolated worker, cdb single-command with '; q', WinDbg permission gate, ignore check, and path redaction
+    # 5. Isolated worker, cdb script with standalone q, WinDbg permission gate, ignore check, and path redaction
     report_svc = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
     assert "CrashDumpIgnoreList.IsDumpFileIgnored" in report_svc
     assert "options.AllowWinDbgDownload" in report_svc
     assert '"--analyze-dump"' in report_svc
-    assert "; q\"" in report_svc
+    assert '"q",' in report_svc
     assert "%USERPROFILE%" in report_svc
     for sec in [
         "[SUMMARY]",
@@ -336,6 +336,91 @@ def test_source_contracts():
     print(f"PASS: all Stage 3 crash report contracts verified ({len(new_keys)} localized strings, ABI, security, UI constraints, GlassPlatform PDB delivery)")
 
 
+def test_cdb_script_and_output_contract():
+    """Exercise the exact C# regexes against echoed commands and real cdb frame layouts."""
+    source = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
+    script = re.search(r'File\.WriteAllText\(scriptPath, string\.Join\("\\r\\n", new\[\]\s*\{(.*?)\}\), Encoding\.ASCII\)', source, re.S)
+    assert script, "cdb commands must be written as a physical script"
+    commands = re.findall(r'^[ \t]*(?:"([^"]*)"|(disasmCmd|string\.Empty)),?[ \t]*$', script.group(1), re.M)
+    commands = [literal or variable for literal, variable in commands]
+    assert commands == [
+        ".echo ===GLASS_ANALYZE_BEGIN===", "!analyze -v", ".echo ===GLASS_ECXR_BEGIN===",
+        ".ecxr", "r", ".echo ===GLASS_STACK_BEGIN===", "kP 50", ".echo ===GLASS_DISASM_BEGIN===",
+        "disasmCmd", ".echo ===GLASS_THREADS_BEGIN===", "~*k 8", ".echo ===GLASS_END===", "q", "string.Empty",
+    ]
+    assert 'var disasmCmd = is64BitDump ? "u @rip-8 L8" : "u @eip-8 L8";' in source
+    assert '$$><' in source and '{scriptPath}' in source
+    assert 'TryDeleteFile(scriptPath);' in source
+
+    def pattern(name):
+        found = re.search(rf'{name} = new\(\s*@"([^"]*)"', source)
+        assert found, f"missing C# regex: {name}"
+        return found.group(1)
+
+    marker = re.compile(pattern('CdbMarkerRegex'), re.M)
+    prompt = re.compile(pattern('CdbPromptRegex'))
+    command = re.compile(pattern('CdbCommandRegex'), re.I)
+    frame = re.compile(pattern('CdbStackFrameRegex'))
+
+    embedded = (
+        '0:000> .echo ===GLASS_ANALYZE_BEGIN===; !analyze -v; .echo ===GLASS_ECXR_BEGIN===; '
+        '.ecxr; r; .echo ===GLASS_STACK_BEGIN===; kP 50; .echo ===GLASS_DISASM_BEGIN===; '
+        'u @rip-8 L8; .echo ===GLASS_THREADS_BEGIN===; ~*k 8; .echo ===GLASS_END===; q'
+    )
+    assert marker.search(embedded) is None
+    assert marker.search('  ===GLASS_ANALYZE_BEGIN===  \r\n')
+    assert marker.search('0:000> ===GLASS_STACK_BEGIN===\n')
+    assert marker.search('0:000> .echo ===GLASS_STACK_BEGIN===\n') is None
+    assert len(marker.findall('===GLASS_ANALYZE_BEGIN===\n===GLASS_ECXR_BEGIN===\n')) == 2
+
+    def clean(raw):
+        line = raw.rstrip()
+        trimmed = line.lstrip()
+        if trimmed.startswith(';') or '===GLASS_' in trimmed:
+            return None
+        match = prompt.match(trimmed)
+        if match:
+            trimmed = trimmed[match.end():]
+            if not trimmed:
+                return None
+            line = trimmed
+        if command.match(trimmed):
+            return None
+        return line
+
+    for raw in ('; !analyze -v; .echo', '; .ecxr; r; .echo', '; kP 50; .echo',
+                '; u @rip-8 L8; .echo', '0:000> .echo ===GLASS_STACK_BEGIN===',
+                '0:000> !analyze -v', '0:000> .ecxr', '0:000> r', '0:000> kP 50',
+                '0:000> u @rip-8 L8', '0:000> ~*k 8', '0:000> q', '0:000> '):
+        assert clean(raw) is None, raw
+    assert clean('0:000> rax=00007ffa02d348c7') == 'rax=00007ffa02d348c7'
+    assert clean('WARNING: Frame IP not in any known module') == 'WARNING: Frame IP not in any known module'
+
+    real_frames = (
+        '00 00000000`0012ff28 00007ffa`02d348c7 GlassCompat+0x48c7',
+        '0a 00000000`0012ff28 00007ffa`02d348c7 user32!DispatchMessageW+0x12',
+        '#00 0x00007ffa02d348c7 GlassCompat.dll+0x48c7',
+        '0012ff28 77e66063 ntdll!KiFastSystemCallRet+0x0',
+    )
+    for raw in real_frames:
+        assert frame.match(clean(raw).lstrip()), raw
+    for raw in ('; kP 50; .echo', '# Child-SP RetAddr Call Site', 'ChildEBP RetAddr',
+                'WARNING: Frame IP not in any known module', 'rax=00007ffa02d348c7'):
+        assert not frame.match(raw), raw
+
+    assert 'FindCdbMarker(stdout, "===GLASS_ANALYZE_BEGIN===") is null' in source
+    assert 'FindCdbMarker(text, startMarker)' in source
+    assert 'FindCdbMarker(text, endMarker, startIndex)' in source
+    assert 'cdbData.StackFrameCount < 4' in source
+    assert 'cdb is { StackFrameCount: > 0 }' in source
+    assert 'if (cdbData is { StackFrameCount: 0 })' in source
+    assert 'else if (native is { FaultingStack.Count: > 0 })' in source
+    assert 'Select(CleanCdbLine).OfType<string>()' in source
+    assert 'if (!string.IsNullOrWhiteSpace(cdbFailureReason))' in source
+    assert '(no stack frames recovered)' in source
+    print('PASS: cdb script, markers, command echoes and native stack fallback contract')
+
+
 def test_rsds_pdbid_formatting():
     """Compile and verify the exact RSDS GUID+Age -> SymSrv PdbId formatting byte-for-byte."""
     cpp = r'''
@@ -392,4 +477,5 @@ int main() {
 if __name__ == "__main__":
     test_user_stream_abi()
     test_rsds_pdbid_formatting()
+    test_cdb_script_and_output_contract()
     test_source_contracts()

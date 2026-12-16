@@ -53,6 +53,19 @@ public static class CrashDumpReportService
         @"(?i)(\\Users\\)([^\\\r\n]+)(\\)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex CdbMarkerRegex = new(
+        @"^[ \t]*(?:[0-9A-Fa-f]+:[0-9A-Fa-f]+>[ \t]*)?===GLASS_[A-Z_]+===[ \t]*\r?$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
+    private static readonly Regex CdbPromptRegex = new(
+        @"^[0-9A-Fa-f]+:[0-9A-Fa-f]+>[ \t]*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex CdbCommandRegex = new(
+        @"^(?:\.echo\b|!analyze\b|\.ecxr\b|r(?:[ \t;]|$)|kP\b|u[ \t]+@(?:rip|eip)\b|~\*k\b|q(?:[ \t;]|$))",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex CdbStackFrameRegex = new(
+        @"^(?:#?[0-9A-Fa-f]{2}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     /// <summary>
     /// Запускает изолированный анализ дампа в отдельном процессе <c>GlassSettings.exe --analyze-dump</c>.
     /// Падение или зависание <c>DbgHelp</c>/<c>cdb.exe</c> не затрагивает UI-процесс.
@@ -424,7 +437,7 @@ public static class CrashDumpReportService
 
             NativeAnalysisData? nativeData = null;
             var needNative = cdbData is null
-                || (options.IncludeExtendedContext && (!meta.Is64BitProcess || cdbData.FaultingStackLines.Count < 4));
+                || (options.IncludeExtendedContext && (!meta.Is64BitProcess || cdbData.StackFrameCount < 4));
 
             if (needNative)
             {
@@ -435,10 +448,30 @@ public static class CrashDumpReportService
                     out var nativeJson);
                 if (nativeHr >= 0 && !string.IsNullOrWhiteSpace(nativeJson))
                     nativeData = ParseNativeJson(nativeJson);
+
+                if (nativeData is null && (cdbData is null || cdbData.StackFrameCount == 0))
+                {
+                    var nativeNote = nativeHr < 0
+                        ? $"Native DbgHelp fallback failed (HRESULT 0x{nativeHr:X8})."
+                        : "Native DbgHelp fallback returned no usable data.";
+                    cdbFailureReason = string.IsNullOrWhiteSpace(cdbFailureReason)
+                        ? nativeNote
+                        : $"{cdbFailureReason}; {nativeNote}";
+                }
+            }
+
+            if (cdbData is { StackFrameCount: 0 })
+            {
+                const string stackNote = "cdb.exe returned no usable faulting stack";
+                cdbFailureReason = string.IsNullOrWhiteSpace(cdbFailureReason)
+                    ? stackNote
+                    : $"{stackNote}; {cdbFailureReason}";
             }
 
             var engineName = cdbData is not null
-                ? $"WinDbg cdb.exe ({winDbg?.Version ?? "unknown"})"
+                ? $"WinDbg cdb.exe ({winDbg?.Version ?? "unknown"})" +
+                  (cdbData.StackFrameCount == 0 && nativeData is { FaultingStack.Count: > 0 }
+                      ? " + Built-in DbgHelp StackWalkEx" : string.Empty)
                 : nativeData is not null
                     ? "Built-in DbgHelp StackWalkEx"
                     : "Minidump metadata only";
@@ -546,6 +579,7 @@ public static class CrashDumpReportService
         public List<string> FaultingStackLines { get; } = [];
         public List<string> DisasmLines { get; } = [];
         public List<string> GlassThreadBlocks { get; } = [];
+        public int StackFrameCount => FaultingStackLines.Count(IsCdbStackFrame);
     }
 
     private static async Task<(CdbAnalysisData? Data, string? Error)> TryRunCdbAsync(
@@ -556,43 +590,58 @@ public static class CrashDumpReportService
         CancellationToken cancellationToken)
     {
         var disasmCmd = is64BitDump ? "u @rip-8 L8" : "u @eip-8 L8";
-        var script =
-            $".echo ===GLASS_ANALYZE_BEGIN===; !analyze -v; " +
-            $".echo ===GLASS_ECXR_BEGIN===; .ecxr; r; " +
-            $".echo ===GLASS_STACK_BEGIN===; kP 50; " +
-            $".echo ===GLASS_DISASM_BEGIN===; {disasmCmd}; " +
-            $".echo ===GLASS_THREADS_BEGIN===; ~*k 8; " +
-            $".echo ===GLASS_END===; q";
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = cdbPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        psi.ArgumentList.Add("-z");
-        psi.ArgumentList.Add(dumpPath);
-        if (!string.IsNullOrWhiteSpace(symbolPath))
-        {
-            psi.ArgumentList.Add("-y");
-            psi.ArgumentList.Add(symbolPath);
-            psi.Environment["_NT_SYMBOL_PATH"] = symbolPath;
-        }
-        else
-        {
-            psi.Environment["_NT_SYMBOL_PATH"] = string.Empty;
-        }
-
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add(script);
+        string? scriptPath = null;
 
         try
         {
+            // .echo consumes the remainder of its command line in cdb. A physical
+            // line per command avoids turning every subsequent command into echo text.
+            scriptPath = Path.Combine(Path.GetTempPath(), $"GlassCdb-{Guid.NewGuid():N}.txt");
+            File.WriteAllText(scriptPath, string.Join("\r\n", new[]
+            {
+                ".echo ===GLASS_ANALYZE_BEGIN===",
+                "!analyze -v",
+                ".echo ===GLASS_ECXR_BEGIN===",
+                ".ecxr",
+                "r",
+                ".echo ===GLASS_STACK_BEGIN===",
+                "kP 50",
+                ".echo ===GLASS_DISASM_BEGIN===",
+                disasmCmd,
+                ".echo ===GLASS_THREADS_BEGIN===",
+                "~*k 8",
+                ".echo ===GLASS_END===",
+                "q",
+                string.Empty,
+            }), Encoding.ASCII);
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = cdbPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            psi.ArgumentList.Add("-z");
+            psi.ArgumentList.Add(dumpPath);
+            if (!string.IsNullOrWhiteSpace(symbolPath))
+            {
+                psi.ArgumentList.Add("-y");
+                psi.ArgumentList.Add(symbolPath);
+                psi.Environment["_NT_SYMBOL_PATH"] = symbolPath;
+            }
+            else
+            {
+                psi.Environment["_NT_SYMBOL_PATH"] = string.Empty;
+            }
+
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add($"$$><\"{scriptPath}\"");
+
             using var proc = Process.Start(psi);
             if (proc is null)
                 return (null, "Failed to launch cdb.exe");
@@ -621,10 +670,10 @@ public static class CrashDumpReportService
             var stdout = await outTask.ConfigureAwait(false);
             var stderr = await errTask.ConfigureAwait(false);
 
-            if (string.IsNullOrWhiteSpace(stdout) || !stdout.Contains("===GLASS_ANALYZE_BEGIN===", StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(stdout) || FindCdbMarker(stdout, "===GLASS_ANALYZE_BEGIN===") is null)
             {
                 var detail = string.IsNullOrWhiteSpace(stderr) ? $"exit={proc.ExitCode}" : stderr.Trim();
-                return (null, $"cdb.exe produced no analysis output ({detail})");
+                return (null, $"cdb.exe produced no standalone analysis markers ({detail})");
             }
 
             return (ParseCdbOutput(stdout), null);
@@ -636,6 +685,11 @@ public static class CrashDumpReportService
         catch (Exception ex)
         {
             return (null, ex.Message);
+        }
+        finally
+        {
+            if (scriptPath is not null)
+                TryDeleteFile(scriptPath);
         }
     }
 
@@ -655,7 +709,7 @@ public static class CrashDumpReportService
             data.ModuleName = ExtractAnalyzeField(analyzeSec, "MODULE_NAME:");
             data.SymbolName = ExtractAnalyzeField(analyzeSec, "SYMBOL_NAME:");
 
-            var cleaned = analyzeSec.Trim();
+            var cleaned = string.Join("\r\n", SplitLines(analyzeSec).Select(CleanCdbLine).OfType<string>()).Trim();
             data.RawAnalyzeExcerpt = cleaned.Length > MaxWindbgExcerptChars
                 ? cleaned[..MaxWindbgExcerptChars] + "\r\n... [truncated]"
                 : cleaned;
@@ -663,27 +717,29 @@ public static class CrashDumpReportService
 
         foreach (var raw in SplitLines(ecxrSec))
         {
-            var line = raw.TrimEnd();
-            if (line.Length == 0 || line.StartsWith("0:0", StringComparison.Ordinal) || line.Contains("===", StringComparison.Ordinal))
+            var line = CleanCdbLine(raw);
+            if (string.IsNullOrWhiteSpace(line))
                 continue;
             data.RegistersLines.Add(line);
         }
 
         foreach (var raw in SplitLines(stackSec))
         {
-            var line = raw.TrimEnd();
-            if (line.Length == 0 || line.StartsWith("# ", StringComparison.Ordinal) ||
-                line.StartsWith("Child-SP", StringComparison.Ordinal) ||
-                line.StartsWith("ChildEBP", StringComparison.Ordinal) ||
-                line.Contains("===", StringComparison.Ordinal))
+            var line = CleanCdbLine(raw);
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            var trimmed = line.TrimStart();
+            if (trimmed.StartsWith("# ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("Child-SP", StringComparison.Ordinal) ||
+                trimmed.StartsWith("ChildEBP", StringComparison.Ordinal))
                 continue;
             data.FaultingStackLines.Add(line);
         }
 
         foreach (var raw in SplitLines(disasmSec))
         {
-            var line = raw.TrimEnd();
-            if (line.Length == 0 || line.Contains("===", StringComparison.Ordinal))
+            var line = CleanCdbLine(raw);
+            if (string.IsNullOrWhiteSpace(line))
                 continue;
             data.DisasmLines.Add(line);
         }
@@ -703,25 +759,27 @@ public static class CrashDumpReportService
 
             foreach (var raw in SplitLines(threadsSec))
             {
-                var trimmed = raw.TrimStart();
+                var line = CleanCdbLine(raw);
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+                var trimmed = line.TrimStart();
                 if (trimmed.Contains(" Id:", StringComparison.Ordinal) &&
                     trimmed.Contains(" Suspend:", StringComparison.Ordinal))
                 {
                     FlushBlock();
                 }
 
-                if (raw.Contains("Glass", StringComparison.OrdinalIgnoreCase) ||
-                    raw.Contains("WndCompat", StringComparison.OrdinalIgnoreCase) ||
-                    raw.Contains("ExplorerCompat", StringComparison.OrdinalIgnoreCase) ||
-                    raw.Contains("TaskbarCompat", StringComparison.OrdinalIgnoreCase) ||
-                    raw.Contains("UICompat", StringComparison.OrdinalIgnoreCase) ||
-                    raw.Contains("OpenGlass", StringComparison.OrdinalIgnoreCase))
+                if (line.Contains("Glass", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("WndCompat", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("ExplorerCompat", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("TaskbarCompat", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("UICompat", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("OpenGlass", StringComparison.OrdinalIgnoreCase))
                 {
                     hasGlass = true;
                 }
 
-                if (!string.IsNullOrWhiteSpace(raw))
-                    current.AppendLine(raw.TrimEnd());
+                current.AppendLine(line);
             }
 
             FlushBlock();
@@ -903,7 +961,7 @@ public static class CrashDumpReportService
                 glassInStack.Add(faultingMod.BaseName);
         }
 
-        if (cdb is not null)
+        if (cdb is { StackFrameCount: > 0 })
         {
             foreach (var line in cdb.FaultingStackLines)
             {
@@ -950,7 +1008,7 @@ public static class CrashDumpReportService
         sb.AppendLine("[SUMMARY]");
         sb.AppendLine($"ReportGeneratedUtc: {DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)}");
         sb.AppendLine($"Engine: {engineName}");
-        if (!string.IsNullOrWhiteSpace(cdbFailureReason) && cdb is null)
+        if (!string.IsNullOrWhiteSpace(cdbFailureReason))
             sb.AppendLine($"WinDbgFallbackNote: {cdbFailureReason}");
         sb.AppendLine($"SymbolMode: {symbolMode}");
         var dumpTimeStr = meta.DumpTimeUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture) ?? "unknown";
@@ -1020,7 +1078,7 @@ public static class CrashDumpReportService
 
         sb.AppendLine();
         sb.AppendLine("[FAULTING_THREAD_STACK]");
-        if (cdb is { FaultingStackLines.Count: > 0 })
+        if (cdb is { StackFrameCount: > 0 })
         {
             foreach (var line in cdb.FaultingStackLines)
                 sb.AppendLine(line);
@@ -1032,6 +1090,11 @@ public static class CrashDumpReportService
         }
         else
         {
+            if (cdb is { FaultingStackLines.Count: > 0 })
+            {
+                foreach (var line in cdb.FaultingStackLines)
+                    sb.AppendLine(line);
+            }
             sb.AppendLine("(no stack frames recovered)");
         }
 
@@ -1316,15 +1379,48 @@ public static class CrashDumpReportService
 
     private static bool HasFlag(uint flags, uint bit) => (flags & bit) != 0;
 
+    private static Match? FindCdbMarker(string text, string marker, int startIndex = 0)
+    {
+        foreach (Match match in CdbMarkerRegex.Matches(text, startIndex))
+        {
+            if (match.Value.Contains(marker, StringComparison.Ordinal))
+                return match;
+        }
+        return null;
+    }
+
     private static string ExtractSection(string text, string startMarker, string endMarker)
     {
-        var s = text.IndexOf(startMarker, StringComparison.Ordinal);
-        if (s < 0)
+        var start = FindCdbMarker(text, startMarker);
+        if (start is null)
             return string.Empty;
-        s += startMarker.Length;
-        var e = text.IndexOf(endMarker, s, StringComparison.Ordinal);
-        return e > s ? text[s..e] : text[s..];
+        var startIndex = start.Index + start.Length;
+        var end = FindCdbMarker(text, endMarker, startIndex);
+        return end is not null ? text[startIndex..end.Index] : text[startIndex..];
     }
+
+    private static string? CleanCdbLine(string raw)
+    {
+        var line = raw.TrimEnd();
+        var trimmed = line.TrimStart();
+        if (trimmed.StartsWith(";", StringComparison.Ordinal) || trimmed.Contains("===GLASS_", StringComparison.Ordinal))
+            return null;
+
+        var prompt = CdbPromptRegex.Match(trimmed);
+        if (prompt.Success)
+        {
+            trimmed = trimmed[prompt.Length..];
+            if (string.IsNullOrWhiteSpace(trimmed))
+                return null;
+            line = trimmed;
+        }
+
+        if (CdbCommandRegex.IsMatch(trimmed))
+            return null;
+        return line;
+    }
+
+    private static bool IsCdbStackFrame(string line) => CdbStackFrameRegex.IsMatch(line.TrimStart());
 
     private static string? ExtractAnalyzeField(string text, string key)
     {
