@@ -37,6 +37,7 @@ namespace GlassDesktopActions
 
     [[nodiscard]] bool IsOpenGlassMenuVisible() noexcept;
 
+    [[nodiscard]] bool IsOpenGlassToggleOn() noexcept;
     [[nodiscard]] std::wstring GetOpenGlassToggleTitle() noexcept;
 
     [[nodiscard]] UINT GetOpenGlassToggleMenuState() noexcept;

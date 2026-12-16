@@ -23,7 +23,6 @@ namespace
     constexpr int kShellExtToggleOffIconId = IDI_GLASSSHELLEXT_PT;
     constexpr int kShellExtToggleOnIconId = IDI_GLASSSHELLEXT_PT_ENABLED;
     constexpr int kShellExtSettingsIconId = IDI_GLASSSHELLEXT_ST;
-    constexpr int kShellExtOpenGlassIconId = IDI_GLASSSHELLEXT_OG;
 
     template <typename InvokeFn>
     [[nodiscard]] HRESULT CreateExplorerCommand(REFIID riid, void** ppv) noexcept;
@@ -356,7 +355,9 @@ namespace
             *ppszIcon = nullptr;
 
             std::wstring iconSpec;
-            if (!BuildShellExtIconResource(iconSpec, kShellExtOpenGlassIconId))
+            const int iconId = GlassDesktopActions::IsOpenGlassToggleOn()
+                ? kShellExtToggleOnIconId : kShellExtToggleOffIconId;
+            if (!BuildShellExtIconResource(iconSpec, iconId))
                 return E_FAIL;
             return ::SHStrDupW(iconSpec.c_str(), ppszIcon);
         }

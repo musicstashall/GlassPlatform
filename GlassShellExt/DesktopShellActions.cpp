@@ -578,10 +578,14 @@ namespace GlassDesktopActions
 #endif
     }
 
+    bool IsOpenGlassToggleOn() noexcept
+    {
+        return PP::QueryOpenGlassOrchestrationHostUiState() == OG::HostUiState::Running;
+    }
+
     std::wstring GetOpenGlassToggleTitle() noexcept
     {
-        const OG::HostUiState ui = PP::QueryOpenGlassOrchestrationHostUiState();
-        if (ui == OG::HostUiState::Running)
+        if (IsOpenGlassToggleOn())
             return LoadMenuString(IDS_GLASSSHELL_OPENGLASS_TOGGLE_STOP, L"Stop OpenGlass");
         return LoadMenuString(IDS_GLASSSHELL_OPENGLASS_TOGGLE_START, L"Start OpenGlass");
     }

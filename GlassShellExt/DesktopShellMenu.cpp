@@ -226,7 +226,8 @@ public:
             mii.wID = idCmdFirst + cmdOffset++;
             mii.fState = GlassDesktopActions::GetOpenGlassToggleMenuState();
             mii.dwTypeData = labelOg.data();
-            mii.hbmpItem = MenuIcon(IDI_GLASSSHELLEXT_OG);
+            mii.hbmpItem = MenuIcon(GlassDesktopActions::IsOpenGlassToggleOn()
+                ? IDI_GLASSSHELLEXT_PT_ENABLED : IDI_GLASSSHELLEXT_PT);
             if (!::InsertMenuItemW(sub, insertAt++, TRUE, &mii))
             {
                 ::DestroyMenu(sub);

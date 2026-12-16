@@ -22,6 +22,10 @@ class ShellMenuIconsTests(unittest.TestCase):
         actions = read('DesktopShellActions.cpp')
         self.assertIn('GS::QueryInjectLifecycleUi(arch) != GS::InjectLifecycleUi::Idle', actions)
         self.assertIn('const bool showEnable = !IsPlatformToggleOn(arch)', actions)
+        self.assertIn('IsOpenGlassToggleOn()', classic)
+        self.assertIn('IsOpenGlassToggleOn()', modern)
+        self.assertIn('PP::QueryOpenGlassOrchestrationHostUiState() == OG::HostUiState::Running', actions)
+        self.assertIn('if (IsOpenGlassToggleOn())', actions)
 
     def test_icons_have_small_and_large_layers(self):
         for name in ('app.ico', 'pt.ico', 'pt-enabled.ico'):
