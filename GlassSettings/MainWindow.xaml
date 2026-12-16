@@ -179,8 +179,8 @@
             <Grid x:Name="StartupSplashIconHost" IsHitTestVisible="False">
                 <Image
                     x:Name="StartupSplashIcon"
-                    Width="108"
-                    Height="108"
+                    Width="128"
+                    Height="128"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     IsHitTestVisible="False"

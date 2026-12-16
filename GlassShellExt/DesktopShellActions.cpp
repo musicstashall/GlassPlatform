@@ -435,11 +435,15 @@ namespace GlassDesktopActions
         return GetPlatformToggleTitle(GS::NativePlatformArch());
     }
 
+    bool IsPlatformToggleOn(GS::PlatformArch arch) noexcept
+    {
+        // Match the title: only Idle offers enable; all other states offer stop.
+        return GS::QueryInjectLifecycleUi(arch) != GS::InjectLifecycleUi::Idle;
+    }
+
     std::wstring GetPlatformToggleTitle(GS::PlatformArch arch) noexcept
     {
-        // «Включить» только Idle; Stopping/Residual/Running — «Остановить».
-        const bool showEnable =
-            GS::QueryInjectLifecycleUi(arch) == GS::InjectLifecycleUi::Idle;
+        const bool showEnable = !IsPlatformToggleOn(arch);
 
         if (!ShowDualPlatformMenu())
         {
@@ -574,10 +578,14 @@ namespace GlassDesktopActions
 #endif
     }
 
+    bool IsOpenGlassToggleOn() noexcept
+    {
+        return PP::QueryOpenGlassOrchestrationHostUiState() == OG::HostUiState::Running;
+    }
+
     std::wstring GetOpenGlassToggleTitle() noexcept
     {
-        const OG::HostUiState ui = PP::QueryOpenGlassOrchestrationHostUiState();
-        if (ui == OG::HostUiState::Running)
+        if (IsOpenGlassToggleOn())
             return LoadMenuString(IDS_GLASSSHELL_OPENGLASS_TOGGLE_STOP, L"Stop OpenGlass");
         return LoadMenuString(IDS_GLASSSHELL_OPENGLASS_TOGGLE_START, L"Start OpenGlass");
     }

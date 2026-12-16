@@ -19,6 +19,9 @@ namespace GlassDesktopActions
     [[nodiscard]] std::wstring GetPlatformToggleTitle(
         GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;
 
+    [[nodiscard]] bool IsPlatformToggleOn(
+        GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;
+
     [[nodiscard]] bool IsPlatformToggleMenuEnabled() noexcept;
     [[nodiscard]] bool IsPlatformToggleMenuEnabled(
         GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;
@@ -34,6 +37,7 @@ namespace GlassDesktopActions
 
     [[nodiscard]] bool IsOpenGlassMenuVisible() noexcept;
 
+    [[nodiscard]] bool IsOpenGlassToggleOn() noexcept;
     [[nodiscard]] std::wstring GetOpenGlassToggleTitle() noexcept;
 
     [[nodiscard]] UINT GetOpenGlassToggleMenuState() noexcept;

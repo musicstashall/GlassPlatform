@@ -39,6 +39,9 @@
     <Image Include="Resources\app.ico">
       <Filter>Resources</Filter>
     </Image>
+    <Image Include="Resources\pt-enabled.ico">
+      <Filter>Resources</Filter>
+    </Image>
     <Image Include="Resources\pt.ico">
       <Filter>Resources</Filter>
     </Image>

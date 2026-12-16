@@ -75,6 +75,8 @@ class GlassDesktopShellMenu final : public IShellExtInit, public IContextMenu
             ::DestroyIcon(icon);
             return nullptr;
         }
+        if (bits)
+            ::ZeroMemory(bits, size * size * sizeof(DWORD));
         HDC dc = ::CreateCompatibleDC(nullptr);
         if (dc)
         {
@@ -84,12 +86,18 @@ class GlassDesktopShellMenu final : public IShellExtInit, public IContextMenu
             ::DeleteDC(dc);
         }
         ::DestroyIcon(icon);
-        // Меню Windows использует альфа-канал HBITMAP: проставляем его по ненулевым пикселям.
+        // Preserve antialiased alpha; only synthesize it for legacy icons without alpha.
         auto* px = static_cast<DWORD*>(bits);
         if (px)
         {
+            bool hasAlpha = false;
             for (int i = 0; i < size * size; ++i)
-                px[i] = (px[i] & 0x00FFFFFFu) ? (px[i] | 0xFF000000u) : 0u;
+                hasAlpha = hasAlpha || (px[i] & 0xFF000000u) != 0;
+            if (!hasAlpha)
+            {
+                for (int i = 0; i < size * size; ++i)
+                    px[i] = (px[i] & 0x00FFFFFFu) ? (px[i] | 0xFF000000u) : 0u;
+            }
         }
         m_bitmaps.push_back(bmp);
         return bmp;
@@ -168,7 +176,8 @@ public:
             mii.wID = idCmdFirst + cmdOffset++;
             mii.fState = GlassDesktopActions::GetPlatformToggleMenuState(arch);
             mii.dwTypeData = label.data();
-            mii.hbmpItem = MenuIcon(IDI_GLASSSHELLEXT_PT);
+            mii.hbmpItem = MenuIcon(GlassDesktopActions::IsPlatformToggleOn(arch)
+                ? IDI_GLASSSHELLEXT_PT_ENABLED : IDI_GLASSSHELLEXT_PT);
             return ::InsertMenuItemW(sub, insertAt++, TRUE, &mii) != FALSE;
         };
 
@@ -217,7 +226,8 @@ public:
             mii.wID = idCmdFirst + cmdOffset++;
             mii.fState = GlassDesktopActions::GetOpenGlassToggleMenuState();
             mii.dwTypeData = labelOg.data();
-            mii.hbmpItem = MenuIcon(IDI_GLASSSHELLEXT_OG);
+            mii.hbmpItem = MenuIcon(GlassDesktopActions::IsOpenGlassToggleOn()
+                ? IDI_GLASSSHELLEXT_PT_ENABLED : IDI_GLASSSHELLEXT_PT);
             if (!::InsertMenuItemW(sub, insertAt++, TRUE, &mii))
             {
                 ::DestroyMenu(sub);

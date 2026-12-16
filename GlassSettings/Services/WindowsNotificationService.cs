@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using GlassSettings.Controls;
 using GlassSettings.Core.Platform;
 using GlassSettings.Core.Registry;
 using GlassSettings.Strings;
@@ -28,6 +29,10 @@ public static class WindowsNotificationService
     private const string InstallUpdateActionHost = "install-update";
     private const string ToastGroupCrashReports = "gp_crash";
     private const string ToastGroupUpdates = "gp_updates";
+    private const string ToastIconCrashReport = "toast-crash-report.png";
+    private const string ToastIconUpdateGlass = "toast-update-glass.png";
+    private const string ToastIconUpdateOpenGlass = "toast-update-openglass.png";
+    private const string ToastIconUpdateSecureUxTheme = "toast-update-secureuxtheme.png";
 
     public static void EnsureAumidRegistered()
     {
@@ -108,10 +113,16 @@ public static class WindowsNotificationService
                 // Fallback: если кэш GlassSetup отсутствует (например, портативный/dev-запуск),
                 // открываем список изменений / страницу релиза вместо тихого бездействия.
                 var isOpenGlass = uri.Query.Contains("product=openglass", StringComparison.OrdinalIgnoreCase);
+                var isSecureUxTheme = uri.Query.Contains("product=secureuxtheme", StringComparison.OrdinalIgnoreCase);
                 if (isOpenGlass)
                 {
                     var ogUrl = GlassSettingsRegistry.ReadOpenGlassUpdatePendingUrl();
-                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(ogUrl) ? ogUrl : GlassSupportLinks.Releases);
+                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(ogUrl) ? ogUrl : OpenGlassReleaseUpdateService.ReleasesPageUrl);
+                }
+                else if (isSecureUxTheme)
+                {
+                    var suxUrl = GlassSettingsRegistry.ReadSecureUxThemeUpdatePendingUrl();
+                    GlassSupportLinks.Open(!string.IsNullOrWhiteSpace(suxUrl) ? suxUrl : SecureUxThemeReleaseUpdateService.ReleasesPageUrl);
                 }
                 else
                 {
@@ -132,29 +143,25 @@ public static class WindowsNotificationService
     /// <summary>
     /// Показывает уведомление в Панели уведомлений Windows о готовом отчёте по минидампу.
     /// </summary>
-    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary)
+    public static bool TryNotifyCrashReportGenerated(string reportPath, CrashDumpReportSummary? summary = null)
     {
         if (!GlassSettingsRegistry.ReadWindowsNotificationsEnabled())
             return false;
         if (string.IsNullOrWhiteSpace(reportPath))
             return false;
 
+        _ = summary;
+        return ShowCrashReportToast(reportPath);
+    }
+
+    private static bool ShowCrashReportToast(string reportPath)
+    {
         try
         {
             var fileName = Path.GetFileName(reportPath);
             var folderPath = Path.GetDirectoryName(reportPath);
 
             var title = GlassSettingsResources.Get("Toast_CrashReportTitle");
-            var line1 = summary is not null && !string.IsNullOrWhiteSpace(summary.ProcessDisplay)
-                ? string.Format(
-                    CultureInfo.CurrentCulture,
-                    GlassSettingsResources.Get("Toast_CrashReportBody"),
-                    summary.ProcessDisplay,
-                    fileName)
-                : fileName;
-            var line2 = summary is not null && !string.IsNullOrWhiteSpace(summary.LikelyOwner)
-                ? summary.LikelyOwner
-                : string.Empty;
 
             var reportUri = TryToFileUri(reportPath);
             var folderUri = TryToFileUri(folderPath);
@@ -170,14 +177,15 @@ public static class WindowsNotificationService
                 tag: tag,
                 group: ToastGroupCrashReports,
                 title: title,
-                line1: line1,
-                line2: line2,
+                line1: fileName,
+                line2: string.Empty,
                 launchUri: reportUri,
-                actions: actions);
+                actions: actions,
+                appLogoFileName: ToastIconCrashReport);
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyCrashReportGenerated failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.ShowCrashReportToast failed: {ex.Message}");
             return false;
         }
     }
@@ -212,31 +220,35 @@ public static class WindowsNotificationService
             if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            var title = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
-                "GlassPlatform");
-            var body = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
-                version);
-
-            if (ShowUpdateToast(
-                "upd_glass",
-                title,
-                body,
-                GlassSupportLinks.Changelog,
-                allowInstaller: true,
-                productId: "glass",
-                openActionResourceKey: "Toast_UpdateActionOpenChangelog"))
-            {
+            if (ShowGlassUpdateToast(version))
                 GlassSettingsRegistry.WriteGlassUpdateNotifiedVersion(version);
-            }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyGlassUpdate failed: {ex.Message}");
         }
+    }
+
+    private static bool ShowGlassUpdateToast(string version)
+    {
+        var title = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+            "GlassPlatform");
+        var body = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+            version);
+
+        return ShowUpdateToast(
+            "upd_glass",
+            title,
+            body,
+            GlassSupportLinks.Changelog,
+            allowInstaller: true,
+            productId: "glass",
+            appLogoFileName: ToastIconUpdateGlass,
+            openActionResourceKey: "Toast_UpdateActionOpenChangelog");
     }
 
     private static void TryNotifyOpenGlassUpdate()
@@ -256,22 +268,34 @@ public static class WindowsNotificationService
             if (string.Equals(lastNotified, identity, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            var title = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
-                "OpenGlass");
-            var body = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
-                version);
-
-            if (ShowUpdateToast("upd_og", title, body, url, allowInstaller: true, productId: "openglass"))
+            if (ShowOpenGlassUpdateToast(version, url))
                 GlassSettingsRegistry.WriteOpenGlassUpdateNotifiedVersion(identity);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifyOpenGlassUpdate failed: {ex.Message}");
         }
+    }
+
+    private static bool ShowOpenGlassUpdateToast(string version, string? releaseUrl)
+    {
+        var title = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+            "OpenGlass");
+        var body = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+            version);
+
+        return ShowUpdateToast(
+            "upd_og",
+            title,
+            body,
+            releaseUrl,
+            allowInstaller: true,
+            productId: "openglass",
+            appLogoFileName: ToastIconUpdateOpenGlass);
     }
 
     private static void TryNotifySecureUxThemeUpdate()
@@ -290,22 +314,34 @@ public static class WindowsNotificationService
             if (string.Equals(lastNotified, version, StringComparison.OrdinalIgnoreCase))
                 return;
 
-            var title = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
-                "SecureUxTheme");
-            var body = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
-                version);
-
-            if (ShowUpdateToast("upd_sux", title, body, url, allowInstaller: false, productId: "secureuxtheme"))
+            if (ShowSecureUxThemeUpdateToast(version, url))
                 GlassSettingsRegistry.WriteSecureUxThemeUpdateNotifiedVersion(version);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.TryNotifySecureUxThemeUpdate failed: {ex.Message}");
         }
+    }
+
+    private static bool ShowSecureUxThemeUpdateToast(string version, string? releaseUrl)
+    {
+        var title = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateTitleFormat"),
+            "SecureUxTheme");
+        var body = string.Format(
+            CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("Toast_UpdateBodySimpleFormat"),
+            version);
+
+        return ShowUpdateToast(
+            "upd_sux",
+            title,
+            body,
+            releaseUrl,
+            allowInstaller: true,
+            productId: "secureuxtheme",
+            appLogoFileName: ToastIconUpdateSecureUxTheme);
     }
 
     private static bool ShowUpdateToast(
@@ -315,6 +351,7 @@ public static class WindowsNotificationService
         string? releaseUrl,
         bool allowInstaller,
         string productId,
+        string appLogoFileName,
         string openActionResourceKey = "Toast_UpdateActionOpenRelease")
     {
         var safeUrl = TryToHttpsUri(releaseUrl);
@@ -334,7 +371,8 @@ public static class WindowsNotificationService
             line1: body,
             line2: string.Empty,
             launchUri: safeUrl,
-            actions: actions);
+            actions: actions,
+            appLogoFileName: appLogoFileName);
     }
 
     private static bool ShowProtocolToast(
@@ -344,7 +382,8 @@ public static class WindowsNotificationService
         string line1,
         string line2,
         string? launchUri,
-        IReadOnlyList<(string Content, string Uri)> actions)
+        IReadOnlyList<(string Content, string Uri)> actions,
+        string? appLogoFileName = null)
     {
         EnsureAumidRegistered();
 
@@ -356,6 +395,15 @@ public static class WindowsNotificationService
             binding.Add(new XElement("text", line1));
         if (!string.IsNullOrWhiteSpace(line2))
             binding.Add(new XElement("text", line2));
+
+        var appLogoUri = ResolveNotificationIconUri(appLogoFileName);
+        if (!string.IsNullOrWhiteSpace(appLogoUri))
+        {
+            binding.Add(new XElement("image",
+                new XAttribute("placement", "appLogoOverride"),
+                new XAttribute("hint-crop", "none"),
+                new XAttribute("src", appLogoUri)));
+        }
 
         var toastElem = new XElement("toast",
             new XElement("visual", binding));
@@ -392,32 +440,76 @@ public static class WindowsNotificationService
         return true;
     }
 
-    private static string? ResolveIconPath()
+    private static string? ResolveNotificationIconUri(string? fileName)
     {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return null;
+
         try
         {
             var baseDir = AppContext.BaseDirectory;
             if (string.IsNullOrWhiteSpace(baseDir))
                 return null;
 
-            string[] candidates =
-            [
-                Path.Combine(baseDir, "Assets", "Square150x150Logo.scale-200.png"),
-                Path.Combine(baseDir, "Assets", "StoreLogo.png"),
-                Path.Combine(baseDir, "Assets", "app.ico"),
-            ];
-
-            foreach (var path in candidates)
-            {
-                if (File.Exists(path))
-                    return path;
-            }
+            var path = Path.Combine(baseDir, "Assets", "Notifications", fileName);
+            return File.Exists(path) ? TryToFileUri(path) : null;
         }
         catch
         {
+            return null;
         }
+    }
 
-        return null;
+    private static string? ResolveIconPath()
+    {
+        try
+        {
+            // The shell's attribution icon is independent of appLogoOverride. Render the
+            // same system font glyph as the navigation pane without redistributing the font.
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GlassPlatform", "NotificationAssets");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "identity-glassplatform-e950-v1.png");
+            if (File.Exists(path))
+                return path;
+
+            using var bitmap = new System.Drawing.Bitmap(128, 128, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            graphics.Clear(System.Drawing.Color.Transparent);
+            graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var font = new System.Drawing.Font("Segoe MDL2 Assets", 88, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
+            using var format = new System.Drawing.StringFormat
+            {
+                Alignment = System.Drawing.StringAlignment.Center,
+                LineAlignment = System.Drawing.StringAlignment.Center,
+            };
+            graphics.DrawString(SettingsSectionGlyphs.GlassPlatform, font, System.Drawing.Brushes.White,
+                new System.Drawing.RectangleF(0, 0, 128, 128), format);
+
+            // Notifications may be sent by several short-lived processes at once.
+            var temporaryPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                bitmap.Save(temporaryPath, System.Drawing.Imaging.ImageFormat.Png);
+                File.Move(temporaryPath, path, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // Another sender already produced the same asset.
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            return path;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"WindowsNotificationService.ResolveIconPath failed: {ex.Message}");
+            return null;
+        }
     }
 
     private static string? TryToFileUri(string? path)

@@ -204,6 +204,7 @@
   <ItemGroup>
     <Image Include="Resources\app.ico" />
     <Image Include="Resources\pt.ico" />
+    <Image Include="Resources\pt-enabled.ico" />
     <Image Include="Resources\st.ico" />
     <Image Include="Resources\og.ico" />
   </ItemGroup>
