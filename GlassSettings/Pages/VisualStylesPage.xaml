@@ -114,7 +114,7 @@
                                     <DataTemplate x:DataType="local:VisualStyleTileModel">
                                         <ItemContainer AutomationProperties.Name="{x:Bind TooltipText}">
                                         <ctrl:VisualStyleTile
-                                            Entry="{x:Bind Entry, Mode=OneWay}"
+                                            Entry="{x:Bind Entry}"
                                             IsActive="{x:Bind IsActive}"
                                             PreviewImagePath="{x:Bind PreviewImagePath}"
                                             TooltipText="{x:Bind TooltipText}"

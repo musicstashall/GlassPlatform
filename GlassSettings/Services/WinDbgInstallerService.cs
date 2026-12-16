@@ -278,7 +278,10 @@ public static class WinDbgInstallerService
                 return null;
 
             string? installPath = null;
-            try { installPath = best.InstalledPath; } catch { }
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                try { installPath = best.InstalledPath; } catch { }
+            }
             if (string.IsNullOrWhiteSpace(installPath))
             {
                 try { installPath = best.InstalledLocation?.Path; } catch { }
