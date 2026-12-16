@@ -49,10 +49,6 @@ namespace
     ULONGLONG g_nextDumpPollMs = 0;
     ULONGLONG g_nextUpdatePollMs = 0;
     ULONGLONG g_lastUpdateLaunchMs = 0;
-#ifdef _DEBUG
-    // TEMPORARY DEBUG DEMO: однократный запуск демонстрации всех системных уведомлений при старте платформы.
-    bool g_debugNotificationDemoTriggered = false;
-#endif
 
     std::unordered_set<std::wstring> g_seenDumps;
     std::unordered_map<std::wstring, PendingDumpState> g_pendingDumps;
@@ -179,12 +175,6 @@ namespace
             const std::wstring clean = TrimTrailingSlashes(root);
             if (clean.empty())
                 return {};
-#ifdef _DEBUG
-            // В локальной Debug-сборке MSBuild выводит GlassSettings.exe в GlassSettingsUnpackaged\.
-            const std::wstring unpackaged = clean + L"\\GlassSettingsUnpackaged\\GlassSettings.exe";
-            if (IsExistingFile(unpackaged))
-                return unpackaged;
-#endif
             const std::wstring nested = clean + L"\\GlassSettings\\GlassSettings.exe";
             if (IsExistingFile(nested))
                 return nested;
@@ -211,18 +201,6 @@ namespace
                 const std::wstring parentDir = ParentDirectory(dllDir);
                 if (auto found = tryRoot(parentDir); !found.empty())
                     return found;
-#ifdef _DEBUG
-                // Если мьютекс наблюдателя первым захватил x86-хост (Build\x86\Debug\), а GlassSettings
-                // собран только под x64 (или наоборот), ищем соседнюю архитектуру в Build\.
-                const std::wstring buildRoot = ParentDirectory(parentDir);
-                if (!buildRoot.empty())
-                {
-                    if (auto found = tryRoot(buildRoot + L"\\x64\\Debug"); !found.empty())
-                        return found;
-                    if (auto found = tryRoot(buildRoot + L"\\x86\\Debug"); !found.empty())
-                        return found;
-                }
-#endif
             }
         }
 
@@ -779,40 +757,6 @@ namespace
                 g_lastUpdateLaunchMs = nowTickMs;
         }
     }
-
-#ifdef _DEBUG
-    // TEMPORARY DEBUG DEMO: при старте платформы в Debug-сборке однократно запускает
-    // последовательную демонстрацию всех системных уведомлений Windows с интервалом 10 с.
-    void TriggerDebugNotificationDemoOnce()
-    {
-        if (g_debugNotificationDemoTriggered)
-            return;
-        g_debugNotificationDemoTriggered = true;
-
-        const std::wstring exe = ResolveGlassSettingsExePath();
-        if (!exe.empty())
-        {
-            const bool launched = LaunchGlassSettingsDetached(exe, L"--debug-demo-notifications");
-#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
-            DebugLog(
-                DBG_IMPORTANT,
-                L"[GlassCompat][Host][DebugDemo] Notifications demo launch=%d exe=%s",
-                launched ? 1 : 0,
-                exe.c_str());
-#else
-            (void)launched;
-#endif
-        }
-#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
-        else
-        {
-            DebugLog(
-                DBG_WARNING,
-                L"[GlassCompat][Host][DebugDemo] GlassSettings.exe not found; notifications demo skipped");
-        }
-#endif
-    }
-#endif
 } // namespace
 
 void GlassCompat::HostPollCrashAutoReport() noexcept
@@ -826,10 +770,6 @@ void GlassCompat::HostPollCrashAutoReport() noexcept
 
         if (!TryAcquireHostWatcherRole())
             return;
-
-#ifdef _DEBUG
-        TriggerDebugNotificationDemoOnce();
-#endif
 
         ScanDumpFolders(now, /*immediateFlush=*/false);
         PollScheduledUpdateCheck(now);
@@ -845,9 +785,6 @@ void GlassCompat::HostFlushCrashAutoReportOnStop() noexcept
     {
         if (TryAcquireHostWatcherRole())
             ScanDumpFolders(GetTickCount64(), /*immediateFlush=*/true);
-#ifdef _DEBUG
-        g_debugNotificationDemoTriggered = false;
-#endif
         ReleaseHostWatcherRole();
     }
     catch (...)
