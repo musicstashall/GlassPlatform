@@ -2,6 +2,7 @@
 
 IDI_GLASSSHELLEXT ICON "Resources\\app.ico"
 IDI_GLASSSHELLEXT_PT ICON "Resources\\pt.ico"
+IDI_GLASSSHELLEXT_PT_ENABLED ICON "Resources\\pt-enabled.ico"
 IDI_GLASSSHELLEXT_ST ICON "Resources\\st.ico"
 IDI_GLASSSHELLEXT_OG ICON "Resources\\og.ico"
 

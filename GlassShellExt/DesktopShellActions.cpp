@@ -435,11 +435,15 @@ namespace GlassDesktopActions
         return GetPlatformToggleTitle(GS::NativePlatformArch());
     }
 
+    bool IsPlatformToggleOn(GS::PlatformArch arch) noexcept
+    {
+        // Match the title: only Idle offers enable; all other states offer stop.
+        return GS::QueryInjectLifecycleUi(arch) != GS::InjectLifecycleUi::Idle;
+    }
+
     std::wstring GetPlatformToggleTitle(GS::PlatformArch arch) noexcept
     {
-        // «Включить» только Idle; Stopping/Residual/Running — «Остановить».
-        const bool showEnable =
-            GS::QueryInjectLifecycleUi(arch) == GS::InjectLifecycleUi::Idle;
+        const bool showEnable = !IsPlatformToggleOn(arch);
 
         if (!ShowDualPlatformMenu())
         {

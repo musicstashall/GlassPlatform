@@ -19,6 +19,9 @@ namespace GlassDesktopActions
     [[nodiscard]] std::wstring GetPlatformToggleTitle(
         GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;
 
+    [[nodiscard]] bool IsPlatformToggleOn(
+        GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;
+
     [[nodiscard]] bool IsPlatformToggleMenuEnabled() noexcept;
     [[nodiscard]] bool IsPlatformToggleMenuEnabled(
         GlassShared::GlassPlatformTask::PlatformArch arch) noexcept;

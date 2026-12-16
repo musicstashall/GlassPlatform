@@ -20,7 +20,8 @@
 namespace
 {
     constexpr int kShellExtRootIconId = IDI_GLASSSHELLEXT;
-    constexpr int kShellExtToggleIconId = IDI_GLASSSHELLEXT_PT;
+    constexpr int kShellExtToggleOffIconId = IDI_GLASSSHELLEXT_PT;
+    constexpr int kShellExtToggleOnIconId = IDI_GLASSSHELLEXT_PT_ENABLED;
     constexpr int kShellExtSettingsIconId = IDI_GLASSSHELLEXT_ST;
     constexpr int kShellExtOpenGlassIconId = IDI_GLASSSHELLEXT_OG;
 
@@ -290,7 +291,9 @@ namespace
             *ppszIcon = nullptr;
 
             std::wstring iconSpec;
-            if (!BuildShellExtIconResource(iconSpec, kShellExtToggleIconId))
+            const int iconId = GlassDesktopActions::IsPlatformToggleOn(kArch)
+                ? kShellExtToggleOnIconId : kShellExtToggleOffIconId;
+            if (!BuildShellExtIconResource(iconSpec, iconId))
                 return E_FAIL;
             return ::SHStrDupW(iconSpec.c_str(), ppszIcon);
         }
