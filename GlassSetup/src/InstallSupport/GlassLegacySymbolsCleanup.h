@@ -212,7 +212,7 @@ inline Result Run() noexcept {
     ops.removeDownloadCacheEntry = [](const std::wstring& fileName) {
         return GlassDownloadCache::Remove(fileName);
     };
-    ops.log = [](const std::wstring& line) { GlassInstallLog::Line(line); };
+    ops.log = [](const std::wstring& line) { GlassInstallLog::Line(line.c_str()); };
     return Run(ops);
 }
 
