@@ -206,8 +206,7 @@ inline Result Run() noexcept {
         return out;
     };
     ops.readMsiProductCode = [](const std::wstring& msiPath) {
-        GlassMaintenanceCache::Identity id{};
-        return GlassMaintenanceCache::ReadMsiIdentity(msiPath, id) ? id.productCode : std::wstring{};
+        return GlassInstallMsi::ProductCodeFromMsiPath(msiPath);
     };
     ops.deleteFile = [](const std::wstring& path) { return DeleteFileW(path.c_str()) != FALSE; };
     ops.removeDownloadCacheEntry = [](const std::wstring& fileName) {
