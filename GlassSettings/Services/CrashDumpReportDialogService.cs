@@ -25,6 +25,7 @@ internal static class CrashDumpReportDialogService
     private const double ReportReadyDialogMaxWidth = 680;
     private const double DialogMaxHeight = 680;
     private const int CompletionDwellMs = 450;
+    private const int UnknownTransferMarkerPercent = 35;
 
     private static bool _isShowing;
 
@@ -117,8 +118,15 @@ internal static class CrashDumpReportDialogService
             Grid.SetColumn(progressPercent, 1);
             progressMetrics.Children.Add(progressStage);
             progressMetrics.Children.Add(progressPercent);
+            // WinUI binds the template's inner Grid.Height to MinHeight; zero hides both track and fill.
+            var progressForeground = AppThemeVisualResolver.ResolveThemeResourceBrush("AccentFillColorDefaultBrush")
+                ?? AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
+            var progressBackground = AppThemeVisualResolver.ResolveThemeResourceBrush("ControlStrongStrokeColorDefaultBrush")
+                ?? new SolidColorBrush(AppThemeVisualResolver.ResolveIsDarkMode()
+                    ? Windows.UI.Color.FromArgb(0x8B, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x72, 0, 0, 0));
             var progressBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, IsIndeterminate = false,
-                Height = 4, MinHeight = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+                Height = 4, MinHeight = 4, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Foreground = progressForeground, Background = progressBackground };
             AutomationProperties.SetName(progressBar, GlassSettingsResources.Get("CrashReportDialog_Progress"));
 
             var operation = new Grid { ColumnSpacing = 8, MinHeight = 34, Margin = new Thickness(0, 4, 0, 4) };
@@ -143,8 +151,9 @@ internal static class CrashDumpReportDialogService
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
             var transferPercent = new TextBlock { Text = "—", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"), HorizontalAlignment = HorizontalAlignment.Right };
-            var transferBar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = true,
-                Width = 52, MinWidth = 0, Height = 3, MinHeight = 0, HorizontalAlignment = HorizontalAlignment.Right };
+            var transferBar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = false,
+                Width = 52, MinWidth = 0, Height = 3, MinHeight = 3, HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = progressForeground, Background = progressBackground };
             AutomationProperties.SetName(transferBar, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferTitle"));
             var transferBytes = new TextBlock { FontSize = 9, Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"),
                 TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Right, MaxWidth = 125 };
@@ -183,7 +192,7 @@ internal static class CrashDumpReportDialogService
                 transferPanel.Visibility = Visibility.Collapsed;
                 transferPercent.Text = "—";
                 transferBar.Value = 0;
-                transferBar.IsIndeterminate = true;
+                transferBar.IsIndeterminate = false;
                 transferBytes.Text = string.Empty;
                 GlassSettingsToolTipService.SetToolTip(transferPanel, null);
                 AutomationProperties.SetName(transferPanel, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferTitle"));
@@ -247,7 +256,8 @@ internal static class CrashDumpReportDialogService
                         transferPercentValue = CrashDumpSymbolProgress.Percent(transferBytesValue.Value, transferTotalValue.Value);
                     transferPanel.Visibility = Visibility.Visible;
                     transferBar.IsIndeterminate = !transferPercentValue.HasValue && ExpanderBodyTransition.ShouldAnimate();
-                    transferBar.Value = transferPercentValue ?? 0;
+                    // A fixed marker keeps unknown-size transfers visible when animations are disabled; text still says unknown.
+                    transferBar.Value = transferPercentValue ?? (transferBar.IsIndeterminate ? 0 : UnknownTransferMarkerPercent);
                     transferPercent.Text = transferPercentValue.HasValue ? $"{transferPercentValue.Value}%" : "—";
                     var unknown = GlassSettingsResources.Get("CrashReportDialog_SymbolTransferUnknown");
                     var transferInfo = transferBytesValue.HasValue && transferTotalValue.HasValue

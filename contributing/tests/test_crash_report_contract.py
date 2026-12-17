@@ -856,6 +856,23 @@ def test_live_symbol_progress_and_picker_bounds_contract():
         assert marker in dialog, marker
     for obsolete in ('stageHistory', 'progressHistory', 'historyScroll', 'CrashReportDialog_Activity'):
         assert obsolete not in dialog, obsolete
+    for name, height in (('progressBar', 4), ('transferBar', 3)):
+        initializer = re.search(rf'var {name} = new ProgressBar\s*\{{(.*?)\}};', dialog, re.S).group(1)
+        assert f'Height = {height}' in initializer and f'MinHeight = {height}' in initializer, name
+        assert 'MinHeight = 0' not in initializer, name
+        assert 'IsIndeterminate = false' in initializer, name
+        assert 'Foreground = progressForeground' in initializer and 'Background = progressBackground' in initializer, name
+    reset = dialog.split('void ResetTransfer()', 1)[1].split('void UpdateProgress(', 1)[0]
+    assert 'transferBar.IsIndeterminate = false' in reset
+    for marker in ('ResolveThemeResourceBrush("AccentFillColorDefaultBrush")', 'ResolveThemeBrush("AccentTextFillColorPrimaryBrush")',
+                   'ResolveThemeResourceBrush("ControlStrongStrokeColorDefaultBrush")', 'Windows.UI.Color.FromArgb(0x8B',
+                   'Windows.UI.Color.FromArgb(0x72', 'progressBar.Value = lastProgress',
+                   'transferBar.IsIndeterminate = !transferPercentValue.HasValue && ExpanderBodyTransition.ShouldAnimate()',
+                   'transferBar.Value = transferPercentValue ?? (transferBar.IsIndeterminate ? 0 : UnknownTransferMarkerPercent)',
+                   'transferPercentValue.HasValue ? $"{transferPercentValue.Value}%" : "—"', 'transferPanel.Visibility = Visibility.Visible'):
+        assert marker in dialog, marker
+    marker = re.search(r'const int UnknownTransferMarkerPercent = (\d+);', dialog)
+    assert marker is not None and 0 < int(marker.group(1)) < 100
     assert dialog.index('Task.Delay(CompletionDwellMs, ct)') < dialog.index('progressPanel.Visibility = Visibility.Collapsed', dialog.index('async Task RunAnalysisAsync'))
     for marker in ('CrashDumpAnalysisStepTracker.Count', 'Root.Loaded', 'StrokeDashOffset', 'CompositeTransform', 'BackEase',
                    'ExpanderBodyTransition.ShouldAnimate()', 'AutomationProperties.SetName(Root', 'CrashReportDialog_StateSkipped',
