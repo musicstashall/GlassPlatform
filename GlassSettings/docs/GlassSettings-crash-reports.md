@@ -12,6 +12,8 @@ The host and Settings use separate folders: `%LOCALAPPDATA%\GlassPlatform\Crashe
 
 Overview uses `UpdateNoticeStrip` through `SettingsNoticeCoordinator.RefreshHomeAsync`; System uses `SettingsPageNoticeStack.ActionNotice` through `ShowActionNoticeAsync`. The existing action priorities stay intact: an active System backup result (success is one-shot), then the DWM guard, Windows transition and OpenGlass/Glass/SecureUxTheme updates; WinDbg is the fallback when no higher-priority notice occupies that slot. On Overview it does not replace the separate Yellow session notice. No extra strip is added. See [notice policy](GlassSettings-notices.md#settingsnoticecoordinator).
 
+The installer downloads the official multi-architecture bundle from Microsoft's appinstaller manifest. The safety limit is 2 GiB, including packages larger than 1 GiB; it applies to both advertised and streamed bytes. Retries validate `Content-Range` offsets and totals, reject inconsistent segment lengths, and restart when the server ignores Range or the representation changes. A 416 response confirms completion only when the package length and local file agree. Package requests use identity encoding so HTTP ranges refer to file bytes; the manifest can still be decompressed. The Microsoft Authenticode signature is verified before `PackageManager` installs the file. The download reports the final failure instead of proceeding after exhausted retries.
+
 Analysis runs in an isolated `GlassSettings.exe --analyze-dump` worker when the application path is available. The worker streams `GLASS_REPORT_PROGRESS` lines to the UI; the remaining output is not shown as progress. The stages are Worker (3%), Metadata (12%), Symbols (25%), WinDbg (45%), Native (65%), Managed (78%), Formatting (90%), and Complete (100%). The hosted dialog shows the active stage, a bounded history, elapsed time, and localized detail keys; it retains a 240-second worker timeout and a 120-second cdb timeout.
 
 The WinDbg permission controls whether installed cdb is used; analysis does not silently install it. When cdb is unavailable or provides no physical stack, the native DbgHelp fallback runs. With extended context, it also runs when cdb returns fewer than four physical frames or the process is not x64. CLR diagnostics (`.loadby sos coreclr`/`clr`, `!pe`, `!clrstack`, `kP 128`) are requested only when CLR evidence exists and extended context is enabled. The managed sidecar is read separately. Unavailable SOS/DAC output is reported, not interpreted as proof of a managed root cause.
@@ -38,7 +40,14 @@ From the repository root:
 python3 contributing/tests/test_crash_report_contract.py
 python3 contributing/tests/test_crash_guard_native_contract.py
 python3 contributing/tests/test_resolve_crash_report.py
+python3 contributing/tests/test_windbg_installer_contract.py
 python3 contributing/check_documentation.py
 ```
 
-The contracts exercise the ABI, cdb script/markers, stack evidence, symbol archive handling and the hosted save/feedback wiring. They do not replace building GlassSettings and GlassCompat on Windows or testing real dumps, WinDbg, the hosted picker and notification delivery there.
+The WinDbg download state can also be exercised directly with the .NET 9 SDK; it does not need Windows or a network connection:
+
+```bash
+dotnet run --project contributing/tests/windbg-download-harness/WinDbgBundleDownloadHarness.csproj
+```
+
+The contracts exercise the ABI, cdb script/markers, stack evidence, symbol archive handling, hosted save/feedback wiring and WinDbg download boundaries. They do not replace building GlassSettings and GlassCompat on Windows or testing real dumps, WinDbg, the hosted picker and notification delivery there.
