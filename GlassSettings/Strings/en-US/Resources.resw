@@ -1404,7 +1404,7 @@
   <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Clear cache</value></data>
   <data name="Crashes_GenerateReport" xml:space="preserve"><value>Generate report</value></data>
   <data name="CrashReportDialog_Title" xml:space="preserve"><value>Crash report</value></data>
-  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Analyzing minidump {0}…</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Analyzing minidump</value></data>
   <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Copy</value></data>
   <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Copied</value></data>
   <data name="CrashReportDialog_Save" xml:space="preserve"><value>Save…</value></data>
@@ -1456,6 +1456,11 @@
   <data name="CrashReportDialog_StepFormatting" xml:space="preserve"><value>Formatting the text report</value></data>
   <data name="CrashReportDialog_StepComplete" xml:space="preserve"><value>Analysis complete</value></data>
   <data name="CrashReportDialog_StageCount" xml:space="preserve"><value>Step {0} of {1}</value></data>
+  <data name="CrashReportDialog_Steps" xml:space="preserve"><value>Analysis steps</value></data>
+  <data name="CrashReportDialog_StatePending" xml:space="preserve"><value>Pending</value></data>
+  <data name="CrashReportDialog_StateActive" xml:space="preserve"><value>In progress</value></data>
+  <data name="CrashReportDialog_StateCompleted" xml:space="preserve"><value>Completed</value></data>
+  <data name="CrashReportDialog_StateSkipped" xml:space="preserve"><value>Skipped</value></data>
   <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Local cache and permitted symbol sources</value></data>
   <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Local cache only; remote symbol download disabled</value></data>
   <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Detecting installed cdb.exe</value></data>
@@ -1466,7 +1471,6 @@
   <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Skipped: cdb returned a usable stack</value></data>
   <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Checking managed sidecar and conditional CLR output</value></data>
   <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Extended .NET context disabled</value></data>
-  <data name="CrashReportDialog_Activity" xml:space="preserve"><value>Recent activity</value></data>
   <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>No GlassPlatform PDBs requested; the debugger checks other symbols separately.</value></data>
   <data name="CrashReportDialog_SymbolCacheCheck" xml:space="preserve"><value>Checking symbol cache: {0}</value></data>
   <data name="CrashReportDialog_SymbolCached" xml:space="preserve"><value>Found in symbol cache: {0}</value></data>
@@ -1499,6 +1503,7 @@
   <data name="CrashReportDialog_SymbolNativeWalking" xml:space="preserve"><value>Recovering stacks with DbgHelp…</value></data>
   <data name="CrashReportDialog_SymbolNativeDone" xml:space="preserve"><value>DbgHelp stack recovery complete</value></data>
   <data name="CrashReportDialog_SymbolTransferTitle" xml:space="preserve"><value>Symbol download</value></data>
+  <data name="CrashReportDialog_SymbolTransferUnknown" xml:space="preserve"><value>Size unknown</value></data>
   <data name="CrashReportDialog_SymbolTransferBytes" xml:space="preserve"><value>{0} / {1}</value></data>
   <data name="CrashReportDialog_SymbolTransferBytesOnly" xml:space="preserve"><value>Downloaded: {0}</value></data>
   <data name="CrashReportDialog_SymbolTransferPercentOnly" xml:space="preserve"><value>Percentage reported by debugger; size unknown</value></data>

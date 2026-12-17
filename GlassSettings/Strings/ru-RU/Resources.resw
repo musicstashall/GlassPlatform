@@ -1409,7 +1409,7 @@
   <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Очистить кэш</value></data>
   <data name="Crashes_GenerateReport" xml:space="preserve"><value>Сформировать отчёт</value></data>
   <data name="CrashReportDialog_Title" xml:space="preserve"><value>Отчёт о падении</value></data>
-  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Анализ минидампа {0}…</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Анализ минидампа</value></data>
   <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Копировать</value></data>
   <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Скопировано</value></data>
   <data name="CrashReportDialog_Save" xml:space="preserve"><value>Сохранить…</value></data>
@@ -1461,6 +1461,11 @@
   <data name="CrashReportDialog_StepFormatting" xml:space="preserve"><value>Формирование текстового отчёта</value></data>
   <data name="CrashReportDialog_StepComplete" xml:space="preserve"><value>Анализ завершён</value></data>
   <data name="CrashReportDialog_StageCount" xml:space="preserve"><value>Шаг {0} из {1}</value></data>
+  <data name="CrashReportDialog_Steps" xml:space="preserve"><value>Этапы анализа</value></data>
+  <data name="CrashReportDialog_StatePending" xml:space="preserve"><value>Ожидает</value></data>
+  <data name="CrashReportDialog_StateActive" xml:space="preserve"><value>Выполняется</value></data>
+  <data name="CrashReportDialog_StateCompleted" xml:space="preserve"><value>Завершён</value></data>
+  <data name="CrashReportDialog_StateSkipped" xml:space="preserve"><value>Пропущен</value></data>
   <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Локальный кэш и разрешённые источники символов</value></data>
   <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Только локальный кэш; загрузка символов из сети отключена</value></data>
   <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Поиск установленного cdb.exe</value></data>
@@ -1471,7 +1476,6 @@
   <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Пропущено: cdb вернул пригодный стек</value></data>
   <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Проверка файла .NET и при необходимости вывода CLR</value></data>
   <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Расширенный контекст .NET отключён</value></data>
-  <data name="CrashReportDialog_Activity" xml:space="preserve"><value>Последние действия</value></data>
   <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>В дампе нет запрошенных PDB GlassPlatform; отладчик проверяет остальные символы отдельно.</value></data>
   <data name="CrashReportDialog_SymbolCacheCheck" xml:space="preserve"><value>Проверка кэша: {0}</value></data>
   <data name="CrashReportDialog_SymbolCached" xml:space="preserve"><value>Найден в кэше: {0}</value></data>
@@ -1504,6 +1508,7 @@
   <data name="CrashReportDialog_SymbolNativeWalking" xml:space="preserve"><value>Восстановление стеков DbgHelp…</value></data>
   <data name="CrashReportDialog_SymbolNativeDone" xml:space="preserve"><value>Восстановление стеков DbgHelp завершено</value></data>
   <data name="CrashReportDialog_SymbolTransferTitle" xml:space="preserve"><value>Загрузка символов</value></data>
+  <data name="CrashReportDialog_SymbolTransferUnknown" xml:space="preserve"><value>Размер неизвестен</value></data>
   <data name="CrashReportDialog_SymbolTransferBytes" xml:space="preserve"><value>{0} / {1}</value></data>
   <data name="CrashReportDialog_SymbolTransferBytesOnly" xml:space="preserve"><value>Загружено: {0}</value></data>
   <data name="CrashReportDialog_SymbolTransferPercentOnly" xml:space="preserve"><value>Процент сообщил отладчик; размер неизвестен</value></data>

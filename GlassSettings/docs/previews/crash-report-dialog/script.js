@@ -274,6 +274,8 @@ variantNames.forEach(renderVariant);
 document.querySelectorAll("[data-scenario]").forEach((button) => button.addEventListener("click", () => setScenario(button.dataset.scenario)));
 document.querySelectorAll("[data-theme-choice]").forEach((button) => button.addEventListener("click", () => setTheme(button.dataset.themeChoice)));
 document.querySelector("#replay").addEventListener("click", replay);
-try { const selected = localStorage.getItem("glass-crash-dialog-preview"); if (variantNames.includes(selected)) selectVariant(selected); } catch { /* storage is optional */ }
+let selected = "a";
+try { const saved = localStorage.getItem("glass-crash-dialog-preview"); if (variantNames.includes(saved)) selected = saved; } catch { /* storage is optional */ }
+selectVariant(selected);
 setScenario("download", false);
 state.initial = false;

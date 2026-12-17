@@ -8,11 +8,12 @@ internal static class Program
         try
         {
             Protocol();
+            Checklist();
             Debugger();
             Transfer();
             Native();
             Companion();
-            Console.WriteLine("PASS: crash symbol progress protocol, debugger parsing, transfer events and legacy companion cleanup");
+            Console.WriteLine("PASS: crash checklist, symbol progress protocol, debugger parsing, transfer events and legacy companion cleanup");
             return 0;
         }
         catch (Exception ex)
@@ -39,6 +40,58 @@ internal static class Program
         Check(CrashDumpProgressProtocol.TryDecode(CrashDumpProgressProtocol.Encode(oversized), out var bounded) && bounded?.Detail?.Length == 256,
             "field not bounded");
         Check(!CrashDumpProgressProtocol.TryDecode("ordinary stdout", out _), "ordinary stdout treated as progress");
+    }
+
+    private static void Checklist()
+    {
+        var tracker = new CrashDumpAnalysisStepTracker();
+        Check(tracker.CurrentStage is null && tracker.Get(CrashDumpAnalysisStage.Worker).State == CrashDumpAnalysisStepState.Pending,
+            "initial checklist state");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Worker))
+            && tracker.Get(CrashDumpAnalysisStage.Worker).State == CrashDumpAnalysisStepState.Active, "worker not active");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Metadata))
+            && tracker.Get(CrashDumpAnalysisStage.Worker).State == CrashDumpAnalysisStepState.Completed, "previous step not completed");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Metadata)), "duplicate progress changed checklist");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Worker)) && tracker.CurrentStage == CrashDumpAnalysisStage.Metadata,
+            "stale stage regressed checklist");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.WinDbg, "CrashReportDialog_DetailWinDbgDisabled"))
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).State == CrashDumpAnalysisStepState.Skipped
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).SkipReason == "CrashReportDialog_DetailWinDbgDisabled", "disabled WinDbg not skipped");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.WinDbg))
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).State == CrashDumpAnalysisStepState.Skipped, "generic event cleared WinDbg skip");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.WinDbg, "CrashReportDialog_DetailWinDbgMissing"))
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).SkipReason == "CrashReportDialog_DetailWinDbgMissing", "WinDbg skip reason not updated");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.WinDbg, "CrashReportDialog_DetailWinDbgRun"))
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).State == CrashDumpAnalysisStepState.Active, "actual WinDbg work did not clear skip");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Native, "CrashReportDialog_DetailNativeSkip"))
+            && tracker.Get(CrashDumpAnalysisStage.Native).State == CrashDumpAnalysisStepState.Skipped, "native skip not recorded");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Managed, "CrashReportDialog_DetailManagedDisabled"))
+            && tracker.Get(CrashDumpAnalysisStage.Managed).State == CrashDumpAnalysisStepState.Skipped, "managed skip not recorded");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Formatting))
+            && tracker.Get(CrashDumpAnalysisStage.Native).State == CrashDumpAnalysisStepState.Skipped
+            && tracker.Get(CrashDumpAnalysisStage.Managed).State == CrashDumpAnalysisStepState.Skipped, "skip became completed");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Complete))
+            && tracker.Get(CrashDumpAnalysisStage.Formatting).State == CrashDumpAnalysisStepState.Completed
+            && tracker.Get(CrashDumpAnalysisStage.Complete).State == CrashDumpAnalysisStepState.Completed, "completion checklist state");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Complete)), "duplicate completion changed checklist");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Native, "CrashReportDialog_DetailNativeSkip")),
+            "stale native event accepted after completion");
+        tracker.Reset();
+        Check(tracker.CurrentStage is null && tracker.Get(CrashDumpAnalysisStage.Native).State == CrashDumpAnalysisStepState.Pending
+            && tracker.Get(CrashDumpAnalysisStage.Managed).SkipReason is null, "reset did not clear checklist");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Native, "CrashReportDialog_DetailNativeRun"))
+            && tracker.Get(CrashDumpAnalysisStage.Native).State == CrashDumpAnalysisStepState.Active, "native execution misclassified");
+        Check(tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Managed, "CrashReportDialog_DetailManagedCheck"))
+            && tracker.Get(CrashDumpAnalysisStage.Native).State == CrashDumpAnalysisStepState.Completed
+            && tracker.Get(CrashDumpAnalysisStage.Managed).State == CrashDumpAnalysisStepState.Active, "actual native/managed work misclassified");
+        Check(CrashDumpAnalysisStepTracker.GetSkipReason(CrashDumpAnalysisStage.Native, "CrashReportDialog_DetailManagedDisabled") is null,
+            "skip reason accepted for wrong stage");
+        Check(!tracker.Update(CrashDumpAnalysisProgress.For((CrashDumpAnalysisStage)99)), "invalid stage accepted");
+        tracker.Reset();
+        tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.WinDbg, "CrashReportDialog_DetailWinDbgMissing"));
+        tracker.Update(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Complete));
+        Check(tracker.Get(CrashDumpAnalysisStage.WinDbg).State == CrashDumpAnalysisStepState.Skipped
+            && tracker.Get(CrashDumpAnalysisStage.WinDbg).SkipReason == "CrashReportDialog_DetailWinDbgMissing", "WinDbg skip lost on completion");
     }
 
     private static void Debugger()

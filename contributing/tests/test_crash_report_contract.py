@@ -727,7 +727,7 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
     assert 'Task.WhenAll(stdoutTask, stderrTask)' in service and 'Task.WhenAll(outTask, errTask)' in service
     assert '_ = await stdoutTask' not in service
     assert 'Console.Out.WriteLine(CrashDumpProgressProtocol.Encode(value))' in service
-    for marker in ('ProgressBar', 'progressPercent', 'elapsedTimer', 'stageHistory', 'analysisProgress: new Progress',
+    for marker in ('ProgressBar', 'progressPercent', 'elapsedTimer', 'steps.Reset()', 'analysisProgress: new Progress',
                    'PickSavePathAsync', 'pendingFeedbackAttachmentPath = !string.IsNullOrWhiteSpace(sourceDumpPath)'):
         assert marker in dialog, marker
     for marker in ('GetSaveFilePath', 'SaveFileNameBox_OnKeyDown', 'SaveFileNameBox_OnTextChanged',
@@ -809,6 +809,10 @@ def test_live_symbol_progress_and_picker_bounds_contract():
     service = read('GlassSettings/Services/CrashDumpReportService.cs')
     download = read('GlassSettings/Services/GlassSymbolDownloadService.cs')
     dialog = read('GlassSettings/Services/CrashDumpReportDialogService.cs')
+    checklist = read('GlassSettings/Controls/CrashDumpAnalysisSteps.cs')
+    tracker = read('GlassSettings/Services/CrashDumpAnalysisStepTracker.cs')
+    harness = read('contributing/tests/crash-symbol-progress-harness/Program.cs')
+    harness_project = read('contributing/tests/crash-symbol-progress-harness/CrashSymbolProgressHarness.csproj')
     interop = read('GlassSettings/Services/NativeHostInterop.CrashDump.cs')
     native = read('GlassSettings/Native/CrashDumpNative.cpp')
     header = read('GlassSettings/Native/NativeHost.h')
@@ -845,10 +849,22 @@ def test_live_symbol_progress_and_picker_bounds_contract():
     for marker in ('ReadCdbOutputAsync', 'progress.ReportCdbLine(line)', 'new CrashDumpDebuggerProgress',
                    'nativeProgress.ReportNative', 'options.AllowSymbolDownload,', 'progress).ConfigureAwait(false)'):
         assert marker in service, marker
-    for marker in ('transferPanel', 'transferBar', 'transferBytes', 'transferPercent', 'historyScroll',
-                   'AutomationProperties.SetLiveSetting(progressDetail', 'stageHistory.Count > 6',
-                   'progress.Stage < lastStage.Value', 'Math.Max(lastProgress', 'ResetTransfer()', 'historyScroll.ChangeView'):
+    for marker in ('transferPanel', 'transferBar', 'transferBytes', 'transferPercent', 'Grid.SetColumn(transferPanel, 2)',
+                   'Width = 52', 'AutomationProperties.SetLiveSetting(progressDetail', 'MaxLines = 1', 'steps.Update(progress)',
+                   'steps.Reset()', 'progress.Stage < lastStage.Value', 'Math.Max(lastProgress', 'ResetTransfer()',
+                   'CompletionDwellMs = 450', 'Task.Delay(CompletionDwellMs, ct)', 'CrashReportDialog_SymbolTransferUnknown'):
         assert marker in dialog, marker
+    for obsolete in ('stageHistory', 'progressHistory', 'historyScroll', 'CrashReportDialog_Activity'):
+        assert obsolete not in dialog, obsolete
+    assert dialog.index('Task.Delay(CompletionDwellMs, ct)') < dialog.index('progressPanel.Visibility = Visibility.Collapsed', dialog.index('async Task RunAnalysisAsync'))
+    for marker in ('CrashDumpAnalysisStepTracker.Count', 'Root.Loaded', 'StrokeDashOffset', 'CompositeTransform', 'BackEase',
+                   'ExpanderBodyTransition.ShouldAnimate()', 'AutomationProperties.SetName(Root', 'CrashReportDialog_StateSkipped',
+                   'new DoubleCollection', 'CrashDumpAnalysisStepState.Skipped'):
+        assert marker in checklist, marker
+    for marker in ('CurrentStage', 'GetSkipReason', 'CrashReportDialog_DetailWinDbgDisabled', 'CrashReportDialog_DetailWinDbgMissing',
+                   'CrashReportDialog_DetailNativeSkip', 'CrashReportDialog_DetailManagedDisabled', 'Reset()'):
+        assert marker in tracker, marker
+    assert 'Checklist();' in harness and 'CrashDumpAnalysisStepTracker.cs' in harness_project
     for marker in ('GlassSettings_AnalyzeCrashDumpV1', 'GlassSettings_AnalyzeCrashDumpV2', 'GC.KeepAlive(callback)',
                    'int.MaxValue', 'Marshal.PtrToStringUni', 'catch (EntryPointNotFoundException)'):
         assert marker in interop, marker
@@ -872,21 +888,25 @@ def test_live_symbol_progress_and_picker_bounds_contract():
         tree = ET.parse(ROOT / f'GlassSettings/Strings/{lang}/Resources.resw')
         resources[lang] = {node.attrib['name']: node.findtext('value') for node in tree.getroot().findall('data')}
         keys = resources[lang]
-        for key in ('CrashReportDialog_Activity', 'CrashReportDialog_SymbolTransferTitle', 'CrashReportDialog_SymbolTransferBytes',
+        assert 'CrashReportDialog_Activity' not in keys
+        for key in ('CrashReportDialog_Steps', 'CrashReportDialog_StatePending', 'CrashReportDialog_StateActive',
+                    'CrashReportDialog_StateCompleted', 'CrashReportDialog_StateSkipped', 'CrashReportDialog_SymbolTransferUnknown',
+                    'CrashReportDialog_SymbolTransferTitle', 'CrashReportDialog_SymbolTransferBytes',
                     'CrashReportDialog_SymbolTransferWaiting', 'CrashReportDialog_SymbolTransferPercentOnly', 'CrashReportDialog_SymbolTransferBytesOnly',
                     'CrashReportDialog_SymbolCacheCheck', 'CrashReportDialog_SymbolCached', 'CrashReportDialog_SymbolDownload',
                     'CrashReportDialog_SymbolVerify', 'CrashReportDialog_SymbolExtract', 'CrashReportDialog_SymbolDebuggerDownload',
                     'CrashReportDialog_SymbolNativeModules'):
             assert key in keys and keys[key], (lang, key)
         assert 'JSON' not in keys['CrashReportDialog_StepFormatting']
+        assert '{0}' not in keys['CrashReportDialog_Analyzing']
         assert '{0}' in keys['CrashReportDialog_SymbolDownload']
         assert '{0}' in keys['CrashReportDialog_SymbolTransferBytes'] and '{1}' in keys['CrashReportDialog_SymbolTransferBytes']
-    for prefix in ('CrashReportDialog_Symbol', 'CrashReportDialog_DetailWinDbg'):
+    for prefix in ('CrashReportDialog_Symbol', 'CrashReportDialog_DetailWinDbg', 'CrashReportDialog_State'):
         assert {key for key in resources['en-US'] if key.startswith(prefix)} == {key for key in resources['ru-RU'] if key.startswith(prefix)}
     assert (ROOT / 'contributing/tests/crash-symbol-progress-harness/Program.cs').exists()
     if shutil.which('dotnet'):
         subprocess.run(['dotnet', 'run', '--project', 'contributing/tests/crash-symbol-progress-harness/CrashSymbolProgressHarness.csproj'], cwd=ROOT, check=True)
-    print('PASS: live symbol progress, transfer, native ABI, localization and 900x560 picker contracts')
+    print('PASS: live symbol progress, checklist, transfer, native ABI, localization and 900x560 picker contracts')
 
 
 def test_windbg_notice_policy_contract():
