@@ -18,6 +18,8 @@ Analysis runs in an isolated `GlassSettings.exe --analyze-dump` worker when the 
 
 The WinDbg permission controls whether installed cdb is used; analysis does not silently install it. When cdb is unavailable or provides no physical stack, the native DbgHelp fallback runs. With extended context, it also runs when cdb returns fewer than four physical frames or the process is not x64. CLR diagnostics (`.loadby sos coreclr`/`clr`, `!pe`, `!clrstack`, `kP 128`) are requested only when CLR evidence exists and extended context is enabled. The managed sidecar is read separately. Unavailable SOS/DAC output is reported, not interpreted as proof of a managed root cause.
 
+An [interactive HTML design preview](previews/crash-report-dialog/index.html) compares two proposed layouts for the analysis dialog. It is a review tool only and does not change the production WinUI dialog; see its [instructions](previews/crash-report-dialog/README.md).
+
 ## Evidence and saved files
 
 The text report distinguishes physical frames, inline frames, raw candidates, fallback reasons, capture provenance, and ownership confidence. The summary includes WinDbg/native frame counts when available, raw-candidate count, and module-symbol status counts; these remain in the text report without a JSON companion. Module-symbol evidence distinguishes `matched` (exact PDB GUID/Age), `mismatch`, `missing`, `named-only` (debugger text without a verified local match), and `not-requested`. A module in the stack or loaded in the process is not proof of fault ownership. The absence of the Glass stream is distinct from an invalid stream or an unreadable stream directory.
