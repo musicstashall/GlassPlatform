@@ -4,7 +4,7 @@
 
 The parent setting **Crash reports** gates generation. Its first opt-in initializes missing child values to `true`: WinDbg permission, symbol permission, automatic reports, system information, module lists, extended context, and user-path redaction. An explicit `false` value is preserved. The native host auto-report watcher also defaults a missing auto-report value to enabled only after the parent is enabled. The registry defaults and native watcher must not diverge.
 
-The host and Settings use separate folders: `%LOCALAPPDATA%\GlassPlatform\Crashes` for platform dumps and `%LOCALAPPDATA%\GlassPlatform\Reports` for generated reports. The system WER folder is `%LOCALAPPDATA%\CrashDumps`. The report log enumerates `*.report.txt`; arbitrary save locations are not added to that log.
+The host and Settings use separate folders: `%LOCALAPPDATA%\GlassPlatform\Crashes` for platform dumps and `%LOCALAPPDATA%\GlassPlatform\Reports` for generated reports. The system WER folder is `%LOCALAPPDATA%\CrashDumps`. The report log enumerates `*.report.txt`; arbitrary save locations are not added to that log. On Processes, **Show in folder** opens Explorer with the selected report highlighted, just like the minidump lists; it does nothing if the file no longer exists.
 
 ## WinDbg and progress
 

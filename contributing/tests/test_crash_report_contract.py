@@ -245,12 +245,27 @@ def test_source_contracts():
     assert "ResolveReportsFolder()" in host_cpp
 
     report_table = (ROOT / "GlassSettings/Controls/CrashReportTable.xaml.cs").read_text(encoding="utf-8")
+    assert "public event EventHandler<CrashReportEntry>? ShowInFolderRequested;" in report_table
+    assert "showInFolderItem.Click += (_, _) => ShowInFolderRequested?.Invoke(this, entry);" in report_table
     idx_open = report_table.index("flyout.Items.Add(openItem);")
     idx_send = report_table.index("flyout.Items.Add(sendItem);")
+    idx_folder = report_table.index("flyout.Items.Add(showInFolderItem);")
     idx_ignore = report_table.index("flyout.Items.Add(ignoreItem);")
     idx_sep = report_table.index("flyout.Items.Add(new MenuFlyoutSeparator());")
     idx_del = report_table.index("flyout.Items.Add(deleteItem);")
-    assert idx_open < idx_send < idx_ignore < idx_sep < idx_del
+    assert idx_open < idx_send < idx_folder < idx_ignore < idx_sep < idx_del
+    for source in (table, report_table):
+        folder_item = source.split("var showInFolderItem = new MenuFlyoutItem", 1)[1].split("var ignoreItem", 1)[0]
+        assert 'GlassSettingsResources.Get("Crashes_ShowInFolder")' in folder_item
+        assert r'Glyph = "\uE838"' in folder_item
+    processes = (ROOT / "GlassSettings/Pages/ProcessesPage.xaml.cs").read_text(encoding="utf-8")
+    for name in ("PlatformCrashesTable", "SystemCrashesTable", "CrashReportsTable"):
+        assert f"{name}.ShowInFolderRequested += (_, entry) => ShowFileInFolder(entry.FullPath);" in processes
+    folder_handler = processes.split("private static void ShowFileInFolder(string filePath)", 1)[1].split("private void DeleteCrashDump", 1)[0]
+    assert "string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)" in folder_handler
+    assert 'Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\\"{filePath}\\"")' in folder_handler
+    assert "UseShellExecute = true" in folder_handler
+    assert "CompanionDumpPath" not in folder_handler
     proc_xaml = (ROOT / "GlassSettings/Pages/ProcessesPage.xaml").read_text(encoding="utf-8")
     assert 'x:Name="CrashReportsExpander"' in proc_xaml
     assert 'x:Name="CrashReportsTable"' in proc_xaml
@@ -379,6 +394,8 @@ def test_source_contracts():
 
     ru = load_resw(ROOT / "GlassSettings/Strings/ru-RU/Resources.resw")
     en = load_resw(ROOT / "GlassSettings/Strings/en-US/Resources.resw")
+    assert ru["Crashes_ShowInFolder"] == "Показать в папке"
+    assert en["Crashes_ShowInFolder"] == "Show in folder"
     assert "Microsoft" in ru["System_CrashReportAllowSymbols"] and "GlassPlatform" in ru["System_CrashReportAllowSymbols"]
     assert "Microsoft" in en["System_CrashReportAllowSymbols"] and "GlassPlatform" in en["System_CrashReportAllowSymbols"]
     new_keys = [k for k in ru if k.startswith((
