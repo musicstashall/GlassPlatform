@@ -47,7 +47,7 @@ namespace GlassSettings.Services
         {
             var headers = response.Content.Headers;
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
-                return PrepareUnsatisfiedRange(headers.ContentRange);
+                return PrepareUnsatisfiedRange(response);
 
             if (response.StatusCode != HttpStatusCode.OK && response.StatusCode != HttpStatusCode.PartialContent)
             {
@@ -149,8 +149,12 @@ namespace GlassSettings.Services
             return Downloaded == 0 ? ResponseAction.Full : ResponseAction.Resume;
         }
 
-        private ResponseAction PrepareUnsatisfiedRange(ContentRangeHeaderValue range)
+        private ResponseAction PrepareUnsatisfiedRange(HttpResponseMessage response)
         {
+            var range = response.Content.Headers.ContentRange;
+            if (Downloaded > 0 && ValidatorsConflict(response))
+                Restart("WinDbg package changed before the download could complete.");
+
             if (range != null)
             {
                 if (!IsByteRange(range) || range.From.HasValue || range.To.HasValue)

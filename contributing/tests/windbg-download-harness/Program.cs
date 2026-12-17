@@ -204,6 +204,27 @@ internal static class Program
         Check(error.Message.Contains("without confirming"), "416 without any known total completed empty download");
 
         state = new WinDbgBundleDownloadState();
+        state.PrepareResponse(Full(4, "\"old\""));
+        await state.CopyAsync(new MemoryStream(Bytes("abcd")), new MemoryStream(), CancellationToken.None, null, null);
+        error = Throws<IOException>(() => state.PrepareResponse(Unsatisfied(4, "\"new\"")));
+        Check(error.Message.Contains("package changed") && state.Downloaded == 0 && state.ETag == null,
+            "416 accepted a changed ETag for an equal-length package");
+
+        state = new WinDbgBundleDownloadState();
+        var oldDate = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        state.PrepareResponse(Full(4, null, oldDate));
+        await state.CopyAsync(new MemoryStream(Bytes("abcd")), new MemoryStream(), CancellationToken.None, null, null);
+        error = Throws<IOException>(() => state.PrepareResponse(Unsatisfied(null, null, oldDate.AddDays(1))));
+        Check(error.Message.Contains("package changed") && state.Downloaded == 0 && state.LastModified == null,
+            "416 accepted changed Last-Modified without a range header");
+
+        state = new WinDbgBundleDownloadState();
+        state.PrepareResponse(Full(4, "\"same\"", oldDate));
+        await state.CopyAsync(new MemoryStream(Bytes("abcd")), new MemoryStream(), CancellationToken.None, null, null);
+        Check(state.PrepareResponse(Unsatisfied(4, "\"same\"", oldDate)) == WinDbgBundleDownloadState.ResponseAction.Complete,
+            "416 rejected matching validators for a complete file");
+
+        state = new WinDbgBundleDownloadState();
         var cap = Throws<InvalidOperationException>(() => state.PrepareResponse(Unsatisfied(WinDbgBundleDownloadState.MaxBundleSizeBytes + 1)));
         Check(cap.Message.Contains("safety limit"), "416 oversized advertised total was not guarded");
     }
@@ -286,11 +307,15 @@ internal static class Program
         return response;
     }
 
-    private static HttpResponseMessage Unsatisfied(long? total)
+    private static HttpResponseMessage Unsatisfied(long? total, string etag = null, DateTimeOffset? modified = null)
     {
         var response = new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable) { Content = new UnknownContent() };
         if (total.HasValue)
             response.Content.Headers.ContentRange = new ContentRangeHeaderValue(total.Value);
+        if (etag != null)
+            response.Headers.ETag = new EntityTagHeaderValue(etag);
+        if (modified.HasValue)
+            response.Content.Headers.LastModified = modified.Value;
         return response;
     }
 

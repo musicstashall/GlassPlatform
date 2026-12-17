@@ -78,6 +78,18 @@ class WinDbgInstallerContractTests(unittest.TestCase):
         self.assertIn('ETag.ToString(), currentEtag.ToString()', state)
         self.assertIn('LastModified.Value != currentModified.Value', state)
 
+    def test_unsatisfied_range_rechecks_representation_before_completion(self):
+        state = read(STATE)
+        harness = read(HARNESS.parent / 'Program.cs')
+        self.assertIn('return PrepareUnsatisfiedRange(response)', state)
+        self.assertIn('private ResponseAction PrepareUnsatisfiedRange(HttpResponseMessage response)', state)
+        method = state.split('private ResponseAction PrepareUnsatisfiedRange', 1)[1].split('private void CaptureValidators', 1)[0]
+        self.assertIn('if (Downloaded > 0 && ValidatorsConflict(response))', method)
+        self.assertIn('Restart("WinDbg package changed before the download could complete.")', method)
+        self.assertLess(method.index('ValidatorsConflict'), method.index('return ResponseAction.Complete'))
+        self.assertIn('Unsatisfied(4, "\\"new\\"")', harness)
+        self.assertIn('Unsatisfied(null, null, oldDate.AddDays(1))', harness)
+
     def test_trusted_manifest_redirects_and_signature_are_unchanged(self):
         service = read(SERVICE)
         self.assertIn('https://aka.ms/windbg/download', service)
