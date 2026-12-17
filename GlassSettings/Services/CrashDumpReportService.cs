@@ -68,6 +68,12 @@ public static class CrashDumpReportService
     private static readonly Regex CdbNamedSymbolRegex = new(
         @"(?:^|[ \t:])(?<module>[A-Za-z_][A-Za-z0-9_.-]*)!(?<symbol>[^ \t\r\n:]+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex CdbGlassCrashSymbolRegex = new(
+        @"(?:^|[ \t:])GlassCompat(?:\.dll)?!(?:`anonymous namespace'::|[^ \t()]*::)*(?<symbol>GlassVectoredDumpHandler|ExplorerCrashGuardFilter|TryWriteProcessMiniDump|BuildCrashSnapshot|TryReadSlotForPid|FindSlotByPid)(?=[+( \t]|$)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex NativeGlassCrashSymbolRegex = new(
+        @"(?:^|::)(?<symbol>GlassVectoredDumpHandler|ExplorerCrashGuardFilter|TryWriteProcessMiniDump|BuildCrashSnapshot|TryReadSlotForPid|FindSlotByPid)(?=[+( \t]|$)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Запускает изолированный анализ дампа в отдельном процессе <c>GlassSettings.exe --analyze-dump</c>.
@@ -1012,12 +1018,9 @@ public static class CrashDumpReportService
             }
         }
 
-        var captureSite = meta.GlassSnapshot?.CaptureSite switch
-        {
-            1 => "GlassCompat VEH",
-            2 => "GlassCompat UEF",
-            _ => "WER / external"
-        };
+        var crashGuardStack = CollectCrashGuardStackEvidence(cdb, native);
+        var captureSite = DescribeCaptureSite(meta.GlassSnapshot?.CaptureSite, crashGuardStack);
+        var crashGuardPattern = DescribeCrashGuardStackPattern(crashGuardStack);
 
         var likelyOwner = ComputeLikelyOwner(faultingMod, glassInStack, loadedGlassMods, unloadedGlassMods);
 
@@ -1052,6 +1055,8 @@ public static class CrashDumpReportService
         sb.AppendLine($"GlassLoadedInProcess: {(loadedGlassMods.Count > 0 ? "yes (" + string.Join(", ", loadedGlassMods) + ")" : "no")}");
         sb.AppendLine($"GlassUnloadedRecently: {(unloadedGlassMods.Count > 0 ? string.Join(", ", unloadedGlassMods) : "none")}");
         sb.AppendLine($"CaptureSite: {captureSite}");
+        if (crashGuardPattern is not null)
+            sb.AppendLine($"CrashGuardStackPattern: {crashGuardPattern}");
         sb.AppendLine($"LikelyOwner: {likelyOwner}");
 
         if (options.IncludeSystemInfo)
@@ -1314,6 +1319,90 @@ public static class CrashDumpReportService
         if (rva.Length > 0)
             parts.Add(rva);
         return $"{mod.BaseName} ({kind})" + (parts.Count > 0 ? $" [{string.Join(", ", parts)}]" : string.Empty);
+    }
+
+    private sealed class CrashGuardStackEvidence
+    {
+        public int VehHandlers { get; private set; }
+        public int UefHandlers { get; private set; }
+        public int DumpWriters { get; private set; }
+        public int Snapshots { get; private set; }
+        public int MapReaders { get; private set; }
+        public int MapSearches { get; private set; }
+
+        public bool HasSymbols => VehHandlers + UefHandlers + DumpWriters + Snapshots + MapReaders + MapSearches > 0;
+
+        public void Observe(string symbol)
+        {
+            switch (symbol.ToLowerInvariant())
+            {
+                case "glassvectoreddumphandler": ++VehHandlers; break;
+                case "explorercrashguardfilter": ++UefHandlers; break;
+                case "trywriteprocessminidump": ++DumpWriters; break;
+                case "buildcrashsnapshot": ++Snapshots; break;
+                case "tryreadslotforpid": ++MapReaders; break;
+                case "findslotbypid": ++MapSearches; break;
+            }
+        }
+    }
+
+    private static CrashGuardStackEvidence CollectCrashGuardStackEvidence(CdbAnalysisData? cdb, NativeAnalysisData? native)
+    {
+        var evidence = new CrashGuardStackEvidence();
+        if (cdb is { StackFrameCount: > 0 })
+        {
+            foreach (var line in cdb.FaultingStackLines.Where(IsCdbStackFrame))
+            {
+                var match = CdbGlassCrashSymbolRegex.Match(line);
+                if (match.Success)
+                    evidence.Observe(match.Groups["symbol"].Value);
+            }
+        }
+        if (!evidence.HasSymbols && native is { FaultingStack.Count: > 0 })
+        {
+            foreach (var frame in native.FaultingStack)
+            {
+                if (!string.Equals(frame.Module, "GlassCompat", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(frame.Module, "GlassCompat.dll", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var match = NativeGlassCrashSymbolRegex.Match(frame.Symbol);
+                if (match.Success)
+                    evidence.Observe(match.Groups["symbol"].Value);
+            }
+        }
+        return evidence;
+    }
+
+    private static string DescribeCaptureSite(uint? snapshotSite, CrashGuardStackEvidence stack)
+    {
+        if (snapshotSite is 1)
+            return "GlassCompat VEH";
+        if (snapshotSite is 2)
+            return "GlassCompat UEF";
+        if (stack.VehHandlers > 0 && stack.UefHandlers > 0)
+            return "GlassCompat VEH / UEF (handlers visible in faulting stack; original capture source unknown)";
+        if (stack.VehHandlers > 0)
+            return "GlassCompat VEH (inferred from faulting stack; original capture source unknown)";
+        if (stack.UefHandlers > 0)
+            return "GlassCompat UEF (inferred from faulting stack; original capture source unknown)";
+        return "unknown (no Glass capture site; WER/external not verified)";
+    }
+
+    private static string? DescribeCrashGuardStackPattern(CrashGuardStackEvidence stack)
+    {
+        string path;
+        if (stack.VehHandlers >= 2 && stack.DumpWriters >= 2)
+            path = "repeated GlassCompat VEH handler / dump writer";
+        else if (stack.UefHandlers >= 2 && stack.DumpWriters >= 2)
+            path = "repeated GlassCompat UEF handler / dump writer";
+        else if (stack.DumpWriters >= 2 && (stack.Snapshots >= 2 || stack.MapReaders >= 2))
+            path = "repeated GlassCompat dump writer / snapshot path";
+        else
+            return null;
+
+        return $"{path} (handler={stack.VehHandlers + stack.UefHandlers}, writer={stack.DumpWriters}, " +
+               $"snapshot={stack.Snapshots}, mapRead={stack.MapReaders}, mapSearch={stack.MapSearches}); " +
+               "possible re-entry; original trigger not determined";
     }
 
     private static string ComputeLikelyOwner(

@@ -434,7 +434,7 @@ def _build_synthetic_pdb(
 # Synthetic Windows Minidump (`MDMP`) Builder
 # ---------------------------------------------------------------------------
 
-def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
+def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int, *, capture_site: Optional[int] = 1) -> bytes:
     """
     Build a minimal valid x64 `MDMP` minidump with:
       - SystemInfoStream (x64, Windows 10.0.26100)
@@ -523,7 +523,7 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
         4242,  # pid
         777,  # tid
         0xC0000005,  # exceptionCode
-        1,  # CaptureSiteVeh
+        capture_site if capture_site is not None else 0,  # CaptureSiteVeh by default
         gc_base + 0x1034,  # exceptionAddress
         1,  # faultGlassMask
         3,  # glassLoadedMask
@@ -546,8 +546,9 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
         *([0] * 19),
     )
     assert len(snap) == 256
-    rva, sz = _append(snap)
-    dirs.append((rcr.GLASS_CRASH_USER_STREAM, sz, rva))
+    if capture_site is not None:
+        rva, sz = _append(snap)
+        dirs.append((rcr.GLASS_CRASH_USER_STREAM, sz, rva))
 
     # Stream Directory
     dir_rva = len(buf)
@@ -760,6 +761,90 @@ class ResolveCrashReportTests(unittest.TestCase):
             )
             self.assertIn("WndCompat.dll!GlassCore::CoreHooks::HandleEvent+0x8", text_out)
 
+    def test_named_cdb_frames_use_own_pc_and_inline_parent_address(self) -> None:
+        guid = uuid.UUID("12345678-1234-5678-90ab-cdef01234567")
+        rsds = guid.hex.upper() + "1"
+        base = 0x00007FFA02D30000
+        lines = [
+            "[SUMMARY]",
+            f"Exception: 0xC0000005 (STATUS_ACCESS_VIOLATION) at 0x{base + 0x48C7:016X}",
+            "[EXCEPTION_AND_REGISTERS]",
+            f"ExceptionAddress: 0x{base + 0x48C7:016X}",
+            "[FAULTING_THREAD_STACK]",
+            "00000000`03a80f60 00007ffa`02d35028 GlassCompat!`anonymous namespace'::TryReadDumpFolderFromRegistryPath(+0x47",
+            "(Inline Function) --------`-------- GlassCompat!?A0x821aaba5::TryReadRegistryDumpRoot(void)+0x13",
+            "00000000`03a817d0 00007ffa`02d3579e GlassCompat!`anonymous namespace'::TryWriteProcessMiniDump(",
+            "00000000`03a84420 00007ffa`c70d3e46 GlassCompat!`anonymous namespace'::GlassVectoredDumpHandler(+0x16e",
+            "00000000`03a84460 00007ffa`c70d43a6 ntdll!RtlpCallVectoredHandlers+0xd6",
+            "00000000`03a844f0 00007ffa`c71c5b7e ntdll!RtlDispatchException+0x206",
+            "00000000`03a84740 00007ffa`02d5d1fe ntdll!KiUserExceptionDispatch+0x2e",
+            "(Inline Function) --------`-------- GlassCompat!Shared::InjectProcessMap::?A0x8a2380ac::FindSlotByPid(void)+0x1a",
+            "00000000`03a84ed0 00007ffa`02d34eab GlassCompat!Shared::InjectProcessMap::TryReadSlotForPid(",
+            "00000000`03a85070 00007ffa`02d35123 GlassCompat!`anonymous namespace'::BuildCrashSnapshot(",
+            "00000000`03a854d0 00007ffa`02d3579e GlassCompat!`anonymous namespace'::TryWriteProcessMiniDump(",
+            "00000000`03a88120 00007ffa`c70d3e46 ntdll!RtlpCallVectoredHandlers+0xd6",
+            "0a 00000000`03a88160 00007ffa`02d35028 GlassCompat!NotInThePreviousReturnModule+0x1",
+            "[GLASS_RELATED_THREADS]",
+            "00000000`03a88160 00007ffa`02d35028 GlassCompat!ShouldNotBeScanned+0x1",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=2.0.0.42 | base=0x{base:016X} | size=0xF0000 | ts=0x67000001 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        modules, stems = rcr.parse_report_modules(lines)
+        self.assertEqual(list(rcr._iter_line_rva_hits("GlassCompat!GlassCompat+0x1234", modules, stems)), [])
+        hits = rcr._named_stack_rva_hits(lines, modules, stems)
+        self.assertEqual({i: values[0][2] for i, values in hits.items()}, {
+            5: 0x48C7, 6: 0x5028, 7: 0x5028, 8: 0x579E,
+            12: 0x2D1FE, 13: 0x2D1FE, 14: 0x4EAB, 15: 0x5123,
+        })
+        self.assertNotIn(17, hits)  # The previous return belongs to ntdll, not GlassCompat.
+        self.assertNotIn(19, hits)  # Other threads are not a faulting-thread unwind.
+
+        # The physical frame's RetAddr is the next frame's PC, not its own; the
+        # top frame is special and uses the exception address (including x86).
+        x86 = [
+            "[FAULTING_THREAD_STACK]",
+            "00 0012ff28 77e66063 GlassCompat!Top+0x1",
+            "01 0012ff30 77e66064 GlassCompat!Next+0x1",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=1 | base=0x77E60000 | size=0x10000 | ts=0x1 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        modules, stems = rcr.parse_report_modules(x86)
+        self.assertEqual({i: values[0][2] for i, values in rcr._named_stack_rva_hits(x86, modules, stems).items()},
+                         {2: 0x6063})
+        x86.insert(0, "ExceptionAddress: 0x77E66060")
+        modules, stems = rcr.parse_report_modules(x86)
+        self.assertEqual({i: values[0][2] for i, values in rcr._named_stack_rva_hits(x86, modules, stems).items()},
+                         {2: 0x6060, 3: 0x6063})
+
+    def test_named_cdb_frames_are_resolved_against_exact_pdb(self) -> None:
+        guid = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        pdb_bytes = _build_synthetic_pdb(guid, age=1)
+        base = 0x00007FF810000000
+        rsds = guid.hex.upper() + "1"
+        lines = [
+            "[SUMMARY]",
+            f"Exception: 0xC0000005 at 0x{base + 0x1034:016X}",
+            "[FAULTING_THREAD_STACK]",
+            "00000000`0012ff28 00007ff8`10001014 GlassCompat!GlassCompat::CrashGuard::WriteDump+0x24",
+            "00000000`0012ff30 00007ff8`10001208 GlassCompat!GlassCompat::CrashGuard::WriteDump+0x4",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=2.0.0.42 | base=0x{base:016X} | size=0x50000 | ts=0x67000001 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            pdb_path = Path(td) / "GlassCompat.pdb"
+            pdb_path.write_bytes(pdb_bytes)
+            symbols = rcr.SymbolIndex()
+            symbols.add_path(pdb_path)
+            result = rcr.resolve_report(lines, symbols, "named.report.txt")
+            self.assertFalse(result["MissingGlassPdb"])
+            self.assertEqual(result["Matches"][0]["Status"], "MATCHED")
+            self.assertEqual(result["Matches"][0]["TotalRva"], 2)
+            self.assertEqual(result["Matches"][0]["Resolved"], 2)
+            self.assertIn("GuardHelper.h:42", result["AnnotatedLines"][3])
+            self.assertIn("CrashGuard.cpp:188", result["AnnotatedLines"][3])
+            self.assertIn("CrashGuard.cpp:175", result["AnnotatedLines"][4])
+            self.assertNotIn("GuardHelper.h:42", result["AnnotatedLines"][4])
+
     def test_undecorate_msvc_names(self) -> None:
         self.assertEqual(
             rcr.undecorate_msvc_name("?WriteDump@CrashGuard@GlassCompat@@YAXPEAU_EXCEPTION_POINTERS@@@Z"),
@@ -831,6 +916,18 @@ class ResolveCrashReportTests(unittest.TestCase):
             self.assertIn("GlassCompat::GuardHelper::CaptureMini+0x4", text)
             self.assertIn("GlassCompat::CrashGuard::WriteDump+0x4", text)
             self.assertIn("GlassCore::CoreHooks::HandleEvent+0x8", text)
+
+    def test_raw_minidump_unknown_capture_is_not_wer(self) -> None:
+        guid = uuid.UUID("deadbeef-1234-5678-90ab-cdef01234567")
+        with tempfile.TemporaryDirectory() as td:
+            for capture_site, expected in ((None, "no Glass snapshot"), (0, "Glass snapshot capture site is unknown")):
+                path = Path(td) / f"capture-{capture_site}.dmp"
+                path.write_bytes(_build_synthetic_minidump(guid, age=1, capture_site=capture_site))
+                lines = rcr.inspect_minidump_to_report_lines(path)
+                capture = next(line for line in lines if line.startswith("CaptureSite:"))
+                self.assertIn(expected, capture)
+                self.assertIn("WER/external not verified", capture)
+                self.assertNotIn("WER / external", capture)
 
     def test_detect_report_arches(self) -> None:
         self.assertEqual(

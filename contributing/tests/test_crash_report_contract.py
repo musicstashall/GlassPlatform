@@ -567,6 +567,50 @@ def test_cdb_evidence_and_report_text_contract():
     print('PASS: cdb named Glass evidence, inline frames, stack warning, line endings and excerpt contract')
 
 
+def test_crash_guard_capture_and_reentry_contract():
+    source = (ROOT / 'GlassSettings/Services/CrashDumpReportService.cs').read_text(encoding='utf-8')
+
+    def regex(name):
+        match = re.search(name + r' = new\(\s*@"([^"]*)"', source)
+        assert match, name
+        pattern = re.sub(r'\(\?<([A-Za-z_]\w*)>', r'(?P<\1>', match.group(1))
+        return re.compile(pattern, re.IGNORECASE)
+
+    cdb = regex('CdbGlassCrashSymbolRegex')
+    native = regex('NativeGlassCrashSymbolRegex')
+    lines = [
+        ("00000000`03a84420 00007ffa`c70d3e46 GlassCompat!`anonymous namespace'::GlassVectoredDumpHandler(", 'GlassVectoredDumpHandler'),
+        ("00000000`03a817d0 00007ffa`02d3579e GlassCompat!`anonymous namespace'::TryWriteProcessMiniDump(", 'TryWriteProcessMiniDump'),
+        ("00000000`03a85070 00007ffa`02d35123 GlassCompat!`anonymous namespace'::BuildCrashSnapshot(", 'BuildCrashSnapshot'),
+        ("00000000`03a84ed0 00007ffa`02d34eab GlassCompat!Shared::InjectProcessMap::TryReadSlotForPid(", 'TryReadSlotForPid'),
+        ("(Inline Function) --------`-------- GlassCompat!Shared::InjectProcessMap::?A0x8a2380ac::FindSlotByPid(void)+0x1a", 'FindSlotByPid'),
+        ("00000000`03a84ed0 00007ffa`02d34eab GlassCompat.dll!ExplorerCrashGuardFilter+0x1", 'ExplorerCrashGuardFilter'),
+    ]
+    for line, expected in lines:
+        match = cdb.search(line)
+        assert match and match.group('symbol') == expected, line
+    for line in ("WndCompat!GlassVectoredDumpHandler+0x1", "GlassCompat!GlassVectoredDumpHandlerWrapper+0x1",
+                 "GlassCompat!TryReadSlotForPidExtra+0x1", "ntdll!RtlDispatchException+0x206"):
+        assert not cdb.search(line), line
+    assert native.search('GlassCompat::CrashGuard::TryWriteProcessMiniDump').group('symbol') == 'TryWriteProcessMiniDump'
+    assert not native.search('GlassCompat::CrashGuard::TryWriteProcessMiniDumpExtra')
+
+    assert 'var crashGuardStack = CollectCrashGuardStackEvidence(cdb, native);' in source
+    assert 'var captureSite = DescribeCaptureSite(meta.GlassSnapshot?.CaptureSite, crashGuardStack);' in source
+    assert 'if (snapshotSite is 1)' in source and 'if (snapshotSite is 2)' in source
+    assert 'stack.VehHandlers > 0' in source and 'stack.UefHandlers > 0' in source
+    assert 'inferred from faulting stack; original capture source unknown' in source
+    assert 'unknown (no Glass capture site; WER/external not verified)' in source
+    assert 'WER / external' not in source
+    assert 'stack.VehHandlers >= 2 && stack.DumpWriters >= 2' in source
+    assert 'stack.UefHandlers >= 2 && stack.DumpWriters >= 2' in source
+    assert 'possible re-entry; original trigger not determined' in source
+    assert 'CrashGuardStackPattern:' in source
+    assert 'cdb.FaultingStackLines.Where(IsCdbStackFrame)' in source
+    assert '!evidence.HasSymbols && native is { FaultingStack.Count: > 0 }' in source
+    print('PASS: capture-site provenance and repeated CrashGuard stack evidence')
+
+
 def test_rsds_pdbid_formatting():
     """Compile and verify the exact RSDS GUID+Age -> SymSrv PdbId formatting byte-for-byte."""
     cpp = r'''
@@ -627,4 +671,5 @@ if __name__ == "__main__":
     test_symbol_archive_diagnostic_contract()
     test_pdb_magic_and_cache_identity_contract()
     test_cdb_evidence_and_report_text_contract()
+    test_crash_guard_capture_and_reentry_contract()
     test_source_contracts()
