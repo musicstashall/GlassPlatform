@@ -171,7 +171,7 @@ public static class CrashDumpReportService
 
             string stderr = string.Empty;
             try { stderr = (await stderrTask.ConfigureAwait(false)).Trim(); } catch { }
-            try { _ = await stdoutTask.ConfigureAwait(false); } catch { }
+            try { await stdoutTask.ConfigureAwait(false); } catch { }
 
             if (proc.ExitCode != 0 || !File.Exists(outReportPath))
             {

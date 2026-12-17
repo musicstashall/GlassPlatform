@@ -721,7 +721,10 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
         assert marker in progress, marker
     assert 'Crash report generation is disabled.' in service
     assert 'options.IncludeModules' in service and 'options.IncludeExtendedContext ? meta.GlassSnapshot?.Breadcrumbs' in service
-    assert 'ReadWorkerProgressAsync' in service and 'Console.Out.WriteLine(CrashDumpProgressProtocol.Encode(value))' in service
+    assert 'private static async Task ReadWorkerProgressAsync(' in service
+    assert 'try { await stdoutTask.ConfigureAwait(false); } catch { }' in service
+    assert '_ = await stdoutTask' not in service
+    assert 'Console.Out.WriteLine(CrashDumpProgressProtocol.Encode(value))' in service
     for marker in ('ProgressBar', 'progressPercent', 'elapsedTimer', 'stageHistory', 'analysisProgress: new Progress',
                    'PickSavePathAsync', 'pendingFeedbackAttachmentPath = !string.IsNullOrWhiteSpace(sourceDumpPath)'):
         assert marker in dialog, marker
