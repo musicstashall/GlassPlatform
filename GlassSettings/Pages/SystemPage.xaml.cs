@@ -24,6 +24,7 @@ public sealed partial class SystemPage : Page
     private bool _shellSuppress;
     private bool _updateNoticeSubscribed;
     private bool _backupNoticeActive;
+    private bool _winDbgNoticeActive;
 
     public SystemPage()
     {
@@ -83,12 +84,19 @@ public sealed partial class SystemPage : Page
                 await OpenGlassDwmGuardService.ReinstateAndLaunchAsync();
                 return;
             }
-            if (!_backupNoticeActive) await ProductUpdateCoordinator.OpenVisibleUpdateDownloadAsync();
+            if (_backupNoticeActive) return;
+            if (_winDbgNoticeActive)
+            {
+                await InstallCrashReportWinDbgAsync();
+                return;
+            }
+            await ProductUpdateCoordinator.OpenVisibleUpdateDownloadAsync();
         };
         PageShell.PageNoticeStack.ActionNotice.DismissRequested += (_, _) =>
         {
             if (_guardNoticeActive) { _guardNoticeActive = false; OpenGlassDwmGuardService.DismissNotice(); return; }
-            if (_backupNoticeActive) { _backupNoticeActive = false; return; }
+            if (_backupNoticeActive) { _backupNoticeActive = false; DispatcherQueue.TryEnqueue(RefreshUpdateNotice); return; }
+            if (_winDbgNoticeActive) return;
             ProductUpdateCoordinator.DismissVisibleUpdateNotice();
         };
 
@@ -126,6 +134,7 @@ public sealed partial class SystemPage : Page
 
     private void RefreshAfterShellNavigation()
     {
+        if (!IsLoaded) return;
         ApplyOpenGlassUiVisibility();
         RefreshShellRow();
         RefreshOpenGlassRowSubtitle();
@@ -140,6 +149,8 @@ public sealed partial class SystemPage : Page
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         DetachCrashReportWinDbgState();
+        if (_backupNoticeActive && PageShell.PageNoticeStack.ActionNotice.Severity == SettingsNoticeSeverity.Success)
+            _backupNoticeActive = false;
         if (!_updateNoticeSubscribed)
             return;
 
@@ -183,10 +194,14 @@ public sealed partial class SystemPage : Page
 
     private async Task ShowBackupNoticeAsync(SettingsNoticeSeverity severity, string message)
     {
-        _backupNoticeActive = severity == SettingsNoticeSeverity.Error;
+        if (!IsLoaded) return;
+        _backupNoticeActive = true;
+        _guardNoticeActive = false;
+        _winDbgNoticeActive = false;
         var stack = PageShell.PageNoticeStack;
         var strip = stack.ActionNotice;
         strip.AllowDismiss = true;
+        strip.AllowMirrorDismiss = true;
         strip.ShowSaveButton = false;
         strip.ShowActionButton = false;
         if (strip.IsVisuallyOpen)
@@ -198,7 +213,7 @@ public sealed partial class SystemPage : Page
             new SettingsNoticeCoordinator.NoticePresentRequest
             {
                 Strip = strip, Severity = severity, Message = message,
-                ShowSave = false, ShowAction = false, Animate = true
+                ShowSave = false, ShowAction = false, AllowDismiss = true, AllowMirrorDismiss = true, Animate = true
             });
     }
 
@@ -343,7 +358,8 @@ public sealed partial class SystemPage : Page
 
     private async void RefreshUpdateNotice()
     {
-        if (_backupNoticeActive) return;
+        if (!IsLoaded || _backupNoticeActive) return;
+        _winDbgNoticeActive = false;
         // «Сторож» падений DWM: приоритетнее уведомлений об обновлении — это безопасность сеанса.
         if (OpenGlassUiPolicy.IsFeatureExposedInUi() && OpenGlassDwmGuardService.ShouldShowNotice())
         {
@@ -403,6 +419,20 @@ public sealed partial class SystemPage : Page
                     SecureUxThemeMsiService.TryReadInstalledVersion() ?? "—"),
                 GlassSettingsResources.Get("System_SecureUxThemeUpdateAction"),
                 animate: !PageShell.PageNoticeStack.ActionNotice.IsVisuallyOpen);
+            return;
+        }
+
+        if (CrashReportWinDbgState.ShouldShowNotice())
+        {
+            _winDbgNoticeActive = true;
+            await PageShell.PageNoticeStack.ShowActionNoticeAsync(
+                SettingsNoticeSeverity.Warning,
+                GlassSettingsResources.Get("System_CrashReportWinDbgNotice"),
+                GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction"),
+                animate: !PageShell.PageNoticeStack.ActionNotice.IsVisuallyOpen,
+                actionEnabled: !CrashReportWinDbgState.IsInstalling,
+                allowDismiss: false,
+                allowMirrorDismiss: false);
             return;
         }
 

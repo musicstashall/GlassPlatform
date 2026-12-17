@@ -724,6 +724,21 @@ public sealed partial class MainWindow : Window
 
     internal bool IsTopNoticeMirrorOpen => WindowTopNoticeColumn.Visibility == Visibility.Visible;
 
+    internal void SyncTopNoticeMirrorStates(IReadOnlyList<TopNoticeMirrorStripSpec> specs)
+    {
+        foreach (var strip in _mirrorStrips)
+        {
+            if (strip.Tag is not SettingsUnsavedNoticeStrip source)
+                continue;
+            var spec = specs.FirstOrDefault(item => ReferenceEquals(item.SourceStrip, source));
+            if (spec is null)
+                continue;
+            strip.IsSaveEnabled = spec.SaveEnabled;
+            strip.IsActionEnabled = spec.ActionEnabled;
+            strip.AllowDismiss = spec.AllowDismiss;
+        }
+    }
+
     internal void SyncTopNoticeMirrorSaveEnabled(bool enabled)
     {
         foreach (var strip in _mirrorStrips)
@@ -829,7 +844,7 @@ public sealed partial class MainWindow : Window
         {
             var strip = new SettingsUnsavedNoticeStrip
             {
-                AllowDismiss = true,
+                AllowDismiss = spec.AllowDismiss,
                 FloatingOverlayChrome = true,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 IsHitTestVisible = true,
@@ -841,6 +856,7 @@ public sealed partial class MainWindow : Window
             strip.DismissRequested += MirrorStrip_OnDismissRequested;
             strip.OpenImmediate(spec.Severity, spec.Message, spec.ShowSave, spec.ShowAction, spec.ActionText);
             strip.IsSaveEnabled = spec.SaveEnabled;
+            strip.IsActionEnabled = spec.ActionEnabled;
 
             // Оборачиваем каждую полосу в Border с обводкой, фоном и тенью
             var border = new Border

@@ -8,7 +8,9 @@ The host and Settings use separate folders: `%LOCALAPPDATA%\GlassPlatform\Crashe
 
 ## WinDbg and progress
 
-`CrashReportWinDbgState` shares detection, installation, progress and cancellation between Overview and System. Both pages subscribe while loaded; navigation does not cancel an installation. The warning appears only when the parent and WinDbg permission are enabled and WinDbg is absent. It is not dismissible, but its installation action is disabled while an installation is in progress.
+`CrashReportWinDbgState` shares detection, installation, progress and cancellation between Overview and System. Both pages subscribe while loaded; navigation does not cancel an installation. The warning appears only when the parent and WinDbg permission are enabled and WinDbg is absent. It is not dismissible on either the normal strip or its mirror, but its installation action is disabled while an installation is in progress. The source remains in layout when mirror activity hides the host.
+
+Overview uses `UpdateNoticeStrip` through `SettingsNoticeCoordinator.RefreshHomeAsync`; System uses `SettingsPageNoticeStack.ActionNotice` through `ShowActionNoticeAsync`. The existing action priorities stay intact: an active System backup result (success is one-shot), then the DWM guard, Windows transition and OpenGlass/Glass/SecureUxTheme updates; WinDbg is the fallback when no higher-priority notice occupies that slot. On Overview it does not replace the separate Yellow session notice. No extra strip is added. See [notice policy](GlassSettings-notices.md#settingsnoticecoordinator).
 
 Analysis runs in an isolated `GlassSettings.exe --analyze-dump` worker when the application path is available. The worker streams `GLASS_REPORT_PROGRESS` lines to the UI; the remaining output is not shown as progress. The stages are Worker (3%), Metadata (12%), Symbols (25%), WinDbg (45%), Native (65%), Managed (78%), Formatting (90%), and Complete (100%). The hosted dialog shows the active stage, a bounded history, elapsed time, and localized detail keys; it retains a 240-second worker timeout and a 120-second cdb timeout.
 

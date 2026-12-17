@@ -172,12 +172,6 @@
                 </StackPanel>
             </ctrl:SettingsSystemGateExpander>
 
-            <ctrl:SettingsUnsavedNoticeStrip
-                x:Name="CrashReportWinDbgNotice"
-                AllowDismiss="False"
-                ShowSaveButton="False"
-                Visibility="Collapsed" />
-
             <ctrl:SettingsSystemGateExpander
                 x:Name="CrashReportExpander"
                 ShowGateSwitch="True"

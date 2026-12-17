@@ -34,11 +34,6 @@
                     AllowDismiss="True"
                     Visibility="Collapsed" />
                 <ctrl:SettingsUnsavedNoticeStrip
-                    x:Name="CrashReportWinDbgNotice"
-                    AllowDismiss="False"
-                    ShowSaveButton="False"
-                    Visibility="Collapsed" />
-                <ctrl:SettingsUnsavedNoticeStrip
                     x:Name="UpdateNoticeStrip"
                     AllowDismiss="True"
                     ShowSaveButton="False"

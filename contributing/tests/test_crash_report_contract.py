@@ -739,7 +739,9 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
     assert 'ReadDword(SubKey, value).HasValue' in registry and 'WriteBool(value, true)' in registry
     assert 'ReadCrashReportEnabled() || defaultValue' in registry
     assert 'if (!ReadHkcuDword(L"CrashReportAutoGenerate", autoGen))' in host and 'autoGen = 1;' in host
-    assert 'opts.Enabled && opts.AllowWinDbgDownload' in system and 'opts.Enabled && opts.AllowWinDbgDownload' in home
+    assert 'if (!opts.Enabled || !opts.AllowWinDbgDownload)' in state
+    assert 'CrashReportWinDbgState.ShouldShowNotice()' in home
+    assert 'CrashReportWinDbgState.ShouldShowNotice()' in read('GlassSettings/Pages/SystemPage.xaml.cs')
     assert 'CrashReportWinDbgState.RefreshAsync()' in home and 'CrashReportWinDbgState.RefreshAsync()' in system
     assert 'CrashReportWinDbgState.InstallAsync()' in home and 'CrashReportWinDbgState.InstallAsync()' in system
     assert '_installing = false;' in state and '_generation++' in state
@@ -774,6 +776,100 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
                     'CrashReportDialog_StepWorker', 'CrashReportDialog_StepComplete', 'CrashReportDialog_DetailWinDbgRun'):
             assert key in keys, (lang, key)
     print('PASS: report diagnostics, progress, hosted save, defaults and native breadcrumbs contracts')
+
+
+
+def test_windbg_notice_policy_contract():
+    def read(path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    state = read('GlassSettings/Services/CrashReportWinDbgState.cs')
+    home = read('GlassSettings/Pages/HomePage.xaml.cs')
+    system = read('GlassSettings/Pages/SystemPage.xaml.cs')
+    crash_system = read('GlassSettings/Pages/SystemPage.CrashReports.cs')
+    coordinator = read('GlassSettings/Services/SettingsNoticeCoordinator.cs')
+    stack = read('GlassSettings/Controls/SettingsPageNoticeStack.xaml.cs')
+    strip = read('GlassSettings/Controls/SettingsUnsavedNoticeStrip.xaml.cs')
+    mirror = read('GlassSettings/Services/NoticeViewportMirrorService.cs')
+    spec = read('GlassSettings/Services/TopNoticeMirrorStripSpec.cs')
+    window = read('GlassSettings/MainWindow.xaml.cs')
+
+    xname = '{http://schemas.microsoft.com/winfx/2006/xaml}Name'
+    home_xml = ET.parse(ROOT / 'GlassSettings/Pages/HomePage.xaml')
+    home_host = next(node for node in home_xml.iter() if node.attrib.get(xname) == 'HomeNoticeHost')
+    assert [node.attrib.get(xname) for node in home_host if node.tag.endswith('SettingsUnsavedNoticeStrip')] == [
+        'SessionNoticeStrip', 'UnsavedNoticeStrip', 'UpdateNoticeStrip']
+    system_xml = ET.parse(ROOT / 'GlassSettings/Pages/SystemPage.xaml')
+    assert not any(node.attrib.get(xname) == 'CrashReportWinDbgNotice' for node in system_xml.iter())
+    assert not re.search(r'(?<![A-Za-z0-9_])CrashReportWinDbgNotice(?![A-Za-z0-9_])', home + system + crash_system)
+
+    for marker in ('if (!opts.Enabled || !opts.AllowWinDbgDownload)',
+                   '_info is not { IsInstalled: true } && (_installing || _info is { IsInstalled: false })',
+                   'noticeChanged = _info?.IsInstalled != detected.IsInstalled', 'if (noticeChanged)',
+                   'PublishNotice();'):
+        assert marker in state, marker
+    assert 'DismissNotice' not in state and '_noticeDismissed' not in state
+    assert 'CrashReportWinDbgState.NoticeChanged += OnCrashReportWinDbgChanged' in home
+    assert 'CrashReportWinDbgState.NoticeChanged -= OnCrashReportWinDbgChanged' in home
+    assert 'CrashReportWinDbgState.NoticeChanged += OnCrashReportWinDbgNoticeChanged' in crash_system
+    assert 'CrashReportWinDbgState.NoticeChanged -= OnCrashReportWinDbgNoticeChanged' in crash_system
+    assert 'CrashReportWinDbgState.Changed += OnCrashReportWinDbgChanged' in crash_system
+    assert 'DispatcherQueue.TryEnqueue(RefreshUpdateNotice)' in crash_system
+
+    home_refresh = home.split('private async Task RefreshNoticesAsync', 1)[1].split('private void SyncHomeNoticeHostGap', 1)[0]
+    system_refresh = system.split('private async void RefreshUpdateNotice()', 1)[1].split('private void RefreshShellRow', 1)[0]
+    home_priority = home_refresh.split('var showUpdate = false;', 1)[1]
+    for source in (home_priority, system_refresh):
+        assert source.index('OpenGlassDwmGuardService.ShouldShowNotice()') < source.index('WindowsUpgradeNoticeService.ShouldShow')
+        assert source.index('WindowsUpgradeNoticeService.ShouldShow') < source.index('ProductUpdateCoordinator.ShouldShowOpenGlassNotice')
+        assert source.index('ProductUpdateCoordinator.ShouldShowOpenGlassNotice') < source.index('ProductUpdateCoordinator.ShouldShowGlassNotice')
+        assert source.index('ProductUpdateCoordinator.ShouldShowGlassNotice') < source.index('ProductUpdateCoordinator.ShouldShowSecureUxThemeNotice')
+        assert source.index('ProductUpdateCoordinator.ShouldShowSecureUxThemeNotice') < source.index('CrashReportWinDbgState.ShouldShowNotice()')
+    assert 'if (!IsLoaded || _backupNoticeActive) return;' in system_refresh
+    assert re.search(r'if \(_winDbgUpdateNoticeActive\)\s*\{\s*await CrashReportWinDbgState.InstallAsync\(\);', home)
+    assert re.search(r'if \(_winDbgNoticeActive\)\s*\{\s*await InstallCrashReportWinDbgAsync\(\);', system)
+    assert re.search(r'if \(_winDbgUpdateNoticeActive\)\s*\{\s*return;\s*\}', home)
+    assert 'if (_winDbgNoticeActive) return;' in system
+    assert 'SettingsNoticeCoordinator.RefreshHomeAsync' in home_refresh
+    for marker in ('UpdateStrip = UpdateNoticeStrip', 'UpdateActionEnabled = updateActionEnabled',
+                   'UpdateAllowDismiss = !_winDbgUpdateNoticeActive', 'UpdateAllowMirrorDismiss = !_winDbgUpdateNoticeActive'):
+        assert marker in home_refresh, marker
+    assert 'updateActionEnabled = !CrashReportWinDbgState.IsInstalling' in home_refresh
+    for marker in ('PageShell.PageNoticeStack.ShowActionNoticeAsync', 'SettingsNoticeSeverity.Warning',
+                   'actionEnabled: !CrashReportWinDbgState.IsInstalling', 'allowDismiss: false', 'allowMirrorDismiss: false'):
+        assert marker in system_refresh, marker
+    assert '_backupNoticeActive = true;' in system
+    assert 'if (_backupNoticeActive) { _backupNoticeActive = false; DispatcherQueue.TryEnqueue(RefreshUpdateNotice); return; }' in system
+
+    for marker in ('public bool UpdateActionEnabled', 'public bool UpdateAllowDismiss', 'public bool UpdateAllowMirrorDismiss',
+                   'ActionEnabled = request.UpdateActionEnabled', 'AllowDismiss = request.UpdateAllowDismiss',
+                   'AllowMirrorDismiss = request.UpdateAllowMirrorDismiss', 'HideStripAsync(request.UpdateStrip, animate: false)'):
+        assert marker in coordinator, marker
+    assert 'strip.IsActionEnabled = entry.ActionEnabled' in coordinator
+    assert 'strip.AllowMirrorDismiss = allowMirrorDismiss' in coordinator
+    assert 'bool actionEnabled = true' in stack and 'bool allowMirrorDismiss = true' in stack
+    assert 'ActionNoticeStrip.Severity != severity' in stack and 'ActionNoticeStrip.Message != message' in stack
+    assert 'ActionNoticeStrip.IsActionEnabled = actionEnabled' in stack
+    assert 'AllowMirrorDismiss = allowMirrorDismiss' in stack
+    assert 'if (ActionNoticeStrip.AllowDismiss)' in stack
+    assert 'new PropertyMetadata(true)' in strip and 'IsActionEnabledProperty' in strip
+    assert re.search(r'if \(IsActionEnabled\)\s*ActionRequested\?\.Invoke', strip)
+    assert re.search(r'strip.IsActionEnabled,\s*strip.AllowMirrorDismiss', mirror)
+    assert 's.ActionEnabled' in mirror and 's.AllowDismiss' in mirror
+    assert 'SyncTopNoticeMirrorStates(specs)' in mirror
+    assert 'bool actionEnabled = true' in spec and 'bool allowDismiss = true' in spec
+    assert 'AllowDismiss = spec.AllowDismiss' in window
+    assert window.count('strip.IsActionEnabled = spec.ActionEnabled;') == 2
+    assert 'strip.AllowDismiss = spec.AllowDismiss' in window
+    pinned_dismiss = window.split('private void MirrorStrip_OnDismissRequested', 1)[1].split('private void ApplyWindowBusyOverlayFill', 1)[0]
+    assert 'HideMirrorImmediate(manualDismissForPage: true)' in pinned_dismiss
+    assert 'source.NotifyDismissFromEphemeral' not in pinned_dismiss
+    assert 'SettingsNoticeCoordinator.OnUserDismissedAsync' not in pinned_dismiss
+
+    feature = read('GlassSettings/docs/GlassSettings-crash-reports.md')
+    assert 'not dismissible on either the normal strip or its mirror' in feature
+    assert 'WinDbg is the fallback' in feature
+    print('PASS: WinDbg canonical action slots, priority, non-dismissal and mirror state contracts')
 
 
 def test_rsds_pdbid_formatting():
@@ -839,4 +935,5 @@ if __name__ == "__main__":
     test_cdb_evidence_and_report_text_contract()
     test_crash_guard_capture_and_reentry_contract()
     test_report_diagnostics_progress_and_hosted_save_contract()
+    test_windbg_notice_policy_contract()
     test_source_contracts()

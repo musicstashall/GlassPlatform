@@ -11,7 +11,9 @@ internal sealed class TopNoticeMirrorStripSpec
         bool saveEnabled,
         SettingsUnsavedNoticeStrip? sourceStrip = null,
         bool showAction = false,
-        string? actionText = null)
+        string? actionText = null,
+        bool actionEnabled = true,
+        bool allowDismiss = true)
     {
         Severity = severity;
         Message = message;
@@ -20,6 +22,8 @@ internal sealed class TopNoticeMirrorStripSpec
         SourceStrip = sourceStrip;
         ShowAction = showAction;
         ActionText = actionText ?? string.Empty;
+        ActionEnabled = actionEnabled;
+        AllowDismiss = allowDismiss;
     }
 
     public SettingsNoticeSeverity Severity { get; }
@@ -33,6 +37,10 @@ internal sealed class TopNoticeMirrorStripSpec
     public bool ShowAction { get; }
 
     public string ActionText { get; }
+
+    public bool ActionEnabled { get; }
+
+    public bool AllowDismiss { get; }
 
     public SettingsUnsavedNoticeStrip? SourceStrip { get; }
 }

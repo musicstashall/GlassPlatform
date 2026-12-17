@@ -1,3 +1,5 @@
+using GlassSettings.Core.Registry;
+
 namespace GlassSettings.Services;
 
 /// <summary>Shared installation state so System and Home show the same result and never start duplicate installs.</summary>
@@ -15,11 +17,22 @@ internal static class CrashReportWinDbgState
     private static int _generation;
 
     public static event EventHandler? Changed;
+    /// <summary>Detection or an installation transition changed notice eligibility or action availability.</summary>
+    public static event EventHandler? NoticeChanged;
 
     public static WinDbgInstallInfo? Info { get { lock (Gate) return _info; } }
     public static WinDbgInstallProgress? Progress { get { lock (Gate) return _progress; } }
     public static string? Error { get { lock (Gate) return _error; } }
     public static bool IsInstalling { get { lock (Gate) return _installing; } }
+
+    public static bool ShouldShowNotice()
+    {
+        var opts = GlassSettingsRegistry.ReadCrashReportOptions();
+        if (!opts.Enabled || !opts.AllowWinDbgDownload)
+            return false;
+        lock (Gate)
+            return _info is not { IsInstalled: true } && (_installing || _info is { IsInstalled: false });
+    }
 
     public static Task RefreshAsync()
     {
@@ -40,13 +53,17 @@ internal static class CrashReportWinDbgState
                     System.Diagnostics.Debug.WriteLine($"WinDbg detection failed: {ex.GetType().Name}");
                     return;
                 }
+                bool noticeChanged;
                 lock (Gate)
                 {
                     if (_installing || generation != _generation)
                         return;
+                    noticeChanged = _info?.IsInstalled != detected.IsInstalled;
                     _info = detected;
                 }
                 Publish();
+                if (noticeChanged)
+                    PublishNotice();
             });
         }
         return task;
@@ -68,6 +85,7 @@ internal static class CrashReportWinDbgState
             _installation = task = Task.Run(() => InstallCoreAsync(token));
         }
         Publish();
+        PublishNotice();
         return task;
     }
 
@@ -80,6 +98,8 @@ internal static class CrashReportWinDbgState
     }
 
     private static void Publish() => Changed?.Invoke(null, EventArgs.Empty);
+
+    private static void PublishNotice() => NoticeChanged?.Invoke(null, EventArgs.Empty);
 
     private static async Task<WinDbgInstallResult> InstallCoreAsync(CancellationToken token)
     {
@@ -107,6 +127,7 @@ internal static class CrashReportWinDbgState
                 _installToken = default;
             }
             Publish();
+            PublishNotice();
             return result;
         }
         catch (Exception ex)
@@ -121,6 +142,7 @@ internal static class CrashReportWinDbgState
                 _installToken = default;
             }
             Publish();
+            PublishNotice();
             return new WinDbgInstallResult(false, false, Info ?? new WinDbgInstallInfo(false, null, null, null, null, false), ex.Message);
         }
     }

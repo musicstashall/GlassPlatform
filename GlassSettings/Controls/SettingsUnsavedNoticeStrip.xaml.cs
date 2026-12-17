@@ -35,6 +35,14 @@ public sealed partial class SettingsUnsavedNoticeStrip : UserControl
         DependencyProperty.Register(nameof(IsStripOpen), typeof(bool), typeof(SettingsUnsavedNoticeStrip),
             new PropertyMetadata(false));
 
+    public static readonly DependencyProperty AllowMirrorDismissProperty =
+        DependencyProperty.Register(nameof(AllowMirrorDismiss), typeof(bool), typeof(SettingsUnsavedNoticeStrip),
+            new PropertyMetadata(true));
+
+    public static readonly DependencyProperty IsActionEnabledProperty =
+        DependencyProperty.Register(nameof(IsActionEnabled), typeof(bool), typeof(SettingsUnsavedNoticeStrip),
+            new PropertyMetadata(true, (d, e) => ((SettingsUnsavedNoticeStrip)d).ActionButton.IsEnabled = (bool)e.NewValue));
+
     public static readonly DependencyProperty IsSaveEnabledProperty =
         DependencyProperty.Register(nameof(IsSaveEnabled), typeof(bool), typeof(SettingsUnsavedNoticeStrip),
             new PropertyMetadata(true, (d, e) => ((SettingsUnsavedNoticeStrip)d).SaveButton.IsEnabled = (bool)e.NewValue));
@@ -84,7 +92,7 @@ public sealed partial class SettingsUnsavedNoticeStrip : UserControl
         if (Application.Current.Resources["GlassSettingsNoticeSaveButtonStyle"] is Style saveStyle)
             SaveButton.Style = saveStyle;
         SaveButton.Click += (_, _) => SaveRequested?.Invoke(this, EventArgs.Empty);
-        ActionButton.Click += (_, _) => ActionRequested?.Invoke(this, EventArgs.Empty);
+        ActionButton.Click += (_, _) => NotifyActionRequested();
         GlassSettingsToolTipService.SetToolTip(CloseButton, GlassSettingsResources.Get("Dialog_Close"));
         CloseButton.PointerEntered += CloseButton_OnPointerEntered;
         CloseButton.PointerExited += CloseButton_OnPointerExited;
@@ -117,6 +125,19 @@ public sealed partial class SettingsUnsavedNoticeStrip : UserControl
     {
         get => (bool)GetValue(IsStripOpenProperty);
         set => SetIsStripOpen(value);
+    }
+
+    /// <summary>Whether the pinned mirror may be dismissed independently of the normal strip.</summary>
+    public bool AllowMirrorDismiss
+    {
+        get => (bool)GetValue(AllowMirrorDismissProperty);
+        set => SetValue(AllowMirrorDismissProperty, value);
+    }
+
+    public bool IsActionEnabled
+    {
+        get => (bool)GetValue(IsActionEnabledProperty);
+        set => SetValue(IsActionEnabledProperty, value);
     }
 
     public bool IsSaveEnabled
@@ -166,11 +187,15 @@ public sealed partial class SettingsUnsavedNoticeStrip : UserControl
 
     public bool IsVisuallyOpen => _visuallyOpen;
 
-    public void SetActionEnabled(bool enabled) => ActionButton.IsEnabled = enabled;
+    public void SetActionEnabled(bool enabled) => IsActionEnabled = enabled;
 
     internal void NotifySaveRequested() => SaveRequested?.Invoke(this, EventArgs.Empty);
 
-    internal void NotifyActionRequested() => ActionRequested?.Invoke(this, EventArgs.Empty);
+    internal void NotifyActionRequested()
+    {
+        if (IsActionEnabled)
+            ActionRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     public void ApplyContent(SettingsNoticeSeverity severity, string message, bool showSave, bool showAction = false, string? actionText = null)
     {

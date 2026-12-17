@@ -1,5 +1,4 @@
 using System.Globalization;
-using GlassSettings.Controls;
 using GlassSettings.Core.Registry;
 using GlassSettings.Services;
 using GlassSettings.Strings;
@@ -38,8 +37,6 @@ public sealed partial class SystemPage
         CrashReportWinDbgInstallButton.Content = GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction");
         CrashReportWinDbgCancelButton.Content = GlassSettingsResources.Get("System_CrashReportWinDbgCancelAction");
         CrashReportClearSymbolsButton.Content = GlassSettingsResources.Get("System_CrashReportClearSymbols");
-        CrashReportWinDbgNotice.ActionButtonText = GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction");
-        CrashReportWinDbgNotice.ActionRequested += (_, _) => _ = InstallCrashReportWinDbgAsync();
     }
 
     private void LoadCrashReportSettings()
@@ -85,6 +82,7 @@ public sealed partial class SystemPage
         {
             _crashReportWinDbgSubscribed = true;
             CrashReportWinDbgState.Changed += OnCrashReportWinDbgChanged;
+            CrashReportWinDbgState.NoticeChanged += OnCrashReportWinDbgNoticeChanged;
             GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportWinDbgSettingsChanged;
         }
         RefreshCrashReportWinDbgUi();
@@ -119,8 +117,15 @@ public sealed partial class SystemPage
     private void OnCrashReportWinDbgChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(RefreshCrashReportWinDbgUi);
 
+    private void OnCrashReportWinDbgNoticeChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(RefreshUpdateNotice);
+
     private void OnCrashReportWinDbgSettingsChanged(object? sender, EventArgs e) =>
-        DispatcherQueue.TryEnqueue(RefreshCrashReportWinDbgUi);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            RefreshCrashReportWinDbgUi();
+            RefreshUpdateNotice();
+        });
 
     private void RefreshCrashReportWinDbgUi()
     {
@@ -129,18 +134,9 @@ public sealed partial class SystemPage
         var info = CrashReportWinDbgState.Info;
         var progress = CrashReportWinDbgState.Progress;
         var installing = CrashReportWinDbgState.IsInstalling;
-        var opts = GlassSettingsRegistry.ReadCrashReportOptions();
         if (info is null && !installing)
             return;
 
-        if (opts.Enabled && opts.AllowWinDbgDownload && info?.IsInstalled != true)
-            CrashReportWinDbgNotice.OpenImmediate(SettingsNoticeSeverity.Warning,
-                GlassSettingsResources.Get("System_CrashReportWinDbgNotice"), false, true,
-                GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction"));
-        else
-            CrashReportWinDbgNotice.CloseImmediate();
-
-        CrashReportWinDbgNotice.SetActionEnabled(!installing);
         if (installing && progress is { } p)
         {
             CrashReportWinDbgProgress.Visibility = Visibility.Visible;
@@ -220,6 +216,7 @@ public sealed partial class SystemPage
         if (!_crashReportWinDbgSubscribed)
             return;
         CrashReportWinDbgState.Changed -= OnCrashReportWinDbgChanged;
+        CrashReportWinDbgState.NoticeChanged -= OnCrashReportWinDbgNoticeChanged;
         GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportWinDbgSettingsChanged;
         _crashReportWinDbgSubscribed = false;
     }
