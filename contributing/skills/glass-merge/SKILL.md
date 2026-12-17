@@ -1,6 +1,6 @@
 ---
 name: glass-merge
-description: Mandatory shared PR and merge procedure covering the full diff, Unreleased approval, cleanup, checks, CI, and MERGED verification.
+description: Mandatory shared PR and merge procedure covering the full diff, Unreleased approval, Wiki/code reconciliation, cleanup, checks, CI, and MERGED verification.
 ---
 
 # PRs and merges: one procedure for every agent
@@ -121,6 +121,26 @@ Without waiting for a reminder:
   and intermediate solutions from permanent instructions; preserve architectural
   rationale and honest testing limitations. Do not edit frozen areas without permission.
 
+### Wiki / implementation drift audit
+
+- For every PR, determine whether GitHub Wiki has pages covering the affected
+  behavior. For code/mixed PRs or documentation that changes technical claims,
+  compare the relevant published Wiki pages with the final implementation and
+  tracked documentation. Check the separate Wiki repository as well as `docs/wiki/`
+  when sources exist; they can differ. Do not infer conformance from the changelog,
+  commit messages, or the mere existence of a page.
+- Record which claims match, which are outdated or missing, and the evidence:
+  Wiki page/section and source path. Look for changed defaults, paths, workflows,
+  and technical contracts relevant to the PR. If there is no relevant Wiki page,
+  state why; do not invent a changelog entry or edit unrelated pages.
+- When drift is found, show exact proposed Wiki edits and obtain explicit text
+  approval before editing, even when a merge is authorized. After approval, sync
+  affected tracked sources in `docs/wiki/` when present and the separate Wiki
+  repository; inspect the diff and verify persistence. Preserve concurrent Wiki
+  edits and do not copy unrelated pages. If relevant Wiki sources are unavailable,
+  report them as unchecked; if required Wiki access or persistence is blocked, stop
+  rather than claim verification. This audit is separate from the Unreleased gate.
+
 ## 4. Checks, persistence, and PR
 
 - Run checks applicable to the diff and `git diff --check`, including the whole
@@ -147,8 +167,10 @@ Briefly tell the user (this is not another request for merge permission):
 - entire-diff category: non-code, code, or mixed;
 - Unreleased basis: approved text saved to Wiki, no change needed (with reason), non-code
   exception, or explicit user exclusion;
-- cleanup, changed documentation scope, English review/helper results and exceptions,
-  other checks, push results, and current CI status;
+- cleanup, changed documentation scope, Wiki/code audit scope and sources, matching
+  claims, discrepancies and approved/persisted edits (or why no relevant Wiki page
+  exists), English review/helper results and exceptions, other checks, push results,
+  and current CI status;
 - known limitations and outstanding checks.
 
 If any mandatory gate remains open, **do not merge**. Report verifiable facts, not

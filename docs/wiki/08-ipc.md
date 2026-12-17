@@ -28,7 +28,7 @@ Modules run in separate processes and isolation levels (including `AppContainer`
 
 | Offset | Field | Size | Purpose |
 |---|---|---:|---|
-| `+0` | `seq` | 4 B | `volatile LONG`, lock-free seqlock: odd means a write is in progress |
+| `+0` | `seq` | 4 B | `LONG`, accessed via `std::atomic_ref`; lock-free seqlock: odd means a write is in progress |
 | `+4` | `pid` | 4 B | Process ID |
 | `+8` | `kind` | 1 B | Injection type |
 | `+9` | `path` | 1 B | Load path (regular / CoreWindow / IXDE) |
@@ -44,6 +44,6 @@ Modules run in separate processes and isolation levels (including `AppContainer`
 | `+168` | `shutdownPhase` | 4 B | `ShutdownPhase 0..6` |
 | `+172` | `reserved2` | 4 B | — |
 
-The reader (`GlassSettings`) retries a slot read until the even `seq` values before and after the copy match. Writes by the injected process are never blocked.
+The reader (`GlassSettings`) retries a slot read until the even `seq` values before and after the copy match. Native readers, including CrashGuard, use acquire loads for shared `seq` and `pid` fields so reads do not write to a `FILE_MAP_READ` view. Writes by the injected process are never blocked.
 
 Source: [docs.html · section 08](https://glass-platform.ru/docs.html) · ← [07](07-appcontainer) · → [09](09-registry)
