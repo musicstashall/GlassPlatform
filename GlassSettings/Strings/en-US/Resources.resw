@@ -1437,7 +1437,7 @@
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Send</value></data>
   <data name="Feedback_Or" xml:space="preserve"><value>or</value></data>
   <data name="Feedback_GitHubIssue" xml:space="preserve"><value>open a GitHub issue</value></data>
-  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>WinDbg is not installed. Built-in analysis is available; install WinDbg for more detailed stacks and .NET diagnostics.</value></data>
+  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>Attention! Don't forget to install WinDbg for more accurate diagnostic stacks.</value></data>
   <data name="FilePicker_SaveFileName" xml:space="preserve"><value>File name:</value></data>
   <data name="FilePicker_SaveInvalidName" xml:space="preserve"><value>Enter a valid Windows file name (no path separators or reserved names).</value></data>
   <data name="FilePicker_SaveOverwriteTitle" xml:space="preserve"><value>Replace existing file?</value></data>

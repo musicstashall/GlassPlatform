@@ -1442,7 +1442,7 @@
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Отправить</value></data>
   <data name="Feedback_Or" xml:space="preserve"><value>или</value></data>
   <data name="Feedback_GitHubIssue" xml:space="preserve"><value>создайте обращение на GitHub</value></data>
-  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>WinDbg не установлен. Доступен встроенный анализ; установите WinDbg для более подробных стеков и диагностики .NET.</value></data>
+  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>Внимание! Не забудьте установить WinDbg для более точных стеков диагностики</value></data>
   <data name="FilePicker_SaveFileName" xml:space="preserve"><value>Имя файла:</value></data>
   <data name="FilePicker_SaveInvalidName" xml:space="preserve"><value>Введите допустимое имя файла Windows без разделителей пути и зарезервированных имён.</value></data>
   <data name="FilePicker_SaveOverwriteTitle" xml:space="preserve"><value>Заменить существующий файл?</value></data>

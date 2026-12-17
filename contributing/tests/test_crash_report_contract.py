@@ -768,6 +768,10 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
     assert 'snapshot.dumpTypeFlags = static_cast<std::uint32_t>(dtype)' in native
     assert 'MiniDumpWithFullMemory : MiniDumpWithoutOptionalData' in native
 
+    notice_text = {
+        'en-US': "Attention! Don't forget to install WinDbg for more accurate diagnostic stacks.",
+        'ru-RU': 'Внимание! Не забудьте установить WinDbg для более точных стеков диагностики',
+    }
     for lang in ('en-US', 'ru-RU'):
         tree = ET.parse(ROOT / f'GlassSettings/Strings/{lang}/Resources.resw')
         keys = {node.attrib['name'] for node in tree.getroot().findall('data')}
@@ -775,6 +779,7 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
                     'CrashReportDialog_SaveTitle', 'CrashReportDialog_Progress', 'CrashReportDialog_Elapsed',
                     'CrashReportDialog_StepWorker', 'CrashReportDialog_StepComplete', 'CrashReportDialog_DetailWinDbgRun'):
             assert key in keys, (lang, key)
+        assert tree.find("data[@name='System_CrashReportWinDbgNotice']/value").text == notice_text[lang]
     print('PASS: report diagnostics, progress, hosted save, defaults and native breadcrumbs contracts')
 
 
