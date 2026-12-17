@@ -463,7 +463,7 @@ internal static class FeedbackDialogService
                 sb.AppendLine($"- Likely source: `{summary.LikelyOwner}`");
         }
         sb.AppendLine();
-        sb.AppendLine("<!-- Please attach the saved .report.txt file and, when available, the raw .dmp and .report.json companion to this issue. -->");
+        sb.AppendLine("<!-- Please attach the saved .report.txt file and, when available, the raw .dmp to this issue. -->");
 
         var url = $"{GlassSupportLinks.Repository}/issues/new?title={Uri.EscapeDataString(title)}&body={Uri.EscapeDataString(sb.ToString())}";
         GlassSupportLinks.Open(url);

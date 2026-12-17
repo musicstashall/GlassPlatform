@@ -236,12 +236,20 @@ namespace
         }
     };
 
+    struct NativeProgressSink
+    {
+        GlassSettingsCrashProgressCallback callback = nullptr;
+        void* context = nullptr;
+    };
+
     struct DumpAnalysisContext
     {
         const uint8_t* dumpBase = nullptr;
         size_t dumpSize = 0;
         bool is64 = true;
         HANDLE symHandle = nullptr;
+        NativeProgressSink progress;
+        mutable const wchar_t* currentSymbolName = nullptr;
         std::vector<MemRange> memRanges;
         std::vector<DumpModuleEntry> modules;
 
@@ -254,6 +262,42 @@ namespace
 
     std::mutex g_dbgHelpMutex;
     DumpAnalysisContext* g_activeCtx = nullptr;
+
+    void EmitNativeProgress(const DumpAnalysisContext& ctx, GlassSettingsCrashProgressKind kind,
+        DWORD current = 0, DWORD total = 0, const wchar_t* name = nullptr) noexcept
+    {
+        if (ctx.progress.callback)
+            ctx.progress.callback(ctx.progress.context, kind, current, total, name);
+    }
+
+    BOOL CALLBACK SymbolProgressCallback(HANDLE /*hProcess*/, ULONG action, ULONG64 /*data*/, ULONG64 userContext)
+    {
+        auto* ctx = reinterpret_cast<DumpAnalysisContext*>(static_cast<uintptr_t>(userContext));
+        if (ctx && ctx->currentSymbolName)
+        {
+            switch (action)
+            {
+            case CBA_DEFERRED_SYMBOL_LOAD_START:
+                EmitNativeProgress(*ctx, GlassSettingsCrashProgressSymbolStart, 0, 0, ctx->currentSymbolName);
+                break;
+            case CBA_DEFERRED_SYMBOL_LOAD_COMPLETE:
+                EmitNativeProgress(*ctx, GlassSettingsCrashProgressSymbolComplete, 0, 0, ctx->currentSymbolName);
+                break;
+            case CBA_DEFERRED_SYMBOL_LOAD_FAILURE:
+#ifdef CBA_DEFERRED_SYMBOL_LOAD_PARTIAL
+            case CBA_DEFERRED_SYMBOL_LOAD_PARTIAL:
+#endif
+#ifdef CBA_DEFERRED_SYMBOL_LOAD_CANCEL
+            case CBA_DEFERRED_SYMBOL_LOAD_CANCEL:
+#endif
+                EmitNativeProgress(*ctx, GlassSettingsCrashProgressSymbolFailure, 0, 0, ctx->currentSymbolName);
+                break;
+            default:
+                break;
+            }
+        }
+        return FALSE;
+    }
 
     [[nodiscard]] std::wstring WideBaseName(const std::wstring& path)
     {
@@ -907,6 +951,8 @@ namespace
         sym->SizeOfStruct = sizeof(SYMBOL_INFOW);
         sym->MaxNameLen = MAX_SYM_NAME;
 
+        if (const auto* mod = FindModuleByAddress(ctx, addr))
+            ctx.currentSymbolName = !mod->pdbFileName.empty() ? mod->pdbFileName.c_str() : mod->baseName.c_str();
         DWORD64 disp = 0;
         if (SymFromAddrW(ctx.symHandle, addr, &disp, sym))
         {
@@ -922,6 +968,7 @@ namespace
             outFile = line.FileName;
             outLine = line.LineNumber;
         }
+        ctx.currentSymbolName = nullptr;
     }
 
     [[nodiscard]] bool IsExecutableAddress(const DumpModuleEntry& mod, uint64_t addr) noexcept
@@ -1294,6 +1341,7 @@ namespace
         const wchar_t* dumpPath,
         const wchar_t* symbolPath,
         BOOL allowRemoteSymbols,
+        NativeProgressSink progress,
         std::string& outJson)
     {
         outJson.clear();
@@ -1349,6 +1397,7 @@ namespace
         }
 
         DumpAnalysisContext ctx{};
+        ctx.progress = progress;
         ctx.dumpBase = static_cast<const uint8_t*>(view);
         ctx.dumpSize = static_cast<size_t>(li.QuadPart);
 
@@ -1485,9 +1534,17 @@ namespace
 
         if (symOk)
         {
+            if (ctx.progress.callback)
+                (void)SymRegisterCallbackW64(hSym, SymbolProgressCallback, static_cast<ULONG64>(reinterpret_cast<uintptr_t>(&ctx)));
             const std::wstring cacheRoot = ExtractSymbolCacheRoot(effectiveSymPath);
-            for (const auto& m : ctx.modules)
+            const DWORD total = static_cast<DWORD>(ctx.modules.size());
+            for (size_t i = 0; i < ctx.modules.size(); ++i)
             {
+                const auto& m = ctx.modules[i];
+                const DWORD current = static_cast<DWORD>(i + 1);
+                if (i == 0 || i + 1 == ctx.modules.size() || m.isGlass || current % 16 == 0)
+                    EmitNativeProgress(ctx, GlassSettingsCrashProgressModule, current, total, m.baseName.c_str());
+                ctx.currentSymbolName = !m.pdbFileName.empty() ? m.pdbFileName.c_str() : m.baseName.c_str();
                 DWORD64 loadedBase = 0;
                 const std::wstring cachedPdb = TryFindCachedPdbPath(cacheRoot, m);
                 if (!cachedPdb.empty())
@@ -1507,9 +1564,12 @@ namespace
                     const wchar_t* imgName = !m.fullPath.empty() ? m.fullPath.c_str() : m.baseName.c_str();
                     (void)SymLoadModuleExW(hSym, nullptr, imgName, nullptr, m.base, m.size, nullptr, 0);
                 }
+                ctx.currentSymbolName = nullptr;
             }
+            EmitNativeProgress(ctx, GlassSettingsCrashProgressModulesDone, total, total);
         }
 
+        EmitNativeProgress(ctx, GlassSettingsCrashProgressWalking);
         // 6. Walk faulting thread + Glass-related threads
         ThreadStackResult faultingStack{};
         std::vector<ThreadStackResult> relatedStacks;
@@ -1584,6 +1644,8 @@ namespace
             if (walked.hasGlassFrame)
                 relatedStacks.push_back(std::move(walked));
         }
+
+        EmitNativeProgress(ctx, GlassSettingsCrashProgressComplete);
 
         // 7. Code bytes around faulting IP
         std::string codeBytesHex;
@@ -1750,11 +1812,12 @@ namespace
         const wchar_t* dumpPath,
         const wchar_t* symbolPath,
         BOOL allowRemoteSymbols,
+        NativeProgressSink progress,
         char** outUtf8Json,
         DWORD* outByteLen)
     {
         std::string json;
-        const HRESULT hr = AnalyzeDumpImpl(dumpPath, symbolPath, allowRemoteSymbols, json);
+        const HRESULT hr = AnalyzeDumpImpl(dumpPath, symbolPath, allowRemoteSymbols, progress, json);
         if (FAILED(hr))
             return hr;
 
@@ -1774,12 +1837,13 @@ namespace
         const wchar_t* dumpPath,
         const wchar_t* symbolPath,
         BOOL allowRemoteSymbols,
+        NativeProgressSink progress,
         char** outUtf8Json,
         DWORD* outByteLen) noexcept
     {
         __try
         {
-            return AnalyzeDumpAlloc(dumpPath, symbolPath, allowRemoteSymbols, outUtf8Json, outByteLen);
+            return AnalyzeDumpAlloc(dumpPath, symbolPath, allowRemoteSymbols, progress, outUtf8Json, outByteLen);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
@@ -1805,7 +1869,26 @@ extern "C"
         if (!dumpPath || !dumpPath[0])
             return E_INVALIDARG;
         std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
-        return AnalyzeDumpSehGuarded(dumpPath, symbolPath, allowRemoteSymbols, outUtf8Json, outByteLen);
+        return AnalyzeDumpSehGuarded(dumpPath, symbolPath, allowRemoteSymbols, {}, outUtf8Json, outByteLen);
+    }
+
+    __declspec(dllexport) HRESULT WINAPI GlassSettings_AnalyzeCrashDumpV2(
+        const wchar_t* dumpPath,
+        const wchar_t* symbolPath,
+        BOOL allowRemoteSymbols,
+        GlassSettingsCrashProgressCallback progress,
+        void* progressContext,
+        char** outUtf8Json,
+        DWORD* outByteLen) noexcept
+    {
+        if (!outUtf8Json || !outByteLen)
+            return E_INVALIDARG;
+        *outUtf8Json = nullptr;
+        *outByteLen = 0;
+        if (!dumpPath || !dumpPath[0])
+            return E_INVALIDARG;
+        std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
+        return AnalyzeDumpSehGuarded(dumpPath, symbolPath, allowRemoteSymbols, {progress, progressContext}, outUtf8Json, outByteLen);
     }
 
     __declspec(dllexport) void WINAPI GlassSettings_FreeCrashDumpText(char* ptr) noexcept

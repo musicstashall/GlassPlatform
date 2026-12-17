@@ -58,8 +58,9 @@ public static class CrashDumpReportService
     private const int WorkerTimeoutMs = 240_000;
     private const int MaxWindbgExcerptChars = 12 * 1024;
     private const int MaxManagedDiagnosticsChars = 8 * 1024;
+    private const int MaxCdbErrorChars = 64 * 1024;
     private const long MaxHashBytes = 1024L * 1024 * 1024;
-    private const long MaxCompanionBytes = 1024 * 1024;
+    private const long MaxCompanionBytes = CrashReportCompanion.MaxBytes;
 
     private static readonly Regex UserProfileSegmentRegex = new(
         @"(?i)(\\Users\\)([^\\\r\n]+)(\\)",
@@ -72,7 +73,7 @@ public static class CrashDumpReportService
         @"^[0-9A-Fa-f]+:[0-9A-Fa-f]+>[ \t]*",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex CdbCommandRegex = new(
-        @"^(?:\.echo\b|!analyze\b|!pe\b|!clrstack\b|\.loadby\b|\.ecxr\b|r(?:[ \t;]|$)|kP\b|u[ \t]+@(?:rip|eip)\b|~\*k\b|q(?:[ \t;]|$))",
+        @"^(?:\.echo\b|!analyze\b|!sym\b|!pe\b|!clrstack\b|\.loadby\b|\.ecxr\b|r(?:[ \t;]|$)|kP\b|u[ \t]+@(?:rip|eip)\b|~\*k\b|q(?:[ \t;]|$))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex CdbStackFrameRegex = new(
         @"^(?:#?[ \t]*[0-9A-Fa-f]{2,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|\(Inline Function\)[ \t]+(?:0x)?[0-9A-Fa-f`'-]{8,}[ \t]+\S)",
@@ -164,6 +165,7 @@ public static class CrashDumpReportService
             catch (OperationCanceledException)
             {
                 TryKillTree(proc);
+                try { await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false); } catch { }
                 if (cancellationToken.IsCancellationRequested)
                     return new CrashDumpReportResult(false, true, string.Empty, null);
                 return new CrashDumpReportResult(false, false, string.Empty, null, "Dump analysis timed out after 240 seconds.");
@@ -312,7 +314,7 @@ public static class CrashDumpReportService
 
                 WriteReportFileAtomicAsync(reportPath, result.ReportText, CancellationToken.None)
                     .GetAwaiter().GetResult();
-                TryWriteCompanion(reportPath, result.Summary, result.ReportText);
+                TryRemoveLegacyCompanion(reportPath);
 
                 WindowsNotificationService.TryNotifyCrashReportGenerated(reportPath, result.Summary);
                 return 0;
@@ -467,7 +469,8 @@ public static class CrashDumpReportService
             var glassSymbols = await GlassSymbolDownloadService.EnsureSymbolsForDumpAsync(
                 meta,
                 options.AllowSymbolDownload,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                progress).ConfigureAwait(false);
             var symbolPath = SymbolCacheService.BuildSymbolPath(options.AllowSymbolDownload);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -491,7 +494,8 @@ public static class CrashDumpReportService
                     meta.Is64BitProcess,
                     options.IncludeExtendedContext && ShouldRequestManagedDiagnostics(meta),
                     meta.Modules.Any(m => m.BaseName.Equals("coreclr.dll", StringComparison.OrdinalIgnoreCase)),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    progress).ConfigureAwait(false);
             }
 
             else
@@ -511,11 +515,13 @@ public static class CrashDumpReportService
             if (needNative)
             {
                 progress?.Report(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Native, "CrashReportDialog_DetailNativeRun"));
+                var nativeProgress = new CrashDumpDebuggerProgress(progress, CrashDumpAnalysisStage.Native);
                 var nativeHr = NativeHostInterop.AnalyzeCrashDumpNative(
                     dumpPath,
                     symbolPath,
                     options.AllowSymbolDownload,
-                    out var nativeJson);
+                    out var nativeJson,
+                    (kind, current, total, name) => nativeProgress.ReportNative(kind, current, total, name, options.AllowSymbolDownload));
                 if (nativeHr >= 0 && !string.IsNullOrWhiteSpace(nativeJson))
                     nativeData = ParseNativeJson(nativeJson);
 
@@ -610,51 +616,8 @@ public static class CrashDumpReportService
         finally { TryDeleteFile(temp); }
     }
 
-    public static void TryWriteCompanion(string reportPath, CrashDumpReportSummary? summary, string reportText)
-    {
-        if (string.IsNullOrWhiteSpace(reportPath))
-            return;
-        if (summary is null || summary.Diagnostics is null)
-        {
-            var previous = TryReadCompanionSummary(reportPath);
-            if (summary is null)
-                summary = previous;
-            else if (previous?.Diagnostics is not null)
-                summary = summary with { Diagnostics = previous.Diagnostics };
-        }
-        if (summary is null)
-            return;
-        string? temp = null;
-        try
-        {
-            if (GlassSettingsRegistry.ReadCrashReportRedactUserPaths())
-                summary = RedactSummaryPaths(summary);
-            var path = CrashReportCatalog.GetCompanionJsonPath(reportPath);
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
-            var owner = TryReadCompanionReportFile(path);
-            if (owner is not null && !string.Equals(owner, Path.GetFileName(reportPath), StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, owner)))
-                return;
-            temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-            {
-                writer.WriteStartObject();
-                writer.WriteNumber("schemaVersion", 1);
-                writer.WriteString("reportFile", Path.GetFileName(reportPath));
-                writer.WriteString("reportTextSha256", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(reportText))));
-                writer.WritePropertyName("summary");
-                using (var doc = JsonDocument.Parse(WriteSummaryJson(summary)))
-                    doc.RootElement.WriteTo(writer);
-                writer.WriteEndObject();
-            }
-            File.Move(temp, path, overwrite: true);
-        }
-        catch { }
-        finally { if (temp is not null) TryDeleteFile(temp); }
-    }
+    /// <summary>Removes only the old v1 companion owned by the saved text report; it is not a report artifact.</summary>
+    internal static void TryRemoveLegacyCompanion(string reportPath) => CrashReportCompanion.TryRemove(reportPath);
 
     internal static CrashDumpReportSummary? TryReadCompanionSummary(string reportPath)
     {
@@ -664,34 +627,17 @@ public static class CrashDumpReportService
             if (!File.Exists(path) || new FileInfo(path).Length > MaxCompanionBytes)
                 return null;
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            if (TryGetCompanionReportFile(doc.RootElement) is { } file
-                && !string.Equals(file, Path.GetFileName(reportPath), StringComparison.OrdinalIgnoreCase))
+            var root = doc.RootElement;
+            var owner = CrashReportCompanion.TryReadOwner(root);
+            if (owner is null || !string.Equals(owner, Path.GetFileName(reportPath), StringComparison.OrdinalIgnoreCase))
                 return null;
-            return doc.RootElement.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Object
+            return root.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.Object
                 ? ParseSummaryJson(summary.GetRawText()) : null;
         }
         catch { return null; }
     }
 
-    internal static string? TryReadCompanionReportFile(string companionPath)
-    {
-        try
-        {
-            if (!File.Exists(companionPath) || new FileInfo(companionPath).Length > MaxCompanionBytes)
-                return null;
-            using var doc = JsonDocument.Parse(File.ReadAllText(companionPath));
-            return TryGetCompanionReportFile(doc.RootElement);
-        }
-        catch { return null; }
-    }
-
-    private static string? TryGetCompanionReportFile(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("reportFile", out var file)
-            || file.ValueKind != JsonValueKind.String || file.GetString() is not { } name || string.IsNullOrWhiteSpace(name))
-            return null;
-        return Path.GetFileName(name) == name ? name : null;
-    }
+    internal static string? TryReadCompanionReportFile(string companionPath) => CrashReportCompanion.TryReadOwner(companionPath);
 
     internal static string NormalizeLineEndings(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal)
@@ -788,7 +734,8 @@ public static class CrashDumpReportService
         bool is64BitDump,
         bool managedDiagnostics,
         bool coreClr,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<CrashDumpAnalysisProgress>? progress = null)
     {
         var disasmCmd = is64BitDump ? "u @rip-8 L8" : "u @eip-8 L8";
         string? scriptPath = null;
@@ -800,6 +747,7 @@ public static class CrashDumpReportService
             scriptPath = Path.Combine(Path.GetTempPath(), $"GlassCdb-{Guid.NewGuid():N}.txt");
             var commands = new List<string>
             {
+                "!sym noisy",
                 ".echo ===GLASS_ANALYZE_BEGIN===",
                 "!analyze -v",
                 ".echo ===GLASS_ECXR_BEGIN===",
@@ -861,8 +809,9 @@ public static class CrashDumpReportService
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(CdbTimeoutMs);
 
-            var outTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-            var errTask = proc.StandardError.ReadToEndAsync(cts.Token);
+            var debuggerProgress = new CrashDumpDebuggerProgress(progress, CrashDumpAnalysisStage.WinDbg);
+            var outTask = ReadCdbOutputAsync(proc.StandardOutput, cts.Token, debuggerProgress);
+            var errTask = ReadCdbOutputAsync(proc.StandardError, cts.Token, debuggerProgress, retainSymbolLines: true);
 
             try
             {
@@ -871,6 +820,7 @@ public static class CrashDumpReportService
             catch (OperationCanceledException)
             {
                 TryKillTree(proc);
+                try { await Task.WhenAll(outTask, errTask).ConfigureAwait(false); } catch { }
                 if (cancellationToken.IsCancellationRequested)
                     throw;
                 return (null, "cdb.exe timed out (120s)");
@@ -905,6 +855,31 @@ public static class CrashDumpReportService
             if (scriptPath is not null)
                 TryDeleteFile(scriptPath);
         }
+    }
+
+    private static async Task<string> ReadCdbOutputAsync(
+        StreamReader reader, CancellationToken cancellationToken, CrashDumpDebuggerProgress progress, bool retainSymbolLines = false)
+    {
+        var output = new StringBuilder();
+        while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        {
+            progress.ReportCdbLine(line);
+            if (!retainSymbolLines && IsCdbSymbolOutput(line))
+                continue;
+            if (!retainSymbolLines || output.Length + line.Length + 2 <= MaxCdbErrorChars)
+                output.AppendLine(line);
+        }
+        return output.ToString();
+    }
+
+    private static bool IsCdbSymbolOutput(string line)
+    {
+        var text = line.TrimStart();
+        var prompt = CdbPromptRegex.Match(text);
+        if (prompt.Success)
+            text = text[prompt.Length..];
+        return text.StartsWith("SYMSRV:", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("DBGHELP:", StringComparison.OrdinalIgnoreCase);
     }
 
     private static CdbAnalysisData ParseCdbOutput(string stdout)
@@ -1338,6 +1313,15 @@ public static class CrashDumpReportService
             sb.AppendLine($"FailureBucket: {cdb.FailureBucketId}");
         if (cdb is not null)
             sb.AppendLine($"CdbStackFrames: {cdb.StackFrameCount} ({cdb.StackFrameCount - cdb.InlineStackFrameCount} physical, {cdb.InlineStackFrameCount} inline)");
+        else if (!string.IsNullOrWhiteSpace(cdbFailureReason))
+            sb.AppendLine("CdbStackFrames: unavailable");
+        if (native is not null)
+        {
+            sb.AppendLine($"NativeStackFrames: {nativePhysical} physical, {nativeInline} inline");
+            sb.AppendLine($"RawStackCandidates: {rawCandidates}");
+        }
+        if (options.IncludeModules && symbols.Count > 0)
+            sb.AppendLine($"SymbolEvidenceCounts: matched={symbols.Count(static value => value.Status == "matched")}, mismatch={symbols.Count(static value => value.Status == "mismatch")}, missing={symbols.Count(static value => value.Status == "missing")}, named-only={symbols.Count(static value => value.Status == "named-only")}, not-requested={symbols.Count(static value => value.Status == "not-requested")}");
         if (!string.IsNullOrWhiteSpace(cdb?.FaultingStackWarning))
             sb.AppendLine($"CdbStackWarning: {cdb.FaultingStackWarning}");
         sb.AppendLine($"GlassInFaultingStack: {glassStackStatus}");

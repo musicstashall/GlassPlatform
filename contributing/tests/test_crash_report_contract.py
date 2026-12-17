@@ -410,7 +410,7 @@ def test_cdb_script_and_output_contract():
     commands = re.findall(r'^[ \t]*(?:"([^"]*)"|(disasmCmd)),?[ \t]*$', script.group(1), re.M)
     commands = [literal or variable for literal, variable in commands]
     assert commands == [
-        ".echo ===GLASS_ANALYZE_BEGIN===", "!analyze -v", ".echo ===GLASS_ECXR_BEGIN===",
+        "!sym noisy", ".echo ===GLASS_ANALYZE_BEGIN===", "!analyze -v", ".echo ===GLASS_ECXR_BEGIN===",
         ".ecxr", "r", ".echo ===GLASS_STACK_BEGIN===", "kP 50", ".echo ===GLASS_DISASM_BEGIN===",
         "disasmCmd", ".echo ===GLASS_THREADS_BEGIN===", "~*k 8",
     ]
@@ -489,6 +489,7 @@ def test_cdb_script_and_output_contract():
                 '(Inline Function) no-address', '#  1  Id: 508.29b0 Suspend: 0 Teb: 00000000`00252000'):
         assert not frame.match(raw), raw
 
+    assert 'IsCdbSymbolOutput(line)' in source and 'retainSymbolLines: true' in source
     assert 'FindCdbMarker(stdout, "===GLASS_ANALYZE_BEGIN===") is null' in source
     assert 'FindCdbMarker(text, startMarker)' in source
     assert 'FindCdbMarker(text, endMarker, startIndex)' in source
@@ -711,8 +712,8 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
 
     for marker in ('AnalysisQuality:', 'FallbackReasons:', 'OwnershipBasis: heuristic; not a root-cause verdict',
                    'GlassStreamStatus:', 'DumpTier:', 'DumpHash:', 'MODULE_SYMBOL_EVIDENCE',
-                   'MANAGED_CLR_DIAGNOSTICS', 'TryWriteCompanion', 'TryReadCompanionSummary',
-                   'schemaVersion', 'CrashReportJsonContext.Default.CrashReportDiagnosticSnapshot'):
+                   'MANAGED_CLR_DIAGNOSTICS', 'NativeStackFrames:', 'RawStackCandidates:', 'SymbolEvidenceCounts:', 'TryRemoveLegacyCompanion', 'TryReadCompanionSummary',
+                   'CrashReportJsonContext.Default.CrashReportDiagnosticSnapshot', 'WriteSummaryJson'):
         assert marker in service, marker
     for marker in ('named-only', 'matched', 'mismatch', 'missing', 'not-requested', 'StackSource',
                    'DumpFileName', 'StreamDirectoryValid', 'GlassInFaultingStackStatus'):
@@ -723,6 +724,7 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
     assert 'options.IncludeModules' in service and 'options.IncludeExtendedContext ? meta.GlassSnapshot?.Breadcrumbs' in service
     assert 'private static async Task ReadWorkerProgressAsync(' in service
     assert 'try { await stdoutTask.ConfigureAwait(false); } catch { }' in service
+    assert 'Task.WhenAll(stdoutTask, stderrTask)' in service and 'Task.WhenAll(outTask, errTask)' in service
     assert '_ = await stdoutTask' not in service
     assert 'Console.Out.WriteLine(CrashDumpProgressProtocol.Encode(value))' in service
     for marker in ('ProgressBar', 'progressPercent', 'elapsedTimer', 'stageHistory', 'analysisProgress: new Progress',
@@ -750,11 +752,25 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
     assert 'initialAttachmentPath = crashReportPath' in feedback and 'OpenGitHubIssue(crashReportPath ?? initialAttachmentPath' in feedback
     assert 'Diagnostics: companion?.Diagnostics' in catalog
     assert 'engine ?? companion?.Engine' in catalog
-    assert 'File.Exists(stem + ReportSuffix) || File.Exists(stem + ".txt")' in catalog
-    assert 'TryReadCompanionReportFile(companion)' in catalog
+    assert 'if (reportFile is null || File.Exists(Path.Combine(folder, reportFile)))' in catalog
+    assert 'CrashDumpReportService.TryRemoveLegacyCompanion(path)' in catalog
+    assert 'TryReadCompanionReportFile(path)' in catalog
+    assert 'var emptyCompanion = CrashDumpReportService.TryReadCompanionSummary(fallbackEntry.FullPath)' in catalog
+    assert 'TryReadDumpFileName(fullPath)' in catalog and 'LastIndexOf(" (", StringComparison.Ordinal)' in catalog
+    assert '!value.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) && value.EndsWith' in catalog
+    assert 'TryRemoveLegacyCompanion(targetPath)' in dialog
+    assert 'TryWriteCompanion' not in service and 'TryWriteCompanion' not in dialog
+    companion = read('GlassSettings/Services/CrashReportCompanion.cs')
+    assert 'schemaVersion' in companion and 'version != 1' in companion and 'Length: 64' in companion and 'hex.All(Uri.IsHexDigit)' in companion
+    assert 'summary.TryGetProperty("engine"' in companion and 'summary.TryGetProperty("process"' in companion
+    assert 'string.Equals(GetPath(owner), Path.GetFileName(companionPath), StringComparison.OrdinalIgnoreCase)' in companion
+    assert 'name.Contains' in companion and 'name.Any(char.IsControl)' in companion
+    assert 'CrashReportCompanion.TryRemove(reportPath)' in service and 'CrashReportCompanion.TryReadOwner(root)' in service
+    assert 'string.Equals(owner, Path.GetFileName(reportPath), StringComparison.OrdinalIgnoreCase)' in companion
+    assert '.report.json' not in feedback and 'raw .dmp' in feedback
     assert 'WriteReportFileAtomicAsync(targetPath, currentReport, dialogCts.Token)' in dialog
     assert 'MaxCompanionBytes' in service
-    assert 'TryReadCompanionReportFile(path)' in service
+    assert 'TryReadCompanionReportFile(string companionPath)' in service
     assert 'ParseDiagnostic(d)' in service
     assert 'glassStreamStatus = glassSnapshot is not null ? "valid"' in reader
     assert 'glassStreamSeen ? "invalid"' in reader and 'streamDirectoryValid ? "not-present" : "unknown"' in reader
@@ -782,6 +798,95 @@ def test_report_diagnostics_progress_and_hosted_save_contract():
         assert tree.find("data[@name='System_CrashReportWinDbgNotice']/value").text == notice_text[lang]
     print('PASS: report diagnostics, progress, hosted save, defaults and native breadcrumbs contracts')
 
+
+
+def test_live_symbol_progress_and_picker_bounds_contract():
+    def read(path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    progress = read('GlassSettings/Services/CrashDumpAnalysisProgress.cs')
+    symbol = read('GlassSettings/Services/CrashDumpSymbolProgress.cs')
+    service = read('GlassSettings/Services/CrashDumpReportService.cs')
+    download = read('GlassSettings/Services/GlassSymbolDownloadService.cs')
+    dialog = read('GlassSettings/Services/CrashDumpReportDialogService.cs')
+    interop = read('GlassSettings/Services/NativeHostInterop.CrashDump.cs')
+    native = read('GlassSettings/Native/CrashDumpNative.cpp')
+    header = read('GlassSettings/Native/NativeHost.h')
+    picker = read('GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml.cs')
+    picker_service = read('GlassSettings/Services/ExecutableFilePickerDialogService.cs')
+    metrics = read('GlassSettings/Services/ExecutableFilePickerLayoutMetrics.cs')
+
+    for marker in ('TransferPercent', 'TransferBytes', 'TransferTotal', 'TransferActive', 'data.Length is not (1 or 6)',
+                   'stage > (int)CrashDumpAnalysisStage.Complete', 'percent > 100', 'MaxFieldLength = 256'):
+        assert marker in progress, marker
+    def regex(name):
+        raw = re.search(rf'{name} = new\(\s*@"([^"]*)"', symbol).group(1)
+        raw = re.sub(r'\(\?<([A-Za-z_]\w*)>', r'(?P<\1>', raw)
+        return re.compile(raw.replace(r'\p{L}', 'A-Za-z').replace(r'\p{N}', '0-9'), re.I)
+
+    pdb = regex('PdbNameRegex')
+    assert list(pdb.finditer('/download/symbols/ntdll.pdb/GUID/ntdll.pd_'))[-1].group('name') == 'ntdll.pd_'
+    percent = regex('PercentRegex')
+    assert percent.search('SYMSRV:  42%').group('percent') == '42'
+    assert percent.search('142%') is None and percent.search('101%') is None
+    marker = regex('MarkerRegex')
+    assert marker.match('1:002> ===GLASS_STACK_BEGIN===').group('marker') == 'STACK'
+    assert marker.match('===GLASS_END===').group('marker') == 'END'
+    assert marker.match('===GLASS_OTHER_BEGIN===') is None
+
+    for marker in ('CrashReportDialog_SymbolDownload', 'CrashReportDialog_SymbolDebuggerWaiting',
+                   'CrashReportDialog_SymbolDebuggerDownload', 'CrashReportDialog_SymbolNativeModules',
+                   'TryParseCdbMarker', 'TryParseCdbSymbol', 'Percent(long current, long total)', 'SafeArgument', 'Remember(key)',
+                   'transferPercent, null, null, transferActive', 'lock (_sync)', 'ReportCdbLineCore(line)'):
+        assert marker in symbol, marker
+    for marker in ('progress.StartDownload(asset.FileName, asset.Size)', 'progress.Downloaded(totalRead)',
+                   'progress.Report(40, "CrashReportDialog_SymbolVerify"', 'name => progress.Report(41, "CrashReportDialog_SymbolExtract"'):
+        assert marker in download, marker
+    for marker in ('ReadCdbOutputAsync', 'progress.ReportCdbLine(line)', 'new CrashDumpDebuggerProgress',
+                   'nativeProgress.ReportNative', 'options.AllowSymbolDownload,', 'progress).ConfigureAwait(false)'):
+        assert marker in service, marker
+    for marker in ('transferPanel', 'transferBar', 'transferBytes', 'transferPercent', 'historyScroll',
+                   'AutomationProperties.SetLiveSetting(progressDetail', 'stageHistory.Count > 6',
+                   'progress.Stage < lastStage.Value', 'Math.Max(lastProgress', 'ResetTransfer()', 'historyScroll.ChangeView'):
+        assert marker in dialog, marker
+    for marker in ('GlassSettings_AnalyzeCrashDumpV1', 'GlassSettings_AnalyzeCrashDumpV2', 'GC.KeepAlive(callback)',
+                   'int.MaxValue', 'Marshal.PtrToStringUni', 'catch (EntryPointNotFoundException)'):
+        assert marker in interop, marker
+    for marker in ('GlassSettingsCrashProgressCallback', 'GlassSettingsCrashProgressModule = 1', 'GlassSettingsCrashProgressComplete = 7'):
+        assert marker in header, marker
+    for marker in ('SymbolProgressCallback', 'SymRegisterCallbackW64', 'CBA_DEFERRED_SYMBOL_LOAD_START',
+                   'GlassSettingsCrashProgressModule', 'GlassSettingsCrashProgressModulesDone', 'GlassSettingsCrashProgressWalking',
+                   'GlassSettingsCrashProgressComplete', 'AnalyzeCrashDumpV2'):
+        assert marker in native, marker
+    for marker in ('DialogMaxWidth = 900', 'DialogMaxHeight = 560', 'SaveFileNameChrome = 56', 'SaveValidationChrome = 20'):
+        assert marker in metrics, marker
+    for marker in ('MaxWidth = ExecutableFilePickerLayoutMetrics.DialogMaxWidth', 'MaxHeight = ExecutableFilePickerLayoutMetrics.DialogMaxHeight'):
+        assert marker in picker_service, marker
+    assert 'MaxWidth = 960' not in picker_service and 'MaxHeight = 720' not in picker_service
+    assert '_lastDialogHeight' in picker and 'ApplyDialogHeightConstraint(_lastDialogHeight)' in picker
+    assert 'SaveFileNameError.Visibility == Visibility.Visible' in picker
+    assert 'Math.Max(0, ExecutableFilePickerLayoutMetrics.ComputeTreePaneBudget(dialogHeight) - saveChrome)' in picker
+
+    resources = {}
+    for lang in ('en-US', 'ru-RU'):
+        tree = ET.parse(ROOT / f'GlassSettings/Strings/{lang}/Resources.resw')
+        resources[lang] = {node.attrib['name']: node.findtext('value') for node in tree.getroot().findall('data')}
+        keys = resources[lang]
+        for key in ('CrashReportDialog_Activity', 'CrashReportDialog_SymbolTransferTitle', 'CrashReportDialog_SymbolTransferBytes',
+                    'CrashReportDialog_SymbolTransferWaiting', 'CrashReportDialog_SymbolTransferPercentOnly', 'CrashReportDialog_SymbolTransferBytesOnly',
+                    'CrashReportDialog_SymbolCacheCheck', 'CrashReportDialog_SymbolCached', 'CrashReportDialog_SymbolDownload',
+                    'CrashReportDialog_SymbolVerify', 'CrashReportDialog_SymbolExtract', 'CrashReportDialog_SymbolDebuggerDownload',
+                    'CrashReportDialog_SymbolNativeModules'):
+            assert key in keys and keys[key], (lang, key)
+        assert 'JSON' not in keys['CrashReportDialog_StepFormatting']
+        assert '{0}' in keys['CrashReportDialog_SymbolDownload']
+        assert '{0}' in keys['CrashReportDialog_SymbolTransferBytes'] and '{1}' in keys['CrashReportDialog_SymbolTransferBytes']
+    for prefix in ('CrashReportDialog_Symbol', 'CrashReportDialog_DetailWinDbg'):
+        assert {key for key in resources['en-US'] if key.startswith(prefix)} == {key for key in resources['ru-RU'] if key.startswith(prefix)}
+    assert (ROOT / 'contributing/tests/crash-symbol-progress-harness/Program.cs').exists()
+    if shutil.which('dotnet'):
+        subprocess.run(['dotnet', 'run', '--project', 'contributing/tests/crash-symbol-progress-harness/CrashSymbolProgressHarness.csproj'], cwd=ROOT, check=True)
+    print('PASS: live symbol progress, transfer, native ABI, localization and 900x560 picker contracts')
 
 
 def test_windbg_notice_policy_contract():
@@ -940,5 +1045,6 @@ if __name__ == "__main__":
     test_cdb_evidence_and_report_text_contract()
     test_crash_guard_capture_and_reentry_contract()
     test_report_diagnostics_progress_and_hosted_save_contract()
+    test_live_symbol_progress_and_picker_bounds_contract()
     test_windbg_notice_policy_contract()
     test_source_contracts()

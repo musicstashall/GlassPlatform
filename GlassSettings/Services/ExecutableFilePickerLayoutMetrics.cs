@@ -33,6 +33,14 @@ public static class ExecutableFilePickerLayoutMetrics
 
     public const double DialogMinWidth = InlineDialogMinWidth;
 
+    public const double DialogMaxWidth = 900;
+
+    public const double DialogMaxHeight = 560;
+
+    public const double SaveFileNameChrome = 56;
+
+    public const double SaveValidationChrome = 20;
+
     /// <summary>Оценка высоты строки списка (иконка + подпись).</summary>
     public const double ListModeRowEstimatedHeight = 52;
 

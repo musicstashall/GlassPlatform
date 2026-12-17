@@ -32,6 +32,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     private readonly bool _foldersOnly;
     private readonly bool _saveMode;
     private bool _saveConfirmed;
+    private double _lastDialogHeight;
     private string? _confirmedSavePath;
     private readonly IReadOnlyList<ExecutableFilePickerExtensionFilterItem> _extensionFilters;
     private IReadOnlyList<string>? _catalogExtensionFilter;
@@ -693,6 +694,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
     public void OnHostedDialogBoundsChanged(double width, double height)
     {
+        _lastDialogHeight = height;
         UpdateLayoutMode(width > 0 ? width : ActualWidth);
         ApplyDialogHeightConstraint(height);
     }
@@ -710,7 +712,9 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         if (panelBudget > 0)
             MaxHeight = panelBudget;
 
-        var treeBudget = ExecutableFilePickerLayoutMetrics.ComputeTreePaneBudget(dialogHeight) - (_saveMode ? 56 : 0);
+        var saveChrome = _saveMode ? ExecutableFilePickerLayoutMetrics.SaveFileNameChrome
+            + (SaveFileNameError.Visibility == Visibility.Visible ? ExecutableFilePickerLayoutMetrics.SaveValidationChrome : 0) : 0;
+        var treeBudget = Math.Max(0, ExecutableFilePickerLayoutMetrics.ComputeTreePaneBudget(dialogHeight) - saveChrome);
         ContentHostGrid.MinHeight = treeBudget;
         SyncTreeListLayout("dialog_height");
         ExecutableFilePickerTreeScrollHelper.ScheduleScrollExtentRefresh(FolderTreeView, _dispatcherQueue);
@@ -1649,7 +1653,10 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             if (target is null)
             {
                 SaveFileNameError.Text = GlassSettingsResources.Get("FilePicker_SaveInvalidName");
+                var wasVisible = SaveFileNameError.Visibility == Visibility.Visible;
                 SaveFileNameError.Visibility = Visibility.Visible;
+                if (!wasVisible && _lastDialogHeight > 0)
+                    ApplyDialogHeightConstraint(_lastDialogHeight);
                 SaveFileNameBox.Focus(FocusState.Programmatic);
                 return;
             }
@@ -1674,10 +1681,13 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
     private void SaveFileNameBox_OnTextChanged(object sender, TextChangedEventArgs e)
     {
+        var wasVisible = SaveFileNameError.Visibility == Visibility.Visible;
         SaveFileNameError.Visibility = !string.IsNullOrWhiteSpace(SaveFileNameBox.Text) && GetSaveFilePath() is null
             ? Visibility.Visible : Visibility.Collapsed;
         if (SaveFileNameError.Visibility == Visibility.Visible)
             SaveFileNameError.Text = GlassSettingsResources.Get("FilePicker_SaveInvalidName");
+        if (wasVisible != (SaveFileNameError.Visibility == Visibility.Visible) && _lastDialogHeight > 0)
+            ApplyDialogHeightConstraint(_lastDialogHeight);
         UpdatePrimaryEnabled();
     }
 

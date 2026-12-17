@@ -279,11 +279,31 @@ extern "C"
         DWORD index, wchar_t* buffer, DWORD cch) noexcept;
     __declspec(dllexport) BOOL WINAPI GlassSettings_IsBuiltInBlockList(const wchar_t* exeName) noexcept;
 
+    enum GlassSettingsCrashProgressKind : unsigned int
+    {
+        GlassSettingsCrashProgressModule = 1,
+        GlassSettingsCrashProgressModulesDone = 2,
+        GlassSettingsCrashProgressSymbolStart = 3,
+        GlassSettingsCrashProgressSymbolComplete = 4,
+        GlassSettingsCrashProgressSymbolFailure = 5,
+        GlassSettingsCrashProgressWalking = 6,
+        GlassSettingsCrashProgressComplete = 7,
+    };
+    using GlassSettingsCrashProgressCallback = void (WINAPI*)(void* context, DWORD kind, DWORD current, DWORD total, const wchar_t* name);
+
     /// Встроенный анализ минидампа (SEH-защищённый StackWalkEx x64/x86 + .pdata + CALL-кандидаты).
     __declspec(dllexport) HRESULT WINAPI GlassSettings_AnalyzeCrashDumpV1(
         const wchar_t* dumpPath,
         const wchar_t* symbolPath,
         BOOL allowRemoteSymbols,
+        char** outUtf8Json,
+        DWORD* outByteLen) noexcept;
+    __declspec(dllexport) HRESULT WINAPI GlassSettings_AnalyzeCrashDumpV2(
+        const wchar_t* dumpPath,
+        const wchar_t* symbolPath,
+        BOOL allowRemoteSymbols,
+        GlassSettingsCrashProgressCallback progress,
+        void* progressContext,
         char** outUtf8Json,
         DWORD* outByteLen) noexcept;
     __declspec(dllexport) void WINAPI GlassSettings_FreeCrashDumpText(char* ptr) noexcept;

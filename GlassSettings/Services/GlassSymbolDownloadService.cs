@@ -135,22 +135,30 @@ public static class GlassSymbolDownloadService
     public static async Task<GlassSymbolPrepareResult> EnsureSymbolsForDumpAsync(
         MinidumpMetadata meta,
         bool allowRemoteDownload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IProgress<CrashDumpAnalysisProgress>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var symbolProgress = new CrashDumpSymbolDownloadProgress(progress);
         var required = CollectRequiredModules(meta);
         if (required.Count == 0)
+        {
+            symbolProgress.Report(43, "CrashReportDialog_SymbolNone", transferActive: false);
             return GlassSymbolPrepareResult.NotNeeded;
+        }
 
         var evidence = new Dictionary<string, GlassSymbolModuleEvidence>(StringComparer.OrdinalIgnoreCase);
         var missing = new List<RequiredPdb>();
         var alreadyCached = 0;
         foreach (var item in required)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            symbolProgress.Report(25, "CrashReportDialog_SymbolCacheCheck", item.PdbFileName);
             if (IsValidCachedPdb(item.CachedPath, item.PdbId))
             {
                 alreadyCached++;
                 evidence[item.ModuleName] = new("matched", "symbol cache", "PDB GUID/Age matched");
+                symbolProgress.Report(26, "CrashReportDialog_SymbolCached", item.PdbFileName);
             }
             else
                 missing.Add(item);
@@ -158,6 +166,7 @@ public static class GlassSymbolDownloadService
 
         if (missing.Count == 0)
         {
+            symbolProgress.Report(43, "CrashReportDialog_SymbolReady", $"{alreadyCached}/{required.Count}", transferActive: false);
             return new GlassSymbolPrepareResult(
                 RequestedModules: required.Count,
                 AlreadyCachedCount: alreadyCached,
@@ -169,16 +178,21 @@ public static class GlassSymbolDownloadService
                 Modules: evidence);
         }
 
+        symbolProgress.Report(26, "CrashReportDialog_SymbolCacheLock");
         await using var cacheLock = await AcquireCacheLockAsync(cancellationToken).ConfigureAwait(false);
+        if (cacheLock is null)
+            symbolProgress.Report(26, "CrashReportDialog_SymbolCacheLockUnavailable");
 
         // Повторная проверка под блокировкой — параллельный воркер мог уже распаковать нужные PDB.
         var stillMissing = new List<RequiredPdb>(missing.Count);
         foreach (var item in missing)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (IsValidCachedPdb(item.CachedPath, item.PdbId))
             {
                 alreadyCached++;
                 evidence[item.ModuleName] = new("matched", "symbol cache", item.CachedPath);
+                symbolProgress.Report(26, "CrashReportDialog_SymbolCached", item.PdbFileName);
             }
             else
                 stillMissing.Add(item);
@@ -186,6 +200,7 @@ public static class GlassSymbolDownloadService
 
         if (stillMissing.Count == 0)
         {
+            symbolProgress.Report(43, "CrashReportDialog_SymbolReady", $"{alreadyCached}/{required.Count}", transferActive: false);
             return new GlassSymbolPrepareResult(
                 RequestedModules: required.Count,
                 AlreadyCachedCount: alreadyCached,
@@ -201,11 +216,12 @@ public static class GlassSymbolDownloadService
         var extractedLocal = 0;
 
         // Шаг 1: соседние .pdb рядом с DLL на диске (например, на машине сборки/теста).
-        extractedLocal += TryPopulateFromAdjacentPdbs(stillMissing, evidence, cancellationToken);
+        symbolProgress.Report(27, "CrashReportDialog_SymbolAdjacent");
+        extractedLocal += TryPopulateFromAdjacentPdbs(stillMissing, evidence, cancellationToken, symbolProgress);
 
         // Шаг 2: локальные архивы GlassSymbols-{arch}.zip (для тестовых/неопубликованных сборок и оффлайн-режима).
         if (stillMissing.Count > 0)
-            extractedLocal += TryPopulateFromLocalArchives(arch, stillMissing, evidence, cancellationToken);
+            extractedLocal += TryPopulateFromLocalArchives(arch, stillMissing, evidence, cancellationToken, symbolProgress);
 
         // Шаг 3: загрузка проверенного ZIP из GitHub Release (только если пользователь разрешил загрузку символов).
         var downloadedCount = 0;
@@ -221,10 +237,16 @@ public static class GlassSymbolDownloadService
             else
             {
                 (downloadedCount, downloadedTag, diagnosticNote) =
-                    await TryPopulateFromGitHubReleaseAsync(arch, stillMissing, evidence, cancellationToken)
+                    await TryPopulateFromGitHubReleaseAsync(arch, stillMissing, evidence, cancellationToken, symbolProgress)
                         .ConfigureAwait(false);
             }
         }
+
+        if (stillMissing.Count == 0)
+            symbolProgress.Report(43, "CrashReportDialog_SymbolReady", $"{required.Count - stillMissing.Count}/{required.Count}", transferActive: false);
+        else
+            symbolProgress.Report(43, allowRemoteDownload ? "CrashReportDialog_SymbolMissing" : "CrashReportDialog_SymbolOfflineMissing",
+                string.Join(", ", stillMissing.Select(static item => item.PdbFileName)), transferActive: false);
 
         return new GlassSymbolPrepareResult(
             RequestedModules: required.Count,
@@ -278,7 +300,8 @@ public static class GlassSymbolDownloadService
     private static int TryPopulateFromAdjacentPdbs(
         List<RequiredPdb> missing,
         Dictionary<string, GlassSymbolModuleEvidence> evidence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CrashDumpSymbolDownloadProgress progress)
     {
         var resolved = 0;
         for (var i = missing.Count - 1; i >= 0; i--)
@@ -302,12 +325,14 @@ public static class GlassSymbolDownloadService
                 if (!string.Equals(actualId, item.PdbId, StringComparison.OrdinalIgnoreCase))
                 {
                     evidence[item.ModuleName] = new("mismatch", "adjacent PDB", $"expected {item.PdbId}; found {actualId}");
+                    progress.Report(27, "CrashReportDialog_SymbolMismatch", item.PdbFileName);
                     continue;
                 }
 
                 if (TryStorePdbAtomically(adjacentPdb, item.CachedPath))
                 {
                     evidence[item.ModuleName] = new("matched", "adjacent PDB", "PDB GUID/Age matched");
+                    progress.Report(27, "CrashReportDialog_SymbolAdjacentFound", item.PdbFileName);
                     missing.RemoveAt(i);
                     resolved++;
                 }
@@ -325,9 +350,11 @@ public static class GlassSymbolDownloadService
         string arch,
         List<RequiredPdb> missing,
         Dictionary<string, GlassSymbolModuleEvidence> evidence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CrashDumpSymbolDownloadProgress progress)
     {
         var zipName = $"GlassSymbols-{arch}.zip";
+        progress.Report(28, "CrashReportDialog_SymbolLocalArchive", zipName);
         var candidates = new List<string>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -368,6 +395,7 @@ public static class GlassSymbolDownloadService
             if (!IsRegularFile(zipPath, MaxZipBytes))
                 continue;
 
+            progress.Report(28, "CrashReportDialog_SymbolLocalArchiveFound", zipName);
             try
             {
                 var extraction = ExtractPdbsFromZip(
@@ -376,7 +404,8 @@ public static class GlassSymbolDownloadService
                     indexAllVerifiedEntries: false,
                     cancellationToken,
                     evidence,
-                    $"local archive ({Path.GetFileName(zipPath)})");
+                    $"local archive ({Path.GetFileName(zipPath)})",
+                    name => progress.Report(28, "CrashReportDialog_SymbolExtract", name));
                 totalResolved += extraction.ResolvedCount;
             }
             catch (OperationCanceledException)
@@ -397,7 +426,8 @@ public static class GlassSymbolDownloadService
             string arch,
             List<RequiredPdb> missing,
             Dictionary<string, GlassSymbolModuleEvidence> evidence,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            CrashDumpSymbolDownloadProgress progress)
     {
         var expectedVersions = CollectExpectedBundleVersions(arch, missing);
         var candidates = BuildCatalogCandidates(expectedVersions);
@@ -414,6 +444,8 @@ public static class GlassSymbolDownloadService
             if (missing.Count == 0)
                 break;
 
+            var label = candidate.TagLabel ?? "latest";
+            progress.Report(29, "CrashReportDialog_SymbolCatalog", label);
             SymbolArchiveAsset? asset;
             string? fetchError;
             (asset, fetchError) = await TryFetchSymbolAssetFromCatalogAsync(
@@ -424,6 +456,7 @@ public static class GlassSymbolDownloadService
             if (asset is null)
             {
                 lastNote ??= fetchError;
+                progress.Report(29, "CrashReportDialog_SymbolCatalogUnavailable", label);
                 continue;
             }
 
@@ -433,6 +466,7 @@ public static class GlassSymbolDownloadService
                 if (!expectedVersions.Contains(normalizedAssetVer))
                 {
                     lastNote = $"release symbols not published for {string.Join("/", expectedVersions)}";
+                    progress.Report(29, "CrashReportDialog_SymbolReleaseMismatch", label);
                     continue;
                 }
             }
@@ -445,13 +479,17 @@ public static class GlassSymbolDownloadService
                 $"GlassSymbols-{arch}-{Guid.NewGuid():N}.zip");
             try
             {
+                progress.StartDownload(asset.FileName, asset.Size);
                 var (ok, downloadErr) = await TryDownloadAndVerifyZipAsync(
                     asset,
                     tempZip,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    progress).ConfigureAwait(false);
                 if (!ok)
                 {
                     lastNote = downloadErr;
+                    progress.Report(40, downloadErr == "symbol archive SHA-256 mismatch" ? "CrashReportDialog_SymbolVerifyFailed"
+                        : "CrashReportDialog_SymbolDownloadFailed", asset.FileName, transferActive: false);
                     continue;
                 }
 
@@ -462,7 +500,8 @@ public static class GlassSymbolDownloadService
                     indexAllVerifiedEntries: true,
                     cancellationToken,
                     evidence,
-                    $"GitHub release {ExtractTagFromAssetUrl(asset.Url) ?? candidate.TagLabel ?? asset.Version}");
+                    $"GitHub release {ExtractTagFromAssetUrl(asset.Url) ?? candidate.TagLabel ?? asset.Version}",
+                    name => progress.Report(41, "CrashReportDialog_SymbolExtract", name));
 
                 if (extraction.ResolvedCount > 0)
                 {
@@ -484,9 +523,11 @@ public static class GlassSymbolDownloadService
             catch (Exception ex)
             {
                 lastNote = ex.Message;
+                progress.Report(40, "CrashReportDialog_SymbolDownloadFailed", asset.FileName, transferActive: false);
             }
             finally
             {
+                progress.EndDownload();
                 TryDeleteFile(tempZip);
             }
         }
@@ -645,7 +686,8 @@ public static class GlassSymbolDownloadService
     private static async Task<(bool Ok, string? Error)> TryDownloadAndVerifyZipAsync(
         SymbolArchiveAsset asset,
         string tempZipPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CrashDumpSymbolDownloadProgress progress)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(DownloadTimeoutSeconds));
@@ -681,12 +723,14 @@ public static class GlassSymbolDownloadService
 
                 hasher.AppendData(buffer, 0, n);
                 await local.WriteAsync(buffer.AsMemory(0, n), cts.Token).ConfigureAwait(false);
+                progress.Downloaded(totalRead);
             }
         }
 
         if (totalRead != asset.Size)
             return (false, "symbol archive download truncated");
 
+        progress.Report(40, "CrashReportDialog_SymbolVerify", asset.FileName, transferActive: false);
         var actualHex = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
         if (!CryptographicOperations.FixedTimeEquals(
             Encoding.ASCII.GetBytes(actualHex),
@@ -704,7 +748,8 @@ public static class GlassSymbolDownloadService
         bool indexAllVerifiedEntries,
         CancellationToken cancellationToken,
         Dictionary<string, GlassSymbolModuleEvidence>? evidence = null,
-        string? source = null)
+        string? source = null,
+        Action<string>? onEntry = null)
     {
         var resolvedMissing = 0;
         var observations = new Dictionary<string, ArchivePdbObservation>(StringComparer.OrdinalIgnoreCase);
@@ -739,6 +784,7 @@ public static class GlassSymbolDownloadService
             if (!indexAllVerifiedEntries && observation is null)
                 continue;
 
+            onEntry?.Invoke(fullName);
             if (entry.Length <= 56 || entry.Length > MaxSinglePdbBytes)
             {
                 if (observation is not null)
