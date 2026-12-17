@@ -1278,7 +1278,6 @@
   <data name="Support_Processes_How2" xml:space="preserve"><value>Module and subsystem indicators in the process table</value></data>
   <data name="Support_Processes_Set1" xml:space="preserve"><value>Give an application full window glass</value></data>
   <data name="Support_Processes_Set2" xml:space="preserve"><value>Unload modules and block a process</value></data>
-  <data name="Support_Processes_Set3" xml:space="preserve"><value>Where to send a crash minidump</value></data>
   <data name="Support_Themes_How1" xml:space="preserve"><value>How SecureUxTheme relates to the digital signature switch</value></data>
   <data name="Support_Themes_How2" xml:space="preserve"><value>Why the built-in Windows dark theme is not enough</value></data>
   <data name="Support_Themes_Set1" xml:space="preserve"><value>Enable and apply a third-party theme</value></data>

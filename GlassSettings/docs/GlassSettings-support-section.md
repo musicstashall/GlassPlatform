@@ -6,7 +6,7 @@ Implementation: `Controls/SettingsSupportSection.xaml(.cs)`, `Services/GlassSupp
 
 ## Support section
 
-The bottom of each page has the shared **Related support** section with a 2×2 link grid: **Get help**, **Send feedback**, **Make a donation**, and **Report a problem**. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`.
+The bottom of each page has the shared **Related support** section with a 2×2 link grid: **Get help**, **Send feedback**, **Make a donation**, and **Report a problem**. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`. The Processes topic keeps its process configuration links but does not list a minidump destination; the shared **Report a problem** action remains available.
 
 The donation card loads QR images through `DonationQrCache`, caches them for 7 days under `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`, and displays them in a separate window using `DonationQrTiles`. If images cannot be loaded, the website support link remains available.
 

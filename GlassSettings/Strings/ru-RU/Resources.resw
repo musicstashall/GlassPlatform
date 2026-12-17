@@ -1283,7 +1283,6 @@
   <data name="Support_Processes_How2" xml:space="preserve"><value>Индикаторы модулей и подсистем в таблице процессов</value></data>
   <data name="Support_Processes_Set1" xml:space="preserve"><value>Дать программе полное стекло окна</value></data>
   <data name="Support_Processes_Set2" xml:space="preserve"><value>Выгрузить модули и запретить процесс</value></data>
-  <data name="Support_Processes_Set3" xml:space="preserve"><value>Куда отправить минидамп падения</value></data>
   <data name="Support_Themes_How1" xml:space="preserve"><value>Как SecureUxTheme связан с цифровой подписью</value></data>
   <data name="Support_Themes_How2" xml:space="preserve"><value>Почему встроенная тёмная тема Windows не подходит</value></data>
   <data name="Support_Themes_Set1" xml:space="preserve"><value>Включить и применить стороннюю тему</value></data>
