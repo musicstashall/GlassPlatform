@@ -1,5 +1,6 @@
 #include "SharedPch.h"
 #include <InjectProcessMap.h>
+#include <InjectProcessMapAtomic.h>
 
 #include <cstring>
 
@@ -53,17 +54,17 @@ namespace Shared::InjectProcessMap
             InterlockedIncrement(reinterpret_cast<volatile LONG*>(&slot.seq));
         }
 
-        [[nodiscard]] bool ReadSlotStable(const Slot& src, Slot& dst) noexcept
+        [[nodiscard]] bool ReadSlotStable(Slot& src, Slot& dst) noexcept
         {
             for (int attempt = 0; attempt < 8; ++attempt)
             {
-                const LONG s1 = src.seq;
+                const LONG s1 = Detail::ReadShared32(src.seq);
                 if ((s1 & 1) != 0)
                     continue;
                 MemoryBarrier();
-                dst = src;
+                Detail::CopySlotSnapshot(src, dst, s1);
                 MemoryBarrier();
-                const LONG s2 = src.seq;
+                const LONG s2 = Detail::ReadShared32(src.seq);
                 if (s1 == s2 && (s2 & 1) == 0)
                     return true;
             }
@@ -88,10 +89,7 @@ namespace Shared::InjectProcessMap
                 return nullptr;
             for (DWORD i = 0; i < kSlotCount; ++i)
             {
-                if (static_cast<DWORD>(InterlockedCompareExchange(
-                        reinterpret_cast<volatile LONG*>(&header->slots[i].pid),
-                        0,
-                        0)) == pid)
+                if (Detail::ReadShared32(header->slots[i].pid) == pid)
                     return &header->slots[i];
             }
             return nullptr;
@@ -269,7 +267,7 @@ namespace Shared::InjectProcessMap
             return false;
 
         Slot* slot = FindSlotByPid(header, pid);
-        if (!slot || slot->pid != pid)
+        if (!slot || Detail::ReadShared32(slot->pid) != pid)
         {
             UnmapViewOfFile(header);
             return false;
@@ -386,7 +384,7 @@ namespace Shared::InjectProcessMap
             return false;
 
         Slot* slot = FindSlotByPid(header, pid);
-        if (!slot || slot->pid != pid)
+        if (!slot || Detail::ReadShared32(slot->pid) != pid)
         {
             UnmapViewOfFile(header);
             return false;
@@ -488,13 +486,14 @@ namespace Shared::InjectProcessMap
         bool ok = false;
         for (int attempt = 0; attempt < 4; ++attempt)
         {
-            const LONG seq1 = InterlockedCompareExchange(&slot->seq, 0, 0);
+            const LONG seq1 = Detail::ReadShared32(slot->seq);
             if ((seq1 & 1) != 0)
                 continue;
             MemoryBarrier();
-            Slot copy = *slot;
+            Slot copy{};
+            Detail::CopySlotSnapshot(*slot, copy, seq1);
             MemoryBarrier();
-            const LONG seq2 = InterlockedCompareExchange(&slot->seq, 0, 0);
+            const LONG seq2 = Detail::ReadShared32(slot->seq);
             if (seq1 == seq2 && copy.pid == pid && copy.state != State::Empty)
             {
                 outSlot = copy;

@@ -1,5 +1,6 @@
 #include "CompatPch.h"
 #include "CrashGuard.h"
+#include "CrashGuardReentry.h"
 #include "HostPidHelper.h"
 
 #include <DebugLog.h>
@@ -34,6 +35,8 @@ namespace
     bool g_vehRecordFastFail = false;
     bool g_vehRecordStowed = false;
     bool g_crashGuardInstalled = false;
+    // Одна метка на поток для VEH и UEF; обычный TLS без динамической инициализации.
+    static thread_local GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};
 
     [[nodiscard]] unsigned ClassifyGlassModule(HMODULE mod) noexcept
     {
@@ -727,7 +730,7 @@ namespace
     }
 
     // Первый шанс: многие краши WinUI не доходят до UEF — пишем дамп здесь (explorer по умолчанию).
-    LONG NTAPI GlassVectoredDumpHandler(EXCEPTION_POINTERS* info) noexcept
+    LONG GlassVectoredDumpHandlerImpl(EXCEPTION_POINTERS* info) noexcept
     {
         if (!info || !info->ExceptionRecord)
             return EXCEPTION_CONTINUE_SEARCH;
@@ -796,7 +799,25 @@ namespace
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
-    LONG NTAPI ExplorerCrashGuardFilter(EXCEPTION_POINTERS* info) noexcept
+    LONG NTAPI GlassVectoredDumpHandler(EXCEPTION_POINTERS* info) noexcept
+    {
+        if (!g_crashGuardReentry.TryEnter())
+            return EXCEPTION_CONTINUE_SEARCH;
+
+        LONG result = EXCEPTION_CONTINUE_SEARCH;
+        __try
+        {
+            result = GlassVectoredDumpHandlerImpl(info);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            // Не заменяем исходное исключение сбоем собственной диагностики.
+        }
+        g_crashGuardReentry.Leave();
+        return result;
+    }
+
+    void RunExplorerCrashGuardDiagnostics(EXCEPTION_POINTERS* info) noexcept
     {
         // R12b: последний шанс — единственная точка, где падение точно состоялось.
         LogFaultingModuleProbe(info, "UEF");
@@ -806,11 +827,36 @@ namespace
 
         // Счётчик для хоста. Диалог в умирающем Explorer не показываем: кнопки не нажимаются.
         RecordExplorerCrashOnce();
-
-        if (g_prevExplorerFilter)
-            return g_prevExplorerFilter(info);
-        return EXCEPTION_CONTINUE_SEARCH;
     }
+
+    LONG NTAPI ExplorerCrashGuardFilter(EXCEPTION_POINTERS* info) noexcept
+    {
+        if (!g_crashGuardReentry.TryEnter())
+            return EXCEPTION_CONTINUE_SEARCH;
+
+        LONG result = EXCEPTION_CONTINUE_SEARCH;
+        __try
+        {
+            __try
+            {
+                RunExplorerCrashGuardDiagnostics(info);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                // Чужой UEF всё равно вызывается ниже с исходным контекстом.
+            }
+
+            const auto previous = g_prevExplorerFilter;
+            if (previous && previous != ExplorerCrashGuardFilter)
+                result = previous(info);
+        }
+        __finally
+        {
+            g_crashGuardReentry.Leave();
+        }
+        return result;
+    }
+
     // При первой загрузке GlassCompat: ключ HKCU\…\GlassPlatform\Crashes и каталог по умолчанию,
     // чтобы настройки не «пропадали» из виду и дампы не отключались чужим DWORD в корне BWM.
     void EnsureCrashGuardRegistryBaseline() noexcept
