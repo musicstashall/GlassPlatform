@@ -543,8 +543,16 @@ namespace
     {
         DWORD enabled = 0;
         DWORD autoGen = 0;
-        if (!ReadHkcuDword(L"CrashReportEnabled", enabled) || enabled == 0 ||
-            !ReadHkcuDword(L"CrashReportAutoGenerate", autoGen) || autoGen == 0)
+        if (!ReadHkcuDword(L"CrashReportEnabled", enabled) || enabled == 0)
+        {
+            g_baselineReady = false;
+            g_seenDumps.clear();
+            g_pendingDumps.clear();
+            return;
+        }
+        if (!ReadHkcuDword(L"CrashReportAutoGenerate", autoGen))
+            autoGen = 1; // Missing child value defaults to enabled after the parent is opted in.
+        if (autoGen == 0)
         {
             g_baselineReady = false;
             g_seenDumps.clear();

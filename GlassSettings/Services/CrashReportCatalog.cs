@@ -13,6 +13,7 @@ public static class CrashReportCatalog
     public const string DefaultReportsFolderTpl = @"%LOCALAPPDATA%\GlassPlatform\Reports";
     public const string ReportSuffix = ".report.txt";
     public const string SearchPattern = "*.report.txt";
+    public const string CompanionJsonSuffix = ".report.json";
 
     /// <summary>Отдельный каталог хранения сформированных текстовых отчётов.</summary>
     public static string ResolveReportsFolder() =>
@@ -35,6 +36,15 @@ public static class CrashReportCatalog
         return Path.Combine(ResolveReportsFolder(), reportFileName);
     }
 
+    public static string GetCompanionJsonPath(string reportPath)
+    {
+        if (reportPath.EndsWith(ReportSuffix, StringComparison.OrdinalIgnoreCase))
+            return reportPath[..^4] + ".json";
+        if (reportPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+            return reportPath[..^4] + CompanionJsonSuffix;
+        return Path.ChangeExtension(reportPath, CompanionJsonSuffix);
+    }
+
     public static IReadOnlyList<CrashReportEntry> EnumerateAll(bool excludeIgnored = true)
     {
         var reportsFolder = ResolveReportsFolder();
@@ -50,8 +60,13 @@ public static class CrashReportCatalog
     public static int CountAllFilesOnDisk() =>
         CountFolder(ResolveReportsFolder());
 
-    public static bool DeleteOne(string fullPath) =>
-        CrashDumpCatalog.DeleteOne(fullPath);
+    public static bool DeleteOne(string fullPath)
+    {
+        var deleted = CrashDumpCatalog.DeleteOne(fullPath);
+        if (deleted)
+            TryDeleteCompanion(fullPath);
+        return deleted;
+    }
 
     public static int DeleteAll() =>
         DeleteFolder(ResolveReportsFolder());
@@ -110,7 +125,7 @@ public static class CrashReportCatalog
         CrashReportEntry? fallbackEntry = null)
     {
         if (string.IsNullOrWhiteSpace(reportText))
-            return null;
+            return fallbackEntry is null ? null : CrashDumpReportService.TryReadCompanionSummary(fallbackEntry.FullPath);
 
         string? process = null;
         string? exception = null;
@@ -118,8 +133,8 @@ public static class CrashReportCatalog
         string? owner = null;
         string? engine = null;
         string? symbolMode = null;
-        var glassInStack = false;
-        var glassLoaded = false;
+        bool? glassInStack = null;
+        bool? glassLoaded = null;
 
         using var reader = new StringReader(reportText);
         var lineCount = 0;
@@ -150,18 +165,20 @@ public static class CrashReportCatalog
                 glassLoaded = trimmed["GlassLoadedInProcess:".Length..].Trim().StartsWith("yes", StringComparison.OrdinalIgnoreCase);
         }
 
+        var companion = fallbackEntry is null ? null : CrashDumpReportService.TryReadCompanionSummary(fallbackEntry.FullPath);
         if (process is null && exception is null && module is null && owner is null && engine is null)
-            return null;
+            return companion;
 
         return new CrashDumpReportSummary(
-            Engine: engine ?? "—",
-            SymbolMode: symbolMode ?? "—",
-            ProcessDisplay: process ?? fallbackEntry?.ProcessName ?? "—",
-            ExceptionDisplay: exception ?? "—",
-            FaultingModuleDisplay: module ?? "—",
-            LikelyOwner: owner ?? "—",
-            GlassInFaultingStack: glassInStack,
-            GlassLoadedInProcess: glassLoaded);
+            Engine: engine ?? companion?.Engine ?? "—",
+            SymbolMode: symbolMode ?? companion?.SymbolMode ?? "—",
+            ProcessDisplay: process ?? companion?.ProcessDisplay ?? fallbackEntry?.ProcessName ?? "—",
+            ExceptionDisplay: exception ?? companion?.ExceptionDisplay ?? "—",
+            FaultingModuleDisplay: module ?? companion?.FaultingModuleDisplay ?? "—",
+            LikelyOwner: owner ?? companion?.LikelyOwner ?? "—",
+            GlassInFaultingStack: glassInStack ?? companion?.GlassInFaultingStack ?? false,
+            GlassLoadedInProcess: glassLoaded ?? companion?.GlassLoadedInProcess ?? false,
+            Diagnostics: companion?.Diagnostics);
     }
 
     private static void CollectFolder(
@@ -249,6 +266,17 @@ public static class CrashReportCatalog
             }
         }
 
+        if (companionDump is null && CrashDumpReportService.TryReadCompanionSummary(fullPath)?.Diagnostics?.DumpFileName is { } dumpName
+            && dumpName.EndsWith(".dmp", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(dumpName) == dumpName)
+        {
+            var platformCandidate = Path.Combine(platformDumpFolder, dumpName);
+            var systemCandidate = Path.Combine(systemDumpFolder, dumpName);
+            if (File.Exists(platformCandidate))
+                companionDump = platformCandidate;
+            else if (File.Exists(systemCandidate))
+                companionDump = systemCandidate;
+        }
+
         return new CrashReportEntry
         {
             FullPath = fullPath,
@@ -301,6 +329,7 @@ public static class CrashReportCatalog
             try
             {
                 File.Delete(path);
+                TryDeleteCompanion(path);
                 deleted++;
             }
             catch (Exception)
@@ -308,7 +337,35 @@ public static class CrashReportCatalog
             }
         }
 
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(folder, "*.report.json", SearchOption.TopDirectoryOnly))
+            {
+                var stem = path[..^CompanionJsonSuffix.Length];
+                var reportFile = CrashDumpReportService.TryReadCompanionReportFile(path);
+                if (reportFile is not null && File.Exists(Path.Combine(folder, reportFile)))
+                    continue;
+                if (reportFile is null && (File.Exists(stem + ReportSuffix) || File.Exists(stem + ".txt")))
+                    continue;
+                try { File.Delete(path); } catch { }
+            }
+        }
+        catch { }
         return deleted;
+    }
+
+    private static void TryDeleteCompanion(string path)
+    {
+        try
+        {
+            var companion = GetCompanionJsonPath(path);
+            var owner = CrashDumpReportService.TryReadCompanionReportFile(companion);
+            if (owner is not null && !string.Equals(owner, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)
+                && Path.GetDirectoryName(companion) is { } dir && File.Exists(Path.Combine(dir, owner)))
+                return;
+            File.Delete(companion);
+        }
+        catch { }
     }
 }
 

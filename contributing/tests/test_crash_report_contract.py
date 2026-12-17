@@ -57,6 +57,14 @@ int main() {
     static_assert(offsetof(GlassCrashSnapshotV1, fileTimeUtc) == 104);
     static_assert(offsetof(GlassCrashSnapshotV1, faultModuleName) == 112);
     static_assert(offsetof(GlassCrashSnapshotV1, explorerCrashSeriesCount) == 176);
+    static_assert(offsetof(GlassCrashSnapshotV1, dumpTier) == 92);
+    static_assert(offsetof(GlassCrashSnapshotV1, dumpTypeFlags) == 180);
+    static_assert(offsetof(GlassCrashSnapshotV1, breadcrumbSequence) == 184);
+    static_assert(offsetof(GlassCrashSnapshotV1, breadcrumbFlags) == 188);
+    static_assert(offsetof(GlassCrashSnapshotV1, breadcrumbs) == 192);
+    static_assert(offsetof(GlassCrashSnapshotV1::Breadcrumb, event) == 0);
+    static_assert(offsetof(GlassCrashSnapshotV1::Breadcrumb, uptimeSeconds) == 4);
+    static_assert(sizeof(GlassCrashSnapshotV1::Breadcrumb) == 8);
 
     std::cout << "PASS: GlassCrashSnapshotV1 ABI (256 bytes, all offsets match MinidumpReader.cs)\n";
     return 0;
@@ -70,6 +78,61 @@ int main() {
             [compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", str(ROOT), str(cpp), "-o", str(exe)],
             check=True,
         )
+        subprocess.run([str(exe)], check=True)
+
+
+
+def test_breadcrumb_ring_contract():
+    compiler = shutil.which("g++") or shutil.which("clang++")
+    assert compiler, "g++ or clang++ required"
+    native = (ROOT / "GlassCompat/src/CrashGuard.cpp").read_text(encoding="utf-8")
+    start = native.index("    std::atomic<std::uint32_t> g_breadcrumbSequence")
+    end = native.index("    [[nodiscard]] unsigned ClassifyGlassModule", start)
+    implementation = native[start:end]
+    harness = r'''
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include "GlassShared/include/GlassCrashUserStream.h"
+using namespace Shared::CrashUserStream;
+std::atomic<std::uint64_t> tick{123000};
+std::uint64_t GetTickCount64() { return tick.load(); }
+''' + implementation + r'''
+int main() {
+    GlassCrashSnapshotV1 snapshot{};
+    CopyBreadcrumbs(snapshot);
+    assert(snapshot.breadcrumbSequence == 0 && snapshot.breadcrumbFlags == 0);
+    for (std::uint32_t i = 1; i <= 8; ++i) {
+        tick.store(i * 1000);
+        RecordBreadcrumb(static_cast<BreadcrumbEvent>(i));
+    }
+    CopyBreadcrumbs(snapshot);
+    assert(snapshot.breadcrumbSequence == 8 && snapshot.breadcrumbFlags == 0);
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        assert(snapshot.breadcrumbs[i].event == i + 1);
+        assert(snapshot.breadcrumbs[i].uptimeSeconds == i + 1);
+    }
+    tick.store(9000);
+    RecordBreadcrumb(BreadcrumbDumpWritten);
+    CopyBreadcrumbs(snapshot);
+    assert(snapshot.breadcrumbSequence == 9 && snapshot.breadcrumbFlags == kBreadcrumbTruncated);
+    assert(snapshot.breadcrumbs[0].event == BreadcrumbGuardReasserted);
+    assert(snapshot.breadcrumbs[7].event == BreadcrumbDumpWritten);
+    assert(snapshot.breadcrumbs[7].uptimeSeconds == 9);
+    g_breadcrumbSequence.store(10); // reserved, not published: slot 1 still holds sequence 2
+    CopyBreadcrumbs(snapshot);
+    assert(snapshot.breadcrumbs[0].event == BreadcrumbGuardUninstalling);
+    assert(snapshot.breadcrumbs[7].event == 0 && snapshot.breadcrumbs[7].uptimeSeconds == 0);
+    std::cout << "PASS: native breadcrumb ring order, truncation and unpublished slot safety\n";
+}
+'''
+    with tempfile.TemporaryDirectory(prefix="GlassCrashBreadcrumb-") as tmp:
+        cpp = Path(tmp) / "breadcrumb.cpp"
+        exe = Path(tmp) / "breadcrumb"
+        cpp.write_text(harness, encoding="utf-8")
+        subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", str(ROOT), str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 
@@ -342,15 +405,25 @@ def test_source_contracts():
 def test_cdb_script_and_output_contract():
     """Exercise the exact C# regexes against echoed commands and real cdb frame layouts."""
     source = (ROOT / "GlassSettings/Services/CrashDumpReportService.cs").read_text(encoding="utf-8")
-    script = re.search(r'File\.WriteAllText\(scriptPath, string\.Join\("\\r\\n", new\[\]\s*\{(.*?)\}\), Encoding\.ASCII\)', source, re.S)
+    script = re.search(r'var commands = new List<string>\s*\{(.*?)\};', source, re.S)
     assert script, "cdb commands must be written as a physical script"
-    commands = re.findall(r'^[ \t]*(?:"([^"]*)"|(disasmCmd|string\.Empty)),?[ \t]*$', script.group(1), re.M)
+    commands = re.findall(r'^[ \t]*(?:"([^"]*)"|(disasmCmd)),?[ \t]*$', script.group(1), re.M)
     commands = [literal or variable for literal, variable in commands]
     assert commands == [
         ".echo ===GLASS_ANALYZE_BEGIN===", "!analyze -v", ".echo ===GLASS_ECXR_BEGIN===",
         ".ecxr", "r", ".echo ===GLASS_STACK_BEGIN===", "kP 50", ".echo ===GLASS_DISASM_BEGIN===",
-        "disasmCmd", ".echo ===GLASS_THREADS_BEGIN===", "~*k 8", ".echo ===GLASS_END===", "q", "string.Empty",
+        "disasmCmd", ".echo ===GLASS_THREADS_BEGIN===", "~*k 8",
     ]
+    assert 'File.WriteAllText(scriptPath, string.Join("\\r\\n", commands), Encoding.ASCII);' in source
+    assert 'if (managedDiagnostics)' in source
+    managed = source.index('if (managedDiagnostics)')
+    end = source.index('commands.Add(".echo ===GLASS_END===")', managed)
+    assert managed < source.index('commands.Add(".echo ===GLASS_MANAGED_BEGIN===")', managed) < end
+    assert 'commands.Add(coreClr ? ".loadby sos coreclr" : ".loadby sos clr");' in source
+    assert 'commands.Add("!pe");' in source and 'commands.Add("!clrstack");' in source
+    assert 'commands.Add("kP 128");' in source
+    assert 'commands.AddRange(["q", string.Empty]);' in source
+    assert source.index('commands.AddRange(["q", string.Empty]);') > end
     assert 'var disasmCmd = is64BitDump ? "u @rip-8 L8" : "u @eip-8 L8";' in source
     assert '$$><' in source and '{scriptPath}' in source
     assert 'TryDeleteFile(scriptPath);' in source
@@ -419,9 +492,11 @@ def test_cdb_script_and_output_contract():
     assert 'FindCdbMarker(stdout, "===GLASS_ANALYZE_BEGIN===") is null' in source
     assert 'FindCdbMarker(text, startMarker)' in source
     assert 'FindCdbMarker(text, endMarker, startIndex)' in source
-    assert 'cdbData.StackFrameCount < 4' in source
+    assert 'cdbData.StackFrameCount - cdbData.InlineStackFrameCount < 4' in source
     assert 'cdb is { StackFrameCount: > 0 }' in source
-    assert 'if (cdbData is { StackFrameCount: 0 })' in source
+    assert 'if (cdbData is not null && cdbData.StackFrameCount - cdbData.InlineStackFrameCount == 0)' in source
+    assert 'no physical stack frames recovered; inline frames only' in source
+    assert 'cdb (inline only)' in (ROOT / 'GlassSettings/Services/CrashReportDiagnostics.cs').read_text(encoding='utf-8')
     assert 'else if (native is { FaultingStack.Count: > 0 })' in source
     assert 'Select(CleanCdbLine).OfType<string>()' in source
     assert 'if (!string.IsNullOrWhiteSpace(cdbFailureReason))' in source
@@ -611,6 +686,93 @@ def test_crash_guard_capture_and_reentry_contract():
     print('PASS: capture-site provenance and repeated CrashGuard stack evidence')
 
 
+
+def test_report_diagnostics_progress_and_hosted_save_contract():
+    def read(path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    service = read('GlassSettings/Services/CrashDumpReportService.cs')
+    dialog = read('GlassSettings/Services/CrashDumpReportDialogService.cs')
+    diagnostics = read('GlassSettings/Services/CrashReportDiagnostics.cs')
+    progress = read('GlassSettings/Services/CrashDumpAnalysisProgress.cs')
+    picker = read('GlassSettings/Controls/Processes/ExecutableFilePickerPanel.xaml.cs')
+    picker_service = read('GlassSettings/Services/ExecutableFilePickerDialogService.cs')
+    registry = read('GlassSettings/Core/Registry/GlassSettingsRegistry.CrashReports.cs')
+    native = read('GlassCompat/src/CrashGuard.cpp')
+    host = read('GlassCompat/src/HostCrashAutoReport.cpp')
+    reader = read('GlassSettings/Services/MinidumpReader.cs')
+    symbol = read('GlassSettings/Services/GlassSymbolDownloadService.cs')
+    system = read('GlassSettings/Pages/SystemPage.CrashReports.cs')
+    home = read('GlassSettings/Pages/HomePage.xaml.cs')
+    state = read('GlassSettings/Services/CrashReportWinDbgState.cs')
+    processes = read('GlassSettings/Pages/ProcessesPage.xaml.cs')
+    feedback = read('GlassSettings/Services/FeedbackDialogService.cs')
+    catalog = read('GlassSettings/Services/CrashReportCatalog.cs')
+
+    for marker in ('AnalysisQuality:', 'FallbackReasons:', 'OwnershipBasis: heuristic; not a root-cause verdict',
+                   'GlassStreamStatus:', 'DumpTier:', 'DumpHash:', 'MODULE_SYMBOL_EVIDENCE',
+                   'MANAGED_CLR_DIAGNOSTICS', 'TryWriteCompanion', 'TryReadCompanionSummary',
+                   'schemaVersion', 'CrashReportJsonContext.Default.CrashReportDiagnosticSnapshot'):
+        assert marker in service, marker
+    for marker in ('named-only', 'matched', 'mismatch', 'missing', 'not-requested', 'StackSource',
+                   'DumpFileName', 'StreamDirectoryValid', 'GlassInFaultingStackStatus'):
+        assert marker in diagnostics, marker
+    for marker in ('GLASS_REPORT_PROGRESS ', 'Convert.ToBase64String', 'TryDecode', 'StepNumber', 'Worker', 'Complete'):
+        assert marker in progress, marker
+    assert 'Crash report generation is disabled.' in service
+    assert 'options.IncludeModules' in service and 'options.IncludeExtendedContext ? meta.GlassSnapshot?.Breadcrumbs' in service
+    assert 'ReadWorkerProgressAsync' in service and 'Console.Out.WriteLine(CrashDumpProgressProtocol.Encode(value))' in service
+    for marker in ('ProgressBar', 'progressPercent', 'elapsedTimer', 'stageHistory', 'analysisProgress: new Progress',
+                   'PickSavePathAsync', 'pendingFeedbackAttachmentPath = !string.IsNullOrWhiteSpace(sourceDumpPath)'):
+        assert marker in dialog, marker
+    for marker in ('GetSaveFilePath', 'SaveFileNameBox_OnKeyDown', 'SaveFileNameBox_OnTextChanged',
+                   'WriteSaveFilePickerLastPath', 'if (_saveConfirmed', 'UsePrivateDirectoryMemory'):
+        assert marker in picker, marker
+    assert 'ReadSaveFilePickerLastPath' in picker_service and 'FilePicker_SaveOverwriteTitle' in picker_service
+    assert 'overwriteExemptPath' in picker_service
+    assert 'File.Exists(overwriteExemptPath)' in picker_service
+    assert 'e.Key == VirtualKey.Enter && FileListView.SelectedItem' in picker
+    assert 'ReadExecutableFilePickerLastPath' not in picker_service.split('PickSavePathAsync', 1)[1].split('PickExecutableAsync', 1)[0]
+    assert 'ReadDword(SubKey, value).HasValue' in registry and 'WriteBool(value, true)' in registry
+    assert 'ReadCrashReportEnabled() || defaultValue' in registry
+    assert 'if (!ReadHkcuDword(L"CrashReportAutoGenerate", autoGen))' in host and 'autoGen = 1;' in host
+    assert 'opts.Enabled && opts.AllowWinDbgDownload' in system and 'opts.Enabled && opts.AllowWinDbgDownload' in home
+    assert 'CrashReportWinDbgState.RefreshAsync()' in home and 'CrashReportWinDbgState.RefreshAsync()' in system
+    assert 'CrashReportWinDbgState.InstallAsync()' in home and 'CrashReportWinDbgState.InstallAsync()' in system
+    assert '_installing = false;' in state and '_generation++' in state
+    assert 'if (!_installing || _installToken != token)' in state
+    assert 'initialAttachmentPath: entry.CompanionDumpPath' in processes and 'crashReportPath: entry.FullPath' in processes
+    assert 'initialAttachmentPath = crashReportPath' in feedback and 'OpenGitHubIssue(crashReportPath ?? initialAttachmentPath' in feedback
+    assert 'Diagnostics: companion?.Diagnostics' in catalog
+    assert 'engine ?? companion?.Engine' in catalog
+    assert 'File.Exists(stem + ReportSuffix) || File.Exists(stem + ".txt")' in catalog
+    assert 'TryReadCompanionReportFile(companion)' in catalog
+    assert 'WriteReportFileAtomicAsync(targetPath, currentReport, dialogCts.Token)' in dialog
+    assert 'MaxCompanionBytes' in service
+    assert 'TryReadCompanionReportFile(path)' in service
+    assert 'ParseDiagnostic(d)' in service
+    assert 'glassStreamStatus = glassSnapshot is not null ? "valid"' in reader
+    assert 'glassStreamSeen ? "invalid"' in reader and 'streamDirectoryValid ? "not-present" : "unknown"' in reader
+    assert 'breadcrumbSequence' in reader and 'breadcrumbFlags' in reader and '192 + i * 8' in reader
+    assert 'evidence[item.ModuleName] = new("matched"' in symbol
+    assert 'evidence[item.ModuleName] = new("mismatch"' in symbol
+    assert 'RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpAttempt)' in native
+    assert 'std::atomic<std::uint64_t> g_breadcrumbs' in native and 'expectedSequence' in native
+    assert 'RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked)' in native
+    assert 'snapshot.dumpTier = static_cast<std::uint32_t>(attemptIdx + 1)' in native
+    assert 'snapshot.dumpTypeFlags = static_cast<std::uint32_t>(dtype)' in native
+    assert 'MiniDumpWithFullMemory : MiniDumpWithoutOptionalData' in native
+
+    for lang in ('en-US', 'ru-RU'):
+        tree = ET.parse(ROOT / f'GlassSettings/Strings/{lang}/Resources.resw')
+        keys = {node.attrib['name'] for node in tree.getroot().findall('data')}
+        for key in ('System_CrashReportWinDbgNotice', 'FilePicker_SaveFileName', 'FilePicker_SaveOverwriteTitle',
+                    'CrashReportDialog_SaveTitle', 'CrashReportDialog_Progress', 'CrashReportDialog_Elapsed',
+                    'CrashReportDialog_StepWorker', 'CrashReportDialog_StepComplete', 'CrashReportDialog_DetailWinDbgRun'):
+            assert key in keys, (lang, key)
+    print('PASS: report diagnostics, progress, hosted save, defaults and native breadcrumbs contracts')
+
+
 def test_rsds_pdbid_formatting():
     """Compile and verify the exact RSDS GUID+Age -> SymSrv PdbId formatting byte-for-byte."""
     cpp = r'''
@@ -666,10 +828,12 @@ int main() {
 
 if __name__ == "__main__":
     test_user_stream_abi()
+    test_breadcrumb_ring_contract()
     test_rsds_pdbid_formatting()
     test_cdb_script_and_output_contract()
     test_symbol_archive_diagnostic_contract()
     test_pdb_magic_and_cache_identity_contract()
     test_cdb_evidence_and_report_text_contract()
     test_crash_guard_capture_and_reentry_contract()
+    test_report_diagnostics_progress_and_hosted_save_contract()
     test_source_contracts()

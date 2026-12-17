@@ -61,6 +61,8 @@ public static partial class GlassSettingsRegistry
 
     public const string BackupFilePickerLastPathValue = "BackupFilePickerLastPath";
 
+    public const string SaveFilePickerLastPathValue = "SaveFilePickerLastPath";
+
     public const string LastAppliedThemeFilePathValue = "LastAppliedThemeFilePath";
 
     /// <summary>Accent baseline исходной темы (0xAARRGGBB) для Default на Colors.</summary>
@@ -182,6 +184,15 @@ public static partial class GlassSettingsRegistry
             return;
 
         GlassRegistry.WriteString(SubKey, ExecutableFilePickerLastPathValue, path);
+    }
+
+    public static string? ReadSaveFilePickerLastPath() =>
+        ReadString(SaveFilePickerLastPathValue);
+
+    public static void WriteSaveFilePickerLastPath(string path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+            GlassRegistry.WriteString(SubKey, SaveFilePickerLastPathValue, path);
     }
 
     public static string? ReadBackupFilePickerLastPath() =>

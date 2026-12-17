@@ -29,6 +29,26 @@ namespace Shared::CrashUserStream
         EventIsExplorer = 1u << 7,
     };
 
+    enum BreadcrumbEvent : std::uint32_t
+    {
+        BreadcrumbGuardInstalled = 1,
+        BreadcrumbGuardReasserted = 2,
+        BreadcrumbGuardUninstalling = 3,
+        BreadcrumbGuardUninstalled = 4,
+        BreadcrumbVehEntered = 5,
+        BreadcrumbUefEntered = 6,
+        BreadcrumbDumpAttempt = 7,
+        BreadcrumbDumpThrottled = 8,
+        BreadcrumbDumpWritten = 9,
+        BreadcrumbDumpFailed = 10,
+        BreadcrumbSnapshotBuilt = 11,
+        BreadcrumbReentryBlocked = 12,
+        BreadcrumbGuardException = 13,
+    };
+
+    inline constexpr std::uint32_t kBreadcrumbCapacity = 8;
+    inline constexpr std::uint32_t kBreadcrumbTruncated = 1u << 0;
+
     enum GlassModuleMask : std::uint32_t
     {
         GlassModCompat = 1u << 0,
@@ -67,12 +87,19 @@ namespace Shared::CrashUserStream
         std::uint32_t slotDiagLifecycle;   // InjectProcessMap::DiagLifecycle
         std::uint32_t slotShutdownPhase;   // InjectProcessMap::ShutdownPhase
         std::uint32_t slotSubclassWindowTotal;
-        std::uint32_t reserved0;
+        std::uint32_t dumpTier;            // 1/2/3 when recorded; 0 = older snapshot
         std::uint64_t slotSubclassKindMask;
         std::uint64_t fileTimeUtc;         // FILETIME as uint64
         char faultModuleName[64];          // ASCII/UTF-8 base filename, NUL-terminated
         std::uint32_t explorerCrashSeriesCount;
-        std::uint32_t reserved[19];
+        std::uint32_t dumpTypeFlags;       // MINIDUMP_TYPE flags for the successful attempt; 0 = older snapshot
+        std::uint32_t breadcrumbSequence;  // monotonically increasing process-local sequence
+        std::uint32_t breadcrumbFlags;
+        struct Breadcrumb
+        {
+            std::uint32_t event;           // BreadcrumbEvent
+            std::uint32_t uptimeSeconds;   // GetTickCount64()/1000, low 24 bits (wrap ~194 days)
+        } breadcrumbs[kBreadcrumbCapacity];
     };
 #pragma pack(pop)
 

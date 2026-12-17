@@ -35,10 +35,14 @@ internal static class FeedbackDialogService
     public static async Task ShowAsync(
         XamlRoot? xamlRoot,
         string? initialAttachmentPath = null,
-        CrashDumpReportSummary? crashReportSummary = null)
+        CrashDumpReportSummary? crashReportSummary = null,
+        string? crashReportPath = null)
     {
         if (_isShowing || xamlRoot is null)
             return;
+
+        if (string.IsNullOrWhiteSpace(initialAttachmentPath) || !File.Exists(initialAttachmentPath))
+            initialAttachmentPath = crashReportPath;
 
         _isShowing = true;
         try
@@ -87,7 +91,8 @@ internal static class FeedbackDialogService
                 text,
                 unavailable: isDisabled && !AllowMessageFieldTestingWhileDisabled,
                 initialAttachmentPath,
-                crashReportSummary);
+                crashReportSummary,
+                crashReportPath);
 
             using var lifetime = new CancellationTokenSource();
             var cancellationToken = lifetime.Token;
@@ -372,7 +377,8 @@ internal static class FeedbackDialogService
         TextBox text,
         bool unavailable,
         string? initialAttachmentPath,
-        CrashDumpReportSummary? crashReportSummary)
+        CrashDumpReportSummary? crashReportSummary,
+        string? crashReportPath)
     {
         var field = new Grid { Height = text.Height };
         field.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -412,7 +418,7 @@ internal static class FeedbackDialogService
             message.Inlines.Add(new Run { Text = " " + GlassSettingsResources.Get("Feedback_Or") + " " });
             var githubLink = new Hyperlink { Foreground = message.Foreground };
             githubLink.Inlines.Add(new Run { Text = GlassSettingsResources.Get("Feedback_GitHubIssue") });
-            githubLink.Click += (_, _) => OpenGitHubIssue(initialAttachmentPath, crashReportSummary);
+            githubLink.Click += (_, _) => OpenGitHubIssue(crashReportPath ?? initialAttachmentPath, crashReportSummary);
             message.Inlines.Add(githubLink);
         }
         else
@@ -444,7 +450,7 @@ internal static class FeedbackDialogService
         var title = BuildGitHubIssueTitle(fileName, summary);
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("### Crash report");
-        sb.AppendLine($"- Attached report file: `{fileName}`");
+        sb.AppendLine($"- Saved report file: `{fileName}`");
         if (summary is not null)
         {
             if (!string.IsNullOrWhiteSpace(summary.ProcessDisplay) && summary.ProcessDisplay != "—")
@@ -457,7 +463,7 @@ internal static class FeedbackDialogService
                 sb.AppendLine($"- Likely source: `{summary.LikelyOwner}`");
         }
         sb.AppendLine();
-        sb.AppendLine("<!-- Please attach the saved .report.txt file from %LOCALAPPDATA%\\GlassPlatform\\Reports to this issue. -->");
+        sb.AppendLine("<!-- Please attach the saved .report.txt file and, when available, the raw .dmp and .report.json companion to this issue. -->");
 
         var url = $"{GlassSupportLinks.Repository}/issues/new?title={Uri.EscapeDataString(title)}&body={Uri.EscapeDataString(sb.ToString())}";
         GlassSupportLinks.Open(url);

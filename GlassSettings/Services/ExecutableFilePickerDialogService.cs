@@ -220,6 +220,82 @@ public static class ExecutableFilePickerDialogService
         }
     }
 
+    /// <summary>Hosted save dialog. Its last folder is independent from all open/folder modes.</summary>
+    public static async Task<string?> PickSavePathAsync(
+        HostedDialogHostContext parent,
+        DispatcherQueue dispatcherQueue,
+        string defaultFullPath,
+        string? overwriteExemptPath = null)
+    {
+        var preferredPath = defaultFullPath;
+        var preferSelectedDirectory = false;
+        while (true)
+        {
+            var defaultDir = Path.GetDirectoryName(preferredPath);
+            if (!string.IsNullOrWhiteSpace(defaultDir))
+            {
+                try { Directory.CreateDirectory(defaultDir); } catch { }
+            }
+            var stored = GlassSettingsRegistry.ReadSaveFilePickerLastPath();
+            var initial = preferSelectedDirectory || (!string.IsNullOrWhiteSpace(overwriteExemptPath) && File.Exists(overwriteExemptPath))
+                ? defaultDir
+                : !string.IsNullOrWhiteSpace(stored) && ExecutableFilePickerCatalog.IsValidDirectory(stored)
+                    ? stored : defaultDir;
+            var panel = new ExecutableFilePickerPanel(dispatcherQueue,
+                new[]
+                {
+                    new ExecutableFilePickerExtensionFilterItem
+                    {
+                        Extension = ".txt", DisplayName = GlassSettingsResources.Get("CrashReportDialog_SaveFilterText")
+                    },
+                    new ExecutableFilePickerExtensionFilterItem
+                    {
+                        Extensions = null, DisplayName = GlassSettingsResources.Get("CrashReportDialog_SaveFilterAll")
+                    },
+                }, initial, Path.GetFileName(preferredPath));
+            var result = await parent.ShowChildDialogAsync(new HostedDialogSpec
+            {
+                Title = GlassSettingsResources.Get("CrashReportDialog_SaveTitle"),
+                Body = panel,
+                MinWidth = ExecutableFilePickerLayoutMetrics.CompactDialogMinWidth,
+                MaxWidth = 960,
+                MaxHeight = 720,
+                ManageOverlay = false,
+                BodyHandlesScroll = true,
+                FooterDividerFullWidth = true,
+                FooterDividerTopMargin = 0,
+                Footer = new HostedDialogFooterSpec
+                {
+                    PrimaryButtonText = GlassSettingsResources.Get("CrashReportDialog_SaveConfirm"),
+                    SecondaryButtonText = GlassSettingsResources.Get("Dialog_Cancel"),
+                    PrimaryButtonWidth = 112, SecondaryButtonWidth = 112, IsPrimaryEnabled = false,
+                },
+                DeferPrimaryCloseToHost = true,
+            }, panel.AttachDialogContext).ConfigureAwait(true);
+            if (result != HostedDialogResult.Primary || panel.GetSaveFilePath() is not { } selected)
+                return null;
+            if (File.Exists(selected) && !string.Equals(selected, overwriteExemptPath, StringComparison.OrdinalIgnoreCase))
+            {
+                var overwrite = await parent.ShowChildDialogAsync(new HostedDialogSpec
+                {
+                    Title = GlassSettingsResources.Get("FilePicker_SaveOverwriteTitle"),
+                    Body = HostedDialogLayout.WrapBodyWithContentPadding(HostedConfirmationDialogService.CreateBody(
+                        GlassSettingsResources.Format("FilePicker_SaveOverwriteBody", Path.GetFileName(selected)))),
+                    Footer = HostedConfirmationDialogService.CreateCancelConfirmFooter(
+                        GlassSettingsResources.Get("FilePicker_SaveOverwriteConfirm")),
+                    MinWidth = 420, MaxWidth = 480, ManageOverlay = false,
+                }).ConfigureAwait(true);
+                if (overwrite != HostedDialogResult.Primary)
+                {
+                    preferredPath = selected;
+                    preferSelectedDirectory = true;
+                    continue;
+                }
+            }
+            return selected;
+        }
+    }
+
     private static async Task<string?> PickExecutableAsync(DispatcherQueue dispatcherQueue)
     {
         while (true)

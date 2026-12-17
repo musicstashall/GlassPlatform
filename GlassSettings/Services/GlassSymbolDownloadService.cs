@@ -10,6 +10,8 @@ using GlassSettings.Core.Platform;
 
 namespace GlassSettings.Services;
 
+public sealed record GlassSymbolModuleEvidence(string Status, string? Source = null, string? Detail = null);
+
 public sealed record GlassSymbolPrepareResult(
     int RequestedModules,
     int AlreadyCachedCount,
@@ -17,7 +19,8 @@ public sealed record GlassSymbolPrepareResult(
     int DownloadedFromReleaseCount,
     string? DownloadedReleaseTag,
     IReadOnlyList<string> MissingModules,
-    string? DiagnosticNote)
+    string? DiagnosticNote,
+    IReadOnlyDictionary<string, GlassSymbolModuleEvidence>? Modules = null)
 {
     public static GlassSymbolPrepareResult NotNeeded { get; } = new(0, 0, 0, 0, null, [], null);
 
@@ -134,16 +137,21 @@ public static class GlassSymbolDownloadService
         bool allowRemoteDownload,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var required = CollectRequiredModules(meta);
         if (required.Count == 0)
             return GlassSymbolPrepareResult.NotNeeded;
 
+        var evidence = new Dictionary<string, GlassSymbolModuleEvidence>(StringComparer.OrdinalIgnoreCase);
         var missing = new List<RequiredPdb>();
         var alreadyCached = 0;
         foreach (var item in required)
         {
             if (IsValidCachedPdb(item.CachedPath, item.PdbId))
+            {
                 alreadyCached++;
+                evidence[item.ModuleName] = new("matched", "symbol cache", "PDB GUID/Age matched");
+            }
             else
                 missing.Add(item);
         }
@@ -157,7 +165,8 @@ public static class GlassSymbolDownloadService
                 DownloadedFromReleaseCount: 0,
                 DownloadedReleaseTag: null,
                 MissingModules: [],
-                DiagnosticNote: null);
+                DiagnosticNote: null,
+                Modules: evidence);
         }
 
         await using var cacheLock = await AcquireCacheLockAsync(cancellationToken).ConfigureAwait(false);
@@ -167,7 +176,10 @@ public static class GlassSymbolDownloadService
         foreach (var item in missing)
         {
             if (IsValidCachedPdb(item.CachedPath, item.PdbId))
+            {
                 alreadyCached++;
+                evidence[item.ModuleName] = new("matched", "symbol cache", item.CachedPath);
+            }
             else
                 stillMissing.Add(item);
         }
@@ -181,18 +193,19 @@ public static class GlassSymbolDownloadService
                 DownloadedFromReleaseCount: 0,
                 DownloadedReleaseTag: null,
                 MissingModules: [],
-                DiagnosticNote: null);
+                DiagnosticNote: null,
+                Modules: evidence);
         }
 
         var arch = meta.Is64BitProcess ? "x64" : "x86";
         var extractedLocal = 0;
 
         // Шаг 1: соседние .pdb рядом с DLL на диске (например, на машине сборки/теста).
-        extractedLocal += TryPopulateFromAdjacentPdbs(stillMissing, cancellationToken);
+        extractedLocal += TryPopulateFromAdjacentPdbs(stillMissing, evidence, cancellationToken);
 
         // Шаг 2: локальные архивы GlassSymbols-{arch}.zip (для тестовых/неопубликованных сборок и оффлайн-режима).
         if (stillMissing.Count > 0)
-            extractedLocal += TryPopulateFromLocalArchives(arch, stillMissing, cancellationToken);
+            extractedLocal += TryPopulateFromLocalArchives(arch, stillMissing, evidence, cancellationToken);
 
         // Шаг 3: загрузка проверенного ZIP из GitHub Release (только если пользователь разрешил загрузку символов).
         var downloadedCount = 0;
@@ -208,7 +221,7 @@ public static class GlassSymbolDownloadService
             else
             {
                 (downloadedCount, downloadedTag, diagnosticNote) =
-                    await TryPopulateFromGitHubReleaseAsync(arch, stillMissing, cancellationToken)
+                    await TryPopulateFromGitHubReleaseAsync(arch, stillMissing, evidence, cancellationToken)
                         .ConfigureAwait(false);
             }
         }
@@ -220,7 +233,8 @@ public static class GlassSymbolDownloadService
             DownloadedFromReleaseCount: downloadedCount,
             DownloadedReleaseTag: downloadedTag,
             MissingModules: stillMissing.Select(static m => m.PdbFileName).ToList(),
-            DiagnosticNote: diagnosticNote);
+            DiagnosticNote: diagnosticNote,
+            Modules: evidence);
     }
 
     private static List<RequiredPdb> CollectRequiredModules(MinidumpMetadata meta)
@@ -263,6 +277,7 @@ public static class GlassSymbolDownloadService
 
     private static int TryPopulateFromAdjacentPdbs(
         List<RequiredPdb> missing,
+        Dictionary<string, GlassSymbolModuleEvidence> evidence,
         CancellationToken cancellationToken)
     {
         var resolved = 0;
@@ -280,12 +295,19 @@ public static class GlassSymbolDownloadService
                     continue;
 
                 if (!TryReadPdbIdentity(adjacentPdb, out var actualId))
+                {
+                    evidence[item.ModuleName] = new("missing", "adjacent PDB", "PDB identity could not be read");
                     continue;
+                }
                 if (!string.Equals(actualId, item.PdbId, StringComparison.OrdinalIgnoreCase))
+                {
+                    evidence[item.ModuleName] = new("mismatch", "adjacent PDB", $"expected {item.PdbId}; found {actualId}");
                     continue;
+                }
 
                 if (TryStorePdbAtomically(adjacentPdb, item.CachedPath))
                 {
+                    evidence[item.ModuleName] = new("matched", "adjacent PDB", "PDB GUID/Age matched");
                     missing.RemoveAt(i);
                     resolved++;
                 }
@@ -302,6 +324,7 @@ public static class GlassSymbolDownloadService
     private static int TryPopulateFromLocalArchives(
         string arch,
         List<RequiredPdb> missing,
+        Dictionary<string, GlassSymbolModuleEvidence> evidence,
         CancellationToken cancellationToken)
     {
         var zipName = $"GlassSymbols-{arch}.zip";
@@ -327,7 +350,9 @@ public static class GlassSymbolDownloadService
         foreach (var item in missing)
         {
             if (!string.IsNullOrWhiteSpace(item.ModuleFullPath))
-                AddCandidate(Path.GetDirectoryName(item.ModuleFullPath));
+            {
+                try { AddCandidate(Path.GetDirectoryName(item.ModuleFullPath)); } catch { }
+            }
         }
         try { AddCandidate(GlassMaintenanceSetupPaths.CurrentDirectory()); } catch { }
         AddCandidate(AppContext.BaseDirectory);
@@ -349,7 +374,9 @@ public static class GlassSymbolDownloadService
                     zipPath,
                     missing,
                     indexAllVerifiedEntries: false,
-                    cancellationToken);
+                    cancellationToken,
+                    evidence,
+                    $"local archive ({Path.GetFileName(zipPath)})");
                 totalResolved += extraction.ResolvedCount;
             }
             catch (OperationCanceledException)
@@ -369,6 +396,7 @@ public static class GlassSymbolDownloadService
         TryPopulateFromGitHubReleaseAsync(
             string arch,
             List<RequiredPdb> missing,
+            Dictionary<string, GlassSymbolModuleEvidence> evidence,
             CancellationToken cancellationToken)
     {
         var expectedVersions = CollectExpectedBundleVersions(arch, missing);
@@ -432,7 +460,9 @@ public static class GlassSymbolDownloadService
                     tempZip,
                     missing,
                     indexAllVerifiedEntries: true,
-                    cancellationToken);
+                    cancellationToken,
+                    evidence,
+                    $"GitHub release {ExtractTagFromAssetUrl(asset.Url) ?? candidate.TagLabel ?? asset.Version}");
 
                 if (extraction.ResolvedCount > 0)
                 {
@@ -672,7 +702,9 @@ public static class GlassSymbolDownloadService
         string zipPath,
         List<RequiredPdb> missing,
         bool indexAllVerifiedEntries,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Dictionary<string, GlassSymbolModuleEvidence>? evidence = null,
+        string? source = null)
     {
         var resolvedMissing = 0;
         var observations = new Dictionary<string, ArchivePdbObservation>(StringComparer.OrdinalIgnoreCase);
@@ -742,10 +774,23 @@ public static class GlassSymbolDownloadService
                 {
                     if (observation is not null)
                         observation.Unreadable = true;
+                    if (evidence is not null)
+                    {
+                        foreach (var item in missing.Where(m => string.Equals(m.PdbFileName, fullName, StringComparison.OrdinalIgnoreCase)))
+                            evidence[item.ModuleName] = new("missing", source, "PDB identity could not be read");
+                    }
                     continue;
                 }
                 if (observation is not null)
                     observation.Ids.Add(actualPdbId);
+                if (evidence is not null)
+                {
+                    foreach (var item in missing.Where(m => string.Equals(m.PdbFileName, fullName, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(m.PdbId, actualPdbId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        evidence[item.ModuleName] = new("mismatch", source, $"expected {item.PdbId}; found {actualPdbId}");
+                    }
+                }
 
                 var matchedIdx = missing.FindIndex(m =>
                     string.Equals(m.PdbFileName, fullName, StringComparison.OrdinalIgnoreCase)
@@ -775,6 +820,8 @@ public static class GlassSymbolDownloadService
                 }
                 if (matchedIdx >= 0)
                 {
+                    if (evidence is not null)
+                        evidence[missing[matchedIdx].ModuleName] = new("matched", source, actualPdbId);
                     missing.RemoveAt(matchedIdx);
                     resolvedMissing++;
                 }

@@ -30,6 +30,7 @@ Both Settings payloads are built in the product-set session: **Release|x64: Glas
 | NumberBox (commit on Enter) | [docs/GlassSettings-numberbox-commit.md](docs/GlassSettings-numberbox-commit.md) |
 | Localization | [docs/GlassSettings-localization.md](docs/GlassSettings-localization.md) |
 | Related support section | [docs/GlassSettings-support-section.md](docs/GlassSettings-support-section.md) |
+| Crash reports and capture diagnostics | [docs/GlassSettings-crash-reports.md](docs/GlassSettings-crash-reports.md) |
 | Detail cards | [docs/GlassSettings-detail-cards.md](docs/GlassSettings-detail-cards.md) |
 | Customization / baseline | [docs/GlassSettings-customization-tracking.md](docs/GlassSettings-customization-tracking.md) |
 | Tooltips (acrylic) | [docs/GlassSettings-tooltips.md](docs/GlassSettings-tooltips.md) |

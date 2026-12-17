@@ -166,6 +166,8 @@ public sealed partial class SettingsUnsavedNoticeStrip : UserControl
 
     public bool IsVisuallyOpen => _visuallyOpen;
 
+    public void SetActionEnabled(bool enabled) => ActionButton.IsEnabled = enabled;
+
     internal void NotifySaveRequested() => SaveRequested?.Invoke(this, EventArgs.Empty);
 
     internal void NotifyActionRequested() => ActionRequested?.Invoke(this, EventArgs.Empty);

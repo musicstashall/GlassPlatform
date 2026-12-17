@@ -377,8 +377,9 @@ public sealed partial class ProcessesPage : Page
 
         await FeedbackDialogService.ShowAsync(
             XamlRoot,
-            initialAttachmentPath: entry.FullPath,
-            crashReportSummary: summary).ConfigureAwait(true);
+            initialAttachmentPath: entry.CompanionDumpPath,
+            crashReportSummary: summary,
+            crashReportPath: entry.FullPath).ConfigureAwait(true);
     }
 
     private void OnCrashIgnoreListChanged(object? sender, EventArgs e) =>

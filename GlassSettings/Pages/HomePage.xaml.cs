@@ -59,6 +59,7 @@ public sealed partial class HomePage : Page
     private bool _yellowRebootActive;
     private bool _saveInProgress;
     private bool _guardUpdateNoticeActive; // полоса Update показывает карантин «сторожа», не обновление
+    private bool _crashReportWinDbgSubscribed;
     private CancellationTokenSource? _footerRevealCts;
     private const int FooterRevealMs = 350;
     private SettingsNoticeCoordinator.HomeNoticePageHost? _noticeHost;
@@ -102,6 +103,8 @@ public sealed partial class HomePage : Page
             if (App.ShellWindow is { } shell && shell.IsCurrentHomePage(this))
                 ScheduleNoticeRefreshSettle();
         };
+        CrashReportWinDbgNotice.ActionButtonText = GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction");
+        CrashReportWinDbgNotice.ActionRequested += (_, _) => _ = CrashReportWinDbgState.InstallAsync();
         ProductUpdateCoordinator.PendingUpdatesChanged += OnPendingUpdatesChanged;
         UpdateNoticeStrip.ActionRequested += async (_, _) =>
         {
@@ -113,6 +116,28 @@ public sealed partial class HomePage : Page
             }
             await ProductUpdateCoordinator.OpenVisibleUpdateDownloadAsync();
         };
+    }
+
+    private void OnCrashReportWinDbgChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(RefreshCrashReportWinDbgNotice);
+
+    private void OnCrashReportWinDbgSettingsChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(RefreshCrashReportWinDbgNotice);
+
+    private void RefreshCrashReportWinDbgNotice()
+    {
+        if (!IsLoaded)
+            return;
+        var opts = GlassSettingsRegistry.ReadCrashReportOptions();
+        var info = CrashReportWinDbgState.Info;
+        if (opts.Enabled && opts.AllowWinDbgDownload && (info is { IsInstalled: false } || CrashReportWinDbgState.IsInstalling))
+            CrashReportWinDbgNotice.OpenImmediate(SettingsNoticeSeverity.Warning,
+                GlassSettingsResources.Get("System_CrashReportWinDbgNotice"), false, true,
+                GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction"));
+        else
+            CrashReportWinDbgNotice.CloseImmediate();
+        CrashReportWinDbgNotice.SetActionEnabled(!CrashReportWinDbgState.IsInstalling);
+        SyncHomeNoticeHostGap();
     }
 
     private void OnPendingUpdatesChanged(object? sender, EventArgs e) =>
@@ -189,6 +214,8 @@ public sealed partial class HomePage : Page
         HookEnvironmentWatcher();
         StartRuntimeMonitor();
         Refresh();
+        RefreshCrashReportWinDbgNotice();
+        _ = CrashReportWinDbgState.RefreshAsync();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReattachLegacyNoticeMirror);
     }
 
@@ -246,12 +273,21 @@ public sealed partial class HomePage : Page
             UnsavedNoticeStrip.CloseImmediate();
         if (UpdateNoticeStrip.IsVisuallyOpen)
             UpdateNoticeStrip.CloseImmediate();
+        if (CrashReportWinDbgNotice.IsVisuallyOpen)
+            CrashReportWinDbgNotice.CloseImmediate();
+        SyncHomeNoticeHostGap();
         SyncSummaryFooterFromSession();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _footerRevealCts?.Cancel();
+        if (_crashReportWinDbgSubscribed)
+        {
+            CrashReportWinDbgState.Changed -= OnCrashReportWinDbgChanged;
+            GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportWinDbgSettingsChanged;
+            _crashReportWinDbgSubscribed = false;
+        }
         HomeSessionNoticeState.SummaryFooterRevealedChanged -= OnSummaryFooterRevealedChanged;
         UnhookEnvironmentWatcher();
         ProductUpdateCoordinator.PendingUpdatesChanged -= OnPendingUpdatesChanged;
@@ -377,6 +413,14 @@ public sealed partial class HomePage : Page
         }
         StartupPhaseTrace.Mark("home:build:end");
         Refresh();
+        if (!_crashReportWinDbgSubscribed)
+        {
+            CrashReportWinDbgState.Changed += OnCrashReportWinDbgChanged;
+            GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportWinDbgSettingsChanged;
+            _crashReportWinDbgSubscribed = true;
+        }
+        RefreshCrashReportWinDbgNotice();
+        _ = CrashReportWinDbgState.RefreshAsync();
         HookEnvironmentWatcher();
         ApplyOpenGlassUiVisibility();
         ApplyPlatformHomeVisibility();
@@ -2009,7 +2053,7 @@ public sealed partial class HomePage : Page
     /// </summary>
     private void SyncHomeNoticeHostGap()
     {
-        var anyPinnedOpen = UnsavedNoticeStrip.IsVisuallyOpen || UpdateNoticeStrip.IsVisuallyOpen;
+        var anyPinnedOpen = UnsavedNoticeStrip.IsVisuallyOpen || UpdateNoticeStrip.IsVisuallyOpen || CrashReportWinDbgNotice.IsVisuallyOpen;
         HomeNoticeHost.Visibility = anyPinnedOpen ? Visibility.Visible : Visibility.Collapsed;
         HomeNoticeHost.ClearValue(FrameworkElement.MarginProperty);
     }

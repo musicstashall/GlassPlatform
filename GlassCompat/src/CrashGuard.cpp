@@ -38,6 +38,42 @@ namespace
     // Одна метка на поток для VEH и UEF; обычный TLS без динамической инициализации.
     static thread_local GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};
 
+    // Release-safe, allocation-free ring: sequence, event and time are published as one atomic word.
+    std::atomic<std::uint32_t> g_breadcrumbSequence{ 0 };
+    std::atomic<std::uint64_t> g_breadcrumbs[Shared::CrashUserStream::kBreadcrumbCapacity]{};
+
+    void RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbEvent event) noexcept
+    {
+        const auto seq = g_breadcrumbSequence.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        const auto seconds = static_cast<std::uint32_t>((GetTickCount64() / 1000ull) & 0xFFFFFFu);
+        const auto packed = (static_cast<std::uint32_t>(event) << 24) | seconds;
+        g_breadcrumbs[(seq - 1u) % Shared::CrashUserStream::kBreadcrumbCapacity].store(
+            (static_cast<std::uint64_t>(seq) << 32) | packed, std::memory_order_relaxed);
+    }
+
+    void CopyBreadcrumbs(Shared::CrashUserStream::GlassCrashSnapshotV1& snapshot) noexcept
+    {
+        const auto seq = g_breadcrumbSequence.load(std::memory_order_relaxed);
+        snapshot.breadcrumbSequence = seq;
+        snapshot.breadcrumbFlags = seq > Shared::CrashUserStream::kBreadcrumbCapacity
+            ? Shared::CrashUserStream::kBreadcrumbTruncated : 0;
+        const auto count = (std::min)(seq, Shared::CrashUserStream::kBreadcrumbCapacity);
+        const auto start = seq > count ? seq - count : 0;
+        for (std::uint32_t i = 0; i < Shared::CrashUserStream::kBreadcrumbCapacity; ++i)
+            snapshot.breadcrumbs[i] = {};
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const auto expectedSequence = start + i + 1u;
+            const auto entry = g_breadcrumbs[(expectedSequence - 1u) % Shared::CrashUserStream::kBreadcrumbCapacity]
+                .load(std::memory_order_relaxed);
+            if (static_cast<std::uint32_t>(entry >> 32) != expectedSequence)
+                continue; // A concurrent writer reserved this slot but has not published it yet.
+            const auto packed = static_cast<std::uint32_t>(entry);
+            snapshot.breadcrumbs[i].event = packed >> 24;
+            snapshot.breadcrumbs[i].uptimeSeconds = packed & 0xFFFFFFu;
+        }
+    }
+
     [[nodiscard]] unsigned ClassifyGlassModule(HMODULE mod) noexcept
     {
         if (!mod)
@@ -454,6 +490,8 @@ namespace
         }
 
         out.eventFlags = eventFlags;
+        RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbSnapshotBuilt);
+        CopyBreadcrumbs(out);
     }
 
     [[nodiscard]] bool InvokeMiniDumpWriteDump(
@@ -479,6 +517,7 @@ namespace
         constexpr unsigned long long kMinMsBetweenOkDumps = 2000ull;
         if (lastOk != 0 && nowMs >= lastOk && (nowMs - lastOk) < kMinMsBetweenOkDumps)
         {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpThrottled);
             DebugLog(
                 DBG_NORMAL,
                 L"[GlassCompat][CrashGuard] MiniDump пропущен: после успешного дампа прошло < %llu мс",
@@ -513,6 +552,7 @@ namespace
 
         if (rootCount == 0)
         {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpFailed);
             DbgDumpLine(L"[GlassCompat][CrashGuard] MiniDump: не удалось подготовить ни одного каталога для дампа\n");
             return;
         }
@@ -565,6 +605,10 @@ namespace
                 for (size_t attemptIdx = 0; attemptIdx < std::size(attempts); ++attemptIdx)
                 {
                     const MINIDUMP_TYPE dtype = attempts[attemptIdx];
+                    snapshot.dumpTier = static_cast<std::uint32_t>(attemptIdx + 1);
+                    snapshot.dumpTypeFlags = static_cast<std::uint32_t>(dtype);
+                    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpAttempt);
+                    CopyBreadcrumbs(snapshot);
                     // Последняя попытка (tier3 / MiniDumpNormal) — ещё раз без UserStream, если dbghelp его отклонил.
                     const bool tryWithAndWithoutStream = (attemptIdx + 1 == std::size(attempts));
                     for (int streamPass = 0; streamPass < (tryWithAndWithoutStream ? 2 : 1); ++streamPass)
@@ -582,6 +626,7 @@ namespace
                             nullptr);
                         if (hFile == INVALID_HANDLE_VALUE)
                         {
+                            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpFailed);
                             wchar_t line[512]{};
                             swprintf_s(
                                 line,
@@ -598,6 +643,7 @@ namespace
 
                         if (ok)
                         {
+                            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpWritten);
                             s_lastSuccessfulDumpMs64.store(GetTickCount64(), std::memory_order_relaxed);
                             wchar_t line[MAX_PATH * 4 + 160]{};
                             swprintf_s(
@@ -616,6 +662,7 @@ namespace
                             return;
                         }
 
+                        RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbDumpFailed);
                         (void)DeleteFileW(path);
 
                         wchar_t err[320]{};
@@ -758,6 +805,7 @@ namespace
                 return EXCEPTION_CONTINUE_SEARCH;
         }
 
+        RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbVehEntered);
         LogFaultingModuleProbe(info, "VEH");
 
         // abort / stowed fail-fast не доходят до UEF. Считаем их здесь, один раз на процесс.
@@ -802,7 +850,10 @@ namespace
     LONG NTAPI GlassVectoredDumpHandler(EXCEPTION_POINTERS* info) noexcept
     {
         if (!g_crashGuardReentry.TryEnter())
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
             return EXCEPTION_CONTINUE_SEARCH;
+        }
 
         LONG result = EXCEPTION_CONTINUE_SEARCH;
         __try
@@ -811,6 +862,7 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardException);
             // Не заменяем исходное исключение сбоем собственной диагностики.
         }
         g_crashGuardReentry.Leave();
@@ -819,6 +871,7 @@ namespace
 
     void RunExplorerCrashGuardDiagnostics(EXCEPTION_POINTERS* info) noexcept
     {
+        RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbUefEntered);
         // R12b: последний шанс — единственная точка, где падение точно состоялось.
         LogFaultingModuleProbe(info, "UEF");
         // Сначала дамп — пока контекст гарантированно доступен.
@@ -832,7 +885,10 @@ namespace
     LONG NTAPI ExplorerCrashGuardFilter(EXCEPTION_POINTERS* info) noexcept
     {
         if (!g_crashGuardReentry.TryEnter())
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
             return EXCEPTION_CONTINUE_SEARCH;
+        }
 
         LONG result = EXCEPTION_CONTINUE_SEARCH;
         __try
@@ -843,6 +899,7 @@ namespace
             }
             __except (EXCEPTION_EXECUTE_HANDLER)
             {
+                RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardException);
                 // Чужой UEF всё равно вызывается ниже с исходным контекстом.
             }
 
@@ -957,6 +1014,7 @@ void GlassCompat::InstallProcessCrashGuard() noexcept
     }
 
     g_crashGuardInstalled = true;
+    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardInstalled);
     (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
         GetCurrentProcessId(),
         Shared::InjectProcessMap::DiagLifecycleCrashGuard,
@@ -972,6 +1030,7 @@ void GlassCompat::ReassertProcessCrashGuard() noexcept
     if (!g_crashGuardInstalled)
         return;
 
+    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardReasserted);
     // После DllMain другие DLL (CRT/рантайм/инжекты) часто вызывают SetUnhandledExceptionFilter
     // и снимают нас с вершины цепочки — тогда дампы при необработанном исключении не пишутся.
     LPTOP_LEVEL_EXCEPTION_FILTER displaced = SetUnhandledExceptionFilter(ExplorerCrashGuardFilter);
@@ -1001,6 +1060,7 @@ void GlassCompat::UninstallProcessCrashGuard() noexcept
     if (!g_crashGuardInstalled)
         return;
 
+    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardUninstalling);
     if (g_vehFastFail)
     {
         (void)RemoveVectoredExceptionHandler(g_vehFastFail);
@@ -1025,6 +1085,7 @@ void GlassCompat::UninstallProcessCrashGuard() noexcept
 
     g_prevExplorerFilter = nullptr;
     g_crashGuardInstalled = false;
+    RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardUninstalled);
     (void)Shared::InjectProcessMap::TrySetDiagFlag(
         GetCurrentProcessId(),
         Shared::InjectProcessMap::DiagCrashGuard,

@@ -139,7 +139,7 @@ public sealed partial class SystemPage : Page
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        CancelPendingWinDbgInstall();
+        DetachCrashReportWinDbgState();
         if (!_updateNoticeSubscribed)
             return;
 

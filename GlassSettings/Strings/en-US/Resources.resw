@@ -1437,4 +1437,33 @@
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Send</value></data>
   <data name="Feedback_Or" xml:space="preserve"><value>or</value></data>
   <data name="Feedback_GitHubIssue" xml:space="preserve"><value>open a GitHub issue</value></data>
+  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>WinDbg is not installed. Built-in analysis is available; install WinDbg for more detailed stacks and .NET diagnostics.</value></data>
+  <data name="FilePicker_SaveFileName" xml:space="preserve"><value>File name:</value></data>
+  <data name="FilePicker_SaveInvalidName" xml:space="preserve"><value>Enter a valid Windows file name (no path separators or reserved names).</value></data>
+  <data name="FilePicker_SaveOverwriteTitle" xml:space="preserve"><value>Replace existing file?</value></data>
+  <data name="FilePicker_SaveOverwriteBody" xml:space="preserve"><value>“{0}” already exists. Replace it?</value></data>
+  <data name="FilePicker_SaveOverwriteConfirm" xml:space="preserve"><value>Replace</value></data>
+  <data name="CrashReportDialog_SaveTitle" xml:space="preserve"><value>Save crash report</value></data>
+  <data name="CrashReportDialog_SaveConfirm" xml:space="preserve"><value>Save</value></data>
+  <data name="CrashReportDialog_Progress" xml:space="preserve"><value>Progress</value></data>
+  <data name="CrashReportDialog_Elapsed" xml:space="preserve"><value>Elapsed: {0}</value></data>
+  <data name="CrashReportDialog_StepWorker" xml:space="preserve"><value>Starting isolated analysis worker</value></data>
+  <data name="CrashReportDialog_StepMetadata" xml:space="preserve"><value>Reading minidump metadata and capture provenance</value></data>
+  <data name="CrashReportDialog_StepSymbols" xml:space="preserve"><value>Resolving debug symbols</value></data>
+  <data name="CrashReportDialog_StepWindbg" xml:space="preserve"><value>Running WinDbg / cdb analysis</value></data>
+  <data name="CrashReportDialog_StepNative" xml:space="preserve"><value>Running built-in DbgHelp analysis</value></data>
+  <data name="CrashReportDialog_StepManaged" xml:space="preserve"><value>Checking .NET diagnostics</value></data>
+  <data name="CrashReportDialog_StepFormatting" xml:space="preserve"><value>Formatting report and machine-readable companion</value></data>
+  <data name="CrashReportDialog_StepComplete" xml:space="preserve"><value>Analysis complete</value></data>
+  <data name="CrashReportDialog_StageCount" xml:space="preserve"><value>Step {0} of {1}</value></data>
+  <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Local cache and permitted symbol sources</value></data>
+  <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Local cache only; remote symbol download disabled</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Detecting installed cdb.exe</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDisabled" xml:space="preserve"><value>WinDbg permission disabled</value></data>
+  <data name="CrashReportDialog_DetailWinDbgMissing" xml:space="preserve"><value>WinDbg permission enabled, but no installed cdb.exe was found</value></data>
+  <data name="CrashReportDialog_DetailWinDbgRun" xml:space="preserve"><value>Running cdb.exe: !analyze, stack, threads and conditional CLR diagnostics</value></data>
+  <data name="CrashReportDialog_DetailNativeRun" xml:space="preserve"><value>Running built-in DbgHelp StackWalkEx</value></data>
+  <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Skipped: cdb returned a usable stack</value></data>
+  <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Checking managed sidecar and conditional CLR output</value></data>
+  <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Extended .NET context disabled</value></data>
 </root>
