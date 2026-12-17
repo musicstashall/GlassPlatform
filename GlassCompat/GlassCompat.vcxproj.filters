@@ -45,6 +45,9 @@
     <ClInclude Include="Include\CrashGuard.h">
       <Filter>Include</Filter>
     </ClInclude>
+    <ClInclude Include="Include\CrashGuardReentry.h">
+      <Filter>Include</Filter>
+    </ClInclude>
     <ClInclude Include="Include\GlassCompat.h">
       <Filter>Include</Filter>
     </ClInclude>

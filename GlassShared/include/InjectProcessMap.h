@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Windows.h>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
@@ -104,8 +105,8 @@ namespace Shared::InjectProcessMap
 #pragma pack(push, 4)
     struct Slot
     {
-        /// Seqlock: нечётное = запись; чётное = стабильно.
-        volatile LONG seq;
+        /// Seqlock: нечётное = запись; чётное = стабильно. Доступ через atomic_ref.
+        LONG seq;
         DWORD pid;
         Kind kind;
         std::uint8_t path;
@@ -133,6 +134,10 @@ namespace Shared::InjectProcessMap
 #pragma pack(pop)
 
     static_assert(sizeof(Slot) == 176, "InjectProcessMap::Slot stride must match GS native parse");
+    static_assert(alignof(Slot) == 4, "InjectProcessMap::Slot alignment must stay at 4 bytes");
+    static_assert(offsetof(Slot, seq) == 0, "InjectProcessMap::Slot sequence offset must stay at 0");
+    static_assert(offsetof(Slot, pid) == 4, "InjectProcessMap::Slot PID offset must stay at 4");
+    static_assert(offsetof(Slot, kind) == 8, "InjectProcessMap::Slot payload offset must stay at 8");
 
     [[nodiscard]] bool CreateHostResources(SECURITY_ATTRIBUTES* sa) noexcept;
     void CloseHostResources() noexcept;

@@ -8,6 +8,8 @@ The solution includes three user-facing tools alongside the injection core: Wind
 
 **`GlassSettings` (WinUI 3).** The .NET 9 / WinUI 3 client edits all settings (including parallel `Root` / `Popup` sections), sends immediate `WM_GLASS_SYNC_CONFIG`, supports `NoBackdrop=1`, imports `.glassbackup v2` (49 OpenGlass keys), and migrates OpenGlass profiles. On Windows 10, the app's own windows (`MainWindow` in Acrylic ET4 / Blur ET3 modes with the WinUI 3 system-noise layer `NoiseAsset_256x256_PNG.png`, and `TextVisualTuningWindow` fixed at Acrylic ET4) use native exports from `GlassSettings.Native.dll` (`WindowBackdropNative.cpp`) and the shared state-tint animation mechanism in `GlassShared` (`Root\\StateTintAnimation`, `Root\\StateTintAnimationDuration`).
 
+**Crash reports.** On Processes, the Crash reports journal lists saved `*.report.txt` files from `%LOCALAPPDATA%\GlassPlatform\Reports`; platform dumps default to `%LOCALAPPDATA%\GlassPlatform\Crashes` (overridable with `Crashes\DumpFolder`), and system WER dumps use `%LOCALAPPDATA%\CrashDumps`. New reports do not create a sibling JSON file. The Send action prefers the raw `.dmp` when it still exists and otherwise falls back to the saved text report. The current feedback endpoint accepts only raw `.dmp` files; the GitHub issue template asks for the saved text report and, when available, the raw dump.
+
 | Module | Artifact | Role |
 |---|---|---|
 | `GlassShellExt` | COM DLL + `GlassShellSparse.msix` | Explorer context menu |

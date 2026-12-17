@@ -38,7 +38,6 @@ internal static class GlassSupportCatalog
             [
                 new("Support_Processes_Set1", GlassSupportLinks.Help + "#processes"),
                 new("Support_Processes_Set2", GlassSupportLinks.Help + "#processes"),
-                new("Support_Processes_Set3", GlassSupportLinks.Help + "#troubleshooting"),
             ]),
 
         [typeof(Pages.VisualStylesPage)] = new(

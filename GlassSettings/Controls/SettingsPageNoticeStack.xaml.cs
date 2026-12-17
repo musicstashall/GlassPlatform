@@ -15,7 +15,11 @@ public sealed partial class SettingsPageNoticeStack : UserControl
     public SettingsPageNoticeStack()
     {
         InitializeComponent();
-        ActionNoticeStrip.DismissRequested += (_, _) => _ = CloseActionNoticeAsync();
+        ActionNoticeStrip.DismissRequested += (_, _) =>
+        {
+            if (ActionNoticeStrip.AllowDismiss)
+                _ = CloseActionNoticeAsync();
+        };
         ExternalSyncNoticeStrip.DismissStarting += (_, _) =>
         {
             if (CommitScope is { } scope)
@@ -119,14 +123,24 @@ public sealed partial class SettingsPageNoticeStack : UserControl
         SettingsNoticeSeverity severity,
         string message,
         string actionButtonText,
-        bool animate = true)
+        bool animate = true,
+        bool actionEnabled = true,
+        bool allowDismiss = true,
+        bool allowMirrorDismiss = true)
     {
-        if (ActionNoticeStrip.IsVisuallyOpen)
+        if (ActionNoticeStrip.IsVisuallyOpen
+            && (ActionNoticeStrip.Severity != severity
+                || ActionNoticeStrip.Message != message
+                || ActionNoticeStrip.ActionButtonText != actionButtonText
+                || !ActionNoticeStrip.ShowActionButton))
             NoticeViewportMirrorService.ClosePinnedSourcePreservingScroll(ActionNoticeStrip);
 
         ActionNoticeStrip.ShowSaveButton = false;
         ActionNoticeStrip.ShowActionButton = true;
         ActionNoticeStrip.ActionButtonText = actionButtonText;
+        ActionNoticeStrip.IsActionEnabled = actionEnabled;
+        ActionNoticeStrip.AllowDismiss = allowDismiss;
+        ActionNoticeStrip.AllowMirrorDismiss = allowMirrorDismiss;
 
         if (!NoticePresentationPolicy.IsInformationalMirrorOnly(severity, showSave: false, ActionNoticeStrip.ShowActionButton))
             ActionNoticeStrip.Visibility = Visibility.Visible;
@@ -140,6 +154,9 @@ public sealed partial class SettingsPageNoticeStack : UserControl
             ShowSave = false,
             ShowAction = true,
             ActionButtonText = actionButtonText,
+            ActionEnabled = actionEnabled,
+            AllowDismiss = allowDismiss,
+            AllowMirrorDismiss = allowMirrorDismiss,
             Animate = animate
         }).ConfigureAwait(true);
     }
@@ -151,10 +168,13 @@ public sealed partial class SettingsPageNoticeStack : UserControl
         {
             await NoticeViewportMirrorService.ClosePinnedSourcePreservingScrollAsync(
                     ActionNoticeStrip,
-                    animate: true)
+                    animate: false)
                 .ConfigureAwait(true);
         }
 
+        ActionNoticeStrip.IsActionEnabled = true;
+        ActionNoticeStrip.AllowDismiss = true;
+        ActionNoticeStrip.AllowMirrorDismiss = true;
         ActionNoticeStrip.Visibility = Visibility.Collapsed;
         await SettingsNoticeCoordinator.CloseStripAsync(host, ActionNoticeStrip, animate: false).ConfigureAwait(true);
     }

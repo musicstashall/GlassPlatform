@@ -14,7 +14,7 @@ namespace GlassSettings.Controls;
 /// Таблица журнала текстовых отчётов о падениях (<c>*.report.txt</c>):
 /// имя / дата-время / PID / размер.
 /// Двойной клик — открыть в диалоге отчёта;
-/// ПКМ — Открыть / Отправить / Игнорировать / (разделитель) / Удалить.
+/// Context menu: Open / Send / Show in folder / Ignore / (separator) / Delete.
 /// </summary>
 public sealed partial class CrashReportTable : UserControl
 {
@@ -62,6 +62,7 @@ public sealed partial class CrashReportTable : UserControl
 
     public event EventHandler<CrashReportEntry>? OpenRequested;
     public event EventHandler<CrashReportEntry>? SendRequested;
+    public event EventHandler<CrashReportEntry>? ShowInFolderRequested;
     public event EventHandler<CrashReportEntry>? IgnoreRequested;
     public event EventHandler<CrashReportEntry>? DeleteRequested;
 
@@ -549,6 +550,13 @@ public sealed partial class CrashReportTable : UserControl
         };
         sendItem.Click += (_, _) => SendRequested?.Invoke(this, entry);
 
+        var showInFolderItem = new MenuFlyoutItem
+        {
+            Text = GlassSettingsResources.Get("Crashes_ShowInFolder"),
+            Icon = new FontIcon { Glyph = "\uE838" },
+        };
+        showInFolderItem.Click += (_, _) => ShowInFolderRequested?.Invoke(this, entry);
+
         var ignoreItem = new MenuFlyoutItem
         {
             Text = GlassSettingsResources.Get("Crashes_Ignore"),
@@ -565,6 +573,7 @@ public sealed partial class CrashReportTable : UserControl
 
         flyout.Items.Add(openItem);
         flyout.Items.Add(sendItem);
+        flyout.Items.Add(showInFolderItem);
         flyout.Items.Add(ignoreItem);
         flyout.Items.Add(new MenuFlyoutSeparator());
         flyout.Items.Add(deleteItem);

@@ -66,6 +66,8 @@ project.lock.json
 *.idb
 *.iobj
 *.ipdb
+*.pdb
+GlassSymbols-*.zip
 *.VC.db
 *.VC.opendb
 

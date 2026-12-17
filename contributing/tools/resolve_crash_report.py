@@ -54,7 +54,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 # ---------------------------------------------------------------------------
-# Constants & Regexes (kept in parity with Resolve-CrashReport.ps1)
+# Constants & base RVA regexes (kept in parity with Resolve-CrashReport.ps1)
 # ---------------------------------------------------------------------------
 
 MSF7_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00"
@@ -74,6 +74,7 @@ MODULE_LINE_RE = re.compile(
     r"ts=0x(?P<ts>[0-9A-Fa-f]+)\s+\|\s+"
     r"pdb=(?P<pdb>\S+)"
     r"(?:\s+id=(?P<id>[0-9A-Fa-f]+))?"
+    r"(?:\s+\|\s+product=(?P<product>[^|\s]+))?"
 )
 
 # Primary pattern matching Resolve-CrashReport.ps1 (`Foo.dll+0x1234`).
@@ -85,8 +86,25 @@ RVA_WITH_EXT_RE = re.compile(
 # Secondary pattern for WinDbg/cdb unresolved frames (`GlassCompat+0x1234`),
 # only accepted when the stem matches a module present in the report's table.
 RVA_ANY_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_.\-])(?P<mod>[A-Za-z][A-Za-z0-9_.\-]*)\+0x(?P<rva>[0-9A-Fa-f]+)"
+    r"(?<![A-Za-z0-9_.\-!])(?P<mod>[A-Za-z][A-Za-z0-9_.\-]*)\+0x(?P<rva>[0-9A-Fa-f]+)"
 )
+
+# cdb kP reports Child-SP / RetAddr / Call Site. RetAddr belongs to the caller
+# (the next physical frame); inline rows are associated with the same address.
+CDB_PHYSICAL_FRAME_RE = re.compile(
+    r"^[ \t]*(?:(?:#[ \t]*[0-9A-Fa-f]{1,4}|[0-9A-Fa-f]{2,4})[ \t]+)?"
+    r"(?P<child>(?:0x)?[0-9A-Fa-f`']{8,})[ \t]+"
+    r"(?P<ret>(?:0x)?[0-9A-Fa-f`']{8,})[ \t]+(?P<site>\S.*)$",
+    re.IGNORECASE,
+)
+CDB_NAMED_SYMBOL_RE = re.compile(
+    r"(?:^|[ \t:])(?P<module>[A-Za-z_][A-Za-z0-9_.-]*)!(?P<symbol>[^ \t\r\n:]+)"
+)
+REPORT_EXCEPTION_ADDRESS_RE = re.compile(
+    r"^\s*(?:ExceptionAddress:\s*|Exception:.*?\bat\s+)(?P<addr>(?:0x)?[0-9A-Fa-f`']{8,})",
+    re.IGNORECASE,
+)
+REPORT_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]")
 
 # CodeView symbol record kinds
 S_PUB32_ST = 0x1009
@@ -165,6 +183,7 @@ class ReportModule:
     pdb_name: str
     rsds_id: str
     full_path: str = ""
+    product_version: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1632,70 +1651,118 @@ def detect_report_arches(report_lines: Sequence[str], modules: Sequence[ReportMo
     return ["x64", "x86"]
 
 
+def normalize_bundle_version(version: str) -> str:
+    """Return a numeric bundle version; a per-module FileVersion is not a release tag."""
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)\.(\d+)", version.strip(), re.IGNORECASE)
+    if not match:
+        return ""
+    major, minor, patch, build = (int(part) for part in match.groups())
+    return f"{major}.{minor}.{patch}.{build}" if build > 0 else ""
+
+
+def bundle_release_tags(version: str) -> List[str]:
+    normalized = normalize_bundle_version(version)
+    if not normalized:
+        return []
+    major, minor, patch, build = (int(part) for part in normalized.split('.'))
+    return list(dict.fromkeys((f"v{major}.{minor}.{patch}.{build:04d}", f"v{normalized}", normalized)))
+
+
+def detect_report_bundle_versions(report_lines: Sequence[str], arches: Sequence[str]) -> List[str]:
+    """Read installed bundle versions from older reports that lack module product fields."""
+    versions: List[str] = []
+    for line in report_lines:
+        if not line.strip().startswith("InstalledProducts:"):
+            continue
+        for arch in arches:
+            keys = ("platform-x64", "platform64") if arch == "x64" else ("platform-x86", "platform32")
+            for key in keys:
+                match = re.search(rf"\b{re.escape(key)}\s*=\s*([^,\s]+)", line, re.IGNORECASE)
+                if match:
+                    normalized = normalize_bundle_version(match.group(1))
+                    if normalized and normalized not in versions:
+                        versions.append(normalized)
+    return versions
+
+
 def fetch_github_release_symbols(
     release_spec: str,
     repo: str,
     arches: Sequence[str],
     modules: Sequence[ReportModule],
     cache_dir: Path,
+    bundle_versions: Sequence[str] = (),
 ) -> List[Path]:
-    """Download `GlassSymbols-{x64,x86}.zip` from GitHub Releases into cache_dir."""
+    """Download exact Glass bundle symbol archives; auto never guesses from FileVersion."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     token = _get_gh_token()
     api_base = f"https://api.github.com/repos/{repo}/releases"
 
-    candidate_urls: List[str] = []
+    candidate_groups: List[List[str]] = []
     if release_spec.lower() == "latest":
-        candidate_urls.append(f"{api_base}/latest")
+        candidate_groups.append([f"{api_base}/latest"])
     elif release_spec.lower() == "auto":
-        # Try Glass module versions first, then fall back to latest release.
-        seen_tags: List[str] = []
+        known: List[str] = []
         for m in modules:
-            if GLASS_MODULE_RE.match(m.base_name) and m.version and m.version != "-":
-                ver = m.version.strip()
-                for cand in (f"v{ver}", ver):
-                    if cand not in seen_tags:
-                        seen_tags.append(cand)
-        for tag in seen_tags:
-            candidate_urls.append(f"{api_base}/tags/{tag}")
-        candidate_urls.append(f"{api_base}/latest")
+            if GLASS_MODULE_RE.match(m.base_name):
+                normalized = normalize_bundle_version(m.product_version)
+                if normalized and normalized not in known:
+                    known.append(normalized)
+        if not known:
+            for version in bundle_versions:
+                normalized = normalize_bundle_version(version)
+                if normalized and normalized not in known:
+                    known.append(normalized)
+        if known:
+            for version in known:
+                candidate_groups.append([f"{api_base}/tags/{tag}" for tag in bundle_release_tags(version)])
+        else:
+            candidate_groups.append([f"{api_base}/latest"])
     else:
-        candidate_urls.append(f"{api_base}/tags/{release_spec}")
+        tags = [release_spec]
+        tags.extend(bundle_release_tags(release_spec))
         if not release_spec.startswith("v"):
-            candidate_urls.append(f"{api_base}/tags/v{release_spec}")
+            tags.append(f"v{release_spec}")
+        candidate_groups.append([f"{api_base}/tags/{tag}" for tag in dict.fromkeys(tags)])
 
-    release_json = None
-    for url in candidate_urls:
-        try:
-            release_json = json.loads(_http_get_bytes(url, token=token).decode("utf-8"))
-            break
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                continue
-            raise
-    if release_json is None:
-        return []
+    releases: List[dict] = []
+    seen_releases = set()
+    for group in candidate_groups:
+        for url in group:
+            try:
+                release = json.loads(_http_get_bytes(url, token=token).decode("utf-8"))
+                tag = str(release.get("tag_name") or url.rsplit('/', 1)[-1])
+                if tag.lower() not in seen_releases:
+                    seen_releases.add(tag.lower())
+                    releases.append(release)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    continue
+                raise
 
-    tag_name = str(release_json.get("tag_name") or release_spec)
-    assets = release_json.get("assets") or []
     wanted_names = {f"GlassSymbols-{arch}.zip".lower() for arch in arches}
     downloaded: List[Path] = []
-    safe_tag = re.sub(r"[^A-Za-z0-9._\-]", "_", tag_name)
-    tag_dir = cache_dir / safe_tag
-    tag_dir.mkdir(parents=True, exist_ok=True)
+    for release in releases:
+        tag_name = str(release.get("tag_name") or release_spec)
+        assets = release.get("assets") or []
+        safe_tag = re.sub(r"[^A-Za-z0-9._\-]", "_", tag_name).strip(".") or "release"
+        tag_dir = cache_dir / safe_tag
+        tag_dir.mkdir(parents=True, exist_ok=True)
 
-    for asset in assets:
-        aname = str(asset.get("name") or "")
-        if aname.lower() not in wanted_names:
-            continue
-        dest = tag_dir / aname
-        if not dest.is_file() or dest.stat().st_size == 0:
-            dl_url = str(asset.get("browser_download_url") or "")
-            if not dl_url:
+        for asset in assets:
+            aname = str(asset.get("name") or "")
+            if aname.lower() not in wanted_names:
                 continue
-            data = _http_get_bytes(dl_url, token=token, timeout=120)
-            dest.write_bytes(data)
-        downloaded.append(dest)
+            dest = tag_dir / aname
+            if not dest.is_file() or dest.stat().st_size == 0:
+                dl_url = str(asset.get("browser_download_url") or "")
+                if not dl_url:
+                    continue
+                data = _http_get_bytes(dl_url, token=token, timeout=120)
+                dest.write_bytes(data)
+            if dest not in downloaded:
+                downloaded.append(dest)
 
     return downloaded
 
@@ -1781,6 +1848,12 @@ def inspect_minidump_to_report_lines(dmp_path: Path) -> List[str]:
                     if (ver_ms or ver_ls)
                     else "-"
                 )
+                prod_ms, prod_ls = struct.unpack_from("<II", data, off + 40)
+                product_version = (
+                    f"{prod_ms >> 16}.{prod_ms & 0xFFFF}.{prod_ls >> 16}.{prod_ls & 0xFFFF}"
+                    if (prod_ms or prod_ls)
+                    else ""
+                )
                 cv_size, cv_rva = struct.unpack_from("<II", data, off + 76)
                 full_path = _read_mdmp_utf16_string(data, name_rva)
                 base_name = full_path.replace("\\", "/").rsplit("/", 1)[-1] if full_path else f"mod_{i}"
@@ -1797,6 +1870,7 @@ def inspect_minidump_to_report_lines(dmp_path: Path) -> List[str]:
                         pdb_name=pdb_name or "-",
                         rsds_id=rsds_id,
                         full_path=full_path,
+                        product_version=product_version,
                     )
                 )
 
@@ -1862,9 +1936,10 @@ def inspect_minidump_to_report_lines(dmp_path: Path) -> List[str]:
 
     def _fmt_mod_line(m: ReportModule) -> str:
         rsds = f"pdb={m.pdb_name} id={m.rsds_id}" if (m.pdb_name != "-" and m.rsds_id) else "pdb=-"
+        product = f" | product={m.product_version}" if GLASS_MODULE_RE.match(m.base_name) and m.product_version else ""
         return (
             f"{m.base_name} | v={m.version} | base={_fmt_addr(m.base_address)} | "
-            f"size=0x{m.size_of_image:X} | ts=0x{m.timestamp:08X} | {rsds} | {m.full_path}"
+            f"size=0x{m.size_of_image:X} | ts=0x{m.timestamp:08X} | {rsds}{product} | {m.full_path}"
         )
 
     dump_time = (
@@ -1895,7 +1970,7 @@ def inspect_minidump_to_report_lines(dmp_path: Path) -> List[str]:
 
     if glass_snap is not None:
         cap_map = {1: "GlassCompat VEH", 2: "GlassCompat UEF"}
-        cap_site = cap_map.get(glass_snap[7], "WER / external")
+        cap_site = cap_map.get(glass_snap[7], "unknown (Glass snapshot capture site is unknown; WER/external not verified)")
         ef = glass_snap[12]
         fmod = glass_snap[25].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
         lines.extend(
@@ -1927,6 +2002,8 @@ def inspect_minidump_to_report_lines(dmp_path: Path) -> List[str]:
             )
         if glass_snap[26] > 0:
             lines.append(f"ExplorerCrashSeriesCount: {glass_snap[26]}")
+    else:
+        lines.append("CaptureSite: unknown (no Glass snapshot; WER/external not verified)")
 
     if stack_candidates:
         lines.append("")
@@ -1988,6 +2065,7 @@ def parse_report_modules(report_lines: Sequence[str]) -> Tuple[Dict[str, ReportM
                 pdb_name=pdb_name,
                 rsds_id=rsds_id,
                 full_path=full_path,
+                product_version=(m.group("product") or "").strip(),
             )
             stem = Path(base_name).stem.lower()
             stem_to_name.setdefault(stem, key)
@@ -2023,16 +2101,85 @@ def _iter_line_rva_hits(
             yield modules_by_name[canon].base_name, canon, rva
 
 
+def _parse_cdb_address(value: str) -> int:
+    return int(value.replace("`", "").replace("'", ""), 16)
+
+
+def _named_stack_rva_hits(
+    report_lines: Sequence[str],
+    modules_by_name: Dict[str, ReportModule],
+    stem_to_name: Dict[str, str],
+) -> Dict[int, List[Tuple[str, str, int]]]:
+    """Map Glass cdb named frames to their own PC, never to the callee's PC."""
+    exception_address = None
+    for line in report_lines:
+        section = REPORT_SECTION_RE.match(line)
+        if section and section.group(1) == "FAULTING_THREAD_STACK":
+            break
+        m = REPORT_EXCEPTION_ADDRESS_RE.match(line)
+        if m and line.lstrip().lower().startswith("exceptionaddress:"):
+            exception_address = _parse_cdb_address(m.group("addr"))
+            break
+        if m and exception_address is None:
+            exception_address = _parse_cdb_address(m.group("addr"))
+
+    hits: Dict[int, List[Tuple[str, str, int]]] = {}
+    in_stack = False
+    seen_physical = False
+    previous_return = None
+    for index, line in enumerate(report_lines):
+        section = REPORT_SECTION_RE.match(line)
+        if section:
+            in_stack = section.group(1) == "FAULTING_THREAD_STACK"
+            seen_physical = False
+            previous_return = None
+            continue
+        if not in_stack:
+            continue
+
+        physical = CDB_PHYSICAL_FRAME_RE.match(line)
+        inline = line.lstrip().startswith("(Inline Function)")
+        if not physical and not inline:
+            continue
+        site = physical.group("site") if physical else line
+        frame_pc = previous_return if seen_physical else exception_address
+        symbol = CDB_NAMED_SYMBOL_RE.search(site)
+        if symbol and frame_pc is not None:
+            symbol_name = symbol.group("symbol")
+            if symbol_name and not (symbol_name[0].isdigit() or symbol_name[0] in "+-<" or
+                                    symbol_name == "?" or all(ch in "0123456789abcdefABCDEF" for ch in symbol_name)):
+                token = symbol.group("module").lower()
+                mod_key = token if token in modules_by_name else stem_to_name.get(token)
+                if mod_key and mod_key in modules_by_name:
+                    mod = modules_by_name[mod_key]
+                    rva = frame_pc - mod.base_address
+                    if GLASS_MODULE_RE.match(mod.base_name) and 0 <= rva < mod.size_of_image:
+                        hits.setdefault(index, []).append((mod.base_name, mod_key, rva))
+
+        if physical:
+            seen_physical = True
+            previous_return = _parse_cdb_address(physical.group("ret"))
+
+    return hits
+
+
 def resolve_report(
     report_lines: Sequence[str],
     symbol_index: SymbolIndex,
     report_path_display: str,
 ) -> Dict[str, object]:
     modules_by_name, stem_to_name = parse_report_modules(report_lines)
-
+    named_stack_hits = _named_stack_rva_hits(report_lines, modules_by_name, stem_to_name)
+    hits_by_line: Dict[int, List[Tuple[str, str, int]]] = {}
     rvas_by_module: Dict[str, set] = {}
-    for line in report_lines:
-        for _disp, mod_key, rva in _iter_line_rva_hits(line, modules_by_name, stem_to_name):
+    for index, line in enumerate(report_lines):
+        seen = set()
+        for hit in [*_iter_line_rva_hits(line, modules_by_name, stem_to_name), *named_stack_hits.get(index, [])]:
+            _disp, mod_key, rva = hit
+            if (mod_key, rva) in seen:
+                continue
+            seen.add((mod_key, rva))
+            hits_by_line.setdefault(index, []).append(hit)
             rvas_by_module.setdefault(mod_key, set()).add(rva)
 
     matches: List[Dict[str, object]] = []
@@ -2089,9 +2236,9 @@ def resolve_report(
             )
 
     annotated_lines: List[str] = []
-    for line in report_lines:
+    for index, line in enumerate(report_lines):
         annotations: List[str] = []
-        for disp, mod_key, rva in _iter_line_rva_hits(line, modules_by_name, stem_to_name):
+        for disp, mod_key, rva in hits_by_line.get(index, []):
             lk = f"{mod_key}|{rva}"
             if lk in resolved_lookup:
                 annotations.append(f"{disp}!{resolved_lookup[lk]}")
@@ -2209,7 +2356,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--github-release",
         dest="github_release",
-        help="Download `GlassSymbols-{x64,x86}.zip` from GitHub Releases (`<tag>`, `latest`, or `auto`).",
+        help="Download `GlassSymbols-{x64,x86}.zip` from GitHub Releases (`<tag>`, `latest`, or `auto` using the dump/report bundle version).",
     )
     parser.add_argument(
         "--github-repo",
@@ -2300,6 +2447,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 arches,
                 list(modules_by_name.values()),
                 cache_dir,
+                detect_report_bundle_versions(report_lines, arches),
             )
             for zp in zips:
                 sym_index.add_path(zp)

@@ -34,6 +34,11 @@ public static class ExecutableFilePickerCatalog
         if (!string.IsNullOrWhiteSpace(stored) && IsValidDirectory(stored))
             return NormalizeBrowsablePath(stored);
 
+        return GetDefaultDirectory();
+    }
+
+    public static string GetDefaultDirectory()
+    {
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (Directory.Exists(desktop))
             return desktop;

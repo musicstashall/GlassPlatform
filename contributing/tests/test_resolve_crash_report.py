@@ -21,6 +21,7 @@ import tempfile
 import unittest
 import uuid
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -433,7 +434,7 @@ def _build_synthetic_pdb(
 # Synthetic Windows Minidump (`MDMP`) Builder
 # ---------------------------------------------------------------------------
 
-def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
+def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int, *, capture_site: Optional[int] = 1) -> bytes:
     """
     Build a minimal valid x64 `MDMP` minidump with:
       - SystemInfoStream (x64, Windows 10.0.26100)
@@ -473,10 +474,12 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
     dirs.append((rcr.MDMP_STREAM_MISC_INFO, sz, rva))
 
     # ModuleListStream (2 modules, 108-byte stride)
-    def _mod_entry(base: int, size: int, name_rva: int, ver_ms: int, ver_ls: int, csz: int, crva: int) -> bytes:
+    def _mod_entry(base: int, size: int, name_rva: int, ver_ms: int, ver_ls: int, csz: int, crva: int,
+                   prod_ms: int = 0, prod_ls: int = 0) -> bytes:
         entry = bytearray(108)
         struct.pack_into("<QIIII", entry, 0, base, size, 0, 0x67000001, name_rva)
         struct.pack_into("<II", entry, 32, ver_ms, ver_ls)
+        struct.pack_into("<II", entry, 40, prod_ms, prod_ls)
         struct.pack_into("<II", entry, 76, csz, crva)
         return bytes(entry)
 
@@ -484,7 +487,8 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
     mod_list = (
         struct.pack("<I", 2)
         + _mod_entry(0x00007FF700000000, 0x400000, exe_name_rva, 0x000A0000, 0x65F40001, 0, 0)
-        + _mod_entry(gc_base, 0x50000, gc_name_rva, 0x00020000, 0x0000002A, cv_size, cv_rva)
+        + _mod_entry(gc_base, 0x50000, gc_name_rva, 0x00020000, 0x0000002A, cv_size, cv_rva,
+                     0x00020000, 0x0000008B)
     )
     rva, sz = _append(mod_list)
     dirs.append((rcr.MDMP_STREAM_MODULE_LIST, sz, rva))
@@ -519,7 +523,7 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
         4242,  # pid
         777,  # tid
         0xC0000005,  # exceptionCode
-        1,  # CaptureSiteVeh
+        capture_site if capture_site is not None else 0,  # CaptureSiteVeh by default
         gc_base + 0x1034,  # exceptionAddress
         1,  # faultGlassMask
         3,  # glassLoadedMask
@@ -542,8 +546,9 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int) -> bytes:
         *([0] * 19),
     )
     assert len(snap) == 256
-    rva, sz = _append(snap)
-    dirs.append((rcr.GLASS_CRASH_USER_STREAM, sz, rva))
+    if capture_site is not None:
+        rva, sz = _append(snap)
+        dirs.append((rcr.GLASS_CRASH_USER_STREAM, sz, rva))
 
     # Stream Directory
     dir_rva = len(buf)
@@ -756,6 +761,90 @@ class ResolveCrashReportTests(unittest.TestCase):
             )
             self.assertIn("WndCompat.dll!GlassCore::CoreHooks::HandleEvent+0x8", text_out)
 
+    def test_named_cdb_frames_use_own_pc_and_inline_parent_address(self) -> None:
+        guid = uuid.UUID("12345678-1234-5678-90ab-cdef01234567")
+        rsds = guid.hex.upper() + "1"
+        base = 0x00007FFA02D30000
+        lines = [
+            "[SUMMARY]",
+            f"Exception: 0xC0000005 (STATUS_ACCESS_VIOLATION) at 0x{base + 0x48C7:016X}",
+            "[EXCEPTION_AND_REGISTERS]",
+            f"ExceptionAddress: 0x{base + 0x48C7:016X}",
+            "[FAULTING_THREAD_STACK]",
+            "00000000`03a80f60 00007ffa`02d35028 GlassCompat!`anonymous namespace'::TryReadDumpFolderFromRegistryPath(+0x47",
+            "(Inline Function) --------`-------- GlassCompat!?A0x821aaba5::TryReadRegistryDumpRoot(void)+0x13",
+            "00000000`03a817d0 00007ffa`02d3579e GlassCompat!`anonymous namespace'::TryWriteProcessMiniDump(",
+            "00000000`03a84420 00007ffa`c70d3e46 GlassCompat!`anonymous namespace'::GlassVectoredDumpHandler(+0x16e",
+            "00000000`03a84460 00007ffa`c70d43a6 ntdll!RtlpCallVectoredHandlers+0xd6",
+            "00000000`03a844f0 00007ffa`c71c5b7e ntdll!RtlDispatchException+0x206",
+            "00000000`03a84740 00007ffa`02d5d1fe ntdll!KiUserExceptionDispatch+0x2e",
+            "(Inline Function) --------`-------- GlassCompat!Shared::InjectProcessMap::?A0x8a2380ac::FindSlotByPid(void)+0x1a",
+            "00000000`03a84ed0 00007ffa`02d34eab GlassCompat!Shared::InjectProcessMap::TryReadSlotForPid(",
+            "00000000`03a85070 00007ffa`02d35123 GlassCompat!`anonymous namespace'::BuildCrashSnapshot(",
+            "00000000`03a854d0 00007ffa`02d3579e GlassCompat!`anonymous namespace'::TryWriteProcessMiniDump(",
+            "00000000`03a88120 00007ffa`c70d3e46 ntdll!RtlpCallVectoredHandlers+0xd6",
+            "0a 00000000`03a88160 00007ffa`02d35028 GlassCompat!NotInThePreviousReturnModule+0x1",
+            "[GLASS_RELATED_THREADS]",
+            "00000000`03a88160 00007ffa`02d35028 GlassCompat!ShouldNotBeScanned+0x1",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=2.0.0.42 | base=0x{base:016X} | size=0xF0000 | ts=0x67000001 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        modules, stems = rcr.parse_report_modules(lines)
+        self.assertEqual(list(rcr._iter_line_rva_hits("GlassCompat!GlassCompat+0x1234", modules, stems)), [])
+        hits = rcr._named_stack_rva_hits(lines, modules, stems)
+        self.assertEqual({i: values[0][2] for i, values in hits.items()}, {
+            5: 0x48C7, 6: 0x5028, 7: 0x5028, 8: 0x579E,
+            12: 0x2D1FE, 13: 0x2D1FE, 14: 0x4EAB, 15: 0x5123,
+        })
+        self.assertNotIn(17, hits)  # The previous return belongs to ntdll, not GlassCompat.
+        self.assertNotIn(19, hits)  # Other threads are not a faulting-thread unwind.
+
+        # The physical frame's RetAddr is the next frame's PC, not its own; the
+        # top frame is special and uses the exception address (including x86).
+        x86 = [
+            "[FAULTING_THREAD_STACK]",
+            "00 0012ff28 77e66063 GlassCompat!Top+0x1",
+            "01 0012ff30 77e66064 GlassCompat!Next+0x1",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=1 | base=0x77E60000 | size=0x10000 | ts=0x1 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        modules, stems = rcr.parse_report_modules(x86)
+        self.assertEqual({i: values[0][2] for i, values in rcr._named_stack_rva_hits(x86, modules, stems).items()},
+                         {2: 0x6063})
+        x86.insert(0, "ExceptionAddress: 0x77E66060")
+        modules, stems = rcr.parse_report_modules(x86)
+        self.assertEqual({i: values[0][2] for i, values in rcr._named_stack_rva_hits(x86, modules, stems).items()},
+                         {2: 0x6060, 3: 0x6063})
+
+    def test_named_cdb_frames_are_resolved_against_exact_pdb(self) -> None:
+        guid = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        pdb_bytes = _build_synthetic_pdb(guid, age=1)
+        base = 0x00007FF810000000
+        rsds = guid.hex.upper() + "1"
+        lines = [
+            "[SUMMARY]",
+            f"Exception: 0xC0000005 at 0x{base + 0x1034:016X}",
+            "[FAULTING_THREAD_STACK]",
+            "00000000`0012ff28 00007ff8`10001014 GlassCompat!GlassCompat::CrashGuard::WriteDump+0x24",
+            "00000000`0012ff30 00007ff8`10001208 GlassCompat!GlassCompat::CrashGuard::WriteDump+0x4",
+            "[GLASS_MODULES]",
+            f"GlassCompat.dll | v=2.0.0.42 | base=0x{base:016X} | size=0x50000 | ts=0x67000001 | pdb=GlassCompat.pdb id={rsds} | C:\\GlassCompat.dll",
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            pdb_path = Path(td) / "GlassCompat.pdb"
+            pdb_path.write_bytes(pdb_bytes)
+            symbols = rcr.SymbolIndex()
+            symbols.add_path(pdb_path)
+            result = rcr.resolve_report(lines, symbols, "named.report.txt")
+            self.assertFalse(result["MissingGlassPdb"])
+            self.assertEqual(result["Matches"][0]["Status"], "MATCHED")
+            self.assertEqual(result["Matches"][0]["TotalRva"], 2)
+            self.assertEqual(result["Matches"][0]["Resolved"], 2)
+            self.assertIn("GuardHelper.h:42", result["AnnotatedLines"][3])
+            self.assertIn("CrashGuard.cpp:188", result["AnnotatedLines"][3])
+            self.assertIn("CrashGuard.cpp:175", result["AnnotatedLines"][4])
+            self.assertNotIn("GuardHelper.h:42", result["AnnotatedLines"][4])
+
     def test_undecorate_msvc_names(self) -> None:
         self.assertEqual(
             rcr.undecorate_msvc_name("?WriteDump@CrashGuard@GlassCompat@@YAXPEAU_EXCEPTION_POINTERS@@@Z"),
@@ -822,9 +911,23 @@ class ResolveCrashReportTests(unittest.TestCase):
             self.assertIn("FaultModuleProbe: GlassCompat.dll", text)
             self.assertIn("SubclassStats: windows=14 kindMask=0xF", text)
             self.assertIn("ExplorerCrashSeriesCount: 2", text)
+            self.assertIn("v=2.0.0.42", text)
+            self.assertIn("product=2.0.0.139", text)
             self.assertIn("GlassCompat::GuardHelper::CaptureMini+0x4", text)
             self.assertIn("GlassCompat::CrashGuard::WriteDump+0x4", text)
             self.assertIn("GlassCore::CoreHooks::HandleEvent+0x8", text)
+
+    def test_raw_minidump_unknown_capture_is_not_wer(self) -> None:
+        guid = uuid.UUID("deadbeef-1234-5678-90ab-cdef01234567")
+        with tempfile.TemporaryDirectory() as td:
+            for capture_site, expected in ((None, "no Glass snapshot"), (0, "Glass snapshot capture site is unknown")):
+                path = Path(td) / f"capture-{capture_site}.dmp"
+                path.write_bytes(_build_synthetic_minidump(guid, age=1, capture_site=capture_site))
+                lines = rcr.inspect_minidump_to_report_lines(path)
+                capture = next(line for line in lines if line.startswith("CaptureSite:"))
+                self.assertIn(expected, capture)
+                self.assertIn("WER/external not verified", capture)
+                self.assertNotIn("WER / external", capture)
 
     def test_detect_report_arches(self) -> None:
         self.assertEqual(
@@ -837,6 +940,52 @@ class ResolveCrashReportTests(unittest.TestCase):
         )
         mod64 = rcr.ReportModule("GlassCompat.dll", "2.0.0.42", 0x00007FF810000000, 0x10000, 0, "GlassCompat.pdb", "AA1")
         self.assertEqual(rcr.detect_report_arches([], [mod64]), ["x64"])
+
+    def test_bundle_version_selection_and_report_product(self) -> None:
+        report = [
+            "InstalledProducts: platform-x64=2.0.0.139, platform-x86=2.0.0.138",
+            "GlassCompat.dll | v=2.0.0.1538 | base=0x00007FFA02D30000 | size=0xF0000 | ts=0x6B22514C | pdb=GlassCompat.pdb id=F29FB4C5FD8A4AB4AE585ED09C84224D1 | product=2.0.0.139 | C:\\Program Files\\GlassPlatform\\GlassCompat.dll",
+        ]
+        modules, _ = rcr.parse_report_modules(report)
+        module = modules["glasscompat.dll"]
+        self.assertEqual(module.version, "2.0.0.1538")
+        self.assertEqual(module.product_version, "2.0.0.139")
+        self.assertEqual(module.full_path, r"C:\Program Files\GlassPlatform\GlassCompat.dll")
+        self.assertEqual(rcr.detect_report_bundle_versions(report, ["x64"]), ["2.0.0.139"])
+        self.assertEqual(rcr.detect_report_bundle_versions(report, ["x86"]), ["2.0.0.138"])
+        self.assertEqual(rcr.normalize_bundle_version("v2.0.0.0139"), "2.0.0.139")
+        self.assertEqual(rcr.normalize_bundle_version("2.0.0.0"), "")
+        self.assertEqual(rcr.bundle_release_tags("2.0.0.139"), ["v2.0.0.0139", "v2.0.0.139", "2.0.0.139"])
+
+        asset = "https://github.com/musicstashall/GlassPlatform/releases/download/v2.0.0.0139/GlassSymbols-x64.zip"
+        calls = []
+
+        def fake_get(url, token=None, timeout=30):
+            calls.append(url)
+            if url.endswith("/tags/v2.0.0.0139"):
+                return json.dumps({"tag_name": "v2.0.0.0139", "assets": [
+                    {"name": "GlassSymbols-x64.zip", "browser_download_url": asset},
+                ]}).encode()
+            if url == asset:
+                return b"zip fixture"
+            raise AssertionError(f"unexpected URL: {url}")
+
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(rcr, "_get_gh_token", return_value=None), \
+             patch.object(rcr, "_http_get_bytes", side_effect=fake_get):
+            zips = rcr.fetch_github_release_symbols("auto", "musicstashall/GlassPlatform", ["x64"], [module], Path(td), ["2.0.0.140"])
+            self.assertEqual([path.name for path in zips], ["GlassSymbols-x64.zip"])
+            self.assertEqual(zips[0].read_bytes(), b"zip fixture")
+        self.assertTrue(calls[0].endswith("/tags/v2.0.0.0139"))
+        self.assertNotIn("latest", calls[0])
+
+        # A file counter alone must not become a release tag; latest remains a fallback only without a known bundle.
+        file_only = rcr.ReportModule("GlassCompat.dll", "2.0.0.1538", 0x1000, 0x1000, 0, "GlassCompat.pdb", "AA1")
+        with tempfile.TemporaryDirectory() as td, \
+             patch.object(rcr, "_get_gh_token", return_value=None), \
+             patch.object(rcr, "_http_get_bytes", return_value=b'{"tag_name":"v2.0.0.0140","assets":[]}') as get:
+            self.assertEqual(rcr.fetch_github_release_symbols("auto", "musicstashall/GlassPlatform", ["x64"], [file_only], Path(td)), [])
+            self.assertTrue(get.call_args.args[0].endswith("/latest"))
 
     def test_vs2022_lf_structure19_nested_block32_and_multiblock_stream(self) -> None:
         # 1. Verify LF_STRUCTURE_19 (0x1609) with two numeric leaves (count + size)

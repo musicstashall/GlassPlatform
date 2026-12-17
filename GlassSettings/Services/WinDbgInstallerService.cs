@@ -1,5 +1,7 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Xml.Linq;
 using Windows.ApplicationModel;
 using Windows.Management.Deployment;
@@ -58,8 +60,7 @@ public static class WinDbgInstallerService
 
     private const int MaxRedirects = 8;
     private const int MaxDownloadRetries = 3;
-    private const int ReadBufferSize = 128 * 1024;
-    private const long MaxBundleSizeBytes = 1024L * 1024L * 1024L; // 1 GiB guard
+    private const int MaxRangeSegments = 4096;
 
     private static readonly SemaphoreSlim InstallGate = new(1, 1);
 
@@ -353,6 +354,17 @@ public static class WinDbgInstallerService
     {
         using var response = await SendWithTrustedRedirectsAsync(initialUri, 0, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
+        var encodings = response.Content.Headers.ContentEncoding;
+        if (encodings.Any(value => string.Equals(value, "gzip", StringComparison.OrdinalIgnoreCase)) ||
+            encodings.Any(value => string.Equals(value, "deflate", StringComparison.OrdinalIgnoreCase)))
+        {
+            await using var content = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using Stream decoded = encodings.Any(value => string.Equals(value, "gzip", StringComparison.OrdinalIgnoreCase))
+                ? new GZipStream(content, CompressionMode.Decompress, leaveOpen: true)
+                : new DeflateStream(content, CompressionMode.Decompress, leaveOpen: true);
+            using var reader = new StreamReader(decoded);
+            return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        }
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -362,12 +374,27 @@ public static class WinDbgInstallerService
         IProgress<WinDbgInstallProgress>? progress,
         CancellationToken cancellationToken)
     {
-        long downloaded = 0;
-        long? totalBytes = null;
+        var state = new WinDbgBundleDownloadState();
+        var attempt = 0;
+        var rangeSegments = 0;
 
-        for (var attempt = 0; attempt < MaxDownloadRetries; attempt++)
+        void ReportProgress(long downloaded, long? totalBytes)
+        {
+            var pct = totalBytes is > 0
+                ? 10.0 + Math.Clamp((double)downloaded / totalBytes.Value, 0.0, 1.0) * 70.0
+                : 35.0;
+            progress?.Report(new WinDbgInstallProgress(
+                WinDbgInstallStage.Downloading,
+                pct,
+                downloaded,
+                totalBytes));
+        }
+
+        while (attempt < MaxDownloadRetries)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (state.Downloaded > 0 && (!File.Exists(destinationPath) || new FileInfo(destinationPath).Length != state.Downloaded))
+                state.Reset();
 
             using var watchdog = new DownloadHealthWatchdog(
                 cancellationToken,
@@ -379,91 +406,82 @@ public static class WinDbgInstallerService
 
             try
             {
-                using var response = await SendWithTrustedRedirectsAsync(initialUri, downloaded, watchdog.Token)
-                    .ConfigureAwait(false);
+                using var response = await SendWithTrustedRedirectsAsync(
+                    initialUri, state.Downloaded, watchdog.Token, state.ETag, state.LastModified).ConfigureAwait(false);
                 watchdog.ReportActivity();
 
-                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable &&
-                    totalBytes.HasValue && downloaded >= totalBytes.Value)
+                var action = state.PrepareResponse(response);
+                if (action == WinDbgBundleDownloadState.ResponseAction.Complete)
                 {
+                    if (!File.Exists(destinationPath) || new FileInfo(destinationPath).Length != state.Downloaded)
+                    {
+                        state.Reset();
+                        throw new IOException("WinDbg download file changed before completion.");
+                    }
+                    ReportProgress(state.Downloaded, state.TotalBytes);
                     return;
                 }
 
-                response.EnsureSuccessStatusCode();
-
-                var resumed = response.StatusCode == HttpStatusCode.PartialContent && downloaded > 0;
-                if (!resumed)
-                    downloaded = 0;
-
-                if (resumed && response.Content.Headers.ContentRange?.Length is long fullLen)
-                    totalBytes = fullLen;
-                else if (response.Content.Headers.ContentLength is long cl)
-                    totalBytes = resumed ? downloaded + cl : cl;
-
-                if (totalBytes.HasValue && totalBytes.Value > MaxBundleSizeBytes)
-                    throw new InvalidOperationException("WinDbg package size exceeds safety limit.");
-
-                var mode = resumed ? FileMode.Append : FileMode.Create;
+                var resumed = action == WinDbgBundleDownloadState.ResponseAction.Resume;
                 await using var netStream = await response.Content.ReadAsStreamAsync(watchdog.Token)
                     .ConfigureAwait(false);
                 await using var fileStream = new FileStream(
                     destinationPath,
-                    mode,
+                    resumed ? FileMode.Open : FileMode.Create,
                     FileAccess.Write,
                     FileShare.None,
-                    ReadBufferSize,
+                    WinDbgBundleDownloadState.ReadBufferSize,
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
-
-                var buffer = new byte[ReadBufferSize];
-                long lastReportedBytes = -1;
-                while (true)
+                if (resumed)
                 {
-                    var read = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), watchdog.Token)
-                        .ConfigureAwait(false);
-                    if (read == 0)
-                        break;
-
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), watchdog.Token).ConfigureAwait(false);
-                    downloaded += read;
-                    watchdog.ReportBytes(read);
-
-                    if (downloaded > MaxBundleSizeBytes)
-                        throw new InvalidOperationException("WinDbg package size exceeds safety limit.");
-
-                    if (downloaded - lastReportedBytes >= 256 * 1024 || (totalBytes.HasValue && downloaded >= totalBytes.Value))
+                    if (fileStream.Length != state.Downloaded)
                     {
-                        lastReportedBytes = downloaded;
-                        var pct = totalBytes is > 0
-                            ? 10.0 + Math.Clamp((double)downloaded / totalBytes.Value, 0.0, 1.0) * 70.0
-                            : 35.0;
-                        progress?.Report(new WinDbgInstallProgress(
-                            WinDbgInstallStage.Downloading,
-                            pct,
-                            downloaded,
-                            totalBytes));
+                        state.Reset();
+                        throw new IOException("WinDbg download file changed while resuming.");
                     }
+                    fileStream.Seek(state.Downloaded, SeekOrigin.Begin);
                 }
 
-                if (totalBytes.HasValue && downloaded < totalBytes.Value)
-                    throw new IOException($"Incomplete WinDbg download ({downloaded} / {totalBytes.Value} bytes).");
+                if (await state.CopyAsync(netStream, fileStream, watchdog.Token, watchdog.ReportBytes, ReportProgress)
+                    .ConfigureAwait(false))
+                {
+                    return;
+                }
 
-                return;
+                if (++rangeSegments >= MaxRangeSegments)
+                    throw new InvalidOperationException("WinDbg download returned too many partial responses.");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception) when (attempt + 1 < MaxDownloadRetries)
+            catch (InvalidOperationException)
             {
+                // Size limits and untrusted redirects are permanent failures; never proceed to signature/install.
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var failure = ex is OperationCanceledException
+                    ? new IOException($"WinDbg download timed out ({watchdog.CancelReason}).", ex)
+                    : ex;
+                if (attempt + 1 >= MaxDownloadRetries)
+                    throw new IOException($"WinDbg download failed after {MaxDownloadRetries} attempts: {failure.Message}", failure);
+
                 await Task.Delay(TimeSpan.FromSeconds(attempt + 1), cancellationToken).ConfigureAwait(false);
+                attempt++;
             }
         }
+
+        throw new IOException($"WinDbg download failed after {MaxDownloadRetries} attempts.");
     }
 
     private static async Task<HttpResponseMessage> SendWithTrustedRedirectsAsync(
         Uri startUri,
         long rangeStart,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        EntityTagHeaderValue? etag = null,
+        DateTimeOffset? lastModified = null)
     {
         var current = startUri;
         for (var i = 0; i <= MaxRedirects; i++)
@@ -473,7 +491,13 @@ public static class WinDbgInstallerService
 
             using var request = new HttpRequestMessage(HttpMethod.Get, current);
             if (rangeStart > 0)
-                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(rangeStart, null);
+            {
+                request.Headers.Range = new RangeHeaderValue(rangeStart, null);
+                if (etag is { IsWeak: false })
+                    request.Headers.IfRange = new RangeConditionHeaderValue(etag);
+                else if (lastModified.HasValue)
+                    request.Headers.IfRange = new RangeConditionHeaderValue(lastModified.Value);
+            }
 
             var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
@@ -531,7 +555,7 @@ public static class WinDbgInstallerService
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(15),
         };
         var client = new HttpClient(handler)
@@ -539,6 +563,7 @@ public static class WinDbgInstallerService
             Timeout = Timeout.InfiniteTimeSpan,
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("GlassSettings/2.0");
+        client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("identity");
         return client;
     }
 }
