@@ -43,6 +43,9 @@ namespace TaskbarCompat::Registry
 
         // Tray\Xaml\SeparateZones (только Bar при paintPathXaml && cornersPresent).
         bool separateZones{ false };
+
+        // Opt-in icon hover animation; independent of the taskbar backdrop paint path.
+        bool iconBounceOnHover{ false };
     };
 
     [[nodiscard]] Settings ReadFromRegistry() noexcept;

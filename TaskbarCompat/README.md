@@ -126,6 +126,16 @@ a failed watcher is safe when `UnadviseVisualTreeChange` itself fails. GlassPlat
 retains its pending session and retry policy described above; any change must
 preserve the callback lifetime and module-unload guarantees.
 
+### External reference: Windows 11 taskbar styling ideas
+
+[ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide)
+is a collection of commonly requested Windows 11 taskbar styling customizations.
+Keep it as an idea and behavior reference for future analysis and possible
+GlassPlatform taskbar styling work; it is not a GlassPlatform specification or
+an implementation decision. Evaluate each idea against the target Windows builds,
+XAML tree, existing TaskbarCompat TAP session, and the project's settings and
+restore/unload lifecycle before proposing an implementation.
+
 ## Startup ordering: WndCompat and TaskbarCompat
 
 `WndCompat.dll` loads before `TaskbarCompat.dll` during `explorer.exe` startup and

@@ -13,7 +13,9 @@ namespace TaskbarCompat::Registry
     namespace
     {
         constexpr const wchar_t* kSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray";
+        constexpr const wchar_t* kXamlSettingsSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray\\Xaml";
         constexpr const wchar_t* kValueCornerType = L"CornerType";
+        constexpr const wchar_t* kIconBounceValue = L"IconBounceOnHover";
 
         // Последние системные SolidColorBrush с XAML-острова (только память — не реестр).
         std::atomic<DWORD> g_systemFillArgb{ 0 };
@@ -270,6 +272,15 @@ namespace TaskbarCompat::Registry
                 && result.paintPathXaml
                 && result.cornersPresent
                 && Shared::TrayXamlPaint::ReadSeparateZones();
+
+            DWORD iconBounceEnabled = 0;
+            result.iconBounceOnHover = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconBounceValue,
+                    iconBounceEnabled)
+                && iconBounceEnabled != 0;
 
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 

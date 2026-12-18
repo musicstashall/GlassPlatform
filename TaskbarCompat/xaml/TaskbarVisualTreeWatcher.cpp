@@ -88,6 +88,7 @@ namespace TaskbarCompat
         : m_registry(std::make_unique<TaskbarBackgroundRegistry>(
             settings,
             [this]() noexcept { RefreshDependentSurfaceSettings(); }))
+        , m_iconAnimationRegistry(std::make_unique<TaskbarIconAnimationRegistry>(settings))
         , m_inputSwitchRegistry(std::make_unique<InputSwitchPanelRegistry>(
             Registry::ReadSurface(Registry::SurfaceKind::Popup)))
         , m_overflowRegistry(std::make_unique<TrayOverflowPanelRegistry>(
@@ -379,6 +380,16 @@ namespace TaskbarCompat
             {
                 const std::wstring_view type{ element.Type, SysStringLen(element.Type) };
 
+                // Taskbar item buttons: attach the one-shot hover effect to the existing XAML button.
+                if (type == L"Taskbar.TaskListButton")
+                {
+                    g_vtcStage = L"IconBounce:TaskListButton";
+                    const auto button = FromHandle<wux::FrameworkElement>(element.Handle);
+                    if (button && m_iconAnimationRegistry)
+                        m_iconAnimationRegistry->RegisterButton(element.Handle, button);
+                    return S_OK;
+                }
+
                 // 1) DesktopWindowXamlSource — игнорируем (HWND острова не нужен; см. ниже).
 
                 // 2) Taskbar.TaskbarFrame — игнорируем.
@@ -592,6 +603,8 @@ namespace TaskbarCompat
             {
                 g_vtcStage = L"Remove";
                 m_registry->UnregisterFrame(element.Handle);
+                if (m_iconAnimationRegistry)
+                    m_iconAnimationRegistry->Unregister(element.Handle);
                 if (m_inputSwitchRegistry)
                     m_inputSwitchRegistry->Unregister(element.Handle);
                 if (m_overflowRegistry)
@@ -637,6 +650,8 @@ namespace TaskbarCompat
         m_diagUsable.store(false, std::memory_order_release);
         if (m_registry)
             m_registry->RestoreAll();
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->RestoreAll();
         if (m_inputSwitchRegistry)
             m_inputSwitchRegistry->RestoreAll();
         if (m_overflowRegistry)
@@ -668,6 +683,8 @@ namespace TaskbarCompat
 
     void TaskbarVisualTreeWatcher::RecaptureAfterThemeChange(Registry::Settings barSettings) noexcept
     {
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->UpdateSettings(barSettings);
         if (m_registry)
             m_registry->RecaptureAfterThemeChange(barSettings);
         if (m_inputSwitchRegistry)
@@ -713,6 +730,8 @@ namespace TaskbarCompat
     void TaskbarVisualTreeWatcher::UpdateSettings(Registry::Settings settings) noexcept
     {
         // settings = Bar (Tray\Xaml). Смежные — per-surface.
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->UpdateSettings(settings);
         if (m_registry)
             m_registry->UpdateSettings(settings);
         RefreshDependentSurfaceSettings();

@@ -12,6 +12,7 @@
 
 #include "config/TaskbarRegistry.h"
 #include "xaml/InputSwitchPanelRegistry.hpp"
+#include "xaml/TaskbarIconAnimationRegistry.hpp"
 #include "xaml/TrayOverflowPanelRegistry.hpp"
 #include "xaml/TrayHoverFlyoutPanelRegistry.hpp"
 #include "xaml/TrayTooltipPanelRegistry.hpp"
@@ -113,6 +114,7 @@ namespace TaskbarCompat
         std::atomic<bool> m_diagUsable{ true };
         IXamlDiagnostics* m_xamlDiagnostics{ nullptr };
         std::unique_ptr<TaskbarBackgroundRegistry> m_registry;
+        std::unique_ptr<TaskbarIconAnimationRegistry> m_iconAnimationRegistry;
         std::unique_ptr<InputSwitchPanelRegistry> m_inputSwitchRegistry;
         std::unique_ptr<TrayOverflowPanelRegistry> m_overflowRegistry;
         std::unique_ptr<TrayHoverFlyoutPanelRegistry> m_hoverFlyoutRegistry;
