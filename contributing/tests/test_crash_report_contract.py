@@ -1137,3 +1137,17 @@ def test_symbol_progress_explains_conditional_downloads() -> None:
         assert expected in resources
         assert "только при необходимости" in resources if locale == "ru-RU" else "only when needed" in resources
         assert "скачивает запрошенные символы" in resources if locale == "ru-RU" else "downloading requested symbols" in resources
+
+
+def test_attribution_result_colors_require_direct_verified_evidence_for_red() -> None:
+    dialog = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert 'InfoBarSeverity.Success' in dialog
+    assert 'GlassAtExceptionAddress == "Yes"' in dialog
+    assert 'attribution.ExceptionContext == "Verified" && attribution.EvidenceConflict == "NoneDetected"' in dialog
+    assert 'InfoBarSeverity.Error' in dialog
+    assert 'GlassParticipation == "Observed"' in dialog and 'InfoBarSeverity.Warning' in dialog
+    assert 'GlassParticipation == "Unknown" || attribution.GlassPresence != "Absent"' in dialog
+    for locale in ("ru-RU", "en-US"):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert "CrashReportDialog_GlassDirectTitle" in resources
+        assert "CrashReportDialog_GlassDirectMessage" in resources

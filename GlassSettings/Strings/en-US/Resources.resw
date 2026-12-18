@@ -1418,6 +1418,8 @@
   <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>The minidump contains a complete module inventory with no GlassPlatform modules, and the recovered exception stack contains no GlassPlatform frames.</value></data>
   <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>No Glass involvement detected</value></data>
   <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>This dump contains no evidence that Glass participated in the exception path. The available module inventory and recovered stack are sufficient for this assessment; it is not proof of the underlying cause.</value></data>
+  <data name="CrashReportDialog_GlassDirectTitle" xml:space="preserve"><value>Exception address is in a GlassPlatform module</value></data>
+  <data name="CrashReportDialog_GlassDirectMessage" xml:space="preserve"><value>The verified exception instruction pointer resolves to {0}, with no conflicting module identity. This is strong evidence of GlassPlatform involvement, but does not by itself establish the underlying cause.</value></data>
   <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Glass involvement detected</value></data>
   <data name="CrashReportDialog_GlassObservedMessage" xml:space="preserve"><value>The dump contains evidence of Glass in the exception path. Review the report details; this does not by itself establish the root cause.</value></data>
   <data name="CrashReportDialog_GlassUnknownTitle" xml:space="preserve"><value>Glass involvement could not be determined</value></data>

@@ -1423,6 +1423,8 @@
   <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>В полном списке модулей минидампа нет модулей GlassPlatform, а восстановленный стек исключения не содержит GlassPlatform.</value></data>
   <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>Признаков участия Glass не обнаружено</value></data>
   <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>В этом дампе нет свидетельств участия Glass в цепочке исключения. Список модулей и восстановленный стек позволяют сделать такую оценку; это не доказывает первопричину сбоя.</value></data>
+  <data name="CrashReportDialog_GlassDirectTitle" xml:space="preserve"><value>Адрес исключения находится в модуле GlassPlatform</value></data>
+  <data name="CrashReportDialog_GlassDirectMessage" xml:space="preserve"><value>Проверенный адрес инструкции исключения относится к модулю {0}; противоречий в идентификации модуля нет. Это весомый признак участия GlassPlatform, но сам по себе он не устанавливает первопричину.</value></data>
   <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Обнаружены признаки участия Glass</value></data>
   <data name="CrashReportDialog_GlassObservedMessage" xml:space="preserve"><value>В дампе обнаружены признаки присутствия Glass в цепочке исключения. Изучите подробности отчёта; сами по себе эти признаки не устанавливают первопричину.</value></data>
   <data name="CrashReportDialog_GlassUnknownTitle" xml:space="preserve"><value>Не удалось определить участие Glass</value></data>

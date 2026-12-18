@@ -439,12 +439,18 @@ internal static class CrashDumpReportDialogService
                         ShowInfo(InfoBarSeverity.Success,
                             GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedTitle"),
                             GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedMessage"));
+                    else if (attribution.GlassAtExceptionAddress == "Yes" &&
+                        attribution.ExceptionContext == "Verified" && attribution.EvidenceConflict == "NoneDetected")
+                        ShowInfo(InfoBarSeverity.Error,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassDirectTitle"),
+                            string.Format(CultureInfo.CurrentCulture,
+                                GlassSettingsResources.Get("CrashReportDialog_GlassDirectMessage"), attribution.ExceptionOriginModule));
                     else if (attribution.GlassParticipation == "Observed")
                         ShowInfo(InfoBarSeverity.Warning,
                             GlassSettingsResources.Get("CrashReportDialog_GlassObservedTitle"),
                             GlassSettingsResources.Get("CrashReportDialog_GlassObservedMessage"));
-                    else if (attribution.GlassParticipation == "Unknown")
-                        ShowInfo(InfoBarSeverity.Informational,
+                    else if (attribution.GlassParticipation == "Unknown" || attribution.GlassPresence != "Absent")
+                        ShowInfo(InfoBarSeverity.Warning,
                             GlassSettingsResources.Get("CrashReportDialog_GlassUnknownTitle"),
                             GlassSettingsResources.Get("CrashReportDialog_GlassUnknownMessage"));
                 }
