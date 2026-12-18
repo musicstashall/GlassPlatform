@@ -1414,8 +1414,8 @@
   <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Exception:</value></data>
   <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Module:</value></data>
   <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Likely source:</value></data>
-  <data name="CrashReportDialog_GlassReportSuppressedTitle" xml:space="preserve"><value>Report not shown — no Glass involvement detected</value></data>
-  <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>The dump has a complete module inventory and a recovered exception stack, with no Glass module or conflicting evidence. Since the available evidence does not connect this dump to Glass, its report is not displayed, saved, or offered for sending. This assessment does not identify the underlying cause.</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedTitle" xml:space="preserve"><value>This crash is not related to GlassPlatform</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>The minidump contains a complete module inventory with no GlassPlatform modules, and the recovered exception stack contains no GlassPlatform frames.</value></data>
   <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>No Glass involvement detected</value></data>
   <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>This dump contains no evidence that Glass participated in the exception path. The available module inventory and recovered stack are sufficient for this assessment; it is not proof of the underlying cause.</value></data>
   <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Glass involvement detected</value></data>

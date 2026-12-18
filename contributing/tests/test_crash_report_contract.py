@@ -1127,3 +1127,5 @@ def test_confidently_unrelated_dumps_are_not_shown_or_sent() -> None:
         resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
         assert "CrashReportDialog_GlassReportSuppressedTitle" in resources
         assert "CrashReportDialog_GlassReportSuppressedMessage" in resources
+        assert "Report not shown" not in resources
+        assert "Отчёт не показан" not in resources
