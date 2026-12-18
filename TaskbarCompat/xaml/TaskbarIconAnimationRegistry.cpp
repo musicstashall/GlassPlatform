@@ -1,6 +1,7 @@
 #include "TaskbarPch.h"
 #include "xaml/TaskbarIconAnimationRegistry.hpp"
 
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 
