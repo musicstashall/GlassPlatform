@@ -1414,6 +1414,12 @@
   <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Exception:</value></data>
   <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Module:</value></data>
   <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Likely source:</value></data>
+  <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>No Glass involvement detected</value></data>
+  <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>This dump contains no evidence that Glass participated in the exception path. The available module inventory and recovered stack are sufficient for this assessment; it is not proof of the underlying cause.</value></data>
+  <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Glass involvement detected</value></data>
+  <data name="CrashReportDialog_GlassObservedMessage" xml:space="preserve"><value>The dump contains evidence of Glass in the exception path. Review the report details; this does not by itself establish the root cause.</value></data>
+  <data name="CrashReportDialog_GlassUnknownTitle" xml:space="preserve"><value>Glass involvement could not be determined</value></data>
+  <data name="CrashReportDialog_GlassUnknownMessage" xml:space="preserve"><value>The dump does not provide enough reliable evidence to determine whether Glass participated. See the report limitations and stack recovery status.</value></data>
   <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Analyzer:</value></data>
   <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Text reports (*.txt)</value></data>
   <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>All files (*.*)</value></data>

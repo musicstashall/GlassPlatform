@@ -432,6 +432,22 @@ internal static class CrashDumpReportDialogService
                 summaryExceptionVal.Text = summary.ExceptionDisplay;
                 summaryModuleVal.Text = summary.FaultingModuleDisplay;
                 summaryOwnerVal.Text = summary.Attribution?.Summary ?? summary.LikelyOwner;
+                if (summary.Attribution is { } attribution)
+                {
+                    if (attribution.GlassParticipation == "NotObserved" && attribution.GlassPresence == "Absent" &&
+                        attribution.StackNegativeEvidenceEligible == "Yes")
+                        ShowInfo(InfoBarSeverity.Success,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedMessage"));
+                    else if (attribution.GlassParticipation == "Observed")
+                        ShowInfo(InfoBarSeverity.Warning,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedMessage"));
+                    else if (attribution.GlassParticipation == "Unknown")
+                        ShowInfo(InfoBarSeverity.Informational,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownMessage"));
+                }
                 summaryEngineVal.Text = string.IsNullOrWhiteSpace(summary.SymbolMode) || summary.SymbolMode == "—"
                     ? summary.Engine
                     : $"{summary.Engine} · {summary.SymbolMode}";
