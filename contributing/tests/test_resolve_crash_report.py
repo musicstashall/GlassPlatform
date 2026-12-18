@@ -565,6 +565,12 @@ def _build_synthetic_minidump(guid_obj: uuid.UUID, age: int, *, capture_site: Op
 # ---------------------------------------------------------------------------
 
 class ResolveCrashReportTests(unittest.TestCase):
+    def test_module_identity_is_exact(self) -> None:
+        for name in ("GLASSCOMPAT.DLL", "GlassSettings.Native.dll", "GlassShellHost.exe"):
+            self.assertIsNotNone(rcr.GLASS_MODULE_RE.match(name))
+        for name in ("GlassCompatBackup.dll", "GlassRenderer.dll", "WndCompat.dll.old"):
+            self.assertIsNone(rcr.GLASS_MODULE_RE.match(name))
+
     def test_msf7_rsds_identity_and_inspect_pdb(self) -> None:
         guid_obj = uuid.UUID("12345678-9abc-def0-1122-334455667788")
         pdb_bytes = _build_synthetic_pdb(guid_obj, age=0x1A)

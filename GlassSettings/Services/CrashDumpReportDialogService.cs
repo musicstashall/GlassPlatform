@@ -431,7 +431,29 @@ internal static class CrashDumpReportDialogService
                 summaryProcessVal.Text = summary.ProcessDisplay;
                 summaryExceptionVal.Text = summary.ExceptionDisplay;
                 summaryModuleVal.Text = summary.FaultingModuleDisplay;
-                summaryOwnerVal.Text = summary.LikelyOwner;
+                summaryOwnerVal.Text = summary.Attribution?.Summary ?? summary.LikelyOwner;
+                if (summary.Attribution is { } attribution)
+                {
+                    if (attribution.GlassParticipation == "NotObserved" && attribution.GlassPresence == "Absent" &&
+                        attribution.StackNegativeEvidenceEligible == "Yes")
+                        ShowInfo(InfoBarSeverity.Success,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedMessage"));
+                    else if (attribution.GlassAtExceptionAddress == "Yes" &&
+                        attribution.ExceptionContext == "Verified" && attribution.EvidenceConflict == "NoneDetected")
+                        ShowInfo(InfoBarSeverity.Error,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassDirectTitle"),
+                            string.Format(CultureInfo.CurrentCulture,
+                                GlassSettingsResources.Get("CrashReportDialog_GlassDirectMessage"), attribution.ExceptionOriginModule));
+                    else if (attribution.GlassParticipation == "Observed")
+                        ShowInfo(InfoBarSeverity.Warning,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedMessage"));
+                    else if (attribution.GlassParticipation == "Unknown" || attribution.GlassPresence != "Absent")
+                        ShowInfo(InfoBarSeverity.Warning,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownMessage"));
+                }
                 summaryEngineVal.Text = string.IsNullOrWhiteSpace(summary.SymbolMode) || summary.SymbolMode == "—"
                     ? summary.Engine
                     : $"{summary.Engine} · {summary.SymbolMode}";
@@ -571,8 +593,30 @@ internal static class CrashDumpReportDialogService
                     return;
                 }
 
+                if (IsConfidentlyUnrelatedToGlass(result.Summary?.Attribution))
+                {
+                    currentReport = string.Empty;
+                    currentSummary = result.Summary;
+                    previewHost.Visibility = Visibility.Collapsed;
+                    summaryCard.Visibility = Visibility.Collapsed;
+                    actionsBar.Visibility = Visibility.Collapsed;
+                    copyButton.IsEnabled = false;
+                    saveButton.IsEnabled = false;
+                    sendButton.IsEnabled = false;
+                    hostContext?.SetPrimaryText(GlassSettingsResources.Get("Dialog_Close"));
+                    ShowInfo(InfoBarSeverity.Success,
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedTitle"),
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedMessage"));
+                    return;
+                }
+
                 SetReportContent(result.ReportText, result.Summary);
             }
+
+            static bool IsConfidentlyUnrelatedToGlass(CrashAttribution? attribution) =>
+                attribution is { GlassPresence: "Absent", GlassParticipation: "NotObserved",
+                    StackNegativeEvidenceEligible: "Yes", EvidenceConflict: "NoneDetected" } &&
+                attribution.FailureClassification is "WindowsComponent" or "HostApplication" or "ThirdPartyModule" or "ExternalUnresolved";
 
             string ResolveDefaultReportPath() =>
                 !string.IsNullOrWhiteSpace(activeReportPath)

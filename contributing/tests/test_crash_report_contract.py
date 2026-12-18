@@ -445,6 +445,7 @@ def test_cdb_script_and_output_contract():
     assert '$$><' in source and '{scriptPath}' in source
     assert 'TryDeleteFile(scriptPath);' in source
 
+    source += (ROOT / "GlassSettings/Services/CrashAttribution.cs").read_text(encoding="utf-8")
     def pattern(name):
         found = re.search(rf'{name} = new\(\s*@"([^"]*)"', source)
         assert found, f"missing C# regex: {name}"
@@ -628,6 +629,18 @@ def test_cdb_evidence_and_report_text_contract():
     assert "symbol[0] is '+' or '-' or '<'" in source
     assert 'symbol.All(Uri.IsHexDigit)' in source
     assert 'cdb named Glass symbols:' in source and 'source not verified' in source
+    source += (ROOT / "GlassSettings/Services/CrashAttribution.cs").read_text(encoding="utf-8")
+    pattern = source.split('Regex CdbFrameModuleRegex = new(', 1)[1].split('@"', 1)[1].split('"', 1)[0]
+    frame = re.compile(pattern.replace('(?<module>', '(?P<module>'))
+    for token, expected in [('GlassCompat!Hook', 'GlassCompat'),
+                            ('GlassCompat.dll+0x123', 'GlassCompat.dll'),
+                            ('OtherGlassCompat!Hook', 'OtherGlassCompat'),
+                            ('user32!Call(GlassCompat!Hook)', 'user32')]:
+        assert frame.search('00000000 00000000 ' + token).group('module') == expected
+    assert 'line.Contains(stem +' not in source
+    assert 'Possible Glass Platform unload UAF' not in source
+    assert 'addr - m.BaseAddress >= m.SizeOfImage' in source
+    assert 'match is not null || m.BaseAddress > ulong.MaxValue - m.SizeOfImage' in source
     assert 'GetCdbNamedGlassModules(cdb, modules)' in source
     assert 'cdb.SymbolName' in source
     assert 'cdb.FaultingStackLines.Where(IsCdbStackFrame)' in source
@@ -1102,3 +1115,39 @@ if __name__ == "__main__":
     test_live_symbol_progress_and_picker_bounds_contract()
     test_windbg_notice_policy_contract()
     test_source_contracts()
+
+
+def test_confidently_unrelated_dumps_are_not_shown_or_sent() -> None:
+    dialog = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert 'IsConfidentlyUnrelatedToGlass(result.Summary?.Attribution)' in dialog
+    assert 'StackNegativeEvidenceEligible: "Yes", EvidenceConflict: "NoneDetected"' in dialog
+    assert 'previewHost.Visibility = Visibility.Collapsed;' in dialog
+    assert 'actionsBar.Visibility = Visibility.Collapsed;' in dialog
+    for locale in ("en-US", "ru-RU"):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert "CrashReportDialog_GlassReportSuppressedTitle" in resources
+        assert "CrashReportDialog_GlassReportSuppressedMessage" in resources
+        assert "Report not shown" not in resources
+        assert "Отчёт не показан" not in resources
+
+
+def test_symbol_progress_explains_conditional_downloads() -> None:
+    for locale, expected in (("ru-RU", "Подготовка символов отладки"), ("en-US", "Prepare debug symbols")):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert expected in resources
+        assert "только при необходимости" in resources if locale == "ru-RU" else "only when needed" in resources
+        assert "скачивает запрошенные символы" in resources if locale == "ru-RU" else "downloading requested symbols" in resources
+
+
+def test_attribution_result_colors_require_direct_verified_evidence_for_red() -> None:
+    dialog = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert 'InfoBarSeverity.Success' in dialog
+    assert 'GlassAtExceptionAddress == "Yes"' in dialog
+    assert 'attribution.ExceptionContext == "Verified" && attribution.EvidenceConflict == "NoneDetected"' in dialog
+    assert 'InfoBarSeverity.Error' in dialog
+    assert 'GlassParticipation == "Observed"' in dialog and 'InfoBarSeverity.Warning' in dialog
+    assert 'GlassParticipation == "Unknown" || attribution.GlassPresence != "Absent"' in dialog
+    for locale in ("ru-RU", "en-US"):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert "CrashReportDialog_GlassDirectTitle" in resources
+        assert "CrashReportDialog_GlassDirectMessage" in resources

@@ -12,6 +12,7 @@ namespace GlassSettings.Services;
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(CrashReportDiagnosticSnapshot))]
 [JsonSerializable(typeof(CrashReportModuleSymbolEvidence))]
+[JsonSerializable(typeof(CrashAttribution))]
 [JsonSerializable(typeof(GlassCrashBreadcrumb))]
 internal partial class CrashReportJsonContext : JsonSerializerContext { }
 
@@ -24,7 +25,11 @@ public sealed record CrashDumpReportSummary(
     string LikelyOwner,
     bool GlassInFaultingStack,
     bool GlassLoadedInProcess,
-    CrashReportDiagnosticSnapshot? Diagnostics = null);
+    CrashReportDiagnosticSnapshot? Diagnostics = null,
+    CrashAttribution? ReportAttribution = null)
+{
+    public CrashAttribution? Attribution => ReportAttribution ?? Diagnostics?.Attribution;
+}
 
 public sealed record CrashDumpReportResult(
     bool Succeeded,
@@ -47,7 +52,7 @@ public sealed record CrashDumpWorkerRequest(
 /// <c>MinidumpReader</c> (<c>RSDS</c>, <c>UnloadedModules</c>, user-stream <c>0x474C0001</c>,
 /// <c>.managed.log</c>, системной информацией и редакцией путей).
 /// </summary>
-public static class CrashDumpReportService
+public static partial class CrashDumpReportService
 {
     public const string WorkerArgFlag = "--analyze-dump";
     public const string AutoReportArgFlag = "--auto-report";
@@ -75,9 +80,6 @@ public static class CrashDumpReportService
     private static readonly Regex CdbCommandRegex = new(
         @"^(?:\.echo\b|!analyze\b|!sym\b|!pe\b|!clrstack\b|\.loadby\b|\.ecxr\b|r(?:[ \t;]|$)|kP\b|u[ \t]+@(?:rip|eip)\b|~\*k\b|q(?:[ \t;]|$))",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex CdbStackFrameRegex = new(
-        @"^(?:#?[ \t]*[0-9A-Fa-f]{2,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|\(Inline Function\)[ \t]+(?:0x)?[0-9A-Fa-f`'-]{8,}[ \t]+\S)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex CdbNamedSymbolRegex = new(
         @"(?:^|[ \t:])(?<module>[A-Za-z_][A-Za-z0-9_.-]*)!(?<symbol>[^ \t\r\n:]+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -463,7 +465,7 @@ public static class CrashDumpReportService
                 return new CrashDumpReportResult(false, false, string.Empty, null, "Crash report generation is disabled.");
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Metadata));
-            var meta = MinidumpReader.Read(dumpPath);
+            var meta = MinidumpReader.Read(dumpPath, cancellationToken);
             progress?.Report(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Symbols,
                 options.AllowSymbolDownload ? "CrashReportDialog_DetailSymbolsRemote" : "CrashReportDialog_DetailSymbolsOffline"));
             var glassSymbols = await GlassSymbolDownloadService.EnsureSymbolsForDumpAsync(
@@ -708,25 +710,6 @@ public static class CrashDumpReportService
             : $"{mode}; cdb named Glass symbols: {string.Join(", ", namedGlass)} (source not verified)";
     }
 
-    private sealed class CdbAnalysisData
-    {
-        public string RawAnalyzeExcerpt { get; set; } = string.Empty;
-        public string? FailureBucketId { get; set; }
-        public string? ImageName { get; set; }
-        public string? ModuleName { get; set; }
-        public string? SymbolName { get; set; }
-        public List<string> RegistersLines { get; } = [];
-        public List<string> FaultingStackLines { get; } = [];
-        public List<string> DisasmLines { get; } = [];
-        public List<string> GlassThreadBlocks { get; } = [];
-        public List<string> ManagedLines { get; } = [];
-        public bool ManagedDiagnosticsRequested { get; set; }
-        public string ManagedDiagnosticsStatus { get; set; } = "not requested";
-        public string? FaultingStackWarning { get; set; }
-        public int StackFrameCount => FaultingStackLines.Count(IsCdbStackFrame);
-        public int InlineStackFrameCount => FaultingStackLines.Count(IsCdbInlineFrame);
-    }
-
     private static async Task<(CdbAnalysisData? Data, string? Error)> TryRunCdbAsync(
         string cdbPath,
         string dumpPath,
@@ -752,6 +735,7 @@ public static class CrashDumpReportService
                 "!analyze -v",
                 ".echo ===GLASS_ECXR_BEGIN===",
                 ".ecxr",
+                ".printf \"GLASS_CTX=%x:%p\\n\", @$tid, @$ip",
                 "r",
                 ".echo ===GLASS_STACK_BEGIN===",
                 "kP 50",
@@ -1004,50 +988,6 @@ public static class CrashDumpReportService
         return data;
     }
 
-    private sealed class NativeFrame
-    {
-        public string Pc { get; set; } = string.Empty;
-        public string Module { get; set; } = string.Empty;
-        public string Rva { get; set; } = string.Empty;
-        public bool IsGlass { get; set; }
-        public bool IsInline { get; set; }
-        public string Symbol { get; set; } = string.Empty;
-        public string Disp { get; set; } = string.Empty;
-        public string? File { get; set; }
-        public int Line { get; set; }
-    }
-
-    private sealed class NativeRawCandidate
-    {
-        public string Sp { get; set; } = string.Empty;
-        public string Target { get; set; } = string.Empty;
-        public string Module { get; set; } = string.Empty;
-        public string Rva { get; set; } = string.Empty;
-        public bool IsGlass { get; set; }
-        public bool CallVerified { get; set; }
-        public string Symbol { get; set; } = string.Empty;
-        public string Disp { get; set; } = string.Empty;
-    }
-
-    private sealed class NativeGlassThread
-    {
-        public uint Tid { get; set; }
-        public List<NativeFrame> Frames { get; } = [];
-    }
-
-    private sealed class NativeAnalysisData
-    {
-        public string Arch { get; set; } = "x64";
-        public int ThreadCount { get; set; }
-        public uint FaultingTid { get; set; }
-        public string CodeBytesSource { get; set; } = string.Empty;
-        public string CodeBytes { get; set; } = string.Empty;
-        public List<(string Name, string Value)> Registers { get; } = [];
-        public List<NativeFrame> FaultingStack { get; } = [];
-        public List<NativeRawCandidate> RawCandidates { get; } = [];
-        public List<NativeGlassThread> GlassThreads { get; } = [];
-    }
-
     private static NativeAnalysisData? ParseNativeJson(string json)
     {
         try
@@ -1177,63 +1117,33 @@ public static class CrashDumpReportService
             stackModuleNames.Add(faultingMod.BaseName);
 
         var stackRecovered = cdb is { StackFrameCount: > 0 } || native is { FaultingStack.Count: > 0 };
-        if (cdb is { StackFrameCount: > 0 })
-        {
-            foreach (var line in cdb.FaultingStackLines.Where(IsCdbStackFrame))
-            {
-                foreach (var mod in meta.Modules)
-                {
-                    var stem = Path.GetFileNameWithoutExtension(mod.BaseName);
-                    var alias = stem.Replace('.', '_');
-                    if (line.Contains(stem + "!", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(stem + "+", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(alias + "!", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(alias + "+", StringComparison.OrdinalIgnoreCase))
-                    {
-                        stackModuleNames.Add(mod.BaseName);
-                        if (mod.IsGlass)
-                            glassInStack.Add(mod.BaseName);
-                    }
-                }
-            }
-        }
-        else if (native is not null)
-        {
-            foreach (var f in native.FaultingStack)
-            {
-                if (!string.IsNullOrWhiteSpace(f.Module))
-                {
-                    stackModuleNames.Add(f.Module);
-                    if (f.IsGlass)
-                        glassInStack.Add(f.Module);
-                }
-            }
-        }
-
         var crashGuardStack = CollectCrashGuardStackEvidence(cdb, native);
         var captureSite = DescribeCaptureSite(meta.GlassSnapshot?.CaptureSite, crashGuardStack);
         var crashGuardPattern = DescribeCrashGuardStackPattern(crashGuardStack);
-        var glassStackStatus = glassInStack.Count > 0
-            ? "yes (" + string.Join(", ", glassInStack) + ")"
-            : stackRecovered ? "no" : "unknown (no stack frames recovered)";
+        var attribution = AttributeCrash(meta, faultingMod, cdb, native, processName, crashGuardStack.HasSymbols, stackModuleNames);
+        glassInStack.UnionWith(stackModuleNames.Where(MinidumpReader.IsGlassModuleName));
+        var glassStackStatus = attribution.GlassStackEvidence switch
+        {
+            "Yes" => "yes (" + string.Join(", ", glassInStack) + ")",
+            "No" => "no",
+            _ => stackRecovered ? "unknown (context or coverage insufficient)" : "unknown (no stack frames recovered)"
+        };
         var glassLoadedStatus = loadedGlassMods.Count > 0 ? "yes (" + string.Join(", ", loadedGlassMods) + ")"
-            : meta.Modules.Count > 0 ? "no" : "unknown (module list unavailable)";
-
-        var likelyOwner = ComputeLikelyOwner(faultingMod, glassInStack, loadedGlassMods, unloadedGlassMods);
+            : attribution.GlassPresence == "Absent" ? "no" : "unknown (module list unavailable or incomplete)";
+        var likelyOwner = attribution.Summary;
         var ownershipEvidence = new List<string>();
         if (faultingMod is not null)
             ownershipEvidence.Add($"faulting IP lies in {faultingMod.BaseName} (module range from dump)");
-        if (glassInStack.Count > 0)
+        if (attribution.GlassStackEvidence == "Yes")
             ownershipEvidence.Add($"Glass modules in recovered faulting stack: {string.Join(", ", glassInStack)}");
         if (faultingMod is null && exAddr != 0)
-            ownershipEvidence.Add("faulting IP is outside loaded module ranges");
+            ownershipEvidence.Add("faulting IP could not be uniquely resolved from the module inventory");
         if (faultingMod is null && unloadedGlassMods.Count > 0)
             ownershipEvidence.Add($"Glass unloaded modules: {string.Join(", ", unloadedGlassMods)}");
         if (loadedGlassMods.Count > 0)
             ownershipEvidence.Add("Glass modules loaded; this alone does not establish fault ownership");
-        var ownershipConfidence = faultingMod is { IsGlass: true } ? "medium (faulting IP module; root cause unproven)"
-            : faultingMod is not null && glassInStack.Count == 0 ? "medium (faulting IP module; root cause unproven)"
-            : glassInStack.Count > 0 ? "low (stack presence only)" : "low (heuristic only)";
+        ownershipEvidence.Add($"Rule {attribution.RuleId}; {attribution.OriginStrategy}; context {attribution.ExceptionContext}; stack {attribution.StackRecoveryStatus}");
+        var ownershipConfidence = attribution.ClassificationConfidence;
         var cdbPhysical = cdb is null ? 0 : cdb.StackFrameCount - cdb.InlineStackFrameCount;
         var nativePhysical = native?.FaultingStack.Count(f => !f.IsInline) ?? 0;
         var nativeInline = native?.FaultingStack.Count(f => f.IsInline) ?? 0;
@@ -1285,7 +1195,7 @@ public static class CrashDumpReportService
             crashGuardPattern, cdbPhysical, cdb?.InlineStackFrameCount ?? 0,
             nativePhysical, nativeInline, rawCandidates, Path.GetFileName(meta.DumpPath),
             meta.StreamDirectoryValid, meta.DeclaredStreamCount, meta.StreamTypes?.Count ?? 0,
-            glassStackStatus, glassLoadedStatus);
+            glassStackStatus, glassLoadedStatus, attribution);
 
         var sb = new StringBuilder(16384);
         sb.AppendLine("================================================================================");
@@ -1326,7 +1236,7 @@ public static class CrashDumpReportService
             sb.AppendLine($"CdbStackWarning: {cdb.FaultingStackWarning}");
         sb.AppendLine($"GlassInFaultingStack: {glassStackStatus}");
         sb.AppendLine($"GlassLoadedInProcess: {glassLoadedStatus}");
-        sb.AppendLine($"GlassUnloadedRecently: {(unloadedGlassMods.Count > 0 ? string.Join(", ", unloadedGlassMods) : "none")}");
+        sb.AppendLine($"GlassUnloadedRecently: {(unloadedGlassMods.Count > 0 ? string.Join(", ", unloadedGlassMods) : attribution.UnloadRelation == "NoneObserved" ? "none" : "unknown")}");
         sb.AppendLine($"CaptureSite: {captureSite}");
         sb.AppendLine($"GlassStreamStatus: {meta.GlassStreamStatus}");
         if (!string.IsNullOrWhiteSpace(meta.GlassStreamError))
@@ -1342,6 +1252,13 @@ public static class CrashDumpReportService
         sb.AppendLine($"OwnershipConfidence: {ownershipConfidence}");
         foreach (var evidence in ownershipEvidence)
             sb.AppendLine($"OwnershipEvidence: {evidence}");
+
+        sb.AppendLine();
+        sb.AppendLine("[CRASH_CLASSIFICATION]");
+        var fields = JsonSerializer.SerializeToElement(attribution, CrashReportJsonContext.Default.CrashAttribution);
+        foreach (var field in fields.EnumerateObject())
+            if (field.Name != "summary")
+                sb.AppendLine($"{char.ToUpperInvariant(field.Name[0])}{field.Name[1..]}: {field.Value}");
 
         if (options.IncludeSystemInfo)
         {
@@ -1570,7 +1487,7 @@ public static class CrashDumpReportService
             ExceptionDisplay: exceptionDisplay,
             FaultingModuleDisplay: faultingModDisplay,
             LikelyOwner: likelyOwner,
-            GlassInFaultingStack: glassInStack.Count > 0,
+            GlassInFaultingStack: attribution.GlassStackEvidence == "Yes",
             GlassLoadedInProcess: loadedGlassMods.Count > 0,
             Diagnostics: diagnostic);
 
@@ -1717,37 +1634,6 @@ public static class CrashDumpReportService
                "possible re-entry; original trigger not determined";
     }
 
-    private static string ComputeLikelyOwner(
-        MinidumpModuleInfo? faultingMod,
-        HashSet<string> glassInStack,
-        List<string> loadedGlassMods,
-        List<string> unloadedGlassMods)
-    {
-        if (faultingMod is { IsGlass: true })
-            return $"Glass Platform (faulting IP inside {faultingMod.BaseName})";
-        if (glassInStack.Count > 0)
-            return $"Glass Platform (present in faulting call stack: {string.Join(", ", glassInStack)})";
-        if (faultingMod is null && unloadedGlassMods.Count > 0)
-            return $"Possible Glass Platform unload UAF (faulting IP outside loaded modules; unloaded: {string.Join(", ", unloadedGlassMods)})";
-        if (faultingMod is { IsKnownHook: true })
-            return $"Third-party hook/overlay ({faultingMod.BaseName})";
-        if (loadedGlassMods.Count > 0)
-            return "OS / host / third-party (Glass loaded in process, not found in faulting stack)";
-        return "OS / host / third-party (Glass not loaded in process)";
-    }
-
-    private static MinidumpModuleInfo? FindModuleContaining(IReadOnlyList<MinidumpModuleInfo> modules, ulong addr)
-    {
-        if (addr == 0)
-            return null;
-        foreach (var m in modules)
-        {
-            if (addr >= m.BaseAddress && addr < m.BaseAddress + m.SizeOfImage)
-                return m;
-        }
-        return null;
-    }
-
     private static string? TryFormatAccessViolationDetail(MinidumpExceptionInfo? ex, bool is64)
     {
         if (ex is null || ex.ExceptionCode != 0xC0000005u || ex.Parameters.Count < 2)
@@ -1868,11 +1754,6 @@ public static class CrashDumpReportService
         || line.Contains("StackTrace", StringComparison.OrdinalIgnoreCase)
         || (line.Contains("!", StringComparison.Ordinal) && line.Contains("System.", StringComparison.OrdinalIgnoreCase))
         || (line.Contains("Microsoft.", StringComparison.OrdinalIgnoreCase) && line.Contains(".", StringComparison.Ordinal)));
-
-    private static bool IsCdbStackFrame(string line) => CdbStackFrameRegex.IsMatch(line.TrimStart());
-
-    private static bool IsCdbInlineFrame(string line) =>
-        line.TrimStart().StartsWith("(Inline Function)", StringComparison.Ordinal) && IsCdbStackFrame(line);
 
     private static bool IsCdbStackWarning(string line)
     {

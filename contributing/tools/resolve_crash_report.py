@@ -61,7 +61,8 @@ MSF7_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00"
 DEFAULT_GITHUB_REPO = "musicstashall/GlassPlatform"
 
 GLASS_MODULE_RE = re.compile(
-    r"^(Glass|WndCompat|ExplorerCompat|TaskbarCompat|UICompat|OpenGlass)",
+    r"^(?:(?:GlassCompat|GlassCore|WndCompat|ExplorerCompat|TaskbarCompat|UICompat|"
+    r"GlassSettings\.Native|GlassShellExt|OpenGlass)\.dll|(?:GlassHost|GlassSettings|GlassSetup|GlassShellHost)\.exe)$",
     re.IGNORECASE,
 )
 

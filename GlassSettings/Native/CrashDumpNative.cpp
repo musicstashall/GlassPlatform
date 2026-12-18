@@ -333,8 +333,7 @@ namespace
             || EqualsIgnoreCase(baseName, L"GlassShellExt.dll")
             || EqualsIgnoreCase(baseName, L"GlassSetup.exe")
             || EqualsIgnoreCase(baseName, L"OpenGlass.dll")
-            || StartsWithIgnoreCase(baseName, L"Glass")
-            || StartsWithIgnoreCase(baseName, L"WndCompat");
+            || EqualsIgnoreCase(baseName, L"GlassShellHost.exe");
     }
 
     [[nodiscard]] std::string WideToUtf8(std::wstring_view w)

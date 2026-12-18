@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace GlassSettings.Services;
 
@@ -137,9 +138,24 @@ public static class CrashReportCatalog
 
         using var reader = new StringReader(reportText);
         var lineCount = 0;
+        var classification = new Dictionary<string, object>();
+        var readingClassification = false;
         while (reader.ReadLine() is { } line && lineCount++ < 160)
         {
             var trimmed = line.Trim();
+            if (trimmed.StartsWith('['))
+                readingClassification = trimmed == "[CRASH_CLASSIFICATION]";
+            if (readingClassification)
+            {
+                var separator = trimmed.IndexOf(':');
+                if (separator > 0 && trimmed.Length <= 4096)
+                {
+                    var key = char.ToLowerInvariant(trimmed[0]) + trimmed[1..separator];
+                    var value = trimmed[(separator + 1)..].Trim();
+                    classification.TryAdd(key, key.EndsWith("Version", StringComparison.Ordinal) && int.TryParse(value, out var v) ? v : value);
+                }
+                continue;
+            }
             if (trimmed.StartsWith("Process:", StringComparison.OrdinalIgnoreCase))
                 process ??= trimmed["Process:".Length..].Trim();
             else if (trimmed.StartsWith("Exception:", StringComparison.OrdinalIgnoreCase))
@@ -170,6 +186,26 @@ public static class CrashReportCatalog
         if (process is null && exception is null && module is null && owner is null && engine is null)
             return companion;
 
+        CrashAttribution? attribution = null;
+        if (classification.GetValueOrDefault("evidenceSchemaVersion") is 1)
+        {
+            using var buffer = new MemoryStream();
+            using (var json = new Utf8JsonWriter(buffer))
+            {
+                json.WriteStartObject();
+                foreach (var (key, value) in classification)
+                    if (value is int version) json.WriteNumber(key, version);
+                    else json.WriteString(key, (string)value);
+                json.WriteEndObject();
+            }
+            try
+            {
+                var parsed = JsonSerializer.Deserialize(buffer.ToArray(), CrashReportJsonContext.Default.CrashAttribution);
+                if (parsed is { GlassParticipation: not null, FailureClassification: not null, GlassInvolvement: not null, ExceptionOriginModule: not null })
+                    attribution = parsed;
+            }
+            catch (JsonException) { /* Keep the original v1 summary for malformed optional sections. */ }
+        }
         return new CrashDumpReportSummary(
             Engine: engine ?? companion?.Engine ?? "—",
             SymbolMode: symbolMode ?? companion?.SymbolMode ?? "—",
@@ -179,7 +215,7 @@ public static class CrashReportCatalog
             LikelyOwner: owner ?? companion?.LikelyOwner ?? "—",
             GlassInFaultingStack: glassInStack ?? companion?.GlassInFaultingStack ?? false,
             GlassLoadedInProcess: glassLoaded ?? companion?.GlassLoadedInProcess ?? false,
-            Diagnostics: companion?.Diagnostics);
+            Diagnostics: companion?.Diagnostics, ReportAttribution: attribution);
     }
 
     private static void CollectFolder(

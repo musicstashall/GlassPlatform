@@ -88,7 +88,10 @@ public sealed record MinidumpMetadata(
     string? GlassStreamError = null,
     IReadOnlyList<uint>? StreamTypes = null,
     bool StreamDirectoryValid = true,
-    uint DeclaredStreamCount = 0);
+    uint DeclaredStreamCount = 0,
+    string InventoryStatus = "Unknown",
+    string UnloadStatus = "Unknown",
+    bool ExceptionContextValid = false);
 
 /// <summary>
 /// Безопасный C#-парсер потоков Windows Minidump (SystemInfo, MiscInfo, Exception, ModuleList + RSDS,
@@ -120,7 +123,7 @@ public static class MinidumpReader
         "umppc", "sentinel", "detoured", "mactype", "gdipp",
     ];
 
-    public static MinidumpMetadata Read(string dumpPath)
+    public static MinidumpMetadata Read(string dumpPath, CancellationToken cancellationToken = default)
     {
         using var fs = new FileStream(dumpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var fileLen = fs.Length;
@@ -168,8 +171,15 @@ public static class MinidumpReader
             }
         }
 
+        var complete = streamDirectoryValid && safeStreamCount == streamCount;
+        foreach (var duplicate in streamTypes.GroupBy(t => t).Where(g => g.Count() > 1))
+        {
+            dirs.Remove(duplicate.Key);
+            if (duplicate.Key == StreamTypeGlassCrashSnapshot)
+                glassStreamError = "Duplicate Glass snapshot streams";
+        }
         // SystemInfoStream
-        ushort procArch = ArchAmd64;
+        ushort procArch = ushort.MaxValue;
         ushort numCpus = 0;
         uint osMajor = 0, osMinor = 0, osBuild = 0;
         if (dirs.TryGetValue(StreamTypeSystemInfo, out var sysLoc) && sysLoc.Size >= 24)
@@ -199,6 +209,11 @@ public static class MinidumpReader
             }
         }
 
+        string InitialStatus(uint type) => !complete ? "Unknown" : streamTypes.Contains(type) ? "Invalid" : "Missing";
+        var inventoryStatus = InitialStatus(StreamTypeModuleList);
+        var unloadStatus = InitialStatus(StreamTypeUnloadedModuleList);
+        var contextValid = false;
+
         // ExceptionStream
         MinidumpExceptionInfo? exception = null;
         uint exceptionCtxSize = 0;
@@ -216,6 +231,18 @@ public static class MinidumpReader
                 paramList.Add(BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(40 + i * 8, 8)));
 
             exceptionCtxSize = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(160, 4));
+            var contextRva = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(164, 4));
+            contextValid = complete && tid != 0 && contextRva != 0 && (long)contextRva + exceptionCtxSize <= fileLen &&
+                (exceptionCtxSize == 0x2CC || exceptionCtxSize >= 0x4D0) &&
+                BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(32, 4)) <= 15;
+            if (contextValid)
+            {
+                var x86 = exceptionCtxSize == 0x2CC;
+                var offset = x86 ? 184 : 248; // CONTEXT.Eip / CONTEXT.Rip
+                var bytes = ReadBytes(fs, (long)contextRva + offset, x86 ? 4 : 8);
+                var savedIp = x86 ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+                contextValid = (procArch == ArchAmd64 || (procArch == ArchIntel && x86)) && savedIp != 0 && savedIp == exAddr;
+            }
             exception = new MinidumpExceptionInfo(tid, code, exFlags, exAddr, paramList);
         }
 
@@ -226,11 +253,13 @@ public static class MinidumpReader
             var buf = ReadBytes(fs, modLoc.Rva, (int)Math.Min(modLoc.Size, 4 * 1024 * 1024u));
             var count = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(0, 4));
             var maxCount = (uint)((buf.Length - 4) / 108);
+            inventoryStatus = !complete || count > maxCount ? "Partial" : count == 0 ? "Empty" : "Complete";
             count = Math.Min(count, maxCount);
             modules.Capacity = (int)count;
 
             for (var i = 0; i < count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var off = 4 + i * 108;
                 var baseAddr = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(off, 8));
                 var sizeOfImg = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 8, 4));
@@ -297,12 +326,14 @@ public static class MinidumpReader
             var entrySize = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4, 4));
             var entryCount = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(8, 4));
 
-            if (hdrSize >= 12 && entrySize >= 24 && hdrSize < buf.Length)
+            if (hdrSize >= 12 && entrySize >= 24 && hdrSize <= buf.Length)
             {
                 var maxEntries = (uint)((buf.Length - hdrSize) / entrySize);
+                unloadStatus = !complete || entryCount > maxEntries ? "Partial" : entryCount == 0 ? "Empty" : "Complete";
                 entryCount = Math.Min(entryCount, maxEntries);
                 for (var i = 0; i < entryCount; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var off = (int)(hdrSize + i * entrySize);
                     var baseAddr = BinaryPrimitives.ReadUInt64LittleEndian(buf.AsSpan(off, 8));
                     var sizeOfImg = BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(off + 8, 4));
@@ -363,6 +394,18 @@ public static class MinidumpReader
 
         var isWow64 = !is64 && (procArch == ArchAmd64 || hasWow64Dll);
 
+        ulong end = 0;
+        foreach (var m in modules.OrderBy(m => m.BaseAddress))
+        {
+            if (m.BaseAddress == 0 || m.SizeOfImage == 0 || m.BaseAddress > ulong.MaxValue - m.SizeOfImage ||
+                m.BaseAddress < end || string.IsNullOrWhiteSpace(m.BaseName))
+                inventoryStatus = "Partial";
+            end = m.BaseAddress > ulong.MaxValue - m.SizeOfImage ? ulong.MaxValue : m.BaseAddress + m.SizeOfImage;
+        }
+        if (unloaded.Any(m => string.IsNullOrWhiteSpace(m.BaseName) || m.SizeOfImage == 0 || m.BaseAddress == 0 ||
+            m.BaseAddress > ulong.MaxValue - m.SizeOfImage))
+            unloadStatus = "Partial";
+
         return new MinidumpMetadata(
             DumpPath: dumpPath,
             FileSizeBytes: fileLen,
@@ -385,7 +428,7 @@ public static class MinidumpReader
             GlassStreamError: glassStreamError,
             StreamTypes: streamTypes,
             StreamDirectoryValid: streamDirectoryValid,
-            DeclaredStreamCount: streamCount);
+            DeclaredStreamCount: streamCount, InventoryStatus: inventoryStatus, UnloadStatus: unloadStatus, ExceptionContextValid: contextValid);
     }
 
     public static bool IsGlassModuleName(string baseName)
@@ -405,8 +448,7 @@ public static class MinidumpReader
             || baseName.Equals("GlassShellExt.dll", StringComparison.OrdinalIgnoreCase)
             || baseName.Equals("GlassSetup.exe", StringComparison.OrdinalIgnoreCase)
             || baseName.Equals("OpenGlass.dll", StringComparison.OrdinalIgnoreCase)
-            || baseName.StartsWith("Glass", StringComparison.OrdinalIgnoreCase)
-            || baseName.StartsWith("WndCompat", StringComparison.OrdinalIgnoreCase);
+            || baseName.Equals("GlassShellHost.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsSystemModulePath(string fullPath)
@@ -565,8 +607,9 @@ public static class MinidumpReader
             return null;
         if ((long)rva + 4 + byteLen > fileLen)
             return null;
-        var strBuf = ReadBytes(fs, rva + 4, (int)byteLen);
-        return Encoding.Unicode.GetString(strBuf).TrimEnd('\0');
+        var strBuf = ReadBytes(fs, (long)rva + 4, (int)byteLen);
+        var value = Encoding.Unicode.GetString(strBuf).TrimEnd('\0');
+        return value.Contains('\uFFFD') || value.Any(char.IsControl) ? null : value;
     }
 
     private static byte[] ReadBytes(FileStream fs, long offset, int count)
