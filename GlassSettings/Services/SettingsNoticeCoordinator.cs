@@ -84,6 +84,9 @@ internal static class SettingsNoticeCoordinator
         public bool ShowSave { get; init; }
         public bool ShowAction { get; init; }
         public string? ActionButtonText { get; init; }
+        public bool ActionEnabled { get; init; } = true;
+        public bool? AllowDismiss { get; init; }
+        public bool? AllowMirrorDismiss { get; init; }
         public string? MirrorSuppressKey { get; init; }
         public bool Animate { get; init; } = true;
     }
@@ -104,6 +107,9 @@ internal static class SettingsNoticeCoordinator
         public bool ShowYellow { get; init; }
         public bool ShowUpdate { get; init; }
         public string? UpdateActionText { get; init; }
+        public bool UpdateActionEnabled { get; init; } = true;
+        public bool UpdateAllowDismiss { get; init; } = true;
+        public bool UpdateAllowMirrorDismiss { get; init; } = true;
         /// <summary>Жёлтое уведомление — перезагрузка (кнопка «Перезагрузить» вместо «Сохранить»).</summary>
         public bool IsRebootNotice { get; init; }
         public string? RebootActionText { get; init; }
@@ -121,6 +127,9 @@ internal static class SettingsNoticeCoordinator
         public bool ShowSave { get; set; }
         public bool ShowAction { get; set; }
         public string? ActionButtonText { get; set; }
+        public bool ActionEnabled { get; set; } = true;
+        public bool? AllowDismiss { get; set; }
+        public bool? AllowMirrorDismiss { get; set; }
         public string? MirrorSuppressKey { get; set; }
         public NoticePresentMode PresentMode { get; set; }
         public bool AnimateOnPresent { get; set; } = true;
@@ -168,6 +177,9 @@ internal static class SettingsNoticeCoordinator
             ShowSave = request.ShowSave,
             ShowAction = request.ShowAction,
             ActionButtonText = request.ActionButtonText,
+            ActionEnabled = request.ActionEnabled,
+            AllowDismiss = request.AllowDismiss,
+            AllowMirrorDismiss = request.AllowMirrorDismiss,
             MirrorSuppressKey = request.MirrorSuppressKey,
             AnimateOnPresent = request.Animate
         });
@@ -341,11 +353,20 @@ internal static class SettingsNoticeCoordinator
                 ShowSave = false,
                 ShowAction = true,
                 ActionButtonText = request.UpdateActionText,
+                ActionEnabled = request.UpdateActionEnabled,
+                AllowDismiss = request.UpdateAllowDismiss,
+                AllowMirrorDismiss = request.UpdateAllowMirrorDismiss,
                 AnimateOnPresent = request.AnimateUpdate
             });
         }
         else
+        {
             PolicyRetractColor(state, NoticeSlotColor.Action, request.UpdateStrip);
+            await HideStripAsync(request.UpdateStrip, animate: false).ConfigureAwait(true);
+            request.UpdateStrip.IsActionEnabled = true;
+            request.UpdateStrip.AllowDismiss = true;
+            request.UpdateStrip.AllowMirrorDismiss = true;
+        }
 
         ReconcilePromotion(host, state);
         await ProjectHostAsync(host, state, gen).ConfigureAwait(true);
@@ -369,6 +390,9 @@ internal static class SettingsNoticeCoordinator
         public bool ShowSave { get; init; }
         public bool ShowAction { get; init; }
         public string? ActionButtonText { get; init; }
+        public bool ActionEnabled { get; init; } = true;
+        public bool? AllowDismiss { get; init; }
+        public bool? AllowMirrorDismiss { get; init; }
         public string? MirrorSuppressKey { get; init; }
         public bool AnimateOnPresent { get; init; } = true;
         public bool SaveEnabled { get; init; } = true;
@@ -392,6 +416,9 @@ internal static class SettingsNoticeCoordinator
             existing.ShowSave = args.ShowSave;
             existing.ShowAction = args.ShowAction;
             existing.ActionButtonText = args.ActionButtonText;
+            existing.ActionEnabled = args.ActionEnabled;
+            existing.AllowDismiss = args.AllowDismiss;
+            existing.AllowMirrorDismiss = args.AllowMirrorDismiss;
             existing.MirrorSuppressKey = args.MirrorSuppressKey;
             existing.AnimateOnPresent = args.AnimateOnPresent;
             existing.SaveEnabled = args.SaveEnabled;
@@ -412,6 +439,9 @@ internal static class SettingsNoticeCoordinator
             ShowSave = args.ShowSave,
             ShowAction = args.ShowAction,
             ActionButtonText = args.ActionButtonText,
+            ActionEnabled = args.ActionEnabled,
+            AllowDismiss = args.AllowDismiss,
+            AllowMirrorDismiss = args.AllowMirrorDismiss,
             MirrorSuppressKey = args.MirrorSuppressKey,
             AnimateOnPresent = args.AnimateOnPresent,
             SaveEnabled = args.SaveEnabled,
@@ -570,6 +600,11 @@ internal static class SettingsNoticeCoordinator
         var strip = entry.Strip;
         strip.ShowSaveButton = entry.ShowSave;
         strip.ShowActionButton = entry.ShowAction;
+        strip.IsActionEnabled = entry.ActionEnabled;
+        if (entry.AllowDismiss is { } allowDismiss)
+            strip.AllowDismiss = allowDismiss;
+        if (entry.AllowMirrorDismiss is { } allowMirrorDismiss)
+            strip.AllowMirrorDismiss = allowMirrorDismiss;
         strip.MirrorSuppressKey = entry.MirrorSuppressKey;
         if (!string.IsNullOrEmpty(entry.ActionButtonText))
             strip.ActionButtonText = entry.ActionButtonText;

@@ -1287,7 +1287,6 @@
   <data name="Support_Processes_How2" xml:space="preserve"><value>Module and subsystem indicators in the process table</value></data>
   <data name="Support_Processes_Set1" xml:space="preserve"><value>Give an application full window glass</value></data>
   <data name="Support_Processes_Set2" xml:space="preserve"><value>Unload modules and block a process</value></data>
-  <data name="Support_Processes_Set3" xml:space="preserve"><value>Where to send a crash minidump</value></data>
   <data name="Support_Themes_How1" xml:space="preserve"><value>How SecureUxTheme relates to the digital signature switch</value></data>
   <data name="Support_Themes_How2" xml:space="preserve"><value>Why the built-in Windows dark theme is not enough</value></data>
   <data name="Support_Themes_Set1" xml:space="preserve"><value>Enable and apply a third-party theme</value></data>
@@ -1413,7 +1412,7 @@
   <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Clear cache</value></data>
   <data name="Crashes_GenerateReport" xml:space="preserve"><value>Generate report</value></data>
   <data name="CrashReportDialog_Title" xml:space="preserve"><value>Crash report</value></data>
-  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Analyzing minidump {0}…</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Analyzing minidump</value></data>
   <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Copy</value></data>
   <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Copied</value></data>
   <data name="CrashReportDialog_Save" xml:space="preserve"><value>Save…</value></data>
@@ -1424,6 +1423,16 @@
   <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Exception:</value></data>
   <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Module:</value></data>
   <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Likely source:</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedTitle" xml:space="preserve"><value>This crash is not related to GlassPlatform</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>The minidump contains a complete module inventory with no GlassPlatform modules, and the recovered exception stack contains no GlassPlatform frames.</value></data>
+  <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>No Glass involvement detected</value></data>
+  <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>This dump contains no evidence that Glass participated in the exception path. The available module inventory and recovered stack are sufficient for this assessment; it is not proof of the underlying cause.</value></data>
+  <data name="CrashReportDialog_GlassDirectTitle" xml:space="preserve"><value>Exception address is in a GlassPlatform module</value></data>
+  <data name="CrashReportDialog_GlassDirectMessage" xml:space="preserve"><value>The verified exception instruction pointer resolves to {0}, with no conflicting module identity. This is strong evidence of GlassPlatform involvement, but does not by itself establish the underlying cause.</value></data>
+  <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Glass involvement detected</value></data>
+  <data name="CrashReportDialog_GlassObservedMessage" xml:space="preserve"><value>The dump contains evidence of Glass in the exception path. Review the report details; this does not by itself establish the root cause.</value></data>
+  <data name="CrashReportDialog_GlassUnknownTitle" xml:space="preserve"><value>Glass involvement could not be determined</value></data>
+  <data name="CrashReportDialog_GlassUnknownMessage" xml:space="preserve"><value>The dump does not provide enough reliable evidence to determine whether Glass participated. See the report limitations and stack recovery status.</value></data>
   <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Analyzer:</value></data>
   <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Text reports (*.txt)</value></data>
   <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>All files (*.*)</value></data>
@@ -1446,4 +1455,82 @@
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Send</value></data>
   <data name="Feedback_Or" xml:space="preserve"><value>or</value></data>
   <data name="Feedback_GitHubIssue" xml:space="preserve"><value>open a GitHub issue</value></data>
+  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>Attention! Don't forget to install WinDbg for more accurate diagnostic stacks.</value></data>
+  <data name="FilePicker_SaveFileName" xml:space="preserve"><value>File name:</value></data>
+  <data name="FilePicker_SaveInvalidName" xml:space="preserve"><value>Enter a valid Windows file name (no path separators or reserved names).</value></data>
+  <data name="FilePicker_SaveOverwriteTitle" xml:space="preserve"><value>Replace existing file?</value></data>
+  <data name="FilePicker_SaveOverwriteBody" xml:space="preserve"><value>“{0}” already exists. Replace it?</value></data>
+  <data name="FilePicker_SaveOverwriteConfirm" xml:space="preserve"><value>Replace</value></data>
+  <data name="CrashReportDialog_SaveTitle" xml:space="preserve"><value>Save crash report</value></data>
+  <data name="CrashReportDialog_SaveConfirm" xml:space="preserve"><value>Save</value></data>
+  <data name="CrashReportDialog_Progress" xml:space="preserve"><value>Progress</value></data>
+  <data name="CrashReportDialog_Elapsed" xml:space="preserve"><value>Elapsed: {0}</value></data>
+  <data name="CrashReportDialog_StepWorker" xml:space="preserve"><value>Starting isolated analysis worker</value></data>
+  <data name="CrashReportDialog_StepMetadata" xml:space="preserve"><value>Reading minidump metadata and capture provenance</value></data>
+  <data name="CrashReportDialog_StepSymbols" xml:space="preserve"><value>Prepare debug symbols</value></data>
+  <data name="CrashReportDialog_StepWindbg" xml:space="preserve"><value>Running WinDbg / cdb analysis</value></data>
+  <data name="CrashReportDialog_StepNative" xml:space="preserve"><value>Running built-in DbgHelp analysis</value></data>
+  <data name="CrashReportDialog_StepManaged" xml:space="preserve"><value>Checking .NET diagnostics</value></data>
+  <data name="CrashReportDialog_StepFormatting" xml:space="preserve"><value>Formatting the text report</value></data>
+  <data name="CrashReportDialog_StepComplete" xml:space="preserve"><value>Analysis complete</value></data>
+  <data name="CrashReportDialog_StageCount" xml:space="preserve"><value>Step {0} of {1}</value></data>
+  <data name="CrashReportDialog_Steps" xml:space="preserve"><value>Analysis steps</value></data>
+  <data name="CrashReportDialog_StatePending" xml:space="preserve"><value>Pending</value></data>
+  <data name="CrashReportDialog_StateActive" xml:space="preserve"><value>In progress</value></data>
+  <data name="CrashReportDialog_StateCompleted" xml:space="preserve"><value>Completed</value></data>
+  <data name="CrashReportDialog_StateSkipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Check the local cache; download missing symbols only when needed and permitted</value></data>
+  <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Check the local cache only; remote downloads are disabled</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Detecting installed cdb.exe</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDisabled" xml:space="preserve"><value>WinDbg permission disabled</value></data>
+  <data name="CrashReportDialog_DetailWinDbgMissing" xml:space="preserve"><value>WinDbg permission enabled, but no installed cdb.exe was found</value></data>
+  <data name="CrashReportDialog_DetailWinDbgRun" xml:space="preserve"><value>Running cdb.exe: !analyze, stack, threads and conditional CLR diagnostics</value></data>
+  <data name="CrashReportDialog_DetailNativeRun" xml:space="preserve"><value>Running built-in DbgHelp StackWalkEx</value></data>
+  <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Skipped: cdb returned a usable stack</value></data>
+  <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Checking managed sidecar and conditional CLR output</value></data>
+  <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Extended .NET context disabled</value></data>
+  <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>No GlassPlatform PDBs are needed; the debugger resolves other symbols separately and downloads them only if needed.</value></data>
+  <data name="CrashReportDialog_SymbolCacheCheck" xml:space="preserve"><value>Checking symbol cache: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCached" xml:space="preserve"><value>Found in symbol cache: {0}</value></data>
+  <data name="CrashReportDialog_SymbolMismatch" xml:space="preserve"><value>PDB GUID/Age differs at the source: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCacheLock" xml:space="preserve"><value>Waiting for access to the shared symbol cache</value></data>
+  <data name="CrashReportDialog_SymbolCacheLockUnavailable" xml:space="preserve"><value>Shared cache is busy; continuing without a lock</value></data>
+  <data name="CrashReportDialog_SymbolAdjacent" xml:space="preserve"><value>Looking for PDBs next to the modules</value></data>
+  <data name="CrashReportDialog_SymbolAdjacentFound" xml:space="preserve"><value>Found next to the module: {0}</value></data>
+  <data name="CrashReportDialog_SymbolLocalArchive" xml:space="preserve"><value>Looking for a local archive: {0}</value></data>
+  <data name="CrashReportDialog_SymbolLocalArchiveFound" xml:space="preserve"><value>Found local archive: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCatalog" xml:space="preserve"><value>Requesting release catalog: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCatalogUnavailable" xml:space="preserve"><value>Release catalog unavailable: {0}</value></data>
+  <data name="CrashReportDialog_SymbolReleaseMismatch" xml:space="preserve"><value>No symbols for the required version in release: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDownload" xml:space="preserve"><value>Downloading symbol archive: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDownloadFailed" xml:space="preserve"><value>Could not download the symbol archive: {0}</value></data>
+  <data name="CrashReportDialog_SymbolVerify" xml:space="preserve"><value>Verifying archive SHA-256: {0}</value></data>
+  <data name="CrashReportDialog_SymbolVerifyFailed" xml:space="preserve"><value>Archive SHA-256 mismatch: {0}</value></data>
+  <data name="CrashReportDialog_SymbolExtract" xml:space="preserve"><value>Extracting and checking PDB: {0}</value></data>
+  <data name="CrashReportDialog_SymbolReady" xml:space="preserve"><value>GlassPlatform symbols verified: {0}</value></data>
+  <data name="CrashReportDialog_SymbolMissing" xml:space="preserve"><value>GlassPlatform symbols not verified: {0}</value></data>
+  <data name="CrashReportDialog_SymbolOfflineMissing" xml:space="preserve"><value>Symbols unavailable locally; download disabled: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerWaiting" xml:space="preserve"><value>Debugger is looking for symbols; waiting for a response…</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerRequest" xml:space="preserve"><value>Checking symbols: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerDownload" xml:space="preserve"><value>Debugger is downloading requested symbols: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerComplete" xml:space="preserve"><value>Symbols available: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerUnavailable" xml:space="preserve"><value>Debugger symbols unavailable: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerCached" xml:space="preserve"><value>Symbols found in cache: {0}</value></data>
+  <data name="CrashReportDialog_SymbolNativeModules" xml:space="preserve"><value>Checking DbgHelp modules: {0}</value></data>
+  <data name="CrashReportDialog_SymbolNativeModulesDone" xml:space="preserve"><value>DbgHelp module check complete</value></data>
+  <data name="CrashReportDialog_SymbolNativeWalking" xml:space="preserve"><value>Recovering stacks with DbgHelp…</value></data>
+  <data name="CrashReportDialog_SymbolNativeDone" xml:space="preserve"><value>DbgHelp stack recovery complete</value></data>
+  <data name="CrashReportDialog_SymbolTransferTitle" xml:space="preserve"><value>Symbol download</value></data>
+  <data name="CrashReportDialog_SymbolTransferUnknown" xml:space="preserve"><value>Size unknown</value></data>
+  <data name="CrashReportDialog_SymbolTransferBytes" xml:space="preserve"><value>{0} / {1}</value></data>
+  <data name="CrashReportDialog_SymbolTransferBytesOnly" xml:space="preserve"><value>Downloaded: {0}</value></data>
+  <data name="CrashReportDialog_SymbolTransferPercentOnly" xml:space="preserve"><value>Percentage reported by debugger; size unknown</value></data>
+  <data name="CrashReportDialog_SymbolTransferWaiting" xml:space="preserve"><value>Size unknown; waiting for a response or verification</value></data>
+  <data name="CrashReportDialog_DetailWinDbgAnalyze" xml:space="preserve"><value>WinDbg: analyzing the exception (!analyze)</value></data>
+  <data name="CrashReportDialog_DetailWinDbgRegisters" xml:space="preserve"><value>WinDbg: reading registers and exception context</value></data>
+  <data name="CrashReportDialog_DetailWinDbgStack" xml:space="preserve"><value>WinDbg: recovering the faulting thread stack</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDisasm" xml:space="preserve"><value>WinDbg: disassembling around the fault address</value></data>
+  <data name="CrashReportDialog_DetailWinDbgThreads" xml:space="preserve"><value>WinDbg: checking other threads</value></data>
+  <data name="CrashReportDialog_DetailWinDbgManaged" xml:space="preserve"><value>WinDbg: CLR / .NET diagnostics</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDone" xml:space="preserve"><value>WinDbg: commands complete</value></data>
 </root>

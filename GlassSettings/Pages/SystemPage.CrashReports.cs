@@ -9,8 +9,7 @@ namespace GlassSettings.Pages;
 public sealed partial class SystemPage
 {
     private bool _crashReportSuppress;
-    private bool _winDbgInstalling;
-    private CancellationTokenSource? _winDbgInstallCts;
+    private bool _crashReportWinDbgSubscribed;
 
     private void ApplyCrashReportStrings()
     {
@@ -79,10 +78,15 @@ public sealed partial class SystemPage
 
     private async Task RefreshCrashReportEnvironmentAsync()
     {
-        var winDbg = await Task.Run(WinDbgInstallerService.DetectInstalled).ConfigureAwait(true);
-        if (!_winDbgInstalling)
-            UpdateWinDbgStatusUi(winDbg, errorMessage: null);
-
+        if (!_crashReportWinDbgSubscribed)
+        {
+            _crashReportWinDbgSubscribed = true;
+            CrashReportWinDbgState.Changed += OnCrashReportWinDbgChanged;
+            CrashReportWinDbgState.NoticeChanged += OnCrashReportWinDbgNoticeChanged;
+            GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportWinDbgSettingsChanged;
+        }
+        RefreshCrashReportWinDbgUi();
+        await CrashReportWinDbgState.RefreshAsync().ConfigureAwait(true);
         await RefreshSymbolCacheStatsUiAsync().ConfigureAwait(true);
     }
 
@@ -110,36 +114,82 @@ public sealed partial class SystemPage
         }
     }
 
-    private void UpdateWinDbgStatusUi(WinDbgInstallInfo info, string? errorMessage)
-    {
-        CrashReportWinDbgProgress.Visibility = Visibility.Collapsed;
-        CrashReportWinDbgCancelButton.Visibility = Visibility.Collapsed;
-        CrashReportWinDbgInstallButton.Visibility = Visibility.Visible;
+    private void OnCrashReportWinDbgChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(RefreshCrashReportWinDbgUi);
 
-        if (info.IsInstalled)
+    private void OnCrashReportWinDbgNoticeChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(RefreshUpdateNotice);
+
+    private void OnCrashReportWinDbgSettingsChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() =>
         {
-            CrashReportWinDbgStatusText.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("System_CrashReportWinDbgInstalled"),
-                info.Version ?? "WinDbg");
-            CrashReportWinDbgInstallButton.IsEnabled = false;
+            RefreshCrashReportWinDbgUi();
+            RefreshUpdateNotice();
+        });
+
+    private void RefreshCrashReportWinDbgUi()
+    {
+        if (!IsLoaded)
+            return;
+        var info = CrashReportWinDbgState.Info;
+        var progress = CrashReportWinDbgState.Progress;
+        var installing = CrashReportWinDbgState.IsInstalling;
+        if (info is null && !installing)
+            return;
+
+        if (installing && progress is { } p)
+        {
+            CrashReportWinDbgProgress.Visibility = Visibility.Visible;
+            CrashReportWinDbgProgress.IsIndeterminate = p.Stage is WinDbgInstallStage.Checking or WinDbgInstallStage.FetchingManifest or WinDbgInstallStage.Verifying
+                || (p.Stage == WinDbgInstallStage.Downloading && p.TotalBytes is null or <= 0);
+            CrashReportWinDbgProgress.Value = p.Percent;
+            CrashReportWinDbgCancelButton.Visibility = Visibility.Visible;
+            CrashReportWinDbgInstallButton.Visibility = Visibility.Collapsed;
+            CrashReportWinDbgStatusText.Text = FormatWinDbgProgress(p);
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(errorMessage))
-        {
-            CrashReportWinDbgStatusText.Text = string.Format(
-                CultureInfo.CurrentCulture,
-                GlassSettingsResources.Get("System_CrashReportWinDbgFailed"),
-                errorMessage);
-        }
+        if (info is null)
+            return;
+        var error = CrashReportWinDbgState.Error;
+        CrashReportWinDbgProgress.Visibility = Visibility.Collapsed;
+        CrashReportWinDbgCancelButton.Visibility = Visibility.Collapsed;
+        CrashReportWinDbgInstallButton.Visibility = Visibility.Visible;
+        if (info.IsInstalled)
+            CrashReportWinDbgInstallButton.IsEnabled = false;
         else
-        {
-            CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgNotInstalled");
-        }
-
-        CrashReportWinDbgInstallButton.IsEnabled = true;
+            CrashReportWinDbgInstallButton.IsEnabled = true;
+        CrashReportWinDbgStatusText.Text = error is not null
+            ? string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("System_CrashReportWinDbgFailed"), error)
+            : info.IsInstalled
+                ? string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("System_CrashReportWinDbgInstalled"), info.Version ?? "—")
+                : GlassSettingsResources.Get("System_CrashReportWinDbgNotInstalled");
     }
+
+    private static string FormatWinDbgProgress(WinDbgInstallProgress progress) => progress.Stage switch
+    {
+        WinDbgInstallStage.Checking => GlassSettingsResources.Get("System_CrashReportWinDbgFetching"),
+        WinDbgInstallStage.FetchingManifest => GlassSettingsResources.Get("System_CrashReportWinDbgFetching"),
+        WinDbgInstallStage.Downloading => string.Format(CultureInfo.CurrentCulture,
+            GlassSettingsResources.Get("System_CrashReportWinDbgDownloading"), progress.Percent),
+        WinDbgInstallStage.Verifying => GlassSettingsResources.Get("System_CrashReportWinDbgVerifying"),
+        WinDbgInstallStage.Installing => GlassSettingsResources.Get("System_CrashReportWinDbgInstalling"),
+        _ => GlassSettingsResources.Get("System_CrashReportWinDbgInstalling")
+    };
+
+    private async Task InstallCrashReportWinDbgAsync()
+    {
+        if (CrashReportWinDbgState.IsInstalling)
+            return;
+        await CrashReportWinDbgState.InstallAsync().ConfigureAwait(true);
+        RefreshCrashReportWinDbgUi();
+    }
+
+    private void CrashReportWinDbgInstall_OnClick(object sender, RoutedEventArgs e) =>
+        _ = InstallCrashReportWinDbgAsync();
+
+    private void CrashReportWinDbgCancel_OnClick(object sender, RoutedEventArgs e) =>
+        CrashReportWinDbgState.Cancel();
 
     private void CrashReportExpander_OnGateToggled(object? sender, RoutedEventArgs e)
     {
@@ -148,12 +198,27 @@ public sealed partial class SystemPage
 
         var enabled = CrashReportExpander.IsGateOn;
         GlassSettingsRegistry.WriteCrashReportEnabled(enabled);
-        SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
-
         if (enabled)
+        {
+            LoadCrashReportSettings();
             _ = RefreshCrashReportEnvironmentAsync();
+        }
         else
             CancelPendingWinDbgInstall();
+        RefreshCrashReportWinDbgUi();
+        SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
+    }
+
+    private void CancelPendingWinDbgInstall() => CrashReportWinDbgState.Cancel();
+
+    private void DetachCrashReportWinDbgState()
+    {
+        if (!_crashReportWinDbgSubscribed)
+            return;
+        CrashReportWinDbgState.Changed -= OnCrashReportWinDbgChanged;
+        CrashReportWinDbgState.NoticeChanged -= OnCrashReportWinDbgNoticeChanged;
+        GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportWinDbgSettingsChanged;
+        _crashReportWinDbgSubscribed = false;
     }
 
     private void CrashReportAllowWinDbg_OnChanged(object sender, RoutedEventArgs e)
@@ -163,82 +228,8 @@ public sealed partial class SystemPage
 
         var allowed = CrashReportAllowWinDbgCheck.IsChecked == true;
         GlassSettingsRegistry.WriteCrashReportAllowWinDbgDownload(allowed);
+        RefreshCrashReportWinDbgUi();
         SettingsRecentSectionsService.RecordChangedPage(typeof(SystemPage));
-    }
-
-    private async void CrashReportWinDbgInstall_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (_winDbgInstalling)
-            return;
-        await StartWinDbgInstallAsync().ConfigureAwait(true);
-    }
-
-    private void CrashReportWinDbgCancel_OnClick(object sender, RoutedEventArgs e) =>
-        CancelPendingWinDbgInstall();
-
-    private async Task StartWinDbgInstallAsync()
-    {
-        if (_winDbgInstalling)
-            return;
-
-        _winDbgInstalling = true;
-        _winDbgInstallCts?.Dispose();
-        _winDbgInstallCts = new CancellationTokenSource();
-        var ct = _winDbgInstallCts.Token;
-
-        CrashReportWinDbgInstallButton.Visibility = Visibility.Collapsed;
-        CrashReportWinDbgCancelButton.Visibility = Visibility.Visible;
-        CrashReportWinDbgProgress.IsIndeterminate = true;
-        CrashReportWinDbgProgress.Value = 0;
-        CrashReportWinDbgProgress.Visibility = Visibility.Visible;
-        CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgFetching");
-
-        var progress = new Progress<WinDbgInstallProgress>(p =>
-        {
-            if (!_winDbgInstalling)
-                return;
-
-            switch (p.Stage)
-            {
-                case WinDbgInstallStage.Checking:
-                case WinDbgInstallStage.FetchingManifest:
-                    CrashReportWinDbgProgress.IsIndeterminate = true;
-                    CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgFetching");
-                    break;
-                case WinDbgInstallStage.Downloading:
-                    CrashReportWinDbgProgress.IsIndeterminate = p.TotalBytes is null or <= 0;
-                    CrashReportWinDbgProgress.Value = p.Percent;
-                    CrashReportWinDbgStatusText.Text = string.Format(
-                        CultureInfo.CurrentCulture,
-                        GlassSettingsResources.Get("System_CrashReportWinDbgDownloading"),
-                        p.Percent);
-                    break;
-                case WinDbgInstallStage.Verifying:
-                    CrashReportWinDbgProgress.IsIndeterminate = true;
-                    CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgVerifying");
-                    break;
-                case WinDbgInstallStage.Installing:
-                    CrashReportWinDbgProgress.IsIndeterminate = false;
-                    CrashReportWinDbgProgress.Value = p.Percent;
-                    CrashReportWinDbgStatusText.Text = GlassSettingsResources.Get("System_CrashReportWinDbgInstalling");
-                    break;
-            }
-        });
-
-        try
-        {
-            var result = await WinDbgInstallerService.InstallAsync(progress, ct).ConfigureAwait(true);
-            UpdateWinDbgStatusUi(result.Info, result.Succeeded || result.Cancelled ? null : result.ErrorMessage);
-        }
-        finally
-        {
-            _winDbgInstalling = false;
-        }
-    }
-
-    private void CancelPendingWinDbgInstall()
-    {
-        try { _winDbgInstallCts?.Cancel(); } catch { }
     }
 
     private async void CrashReportAllowSymbols_OnChanged(object sender, RoutedEventArgs e)

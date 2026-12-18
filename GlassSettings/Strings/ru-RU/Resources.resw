@@ -1292,7 +1292,6 @@
   <data name="Support_Processes_How2" xml:space="preserve"><value>Индикаторы модулей и подсистем в таблице процессов</value></data>
   <data name="Support_Processes_Set1" xml:space="preserve"><value>Дать программе полное стекло окна</value></data>
   <data name="Support_Processes_Set2" xml:space="preserve"><value>Выгрузить модули и запретить процесс</value></data>
-  <data name="Support_Processes_Set3" xml:space="preserve"><value>Куда отправить минидамп падения</value></data>
   <data name="Support_Themes_How1" xml:space="preserve"><value>Как SecureUxTheme связан с цифровой подписью</value></data>
   <data name="Support_Themes_How2" xml:space="preserve"><value>Почему встроенная тёмная тема Windows не подходит</value></data>
   <data name="Support_Themes_Set1" xml:space="preserve"><value>Включить и применить стороннюю тему</value></data>
@@ -1418,7 +1417,7 @@
   <data name="System_CrashReportClearSymbols" xml:space="preserve"><value>Очистить кэш</value></data>
   <data name="Crashes_GenerateReport" xml:space="preserve"><value>Сформировать отчёт</value></data>
   <data name="CrashReportDialog_Title" xml:space="preserve"><value>Отчёт о падении</value></data>
-  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Анализ минидампа {0}…</value></data>
+  <data name="CrashReportDialog_Analyzing" xml:space="preserve"><value>Анализ минидампа</value></data>
   <data name="CrashReportDialog_Copy" xml:space="preserve"><value>Копировать</value></data>
   <data name="CrashReportDialog_Copied" xml:space="preserve"><value>Скопировано</value></data>
   <data name="CrashReportDialog_Save" xml:space="preserve"><value>Сохранить…</value></data>
@@ -1429,6 +1428,16 @@
   <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Исключение:</value></data>
   <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Модуль:</value></data>
   <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Источник:</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedTitle" xml:space="preserve"><value>Этот сбой не связан с GlassPlatform</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>В полном списке модулей минидампа нет модулей GlassPlatform, а восстановленный стек исключения не содержит GlassPlatform.</value></data>
+  <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>Признаков участия Glass не обнаружено</value></data>
+  <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>В этом дампе нет свидетельств участия Glass в цепочке исключения. Список модулей и восстановленный стек позволяют сделать такую оценку; это не доказывает первопричину сбоя.</value></data>
+  <data name="CrashReportDialog_GlassDirectTitle" xml:space="preserve"><value>Адрес исключения находится в модуле GlassPlatform</value></data>
+  <data name="CrashReportDialog_GlassDirectMessage" xml:space="preserve"><value>Проверенный адрес инструкции исключения относится к модулю {0}; противоречий в идентификации модуля нет. Это весомый признак участия GlassPlatform, но сам по себе он не устанавливает первопричину.</value></data>
+  <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Обнаружены признаки участия Glass</value></data>
+  <data name="CrashReportDialog_GlassObservedMessage" xml:space="preserve"><value>В дампе обнаружены признаки присутствия Glass в цепочке исключения. Изучите подробности отчёта; сами по себе эти признаки не устанавливают первопричину.</value></data>
+  <data name="CrashReportDialog_GlassUnknownTitle" xml:space="preserve"><value>Не удалось определить участие Glass</value></data>
+  <data name="CrashReportDialog_GlassUnknownMessage" xml:space="preserve"><value>В дампе недостаточно надёжных сведений, чтобы определить, участвовал ли Glass. См. ограничения отчёта и статус восстановления стека.</value></data>
   <data name="CrashReportDialog_LabelEngine" xml:space="preserve"><value>Анализатор:</value></data>
   <data name="CrashReportDialog_SaveFilterText" xml:space="preserve"><value>Текстовые отчёты (*.txt)</value></data>
   <data name="CrashReportDialog_SaveFilterAll" xml:space="preserve"><value>Все файлы (*.*)</value></data>
@@ -1451,4 +1460,82 @@
   <data name="CrashReportDialog_Send" xml:space="preserve"><value>Отправить</value></data>
   <data name="Feedback_Or" xml:space="preserve"><value>или</value></data>
   <data name="Feedback_GitHubIssue" xml:space="preserve"><value>создайте обращение на GitHub</value></data>
+  <data name="System_CrashReportWinDbgNotice" xml:space="preserve"><value>Внимание! Не забудьте установить WinDbg для более точных стеков диагностики</value></data>
+  <data name="FilePicker_SaveFileName" xml:space="preserve"><value>Имя файла:</value></data>
+  <data name="FilePicker_SaveInvalidName" xml:space="preserve"><value>Введите допустимое имя файла Windows без разделителей пути и зарезервированных имён.</value></data>
+  <data name="FilePicker_SaveOverwriteTitle" xml:space="preserve"><value>Заменить существующий файл?</value></data>
+  <data name="FilePicker_SaveOverwriteBody" xml:space="preserve"><value>«{0}» уже существует. Заменить его?</value></data>
+  <data name="FilePicker_SaveOverwriteConfirm" xml:space="preserve"><value>Заменить</value></data>
+  <data name="CrashReportDialog_SaveTitle" xml:space="preserve"><value>Сохранить отчёт о падении</value></data>
+  <data name="CrashReportDialog_SaveConfirm" xml:space="preserve"><value>Сохранить</value></data>
+  <data name="CrashReportDialog_Progress" xml:space="preserve"><value>Прогресс</value></data>
+  <data name="CrashReportDialog_Elapsed" xml:space="preserve"><value>Прошло: {0}</value></data>
+  <data name="CrashReportDialog_StepWorker" xml:space="preserve"><value>Запуск изолированного анализатора</value></data>
+  <data name="CrashReportDialog_StepMetadata" xml:space="preserve"><value>Чтение метаданных дампа и происхождения захвата</value></data>
+  <data name="CrashReportDialog_StepSymbols" xml:space="preserve"><value>Подготовка символов отладки</value></data>
+  <data name="CrashReportDialog_StepWindbg" xml:space="preserve"><value>Анализ WinDbg / cdb</value></data>
+  <data name="CrashReportDialog_StepNative" xml:space="preserve"><value>Встроенный анализ DbgHelp</value></data>
+  <data name="CrashReportDialog_StepManaged" xml:space="preserve"><value>Проверка диагностики .NET</value></data>
+  <data name="CrashReportDialog_StepFormatting" xml:space="preserve"><value>Формирование текстового отчёта</value></data>
+  <data name="CrashReportDialog_StepComplete" xml:space="preserve"><value>Анализ завершён</value></data>
+  <data name="CrashReportDialog_StageCount" xml:space="preserve"><value>Шаг {0} из {1}</value></data>
+  <data name="CrashReportDialog_Steps" xml:space="preserve"><value>Этапы анализа</value></data>
+  <data name="CrashReportDialog_StatePending" xml:space="preserve"><value>Ожидает</value></data>
+  <data name="CrashReportDialog_StateActive" xml:space="preserve"><value>Выполняется</value></data>
+  <data name="CrashReportDialog_StateCompleted" xml:space="preserve"><value>Завершён</value></data>
+  <data name="CrashReportDialog_StateSkipped" xml:space="preserve"><value>Пропущен</value></data>
+  <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Проверка локального кэша; недостающие символы скачиваются только при необходимости и с разрешения</value></data>
+  <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Проверка локального кэша; скачивание из сети отключено</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Поиск установленного cdb.exe</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDisabled" xml:space="preserve"><value>Использование WinDbg отключено</value></data>
+  <data name="CrashReportDialog_DetailWinDbgMissing" xml:space="preserve"><value>Использование WinDbg разрешено, но установленный cdb.exe не найден</value></data>
+  <data name="CrashReportDialog_DetailWinDbgRun" xml:space="preserve"><value>Запуск cdb.exe: !analyze, стек, потоки и при необходимости диагностика CLR</value></data>
+  <data name="CrashReportDialog_DetailNativeRun" xml:space="preserve"><value>Запуск встроенного DbgHelp StackWalkEx</value></data>
+  <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Пропущено: cdb вернул пригодный стек</value></data>
+  <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Проверка файла .NET и при необходимости вывода CLR</value></data>
+  <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Расширенный контекст .NET отключён</value></data>
+  <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>PDB GlassPlatform не требуются; отладчик отдельно проверяет остальные символы и скачивает их только при необходимости.</value></data>
+  <data name="CrashReportDialog_SymbolCacheCheck" xml:space="preserve"><value>Проверка кэша: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCached" xml:space="preserve"><value>Найден в кэше: {0}</value></data>
+  <data name="CrashReportDialog_SymbolMismatch" xml:space="preserve"><value>PDB в источнике не совпадает по GUID/Age: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCacheLock" xml:space="preserve"><value>Ожидание доступа к общему кэшу символов</value></data>
+  <data name="CrashReportDialog_SymbolCacheLockUnavailable" xml:space="preserve"><value>Общий кэш занят; продолжаю без блокировки</value></data>
+  <data name="CrashReportDialog_SymbolAdjacent" xml:space="preserve"><value>Поиск PDB рядом с модулями</value></data>
+  <data name="CrashReportDialog_SymbolAdjacentFound" xml:space="preserve"><value>Найден рядом с модулем: {0}</value></data>
+  <data name="CrashReportDialog_SymbolLocalArchive" xml:space="preserve"><value>Поиск локального архива: {0}</value></data>
+  <data name="CrashReportDialog_SymbolLocalArchiveFound" xml:space="preserve"><value>Найден локальный архив: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCatalog" xml:space="preserve"><value>Запрос каталога релиза: {0}</value></data>
+  <data name="CrashReportDialog_SymbolCatalogUnavailable" xml:space="preserve"><value>Каталог недоступен: {0}</value></data>
+  <data name="CrashReportDialog_SymbolReleaseMismatch" xml:space="preserve"><value>В релизе нет символов нужной версии: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDownload" xml:space="preserve"><value>Загрузка архива символов: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDownloadFailed" xml:space="preserve"><value>Не удалось скачать архив символов: {0}</value></data>
+  <data name="CrashReportDialog_SymbolVerify" xml:space="preserve"><value>Проверка SHA-256 архива: {0}</value></data>
+  <data name="CrashReportDialog_SymbolVerifyFailed" xml:space="preserve"><value>SHA-256 архива не совпадает: {0}</value></data>
+  <data name="CrashReportDialog_SymbolExtract" xml:space="preserve"><value>Извлечение и проверка PDB: {0}</value></data>
+  <data name="CrashReportDialog_SymbolReady" xml:space="preserve"><value>Проверено символов GlassPlatform: {0}</value></data>
+  <data name="CrashReportDialog_SymbolMissing" xml:space="preserve"><value>Не подтверждены символы GlassPlatform: {0}</value></data>
+  <data name="CrashReportDialog_SymbolOfflineMissing" xml:space="preserve"><value>Символы отсутствуют локально; загрузка отключена: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerWaiting" xml:space="preserve"><value>Поиск символов отладчиком; ожидание ответа…</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerRequest" xml:space="preserve"><value>Проверка символов: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerDownload" xml:space="preserve"><value>Отладчик скачивает запрошенные символы: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerComplete" xml:space="preserve"><value>Символы доступны: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerUnavailable" xml:space="preserve"><value>Символы отладчика недоступны: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerCached" xml:space="preserve"><value>Символы найдены в кэше: {0}</value></data>
+  <data name="CrashReportDialog_SymbolNativeModules" xml:space="preserve"><value>Проверка модулей DbgHelp: {0}</value></data>
+  <data name="CrashReportDialog_SymbolNativeModulesDone" xml:space="preserve"><value>Проверка модулей DbgHelp завершена</value></data>
+  <data name="CrashReportDialog_SymbolNativeWalking" xml:space="preserve"><value>Восстановление стеков DbgHelp…</value></data>
+  <data name="CrashReportDialog_SymbolNativeDone" xml:space="preserve"><value>Восстановление стеков DbgHelp завершено</value></data>
+  <data name="CrashReportDialog_SymbolTransferTitle" xml:space="preserve"><value>Загрузка символов</value></data>
+  <data name="CrashReportDialog_SymbolTransferUnknown" xml:space="preserve"><value>Размер неизвестен</value></data>
+  <data name="CrashReportDialog_SymbolTransferBytes" xml:space="preserve"><value>{0} / {1}</value></data>
+  <data name="CrashReportDialog_SymbolTransferBytesOnly" xml:space="preserve"><value>Загружено: {0}</value></data>
+  <data name="CrashReportDialog_SymbolTransferPercentOnly" xml:space="preserve"><value>Процент сообщил отладчик; размер неизвестен</value></data>
+  <data name="CrashReportDialog_SymbolTransferWaiting" xml:space="preserve"><value>Размер неизвестен; ожидание ответа или проверки</value></data>
+  <data name="CrashReportDialog_DetailWinDbgAnalyze" xml:space="preserve"><value>WinDbg: анализ исключения (!analyze)</value></data>
+  <data name="CrashReportDialog_DetailWinDbgRegisters" xml:space="preserve"><value>WinDbg: чтение регистров и контекста исключения</value></data>
+  <data name="CrashReportDialog_DetailWinDbgStack" xml:space="preserve"><value>WinDbg: восстановление стека аварийного потока</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDisasm" xml:space="preserve"><value>WinDbg: дизассемблирование вокруг адреса ошибки</value></data>
+  <data name="CrashReportDialog_DetailWinDbgThreads" xml:space="preserve"><value>WinDbg: проверка остальных потоков</value></data>
+  <data name="CrashReportDialog_DetailWinDbgManaged" xml:space="preserve"><value>WinDbg: диагностика CLR / .NET</value></data>
+  <data name="CrashReportDialog_DetailWinDbgDone" xml:space="preserve"><value>WinDbg: команды завершены</value></data>
 </root>

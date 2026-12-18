@@ -340,12 +340,12 @@ public sealed partial class ProcessesPage : Page
         ApplyCrashReportGateToTables();
         PlatformCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
         PlatformCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
-        PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
+        PlatformCrashesTable.ShowInFolderRequested += (_, entry) => ShowFileInFolder(entry.FullPath);
         PlatformCrashesTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         PlatformCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
         SystemCrashesTable.OpenRequested += (_, entry) => OpenCrashDump(entry);
         SystemCrashesTable.GenerateReportRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowAsync(entry);
-        SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowCrashDumpInFolder(entry);
+        SystemCrashesTable.ShowInFolderRequested += (_, entry) => ShowFileInFolder(entry.FullPath);
         SystemCrashesTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         SystemCrashesTable.DeleteRequested += (_, entry) => DeleteCrashDump(entry);
     }
@@ -356,6 +356,7 @@ public sealed partial class ProcessesPage : Page
         CrashReportsExpander.IsExpanded = false;
         CrashReportsTable.OpenRequested += (_, entry) => _ = CrashDumpReportDialogService.ShowExistingReportAsync(entry);
         CrashReportsTable.SendRequested += (_, entry) => _ = OpenFeedbackForCrashReportAsync(entry);
+        CrashReportsTable.ShowInFolderRequested += (_, entry) => ShowFileInFolder(entry.FullPath);
         CrashReportsTable.IgnoreRequested += (_, entry) => IgnoreCrashProcess(entry.ProcessName);
         CrashReportsTable.DeleteRequested += (_, entry) => DeleteCrashReport(entry);
     }
@@ -377,8 +378,9 @@ public sealed partial class ProcessesPage : Page
 
         await FeedbackDialogService.ShowAsync(
             XamlRoot,
-            initialAttachmentPath: entry.FullPath,
-            crashReportSummary: summary).ConfigureAwait(true);
+            initialAttachmentPath: entry.CompanionDumpPath,
+            crashReportSummary: summary,
+            crashReportPath: entry.FullPath).ConfigureAwait(true);
     }
 
     private void OnCrashIgnoreListChanged(object? sender, EventArgs e) =>
@@ -815,24 +817,24 @@ public sealed partial class ProcessesPage : Page
     }
 
     /// <summary>
-    /// Открыть папку дампа в Проводнике с выделенным файлом: explorer /select,"путь"
-    /// прокручивает список к файлу и выделяет его.
+    /// Open Explorer with the dump or report selected: explorer /select,"path"
+    /// scrolls to the file and selects it.
     /// </summary>
-    private void ShowCrashDumpInFolder(CrashDumpEntry entry)
+    private static void ShowFileInFolder(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(entry.FullPath) || !File.Exists(entry.FullPath))
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             return;
 
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{entry.FullPath}\"")
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{filePath}\"")
             {
                 UseShellExecute = true
             });
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"GlassSettings show dump in folder failed: {ex}");
+            System.Diagnostics.Debug.WriteLine($"GlassSettings show file in folder failed: {ex}");
         }
     }
 

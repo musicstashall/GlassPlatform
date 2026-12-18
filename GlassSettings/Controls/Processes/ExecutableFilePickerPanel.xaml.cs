@@ -5,6 +5,7 @@ using GlassSettings.Services;
 using GlassSettings.Strings;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -29,6 +30,10 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     private bool _persistExecutableLastPath = true;
     private string _currentPath;
     private readonly bool _foldersOnly;
+    private readonly bool _saveMode;
+    private bool _saveConfirmed;
+    private double _lastDialogHeight;
+    private string? _confirmedSavePath;
     private readonly IReadOnlyList<ExecutableFilePickerExtensionFilterItem> _extensionFilters;
     private IReadOnlyList<string>? _catalogExtensionFilter;
     private ExecutableFilePickerItem? _selected;
@@ -99,14 +104,28 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     {
     }
 
+    /// <summary>Save mode: an independent directory history and an editable filename.</summary>
+    public ExecutableFilePickerPanel(
+        DispatcherQueue dispatcherQueue,
+        IReadOnlyList<ExecutableFilePickerExtensionFilterItem> extensionFilters,
+        string? initialDirectory,
+        string suggestedFileName)
+        : this(dispatcherQueue, extensionFilters, foldersOnly: false, initialDirectory,
+            saveMode: true, suggestedFileName)
+    {
+    }
+
     private ExecutableFilePickerPanel(
         DispatcherQueue dispatcherQueue,
         IReadOnlyList<ExecutableFilePickerExtensionFilterItem> extensionFilters,
         bool foldersOnly,
-        string? initialDirectory)
+        string? initialDirectory,
+        bool saveMode = false,
+        string? suggestedFileName = null)
     {
         _dispatcherQueue = dispatcherQueue;
         _foldersOnly = foldersOnly;
+        _saveMode = saveMode;
         if (foldersOnly)
         {
             _extensionFilters = Array.Empty<ExecutableFilePickerExtensionFilterItem>();
@@ -121,7 +140,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         }
 
         TreeRoots = ExecutableFilePickerTreeHelper.BuildRootItems();
-        _currentPath = ResolveInitialDirectory(initialDirectory);
+        _currentPath = ResolveInitialDirectory(initialDirectory, saveMode);
         SearchPlaceholderText = GlassSettingsResources.Get("Attach_FilePickerSearch");
         AddressPathPlaceholderText = GlassSettingsResources.Get("Attach_FilePickerPath");
         EmptyListText = GlassSettingsResources.Get("Attach_FilePickerEmpty");
@@ -134,6 +153,14 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         DetailsColumnNameText = GlassSettingsResources.Get("Attach_FilePickerColumnName");
         DetailsColumnTypeText = GlassSettingsResources.Get("Attach_FilePickerColumnType");
         InitializeComponent();
+        if (_saveMode)
+        {
+            _persistExecutableLastPath = false;
+            SaveFileNameRow.Visibility = Visibility.Visible;
+            SaveFileNameLabel.Text = GlassSettingsResources.Get("FilePicker_SaveFileName");
+            AutomationProperties.SetName(SaveFileNameBox, SaveFileNameLabel.Text);
+            SaveFileNameBox.Text = suggestedFileName ?? string.Empty;
+        }
         ToolTipService.SetToolTip(BackButton, GlassSettingsResources.Get("Attach_FilePickerGoBack"));
         ToolTipService.SetToolTip(ForwardButton, GlassSettingsResources.Get("Attach_FilePickerGoForward"));
         ToolTipService.SetToolTip(RefreshButton, GlassSettingsResources.Get("Attach_FilePickerRefresh"));
@@ -151,13 +178,13 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         Unloaded += OnUnloaded;
     }
 
-    private static string ResolveInitialDirectory(string? initialDirectory)
+    private static string ResolveInitialDirectory(string? initialDirectory, bool saveMode = false)
     {
         if (!string.IsNullOrWhiteSpace(initialDirectory)
             && ExecutableFilePickerCatalog.IsValidDirectory(initialDirectory))
             return ExecutableFilePickerCatalog.NormalizeBrowsablePath(initialDirectory);
 
-        return ExecutableFilePickerCatalog.GetInitialDirectory();
+        return saveMode ? ExecutableFilePickerCatalog.GetDefaultDirectory() : ExecutableFilePickerCatalog.GetInitialDirectory();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e) =>
@@ -200,7 +227,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     public bool AllowMultipleSelection
     {
         get => FileListView.SelectionMode == ListViewSelectionMode.Extended;
-        set => FileListView.SelectionMode = value && !_foldersOnly
+        set => FileListView.SelectionMode = value && !_foldersOnly && !_saveMode
             ? ListViewSelectionMode.Extended : ListViewSelectionMode.Single;
     }
 
@@ -215,6 +242,10 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             .Where(item => !item.IsFolder && selected.Contains(item))
             .Select(item => item.FullPath).ToArray();
     }
+
+    public string? GetSaveFilePath() => _saveMode
+        ? _confirmedSavePath ?? SaveFilePickerPath.Resolve(_currentPath, SaveFileNameBox.Text)
+        : null;
 
     public string? GetSelectedFilePath()
     {
@@ -618,6 +649,16 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         UpdateLayoutMode(ActualWidth);
         SyncTreeListLayout("loaded");
         _ = NavigateListAsync(_currentPath, syncTree: true, recordHistory: false);
+        if (_saveMode)
+            _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (!IsLoaded)
+                    return;
+                SaveFileNameBox.Focus(FocusState.Programmatic);
+                var name = SaveFileNameBox.Text;
+                var extension = Path.GetExtension(name);
+                SaveFileNameBox.Select(0, string.IsNullOrEmpty(extension) ? name.Length : name.Length - extension.Length);
+            });
     }
 
     /// <summary>Сохраняет текущую папку в реестр (вызывается при закрытии диалога).</summary>
@@ -633,7 +674,13 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
     private void PersistCurrentDirectory()
     {
-        // Folder-Picker не пишет ExecutableFilePickerLastPath — стартовый путь задаёт call site.
+        if (_saveMode)
+        {
+            if (_saveConfirmed && ExecutableFilePickerCatalog.IsValidDirectory(_currentPath))
+                GlassSettingsRegistry.WriteSaveFilePickerLastPath(ExecutableFilePickerCatalog.NormalizeBrowsablePath(_currentPath));
+            return;
+        }
+        // Folder-Picker and private pickers must never write the open-mode path.
         if (!_persistExecutableLastPath || _foldersOnly || string.IsNullOrWhiteSpace(_currentPath))
             return;
 
@@ -647,6 +694,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
 
     public void OnHostedDialogBoundsChanged(double width, double height)
     {
+        _lastDialogHeight = height;
         UpdateLayoutMode(width > 0 ? width : ActualWidth);
         ApplyDialogHeightConstraint(height);
     }
@@ -664,7 +712,9 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         if (panelBudget > 0)
             MaxHeight = panelBudget;
 
-        var treeBudget = ExecutableFilePickerLayoutMetrics.ComputeTreePaneBudget(dialogHeight);
+        var saveChrome = _saveMode ? ExecutableFilePickerLayoutMetrics.SaveFileNameChrome
+            + (SaveFileNameError.Visibility == Visibility.Visible ? ExecutableFilePickerLayoutMetrics.SaveValidationChrome : 0) : 0;
+        var treeBudget = Math.Max(0, ExecutableFilePickerLayoutMetrics.ComputeTreePaneBudget(dialogHeight) - saveChrome);
         ContentHostGrid.MinHeight = treeBudget;
         SyncTreeListLayout("dialog_height");
         ExecutableFilePickerTreeScrollHelper.ScheduleScrollExtentRefresh(FolderTreeView, _dispatcherQueue);
@@ -1355,6 +1405,11 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     private void UpdatePrimaryEnabled()
     {
         _selected = FileListView.SelectedItem as ExecutableFilePickerItem;
+        if (_saveMode)
+        {
+            _dialogContext?.SetPrimaryEnabled(GetSaveFilePath() is not null);
+            return;
+        }
         if (_foldersOnly)
         {
             _dialogContext?.SetPrimaryEnabled(
@@ -1506,8 +1561,8 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
         }
 
         _currentPath = path;
-        if (!_foldersOnly)
-            ExecutableFilePickerCatalog.RememberLastDirectory(path);
+        if (!_saveMode && !_foldersOnly)
+            PersistCurrentDirectory();
         UpdateBreadcrumb();
         UpdateNavButtons();
 
@@ -1586,25 +1641,62 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             .ConfigureAwait(true);
     }
 
-    private void PrimaryButton_OnClick(object sender, RoutedEventArgs e)
+    private void PrimaryButton_OnClick(object sender, RoutedEventArgs e) => ConfirmSelection();
+
+    private void ConfirmSelection()
     {
         if (_dialogContext is null)
             return;
-
-        if (_foldersOnly)
+        if (_saveMode)
         {
-            if (GetSelectedFolderPath() is null)
+            var target = GetSaveFilePath();
+            if (target is null)
+            {
+                SaveFileNameError.Text = GlassSettingsResources.Get("FilePicker_SaveInvalidName");
+                var wasVisible = SaveFileNameError.Visibility == Visibility.Visible;
+                SaveFileNameError.Visibility = Visibility.Visible;
+                if (!wasVisible && _lastDialogHeight > 0)
+                    ApplyDialogHeightConstraint(_lastDialogHeight);
+                SaveFileNameBox.Focus(FocusState.Programmatic);
                 return;
-
+            }
+            _confirmedSavePath = target;
+            _saveConfirmed = true;
+            PersistCurrentDirectory();
             _dialogContext.ClosePrimary();
             return;
         }
 
+        if (_foldersOnly)
+        {
+            if (GetSelectedFolderPath() is not null)
+                _dialogContext.ClosePrimary();
+            return;
+        }
         if (GetSelectedFilePaths().Count == 0)
             return;
-
         PersistCurrentDirectory();
         _dialogContext.ClosePrimary();
+    }
+
+    private void SaveFileNameBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        var wasVisible = SaveFileNameError.Visibility == Visibility.Visible;
+        SaveFileNameError.Visibility = !string.IsNullOrWhiteSpace(SaveFileNameBox.Text) && GetSaveFilePath() is null
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (SaveFileNameError.Visibility == Visibility.Visible)
+            SaveFileNameError.Text = GlassSettingsResources.Get("FilePicker_SaveInvalidName");
+        if (wasVisible != (SaveFileNameError.Visibility == Visibility.Visible) && _lastDialogHeight > 0)
+            ApplyDialogHeightConstraint(_lastDialogHeight);
+        UpdatePrimaryEnabled();
+    }
+
+    private void SaveFileNameBox_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter)
+            return;
+        e.Handled = true;
+        ConfirmSelection();
     }
 
     private void FolderTreeView_OnSelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
@@ -1712,7 +1804,7 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             ? ExecutableFilePickerTreeHelper.TryGetDefaultQuickAccessPath(quickAccess)
             : null;
 
-        path ??= ExecutableFilePickerCatalog.GetInitialDirectory();
+        path ??= _saveMode ? ExecutableFilePickerCatalog.GetDefaultDirectory() : ExecutableFilePickerCatalog.GetInitialDirectory();
         await NavigateListAsync(path, syncTree: true).ConfigureAwait(true);
     }
 
@@ -1759,11 +1851,24 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
     private async void CloseSearchButton_OnClick(object sender, RoutedEventArgs e) =>
         await CloseSearchPageAsync().ConfigureAwait(true);
 
-    private void FileListView_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        UpdatePrimaryEnabled();
-
-    private void FileListView_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    private void FileListView_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_saveMode && FileListView.SelectedItem is ExecutableFilePickerItem { IsFolder: false } selected)
+            SaveFileNameBox.Text = selected.Name;
+        UpdatePrimaryEnabled();
+    }
+
+    private async void FileListView_OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter && FileListView.SelectedItem is ExecutableFilePickerItem item)
+        {
+            e.Handled = true;
+            if (item.IsFolder)
+                await NavigateListAsync(item.FullPath, syncTree: true).ConfigureAwait(true);
+            else
+                ConfirmSelection();
+            return;
+        }
         if (AllowMultipleSelection && e.Key == VirtualKey.A
             && (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
                 & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0)
@@ -1798,6 +1903,13 @@ public sealed partial class ExecutableFilePickerPanel : UserControl, IHostedDial
             return;
 
         _selected = item;
+        if (_saveMode)
+        {
+            SaveFileNameBox.Text = item.Name;
+            ConfirmSelection();
+            return;
+        }
+        PersistCurrentDirectory();
         _dialogContext.ClosePrimary();
     }
 

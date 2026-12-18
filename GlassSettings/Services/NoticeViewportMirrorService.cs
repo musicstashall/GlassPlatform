@@ -91,10 +91,10 @@ internal static class NoticeViewportMirrorService
     private static PointerEventHandler? _scrollWheelHandler;
     private static PointerEventHandler? _windowWheelHandler;
 
-    /// <summary>Подпись показанного зеркала (включая SaveEnabled); пустая — скрыто.</summary>
+    /// <summary>Подпись показанного зеркала (включая SaveEnabled и ActionEnabled); пустая — скрыто.</summary>
     private static string _shownSignature = string.Empty;
 
-    /// <summary>Подпись содержимого без SaveEnabled — diff только кнопки «Сохранить».</summary>
+    /// <summary>Подпись содержимого без SaveEnabled/ActionEnabled — diff только состояния кнопок.</summary>
     private static string _shownContentSignature = string.Empty;
 
     public static bool IsMirrorActive => _mirrorActive;
@@ -744,8 +744,7 @@ internal static class NoticeViewportMirrorService
                 {
                     if (!string.Equals(_shownSignature, signature, StringComparison.Ordinal))
                     {
-                        var saveEnabled = specs.Count > 0 && specs[0].SaveEnabled;
-                        App.ShellWindow?.SyncTopNoticeMirrorSaveEnabled(saveEnabled);
+                        App.ShellWindow?.SyncTopNoticeMirrorStates(specs);
                         SetShownSignatures(signature, specs);
                     }
                 }
@@ -936,7 +935,7 @@ internal static class NoticeViewportMirrorService
             var actionText = strip.ShowActionButton
                 ? strip.ActionButtonText ?? string.Empty
                 : string.Empty;
-            var key = $"{(int)strip.Severity}|{strip.ShowSaveButton}|{strip.ShowActionButton}|{actionText}|{strip.Message}";
+            var key = $"{(int)strip.Severity}|{strip.ShowSaveButton}|{strip.ShowActionButton}|{actionText}|{strip.IsActionEnabled}|{strip.AllowMirrorDismiss}|{strip.Message}";
             if (!seen.Add(key))
                 continue;
 
@@ -947,17 +946,19 @@ internal static class NoticeViewportMirrorService
                 strip.IsSaveEnabled,
                 strip,
                 strip.ShowActionButton,
-                strip.ActionButtonText));
+                strip.ActionButtonText,
+                strip.IsActionEnabled,
+                strip.AllowMirrorDismiss));
         }
 
         return specs;
     }
 
     private static string BuildSignature(IReadOnlyList<TopNoticeMirrorStripSpec> specs) =>
-        string.Join("\u2063", specs.Select(s => $"{(int)s.Severity}|{s.ShowSave}|{s.ShowAction}|{s.SaveEnabled}|{s.ActionText}|{s.Message}"));
+        string.Join("\u2063", specs.Select(s => $"{(int)s.Severity}|{s.ShowSave}|{s.ShowAction}|{s.SaveEnabled}|{s.ActionText}|{s.ActionEnabled}|{s.AllowDismiss}|{s.Message}"));
 
     private static string BuildContentSignature(IReadOnlyList<TopNoticeMirrorStripSpec> specs) =>
-        string.Join("\u2063", specs.Select(s => $"{(int)s.Severity}|{s.ShowSave}|{s.ShowAction}|{s.ActionText}|{s.Message}"));
+        string.Join("\u2063", specs.Select(s => $"{(int)s.Severity}|{s.ShowSave}|{s.ShowAction}|{s.ActionText}|{s.AllowDismiss}|{s.Message}"));
 
     private static void SetShownSignatures(string signature, IReadOnlyList<TopNoticeMirrorStripSpec> specs)
     {

@@ -30,12 +30,27 @@ public static partial class GlassSettingsRegistry
 
     public static void WriteCrashReportEnabled(bool enabled)
     {
+        if (enabled)
+        {
+            // Persist missing defaults for the native auto-report watcher as well.
+            // An explicit user choice (including false) is never overwritten.
+            foreach (var value in new[]
+            {
+                CrashReportAllowWinDbgDownloadValue, CrashReportAllowSymbolDownloadValue, CrashReportAutoGenerateValue,
+                CrashReportIncludeSystemInfoValue, CrashReportIncludeModulesValue, CrashReportIncludeExtendedContextValue,
+                CrashReportRedactUserPathsValue,
+            })
+            {
+                if (!GlassRegistry.ReadDword(SubKey, value).HasValue)
+                    WriteBool(value, true);
+            }
+        }
         WriteBool(CrashReportEnabledValue, enabled);
         CrashReportSettingsChanged?.Invoke(null, EventArgs.Empty);
     }
 
     public static bool ReadCrashReportAllowWinDbgDownload(bool defaultValue = false) =>
-        ReadBool(CrashReportAllowWinDbgDownloadValue, defaultValue);
+        ReadBool(CrashReportAllowWinDbgDownloadValue, ReadCrashReportEnabled() || defaultValue);
 
     public static void WriteCrashReportAllowWinDbgDownload(bool allowed)
     {
@@ -44,7 +59,7 @@ public static partial class GlassSettingsRegistry
     }
 
     public static bool ReadCrashReportAllowSymbolDownload(bool defaultValue = false) =>
-        ReadBool(CrashReportAllowSymbolDownloadValue, defaultValue);
+        ReadBool(CrashReportAllowSymbolDownloadValue, ReadCrashReportEnabled() || defaultValue);
 
     public static void WriteCrashReportAllowSymbolDownload(bool allowed)
     {
@@ -53,7 +68,7 @@ public static partial class GlassSettingsRegistry
     }
 
     public static bool ReadCrashReportAutoGenerate(bool defaultValue = false) =>
-        ReadBool(CrashReportAutoGenerateValue, defaultValue);
+        ReadBool(CrashReportAutoGenerateValue, ReadCrashReportEnabled() || defaultValue);
 
     public static void WriteCrashReportAutoGenerate(bool enabled)
     {

@@ -123,6 +123,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid
             x:Name="NavigationBarControlGrid"
@@ -523,6 +524,21 @@
                     </TreeView>
                 </Border>
             </Grid>
+        </Grid>
+        <Grid x:Name="SaveFileNameRow" Grid.Row="3" Margin="24,8,24,0" RowSpacing="4" ColumnSpacing="12" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="SaveFileNameLabel" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center" />
+            <TextBox x:Name="SaveFileNameBox" Grid.Row="0" Grid.Column="1" MinWidth="0" MaxLength="255"
+                     TextChanged="SaveFileNameBox_OnTextChanged" KeyDown="SaveFileNameBox_OnKeyDown" />
+            <TextBlock x:Name="SaveFileNameError" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap"
+                       Foreground="{ThemeResource SystemFillColorCautionBrush}" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </UserControl>

@@ -46,7 +46,7 @@ At most **3 visible instances per page**. Slot colors: Green (Success without bu
 
 **Green informational notices** are always **MirrorOnly** (`Visibility=Collapsed` on the strip) on hub/detail/Processes/Overview/ExternalSync. No viewport check; one-shot only, not restored on navigation. First user activity after a 600 ms grace period (scroll, wheel, click) or closing the mirror retracts Green. On Overview, the same dismiss can reveal the left footer. See [informational Success notices](#informational-success-notices).
 
-**Overview:** Green is MirrorOnly; Yellow and OpenGlass updates are pinned in `HomeNoticeHost`. An update does not replace Yellow. The pinned mirror anchor is `HomeNoticeViewportAnchor`, below the strips.
+**Overview:** Green is MirrorOnly; Yellow and action warnings/updates are pinned in `HomeNoticeHost`. An action notice does not replace Yellow. The pinned mirror anchor is `HomeNoticeViewportAnchor`, below the strips.
 
 ---
 
@@ -61,8 +61,8 @@ At most **3 visible instances per page**. Slot colors: Green (Success without bu
 - Severity colors the **whole strip background**, not only its border: `SettingsUnsavedNoticeStrip.ApplySeverityChrome()`.
 - The unsaved-settings session notice is always **Warning**, not Error (`SettingsSessionNoticeBar` on detail/hub; `HomePage.ShowSessionNotice` on Overview).
 - Save uses `GlassSettingsNoticeSaveButtonStyle`, immediately after the text with a **20 px** gap.
-- Optional action button uses the same slot/style as Save: `ShowActionButton`, `ActionButtonText`, and `ActionRequested`. Default release-download label is `Notice_Download`. The mirror forwards clicks through `NotifyActionRequested()`.
-- Close uses `SubtleButtonStyle` and `Dialog_Close` tooltip. In the mirror (`FloatingOverlayChrome`), hover uses `ControlFillColorSecondaryBrush`.
+- Optional action button uses the same slot/style as Save: `ShowActionButton`, `ActionButtonText`, and `ActionRequested`. `IsActionEnabled` controls the source and its mirror without restarting the animation. Default release-download label is `Notice_Download`. The mirror forwards clicks through `NotifyActionRequested()`.
+- Close uses `SubtleButtonStyle` and `Dialog_Close` tooltip. `AllowDismiss` controls the normal strip; `AllowMirrorDismiss` defaults to `true` so a pinned mirror can dismiss only its epoch independently. A feature that is explicitly non-dismissible may opt out of the mirror close button as well. In the mirror (`FloatingOverlayChrome`), hover uses `ControlFillColorSecondaryBrush`.
 - Hosted dialogs are separate; see [hosted dialogs](GlassSettings-hosted-dialog.md).
 
 ## Animation timings
@@ -86,7 +86,7 @@ At most **3 visible instances per page**. Slot colors: Green (Success without bu
 | **Session** | Unsaved / save success | Success replaces unsaved, as before |
 | **ExternalSync** | Green MirrorOnly notice for external DWM sync | Show only at sync commit; do not restore on entry; `ClearPending` on navigation |
 | Policy | OpenGlass ↔ Root unsaved flow | Removed; session notice only |
-| **Action** | Operation success/error; OpenGlass update available | One action notice; “Download” through `ShowActionNoticeAsync(..., actionButtonText)` |
+| **Action** | Operation success/error; update or WinDbg warning | One action notice; “Download” or another action through `ShowActionNoticeAsync(..., actionButtonText)` |
 
 Different slots stack vertically above page content.
 
@@ -150,7 +150,7 @@ Examples: “Settings saved”; external DWM sync; startup Green on Overview; Pr
 |---|---|---|
 | `SessionNoticeStrip` | **MirrorOnly** (Green) | One-shot customization notice |
 | `UnsavedNoticeStrip` | Pinned (`DisableInformationalMirror`) | Unsaved settings + Save |
-| `UpdateNoticeStrip` | Pinned | New OpenGlass version |
+| `UpdateNoticeStrip` | Pinned | Update or WinDbg action warning; does not replace Yellow |
 
 Coordinator: [`RefreshHomeAsync`](../../GlassSettings/Services/SettingsNoticeCoordinator.cs). Pinned mirror anchor: `HomeNoticeViewportAnchor` (1 px below strips, not the whole `HomeNoticeHost`).
 
@@ -187,7 +187,7 @@ Shared by pages using `SettingsPageNoticeStack` and legacy strips (`HomePage`, `
 - Activity dismisses the current pinned lifecycle ID (`_dismissedPinnedMirrorEpochId`). A new mutation calls `NotifyNewPinnedNoticeEpoch` and allows viewport policy to show a new mirror.
 - Closing the pinned mirror calls `HideMirrorImmediate(manualDismissForPage: true)`: hide the host without slide-out and dismiss that epoch; do not close the normal strip. Closing Green calls `CompleteInformationalDismissFromMirrorAsync` (1000 ms SlideUpOut) then retracts it / reveals Overview's left footer.
 
-All shell strips use one shared page anchor (`ViewportAnchor` below the stack) and one shell `ScrollViewer`. Legacy Home/Processes use `PresentAsync` with their own anchor; after `OnNavigatedTo` and external policy mutation (OpenGlass), call `ReattachLegacyAsync(scroll, anchor)`. Pinned legacy mirrors follow `HomeNoticeHost` order (Yellow → update); Overview Green is a separate informational epoch.
+All shell strips use one shared page anchor (`ViewportAnchor` below the stack) and one shell `ScrollViewer`. Legacy Home/Processes use `PresentAsync` with their own anchor; after `OnNavigatedTo` and external policy mutation (OpenGlass), call `ReattachLegacyAsync(scroll, anchor)`. Pinned legacy mirrors follow `HomeNoticeHost` order (Yellow → update); Overview Green is a separate informational epoch. The WinDbg warning uses these canonical action slots and opts out of close buttons on both source and mirror; see [crash reports](GlassSettings-crash-reports.md#windbg-and-progress).
 
 OpenGlass update notice is coordinated by [`ProductUpdateCoordinator`](../../GlassSettings/Services/ProductUpdateCoordinator.cs), severity **Warning** (yellow). Closing it stores `OpenGlassUpdateNoticeDismissedVersion` and suppresses it until `PendingVersion` changes. The Subsystems card and OpenGlass spoiler on System (third subtitle) continue showing a dot/link while `PendingUrl` exists, regardless of notice dismissal. Show shell notice after `NavFrame.Navigated` (defer to `Loaded`) so `OnPageNavigated` does not clear it. Its action launches a verified cached Setup in maintenance mode; Settings does not install OpenGlass itself.
 

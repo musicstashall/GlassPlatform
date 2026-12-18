@@ -1,10 +1,12 @@
+using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using GlassSettings.Controls;
 using GlassSettings.Core.Registry;
 using GlassSettings.Strings;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -22,6 +24,8 @@ internal static class CrashDumpReportDialogService
     private const double AnalyzingDialogMaxWidth = 500;
     private const double ReportReadyDialogMaxWidth = 680;
     private const double DialogMaxHeight = 680;
+    private const int CompletionDwellMs = 450;
+    private const int UnknownTransferMarkerPercent = 35;
 
     private static bool _isShowing;
 
@@ -61,6 +65,7 @@ internal static class CrashDumpReportDialogService
         using var dialogCts = new CancellationTokenSource();
         CancellationTokenSource? runCts = null;
         HostedDialogHostContext? hostContext = null;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer? elapsedTimer = null;
 
         var isExistingMode = existingReportEntry is not null;
         string? activeReportPath = existingReportEntry?.FullPath;
@@ -70,6 +75,7 @@ internal static class CrashDumpReportDialogService
         var hasUnsavedEdits = false;
 
         string? pendingFeedbackAttachmentPath = null;
+        string? pendingFeedbackReportPath = null;
         CrashDumpReportSummary? pendingFeedbackSummary = null;
 
         try
@@ -82,19 +88,218 @@ internal static class CrashDumpReportDialogService
                 Spacing = 8,
                 Visibility = isExistingMode ? Visibility.Collapsed : Visibility.Visible,
             };
+            var progressHeader = new Grid { ColumnSpacing = 12 };
+            progressHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            progressHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var progressText = new TextBlock
             {
-                Text = string.Format(
-                    CultureInfo.CurrentCulture,
-                    GlassSettingsResources.Get("CrashReportDialog_Analyzing"),
-                    titleFileName),
-                Style = (Style)Application.Current.Resources["BodyTextBlockStyle"],
-                TextWrapping = TextWrapping.Wrap,
+                Text = GlassSettingsResources.Get("CrashReportDialog_Analyzing"),
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
             };
-            var progressBar = new ProgressBar { IsIndeterminate = true };
-            progressPanel.Children.Add(progressText);
+            var progressElapsed = new TextBlock { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"), TextAlignment = TextAlignment.Right,
+                Text = string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("CrashReportDialog_Elapsed"), "00:00") };
+            Grid.SetColumn(progressElapsed, 1);
+            progressHeader.Children.Add(progressText);
+            progressHeader.Children.Add(progressElapsed);
+
+            var progressMetrics = new Grid { ColumnSpacing = 12 };
+            progressMetrics.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            progressMetrics.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var progressStage = new TextBlock { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            var progressPercent = new TextBlock { Text = "0%", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextAlignment = TextAlignment.Right };
+            Grid.SetColumn(progressPercent, 1);
+            progressMetrics.Children.Add(progressStage);
+            progressMetrics.Children.Add(progressPercent);
+            // WinUI binds the template's inner Grid.Height to MinHeight; zero hides both track and fill.
+            var progressForeground = AppThemeVisualResolver.ResolveThemeResourceBrush("AccentFillColorDefaultBrush")
+                ?? AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
+            var progressBackground = AppThemeVisualResolver.ResolveThemeResourceBrush("ControlStrongStrokeColorDefaultBrush")
+                ?? new SolidColorBrush(AppThemeVisualResolver.ResolveIsDarkMode()
+                    ? Windows.UI.Color.FromArgb(0x8B, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x72, 0, 0, 0));
+            var progressBar = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, IsIndeterminate = false,
+                Height = 4, MinHeight = 4, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Foreground = progressForeground, Background = progressBackground };
+            AutomationProperties.SetName(progressBar, GlassSettingsResources.Get("CrashReportDialog_Progress"));
+
+            var operation = new Grid { ColumnSpacing = 8, MinHeight = 34, Margin = new Thickness(0, 4, 0, 4) };
+            operation.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            operation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            operation.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var operationIcon = new FontIcon { Glyph = "\uE9D9", FontSize = 18, Width = 22, Height = 22,
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetAccessibilityView(operationIcon, AccessibilityView.Raw);
+            Grid.SetColumn(operationIcon, 0);
+            operation.Children.Add(operationIcon);
+            var progressDetail = new TextBlock { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+                VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetLiveSetting(progressDetail, AutomationLiveSetting.Polite);
+            Grid.SetColumn(progressDetail, 1);
+            operation.Children.Add(progressDetail);
+
+            var transferPanel = new StackPanel { Spacing = 1, MinWidth = 68, MaxWidth = 125,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            var transferPercent = new TextBlock { Text = "—", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = AppThemeVisualResolver.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"), HorizontalAlignment = HorizontalAlignment.Right };
+            var transferBar = new ProgressBar { Minimum = 0, Maximum = 100, IsIndeterminate = false,
+                Width = 52, MinWidth = 0, Height = 3, MinHeight = 3, HorizontalAlignment = HorizontalAlignment.Right,
+                Foreground = progressForeground, Background = progressBackground };
+            AutomationProperties.SetName(transferBar, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferTitle"));
+            var transferBytes = new TextBlock { FontSize = 9, Foreground = AppThemeVisualResolver.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Right, MaxWidth = 125 };
+            transferPanel.Children.Add(transferPercent);
+            transferPanel.Children.Add(transferBar);
+            transferPanel.Children.Add(transferBytes);
+            Grid.SetColumn(transferPanel, 2);
+            operation.Children.Add(transferPanel);
+
+            var steps = new CrashDumpAnalysisSteps();
+            progressPanel.Children.Add(progressHeader);
+            progressPanel.Children.Add(progressMetrics);
             progressPanel.Children.Add(progressBar);
+            progressPanel.Children.Add(operation);
+            progressPanel.Children.Add(steps);
             topStack.Children.Add(progressPanel);
+            var elapsedWatch = new Stopwatch();
+            elapsedTimer = App.ShellWindow.DispatcherQueue.CreateTimer();
+            elapsedTimer.Interval = TimeSpan.FromSeconds(1);
+            elapsedTimer.IsRepeating = true;
+            elapsedTimer.Tick += (_, _) => progressElapsed.Text = string.Format(CultureInfo.CurrentCulture,
+                GlassSettingsResources.Get("CrashReportDialog_Elapsed"), elapsedWatch.Elapsed.ToString(@"mm\:ss"));
+            var lastProgress = -1;
+            CrashDumpAnalysisStage? lastStage = null;
+            string? transferName = null;
+            int? transferPercentValue = null;
+            long? transferBytesValue = null;
+            long? transferTotalValue = null;
+
+            void ResetTransfer()
+            {
+                transferName = null;
+                transferPercentValue = null;
+                transferBytesValue = null;
+                transferTotalValue = null;
+                transferPanel.Visibility = Visibility.Collapsed;
+                transferPercent.Text = "—";
+                transferBar.Value = 0;
+                transferBar.IsIndeterminate = false;
+                transferBytes.Text = string.Empty;
+                GlassSettingsToolTipService.SetToolTip(transferPanel, null);
+                AutomationProperties.SetName(transferPanel, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferTitle"));
+            }
+
+            void UpdateProgress(CrashDumpAnalysisProgress progress)
+            {
+                if (dialogCts.IsCancellationRequested || lastStage.HasValue && progress.Stage < lastStage.Value)
+                    return;
+                var stageChanged = lastStage != progress.Stage;
+                if (stageChanged)
+                    ResetTransfer();
+                lastStage = progress.Stage;
+                lastProgress = Math.Max(lastProgress, Math.Clamp(progress.Percent, 0, 100));
+                progressBar.Value = lastProgress;
+                progressPercent.Text = lastProgress.ToString(CultureInfo.InvariantCulture) + "%";
+                var stageText = GlassSettingsResources.Get(progress.ResourceKey);
+                if (stageChanged)
+                {
+                    var stageCount = string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("CrashReportDialog_StageCount"),
+                        progress.StepNumber, CrashDumpAnalysisStepTracker.Count);
+                    progressStage.Text = stageCount;
+                    AutomationProperties.SetName(progressStage, $"{stageCount} · {stageText}");
+                    GlassSettingsToolTipService.SetToolTip(progressStage, stageText);
+                }
+                var detail = string.IsNullOrWhiteSpace(progress.Detail) ? stageText
+                    : CrashDumpAnalysisProgress.IsDetailResource(progress.Detail)
+                        ? string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get(progress.Detail), progress.Argument ?? string.Empty).Trim()
+                        : progress.Detail ?? stageText;
+                if (string.IsNullOrWhiteSpace(detail))
+                    detail = stageText;
+                if (progressDetail.Text != detail)
+                {
+                    progressDetail.Text = detail;
+                    GlassSettingsToolTipService.SetToolTip(progressDetail, detail);
+                }
+                steps.Update(progress);
+
+                var transferWasVisible = transferPanel.Visibility == Visibility.Visible;
+                if (progress.TransferActive is false)
+                    ResetTransfer();
+                else if (progress.TransferActive is true)
+                {
+                    if (progress.Argument is not null && !string.Equals(transferName, progress.Argument, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (transferName is not null)
+                        {
+                            transferPercentValue = null;
+                            transferBytesValue = null;
+                            transferTotalValue = null;
+                        }
+                        transferName = progress.Argument;
+                    }
+                    if (progress.TransferPercent.HasValue)
+                        transferPercentValue = Math.Clamp(progress.TransferPercent.Value, 0, 100);
+                    if (progress.TransferBytes.HasValue)
+                        transferBytesValue = progress.TransferBytes.Value;
+                    if (progress.TransferTotal.HasValue)
+                        transferTotalValue = progress.TransferTotal.Value;
+                    if (!transferPercentValue.HasValue && transferBytesValue.HasValue && transferTotalValue is > 0)
+                        transferPercentValue = CrashDumpSymbolProgress.Percent(transferBytesValue.Value, transferTotalValue.Value);
+                    transferPanel.Visibility = Visibility.Visible;
+                    transferBar.IsIndeterminate = !transferPercentValue.HasValue && ExpanderBodyTransition.ShouldAnimate();
+                    // A fixed marker keeps unknown-size transfers visible when animations are disabled; text still says unknown.
+                    transferBar.Value = transferPercentValue ?? (transferBar.IsIndeterminate ? 0 : UnknownTransferMarkerPercent);
+                    transferPercent.Text = transferPercentValue.HasValue ? $"{transferPercentValue.Value}%" : "—";
+                    var unknown = GlassSettingsResources.Get("CrashReportDialog_SymbolTransferUnknown");
+                    var transferInfo = transferBytesValue.HasValue && transferTotalValue.HasValue
+                        ? string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferBytes"),
+                            CrashDumpSymbolProgress.FormatBytes(transferBytesValue.Value), CrashDumpSymbolProgress.FormatBytes(transferTotalValue.Value))
+                        : transferBytesValue.HasValue
+                            ? string.Format(CultureInfo.CurrentCulture, GlassSettingsResources.Get("CrashReportDialog_SymbolTransferBytesOnly"),
+                                CrashDumpSymbolProgress.FormatBytes(transferBytesValue.Value))
+                                + " · " + GlassSettingsResources.Get(transferPercentValue.HasValue ? "CrashReportDialog_SymbolTransferPercentOnly"
+                                    : "CrashReportDialog_SymbolTransferUnknown")
+                            : GlassSettingsResources.Get(transferPercentValue.HasValue ? "CrashReportDialog_SymbolTransferPercentOnly"
+                                : "CrashReportDialog_SymbolTransferWaiting");
+                    transferBytes.Text = transferBytesValue.HasValue && transferTotalValue.HasValue ? transferInfo
+                        : transferBytesValue.HasValue ? string.Format(CultureInfo.CurrentCulture,
+                            GlassSettingsResources.Get("CrashReportDialog_SymbolTransferBytesOnly"), CrashDumpSymbolProgress.FormatBytes(transferBytesValue.Value))
+                        : unknown;
+                    GlassSettingsToolTipService.SetToolTip(transferPanel, transferInfo);
+                    var transferTitle = GlassSettingsResources.Get("CrashReportDialog_SymbolTransferTitle");
+                    AutomationProperties.SetName(transferPanel, transferPercentValue.HasValue
+                        ? $"{transferTitle} · {transferPercentValue.Value}% · {transferInfo}" : $"{transferTitle} · {transferInfo}");
+                }
+
+                var transferVisible = transferPanel.Visibility == Visibility.Visible;
+                operationIcon.Glyph = progress.Stage == CrashDumpAnalysisStage.Complete ? "\uE73E"
+                    : transferVisible ? "\uE896" : "\uE9D9";
+                operationIcon.Foreground = AppThemeVisualResolver.ResolveThemeBrush(progress.Stage == CrashDumpAnalysisStage.Complete
+                    ? "SystemFillColorSuccessBrush" : transferVisible && !transferPercentValue.HasValue && !transferBytesValue.HasValue
+                        ? "TextFillColorTertiaryBrush" : "AccentTextFillColorPrimaryBrush");
+                if (stageChanged || transferWasVisible != transferVisible)
+                {
+                    progressPanel.InvalidateMeasure();
+                    hostContext?.RequestBoundsRefresh();
+                    HostedDialogService.RefreshDialogClip();
+                }
+                if (progress.Stage == CrashDumpAnalysisStage.Complete)
+                {
+                    elapsedWatch.Stop();
+                    elapsedTimer?.Stop();
+                    progressElapsed.Text = string.Format(CultureInfo.CurrentCulture,
+                        GlassSettingsResources.Get("CrashReportDialog_Elapsed"), elapsedWatch.Elapsed.ToString(@"mm\:ss"));
+                }
+            }
 
             // Сообщение об ошибке / сохранении
             var infoBar = new InfoBar
@@ -183,7 +388,7 @@ internal static class CrashDumpReportDialogService
             {
                 if (suppressTextChanged)
                     return;
-                currentReport = previewBox.Text ?? string.Empty;
+                currentReport = CrashDumpReportService.NormalizeLineEndings(previewBox.Text ?? string.Empty);
                 hasUnsavedEdits = true;
                 var hasText = !string.IsNullOrEmpty(currentReport);
                 copyButton.IsEnabled = hasText;
@@ -226,7 +431,29 @@ internal static class CrashDumpReportDialogService
                 summaryProcessVal.Text = summary.ProcessDisplay;
                 summaryExceptionVal.Text = summary.ExceptionDisplay;
                 summaryModuleVal.Text = summary.FaultingModuleDisplay;
-                summaryOwnerVal.Text = summary.LikelyOwner;
+                summaryOwnerVal.Text = summary.Attribution?.Summary ?? summary.LikelyOwner;
+                if (summary.Attribution is { } attribution)
+                {
+                    if (attribution.GlassParticipation == "NotObserved" && attribution.GlassPresence == "Absent" &&
+                        attribution.StackNegativeEvidenceEligible == "Yes")
+                        ShowInfo(InfoBarSeverity.Success,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassNotObservedMessage"));
+                    else if (attribution.GlassAtExceptionAddress == "Yes" &&
+                        attribution.ExceptionContext == "Verified" && attribution.EvidenceConflict == "NoneDetected")
+                        ShowInfo(InfoBarSeverity.Error,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassDirectTitle"),
+                            string.Format(CultureInfo.CurrentCulture,
+                                GlassSettingsResources.Get("CrashReportDialog_GlassDirectMessage"), attribution.ExceptionOriginModule));
+                    else if (attribution.GlassParticipation == "Observed")
+                        ShowInfo(InfoBarSeverity.Warning,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassObservedMessage"));
+                    else if (attribution.GlassParticipation == "Unknown" || attribution.GlassPresence != "Absent")
+                        ShowInfo(InfoBarSeverity.Warning,
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownTitle"),
+                            GlassSettingsResources.Get("CrashReportDialog_GlassUnknownMessage"));
+                }
                 summaryEngineVal.Text = string.IsNullOrWhiteSpace(summary.SymbolMode) || summary.SymbolMode == "—"
                     ? summary.Engine
                     : $"{summary.Engine} · {summary.SymbolMode}";
@@ -235,7 +462,7 @@ internal static class CrashDumpReportDialogService
 
             void SetReportContent(string text, CrashDumpReportSummary? summary)
             {
-                currentReport = text;
+                currentReport = CrashDumpReportService.NormalizeLineEndings(text);
                 hasUnsavedEdits = false;
                 ApplySummary(summary);
                 suppressTextChanged = true;
@@ -308,6 +535,15 @@ internal static class CrashDumpReportDialogService
                 actionsBar.Visibility = Visibility.Collapsed;
                 previewHost.Visibility = Visibility.Collapsed;
                 progressPanel.Visibility = Visibility.Visible;
+                steps.Reset();
+                lastProgress = -1;
+                lastStage = null;
+                ResetTransfer();
+                elapsedWatch.Restart();
+                elapsedTimer?.Start();
+                progressElapsed.Text = string.Format(CultureInfo.CurrentCulture,
+                    GlassSettingsResources.Get("CrashReportDialog_Elapsed"), "00:00");
+                UpdateProgress(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Worker));
                 copyButton.IsEnabled = false;
                 saveButton.IsEnabled = false;
                 sendButton.IsEnabled = false;
@@ -322,10 +558,26 @@ internal static class CrashDumpReportDialogService
                     sourceDumpPath,
                     options,
                     statusProgress: null,
-                    ct).ConfigureAwait(true);
+                    cancellationToken: ct,
+                    analysisProgress: new Progress<CrashDumpAnalysisProgress>(value =>
+                    {
+                        if (!ct.IsCancellationRequested && runCts?.Token == ct)
+                            UpdateProgress(value);
+                    })).ConfigureAwait(true);
 
+                elapsedTimer?.Stop();
+                elapsedWatch.Stop();
                 if (ct.IsCancellationRequested || dialogCts.IsCancellationRequested)
                     return;
+
+                if (result.Succeeded)
+                {
+                    UpdateProgress(CrashDumpAnalysisProgress.For(CrashDumpAnalysisStage.Complete));
+                    try { await Task.Delay(CompletionDwellMs, ct).ConfigureAwait(true); }
+                    catch (OperationCanceledException) { return; }
+                    if (ct.IsCancellationRequested || dialogCts.IsCancellationRequested)
+                        return;
+                }
 
                 progressPanel.Visibility = Visibility.Collapsed;
                 actionsBar.Visibility = Visibility.Visible;
@@ -341,8 +593,30 @@ internal static class CrashDumpReportDialogService
                     return;
                 }
 
+                if (IsConfidentlyUnrelatedToGlass(result.Summary?.Attribution))
+                {
+                    currentReport = string.Empty;
+                    currentSummary = result.Summary;
+                    previewHost.Visibility = Visibility.Collapsed;
+                    summaryCard.Visibility = Visibility.Collapsed;
+                    actionsBar.Visibility = Visibility.Collapsed;
+                    copyButton.IsEnabled = false;
+                    saveButton.IsEnabled = false;
+                    sendButton.IsEnabled = false;
+                    hostContext?.SetPrimaryText(GlassSettingsResources.Get("Dialog_Close"));
+                    ShowInfo(InfoBarSeverity.Success,
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedTitle"),
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedMessage"));
+                    return;
+                }
+
                 SetReportContent(result.ReportText, result.Summary);
             }
+
+            static bool IsConfidentlyUnrelatedToGlass(CrashAttribution? attribution) =>
+                attribution is { GlassPresence: "Absent", GlassParticipation: "NotObserved",
+                    StackNegativeEvidenceEligible: "Yes", EvidenceConflict: "NoneDetected" } &&
+                attribution.FailureClassification is "WindowsComponent" or "HostApplication" or "ThirdPartyModule" or "ExternalUnresolved";
 
             string ResolveDefaultReportPath() =>
                 !string.IsNullOrWhiteSpace(activeReportPath)
@@ -355,16 +629,10 @@ internal static class CrashDumpReportDialogService
             {
                 try
                 {
-                    var dir = Path.GetDirectoryName(targetPath);
-                    if (!string.IsNullOrWhiteSpace(dir))
-                        Directory.CreateDirectory(dir);
+                    await CrashDumpReportService.WriteReportFileAtomicAsync(targetPath, currentReport, dialogCts.Token)
+                        .ConfigureAwait(true);
 
-                    await File.WriteAllTextAsync(
-                        targetPath,
-                        currentReport,
-                        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-                        dialogCts.Token).ConfigureAwait(true);
-
+                    CrashDumpReportService.TryRemoveLegacyCompanion(targetPath);
                     activeReportPath = targetPath;
                     hasUnsavedEdits = false;
                     if (showSavedNotice)
@@ -394,24 +662,12 @@ internal static class CrashDumpReportDialogService
                 if (string.IsNullOrEmpty(currentReport))
                     return;
 
-                string? targetPath;
-                if (isExistingMode && !string.IsNullOrWhiteSpace(activeReportPath))
-                {
-                    targetPath = activeReportPath;
-                }
-                else
-                {
-                    var defaultPath = ResolveDefaultReportPath();
-                    var defaultDir = Path.GetDirectoryName(defaultPath);
-                    if (!string.IsNullOrWhiteSpace(defaultDir))
-                    {
-                        try { Directory.CreateDirectory(defaultDir); } catch { }
-                    }
-
-                    targetPath = TryPickSavePath(defaultPath);
-                    if (string.IsNullOrWhiteSpace(targetPath))
-                        return;
-                }
+                if (hostContext is null || App.ShellWindow is null)
+                    return;
+                var targetPath = await ExecutableFilePickerDialogService.PickSavePathAsync(
+                    hostContext, App.ShellWindow.DispatcherQueue, ResolveDefaultReportPath(), activeReportPath).ConfigureAwait(true);
+                if (string.IsNullOrWhiteSpace(targetPath))
+                    return;
 
                 _ = await WriteReportFileAsync(targetPath, showSavedNotice: true).ConfigureAwait(true);
             }
@@ -458,7 +714,9 @@ internal static class CrashDumpReportDialogService
                 if (string.IsNullOrWhiteSpace(savedPath))
                     return;
 
-                pendingFeedbackAttachmentPath = savedPath;
+                pendingFeedbackReportPath = savedPath;
+                pendingFeedbackAttachmentPath = !string.IsNullOrWhiteSpace(sourceDumpPath) && File.Exists(sourceDumpPath)
+                    ? sourceDumpPath : null;
                 pendingFeedbackSummary = currentSummary;
                 hostContext?.CloseDismissed();
             };
@@ -467,7 +725,7 @@ internal static class CrashDumpReportDialogService
 
             var spec = new HostedDialogSpec
             {
-                Title = $"{GlassSettingsResources.Get("CrashReportDialog_Title")} — {titleFileName}",
+                Title = $"{GlassSettingsResources.Get("CrashReportDialog_Title")} —\n{titleFileName}",
                 Body = HostedDialogLayout.WrapBodyWithContentPadding(bodyPanel),
                 Footer = new HostedDialogFooterSpec
                 {
@@ -496,19 +754,21 @@ internal static class CrashDumpReportDialogService
         }
         finally
         {
+            elapsedTimer?.Stop();
             try { dialogCts.Cancel(); } catch { }
             try { runCts?.Cancel(); } catch { }
             runCts?.Dispose();
             _isShowing = false;
         }
 
-        if (!string.IsNullOrWhiteSpace(pendingFeedbackAttachmentPath) &&
+        if ((!string.IsNullOrWhiteSpace(pendingFeedbackAttachmentPath) || !string.IsNullOrWhiteSpace(pendingFeedbackReportPath)) &&
             App.ShellWindow?.Content?.XamlRoot is { } xamlRoot)
         {
             await FeedbackDialogService.ShowAsync(
                 xamlRoot,
                 initialAttachmentPath: pendingFeedbackAttachmentPath,
-                crashReportSummary: pendingFeedbackSummary).ConfigureAwait(true);
+                crashReportSummary: pendingFeedbackSummary,
+                crashReportPath: pendingFeedbackReportPath).ConfigureAwait(true);
         }
     }
 
@@ -541,93 +801,4 @@ internal static class CrashDumpReportDialogService
         grid.Children.Add(val);
         return val;
     }
-
-    /// <summary>
-    /// Win32 <c>GetSaveFileNameW</c>: надёжно работает в elevated WinUI 3 процессе без ограничений WinRT FileSavePicker.
-    /// </summary>
-    private static string? TryPickSavePath(string defaultFullPath)
-    {
-        try
-        {
-            var initialDir = Path.GetDirectoryName(defaultFullPath) ?? string.Empty;
-            var initialName = Path.GetFileName(defaultFullPath);
-
-            var filterText = GlassSettingsResources.Get("CrashReportDialog_SaveFilterText");
-            var filterAll = GlassSettingsResources.Get("CrashReportDialog_SaveFilterAll");
-            var filter = $"{filterText}\0*.txt\0{filterAll}\0*.*\0\0";
-
-            const int maxChars = 1024;
-            var fileBuf = Marshal.AllocHGlobal(maxChars * sizeof(char));
-            try
-            {
-                for (var i = 0; i < maxChars; i++)
-                    Marshal.WriteInt16(fileBuf, i * 2, 0);
-
-                var nameChars = initialName.ToCharArray();
-                var copyCount = Math.Min(nameChars.Length, maxChars - 1);
-                Marshal.Copy(nameChars, 0, fileBuf, copyCount);
-
-                var hwnd = App.ShellWindow is not null
-                    ? WinRT.Interop.WindowNative.GetWindowHandle(App.ShellWindow)
-                    : IntPtr.Zero;
-
-                var ofn = new OPENFILENAMEW
-                {
-                    lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
-                    hwndOwner = hwnd,
-                    lpstrFilter = filter,
-                    nFilterIndex = 1,
-                    lpstrFile = fileBuf,
-                    nMaxFile = maxChars,
-                    lpstrInitialDir = initialDir,
-                    lpstrDefExt = "txt",
-                    Flags = 0x00000002u | 0x00000800u | 0x00000008u, // OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
-                };
-
-                if (GetSaveFileNameW(ref ofn))
-                    return Marshal.PtrToStringUni(fileBuf);
-                return null;
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(fileBuf);
-            }
-        }
-        catch
-        {
-            return defaultFullPath;
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct OPENFILENAMEW
-    {
-        public int lStructSize;
-        public IntPtr hwndOwner;
-        public IntPtr hInstance;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpstrFilter;
-        public IntPtr lpstrCustomFilter;
-        public int nMaxCustFilter;
-        public int nFilterIndex;
-        public IntPtr lpstrFile;
-        public int nMaxFile;
-        public IntPtr lpstrFileTitle;
-        public int nMaxFileTitle;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpstrInitialDir;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpstrTitle;
-        public uint Flags;
-        public short nFileOffset;
-        public short nFileExtension;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpstrDefExt;
-        public IntPtr lCustData;
-        public IntPtr lpfnHook;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpTemplateName;
-        public IntPtr pvReserved;
-        public int dwReserved;
-        public int FlagsEx;
-    }
-
-    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetSaveFileNameW(ref OPENFILENAMEW lpofn);
 }

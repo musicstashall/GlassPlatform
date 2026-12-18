@@ -6,7 +6,7 @@ Implementation: `Controls/SettingsSupportSection.xaml(.cs)`, `Services/GlassSupp
 
 ## Support section
 
-The bottom of each page has the shared **Related support** section with a 2×2 link grid: **Get help**, **Send feedback**, **Make a donation**, and **Report a problem**. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`.
+The bottom of each page has the shared **Related support** section with a 2×2 link grid: **Get help**, **Send feedback**, **Make a donation**, and **Report a problem**. “Send feedback” opens the project website. URLs and Telegram links are centralized in `GlassSupportLinks`. The Processes topic keeps its process configuration links but does not list a minidump destination; the shared **Report a problem** action remains available.
 
 The donation card loads QR images through `DonationQrCache`, caches them for 7 days under `%LOCALAPPDATA%\GlassPlatform\Cache\Donation`, and displays them in a separate window using `DonationQrTiles`. If images cannot be loaded, the website support link remains available.
 
@@ -20,7 +20,7 @@ Disabled mode is automatic when `GlassFeedbackEndpoint` is absent, or can be for
 
 - Category, description input, attachment selection/removal, and Submit are disabled. Cancel and the close button remain available.
 - The description field is excluded from Tab navigation and cannot receive focus.
-- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered `Feedback_Unavailable` text (“This feature is not implemented yet. Please contact us in the”) followed by the clickable `Feedback_TelegramChat` link (“Telegram chat”) and `Feedback_Or` + `Feedback_GitHubIssue` (“or open a GitHub issue”). When the dialog is opened from a crash report, the saved `.report.txt` from `%LOCALAPPDATA%\GlassPlatform\Reports` is automatically pre-attached as an attachment card, and clicking the GitHub link opens a pre-titled issue template without copying the report text to the clipboard.
+- A separate Grid overlays the description field; it is not a row above the field or content inside the `TextBox`. It displays the centered `Feedback_Unavailable` text (“This feature is not implemented yet. Please contact us in the”) followed by the clickable `Feedback_TelegramChat` link (“Telegram chat”) and `Feedback_Or` + `Feedback_GitHubIssue` (“or open a GitHub issue”). When the dialog is opened from a crash report, the raw `.dmp` is pre-attached when it still exists; otherwise the saved `.report.txt` is pre-attached as a fallback card. The saved report path is passed separately for the GitHub link. Clicking it opens a pre-titled issue template without copying the report text to the clipboard; the template asks for the saved text report and, when available, the raw dump; it does not request JSON. See [crash reports](GlassSettings-crash-reports.md) for save behavior and legacy companion cleanup.
 - The footer separator uses `FooterDividerFullWidth = true` (edge-to-edge without horizontal insets).
 - Disabled mode does not automatically open Telegram and does not send HTTP requests.
 

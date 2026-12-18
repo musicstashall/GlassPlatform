@@ -78,17 +78,19 @@ Crash-dump report generation and Windows Notification Center integration are opt
 |---|---|---|---|
 | `Crashes\DumpFolder` | `REG_SZ` / `REG_EXPAND_SZ` | `%LOCALAPPDATA%\GlassPlatform\Crashes` | Minidump directory override. Lookup order: `Crashes\DumpFolder` → `GlassPlatform\DumpFolder` → `HKCU\Software\Glass\CrashGuard\DumpFolder` → default path. |
 | `CrashReportEnabled` | `DWORD` | `0` | Master opt-in switch for crash report generation in `GlassSettings` and host auto-reporting (`HostCrashAutoReport`). |
-| `CrashReportAllowWinDbgDownload` | `DWORD` | `0` | Permits using installed Microsoft WinDbg (`cdb.exe`) for dump analysis. |
-| `CrashReportAllowSymbolDownload` | `DWORD` | `0` | Permits downloading Microsoft public symbols and SHA-256-verified `GlassSymbols-{x64,x86}.zip` PDB archives (matched by RSDS `GUID+Age`) into `%SystemDrive%\Symbols`. |
-| `CrashReportAutoGenerate` | `DWORD` | `0` | While `CrashReportEnabled=1`, instructs the platform host (`HostCrashAutoReport`) to automatically generate `<dump>.report.txt` in `%LOCALAPPDATA%\GlassPlatform\Reports` for new minidumps (excluding processes listed in `ignore.txt`). |
+| `CrashReportAllowWinDbgDownload` | `DWORD` | `0`; `1` when master is enabled and child is unset | Permits using installed Microsoft WinDbg (`cdb.exe`) for dump analysis. |
+| `CrashReportAllowSymbolDownload` | `DWORD` | `0`; `1` when master is enabled and child is unset | Permits downloading Microsoft public symbols and SHA-256-verified `GlassSymbols-{x64,x86}.zip` PDB archives (matched by RSDS `GUID+Age`) into `%SystemDrive%\Symbols`. |
+| `CrashReportAutoGenerate` | `DWORD` | `0`; `1` when master is enabled and child is unset | While `CrashReportEnabled=1`, instructs the platform host (`HostCrashAutoReport`) to automatically generate `<dump>.report.txt` in `%LOCALAPPDATA%\GlassPlatform\Reports` for new minidumps (excluding processes listed in `ignore.txt`). |
 | `CrashReportIncludeSystemInfo` | `DWORD` | `1` | Includes OS and installed product versions in crash reports. |
 | `CrashReportIncludeModules` | `DWORD` | `1` | Includes loaded modules and PDB RSDS identifiers in crash reports. |
-| `CrashReportIncludeExtendedContext` | `DWORD` | `1` | Includes `MINIDUMP_USER_STREAM` `0x474C0001` (`GlassCrashSnapshotV1`), unloaded modules, hook/overlay hints, `.managed.log`, and raw stack `CALL` candidates. |
+| `CrashReportIncludeExtendedContext` | `DWORD` | `1` | Includes `MINIDUMP_USER_STREAM` `0x474C0001` (`GlassCrashSnapshotV1`), CrashGuard breadcrumbs when available, unloaded modules, hook/overlay hints, `.managed.log`, and raw stack `CALL` candidates. |
 | `CrashReportRedactUserPaths` | `DWORD` | `1` | Redacts `%USERPROFILE%` and `\Users\<name>\` segments in generated reports. |
 | `WindowsNotificationsEnabled` | `DWORD` | `0` | Enables Windows Notification Center toast notifications for auto-generated crash reports and pending product updates (`GlassPlatform`, `OpenGlass`, `SecureUxTheme`), and allows `HostCrashAutoReport` to trigger background update checks according to `UpdateCheckInterval`. |
 | `GlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `GlassPlatform` version already notified via Windows toast. |
 | `OpenGlassUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `OpenGlass` update identity already notified via Windows toast. |
 | `SecureUxThemeUpdateNotifiedVersion` | `REG_SZ` | — | Last pending `SecureUxTheme` version already notified via Windows toast. |
+
+Enabling `CrashReportEnabled` in GlassSettings initializes missing child values to `1` and preserves explicit `0` and `1` values. The native host independently defaults a missing `CrashReportAutoGenerate` to `1` only when the master is enabled. Windows notifications remain a separate opt-in.
 
 For unpackaged WinUI 3 toast activation, `GlassSettings` (`WindowsNotificationService`) also registers two per-user keys under `HKCU\Software\Classes\`:
 

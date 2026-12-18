@@ -59,6 +59,8 @@ public sealed partial class HomePage : Page
     private bool _yellowRebootActive;
     private bool _saveInProgress;
     private bool _guardUpdateNoticeActive; // полоса Update показывает карантин «сторожа», не обновление
+    private bool _winDbgUpdateNoticeActive;
+    private bool _crashReportWinDbgSubscribed;
     private CancellationTokenSource? _footerRevealCts;
     private const int FooterRevealMs = 350;
     private SettingsNoticeCoordinator.HomeNoticePageHost? _noticeHost;
@@ -111,9 +113,31 @@ public sealed partial class HomePage : Page
                 await OpenGlassDwmGuardService.ReinstateAndLaunchAsync();
                 return;
             }
+            if (_winDbgUpdateNoticeActive)
+            {
+                await CrashReportWinDbgState.InstallAsync();
+                return;
+            }
             await ProductUpdateCoordinator.OpenVisibleUpdateDownloadAsync();
         };
     }
+
+    private void EnsureActionNoticeSubscriptions()
+    {
+        ProductUpdateCoordinator.PendingUpdatesChanged -= OnPendingUpdatesChanged;
+        ProductUpdateCoordinator.PendingUpdatesChanged += OnPendingUpdatesChanged;
+        if (_crashReportWinDbgSubscribed)
+            return;
+        CrashReportWinDbgState.NoticeChanged += OnCrashReportWinDbgChanged;
+        GlassSettingsRegistry.CrashReportSettingsChanged += OnCrashReportWinDbgSettingsChanged;
+        _crashReportWinDbgSubscribed = true;
+    }
+
+    private void OnCrashReportWinDbgChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() => _ = RefreshNoticesAsync());
+
+    private void OnCrashReportWinDbgSettingsChanged(object? sender, EventArgs e) =>
+        DispatcherQueue.TryEnqueue(() => _ = RefreshNoticesAsync());
 
     private void OnPendingUpdatesChanged(object? sender, EventArgs e) =>
         DispatcherQueue.TryEnqueue(() => _ = RefreshNoticesAsync(animateUpdate: true));
@@ -170,6 +194,10 @@ public sealed partial class HomePage : Page
                 _guardUpdateNoticeActive = false;
                 OpenGlassDwmGuardService.DismissNotice();
             }
+            else if (_winDbgUpdateNoticeActive)
+            {
+                return;
+            }
             else
             {
                 ProductUpdateCoordinator.DismissVisibleUpdateNotice();
@@ -188,7 +216,9 @@ public sealed partial class HomePage : Page
         HomeSessionNoticeState.SuppressAnimateForNavigation();
         HookEnvironmentWatcher();
         StartRuntimeMonitor();
+        EnsureActionNoticeSubscriptions();
         Refresh();
+        _ = CrashReportWinDbgState.RefreshAsync();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ReattachLegacyNoticeMirror);
     }
 
@@ -246,12 +276,19 @@ public sealed partial class HomePage : Page
             UnsavedNoticeStrip.CloseImmediate();
         if (UpdateNoticeStrip.IsVisuallyOpen)
             UpdateNoticeStrip.CloseImmediate();
+        SyncHomeNoticeHostGap();
         SyncSummaryFooterFromSession();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _footerRevealCts?.Cancel();
+        if (_crashReportWinDbgSubscribed)
+        {
+            CrashReportWinDbgState.NoticeChanged -= OnCrashReportWinDbgChanged;
+            GlassSettingsRegistry.CrashReportSettingsChanged -= OnCrashReportWinDbgSettingsChanged;
+            _crashReportWinDbgSubscribed = false;
+        }
         HomeSessionNoticeState.SummaryFooterRevealedChanged -= OnSummaryFooterRevealedChanged;
         UnhookEnvironmentWatcher();
         ProductUpdateCoordinator.PendingUpdatesChanged -= OnPendingUpdatesChanged;
@@ -376,7 +413,9 @@ public sealed partial class HomePage : Page
                 ColRight);
         }
         StartupPhaseTrace.Mark("home:build:end");
+        EnsureActionNoticeSubscriptions();
         Refresh();
+        _ = CrashReportWinDbgState.RefreshAsync();
         HookEnvironmentWatcher();
         ApplyOpenGlassUiVisibility();
         ApplyPlatformHomeVisibility();
@@ -1870,7 +1909,7 @@ public sealed partial class HomePage : Page
         {
             ScheduleStartupNoticeAfterShellReady();
 
-            // Update OpenGlass можно показать до green; yellow/green — только после MarkReady.
+            // Action-уведомления можно показать до green; yellow/green — только после MarkReady.
             var showUpdateWhilePending =
                 WindowsUpgradeNoticeService.ShouldShow
                 || (OpenGlassUiPolicy.IsFeatureExposedInUi()
@@ -1879,7 +1918,9 @@ public sealed partial class HomePage : Page
                 || (ProductUpdateCoordinator.ShouldShowGlassNotice
                     && ProductUpdateCoordinator.GetPendingGlass() is not null)
                 || (ProductUpdateCoordinator.ShouldShowSecureUxThemeNotice
-                    && ProductUpdateCoordinator.GetPendingSecureUxTheme() is not null);
+                    && ProductUpdateCoordinator.GetPendingSecureUxTheme() is not null)
+                || CrashReportWinDbgState.ShouldShowNotice()
+                || _winDbgUpdateNoticeActive;
             if (!showUpdateWhilePending)
             {
                 SyncSummaryFooterFromSession();
@@ -1902,8 +1943,10 @@ public sealed partial class HomePage : Page
         var showRebootNotice = requiresRestart && !HomeSessionNoticeState.RebootNoticeDismissed;
 
         var showUpdate = false;
+        var updateActionEnabled = true;
         string? updateMessage = null;
         string? updateActionText = null;
+        _winDbgUpdateNoticeActive = false;
 
         // «Сторож» падений DWM: приоритетнее уведомлений об обновлении — это безопасность сеанса.
         if (OpenGlassUiPolicy.IsFeatureExposedInUi()
@@ -1964,6 +2007,17 @@ public sealed partial class HomePage : Page
                 animateUpdate = !UpdateNoticeStrip.IsVisuallyOpen;
         }
 
+        if (!showUpdate && CrashReportWinDbgState.ShouldShowNotice())
+        {
+            showUpdate = true;
+            _winDbgUpdateNoticeActive = true;
+            updateMessage = GlassSettingsResources.Get("System_CrashReportWinDbgNotice");
+            updateActionText = GlassSettingsResources.Get("System_CrashReportWinDbgInstallAction");
+            updateActionEnabled = !CrashReportWinDbgState.IsInstalling;
+            if (!animateUpdate)
+                animateUpdate = !UpdateNoticeStrip.IsVisuallyOpen;
+        }
+
         UnsavedNoticeStrip.IsSaveEnabled = !_saveInProgress;
 
         string? yellowMessage = showYellow ? BuildYellowNoticeMessage() : null;
@@ -1987,6 +2041,9 @@ public sealed partial class HomePage : Page
             ShowUpdate = showUpdate,
             UpdateMessage = updateMessage,
             UpdateActionText = updateActionText,
+            UpdateActionEnabled = updateActionEnabled,
+            UpdateAllowDismiss = !_winDbgUpdateNoticeActive,
+            UpdateAllowMirrorDismiss = !_winDbgUpdateNoticeActive,
             IsRebootNotice = showRebootNotice,
             RebootActionText = showRebootNotice
                 ? GlassSettingsResources.Get("Themes_SignatureRebootButton")
