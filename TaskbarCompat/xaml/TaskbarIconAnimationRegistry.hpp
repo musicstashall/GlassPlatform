@@ -45,6 +45,7 @@ namespace TaskbarCompat
 
         struct ButtonEntry
         {
+            // XAML content panel under TaskListButton; never retain the custom button object.
             winrt::Windows::UI::Xaml::FrameworkElement button{ nullptr };
             winrt::event_token pointerEnteredToken{};
             winrt::event_token pointerExitedToken{};

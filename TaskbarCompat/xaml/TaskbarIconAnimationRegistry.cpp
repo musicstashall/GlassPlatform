@@ -82,42 +82,66 @@ namespace TaskbarCompat
 
         try
         {
+            // TaskListButton is a custom Taskbar.View control with fragile FrameworkElement
+            // accessors on some Windows builds. Keep event subscriptions on its XAML content panel.
+            const auto eventRoot = FindButtonRootPanel(button);
+            if (!eventRoot)
+            {
+                Unregister(handle);
+                return;
+            }
+
             Unregister(handle);
             ButtonEntry entry{};
-            entry.button = button;
-            entry.pointerEnteredToken = button.PointerEntered(
-                [this, handle](auto&&, auto&& args)
-                {
-                    OnPointerEntered(handle, args);
-                });
-            entry.pointerExitedToken = button.PointerExited(
-                [this, handle](auto&&, auto&&)
-                {
-                    OnPointerExited(handle);
-                });
-            entry.pointerMovedToken = button.PointerMoved(
-                [this, handle](auto&&, auto&& args)
-                {
-                    OnPointerMoved(handle, args);
-                });
-            entry.loadedToken = button.Loaded(
-                [this, handle](auto&&, auto&&)
-                {
+            entry.button = eventRoot;
+            const auto [it, inserted] = m_buttons.emplace(handle, std::move(entry));
+            if (!inserted)
+                return;
+
+            try
+            {
+                ButtonEntry& registered = it->second;
+                registered.pointerEnteredToken = eventRoot.PointerEntered(
+                    [this, handle](auto&&, auto&& args)
+                    {
+                        OnPointerEntered(handle, args);
+                    });
+                registered.pointerExitedToken = eventRoot.PointerExited(
+                    [this, handle](auto&&, auto&&)
+                    {
+                        OnPointerExited(handle);
+                    });
+                registered.pointerMovedToken = eventRoot.PointerMoved(
+                    [this, handle](auto&&, auto&& args)
+                    {
+                        OnPointerMoved(handle, args);
+                    });
+                registered.loadedToken = eventRoot.Loaded(
+                    [this, handle](auto&&, auto&&)
+                    {
+                        OnButtonLoaded(handle);
+                    });
+                registered.unloadedToken = eventRoot.Unloaded(
+                    [this, handle](auto&&, auto&&)
+                    {
+                        OnButtonUnloaded(handle);
+                    });
+                registered.tappedToken = eventRoot.Tapped(
+                    [this, handle](auto&&, auto&&)
+                    {
+                        OnButtonTapped(handle);
+                    });
+                DebugLog(
+                    DBG_NORMAL,
+                    L"[TaskbarCompat][IconEffect] registered content panel for task button handle=%llu",
+                    static_cast<unsigned long long>(handle));
+                if (eventRoot.IsLoaded())
                     OnButtonLoaded(handle);
-                });
-            entry.unloadedToken = button.Unloaded(
-                [this, handle](auto&&, auto&&)
-                {
-                    OnButtonUnloaded(handle);
-                });
-            entry.tappedToken = button.Tapped(
-                [this, handle](auto&&, auto&&)
-                {
-                    OnButtonTapped(handle);
-                });
-            m_buttons.emplace(handle, std::move(entry));
-            if (button.IsLoaded())
-                OnButtonLoaded(handle);
+            }
+            catch (...)
+            {
+                Unregister(handle);
+            }
         }
         catch (...)
         {
@@ -549,7 +573,8 @@ namespace TaskbarCompat
         }
 
         const auto source = sourceIt->second.button;
-        const float radius = static_cast<float>(source.ActualWidth()) * kMagnificationRadiusWidths;
+        const auto sourceVisual = wuxh::ElementCompositionPreview::GetElementVisual(source);
+        const float radius = sourceVisual.Size().x * kMagnificationRadiusWidths;
         if (radius <= 0.0f)
             return;
 
@@ -568,9 +593,7 @@ namespace TaskbarCompat
                 visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
 
                 const auto localCenter = entry.button.TransformToVisual(source).TransformPoint(
-                    wf::Point{
-                        static_cast<float>(entry.button.ActualWidth()) * 0.5f,
-                        static_cast<float>(entry.button.ActualHeight()) * 0.5f });
+                    wf::Point{ size.x * 0.5f, size.y * 0.5f });
                 const float dx = localCenter.X - m_magnificationPointerPosition.X;
                 const float dy = localCenter.Y - m_magnificationPointerPosition.Y;
                 const float distance = std::hypot(dx, dy);

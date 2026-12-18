@@ -380,13 +380,16 @@ namespace TaskbarCompat
             {
                 const std::wstring_view type{ element.Type, SysStringLen(element.Type) };
 
-                // Taskbar item buttons: attach the one-shot hover effect to the existing XAML button.
+                // Taskbar item buttons: attach effects only to their XAML content panel.
                 if (type == L"Taskbar.TaskListButton")
                 {
-                    g_vtcStage = L"IconBounce:TaskListButton";
+                    g_vtcStage = L"TaskListButton:ResolveElement";
                     const auto button = FromHandle<wux::FrameworkElement>(element.Handle);
                     if (button && m_iconAnimationRegistry)
+                    {
+                        g_vtcStage = L"TaskListButton:RegisterContentPanel";
                         m_iconAnimationRegistry->RegisterButton(element.Handle, button);
+                    }
                     return S_OK;
                 }
 
