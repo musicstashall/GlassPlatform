@@ -1461,7 +1461,7 @@
   <data name="CrashReportDialog_Elapsed" xml:space="preserve"><value>Прошло: {0}</value></data>
   <data name="CrashReportDialog_StepWorker" xml:space="preserve"><value>Запуск изолированного анализатора</value></data>
   <data name="CrashReportDialog_StepMetadata" xml:space="preserve"><value>Чтение метаданных дампа и происхождения захвата</value></data>
-  <data name="CrashReportDialog_StepSymbols" xml:space="preserve"><value>Поиск символов отладки</value></data>
+  <data name="CrashReportDialog_StepSymbols" xml:space="preserve"><value>Подготовка символов отладки</value></data>
   <data name="CrashReportDialog_StepWindbg" xml:space="preserve"><value>Анализ WinDbg / cdb</value></data>
   <data name="CrashReportDialog_StepNative" xml:space="preserve"><value>Встроенный анализ DbgHelp</value></data>
   <data name="CrashReportDialog_StepManaged" xml:space="preserve"><value>Проверка диагностики .NET</value></data>
@@ -1473,8 +1473,8 @@
   <data name="CrashReportDialog_StateActive" xml:space="preserve"><value>Выполняется</value></data>
   <data name="CrashReportDialog_StateCompleted" xml:space="preserve"><value>Завершён</value></data>
   <data name="CrashReportDialog_StateSkipped" xml:space="preserve"><value>Пропущен</value></data>
-  <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Локальный кэш и разрешённые источники символов</value></data>
-  <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Только локальный кэш; загрузка символов из сети отключена</value></data>
+  <data name="CrashReportDialog_DetailSymbolsRemote" xml:space="preserve"><value>Проверка локального кэша; недостающие символы скачиваются только при необходимости и с разрешения</value></data>
+  <data name="CrashReportDialog_DetailSymbolsOffline" xml:space="preserve"><value>Проверка локального кэша; скачивание из сети отключено</value></data>
   <data name="CrashReportDialog_DetailWinDbgDetect" xml:space="preserve"><value>Поиск установленного cdb.exe</value></data>
   <data name="CrashReportDialog_DetailWinDbgDisabled" xml:space="preserve"><value>Использование WinDbg отключено</value></data>
   <data name="CrashReportDialog_DetailWinDbgMissing" xml:space="preserve"><value>Использование WinDbg разрешено, но установленный cdb.exe не найден</value></data>
@@ -1483,7 +1483,7 @@
   <data name="CrashReportDialog_DetailNativeSkip" xml:space="preserve"><value>Пропущено: cdb вернул пригодный стек</value></data>
   <data name="CrashReportDialog_DetailManagedCheck" xml:space="preserve"><value>Проверка файла .NET и при необходимости вывода CLR</value></data>
   <data name="CrashReportDialog_DetailManagedDisabled" xml:space="preserve"><value>Расширенный контекст .NET отключён</value></data>
-  <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>В дампе нет запрошенных PDB GlassPlatform; отладчик проверяет остальные символы отдельно.</value></data>
+  <data name="CrashReportDialog_SymbolNone" xml:space="preserve"><value>PDB GlassPlatform не требуются; отладчик отдельно проверяет остальные символы и скачивает их только при необходимости.</value></data>
   <data name="CrashReportDialog_SymbolCacheCheck" xml:space="preserve"><value>Проверка кэша: {0}</value></data>
   <data name="CrashReportDialog_SymbolCached" xml:space="preserve"><value>Найден в кэше: {0}</value></data>
   <data name="CrashReportDialog_SymbolMismatch" xml:space="preserve"><value>PDB в источнике не совпадает по GUID/Age: {0}</value></data>
@@ -1506,7 +1506,7 @@
   <data name="CrashReportDialog_SymbolOfflineMissing" xml:space="preserve"><value>Символы отсутствуют локально; загрузка отключена: {0}</value></data>
   <data name="CrashReportDialog_SymbolDebuggerWaiting" xml:space="preserve"><value>Поиск символов отладчиком; ожидание ответа…</value></data>
   <data name="CrashReportDialog_SymbolDebuggerRequest" xml:space="preserve"><value>Проверка символов: {0}</value></data>
-  <data name="CrashReportDialog_SymbolDebuggerDownload" xml:space="preserve"><value>Загрузка символов отладчиком: {0}</value></data>
+  <data name="CrashReportDialog_SymbolDebuggerDownload" xml:space="preserve"><value>Отладчик скачивает запрошенные символы: {0}</value></data>
   <data name="CrashReportDialog_SymbolDebuggerComplete" xml:space="preserve"><value>Символы доступны: {0}</value></data>
   <data name="CrashReportDialog_SymbolDebuggerUnavailable" xml:space="preserve"><value>Символы отладчика недоступны: {0}</value></data>
   <data name="CrashReportDialog_SymbolDebuggerCached" xml:space="preserve"><value>Символы найдены в кэше: {0}</value></data>

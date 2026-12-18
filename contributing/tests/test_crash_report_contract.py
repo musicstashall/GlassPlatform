@@ -1129,3 +1129,11 @@ def test_confidently_unrelated_dumps_are_not_shown_or_sent() -> None:
         assert "CrashReportDialog_GlassReportSuppressedMessage" in resources
         assert "Report not shown" not in resources
         assert "Отчёт не показан" not in resources
+
+
+def test_symbol_progress_explains_conditional_downloads() -> None:
+    for locale, expected in (("ru-RU", "Подготовка символов отладки"), ("en-US", "Prepare debug symbols")):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert expected in resources
+        assert "только при необходимости" in resources if locale == "ru-RU" else "only when needed" in resources
+        assert "скачивает запрошенные символы" in resources if locale == "ru-RU" else "downloading requested symbols" in resources
