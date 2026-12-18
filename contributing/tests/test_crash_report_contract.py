@@ -628,6 +628,17 @@ def test_cdb_evidence_and_report_text_contract():
     assert "symbol[0] is '+' or '-' or '<'" in source
     assert 'symbol.All(Uri.IsHexDigit)' in source
     assert 'cdb named Glass symbols:' in source and 'source not verified' in source
+    pattern = source.split('Regex CdbFrameModuleRegex = new(', 1)[1].split('@"', 1)[1].split('"', 1)[0]
+    frame = re.compile(pattern.replace('(?<module>', '(?P<module>'))
+    for token, expected in [('GlassCompat!Hook', 'GlassCompat'),
+                            ('GlassCompat.dll+0x123', 'GlassCompat.dll'),
+                            ('OtherGlassCompat!Hook', 'OtherGlassCompat'),
+                            ('user32!Call(GlassCompat!Hook)', 'user32')]:
+        assert frame.search('00000000 00000000 ' + token).group('module') == expected
+    assert 'line.Contains(stem +' not in source
+    assert 'Possible Glass Platform unload UAF' not in source
+    assert 'addr - m.BaseAddress >= m.SizeOfImage' in source
+    assert 'match is not null || m.BaseAddress > ulong.MaxValue - m.SizeOfImage' in source
     assert 'GetCdbNamedGlassModules(cdb, modules)' in source
     assert 'cdb.SymbolName' in source
     assert 'cdb.FaultingStackLines.Where(IsCdbStackFrame)' in source

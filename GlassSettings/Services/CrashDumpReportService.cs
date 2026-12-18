@@ -78,6 +78,9 @@ public static class CrashDumpReportService
     private static readonly Regex CdbStackFrameRegex = new(
         @"^(?:#?[ \t]*[0-9A-Fa-f]{2,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+(?:0x)?[0-9A-Fa-f`']{8,}[ \t]+\S|\(Inline Function\)[ \t]+(?:0x)?[0-9A-Fa-f`'-]{8,}[ \t]+\S)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex CdbFrameModuleRegex = new(
+        @"(?:^|[ \t:])(?<module>[A-Za-z0-9_.-]+)(?:!|\+(?:0x)?[0-9A-Fa-f]+\b)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex CdbNamedSymbolRegex = new(
         @"(?:^|[ \t:])(?<module>[A-Za-z_][A-Za-z0-9_.-]*)!(?<symbol>[^ \t\r\n:]+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -1181,19 +1184,19 @@ public static class CrashDumpReportService
         {
             foreach (var line in cdb.FaultingStackLines.Where(IsCdbStackFrame))
             {
+                var token = CdbFrameModuleRegex.Match(line).Groups["module"].Value;
+                if (token.Length == 0)
+                    continue;
                 foreach (var mod in meta.Modules)
                 {
                     var stem = Path.GetFileNameWithoutExtension(mod.BaseName);
-                    var alias = stem.Replace('.', '_');
-                    if (line.Contains(stem + "!", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(stem + "+", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(alias + "!", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(alias + "+", StringComparison.OrdinalIgnoreCase))
-                    {
-                        stackModuleNames.Add(mod.BaseName);
-                        if (mod.IsGlass)
-                            glassInStack.Add(mod.BaseName);
-                    }
+                    if (!token.Equals(mod.BaseName, StringComparison.OrdinalIgnoreCase) &&
+                        !token.Equals(stem, StringComparison.OrdinalIgnoreCase) &&
+                        !token.Equals(stem.Replace('.', '_'), StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    stackModuleNames.Add(mod.BaseName);
+                    if (mod.IsGlass)
+                        glassInStack.Add(mod.BaseName);
                 }
             }
         }
@@ -1226,7 +1229,7 @@ public static class CrashDumpReportService
         if (glassInStack.Count > 0)
             ownershipEvidence.Add($"Glass modules in recovered faulting stack: {string.Join(", ", glassInStack)}");
         if (faultingMod is null && exAddr != 0)
-            ownershipEvidence.Add("faulting IP is outside loaded module ranges");
+            ownershipEvidence.Add("faulting IP could not be uniquely resolved from the module inventory");
         if (faultingMod is null && unloadedGlassMods.Count > 0)
             ownershipEvidence.Add($"Glass unloaded modules: {string.Join(", ", unloadedGlassMods)}");
         if (loadedGlassMods.Count > 0)
@@ -1726,26 +1729,31 @@ public static class CrashDumpReportService
         if (faultingMod is { IsGlass: true })
             return $"Glass Platform (faulting IP inside {faultingMod.BaseName})";
         if (glassInStack.Count > 0)
-            return $"Glass Platform (present in faulting call stack: {string.Join(", ", glassInStack)})";
+            return $"Undetermined (Glass observed in recovered stack: {string.Join(", ", glassInStack)})";
         if (faultingMod is null && unloadedGlassMods.Count > 0)
-            return $"Possible Glass Platform unload UAF (faulting IP outside loaded modules; unloaded: {string.Join(", ", unloadedGlassMods)})";
+            return $"Undetermined (unresolved IP; historical Glass unload only: {string.Join(", ", unloadedGlassMods)})";
         if (faultingMod is { IsKnownHook: true })
             return $"Third-party hook/overlay ({faultingMod.BaseName})";
         if (loadedGlassMods.Count > 0)
             return "OS / host / third-party (Glass loaded in process, not found in faulting stack)";
-        return "OS / host / third-party (Glass not loaded in process)";
+        return "Undetermined (no loaded Glass module identified in available data)";
     }
 
     private static MinidumpModuleInfo? FindModuleContaining(IReadOnlyList<MinidumpModuleInfo> modules, ulong addr)
     {
         if (addr == 0)
             return null;
+        MinidumpModuleInfo? match = null;
         foreach (var m in modules)
         {
-            if (addr >= m.BaseAddress && addr < m.BaseAddress + m.SizeOfImage)
-                return m;
+            if (m.SizeOfImage == 0 || m.BaseAddress == 0 ||
+                addr < m.BaseAddress || addr - m.BaseAddress >= m.SizeOfImage)
+                continue;
+            if (match is not null || m.BaseAddress > ulong.MaxValue - m.SizeOfImage)
+                return null; // Ambiguous or malformed range: never select by list order.
+            match = m;
         }
-        return null;
+        return match;
     }
 
     private static string? TryFormatAccessViolationDetail(MinidumpExceptionInfo? ex, bool is64)
