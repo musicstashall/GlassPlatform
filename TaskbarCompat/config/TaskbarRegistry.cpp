@@ -17,6 +17,8 @@ namespace TaskbarCompat::Registry
         constexpr const wchar_t* kValueCornerType = L"CornerType";
         constexpr const wchar_t* kIconAnimationEffectValue = L"IconAnimationEffect";
         constexpr const wchar_t* kIconAttentionPulseValue = L"IconAttentionPulse";
+        constexpr const wchar_t* kIconLaunchBounceValue = L"IconLaunchBounce";
+        constexpr const wchar_t* kIconPointerMagnificationValue = L"IconPointerMagnification";
         constexpr const wchar_t* kLegacyIconBounceValue = L"IconBounceOnHover";
         constexpr DWORD kMaxHoverIconEffect = 2;
         constexpr DWORD kLegacyExclusiveAttentionPulse = 3;
@@ -319,12 +321,30 @@ namespace TaskbarCompat::Registry
                     ? attentionPulseEnabled != 0
                     : iconEffectPresent && storedIconEffect == kLegacyExclusiveAttentionPulse);
 
+            DWORD launchBounceEnabled = 0;
+            result.iconLaunchBounceEnabled = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconLaunchBounceValue,
+                    launchBounceEnabled)
+                && launchBounceEnabled != 0;
+
+            DWORD pointerMagnificationEnabled = 0;
+            result.iconPointerMagnificationEnabled = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconPointerMagnificationValue,
+                    pointerMagnificationEnabled)
+                && pointerMagnificationEnabled != 0;
+
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][Registry] surface=%ls paintXaml=%u effect=%u tint=0x%08X "
-                L"corners=%u cornerType=%u zones=%u attentionPulse=%u patchStroke=%u border=0x%08X",
+                L"corners=%u cornerType=%u zones=%u attentionPulse=%u launchBounce=%u pointerMagnification=%u patchStroke=%u border=0x%08X",
                 SurfaceName(kind),
                 result.paintPathXaml ? 1u : 0u,
                 result.xamlEffectType,
@@ -333,6 +353,8 @@ namespace TaskbarCompat::Registry
                 result.cornerType,
                 result.separateZones ? 1u : 0u,
                 result.iconAttentionPulseEnabled ? 1u : 0u,
+                result.iconLaunchBounceEnabled ? 1u : 0u,
+                result.iconPointerMagnificationEnabled ? 1u : 0u,
                 result.patchBorderStroke ? 1u : 0u,
                 result.borderColorArgb);
 

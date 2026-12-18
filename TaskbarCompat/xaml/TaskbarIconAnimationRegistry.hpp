@@ -11,14 +11,15 @@
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 
 #include "config/TaskbarRegistry.h"
 
 namespace TaskbarCompat
 {
-    // Opt-in TaskListButton content animations (hover bounce/breathing and attention pulse).
-    // Button roots are not transformed, keeping taskbar layout and hit-test geometry stable.
+    // Opt-in TaskListButton effects: hover, attention, launch bounce, and pointer magnification.
+    // Composition transforms do not change XAML layout or taskbar HWND geometry.
     class TaskbarIconAnimationRegistry final
     {
     public:
@@ -47,29 +48,50 @@ namespace TaskbarCompat
             winrt::Windows::UI::Xaml::FrameworkElement button{ nullptr };
             winrt::event_token pointerEnteredToken{};
             winrt::event_token pointerExitedToken{};
+            winrt::event_token pointerMovedToken{};
             winrt::event_token loadedToken{};
             winrt::event_token unloadedToken{};
+            winrt::event_token tappedToken{};
             std::chrono::steady_clock::time_point animationStart{};
+            std::chrono::steady_clock::time_point lastLaunchBounce{};
+            winrt::Windows::UI::Composition::Visual launchAnimatedVisual{ nullptr };
+            winrt::Windows::UI::Composition::Visual magnificationAnimatedVisual{ nullptr };
+            bool initialLoadSeen{};
             std::vector<winrt::Windows::UI::Composition::Visual> hoverAnimatedVisuals;
             std::vector<winrt::Windows::UI::Composition::Visual> attentionAnimatedVisuals;
             std::vector<VisualStateHook> attentionStateHooks;
             bool attentionActive{};
         };
 
-        void OnPointerEntered(InstanceHandle handle) noexcept;
+        void OnPointerEntered(
+            InstanceHandle handle,
+            winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs const& args) noexcept;
         void OnPointerExited(InstanceHandle handle) noexcept;
+        void OnPointerMoved(
+            InstanceHandle handle,
+            winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs const& args) noexcept;
+        void UpdateMagnification() noexcept;
+        void ResetMagnification() noexcept;
         void OnButtonLoaded(InstanceHandle handle) noexcept;
         void OnButtonUnloaded(InstanceHandle handle) noexcept;
+        void OnButtonTapped(InstanceHandle handle) noexcept;
         void AttachAttentionStateHooks(InstanceHandle handle, ButtonEntry& entry) noexcept;
         void DetachAttentionStateHooks(ButtonEntry& entry) noexcept;
         void UpdateAttentionState(InstanceHandle handle) noexcept;
         void StartAttentionPulse(ButtonEntry& entry) noexcept;
+        void StartLaunchBounce(ButtonEntry& entry) noexcept;
+        void ResetLaunchEntry(ButtonEntry& entry) noexcept;
         void ResetHoverEntry(ButtonEntry& entry) noexcept;
         void ResetAttentionEntry(ButtonEntry& entry) noexcept;
         void ResetEntry(ButtonEntry& entry) noexcept;
 
         DWORD m_effect{};
         bool m_attentionPulseEnabled{};
+        bool m_launchBounceEnabled{};
+        bool m_pointerMagnificationEnabled{};
+        InstanceHandle m_magnificationSource{};
+        winrt::Windows::Foundation::Point m_magnificationPointerPosition{};
+        std::chrono::steady_clock::time_point m_startedAt{};
         bool m_restoring{};
         std::unordered_map<InstanceHandle, ButtonEntry> m_buttons;
     };

@@ -7,7 +7,9 @@
 
 #include <DebugLog.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <string_view>
 #include <utility>
 
@@ -29,8 +31,13 @@ namespace TaskbarCompat
         constexpr auto kBounceDuration = std::chrono::milliseconds{ 420 };
         constexpr auto kBreathingDuration = std::chrono::milliseconds{ 1100 };
         constexpr auto kAttentionPulseDuration = std::chrono::milliseconds{ 900 };
+        constexpr auto kLaunchBounceDuration = std::chrono::milliseconds{ 520 };
+        constexpr auto kLaunchBounceStartupGrace = std::chrono::seconds{ 3 };
+        constexpr auto kLaunchBounceRepeatCooldown = std::chrono::milliseconds{ 700 };
         constexpr float kBounceHeightDip = 5.0f;
         constexpr float kBreathingHeightDip = 2.0f;
+        constexpr float kMagnificationPeakScale = 1.35f;
+        constexpr float kMagnificationRadiusWidths = 3.0f;
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -54,6 +61,9 @@ namespace TaskbarCompat
     TaskbarIconAnimationRegistry::TaskbarIconAnimationRegistry(Registry::Settings settings) noexcept
         : m_effect(settings.iconAnimationEffect)
         , m_attentionPulseEnabled(settings.iconAttentionPulseEnabled)
+        , m_launchBounceEnabled(settings.iconLaunchBounceEnabled)
+        , m_pointerMagnificationEnabled(settings.iconPointerMagnificationEnabled)
+        , m_startedAt(std::chrono::steady_clock::now())
     {
     }
 
@@ -75,14 +85,19 @@ namespace TaskbarCompat
             ButtonEntry entry{};
             entry.button = button;
             entry.pointerEnteredToken = button.PointerEntered(
-                [this, handle](auto&&, auto&&)
+                [this, handle](auto&&, auto&& args)
                 {
-                    OnPointerEntered(handle);
+                    OnPointerEntered(handle, args);
                 });
             entry.pointerExitedToken = button.PointerExited(
                 [this, handle](auto&&, auto&&)
                 {
                     OnPointerExited(handle);
+                });
+            entry.pointerMovedToken = button.PointerMoved(
+                [this, handle](auto&&, auto&& args)
+                {
+                    OnPointerMoved(handle, args);
                 });
             entry.loadedToken = button.Loaded(
                 [this, handle](auto&&, auto&&)
@@ -93,6 +108,11 @@ namespace TaskbarCompat
                 [this, handle](auto&&, auto&&)
                 {
                     OnButtonUnloaded(handle);
+                });
+            entry.tappedToken = button.Tapped(
+                [this, handle](auto&&, auto&&)
+                {
+                    OnButtonTapped(handle);
                 });
             m_buttons.emplace(handle, std::move(entry));
             if (button.IsLoaded())
@@ -105,6 +125,9 @@ namespace TaskbarCompat
 
     void TaskbarIconAnimationRegistry::Unregister(InstanceHandle handle) noexcept
     {
+        if (m_magnificationSource == handle)
+            ResetMagnification();
+
         const auto it = m_buttons.find(handle);
         if (it == m_buttons.end())
             return;
@@ -117,8 +140,10 @@ namespace TaskbarCompat
             {
                 it->second.button.PointerEntered(it->second.pointerEnteredToken);
                 it->second.button.PointerExited(it->second.pointerExitedToken);
+                it->second.button.PointerMoved(it->second.pointerMovedToken);
                 it->second.button.Loaded(it->second.loadedToken);
                 it->second.button.Unloaded(it->second.unloadedToken);
+                it->second.button.Tapped(it->second.tappedToken);
             }
         }
         catch (...)
@@ -134,7 +159,18 @@ namespace TaskbarCompat
         const auto it = m_buttons.find(handle);
         if (it == m_buttons.end())
             return;
-        AttachAttentionStateHooks(handle, it->second);
+
+        ButtonEntry& entry = it->second;
+        AttachAttentionStateHooks(handle, entry);
+        if (!entry.initialLoadSeen)
+        {
+            entry.initialLoadSeen = true;
+            if (m_launchBounceEnabled
+                && std::chrono::steady_clock::now() - m_startedAt >= kLaunchBounceStartupGrace)
+            {
+                StartLaunchBounce(entry);
+            }
+        }
     }
 
     void TaskbarIconAnimationRegistry::OnButtonUnloaded(InstanceHandle handle) noexcept
@@ -145,7 +181,18 @@ namespace TaskbarCompat
 
         DetachAttentionStateHooks(it->second);
         it->second.attentionActive = false;
+        if (m_magnificationSource == handle)
+            ResetMagnification();
         ResetEntry(it->second);
+    }
+
+    void TaskbarIconAnimationRegistry::OnButtonTapped(InstanceHandle handle) noexcept
+    {
+        if (!m_launchBounceEnabled || m_restoring)
+            return;
+        const auto it = m_buttons.find(handle);
+        if (it != m_buttons.end())
+            StartLaunchBounce(it->second);
     }
 
     void TaskbarIconAnimationRegistry::AttachAttentionStateHooks(
@@ -257,13 +304,26 @@ namespace TaskbarCompat
     {
         const DWORD newEffect = settings.iconAnimationEffect;
         const bool newAttentionPulseEnabled = settings.iconAttentionPulseEnabled;
+        const bool newLaunchBounceEnabled = settings.iconLaunchBounceEnabled;
+        const bool newPointerMagnificationEnabled = settings.iconPointerMagnificationEnabled;
         const bool hoverEffectChanged = m_effect != newEffect;
         const bool attentionPulseChanged = m_attentionPulseEnabled != newAttentionPulseEnabled;
-        if (!hoverEffectChanged && !attentionPulseChanged)
+        const bool launchBounceChanged = m_launchBounceEnabled != newLaunchBounceEnabled;
+        const bool pointerMagnificationChanged = m_pointerMagnificationEnabled != newPointerMagnificationEnabled;
+        if (!hoverEffectChanged && !attentionPulseChanged && !launchBounceChanged && !pointerMagnificationChanged)
             return;
 
         m_effect = newEffect;
         m_attentionPulseEnabled = newAttentionPulseEnabled;
+        m_launchBounceEnabled = newLaunchBounceEnabled;
+        m_pointerMagnificationEnabled = newPointerMagnificationEnabled;
+        if (pointerMagnificationChanged)
+        {
+            if (m_pointerMagnificationEnabled)
+                UpdateMagnification();
+            else
+                ResetMagnification();
+        }
         for (auto& [_, entry] : m_buttons)
         {
             if (hoverEffectChanged)
@@ -274,6 +334,8 @@ namespace TaskbarCompat
                 if (m_attentionPulseEnabled && entry.attentionActive)
                     StartAttentionPulse(entry);
             }
+            if (launchBounceChanged && !m_launchBounceEnabled)
+                ResetLaunchEntry(entry);
         }
     }
 
@@ -284,9 +346,29 @@ namespace TaskbarCompat
         m_restoring = true;
         m_effect = kEffectNone;
         m_attentionPulseEnabled = false;
+        m_launchBounceEnabled = false;
+        m_pointerMagnificationEnabled = false;
+        ResetMagnification();
         while (!m_buttons.empty())
             Unregister(m_buttons.begin()->first);
         m_restoring = false;
+    }
+
+    void TaskbarIconAnimationRegistry::ResetLaunchEntry(ButtonEntry& entry) noexcept
+    {
+        try
+        {
+            if (entry.launchAnimatedVisual)
+            {
+                entry.launchAnimatedVisual.StopAnimation(L"Translation");
+                entry.launchAnimatedVisual.Properties().InsertVector3(
+                    L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
+            }
+        }
+        catch (...)
+        {
+        }
+        entry.launchAnimatedVisual = nullptr;
     }
 
     void TaskbarIconAnimationRegistry::ResetHoverEntry(ButtonEntry& entry) noexcept
@@ -325,8 +407,61 @@ namespace TaskbarCompat
 
     void TaskbarIconAnimationRegistry::ResetEntry(ButtonEntry& entry) noexcept
     {
+        ResetLaunchEntry(entry);
         ResetHoverEntry(entry);
         ResetAttentionEntry(entry);
+        try
+        {
+            if (entry.magnificationAnimatedVisual)
+            {
+                entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                entry.magnificationAnimatedVisual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+            }
+        }
+        catch (...)
+        {
+        }
+        entry.magnificationAnimatedVisual = nullptr;
+    }
+
+    void TaskbarIconAnimationRegistry::StartLaunchBounce(ButtonEntry& entry) noexcept
+    {
+        if (m_restoring || !m_launchBounceEnabled || !entry.button)
+            return;
+
+        const auto now = std::chrono::steady_clock::now();
+        if (entry.lastLaunchBounce != std::chrono::steady_clock::time_point{}
+            && now - entry.lastLaunchBounce < kLaunchBounceRepeatCooldown)
+        {
+            return;
+        }
+
+        ResetLaunchEntry(entry);
+        try
+        {
+            wuxh::ElementCompositionPreview::SetIsTranslationEnabled(entry.button, true);
+            const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(entry.button);
+            const auto compositor = visual.Compositor();
+            auto animation = compositor.CreateVector3KeyFrameAnimation();
+            animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+            animation.InsertKeyFrame(0.24f, wfn::float3{ 0.0f, -kBounceHeightDip, 0.0f });
+            animation.InsertKeyFrame(0.45f, wfn::float3{ 0.0f, 2.0f, 0.0f });
+            animation.InsertKeyFrame(0.64f, wfn::float3{ 0.0f, -1.0f, 0.0f });
+            animation.InsertKeyFrame(0.82f, wfn::float3{ 0.0f, 0.5f, 0.0f });
+            animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+            animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kLaunchBounceDuration));
+            animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
+            animation.IterationCount(1);
+
+            visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
+            entry.launchAnimatedVisual = visual;
+            entry.lastLaunchBounce = now;
+            visual.StartAnimation(L"Translation", animation);
+        }
+        catch (...)
+        {
+            ResetLaunchEntry(entry);
+        }
     }
 
     void TaskbarIconAnimationRegistry::StartAttentionPulse(ButtonEntry& entry) noexcept
@@ -378,9 +513,114 @@ namespace TaskbarCompat
         }
     }
 
-    void TaskbarIconAnimationRegistry::OnPointerEntered(InstanceHandle handle) noexcept
+    void TaskbarIconAnimationRegistry::OnPointerMoved(
+        InstanceHandle handle,
+        wux::Input::PointerRoutedEventArgs const& args) noexcept
     {
-        if ((m_effect != kEffectBounceOnHover && m_effect != kEffectIdleBreathing) || m_restoring)
+        if (!m_pointerMagnificationEnabled || m_restoring)
+            return;
+
+        const auto it = m_buttons.find(handle);
+        if (it == m_buttons.end() || !it->second.button)
+            return;
+
+        try
+        {
+            m_magnificationSource = handle;
+            m_magnificationPointerPosition = args.GetCurrentPoint(it->second.button).Position();
+            UpdateMagnification();
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void TaskbarIconAnimationRegistry::UpdateMagnification() noexcept
+    {
+        if (!m_pointerMagnificationEnabled || m_restoring || m_magnificationSource == 0)
+            return;
+
+        const auto sourceIt = m_buttons.find(m_magnificationSource);
+        if (sourceIt == m_buttons.end() || !sourceIt->second.button)
+        {
+            ResetMagnification();
+            return;
+        }
+
+        const auto source = sourceIt->second.button;
+        const float radius = static_cast<float>(source.ActualWidth()) * kMagnificationRadiusWidths;
+        if (radius <= 0.0f)
+            return;
+
+        for (auto& [_, entry] : m_buttons)
+        {
+            if (!entry.button)
+                continue;
+
+            try
+            {
+                if (!entry.magnificationAnimatedVisual)
+                    entry.magnificationAnimatedVisual = wuxh::ElementCompositionPreview::GetElementVisual(entry.button);
+
+                const auto visual = entry.magnificationAnimatedVisual;
+                const auto size = visual.Size();
+                visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
+
+                const auto localCenter = entry.button.TransformToVisual(source).TransformPoint(
+                    wf::Point{
+                        static_cast<float>(entry.button.ActualWidth()) * 0.5f,
+                        static_cast<float>(entry.button.ActualHeight()) * 0.5f });
+                const float dx = localCenter.X - m_magnificationPointerPosition.X;
+                const float dy = localCenter.Y - m_magnificationPointerPosition.Y;
+                const float distance = std::hypot(dx, dy);
+                const float influence = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
+                const float scale = 1.0f + (kMagnificationPeakScale - 1.0f) * influence;
+                visual.Scale(wfn::float3{ scale, scale, 1.0f });
+            }
+            catch (...)
+            {
+                try
+                {
+                    if (entry.magnificationAnimatedVisual)
+                        entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                }
+                catch (...)
+                {
+                }
+            }
+        }
+    }
+
+    void TaskbarIconAnimationRegistry::ResetMagnification() noexcept
+    {
+        m_magnificationSource = 0;
+        for (auto& [_, entry] : m_buttons)
+        {
+            try
+            {
+                if (entry.magnificationAnimatedVisual)
+                {
+                    entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                    entry.magnificationAnimatedVisual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+                    entry.magnificationAnimatedVisual = nullptr;
+                }
+            }
+            catch (...)
+            {
+                entry.magnificationAnimatedVisual = nullptr;
+            }
+        }
+    }
+
+    void TaskbarIconAnimationRegistry::OnPointerEntered(
+        InstanceHandle handle,
+        wux::Input::PointerRoutedEventArgs const& args) noexcept
+    {
+        if (m_restoring)
+            return;
+
+        OnPointerMoved(handle, args);
+        if (m_effect != kEffectBounceOnHover && m_effect != kEffectIdleBreathing)
             return;
 
         const auto it = m_buttons.find(handle);
@@ -446,7 +686,11 @@ namespace TaskbarCompat
 
     void TaskbarIconAnimationRegistry::OnPointerExited(InstanceHandle handle) noexcept
     {
-        if (m_effect != kEffectIdleBreathing || m_restoring)
+        if (m_restoring)
+            return;
+        if (m_magnificationSource == handle)
+            ResetMagnification();
+        if (m_effect != kEffectIdleBreathing)
             return;
 
         const auto it = m_buttons.find(handle);

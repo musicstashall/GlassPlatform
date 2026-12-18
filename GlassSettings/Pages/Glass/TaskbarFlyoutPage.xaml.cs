@@ -202,8 +202,6 @@ public sealed partial class TaskbarFlyoutPage : Page
         AddIconEffectOption("Taskbar_IconEffectNone", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBreathing", enabled: true);
-        AddIconEffectOption("Taskbar_IconEffectLaunchRestoreFuture", enabled: false);
-        AddIconEffectOption("Taskbar_IconEffectMagnificationFuture", enabled: false);
         IconAppearanceExpander.IconGlyph = "\uE7F4";
         IconAppearanceExpander.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -300,6 +298,8 @@ public sealed partial class TaskbarFlyoutPage : Page
         IconAppearanceExpander.Description = GlassSettingsResources.Get("Taskbar_IconEffectDescription");
         IconEffectLabel.Text = GlassSettingsResources.Get("Taskbar_IconEffectLabel");
         IconAttentionPulseLabel.Text = GlassSettingsResources.Get("Taskbar_IconAttentionPulseLabel");
+        IconLaunchBounceLabel.Text = GlassSettingsResources.Get("Taskbar_IconLaunchBounceLabel");
+        IconPointerMagnificationLabel.Text = GlassSettingsResources.Get("Taskbar_IconPointerMagnificationLabel");
 
         AdjacentWindowsRow.Title = GlassSettingsResources.Get("Glass_AdjacentWindows");
         AdjacentWindowsRow.Description = GlassSettingsResources.Get("Glass_AdjacentWindowsDesc");
@@ -407,6 +407,8 @@ public sealed partial class TaskbarFlyoutPage : Page
         var iconEffectValue = GlassRegistry.ReadDword(XamlRegSub, "IconAnimationEffect");
         var legacyBounce = GlassRegistry.ReadDword(XamlRegSub, "IconBounceOnHover");
         var attentionPulseValue = GlassRegistry.ReadDword(XamlRegSub, "IconAttentionPulse");
+        var launchBounceValue = GlassRegistry.ReadDword(XamlRegSub, "IconLaunchBounce");
+        var pointerMagnificationValue = GlassRegistry.ReadDword(XamlRegSub, "IconPointerMagnification");
         var storedIconEffect = iconEffectValue
             ?? (legacyBounce is { } legacy && legacy != 0 ? 1u : 0u);
         var iconEffect = storedIconEffect == 3u ? 0u : storedIconEffect;
@@ -416,9 +418,13 @@ public sealed partial class TaskbarFlyoutPage : Page
         IconAppearanceExpander.IsGateOn = iconEffectValue.HasValue
             || legacyBounce.HasValue
             || attentionPulseValue.HasValue
+            || launchBounceValue.HasValue
+            || pointerMagnificationValue.HasValue
             || _iconEffectGateArmed;
         IconEffectCombo.SelectedIndex = iconEffect <= 2u ? (int)iconEffect : 0;
         IconAttentionPulseSwitch.IsOn = attentionPulseEnabled;
+        IconLaunchBounceSwitch.IsOn = launchBounceValue is { } launchBounce && launchBounce != 0;
+        IconPointerMagnificationSwitch.IsOn = pointerMagnificationValue is { } magnification && magnification != 0;
         IconAppearanceExpander.UnsavedScope = SettingsCommitScope.ForGlassSubKeysExact(XamlRegSub);
 
         _noBorderSwitch.IsEnabled = BorderExpander.IsGateOn;
@@ -757,6 +763,32 @@ public sealed partial class TaskbarFlyoutPage : Page
         FlyoutLiveReload.NotifyTaskbarXamlNow();
     }
 
+    private void IconLaunchBounceSwitch_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !_isWin11 || !IconAppearanceExpander.IsGateOn)
+            return;
+
+        if (IconLaunchBounceSwitch.IsOn)
+            SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconLaunchBounce", 1u, liveFlyout: false);
+        else
+            SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconLaunchBounce");
+
+        FlyoutLiveReload.NotifyTaskbarXamlNow();
+    }
+
+    private void IconPointerMagnificationSwitch_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !_isWin11 || !IconAppearanceExpander.IsGateOn)
+            return;
+
+        if (IconPointerMagnificationSwitch.IsOn)
+            SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconPointerMagnification", 1u, liveFlyout: false);
+        else
+            SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconPointerMagnification");
+
+        FlyoutLiveReload.NotifyTaskbarXamlNow();
+    }
+
     private void ZonesSwitch_OnToggled(object sender, RoutedEventArgs e)
     {
         if (_loading || !IsBorderDrawModeXaml())
@@ -916,6 +948,8 @@ public sealed partial class TaskbarFlyoutPage : Page
         _iconEffectGateArmed = false;
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconAnimationEffect");
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconAttentionPulse");
+        SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconLaunchBounce");
+        SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconPointerMagnification");
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconBounceOnHover");
         FlyoutLiveReload.NotifyTaskbarXamlNow();
     }

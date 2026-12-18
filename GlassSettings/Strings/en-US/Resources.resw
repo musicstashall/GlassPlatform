@@ -15,13 +15,13 @@
   <data name="Flyout_SeparateZonesDesc" xml:space="preserve"><value>Organizes the taskbar into separate groups</value></data>
   <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Icon appearance and behavior</value></data>
   <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Effect</value></data>
-  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Choose a hover effect for taskbar icons.</value></data>
+  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Choose a hover effect; attention, launch bounce, and pointer magnification can be enabled independently.</value></data>
   <data name="Taskbar_IconAttentionPulseLabel" xml:space="preserve"><value>Also pulse when an app requests attention</value></data>
   <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>None</value></data>
   <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Bounce on hover</value></data>
   <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Gentle breathing on hover</value></data>
-  <data name="Taskbar_IconEffectLaunchRestoreFuture" xml:space="preserve"><value>Bounce on launch or restore — coming soon</value></data>
-  <data name="Taskbar_IconEffectMagnificationFuture" xml:space="preserve"><value>Magnification on hover — coming soon</value></data>
+  <data name="Taskbar_IconLaunchBounceLabel" xml:space="preserve"><value>Also bounce when an app launches or is activated from the taskbar</value></data>
+  <data name="Taskbar_IconPointerMagnificationLabel" xml:space="preserve"><value>Magnify the hovered icon and nearby taskbar icons</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>To enable segmentation, choose a corner style other than System.</value></data>
   <data name="Flyout_ZonesCornersPolicyLimit" xml:space="preserve"><value>Limited by corner type policy; choose a corner style other than System.</value></data>
   <data name="Flyout_GradientSystemBackdropLimit" xml:space="preserve"><value>Limited by backdrop policy; choose an effect type other than System.</value></data>

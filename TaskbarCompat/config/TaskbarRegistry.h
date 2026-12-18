@@ -47,8 +47,10 @@ namespace TaskbarCompat::Registry
         // Hover effect: 0=none, 1=one-shot bounce, 2=idle breathing.
         // Independent of the taskbar backdrop paint path.
         DWORD iconAnimationEffect{ 0 };
-        // Additive app-attention pulse, independent of the selected hover effect.
+        // Additive attention/launch/pointer effects, independent of the hover-effect choice.
         bool iconAttentionPulseEnabled{ false };
+        bool iconLaunchBounceEnabled{ false };
+        bool iconPointerMagnificationEnabled{ false };
     };
 
     [[nodiscard]] Settings ReadFromRegistry() noexcept;
