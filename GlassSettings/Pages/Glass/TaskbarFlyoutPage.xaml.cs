@@ -202,7 +202,7 @@ public sealed partial class TaskbarFlyoutPage : Page
         AddIconEffectOption("Taskbar_IconEffectNone", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBreathing", enabled: true);
-        AddIconEffectOption("Taskbar_IconEffectAttentionPulseFuture", enabled: false);
+        AddIconEffectOption("Taskbar_IconEffectAttentionPulse", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectLaunchRestoreFuture", enabled: false);
         AddIconEffectOption("Taskbar_IconEffectMagnificationFuture", enabled: false);
         IconAppearanceExpander.IconGlyph = "\uE7F4";

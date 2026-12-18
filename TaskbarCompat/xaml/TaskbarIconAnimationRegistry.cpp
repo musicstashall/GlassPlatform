@@ -5,6 +5,7 @@
 #include <winrt/Windows.UI.Xaml.Input.h>
 
 #include <chrono>
+#include <string_view>
 #include <utility>
 
 namespace TaskbarCompat
@@ -22,10 +23,13 @@ namespace TaskbarCompat
         constexpr DWORD kEffectNone = 0;
         constexpr DWORD kEffectBounceOnHover = 1;
         constexpr DWORD kEffectIdleBreathing = 2;
+        constexpr DWORD kEffectAttentionPulse = 3;
         constexpr auto kBounceDuration = std::chrono::milliseconds{ 420 };
         constexpr auto kBreathingDuration = std::chrono::milliseconds{ 1100 };
+        constexpr auto kAttentionPulseDuration = std::chrono::milliseconds{ 900 };
         constexpr float kBounceHeightDip = 5.0f;
         constexpr float kBreathingHeightDip = 2.0f;
+        constexpr float kAttentionPulseHeightDip = 4.0f;
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -78,7 +82,19 @@ namespace TaskbarCompat
                 {
                     OnPointerExited(handle);
                 });
+            entry.loadedToken = button.Loaded(
+                [this, handle](auto&&, auto&&)
+                {
+                    OnButtonLoaded(handle);
+                });
+            entry.unloadedToken = button.Unloaded(
+                [this, handle](auto&&, auto&&)
+                {
+                    OnButtonUnloaded(handle);
+                });
             m_buttons.emplace(handle, std::move(entry));
+            if (button.IsLoaded())
+                OnButtonLoaded(handle);
         }
         catch (...)
         {
@@ -91,6 +107,7 @@ namespace TaskbarCompat
         if (it == m_buttons.end())
             return;
 
+        DetachAttentionStateHooks(it->second);
         ResetEntry(it->second);
         try
         {
@@ -98,12 +115,134 @@ namespace TaskbarCompat
             {
                 it->second.button.PointerEntered(it->second.pointerEnteredToken);
                 it->second.button.PointerExited(it->second.pointerExitedToken);
+                it->second.button.Loaded(it->second.loadedToken);
+                it->second.button.Unloaded(it->second.unloadedToken);
             }
         }
         catch (...)
         {
         }
         m_buttons.erase(it);
+    }
+
+    void TaskbarIconAnimationRegistry::OnButtonLoaded(InstanceHandle handle) noexcept
+    {
+        if (m_restoring)
+            return;
+        const auto it = m_buttons.find(handle);
+        if (it == m_buttons.end())
+            return;
+        AttachAttentionStateHooks(handle, it->second);
+    }
+
+    void TaskbarIconAnimationRegistry::OnButtonUnloaded(InstanceHandle handle) noexcept
+    {
+        const auto it = m_buttons.find(handle);
+        if (it == m_buttons.end())
+            return;
+
+        DetachAttentionStateHooks(it->second);
+        it->second.attentionActive = false;
+        ResetEntry(it->second);
+    }
+
+    void TaskbarIconAnimationRegistry::AttachAttentionStateHooks(
+        InstanceHandle handle,
+        ButtonEntry& entry) noexcept
+    {
+        DetachAttentionStateHooks(entry);
+        entry.attentionActive = false;
+        if (!entry.button)
+            return;
+
+        try
+        {
+            std::vector<wux::FrameworkElement> pending{ entry.button };
+            while (!pending.empty())
+            {
+                auto element = std::move(pending.back());
+                pending.pop_back();
+
+                for (const auto& group : wux::VisualStateManager::GetVisualStateGroups(element))
+                {
+                    auto token = group.CurrentStateChanged(
+                        [this, handle](auto&&, auto&&)
+                        {
+                            UpdateAttentionState(handle);
+                        });
+                    entry.attentionStateHooks.push_back(VisualStateHook{ group, token });
+                }
+
+                const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(element);
+                for (int i = 0; i < childCount; ++i)
+                {
+                    if (auto child = wuxm::VisualTreeHelper::GetChild(element, i)
+                            .try_as<wux::FrameworkElement>())
+                    {
+                        pending.push_back(std::move(child));
+                    }
+                }
+            }
+            UpdateAttentionState(handle);
+        }
+        catch (...)
+        {
+            DetachAttentionStateHooks(entry);
+            entry.attentionActive = false;
+        }
+    }
+
+    void TaskbarIconAnimationRegistry::DetachAttentionStateHooks(ButtonEntry& entry) noexcept
+    {
+        for (auto& hook : entry.attentionStateHooks)
+        {
+            try
+            {
+                if (hook.group)
+                    hook.group.CurrentStateChanged(hook.token);
+            }
+            catch (...)
+            {
+            }
+        }
+        entry.attentionStateHooks.clear();
+    }
+
+    void TaskbarIconAnimationRegistry::UpdateAttentionState(InstanceHandle handle) noexcept
+    {
+        const auto it = m_buttons.find(handle);
+        if (it == m_buttons.end())
+            return;
+
+        ButtonEntry& entry = it->second;
+        bool attentionActive = false;
+        for (const auto& hook : entry.attentionStateHooks)
+        {
+            try
+            {
+                if (!hook.group)
+                    continue;
+                const auto state = hook.group.CurrentState();
+                if (!state)
+                    continue;
+                const auto name = state.Name();
+                const std::wstring_view nameView{ name.c_str() };
+                if (nameView.starts_with(L"RequestingAttention"))
+                {
+                    attentionActive = true;
+                    break;
+                }
+            }
+            catch (...)
+            {
+            }
+        }
+
+        if (entry.attentionActive == attentionActive)
+            return;
+        entry.attentionActive = attentionActive;
+        if (attentionActive && m_effect == kEffectAttentionPulse && !m_restoring)
+            StartAttentionPulse(entry);
     }
 
     void TaskbarIconAnimationRegistry::UpdateSettings(Registry::Settings settings) noexcept
@@ -114,7 +253,11 @@ namespace TaskbarCompat
 
         m_effect = newEffect;
         for (auto& [_, entry] : m_buttons)
+        {
             ResetEntry(entry);
+            if (m_effect == kEffectAttentionPulse && entry.attentionActive)
+                StartAttentionPulse(entry);
+        }
     }
 
     void TaskbarIconAnimationRegistry::RestoreAll() noexcept
@@ -143,6 +286,54 @@ namespace TaskbarCompat
         }
         entry.animatedVisuals.clear();
         entry.animationStart = {};
+    }
+
+    void TaskbarIconAnimationRegistry::StartAttentionPulse(ButtonEntry& entry) noexcept
+    {
+        if (m_restoring || m_effect != kEffectAttentionPulse || !entry.button)
+            return;
+
+        ResetEntry(entry);
+        const auto panel = FindButtonRootPanel(entry.button);
+        if (!panel)
+            return;
+
+        try
+        {
+            const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
+            for (int i = 0; i < childCount; ++i)
+            {
+                const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();
+                if (!child)
+                    continue;
+
+                wuxh::ElementCompositionPreview::SetIsTranslationEnabled(child, true);
+                const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
+                const auto compositor = visual.Compositor();
+                auto animation = compositor.CreateVector3KeyFrameAnimation();
+                const auto easing = compositor.CreateCubicBezierEasingFunction(
+                    wfn::float2{ 0.24f, 0.72f }, wfn::float2{ 0.42f, 1.0f });
+                animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+                animation.InsertKeyFrame(0.12f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip, 0.0f }, easing);
+                animation.InsertKeyFrame(0.25f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                animation.InsertKeyFrame(0.39f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip * 0.70f, 0.0f }, easing);
+                animation.InsertKeyFrame(0.53f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                animation.InsertKeyFrame(0.68f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip * 0.45f, 0.0f }, easing);
+                animation.InsertKeyFrame(0.83f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kAttentionPulseDuration));
+                animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
+                animation.IterationCount(1);
+
+                visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
+                entry.animatedVisuals.push_back(visual);
+                visual.StartAnimation(L"Translation", animation);
+            }
+        }
+        catch (...)
+        {
+            ResetEntry(entry);
+        }
     }
 
     void TaskbarIconAnimationRegistry::OnPointerEntered(InstanceHandle handle) noexcept

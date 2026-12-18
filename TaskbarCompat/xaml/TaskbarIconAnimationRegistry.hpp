@@ -17,8 +17,8 @@
 
 namespace TaskbarCompat
 {
-    // One-shot pointer-enter bounce for TaskListButton content.
-    // The button itself is not transformed, keeping its hit-test geometry stable.
+    // Opt-in TaskListButton content animations (hover bounce/breathing and attention pulse).
+    // Button roots are not transformed, keeping taskbar layout and hit-test geometry stable.
     class TaskbarIconAnimationRegistry final
     {
     public:
@@ -36,17 +36,33 @@ namespace TaskbarCompat
         void RestoreAll() noexcept;
 
     private:
+        struct VisualStateHook
+        {
+            winrt::Windows::UI::Xaml::VisualStateGroup group{ nullptr };
+            winrt::event_token token{};
+        };
+
         struct ButtonEntry
         {
             winrt::Windows::UI::Xaml::FrameworkElement button{ nullptr };
             winrt::event_token pointerEnteredToken{};
             winrt::event_token pointerExitedToken{};
+            winrt::event_token loadedToken{};
+            winrt::event_token unloadedToken{};
             std::chrono::steady_clock::time_point animationStart{};
             std::vector<winrt::Windows::UI::Composition::Visual> animatedVisuals;
+            std::vector<VisualStateHook> attentionStateHooks;
+            bool attentionActive{};
         };
 
         void OnPointerEntered(InstanceHandle handle) noexcept;
         void OnPointerExited(InstanceHandle handle) noexcept;
+        void OnButtonLoaded(InstanceHandle handle) noexcept;
+        void OnButtonUnloaded(InstanceHandle handle) noexcept;
+        void AttachAttentionStateHooks(InstanceHandle handle, ButtonEntry& entry) noexcept;
+        void DetachAttentionStateHooks(ButtonEntry& entry) noexcept;
+        void UpdateAttentionState(InstanceHandle handle) noexcept;
+        void StartAttentionPulse(ButtonEntry& entry) noexcept;
         void ResetEntry(ButtonEntry& entry) noexcept;
 
         DWORD m_effect{};

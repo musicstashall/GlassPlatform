@@ -19,7 +19,7 @@
   <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>Без эффекта</value></data>
   <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Подпрыгивание при наведении</value></data>
   <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Плавное подпрыгивание при наведении</value></data>
-  <data name="Taskbar_IconEffectAttentionPulseFuture" xml:space="preserve"><value>Импульс при запросе внимания — скоро</value></data>
+  <data name="Taskbar_IconEffectAttentionPulse" xml:space="preserve"><value>Импульс при запросе внимания</value></data>
   <data name="Taskbar_IconEffectLaunchRestoreFuture" xml:space="preserve"><value>Подпрыгивание при запуске или восстановлении — скоро</value></data>
   <data name="Taskbar_IconEffectMagnificationFuture" xml:space="preserve"><value>Увеличение при наведении — скоро</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>Для сегментирования выберите тип углов, отличный от «Системные».</value></data>
