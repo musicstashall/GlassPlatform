@@ -51,7 +51,7 @@
             </Grid>
             <ctrl:SettingsDividerExpander x:Name="IconAppearanceExpander">
                 <StackPanel Spacing="{StaticResource SettingsCardSpacing}">
-                    <ctrl:SettingsOptionRow x:Name="IconBounceRow" />
+                    <ctrl:SettingsOptionRow x:Name="IconEffectRow" />
                 </StackPanel>
             </ctrl:SettingsDividerExpander>
         </StackPanel>

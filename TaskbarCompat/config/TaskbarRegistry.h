@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Windows.h>
 
@@ -44,8 +44,9 @@ namespace TaskbarCompat::Registry
         // Tray\Xaml\SeparateZones (только Bar при paintPathXaml && cornersPresent).
         bool separateZones{ false };
 
-        // Opt-in icon hover animation; independent of the taskbar backdrop paint path.
-        bool iconBounceOnHover{ false };
+        // Icon appearance effect: 0=none, 1=one-shot bounce, 2=idle breathing.
+        // Independent of the taskbar backdrop paint path.
+        DWORD iconAnimationEffect{ 0 };
     };
 
     [[nodiscard]] Settings ReadFromRegistry() noexcept;

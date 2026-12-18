@@ -1,6 +1,6 @@
 # Temporary plan: taskbar icon styling effects
 
-**Status:** working plan for future analysis and implementation; not a product commitment. Keep this note out of the public wiki. Candidate 1 is implemented as an initial opt-in; runtime validation on Windows is still required. The idea catalogue is [ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide).
+**Status:** working plan for future analysis and implementation; not a product commitment. Keep this note out of the public wiki. Candidates 1 and 2 are implemented and selectable in the GlassSettings effect list; runtime validation on Windows is still required. The idea catalogue is [ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide).
 
 ## Candidate effects
 
@@ -18,6 +18,9 @@
 - Validate on supported Windows builds and DPI configurations, including interactions with native taskbar transitions and other XAML styling mods.
 - Expose settings on GlassSettings' Taskbar page under the XAML **Icon appearance and behavior** spoiler; persist under `HKCU\Software\StanislavKa\GlassPlatform\Tray\Xaml` and reload TaskbarCompat through the existing XAML reload path.
 
-## First effect scope
+## Implemented scope
 
-Candidate 1 is implemented as an opt-in one-shot hover bounce, disabled by default. It does not resize or reposition the taskbar window. The initial animation uses a conservative 5-DIP amplitude and 420-ms duration; verify hit testing, clipping, disable/reset behavior, and lifecycle safety on Windows before expanding the option set.
+- Candidate 1 is an opt-in one-shot hover bounce (5-DIP amplitude, 420-ms duration).
+- Candidate 2 is a gentle repeating hover breathing effect (2-DIP amplitude, 1.1-s cycle) that settles back to rest on pointer exit.
+- Both effects transform button content only; they do not resize or reposition the taskbar window.
+- The GlassSettings **Effect** combo also lists candidates 3–5 as disabled “coming soon” entries. Verify hit testing, clipping, selection changes, pointer exit, and unload/reset behavior on Windows before expanding further.

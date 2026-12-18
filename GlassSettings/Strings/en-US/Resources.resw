@@ -14,8 +14,14 @@
   <data name="Flyout_SeparateZones" xml:space="preserve"><value>Panel segmentation</value></data>
   <data name="Flyout_SeparateZonesDesc" xml:space="preserve"><value>Organizes the taskbar into separate groups</value></data>
   <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Icon appearance and behavior</value></data>
-  <data name="Taskbar_IconBounceOnHover" xml:space="preserve"><value>Bounce on hover</value></data>
-  <data name="Taskbar_IconBounceOnHoverDesc" xml:space="preserve"><value>The icon makes one gentle bounce on hover, independently of the taskbar backdrop mode.</value></data>
+  <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Effect</value></data>
+  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Choose an effect for taskbar icons.</value></data>
+  <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>None</value></data>
+  <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Bounce on hover</value></data>
+  <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Gentle breathing on hover</value></data>
+  <data name="Taskbar_IconEffectAttentionPulseFuture" xml:space="preserve"><value>Attention pulse — coming soon</value></data>
+  <data name="Taskbar_IconEffectLaunchRestoreFuture" xml:space="preserve"><value>Bounce on launch or restore — coming soon</value></data>
+  <data name="Taskbar_IconEffectMagnificationFuture" xml:space="preserve"><value>Magnification on hover — coming soon</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>To enable segmentation, choose a corner style other than System.</value></data>
   <data name="Flyout_ZonesCornersPolicyLimit" xml:space="preserve"><value>Limited by corner type policy; choose a corner style other than System.</value></data>
   <data name="Flyout_GradientSystemBackdropLimit" xml:space="preserve"><value>Limited by backdrop policy; choose an effect type other than System.</value></data>

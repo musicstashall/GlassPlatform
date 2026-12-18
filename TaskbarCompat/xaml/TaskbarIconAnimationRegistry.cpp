@@ -19,8 +19,13 @@ namespace TaskbarCompat
 
     namespace
     {
+        constexpr DWORD kEffectNone = 0;
+        constexpr DWORD kEffectBounceOnHover = 1;
+        constexpr DWORD kEffectIdleBreathing = 2;
         constexpr auto kBounceDuration = std::chrono::milliseconds{ 420 };
+        constexpr auto kBreathingDuration = std::chrono::milliseconds{ 1100 };
         constexpr float kBounceHeightDip = 5.0f;
+        constexpr float kBreathingHeightDip = 2.0f;
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -42,7 +47,7 @@ namespace TaskbarCompat
     }
 
     TaskbarIconAnimationRegistry::TaskbarIconAnimationRegistry(Registry::Settings settings) noexcept
-        : m_enabled(settings.iconBounceOnHover)
+        : m_effect(settings.iconAnimationEffect)
     {
     }
 
@@ -68,6 +73,11 @@ namespace TaskbarCompat
                 {
                     OnPointerEntered(handle);
                 });
+            entry.pointerExitedToken = button.PointerExited(
+                [this, handle](auto&&, auto&&)
+                {
+                    OnPointerExited(handle);
+                });
             m_buttons.emplace(handle, std::move(entry));
         }
         catch (...)
@@ -85,7 +95,10 @@ namespace TaskbarCompat
         try
         {
             if (it->second.button)
+            {
                 it->second.button.PointerEntered(it->second.pointerEnteredToken);
+                it->second.button.PointerExited(it->second.pointerExitedToken);
+            }
         }
         catch (...)
         {
@@ -95,12 +108,13 @@ namespace TaskbarCompat
 
     void TaskbarIconAnimationRegistry::UpdateSettings(Registry::Settings settings) noexcept
     {
-        m_enabled = settings.iconBounceOnHover;
-        if (!m_enabled)
-        {
-            for (auto& [_, entry] : m_buttons)
-                ResetEntry(entry);
-        }
+        const DWORD newEffect = settings.iconAnimationEffect;
+        if (m_effect == newEffect)
+            return;
+
+        m_effect = newEffect;
+        for (auto& [_, entry] : m_buttons)
+            ResetEntry(entry);
     }
 
     void TaskbarIconAnimationRegistry::RestoreAll() noexcept
@@ -108,7 +122,7 @@ namespace TaskbarCompat
         if (m_restoring)
             return;
         m_restoring = true;
-        m_enabled = false;
+        m_effect = kEffectNone;
         while (!m_buttons.empty())
             Unregister(m_buttons.begin()->first);
         m_restoring = false;
@@ -128,11 +142,12 @@ namespace TaskbarCompat
             }
         }
         entry.animatedVisuals.clear();
+        entry.animationStart = {};
     }
 
     void TaskbarIconAnimationRegistry::OnPointerEntered(InstanceHandle handle) noexcept
     {
-        if (!m_enabled || m_restoring)
+        if ((m_effect != kEffectBounceOnHover && m_effect != kEffectIdleBreathing) || m_restoring)
             return;
 
         const auto it = m_buttons.find(handle);
@@ -157,17 +172,33 @@ namespace TaskbarCompat
                 wuxh::ElementCompositionPreview::SetIsTranslationEnabled(child, true);
                 const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
                 const auto compositor = visual.Compositor();
-
                 wuc::Vector3KeyFrameAnimation animation = compositor.CreateVector3KeyFrameAnimation();
-                animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
-                animation.InsertKeyFrame(0.28f, wfn::float3{ 0.0f, -kBounceHeightDip, 0.0f });
-                animation.InsertKeyFrame(0.50f, wfn::float3{ 0.0f, 2.0f, 0.0f });
-                animation.InsertKeyFrame(0.68f, wfn::float3{ 0.0f, -1.0f, 0.0f });
-                animation.InsertKeyFrame(0.82f, wfn::float3{ 0.0f, 0.6f, 0.0f });
-                animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
-                animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kBounceDuration));
-                animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
-                animation.IterationCount(1);
+
+                if (m_effect == kEffectIdleBreathing)
+                {
+                    const auto easing = compositor.CreateCubicBezierEasingFunction(
+                        wfn::float2{ 0.42f, 0.0f }, wfn::float2{ 0.58f, 1.0f });
+                    animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+                    animation.InsertKeyFrame(0.25f, wfn::float3{ 0.0f, -kBreathingHeightDip, 0.0f }, easing);
+                    animation.InsertKeyFrame(0.50f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                    animation.InsertKeyFrame(0.75f, wfn::float3{ 0.0f, 0.5f, 0.0f }, easing);
+                    animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                    animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kBreathingDuration));
+                    animation.IterationBehavior(wuc::AnimationIterationBehavior::Forever);
+                    entry.animationStart = std::chrono::steady_clock::now();
+                }
+                else
+                {
+                    animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+                    animation.InsertKeyFrame(0.28f, wfn::float3{ 0.0f, -kBounceHeightDip, 0.0f });
+                    animation.InsertKeyFrame(0.50f, wfn::float3{ 0.0f, 2.0f, 0.0f });
+                    animation.InsertKeyFrame(0.68f, wfn::float3{ 0.0f, -1.0f, 0.0f });
+                    animation.InsertKeyFrame(0.82f, wfn::float3{ 0.0f, 0.6f, 0.0f });
+                    animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
+                    animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kBounceDuration));
+                    animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
+                    animation.IterationCount(1);
+                }
 
                 visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
                 entry.animatedVisuals.push_back(visual);
@@ -177,6 +208,86 @@ namespace TaskbarCompat
         catch (...)
         {
             ResetEntry(entry);
+        }
+    }
+
+    void TaskbarIconAnimationRegistry::OnPointerExited(InstanceHandle handle) noexcept
+    {
+        if (m_effect != kEffectIdleBreathing || m_restoring)
+            return;
+
+        const auto it = m_buttons.find(handle);
+        if (it == m_buttons.end())
+            return;
+
+        ButtonEntry& entry = it->second;
+        if (entry.animatedVisuals.empty())
+            return;
+
+        const auto elapsed = std::chrono::steady_clock::now() - entry.animationStart;
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+        const float phase = static_cast<float>(elapsedMs % kBreathingDuration.count())
+            / static_cast<float>(kBreathingDuration.count());
+        const auto easeInOut = [](float x) noexcept
+        {
+            float low = 0.0f;
+            float high = 1.0f;
+            float t = x;
+            for (int i = 0; i < 8; ++i)
+            {
+                t = (low + high) * 0.5f;
+                const float inv = 1.0f - t;
+                const float bezierX = 3.0f * inv * inv * t * 0.42f
+                    + 3.0f * inv * t * t * 0.58f + t * t * t;
+                if (bezierX < x)
+                    low = t;
+                else
+                    high = t;
+            }
+            const float inv = 1.0f - t;
+            return 3.0f * inv * t * t + t * t * t;
+        };
+
+        float currentY = 0.0f;
+        if (phase < 0.25f)
+            currentY = -kBreathingHeightDip * easeInOut(phase / 0.25f);
+        else if (phase < 0.50f)
+            currentY = -kBreathingHeightDip
+                * (1.0f - easeInOut((phase - 0.25f) / 0.25f));
+        else if (phase < 0.75f)
+            currentY = 0.5f * easeInOut((phase - 0.50f) / 0.25f);
+        else
+            currentY = 0.5f * (1.0f - easeInOut((phase - 0.75f) / 0.25f));
+
+        entry.animationStart = {};
+        for (auto& visual : entry.animatedVisuals)
+        {
+            try
+            {
+                visual.StopAnimation(L"Translation");
+                visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, currentY, 0.0f });
+                const auto compositor = visual.Compositor();
+                auto settle = compositor.CreateVector3KeyFrameAnimation();
+                settle.InsertKeyFrame(0.0f, wfn::float3{ 0.0f, currentY, 0.0f });
+                settle.InsertKeyFrame(
+                    1.0f,
+                    wfn::float3{ 0.0f, 0.0f, 0.0f },
+                    compositor.CreateCubicBezierEasingFunction(
+                        wfn::float2{ 0.42f, 0.0f }, wfn::float2{ 0.58f, 1.0f }));
+                settle.Duration(std::chrono::duration_cast<wf::TimeSpan>(std::chrono::milliseconds{ 140 }));
+                visual.StartAnimation(L"Translation", settle);
+            }
+            catch (...)
+            {
+                try
+                {
+                    visual.StopAnimation(L"Translation");
+                    visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
+                }
+                catch (...)
+                {
+                }
+            }
         }
     }
 }

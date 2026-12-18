@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -39,13 +40,16 @@ namespace TaskbarCompat
         {
             winrt::Windows::UI::Xaml::FrameworkElement button{ nullptr };
             winrt::event_token pointerEnteredToken{};
+            winrt::event_token pointerExitedToken{};
+            std::chrono::steady_clock::time_point animationStart{};
             std::vector<winrt::Windows::UI::Composition::Visual> animatedVisuals;
         };
 
         void OnPointerEntered(InstanceHandle handle) noexcept;
+        void OnPointerExited(InstanceHandle handle) noexcept;
         void ResetEntry(ButtonEntry& entry) noexcept;
 
-        bool m_enabled{};
+        DWORD m_effect{};
         bool m_restoring{};
         std::unordered_map<InstanceHandle, ButtonEntry> m_buttons;
     };

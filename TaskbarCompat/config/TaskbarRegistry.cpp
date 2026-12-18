@@ -15,7 +15,9 @@ namespace TaskbarCompat::Registry
         constexpr const wchar_t* kSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray";
         constexpr const wchar_t* kXamlSettingsSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray\\Xaml";
         constexpr const wchar_t* kValueCornerType = L"CornerType";
-        constexpr const wchar_t* kIconBounceValue = L"IconBounceOnHover";
+        constexpr const wchar_t* kIconAnimationEffectValue = L"IconAnimationEffect";
+        constexpr const wchar_t* kLegacyIconBounceValue = L"IconBounceOnHover";
+        constexpr DWORD kMaxIconAnimationEffect = 5;
 
         // Последние системные SolidColorBrush с XAML-острова (только память — не реестр).
         std::atomic<DWORD> g_systemFillArgb{ 0 };
@@ -273,14 +275,31 @@ namespace TaskbarCompat::Registry
                 && result.cornersPresent
                 && Shared::TrayXamlPaint::ReadSeparateZones();
 
-            DWORD iconBounceEnabled = 0;
-            result.iconBounceOnHover = kind == SurfaceKind::Bar
+            DWORD iconAnimationEffect = 0;
+            if (kind == SurfaceKind::Bar
                 && ReadDword(
                     HKEY_CURRENT_USER,
                     kXamlSettingsSubKey,
-                    kIconBounceValue,
-                    iconBounceEnabled)
-                && iconBounceEnabled != 0;
+                    kIconAnimationEffectValue,
+                    iconAnimationEffect))
+            {
+                result.iconAnimationEffect =
+                    iconAnimationEffect <= kMaxIconAnimationEffect ? iconAnimationEffect : 0;
+            }
+            else if (kind == SurfaceKind::Bar)
+            {
+                // Upgrade builds that wrote the original one-toggle prototype setting.
+                DWORD legacyBounceEnabled = 0;
+                if (ReadDword(
+                        HKEY_CURRENT_USER,
+                        kXamlSettingsSubKey,
+                        kLegacyIconBounceValue,
+                        legacyBounceEnabled)
+                    && legacyBounceEnabled != 0)
+                {
+                    result.iconAnimationEffect = 1;
+                }
+            }
 
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 

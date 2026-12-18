@@ -22,14 +22,7 @@ public sealed partial class TaskbarFlyoutPage : Page
 
     private readonly GlassSettingsLabeledToggleSwitch _zonesSwitch = new();
     private readonly TextBlock _noBorderLabel = new();
-    private readonly ToggleSwitch _iconBounceSwitch = new()
-    {
-        OnContent = string.Empty,
-        OffContent = string.Empty,
-        MinWidth = 0,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+    private ComboBox? _iconEffectCombo;
     private readonly ToggleSwitch _noBorderSwitch = new()
     {
         OnContent = string.Empty,
@@ -61,7 +54,7 @@ public sealed partial class TaskbarFlyoutPage : Page
         _cornersSupported = _isWin11;
         InitializeComponent();
         ConfigureZonesRow();
-        ConfigureIconBounceRow();
+        ConfigureIconEffectRow();
         BuildNoBorderFooter();
         ApplyLocalizedStrings();
         GradientExpander.IconGlyph = SettingsSectionGlyphs.ForKind(SettingsSectionGlyphs.SectionKind.Gradient);
@@ -203,15 +196,29 @@ public sealed partial class TaskbarFlyoutPage : Page
         ZonesRow.Visibility = Visibility.Collapsed;
     }
 
-    private void ConfigureIconBounceRow()
+    private void ConfigureIconEffectRow()
     {
-        _iconBounceSwitch.Style =
-            Application.Current.Resources["GlassSettingsCompactToggleSwitchStyle"] as Style;
-        _iconBounceSwitch.Toggled += IconBounceSwitch_OnToggled;
-        IconBounceRow.HeaderActions = _iconBounceSwitch;
-        IconBounceRow.IconGlyph = "\uE7F4";
+        _iconEffectCombo = new ComboBox { MinWidth = 240 };
+        AddIconEffectOption("Taskbar_IconEffectNone", enabled: true);
+        AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
+        AddIconEffectOption("Taskbar_IconEffectBreathing", enabled: true);
+        AddIconEffectOption("Taskbar_IconEffectAttentionPulseFuture", enabled: false);
+        AddIconEffectOption("Taskbar_IconEffectLaunchRestoreFuture", enabled: false);
+        AddIconEffectOption("Taskbar_IconEffectMagnificationFuture", enabled: false);
+        _iconEffectCombo.SelectionChanged += IconEffectCombo_OnSelectionChanged;
+        IconEffectRow.HeaderActions = _iconEffectCombo;
+        IconEffectRow.IconGlyph = "\uE7F4";
         IconAppearanceExpander.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
-        IconBounceRow.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
+        IconEffectRow.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AddIconEffectOption(string resourceKey, bool enabled)
+    {
+        _iconEffectCombo!.Items.Add(new ComboBoxItem
+        {
+            Content = GlassSettingsResources.Get(resourceKey),
+            IsEnabled = enabled,
+        });
     }
 
     private void BuildNoBorderFooter()
@@ -294,8 +301,8 @@ public sealed partial class TaskbarFlyoutPage : Page
         ZonesRow.Description = GlassSettingsResources.Get("Flyout_SeparateZonesDesc");
 
         IconAppearanceExpander.Title = GlassSettingsResources.Get("Taskbar_IconAppearance");
-        IconBounceRow.Title = GlassSettingsResources.Get("Taskbar_IconBounceOnHover");
-        IconBounceRow.Description = GlassSettingsResources.Get("Taskbar_IconBounceOnHoverDesc");
+        IconEffectRow.Title = GlassSettingsResources.Get("Taskbar_IconEffectLabel");
+        IconEffectRow.Description = GlassSettingsResources.Get("Taskbar_IconEffectDescription");
 
         AdjacentWindowsRow.Title = GlassSettingsResources.Get("Glass_AdjacentWindows");
         AdjacentWindowsRow.Description = GlassSettingsResources.Get("Glass_AdjacentWindowsDesc");
@@ -400,9 +407,13 @@ public sealed partial class TaskbarFlyoutPage : Page
 
         SyncSeparateZonesUi(paintXaml);
         SyncAdjacentWindowsRowUi(paintXaml);
-        _iconBounceSwitch.IsOn = GlassRegistry.ReadDword(XamlRegSub, "IconBounceOnHover") is { } bounceEnabled
-            && bounceEnabled != 0;
-        IconBounceRow.UnsavedScope = SettingsCommitScope.ForGlassSubKeysExact(XamlRegSub);
+        var iconEffect = GlassRegistry.ReadDword(XamlRegSub, "IconAnimationEffect")
+            ?? (GlassRegistry.ReadDword(XamlRegSub, "IconBounceOnHover") is { } legacyBounce && legacyBounce != 0
+                ? 1u
+                : 0u);
+        if (_iconEffectCombo is not null)
+            _iconEffectCombo.SelectedIndex = iconEffect <= 5u ? (int)iconEffect : 0;
+        IconEffectRow.UnsavedScope = SettingsCommitScope.ForGlassSubKeysExact(XamlRegSub);
 
         _noBorderSwitch.IsEnabled = BorderExpander.IsGateOn;
         BorderPicker.IsEnabled = BorderExpander.IsGateOn;
@@ -694,16 +705,17 @@ public sealed partial class TaskbarFlyoutPage : Page
             });
     }
 
-    private void IconBounceSwitch_OnToggled(object sender, RoutedEventArgs e)
+    private void IconEffectCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || !_isWin11)
+        if (_loading || !_isWin11 || _iconEffectCombo is null || _iconEffectCombo.SelectedIndex < 0)
             return;
 
         SettingsSession.Current.WriteGlassDword(
             XamlRegSub,
-            "IconBounceOnHover",
-            _iconBounceSwitch.IsOn ? 1u : 0u,
+            "IconAnimationEffect",
+            (uint)_iconEffectCombo.SelectedIndex,
             liveFlyout: false);
+        SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconBounceOnHover");
         FlyoutLiveReload.NotifyTaskbarXamlNow();
     }
 

@@ -55,6 +55,7 @@ public static class CustomizationCatalog
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "EffectType"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "CornerType"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "SeparateZones"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconAnimationEffect"))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Popup", includeEffectType: true, includeCorners: true))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Preview", includeEffectType: true, includeCorners: true))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Menu", includeEffectType: true, includeCorners: true))
