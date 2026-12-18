@@ -29,6 +29,7 @@ namespace TaskbarCompat
         constexpr DWORD kEffectNone = 0;
         constexpr DWORD kEffectBounceOnHover = 1;
         constexpr DWORD kEffectIdleBreathing = 2;
+        constexpr DWORD kEffectPointerMagnification = 3;
         constexpr auto kBounceDuration = std::chrono::milliseconds{ 420 };
         constexpr auto kBreathingDuration = std::chrono::milliseconds{ 1100 };
         constexpr auto kAttentionPulseDuration = std::chrono::milliseconds{ 900 };
@@ -37,8 +38,9 @@ namespace TaskbarCompat
         constexpr auto kLaunchBounceRepeatCooldown = std::chrono::milliseconds{ 700 };
         constexpr float kBounceHeightDip = 5.0f;
         constexpr float kBreathingHeightDip = 2.0f;
-        constexpr float kMagnificationPeakScale = 1.35f;
-        constexpr float kMagnificationRadiusWidths = 3.0f;
+        constexpr float kMagnificationPeakScale = 1.40f;
+        constexpr float kMagnificationNeighborPeakScale = 1.18f;
+        constexpr float kMagnificationRadiusWidths = 2.2f;
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -68,7 +70,6 @@ namespace TaskbarCompat
         : m_effect(settings.iconAnimationEffect)
         , m_attentionPulseEnabled(settings.iconAttentionPulseEnabled)
         , m_launchBounceEnabled(settings.iconLaunchBounceEnabled)
-        , m_pointerMagnificationEnabled(settings.iconPointerMagnificationEnabled)
         , m_startedAt(std::chrono::steady_clock::now())
     {
     }
@@ -335,21 +336,20 @@ namespace TaskbarCompat
         const DWORD newEffect = settings.iconAnimationEffect;
         const bool newAttentionPulseEnabled = settings.iconAttentionPulseEnabled;
         const bool newLaunchBounceEnabled = settings.iconLaunchBounceEnabled;
-        const bool newPointerMagnificationEnabled = settings.iconPointerMagnificationEnabled;
         const bool hoverEffectChanged = m_effect != newEffect;
         const bool attentionPulseChanged = m_attentionPulseEnabled != newAttentionPulseEnabled;
         const bool launchBounceChanged = m_launchBounceEnabled != newLaunchBounceEnabled;
-        const bool pointerMagnificationChanged = m_pointerMagnificationEnabled != newPointerMagnificationEnabled;
-        if (!hoverEffectChanged && !attentionPulseChanged && !launchBounceChanged && !pointerMagnificationChanged)
+        const bool magnificationChanged = (m_effect == kEffectPointerMagnification)
+            != (newEffect == kEffectPointerMagnification);
+        if (!hoverEffectChanged && !attentionPulseChanged && !launchBounceChanged)
             return;
 
         m_effect = newEffect;
         m_attentionPulseEnabled = newAttentionPulseEnabled;
         m_launchBounceEnabled = newLaunchBounceEnabled;
-        m_pointerMagnificationEnabled = newPointerMagnificationEnabled;
-        if (pointerMagnificationChanged)
+        if (magnificationChanged)
         {
-            if (m_pointerMagnificationEnabled)
+            if (m_effect == kEffectPointerMagnification)
                 UpdateMagnification();
             else
                 ResetMagnification();
@@ -377,7 +377,6 @@ namespace TaskbarCompat
         m_effect = kEffectNone;
         m_attentionPulseEnabled = false;
         m_launchBounceEnabled = false;
-        m_pointerMagnificationEnabled = false;
         ResetMagnification();
         while (!m_buttons.empty())
             Unregister(m_buttons.begin()->first);
@@ -440,18 +439,18 @@ namespace TaskbarCompat
         ResetLaunchEntry(entry);
         ResetHoverEntry(entry);
         ResetAttentionEntry(entry);
-        try
+        for (const auto& visual : entry.magnificationAnimatedVisuals)
         {
-            if (entry.magnificationAnimatedVisual)
+            try
             {
-                entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
-                entry.magnificationAnimatedVisual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+                visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                visual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+            }
+            catch (...)
+            {
             }
         }
-        catch (...)
-        {
-        }
-        entry.magnificationAnimatedVisual = nullptr;
+        entry.magnificationAnimatedVisuals.clear();
     }
 
     void TaskbarIconAnimationRegistry::StartLaunchBounce(ButtonEntry& entry) noexcept
@@ -500,42 +499,32 @@ namespace TaskbarCompat
             return;
 
         ResetAttentionEntry(entry);
-        const auto panel = FindButtonRootPanel(entry.button);
-        if (!panel)
-            return;
-
         try
         {
-            const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
-            for (int i = 0; i < childCount; ++i)
-            {
-                const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();
-                if (!child)
-                    continue;
+            // Pulse the content-panel root visual so the Scale channel stays independent
+            // from pointer magnification, which drives descendant icon visuals.
+            const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(entry.button);
+            const auto compositor = visual.Compositor();
+            const auto size = visual.Size();
+            visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
+            auto animation = compositor.CreateVector3KeyFrameAnimation();
+            const auto easing = compositor.CreateCubicBezierEasingFunction(
+                wfn::float2{ 0.24f, 0.72f }, wfn::float2{ 0.42f, 1.0f });
+            animation.InsertKeyFrame(0.00f, wfn::float3{ 1.0f, 1.0f, 1.0f });
+            animation.InsertKeyFrame(0.12f, wfn::float3{ 1.08f, 1.08f, 1.0f }, easing);
+            animation.InsertKeyFrame(0.25f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+            animation.InsertKeyFrame(0.39f, wfn::float3{ 1.06f, 1.06f, 1.0f }, easing);
+            animation.InsertKeyFrame(0.53f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+            animation.InsertKeyFrame(0.68f, wfn::float3{ 1.04f, 1.04f, 1.0f }, easing);
+            animation.InsertKeyFrame(0.83f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+            animation.InsertKeyFrame(1.00f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+            animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kAttentionPulseDuration));
+            animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
+            animation.IterationCount(1);
 
-                const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
-                const auto compositor = visual.Compositor();
-                const auto size = visual.Size();
-                visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
-                auto animation = compositor.CreateVector3KeyFrameAnimation();
-                const auto easing = compositor.CreateCubicBezierEasingFunction(
-                    wfn::float2{ 0.24f, 0.72f }, wfn::float2{ 0.42f, 1.0f });
-                animation.InsertKeyFrame(0.00f, wfn::float3{ 1.0f, 1.0f, 1.0f });
-                animation.InsertKeyFrame(0.12f, wfn::float3{ 1.08f, 1.08f, 1.0f }, easing);
-                animation.InsertKeyFrame(0.25f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
-                animation.InsertKeyFrame(0.39f, wfn::float3{ 1.06f, 1.06f, 1.0f }, easing);
-                animation.InsertKeyFrame(0.53f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
-                animation.InsertKeyFrame(0.68f, wfn::float3{ 1.04f, 1.04f, 1.0f }, easing);
-                animation.InsertKeyFrame(0.83f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
-                animation.InsertKeyFrame(1.00f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
-                animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kAttentionPulseDuration));
-                animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
-                animation.IterationCount(1);
-
-                visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
-                entry.attentionAnimatedVisuals.push_back(visual);
-                visual.StartAnimation(L"Scale", animation);
-            }
+            visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+            entry.attentionAnimatedVisuals.push_back(visual);
+            visual.StartAnimation(L"Scale", animation);
         }
         catch (...)
         {
@@ -547,7 +536,7 @@ namespace TaskbarCompat
         InstanceHandle handle,
         wux::Input::PointerRoutedEventArgs const& args) noexcept
     {
-        if (!m_pointerMagnificationEnabled || m_restoring)
+        if (m_effect != kEffectPointerMagnification || m_restoring)
             return;
 
         const auto it = m_buttons.find(handle);
@@ -567,7 +556,7 @@ namespace TaskbarCompat
 
     void TaskbarIconAnimationRegistry::UpdateMagnification() noexcept
     {
-        if (!m_pointerMagnificationEnabled || m_restoring || m_magnificationSource == 0)
+        if (m_effect != kEffectPointerMagnification || m_restoring || m_magnificationSource == 0)
             return;
 
         const auto sourceIt = m_buttons.find(m_magnificationSource);
@@ -581,41 +570,83 @@ namespace TaskbarCompat
         const auto sourceVisual = wuxh::ElementCompositionPreview::GetElementVisual(source);
         const float radius = sourceVisual.Size().x * kMagnificationRadiusWidths;
         if (radius <= 0.0f)
+        {
+            ResetMagnification();
             return;
+        }
 
         for (auto& [_, entry] : m_buttons)
+        {
+            for (const auto& visual : entry.magnificationAnimatedVisuals)
+            {
+                try
+                {
+                    visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                }
+                catch (...)
+                {
+                }
+            }
+            entry.magnificationAnimatedVisuals.clear();
+        }
+
+        for (auto& [handle, entry] : m_buttons)
         {
             if (!entry.button)
                 continue;
 
             try
             {
-                if (!entry.magnificationAnimatedVisual)
-                    entry.magnificationAnimatedVisual = wuxh::ElementCompositionPreview::GetElementVisual(entry.button);
+                const auto panel = FindButtonRootPanel(entry.button);
+                if (!panel)
+                    continue;
 
-                const auto visual = entry.magnificationAnimatedVisual;
-                const auto size = visual.Size();
-                visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
+                const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
+                for (int i = 0; i < childCount; ++i)
+                {
+                    const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();
+                    if (!child)
+                        continue;
 
-                const auto localCenter = entry.button.TransformToVisual(source).TransformPoint(
-                    wf::Point{ size.x * 0.5f, size.y * 0.5f });
-                const float dx = localCenter.X - m_magnificationPointerPosition.X;
-                const float dy = localCenter.Y - m_magnificationPointerPosition.Y;
-                const float distance = std::hypot(dx, dy);
-                const float influence = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
-                const float scale = 1.0f + (kMagnificationPeakScale - 1.0f) * influence;
-                visual.Scale(wfn::float3{ scale, scale, 1.0f });
+                    const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
+                    const auto size = visual.Size();
+                    if (size.x <= 0.0f || size.y <= 0.0f)
+                        continue;
+
+                    visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
+                    const auto localCenter = child.TransformToVisual(source).TransformPoint(
+                        wf::Point{ size.x * 0.5f, size.y * 0.5f });
+                    const float dx = localCenter.X - m_magnificationPointerPosition.X;
+                    const float dy = localCenter.Y - m_magnificationPointerPosition.Y;
+                    const float distance = std::hypot(dx, dy);
+
+                    const float influence = std::clamp(1.0f - distance / radius, 0.0f, 1.0f);
+                    if (influence <= 0.0f)
+                        continue;
+
+                    // The icon directly under the pointer gets the dominant scale. Nearby
+                    // buttons receive only a restrained falloff, keeping the dock readable.
+                    const float peakScale = handle == m_magnificationSource
+                        ? kMagnificationPeakScale
+                        : kMagnificationNeighborPeakScale;
+                    const float scale = 1.0f + (peakScale - 1.0f) * influence;
+                    visual.Scale(wfn::float3{ scale, scale, 1.0f });
+                    entry.magnificationAnimatedVisuals.push_back(visual);
+                }
             }
             catch (...)
             {
-                try
+                for (const auto& visual : entry.magnificationAnimatedVisuals)
                 {
-                    if (entry.magnificationAnimatedVisual)
-                        entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                    try
+                    {
+                        visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                    }
+                    catch (...)
+                    {
+                    }
                 }
-                catch (...)
-                {
-                }
+                entry.magnificationAnimatedVisuals.clear();
             }
         }
     }
@@ -627,16 +658,16 @@ namespace TaskbarCompat
         {
             try
             {
-                if (entry.magnificationAnimatedVisual)
+                for (const auto& visual : entry.magnificationAnimatedVisuals)
                 {
-                    entry.magnificationAnimatedVisual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
-                    entry.magnificationAnimatedVisual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
-                    entry.magnificationAnimatedVisual = nullptr;
+                    visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                    visual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
                 }
+                entry.magnificationAnimatedVisuals.clear();
             }
             catch (...)
             {
-                entry.magnificationAnimatedVisual = nullptr;
+                entry.magnificationAnimatedVisuals.clear();
             }
         }
     }

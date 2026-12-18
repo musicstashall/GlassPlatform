@@ -104,23 +104,6 @@
                             ShowStateText="False"
                             Toggled="IconLaunchBounceSwitch_OnToggled" />
                     </Grid>
-                    <Grid MinHeight="40" ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock
-                            x:Name="IconPointerMagnificationLabel"
-                            Grid.Column="0"
-                            VerticalAlignment="Center"
-                            Style="{StaticResource BodyTextBlockStyle}"
-                            TextWrapping="WrapWholeWords" />
-                        <ctrl:GlassSettingsLabeledToggleSwitch
-                            x:Name="IconPointerMagnificationSwitch"
-                            Grid.Column="1"
-                            ShowStateText="False"
-                            Toggled="IconPointerMagnificationSwitch_OnToggled" />
-                    </Grid>
                 </StackPanel>
             </ctrl:SettingsSystemGateExpander>
         </StackPanel>

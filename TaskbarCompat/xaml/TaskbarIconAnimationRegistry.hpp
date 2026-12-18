@@ -56,7 +56,7 @@ namespace TaskbarCompat
             std::chrono::steady_clock::time_point animationStart{};
             std::chrono::steady_clock::time_point lastLaunchBounce{};
             winrt::Windows::UI::Composition::Visual launchAnimatedVisual{ nullptr };
-            winrt::Windows::UI::Composition::Visual magnificationAnimatedVisual{ nullptr };
+            std::vector<winrt::Windows::UI::Composition::Visual> magnificationAnimatedVisuals;
             bool initialLoadSeen{};
             std::vector<winrt::Windows::UI::Composition::Visual> hoverAnimatedVisuals;
             std::vector<winrt::Windows::UI::Composition::Visual> attentionAnimatedVisuals;
@@ -89,7 +89,6 @@ namespace TaskbarCompat
         DWORD m_effect{};
         bool m_attentionPulseEnabled{};
         bool m_launchBounceEnabled{};
-        bool m_pointerMagnificationEnabled{};
         InstanceHandle m_magnificationSource{};
         winrt::Windows::Foundation::Point m_magnificationPointerPosition{};
         std::chrono::steady_clock::time_point m_startedAt{};

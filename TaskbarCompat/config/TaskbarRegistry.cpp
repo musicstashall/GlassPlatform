@@ -20,7 +20,7 @@ namespace TaskbarCompat::Registry
         constexpr const wchar_t* kIconLaunchBounceValue = L"IconLaunchBounce";
         constexpr const wchar_t* kIconPointerMagnificationValue = L"IconPointerMagnification";
         constexpr const wchar_t* kLegacyIconBounceValue = L"IconBounceOnHover";
-        constexpr DWORD kMaxHoverIconEffect = 2;
+        constexpr DWORD kMaxHoverIconEffect = 3;
         constexpr DWORD kLegacyExclusiveAttentionPulse = 3;
 
         // Последние системные SolidColorBrush с XAML-острова (только память — не реестр).
@@ -296,8 +296,9 @@ namespace TaskbarCompat::Registry
             }
             else if (kind == SurfaceKind::Bar)
             {
-                // Upgrade builds that wrote the original one-toggle prototype setting.
+                // Upgrade builds that wrote the original one-toggle prototype settings.
                 DWORD legacyBounceEnabled = 0;
+                DWORD legacyMagnificationEnabled = 0;
                 if (ReadDword(
                         HKEY_CURRENT_USER,
                         kXamlSettingsSubKey,
@@ -306,6 +307,15 @@ namespace TaskbarCompat::Registry
                     && legacyBounceEnabled != 0)
                 {
                     result.iconAnimationEffect = 1;
+                }
+                else if (ReadDword(
+                             HKEY_CURRENT_USER,
+                             kXamlSettingsSubKey,
+                             kIconPointerMagnificationValue,
+                             legacyMagnificationEnabled)
+                    && legacyMagnificationEnabled != 0)
+                {
+                    result.iconAnimationEffect = 3;
                 }
             }
 
@@ -316,10 +326,16 @@ namespace TaskbarCompat::Registry
                     kXamlSettingsSubKey,
                     kIconAttentionPulseValue,
                     attentionPulseEnabled);
+            const bool legacyAttentionSelection = kind == SurfaceKind::Bar
+                && !attentionPulsePresent
+                && iconEffectPresent
+                && storedIconEffect == kLegacyExclusiveAttentionPulse;
             result.iconAttentionPulseEnabled = kind == SurfaceKind::Bar
                 && (attentionPulsePresent
                     ? attentionPulseEnabled != 0
-                    : iconEffectPresent && storedIconEffect == kLegacyExclusiveAttentionPulse);
+                    : legacyAttentionSelection);
+            if (legacyAttentionSelection)
+                result.iconAnimationEffect = 0;
 
             DWORD launchBounceEnabled = 0;
             result.iconLaunchBounceEnabled = kind == SurfaceKind::Bar
@@ -330,21 +346,12 @@ namespace TaskbarCompat::Registry
                     launchBounceEnabled)
                 && launchBounceEnabled != 0;
 
-            DWORD pointerMagnificationEnabled = 0;
-            result.iconPointerMagnificationEnabled = kind == SurfaceKind::Bar
-                && ReadDword(
-                    HKEY_CURRENT_USER,
-                    kXamlSettingsSubKey,
-                    kIconPointerMagnificationValue,
-                    pointerMagnificationEnabled)
-                && pointerMagnificationEnabled != 0;
-
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][Registry] surface=%ls paintXaml=%u effect=%u tint=0x%08X "
-                L"corners=%u cornerType=%u zones=%u iconEffect=%u attentionPulse=%u launchBounce=%u pointerMagnification=%u patchStroke=%u border=0x%08X",
+                L"corners=%u cornerType=%u zones=%u iconEffect=%u attentionPulse=%u launchBounce=%u patchStroke=%u border=0x%08X",
                 SurfaceName(kind),
                 result.paintPathXaml ? 1u : 0u,
                 result.xamlEffectType,
@@ -355,7 +362,6 @@ namespace TaskbarCompat::Registry
                 result.iconAnimationEffect,
                 result.iconAttentionPulseEnabled ? 1u : 0u,
                 result.iconLaunchBounceEnabled ? 1u : 0u,
-                result.iconPointerMagnificationEnabled ? 1u : 0u,
                 result.patchBorderStroke ? 1u : 0u,
                 result.borderColorArgb);
 
