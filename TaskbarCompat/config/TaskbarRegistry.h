@@ -44,9 +44,11 @@ namespace TaskbarCompat::Registry
         // Tray\Xaml\SeparateZones (только Bar при paintPathXaml && cornersPresent).
         bool separateZones{ false };
 
-        // Icon appearance effect: 0=none, 1=one-shot bounce, 2=idle breathing, 3=attention pulse.
+        // Hover effect: 0=none, 1=one-shot bounce, 2=idle breathing.
         // Independent of the taskbar backdrop paint path.
         DWORD iconAnimationEffect{ 0 };
+        // Additive app-attention pulse, independent of the selected hover effect.
+        bool iconAttentionPulseEnabled{ false };
     };
 
     [[nodiscard]] Settings ReadFromRegistry() noexcept;

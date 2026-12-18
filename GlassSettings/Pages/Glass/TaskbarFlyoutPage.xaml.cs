@@ -202,7 +202,6 @@ public sealed partial class TaskbarFlyoutPage : Page
         AddIconEffectOption("Taskbar_IconEffectNone", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBreathing", enabled: true);
-        AddIconEffectOption("Taskbar_IconEffectAttentionPulse", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectLaunchRestoreFuture", enabled: false);
         AddIconEffectOption("Taskbar_IconEffectMagnificationFuture", enabled: false);
         IconAppearanceExpander.IconGlyph = "\uE7F4";
@@ -300,6 +299,7 @@ public sealed partial class TaskbarFlyoutPage : Page
         IconAppearanceExpander.Title = GlassSettingsResources.Get("Taskbar_IconAppearance");
         IconAppearanceExpander.Description = GlassSettingsResources.Get("Taskbar_IconEffectDescription");
         IconEffectLabel.Text = GlassSettingsResources.Get("Taskbar_IconEffectLabel");
+        IconAttentionPulseLabel.Text = GlassSettingsResources.Get("Taskbar_IconAttentionPulseLabel");
 
         AdjacentWindowsRow.Title = GlassSettingsResources.Get("Glass_AdjacentWindows");
         AdjacentWindowsRow.Description = GlassSettingsResources.Get("Glass_AdjacentWindowsDesc");
@@ -406,10 +406,19 @@ public sealed partial class TaskbarFlyoutPage : Page
         SyncAdjacentWindowsRowUi(paintXaml);
         var iconEffectValue = GlassRegistry.ReadDword(XamlRegSub, "IconAnimationEffect");
         var legacyBounce = GlassRegistry.ReadDword(XamlRegSub, "IconBounceOnHover");
-        var iconEffect = iconEffectValue
+        var attentionPulseValue = GlassRegistry.ReadDword(XamlRegSub, "IconAttentionPulse");
+        var storedIconEffect = iconEffectValue
             ?? (legacyBounce is { } legacy && legacy != 0 ? 1u : 0u);
-        IconAppearanceExpander.IsGateOn = iconEffectValue.HasValue || legacyBounce.HasValue || _iconEffectGateArmed;
-        IconEffectCombo.SelectedIndex = iconEffect <= 5u ? (int)iconEffect : 0;
+        var iconEffect = storedIconEffect == 3u ? 0u : storedIconEffect;
+        var attentionPulseEnabled = attentionPulseValue is { } pulseValue
+            ? pulseValue != 0
+            : storedIconEffect == 3u;
+        IconAppearanceExpander.IsGateOn = iconEffectValue.HasValue
+            || legacyBounce.HasValue
+            || attentionPulseValue.HasValue
+            || _iconEffectGateArmed;
+        IconEffectCombo.SelectedIndex = iconEffect <= 2u ? (int)iconEffect : 0;
+        IconAttentionPulseSwitch.IsOn = attentionPulseEnabled;
         IconAppearanceExpander.UnsavedScope = SettingsCommitScope.ForGlassSubKeysExact(XamlRegSub);
 
         _noBorderSwitch.IsEnabled = BorderExpander.IsGateOn;
@@ -707,6 +716,14 @@ public sealed partial class TaskbarFlyoutPage : Page
         if (_loading || !_isWin11 || !IconAppearanceExpander.IsGateOn || IconEffectCombo.SelectedIndex < 0)
             return;
 
+        // Preserve the short-lived exclusive-effect value as the new additive option on upgrade.
+        if (GlassRegistry.ReadDword(XamlRegSub, "IconAnimationEffect") == 3u
+            && !GlassRegistry.ReadDword(XamlRegSub, "IconAttentionPulse").HasValue)
+        {
+            SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconAttentionPulse", 1u, liveFlyout: false);
+            IconAttentionPulseSwitch.IsOn = true;
+        }
+
         SettingsSession.Current.WriteGlassDword(
             XamlRegSub,
             "IconAnimationEffect",
@@ -714,6 +731,29 @@ public sealed partial class TaskbarFlyoutPage : Page
             liveFlyout: false);
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconBounceOnHover");
         _iconEffectGateArmed = false;
+        FlyoutLiveReload.NotifyTaskbarXamlNow();
+    }
+
+    private void IconAttentionPulseSwitch_OnToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !_isWin11 || !IconAppearanceExpander.IsGateOn)
+            return;
+
+        var oldEffect = GlassRegistry.ReadDword(XamlRegSub, "IconAnimationEffect");
+        var oldPulseValue = GlassRegistry.ReadDword(XamlRegSub, "IconAttentionPulse");
+        if (IconAttentionPulseSwitch.IsOn)
+        {
+            SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconAttentionPulse", 1u, liveFlyout: false);
+        }
+        else
+        {
+            // Value 3 represented the former combo-only attention effect. Normalize it before
+            // deleting the new flag so the old registry state cannot reactivate the option.
+            if (oldEffect == 3u && !oldPulseValue.HasValue)
+                SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconAnimationEffect", 0u, liveFlyout: false);
+            SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconAttentionPulse");
+        }
+
         FlyoutLiveReload.NotifyTaskbarXamlNow();
     }
 
@@ -875,6 +915,7 @@ public sealed partial class TaskbarFlyoutPage : Page
 
         _iconEffectGateArmed = false;
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconAnimationEffect");
+        SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconAttentionPulse");
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconBounceOnHover");
         FlyoutLiveReload.NotifyTaskbarXamlNow();
     }

@@ -5,6 +5,8 @@
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Input.h>
 
+#include <DebugLog.h>
+
 #include <chrono>
 #include <string_view>
 #include <utility>
@@ -24,13 +26,11 @@ namespace TaskbarCompat
         constexpr DWORD kEffectNone = 0;
         constexpr DWORD kEffectBounceOnHover = 1;
         constexpr DWORD kEffectIdleBreathing = 2;
-        constexpr DWORD kEffectAttentionPulse = 3;
         constexpr auto kBounceDuration = std::chrono::milliseconds{ 420 };
         constexpr auto kBreathingDuration = std::chrono::milliseconds{ 1100 };
         constexpr auto kAttentionPulseDuration = std::chrono::milliseconds{ 900 };
         constexpr float kBounceHeightDip = 5.0f;
         constexpr float kBreathingHeightDip = 2.0f;
-        constexpr float kAttentionPulseHeightDip = 4.0f;
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -53,6 +53,7 @@ namespace TaskbarCompat
 
     TaskbarIconAnimationRegistry::TaskbarIconAnimationRegistry(Registry::Settings settings) noexcept
         : m_effect(settings.iconAnimationEffect)
+        , m_attentionPulseEnabled(settings.iconAttentionPulseEnabled)
     {
     }
 
@@ -242,22 +243,37 @@ namespace TaskbarCompat
         if (entry.attentionActive == attentionActive)
             return;
         entry.attentionActive = attentionActive;
-        if (attentionActive && m_effect == kEffectAttentionPulse && !m_restoring)
+        DebugLog(
+            DBG_NORMAL,
+            L"[TaskbarCompat][IconEffect] attention state handle=%llu active=%u enabled=%u",
+            static_cast<unsigned long long>(handle),
+            attentionActive ? 1u : 0u,
+            m_attentionPulseEnabled ? 1u : 0u);
+        if (attentionActive && m_attentionPulseEnabled && !m_restoring)
             StartAttentionPulse(entry);
     }
 
     void TaskbarIconAnimationRegistry::UpdateSettings(Registry::Settings settings) noexcept
     {
         const DWORD newEffect = settings.iconAnimationEffect;
-        if (m_effect == newEffect)
+        const bool newAttentionPulseEnabled = settings.iconAttentionPulseEnabled;
+        const bool hoverEffectChanged = m_effect != newEffect;
+        const bool attentionPulseChanged = m_attentionPulseEnabled != newAttentionPulseEnabled;
+        if (!hoverEffectChanged && !attentionPulseChanged)
             return;
 
         m_effect = newEffect;
+        m_attentionPulseEnabled = newAttentionPulseEnabled;
         for (auto& [_, entry] : m_buttons)
         {
-            ResetEntry(entry);
-            if (m_effect == kEffectAttentionPulse && entry.attentionActive)
-                StartAttentionPulse(entry);
+            if (hoverEffectChanged)
+                ResetHoverEntry(entry);
+            if (attentionPulseChanged)
+            {
+                ResetAttentionEntry(entry);
+                if (m_attentionPulseEnabled && entry.attentionActive)
+                    StartAttentionPulse(entry);
+            }
         }
     }
 
@@ -267,14 +283,15 @@ namespace TaskbarCompat
             return;
         m_restoring = true;
         m_effect = kEffectNone;
+        m_attentionPulseEnabled = false;
         while (!m_buttons.empty())
             Unregister(m_buttons.begin()->first);
         m_restoring = false;
     }
 
-    void TaskbarIconAnimationRegistry::ResetEntry(ButtonEntry& entry) noexcept
+    void TaskbarIconAnimationRegistry::ResetHoverEntry(ButtonEntry& entry) noexcept
     {
-        for (auto& visual : entry.animatedVisuals)
+        for (auto& visual : entry.hoverAnimatedVisuals)
         {
             try
             {
@@ -285,16 +302,39 @@ namespace TaskbarCompat
             {
             }
         }
-        entry.animatedVisuals.clear();
+        entry.hoverAnimatedVisuals.clear();
         entry.animationStart = {};
+    }
+
+    void TaskbarIconAnimationRegistry::ResetAttentionEntry(ButtonEntry& entry) noexcept
+    {
+        for (auto& visual : entry.attentionAnimatedVisuals)
+        {
+            try
+            {
+                visual.StopAnimation(L"Scale");
+                visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                visual.CenterPoint(wfn::float3{ 0.0f, 0.0f, 0.0f });
+            }
+            catch (...)
+            {
+            }
+        }
+        entry.attentionAnimatedVisuals.clear();
+    }
+
+    void TaskbarIconAnimationRegistry::ResetEntry(ButtonEntry& entry) noexcept
+    {
+        ResetHoverEntry(entry);
+        ResetAttentionEntry(entry);
     }
 
     void TaskbarIconAnimationRegistry::StartAttentionPulse(ButtonEntry& entry) noexcept
     {
-        if (m_restoring || m_effect != kEffectAttentionPulse || !entry.button)
+        if (m_restoring || !m_attentionPulseEnabled || !entry.button)
             return;
 
-        ResetEntry(entry);
+        ResetAttentionEntry(entry);
         const auto panel = FindButtonRootPanel(entry.button);
         if (!panel)
             return;
@@ -308,32 +348,33 @@ namespace TaskbarCompat
                 if (!child)
                     continue;
 
-                wuxh::ElementCompositionPreview::SetIsTranslationEnabled(child, true);
                 const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
                 const auto compositor = visual.Compositor();
+                const auto size = visual.Size();
+                visual.CenterPoint(wfn::float3{ size.x * 0.5f, size.y * 0.5f, 0.0f });
                 auto animation = compositor.CreateVector3KeyFrameAnimation();
                 const auto easing = compositor.CreateCubicBezierEasingFunction(
                     wfn::float2{ 0.24f, 0.72f }, wfn::float2{ 0.42f, 1.0f });
-                animation.InsertKeyFrame(0.00f, wfn::float3{ 0.0f, 0.0f, 0.0f });
-                animation.InsertKeyFrame(0.12f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip, 0.0f }, easing);
-                animation.InsertKeyFrame(0.25f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
-                animation.InsertKeyFrame(0.39f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip * 0.70f, 0.0f }, easing);
-                animation.InsertKeyFrame(0.53f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
-                animation.InsertKeyFrame(0.68f, wfn::float3{ 0.0f, -kAttentionPulseHeightDip * 0.45f, 0.0f }, easing);
-                animation.InsertKeyFrame(0.83f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
-                animation.InsertKeyFrame(1.00f, wfn::float3{ 0.0f, 0.0f, 0.0f }, easing);
+                animation.InsertKeyFrame(0.00f, wfn::float3{ 1.0f, 1.0f, 1.0f });
+                animation.InsertKeyFrame(0.12f, wfn::float3{ 1.08f, 1.08f, 1.0f }, easing);
+                animation.InsertKeyFrame(0.25f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+                animation.InsertKeyFrame(0.39f, wfn::float3{ 1.06f, 1.06f, 1.0f }, easing);
+                animation.InsertKeyFrame(0.53f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+                animation.InsertKeyFrame(0.68f, wfn::float3{ 1.04f, 1.04f, 1.0f }, easing);
+                animation.InsertKeyFrame(0.83f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
+                animation.InsertKeyFrame(1.00f, wfn::float3{ 1.0f, 1.0f, 1.0f }, easing);
                 animation.Duration(std::chrono::duration_cast<wf::TimeSpan>(kAttentionPulseDuration));
                 animation.IterationBehavior(wuc::AnimationIterationBehavior::Count);
                 animation.IterationCount(1);
 
-                visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
-                entry.animatedVisuals.push_back(visual);
-                visual.StartAnimation(L"Translation", animation);
+                visual.Scale(wfn::float3{ 1.0f, 1.0f, 1.0f });
+                entry.attentionAnimatedVisuals.push_back(visual);
+                visual.StartAnimation(L"Scale", animation);
             }
         }
         catch (...)
         {
-            ResetEntry(entry);
+            ResetAttentionEntry(entry);
         }
     }
 
@@ -347,7 +388,7 @@ namespace TaskbarCompat
             return;
 
         ButtonEntry& entry = it->second;
-        ResetEntry(entry);
+        ResetHoverEntry(entry);
         const auto panel = FindButtonRootPanel(entry.button);
         if (!panel)
             return;
@@ -393,13 +434,13 @@ namespace TaskbarCompat
                 }
 
                 visual.Properties().InsertVector3(L"Translation", wfn::float3{ 0.0f, 0.0f, 0.0f });
-                entry.animatedVisuals.push_back(visual);
+                entry.hoverAnimatedVisuals.push_back(visual);
                 visual.StartAnimation(L"Translation", animation);
             }
         }
         catch (...)
         {
-            ResetEntry(entry);
+            ResetHoverEntry(entry);
         }
     }
 
@@ -413,7 +454,7 @@ namespace TaskbarCompat
             return;
 
         ButtonEntry& entry = it->second;
-        if (entry.animatedVisuals.empty())
+        if (entry.hoverAnimatedVisuals.empty())
             return;
 
         const auto elapsed = std::chrono::steady_clock::now() - entry.animationStart;
@@ -452,7 +493,7 @@ namespace TaskbarCompat
             currentY = 0.5f * (1.0f - easeInOut((phase - 0.75f) / 0.25f));
 
         entry.animationStart = {};
-        for (auto& visual : entry.animatedVisuals)
+        for (auto& visual : entry.hoverAnimatedVisuals)
         {
             try
             {

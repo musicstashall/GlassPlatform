@@ -15,11 +15,11 @@
   <data name="Flyout_SeparateZonesDesc" xml:space="preserve"><value>Organizes the taskbar into separate groups</value></data>
   <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Icon appearance and behavior</value></data>
   <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Effect</value></data>
-  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Choose an effect for taskbar icons.</value></data>
+  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Choose a hover effect for taskbar icons.</value></data>
+  <data name="Taskbar_IconAttentionPulseLabel" xml:space="preserve"><value>Also pulse when an app requests attention</value></data>
   <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>None</value></data>
   <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Bounce on hover</value></data>
   <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Gentle breathing on hover</value></data>
-  <data name="Taskbar_IconEffectAttentionPulse" xml:space="preserve"><value>Attention pulse</value></data>
   <data name="Taskbar_IconEffectLaunchRestoreFuture" xml:space="preserve"><value>Bounce on launch or restore — coming soon</value></data>
   <data name="Taskbar_IconEffectMagnificationFuture" xml:space="preserve"><value>Magnification on hover — coming soon</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>To enable segmentation, choose a corner style other than System.</value></data>

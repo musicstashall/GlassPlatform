@@ -50,7 +50,8 @@ namespace TaskbarCompat
             winrt::event_token loadedToken{};
             winrt::event_token unloadedToken{};
             std::chrono::steady_clock::time_point animationStart{};
-            std::vector<winrt::Windows::UI::Composition::Visual> animatedVisuals;
+            std::vector<winrt::Windows::UI::Composition::Visual> hoverAnimatedVisuals;
+            std::vector<winrt::Windows::UI::Composition::Visual> attentionAnimatedVisuals;
             std::vector<VisualStateHook> attentionStateHooks;
             bool attentionActive{};
         };
@@ -63,9 +64,12 @@ namespace TaskbarCompat
         void DetachAttentionStateHooks(ButtonEntry& entry) noexcept;
         void UpdateAttentionState(InstanceHandle handle) noexcept;
         void StartAttentionPulse(ButtonEntry& entry) noexcept;
+        void ResetHoverEntry(ButtonEntry& entry) noexcept;
+        void ResetAttentionEntry(ButtonEntry& entry) noexcept;
         void ResetEntry(ButtonEntry& entry) noexcept;
 
         DWORD m_effect{};
+        bool m_attentionPulseEnabled{};
         bool m_restoring{};
         std::unordered_map<InstanceHandle, ButtonEntry> m_buttons;
     };

@@ -15,11 +15,11 @@
   <data name="Flyout_SeparateZonesDesc" xml:space="preserve"><value>Организует панель задач в виде отдельных групп</value></data>
   <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Вид и поведение иконок</value></data>
   <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Эффект</value></data>
-  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Выберите эффект для иконок панели задач.</value></data>
+  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Выберите эффект при наведении на значки панели задач.</value></data>
+  <data name="Taskbar_IconAttentionPulseLabel" xml:space="preserve"><value>Дополнительно пульсировать при запросе внимания</value></data>
   <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>Без эффекта</value></data>
   <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Подпрыгивание при наведении</value></data>
   <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Плавное подпрыгивание при наведении</value></data>
-  <data name="Taskbar_IconEffectAttentionPulse" xml:space="preserve"><value>Импульс при запросе внимания</value></data>
   <data name="Taskbar_IconEffectLaunchRestoreFuture" xml:space="preserve"><value>Подпрыгивание при запуске или восстановлении — скоро</value></data>
   <data name="Taskbar_IconEffectMagnificationFuture" xml:space="preserve"><value>Увеличение при наведении — скоро</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>Для сегментирования выберите тип углов, отличный от «Системные».</value></data>

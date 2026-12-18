@@ -233,7 +233,7 @@ Extension rule: a new **system-owned** key goes into `DwmNeverSnapshotValues` an
 3. When disabling the gate, delete the same keys / subtrees as the UI.
 4. Validate Overview and revert (change → save → disable gate → close without saving).
 
-**Taskbar icon appearance gate:** `Tray\Xaml\IconAnimationEffect` and the legacy `Tray\Xaml\IconBounceOnHover` are tracked taskbar parameters. Keep both in the Taskbar customization catalog and in the exact `Tray\Xaml` detail scope; disabling the gate removes both values.
+**Taskbar icon appearance gate:** `Tray\Xaml\IconAnimationEffect`, `Tray\Xaml\IconAttentionPulse`, and the legacy `Tray\Xaml\IconBounceOnHover` are tracked taskbar parameters. Keep all three in the Taskbar customization catalog and in the exact `Tray\Xaml` detail scope; disabling the gate removes all three values.
 
 ---
 

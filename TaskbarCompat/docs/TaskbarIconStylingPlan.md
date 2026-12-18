@@ -1,6 +1,6 @@
 # Temporary plan: taskbar icon styling effects
 
-**Status:** working plan for future analysis and implementation; not a product commitment. Candidates 1–3 are implemented and selectable in the GlassSettings effect list; runtime validation on Windows is still required. The idea catalogue is [ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide).
+**Status:** working plan for future analysis and implementation; not a product commitment. Candidates 1–3 are implemented in the GlassSettings taskbar icon appearance section; runtime validation on Windows is still required. The idea catalogue is [ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide).
 
 ## Candidate effects
 
@@ -22,6 +22,6 @@
 
 - Candidate 1 is an opt-in one-shot hover bounce (5-DIP amplitude, 420-ms duration).
 - Candidate 2 is a gentle repeating hover breathing effect (2-DIP amplitude, 1.1-s cycle) that settles back to rest on pointer exit.
-- Candidate 3 is a finite three-pulse attention response (4-DIP peak amplitude, 900-ms duration). It subscribes to the taskbar button's `VisualStateGroup.CurrentStateChanged` events and starts only on entry to a `RequestingAttention*` state; the native attention-state visuals remain untouched.
+- Candidate 3 is a finite three-pulse attention response (up to 8% scale, 900-ms duration). It is a separate opt-in setting from the hover-effect combo, subscribes to the taskbar button's `VisualStateGroup.CurrentStateChanged` events, and starts on entry to a `RequestingAttention*` state. Its scale channel is independent of the hover effect's translation channel, so both can run concurrently; native attention-state visuals remain untouched.
 - All three effects transform button content only; they do not resize or reposition the taskbar window.
 - The GlassSettings **Effect** combo lists candidates 4–5 as disabled “coming soon” entries. Verify hit testing, clipping, selection changes, visual-state transitions, pointer exit, and unload/reset behavior on Windows before expanding further.

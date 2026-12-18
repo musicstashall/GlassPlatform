@@ -16,8 +16,10 @@ namespace TaskbarCompat::Registry
         constexpr const wchar_t* kXamlSettingsSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray\\Xaml";
         constexpr const wchar_t* kValueCornerType = L"CornerType";
         constexpr const wchar_t* kIconAnimationEffectValue = L"IconAnimationEffect";
+        constexpr const wchar_t* kIconAttentionPulseValue = L"IconAttentionPulse";
         constexpr const wchar_t* kLegacyIconBounceValue = L"IconBounceOnHover";
-        constexpr DWORD kMaxIconAnimationEffect = 5;
+        constexpr DWORD kMaxHoverIconEffect = 2;
+        constexpr DWORD kLegacyExclusiveAttentionPulse = 3;
 
         // Последние системные SolidColorBrush с XAML-острова (только память — не реестр).
         std::atomic<DWORD> g_systemFillArgb{ 0 };
@@ -275,16 +277,20 @@ namespace TaskbarCompat::Registry
                 && result.cornersPresent
                 && Shared::TrayXamlPaint::ReadSeparateZones();
 
-            DWORD iconAnimationEffect = 0;
-            if (kind == SurfaceKind::Bar
+            DWORD storedIconEffect = 0;
+            const bool iconEffectPresent = kind == SurfaceKind::Bar
                 && ReadDword(
                     HKEY_CURRENT_USER,
                     kXamlSettingsSubKey,
                     kIconAnimationEffectValue,
-                    iconAnimationEffect))
+                    storedIconEffect);
+            if (iconEffectPresent)
             {
-                result.iconAnimationEffect =
-                    iconAnimationEffect <= kMaxIconAnimationEffect ? iconAnimationEffect : 0;
+                // Value 3 was briefly used for an exclusive attention effect; migrate it
+                // as an additive flag below and keep the hover effect at None.
+                result.iconAnimationEffect = storedIconEffect <= kMaxHoverIconEffect
+                    ? storedIconEffect
+                    : 0;
             }
             else if (kind == SurfaceKind::Bar)
             {
@@ -301,12 +307,24 @@ namespace TaskbarCompat::Registry
                 }
             }
 
+            DWORD attentionPulseEnabled = 0;
+            const bool attentionPulsePresent = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconAttentionPulseValue,
+                    attentionPulseEnabled);
+            result.iconAttentionPulseEnabled = kind == SurfaceKind::Bar
+                && (attentionPulsePresent
+                    ? attentionPulseEnabled != 0
+                    : iconEffectPresent && storedIconEffect == kLegacyExclusiveAttentionPulse);
+
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][Registry] surface=%ls paintXaml=%u effect=%u tint=0x%08X "
-                L"corners=%u cornerType=%u zones=%u patchStroke=%u border=0x%08X",
+                L"corners=%u cornerType=%u zones=%u attentionPulse=%u patchStroke=%u border=0x%08X",
                 SurfaceName(kind),
                 result.paintPathXaml ? 1u : 0u,
                 result.xamlEffectType,
@@ -314,6 +332,7 @@ namespace TaskbarCompat::Registry
                 result.cornersPresent ? 1u : 0u,
                 result.cornerType,
                 result.separateZones ? 1u : 0u,
+                result.iconAttentionPulseEnabled ? 1u : 0u,
                 result.patchBorderStroke ? 1u : 0u,
                 result.borderColorArgb);
 

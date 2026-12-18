@@ -72,7 +72,7 @@ internal static class SettingsSearchResourceKeys
                 "Flyout_TaskbarEffectDesc", "Flyout_Type", "Flyout_ZonesCornersPolicyLimit", "Flyout_ZonesNeedCornersTip",
                 "Glass_HubTaskbar", "Glass_HubTaskbarDesc", "Taskbar_IconAppearance", "Taskbar_IconEffectLabel",
                 "Taskbar_IconEffectBounce", "Taskbar_IconEffectBreathing", "Taskbar_IconEffectNone",
-                "Taskbar_IconEffectDescription", "Taskbar_IconEffectAttentionPulse", "Taskbar_IconEffectLaunchRestoreFuture",
+                "Taskbar_IconEffectDescription", "Taskbar_IconAttentionPulseLabel", "Taskbar_IconEffectLaunchRestoreFuture",
                 "Taskbar_IconEffectMagnificationFuture", "ParamLabel_CornerType", "ParamLabel_EnableDropShadow",
                 "ParamLabel_FadeInTime", "ParamLabel_FadeOutTime", "ParamLabel_GlassDrawThemeConstantAlpha", "ParamLabel_ImmediateInterrupting",
                 "ParamLabel_PopInStyle", "ParamLabel_PopInTime", "ParamLabel_StartRatio",

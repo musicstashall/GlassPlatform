@@ -56,6 +56,7 @@ public static class CustomizationCatalog
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "CornerType"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "SeparateZones"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconAnimationEffect"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconAttentionPulse"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconBounceOnHover"))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Popup", includeEffectType: true, includeCorners: true))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Preview", includeEffectType: true, includeCorners: true))
@@ -130,6 +131,7 @@ public static class CustomizationCatalog
         if (string.Equals(regSub, "Tray\\Xaml", StringComparison.OrdinalIgnoreCase))
         {
             parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconAnimationEffect"));
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconAttentionPulse"));
             parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconBounceOnHover"));
         }
 
