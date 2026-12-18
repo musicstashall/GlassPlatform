@@ -1115,3 +1115,15 @@ if __name__ == "__main__":
     test_live_symbol_progress_and_picker_bounds_contract()
     test_windbg_notice_policy_contract()
     test_source_contracts()
+
+
+def test_confidently_unrelated_dumps_are_not_shown_or_sent() -> None:
+    dialog = (ROOT / "GlassSettings/Services/CrashDumpReportDialogService.cs").read_text(encoding="utf-8")
+    assert 'IsConfidentlyUnrelatedToGlass(result.Summary?.Attribution)' in dialog
+    assert 'StackNegativeEvidenceEligible: "Yes", EvidenceConflict: "NoneDetected"' in dialog
+    assert 'previewHost.Visibility = Visibility.Collapsed;' in dialog
+    assert 'actionsBar.Visibility = Visibility.Collapsed;' in dialog
+    for locale in ("en-US", "ru-RU"):
+        resources = (ROOT / f"GlassSettings/Strings/{locale}/Resources.resw").read_text(encoding="utf-8")
+        assert "CrashReportDialog_GlassReportSuppressedTitle" in resources
+        assert "CrashReportDialog_GlassReportSuppressedMessage" in resources

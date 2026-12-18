@@ -1419,6 +1419,8 @@
   <data name="CrashReportDialog_LabelException" xml:space="preserve"><value>Исключение:</value></data>
   <data name="CrashReportDialog_LabelModule" xml:space="preserve"><value>Модуль:</value></data>
   <data name="CrashReportDialog_LabelOwner" xml:space="preserve"><value>Источник:</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedTitle" xml:space="preserve"><value>Отчёт не показан: признаки участия Glass не обнаружены</value></data>
+  <data name="CrashReportDialog_GlassReportSuppressedMessage" xml:space="preserve"><value>В дампе полный список модулей и восстановленный стек исключения; модулей Glass и противоречащих этому сведений не обнаружено. Поскольку имеющиеся данные не связывают этот сбой с Glass, отчёт не показывается, не сохраняется и не предлагается к отправке. Это не устанавливает первопричину сбоя.</value></data>
   <data name="CrashReportDialog_GlassNotObservedTitle" xml:space="preserve"><value>Признаков участия Glass не обнаружено</value></data>
   <data name="CrashReportDialog_GlassNotObservedMessage" xml:space="preserve"><value>В этом дампе нет свидетельств участия Glass в цепочке исключения. Список модулей и восстановленный стек позволяют сделать такую оценку; это не доказывает первопричину сбоя.</value></data>
   <data name="CrashReportDialog_GlassObservedTitle" xml:space="preserve"><value>Обнаружены признаки участия Glass</value></data>

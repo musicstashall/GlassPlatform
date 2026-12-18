@@ -587,8 +587,30 @@ internal static class CrashDumpReportDialogService
                     return;
                 }
 
+                if (IsConfidentlyUnrelatedToGlass(result.Summary?.Attribution))
+                {
+                    currentReport = string.Empty;
+                    currentSummary = result.Summary;
+                    previewHost.Visibility = Visibility.Collapsed;
+                    summaryCard.Visibility = Visibility.Collapsed;
+                    actionsBar.Visibility = Visibility.Collapsed;
+                    copyButton.IsEnabled = false;
+                    saveButton.IsEnabled = false;
+                    sendButton.IsEnabled = false;
+                    hostContext?.SetPrimaryText(GlassSettingsResources.Get("Dialog_Close"));
+                    ShowInfo(InfoBarSeverity.Success,
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedTitle"),
+                        GlassSettingsResources.Get("CrashReportDialog_GlassReportSuppressedMessage"));
+                    return;
+                }
+
                 SetReportContent(result.ReportText, result.Summary);
             }
+
+            static bool IsConfidentlyUnrelatedToGlass(CrashAttribution? attribution) =>
+                attribution is { GlassPresence: "Absent", GlassParticipation: "NotObserved",
+                    StackNegativeEvidenceEligible: "Yes", EvidenceConflict: "NoneDetected" } &&
+                attribution.FailureClassification is "WindowsComponent" or "HostApplication" or "ThirdPartyModule" or "ExternalUnresolved";
 
             string ResolveDefaultReportPath() =>
                 !string.IsNullOrWhiteSpace(activeReportPath)
