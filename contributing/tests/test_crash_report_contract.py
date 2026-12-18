@@ -445,6 +445,7 @@ def test_cdb_script_and_output_contract():
     assert '$$><' in source and '{scriptPath}' in source
     assert 'TryDeleteFile(scriptPath);' in source
 
+    source += (ROOT / "GlassSettings/Services/CrashAttribution.cs").read_text(encoding="utf-8")
     def pattern(name):
         found = re.search(rf'{name} = new\(\s*@"([^"]*)"', source)
         assert found, f"missing C# regex: {name}"
@@ -628,6 +629,7 @@ def test_cdb_evidence_and_report_text_contract():
     assert "symbol[0] is '+' or '-' or '<'" in source
     assert 'symbol.All(Uri.IsHexDigit)' in source
     assert 'cdb named Glass symbols:' in source and 'source not verified' in source
+    source += (ROOT / "GlassSettings/Services/CrashAttribution.cs").read_text(encoding="utf-8")
     pattern = source.split('Regex CdbFrameModuleRegex = new(', 1)[1].split('@"', 1)[1].split('"', 1)[0]
     frame = re.compile(pattern.replace('(?<module>', '(?P<module>'))
     for token, expected in [('GlassCompat!Hook', 'GlassCompat'),

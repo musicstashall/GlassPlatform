@@ -28,6 +28,20 @@ The report is the saved `.report.txt`. The application no longer creates a sibli
 
 The hosted Save dialog uses an editable filename and its own last-used directory; open/folder pickers retain their separate history. It validates Windows filenames, shows an overwrite confirmation for an unrelated existing target, and does not prompt when overwriting the same active report. The picker follows the standard 900×560 maximum with a 56 px save footer and 20 px validation row, and recomputes its available body height when validation appears or disappears. The parent dialog is restored after the child picker or overwrite confirmation. The dialog and the report-log Send action use the raw `.dmp` as the preferred feedback attachment when it still exists; otherwise they fall back to the saved text report. The saved report path is passed separately to the GitHub handoff. Current v1 feedback transport still accepts only one raw `.dmp` (32 bytes–32 MiB, `MDMP`); it does not transmit `.txt` or `.json` attachments. The GitHub template asks for the text report and, when available, the raw dump; it does not request JSON or copy report contents to the clipboard.
 
+## Attribution in v1 reports
+
+The optional `[CRASH_CLASSIFICATION]` section separates loaded modules (`GlassPresence`) from evidence on the exception path (`GlassParticipation`). The catalog, worker metadata, dialog and GitHub handoff use the same result. Existing reports without the section retain their original summary. `LikelyOwner` is a compatibility projection, not an independent verdict. The report, evidence schema, rules and origin resolver have independent versions.
+
+| Rule | Evidence and limits |
+| --- | --- |
+| `IP`, `THROW` | The instruction resolves to a Glass image, or an MSVC metadata image matches the first substantive component in the verified path. Neither proves the original cause of a rethrow. |
+| `REVIEW` | Conflicting identity or a historical address match requires investigation. An unloaded image alone is not evidence of use after free. |
+| `STACK` | Glass and another non-runtime component appear together. The path does not establish causation. |
+| `SYSTEM`, `HOST`, `HOOK` | The recovered origin has a system path, matches the executable or matches a known hook heuristic. Names and paths do not authenticate images. |
+| `EXTERNAL`, `LIMITED` | No Glass participation observed with adequate coverage, or insufficient information, respectively. |
+
+The reader checks the saved x86/x64 instruction pointer. Stack evidence requires the exception thread and matching context. A capture-handler stack, missing frames, ambiguous aliases, incomplete inventory or an unconfirmed unwind end cannot establish a negative result. Raw candidates and debugger buckets never establish participation. The runtime strategy recognizes fail-fast subcodes and access operations; uncorroborated runtime paths remain unresolved. Exception disposition and process termination remain unknown without independent confirmation.
+
 ## Native snapshot and breadcrumbs
 
 `GlassShared/include/GlassCrashUserStream.h` keeps the snapshot ABI at 256 bytes. The capture tier and actual dump flags use offsets 92 and 180; breadcrumb sequence and flags use 184 and 188; eight packed `{event, uptimeSeconds}` entries start at 192. The old reserved fields are interpreted as zero by existing snapshots. The process-local ring uses atomic updates and no allocation. The timestamp is `GetTickCount64()/1000` truncated to 24 bits (about 194 days). The truncated flag means that more than eight events have been recorded.
@@ -39,6 +53,7 @@ The recorded tier is 1 for thread info + unloaded modules + `MiniDumpWithoutOpti
 From the repository root:
 
 ```bash
+dotnet run --project contributing/tests/crash-attribution
 python3 contributing/tests/test_crash_report_contract.py
 python3 contributing/tests/test_crash_guard_native_contract.py
 python3 contributing/tests/test_resolve_crash_report.py

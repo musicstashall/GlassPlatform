@@ -431,7 +431,7 @@ internal static class CrashDumpReportDialogService
                 summaryProcessVal.Text = summary.ProcessDisplay;
                 summaryExceptionVal.Text = summary.ExceptionDisplay;
                 summaryModuleVal.Text = summary.FaultingModuleDisplay;
-                summaryOwnerVal.Text = summary.LikelyOwner;
+                summaryOwnerVal.Text = summary.Attribution?.Summary ?? summary.LikelyOwner;
                 summaryEngineVal.Text = string.IsNullOrWhiteSpace(summary.SymbolMode) || summary.SymbolMode == "—"
                     ? summary.Engine
                     : $"{summary.Engine} · {summary.SymbolMode}";

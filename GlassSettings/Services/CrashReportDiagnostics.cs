@@ -38,7 +38,8 @@ public sealed record CrashReportDiagnosticSnapshot(
     uint DeclaredStreamCount = 0,
     int ScannedStreamCount = 0,
     string? GlassInFaultingStackStatus = null,
-    string? GlassLoadedStatus = null);
+    string? GlassLoadedStatus = null,
+    CrashAttribution? Attribution = null);
 
 /// <summary>Evidence-only helpers: a named debugger symbol is not proof of an exact PDB match.</summary>
 internal static class CrashReportDiagnostics

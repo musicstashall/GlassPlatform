@@ -459,7 +459,9 @@ internal static class FeedbackDialogService
                 sb.AppendLine($"- Exception: `{summary.ExceptionDisplay}`");
             if (!string.IsNullOrWhiteSpace(summary.FaultingModuleDisplay) && summary.FaultingModuleDisplay != "—")
                 sb.AppendLine($"- Faulting module: `{summary.FaultingModuleDisplay}`");
-            if (!string.IsNullOrWhiteSpace(summary.LikelyOwner) && summary.LikelyOwner != "—")
+            if (summary.Attribution is { } attribution)
+                sb.AppendLine($"- Evidence: `{attribution.Summary}` (confidence: {attribution.ClassificationConfidence}; rule: {attribution.RuleId})");
+            else if (!string.IsNullOrWhiteSpace(summary.LikelyOwner) && summary.LikelyOwner != "—")
                 sb.AppendLine($"- Likely source: `{summary.LikelyOwner}`");
         }
         sb.AppendLine();
