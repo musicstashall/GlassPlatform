@@ -44,6 +44,11 @@ namespace TaskbarCompat
         {
             try
             {
+                // RegisterButton already stores the discovered content panel as its event root.
+                // Treat that panel as the root instead of searching only through single-child nodes.
+                if (auto panel = button.try_as<wuxc::Panel>(); panel && panel.Background())
+                    return panel;
+
                 wux::DependencyObject node = button;
                 while (node && wuxm::VisualTreeHelper::GetChildrenCount(node) == 1)
                 {
@@ -643,23 +648,40 @@ namespace TaskbarCompat
         if (m_restoring)
             return;
 
-        OnPointerMoved(handle, args);
-        if (m_effect != kEffectBounceOnHover && m_effect != kEffectIdleBreathing)
-            return;
-
         const auto it = m_buttons.find(handle);
         if (it == m_buttons.end())
+            return;
+
+        DebugLog(
+            DBG_NORMAL,
+            L"[TaskbarCompat][IconEffect] pointer entered handle=%llu effect=%u",
+            static_cast<unsigned long long>(handle),
+            m_effect);
+        OnPointerMoved(handle, args);
+        if (m_effect != kEffectBounceOnHover && m_effect != kEffectIdleBreathing)
             return;
 
         ButtonEntry& entry = it->second;
         ResetHoverEntry(entry);
         const auto panel = FindButtonRootPanel(entry.button);
         if (!panel)
+        {
+            DebugLog(
+                DBG_WARNING,
+                L"[TaskbarCompat][IconEffect] no content panel for hover handle=%llu",
+                static_cast<unsigned long long>(handle));
             return;
+        }
 
         try
         {
             const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
+            DebugLog(
+                DBG_NORMAL,
+                L"[TaskbarCompat][IconEffect] start hover animation handle=%llu children=%d effect=%u",
+                static_cast<unsigned long long>(handle),
+                childCount,
+                m_effect);
             for (int i = 0; i < childCount; ++i)
             {
                 const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();

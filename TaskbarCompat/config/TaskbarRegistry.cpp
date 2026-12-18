@@ -344,7 +344,7 @@ namespace TaskbarCompat::Registry
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][Registry] surface=%ls paintXaml=%u effect=%u tint=0x%08X "
-                L"corners=%u cornerType=%u zones=%u attentionPulse=%u launchBounce=%u pointerMagnification=%u patchStroke=%u border=0x%08X",
+                L"corners=%u cornerType=%u zones=%u iconEffect=%u attentionPulse=%u launchBounce=%u pointerMagnification=%u patchStroke=%u border=0x%08X",
                 SurfaceName(kind),
                 result.paintPathXaml ? 1u : 0u,
                 result.xamlEffectType,
@@ -352,6 +352,7 @@ namespace TaskbarCompat::Registry
                 result.cornersPresent ? 1u : 0u,
                 result.cornerType,
                 result.separateZones ? 1u : 0u,
+                result.iconAnimationEffect,
                 result.iconAttentionPulseEnabled ? 1u : 0u,
                 result.iconLaunchBounceEnabled ? 1u : 0u,
                 result.iconPointerMagnificationEnabled ? 1u : 0u,
