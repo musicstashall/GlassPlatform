@@ -10,6 +10,8 @@ The solution includes three user-facing tools alongside the injection core: Wind
 
 **Crash reports.** On Processes, the Crash reports journal lists saved `*.report.txt` files from `%LOCALAPPDATA%\GlassPlatform\Reports`; platform dumps default to `%LOCALAPPDATA%\GlassPlatform\Crashes` (overridable with `Crashes\DumpFolder`), and system WER dumps use `%LOCALAPPDATA%\CrashDumps`. New reports do not create a sibling JSON file. The Send action prefers the raw `.dmp` when it still exists and otherwise falls back to the saved text report. The current feedback endpoint accepts only raw `.dmp` files; the GitHub issue template asks for the saved text report and, when available, the raw dump.
 
+Crash analysis adds an optional `[CRASH_CLASSIFICATION]` section that distinguishes loaded Glass modules from evidence on the exception path. The viewer reports no Glass involvement only when the module inventory and recovered stack provide sufficient, non-conflicting evidence. For newly analyzed dumps that meet this standard, report viewing, saving, and sending are not offered. Incomplete or conflicting evidence remains inconclusive. A verified exception address in a Glass module indicates involvement, but does not prove the underlying cause.
+
 | Module | Artifact | Role |
 |---|---|---|
 | `GlassShellExt` | COM DLL + `GlassShellSparse.msix` | Explorer context menu |
