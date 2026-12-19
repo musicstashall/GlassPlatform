@@ -151,7 +151,9 @@ namespace
             wchar_t cls[64]{};
             if (GetClassNameW(hChild, cls, static_cast<int>(std::size(cls))) > 0)
             {
-                if (_wcsicmp(cls, L"ReBarWindow32") == 0 || _wcsicmp(cls, L"SizeableRebar") == 0)
+                if (_wcsicmp(cls, L"ReBarWindow32") == 0
+                    || _wcsicmp(cls, L"SizeableRebar") == 0
+                    || _wcsicmp(cls, L"ATL:ReBarWindow32") == 0)
                 {
                     WndCompat::Rebar_Attach(hChild);
                     return;

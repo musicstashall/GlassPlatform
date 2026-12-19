@@ -620,6 +620,7 @@ namespace
                 break;
 
             if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                 WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))
             {
                 WndCompat::Tooltip_AttachIfNeeded(hWnd);
@@ -722,6 +723,7 @@ namespace
                     WndCompat::KbxLabel_Attach(hWnd);
                 }
                 else if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                     WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))
                 {
                     DebugLog(L"[WndCompat][WinEvent] Tooltip_AttachIfNeeded (tooltips_class32 / MicrosoftWindowsTooltip): hwnd=0x%p", hWnd);
@@ -1339,6 +1341,7 @@ namespace
                 WndCompat::Menu_Detach(hWnd);
                 DebugLog(L"[WndCompat][WinEvent] Menu_Detach (safety): hwnd=0x%p", hWnd);
                 if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                     WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip") ||
                     WndCompat::IsWindowClass(hWnd, L"THintWindow"))
                     WndCompat::Tooltip_Detach(hWnd);

@@ -123,14 +123,14 @@ namespace GlassCore::ComboBoxControl
 
         static bool CbxSessionActive() noexcept { return g_activePaintMod != nullptr || g_activeHotMod != nullptr; }
 
-        // A window of the predefined class "ComboBox" may be painted by the host
-        // application instead of comctl32 (LogViewer-8: BeginPaint caller == EXE).
-        // Only this exact class is allowed to open a session from the EXE IAT.
+        // Окно штатного класса "ComboBox" или его ATL-суперкласса "ATL:COMBOBOX"
+        // может отрисовываться приложением, а не comctl32 (BeginPaint caller == EXE).
+        // Только эти точные классы допускаются к открытию сессии из IAT EXE.
         [[nodiscard]] static bool IsNativeComboBoxClass(HWND hWnd) noexcept
         {
             wchar_t cls[64]{};
             return hWnd && GetClassNameW(hWnd, cls, _countof(cls))
-                && StrEq(cls, L"ComboBox");
+                && (StrEq(cls, L"ComboBox") || StrEq(cls, L"ATL:COMBOBOX"));
         }
 
         // Имя caller-модуля без пути — узкая проверка своих сценариев (паритет ListView/ComboLBox).

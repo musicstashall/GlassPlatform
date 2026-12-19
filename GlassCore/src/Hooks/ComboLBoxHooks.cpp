@@ -181,19 +181,29 @@ namespace GlassCore::ComboLBox
         if (!hdc)
             return nullptr;
         HWND w = WindowFromDC(hdc);
-        wchar_t cls[64]{};
-        const auto isComboLBoxCls = [](const wchar_t* c) noexcept
-        { return StrEq(c, L"ComboLBox"); };
+        const auto isComboLBoxHwnd = [](HWND hwnd) noexcept
+        {
+            if (!hwnd)
+                return false;
+            wchar_t c[64]{};
+            if (GetClassNameW(hwnd, c, _countof(c)) <= 0)
+                return false;
+            if (StrEq(c, L"ComboLBox"))
+                return true;
+            if (StrEq(c, L"ATL:ComboLBox") || StrEq(c, L"ATL:LISTBOX"))
+                return (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD) == 0;
+            return false;
+        };
         if (w)
         {
-            if (GetClassNameW(w, cls, _countof(cls)) > 0 && isComboLBoxCls(cls))
+            if (isComboLBoxHwnd(w))
                 return w;
             return nullptr;
         }
         w = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd();
         if (!w || !IsWindow(w))
             return nullptr;
-        if (GetClassNameW(w, cls, _countof(cls)) > 0 && isComboLBoxCls(cls))
+        if (isComboLBoxHwnd(w))
             return w;
         if (h_combolbox && IsWindow(h_combolbox))
             return h_combolbox;
