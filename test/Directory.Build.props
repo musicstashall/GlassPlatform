@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Изолирует тестовые проекты в test/ от корневого Directory.Build.targets (версионирование, подпись). -->
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+  </PropertyGroup>
+</Project>
