@@ -23,8 +23,28 @@ inspection verified local-only symlink targets. Do not bulk-translate legacy fil
 ## When to read and what is authorized
 
 **On every request to create a PR, prepare a merge, merge, or create and merge a
-PR, reread this file from disk BEFORE PR operations.** Do not rely on a previous
-conversation. The AGENTS.md link is mandatory even if skill discovery missed it.
+PR, reread this file from disk BEFORE PR operations.** Do not rely on memory of
+these rules; a previously completed preparation counts only as described under
+"Preparation triggers" below. The AGENTS.md link is mandatory even if skill
+discovery missed it.
+
+### Preparation triggers — a direct merge command never skips preparation
+
+Preparation runs on an explicit preparation request and on a merge command:
+
+- **No preparation completed for the current PR head** — including when the very
+  first instruction is a direct "merge the pull request": perform the full
+  procedure (sections 1–5) before running the merge command. Never jump from a
+  merge command straight to `gh pr merge`; executing the gates first is the
+  point of this skill.
+- **Preparation already completed** on an explicit preparation request for the
+  same PR head: repeating sections 1–5 on the later merge command is redundant.
+  Reread this file from disk, refresh only the time-sensitive facts — PR head/base
+  and mergeability, working-tree cleanliness, current CI status,
+  `check_documentation.py --base <merge-base>` and `git diff --check` over the
+  whole PR — restate the refreshed gates briefly as the section 5 report, and
+  proceed to section 6. If the head, base, Wiki pages, or approved Unreleased
+  text changed since preparation, reopen and redo the affected gates.
 
 A PR-only request authorizes creation, not merging. Preparation does not authorize
 merging. An explicit merge request authorizes the operation without asking again
@@ -34,7 +54,9 @@ of a plan, code, or instructions is not permission to merge or publish a release
 
 For a PR-only request, perform available preparation checks, create the PR, and
 explicitly report open gates. PR creation does not establish merge readiness.
-Repeat this procedure when a subsequent merge request arrives.
+When a subsequent merge request arrives, reread this file from disk and follow
+"Preparation triggers": full preparation when it was not completed for the
+current head, refresh only when it was.
 
 For multi-stage work, keep factual action/results notes, technical rationale,
 and a verification matrix in `.agent-temp/<task>/`, as required by AGENTS.md.
@@ -179,6 +201,10 @@ repository. Refresh the report and checks after further changes.
 
 ## 6. Merge and verify
 
+A merge command grants authorization, not a shortcut: when preparation was
+neither completed nor refreshed for the current head, return to "Preparation
+triggers" and run it first.
+
 Only after all gates and user authorization, merge the intended PR by explicit
 number. In Arena use `gh pr merge <number> --merge`, or an explicitly selected
 permitted strategy. Do not substitute a local merge/push to the target branch.
@@ -195,6 +221,8 @@ and [glass-release](../glass-release/SKILL.md).
 
 | Situation | Correct action |
 |---|---|
+| Direct merge command, no preparation completed for the current head | Run the full preparation first; never go straight to `gh pr merge`. |
+| Merge command after completed preparation, head unchanged | Refresh time-sensitive checks only; do not repeat sections 1–5. |
 | Entire PR is documentation only | Clean/check; no entry or omission question; merge when requested. |
 | Code and documentation with a changelog-worthy outcome | Approve any required Unreleased edits. |
 | Last commit is README, but earlier PR changes include code | Assess the entire diff; do not automatically apply the non-code exception. |
