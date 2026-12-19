@@ -13,14 +13,14 @@
   <data name="Combo_XamlEffectTypeNames" xml:space="preserve"><value>Отключить;Прозрачный;Сплошная;Размытие;Акрил;Системный</value></data>
   <data name="Flyout_SeparateZones" xml:space="preserve"><value>Сегментирование панели</value></data>
   <data name="Flyout_SeparateZonesDesc" xml:space="preserve"><value>Организует панель задач в виде отдельных групп</value></data>
-  <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Вид и поведение иконок</value></data>
-  <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Эффект</value></data>
-  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Выберите эффект при наведении. Импульс внимания и подпрыгивание при запуске остаются отдельными дополнительными эффектами.</value></data>
+  <data name="Taskbar_IconAppearance" xml:space="preserve"><value>Анимация и поведение иконок</value></data>
+  <data name="Taskbar_IconEffectLabel" xml:space="preserve"><value>Тип анимации под курсором</value></data>
+  <data name="Taskbar_IconEffectDescription" xml:space="preserve"><value>Варианты эффектов анимации иконок при наведении курсора и в иных случаях.</value></data>
   <data name="Taskbar_IconAttentionPulseLabel" xml:space="preserve"><value>Дополнительно пульсировать при запросе внимания</value></data>
   <data name="Taskbar_IconEffectNone" xml:space="preserve"><value>Без эффекта</value></data>
-  <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Подпрыгивание при наведении</value></data>
-  <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Плавное подпрыгивание при наведении</value></data>
-  <data name="Taskbar_IconEffectMagnification" xml:space="preserve"><value>Увеличение под указателем</value></data>
+  <data name="Taskbar_IconEffectBounce" xml:space="preserve"><value>Прыжок</value></data>
+  <data name="Taskbar_IconEffectBreathing" xml:space="preserve"><value>Качание</value></data>
+  <data name="Taskbar_IconEffectMagnification" xml:space="preserve"><value>Волна</value></data>
   <data name="Taskbar_IconLaunchBounceLabel" xml:space="preserve"><value>Дополнительно подпрыгивать при запуске или активации приложения с панели задач</value></data>
   <data name="Flyout_ZonesNeedCornersTip" xml:space="preserve"><value>Для сегментирования выберите тип углов, отличный от «Системные».</value></data>
   <data name="Flyout_ZonesCornersPolicyLimit" xml:space="preserve"><value>Ограничено политикой типов углов, выберите тип углов отличный от «Системные».</value></data>

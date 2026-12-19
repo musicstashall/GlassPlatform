@@ -199,9 +199,10 @@ public sealed partial class TaskbarFlyoutPage : Page
     private void ConfigureIconAppearanceGate()
     {
         IconEffectCombo.MinWidth = 240;
+        // Presentation order per UX: Без эффекта / Качание / Прыжок / Волна.
         AddIconEffectOption("Taskbar_IconEffectNone", enabled: true);
-        AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectBreathing", enabled: true);
+        AddIconEffectOption("Taskbar_IconEffectBounce", enabled: true);
         AddIconEffectOption("Taskbar_IconEffectMagnification", enabled: true);
         IconAppearanceExpander.IconGlyph = "\uE7F4";
         IconAppearanceExpander.Visibility = _isWin11 ? Visibility.Visible : Visibility.Collapsed;
@@ -215,6 +216,20 @@ public sealed partial class TaskbarFlyoutPage : Page
             IsEnabled = enabled,
         });
     }
+
+    // UI order (None, Sway, Jump, Wave) differs from the registry encoding,
+    // which stays 0=None, 1=Bounce, 2=Breathing, 3=Magnification — no registry
+    // migration, only the presentation order is remapped.
+    private static readonly uint[] IconEffectValues = { 0u, 2u, 1u, 3u };
+
+    private static int IconEffectComboIndex(uint value)
+    {
+        var index = Array.IndexOf(IconEffectValues, value);
+        return index >= 0 ? index : 0;
+    }
+
+    private static uint IconEffectComboValue(int index) =>
+        index >= 0 && index < IconEffectValues.Length ? IconEffectValues[index] : 0u;
 
     private void BuildNoBorderFooter()
     {
@@ -426,7 +441,7 @@ public sealed partial class TaskbarFlyoutPage : Page
             || launchBounceValue.HasValue
             || legacyMagnification.HasValue
             || _iconEffectGateArmed;
-        IconEffectCombo.SelectedIndex = iconEffect <= 3u ? (int)iconEffect : 0;
+        IconEffectCombo.SelectedIndex = iconEffect <= 3u ? IconEffectComboIndex(iconEffect) : 0;
         IconAttentionPulseSwitch.IsOn = attentionPulseEnabled;
         IconLaunchBounceSwitch.IsOn = launchBounceValue is { } launchBounce && launchBounce != 0;
         IconAppearanceExpander.UnsavedScope = SettingsCommitScope.ForGlassSubKeysExact(XamlRegSub);
@@ -735,7 +750,7 @@ public sealed partial class TaskbarFlyoutPage : Page
             SettingsSession.Current.WriteGlassDword(XamlRegSub, "IconAttentionPulse", 1u, liveFlyout: false);
             IconAttentionPulseSwitch.IsOn = true;
         }
-        else if (IconEffectCombo.SelectedIndex == 3 && !storedAttentionPulse.HasValue)
+        else if (IconEffectComboValue(IconEffectCombo.SelectedIndex) == 3u && !storedAttentionPulse.HasValue)
         {
             // The presence of this flag disambiguates new magnification from the old
             // exclusive attention value 3 in TaskbarCompat's registry migration.
@@ -745,7 +760,7 @@ public sealed partial class TaskbarFlyoutPage : Page
         SettingsSession.Current.WriteGlassDword(
             XamlRegSub,
             "IconAnimationEffect",
-            (uint)IconEffectCombo.SelectedIndex,
+            IconEffectComboValue(IconEffectCombo.SelectedIndex),
             liveFlyout: false);
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconBounceOnHover");
         SettingsSession.Current.DeleteGlassValue(XamlRegSub, "IconPointerMagnification");
