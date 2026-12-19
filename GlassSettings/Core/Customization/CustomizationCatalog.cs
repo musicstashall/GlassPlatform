@@ -55,6 +55,11 @@ public static class CustomizationCatalog
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "EffectType"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "CornerType"))
             .Append(RegistryParameterRef.Glass("Tray\\Xaml", "SeparateZones"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconAnimationEffect"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconAttentionPulse"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconLaunchBounce"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconPointerMagnification"))
+            .Append(RegistryParameterRef.Glass("Tray\\Xaml", "IconBounceOnHover"))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Popup", includeEffectType: true, includeCorners: true))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Preview", includeEffectType: true, includeCorners: true))
             .Concat(FlyoutSectionParameters("Tray\\Xaml\\Menu", includeEffectType: true, includeCorners: true))
@@ -120,10 +125,22 @@ public static class CustomizationCatalog
     }
 
     /// <summary>Отслеживаемые BWM-параметры подраздела flyout (Menu, DropDown, …).</summary>
-    public static IReadOnlyList<RegistryParameterRef> GetFlyoutSectionTrackedParameters(string regSub) =>
-        FlyoutSectionParameters(regSub, includeEffectType: true)
+    public static IReadOnlyList<RegistryParameterRef> GetFlyoutSectionTrackedParameters(string regSub)
+    {
+        var parameters = FlyoutSectionParameters(regSub, includeEffectType: true)
             .Where(static p => p.Store == RegistryStoreKind.Glass)
             .ToList();
+        if (string.Equals(regSub, "Tray\\Xaml", StringComparison.OrdinalIgnoreCase))
+        {
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconAnimationEffect"));
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconAttentionPulse"));
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconLaunchBounce"));
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconPointerMagnification"));
+            parameters.Add(RegistryParameterRef.Glass("Tray\\Xaml", "IconBounceOnHover"));
+        }
+
+        return parameters;
+    }
 
     /// <summary>Удалить весь подраздел flyout (выключение gate на hub): Menu, Menu\Animation, …</summary>
     public static void RemoveFlyoutSection(string regSub) =>

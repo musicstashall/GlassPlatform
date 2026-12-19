@@ -50,7 +50,9 @@ namespace Shared::InjectProcessMap
 
     /// Флаги подсистем (пишут Startup/Shutdown / Install/Uninstall владельцы).
     /// DiagTaskbar описывает загруженный TaskbarCompat; DiagTaskbarVisualTree —
-    /// отдельно подтверждённую публикацию TAP после успешного Advise.
+    /// отдельно подтверждённую публикацию TAP после успешного Advise;
+    /// DiagTaskbarIconEffects — отдельную подсистему анимации иконок таскбара
+    /// (включена настройками и прикреплена к живым кнопкам).
     enum DiagFlags : std::uint32_t
     {
         DiagHooks = 1u << 0,
@@ -63,6 +65,7 @@ namespace Shared::InjectProcessMap
         DiagUICompat = 1u << 7,     // UICompat CoreWindow IXDE
         DiagLoader = 1u << 8,       // Loader: загрузка/выгрузка модулей
         DiagTaskbarVisualTree = 1u << 9, // Taskbar TAP: Advise completed and session published
+        DiagTaskbarIconEffects = 1u << 10, // Taskbar icon animation: enabled and attached to buttons
     };
 
     /// Фазы выгрузки модулей (координация shutdown через shared memory).
@@ -100,6 +103,7 @@ namespace Shared::InjectProcessMap
         DiagLifecycleUICompat         = DiagUICompat,
         DiagLifecycleLoader           = DiagLoader,
         DiagLifecycleTaskbarVisualTree = DiagTaskbarVisualTree,
+        DiagLifecycleTaskbarIconEffects = DiagTaskbarIconEffects,
     };
 
 #pragma pack(push, 4)

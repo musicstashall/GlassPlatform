@@ -87,9 +87,13 @@ so later retry or Stop can unadvise and restore the partial session.
   existing IXDE burst retry is scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
 - **Diagnostics:** `DiagTaskbar` means the TaskbarCompat module is loaded;
   `DiagTaskbarVisualTree` is set only after successful `Advise` and publication.
-  The subsystem matrix uses the latter for the green XAML VisualTree indicator;
-  a loaded module without an active session is shown with a warning on its module
-  dot instead of being reported as running.
+  `DiagTaskbarIconEffects` is published by `TaskbarIconAnimationRegistry` itself:
+  set when any icon effect is enabled and at least one taskbar button is
+  registered, with `DiagLifecycleTaskbarIconEffects` marking the enabled-but-
+  waiting phase (no registered buttons yet). The subsystem matrix uses the
+  former for the green Icon Effects indicator; a loaded module without an
+  active session is shown with a warning on its module dot instead of being
+  reported as running.
 - **Replacement by a new SetSite session:** the new session replaces the pending
   one; `RunShutdownSession` attempts to Unadvise, restore, and release the old
   session. This also handles a XAML host rebuilding its TAP without a timer retry;
@@ -125,6 +129,16 @@ threading, teardown, and conflict investigation—not as evidence that replacing
 a failed watcher is safe when `UnadviseVisualTreeChange` itself fails. GlassPlatform
 retains its pending session and retry policy described above; any change must
 preserve the callback lifetime and module-unload guarantees.
+
+### External reference: Windows 11 taskbar styling ideas
+
+[ramensoftware/windows-11-taskbar-styling-guide](https://github.com/ramensoftware/windows-11-taskbar-styling-guide)
+is a collection of commonly requested Windows 11 taskbar styling customizations.
+Keep it as an idea and behavior reference for future analysis and possible
+GlassPlatform taskbar styling work; it is not a GlassPlatform specification or
+an implementation decision. Evaluate each idea against the target Windows builds,
+XAML tree, existing TaskbarCompat TAP session, and the project's settings and
+restore/unload lifecycle before proposing an implementation.
 
 ## Startup ordering: WndCompat and TaskbarCompat
 

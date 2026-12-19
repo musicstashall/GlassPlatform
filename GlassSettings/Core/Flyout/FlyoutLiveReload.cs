@@ -32,6 +32,10 @@ public static class FlyoutLiveReload
     public static void NotifyTaskbarBackdropNow() =>
         InvokeReloadImmediate(ReloadRenderFlags.TaskbarSwca);
 
+    /// <summary>Reload XAML-only taskbar styling without resetting the SWCA backdrop path.</summary>
+    public static void NotifyTaskbarXamlNow() =>
+        InvokeReloadImmediate(ReloadRenderFlags.TaskbarXaml);
+
     /// <summary>Live preview бордюра — при XAML только TaskbarXaml (без лишнего SWCA churn).</summary>
     public static void NotifyTaskbarBorderColorPreview()
     {

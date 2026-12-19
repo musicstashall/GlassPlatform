@@ -48,6 +48,9 @@
     <ClCompile Include="xaml\TaskbarTapSite.cpp">
       <Filter>xaml</Filter>
     </ClCompile>
+    <ClCompile Include="xaml\TaskbarIconAnimationRegistry.cpp">
+      <Filter>xaml</Filter>
+    </ClCompile>
     <ClCompile Include="xaml\TaskbarVisualTreeWatcher.cpp">
       <Filter>xaml</Filter>
     </ClCompile>
@@ -101,6 +104,9 @@
       <Filter>xaml</Filter>
     </ClInclude>
     <ClInclude Include="xaml\TaskbarTapSite.hpp">
+      <Filter>xaml</Filter>
+    </ClInclude>
+    <ClInclude Include="xaml\TaskbarIconAnimationRegistry.hpp">
       <Filter>xaml</Filter>
     </ClInclude>
     <ClInclude Include="xaml\TaskbarVisualTreeWatcher.hpp">

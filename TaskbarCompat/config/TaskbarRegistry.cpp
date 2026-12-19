@@ -13,7 +13,15 @@ namespace TaskbarCompat::Registry
     namespace
     {
         constexpr const wchar_t* kSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray";
+        constexpr const wchar_t* kXamlSettingsSubKey = L"Software\\StanislavKa\\GlassPlatform\\Tray\\Xaml";
         constexpr const wchar_t* kValueCornerType = L"CornerType";
+        constexpr const wchar_t* kIconAnimationEffectValue = L"IconAnimationEffect";
+        constexpr const wchar_t* kIconAttentionPulseValue = L"IconAttentionPulse";
+        constexpr const wchar_t* kIconLaunchBounceValue = L"IconLaunchBounce";
+        constexpr const wchar_t* kIconPointerMagnificationValue = L"IconPointerMagnification";
+        constexpr const wchar_t* kLegacyIconBounceValue = L"IconBounceOnHover";
+        constexpr DWORD kMaxHoverIconEffect = 3;
+        constexpr DWORD kLegacyExclusiveAttentionPulse = 3;
 
         // Последние системные SolidColorBrush с XAML-острова (только память — не реестр).
         std::atomic<DWORD> g_systemFillArgb{ 0 };
@@ -271,12 +279,79 @@ namespace TaskbarCompat::Registry
                 && result.cornersPresent
                 && Shared::TrayXamlPaint::ReadSeparateZones();
 
+            DWORD storedIconEffect = 0;
+            const bool iconEffectPresent = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconAnimationEffectValue,
+                    storedIconEffect);
+            if (iconEffectPresent)
+            {
+                // Value 3 was briefly used for an exclusive attention effect; migrate it
+                // as an additive flag below and keep the hover effect at None.
+                result.iconAnimationEffect = storedIconEffect <= kMaxHoverIconEffect
+                    ? storedIconEffect
+                    : 0;
+            }
+            else if (kind == SurfaceKind::Bar)
+            {
+                // Upgrade builds that wrote the original one-toggle prototype settings.
+                DWORD legacyBounceEnabled = 0;
+                DWORD legacyMagnificationEnabled = 0;
+                if (ReadDword(
+                        HKEY_CURRENT_USER,
+                        kXamlSettingsSubKey,
+                        kLegacyIconBounceValue,
+                        legacyBounceEnabled)
+                    && legacyBounceEnabled != 0)
+                {
+                    result.iconAnimationEffect = 1;
+                }
+                else if (ReadDword(
+                             HKEY_CURRENT_USER,
+                             kXamlSettingsSubKey,
+                             kIconPointerMagnificationValue,
+                             legacyMagnificationEnabled)
+                    && legacyMagnificationEnabled != 0)
+                {
+                    result.iconAnimationEffect = 3;
+                }
+            }
+
+            DWORD attentionPulseEnabled = 0;
+            const bool attentionPulsePresent = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconAttentionPulseValue,
+                    attentionPulseEnabled);
+            const bool legacyAttentionSelection = kind == SurfaceKind::Bar
+                && !attentionPulsePresent
+                && iconEffectPresent
+                && storedIconEffect == kLegacyExclusiveAttentionPulse;
+            result.iconAttentionPulseEnabled = kind == SurfaceKind::Bar
+                && (attentionPulsePresent
+                    ? attentionPulseEnabled != 0
+                    : legacyAttentionSelection);
+            if (legacyAttentionSelection)
+                result.iconAnimationEffect = 0;
+
+            DWORD launchBounceEnabled = 0;
+            result.iconLaunchBounceEnabled = kind == SurfaceKind::Bar
+                && ReadDword(
+                    HKEY_CURRENT_USER,
+                    kXamlSettingsSubKey,
+                    kIconLaunchBounceValue,
+                    launchBounceEnabled)
+                && launchBounceEnabled != 0;
+
             FillBorderStrokeSettings(result, bwmSubKey, darkMode);
 
             DebugLog(
                 DBG_IMPORTANT,
                 L"[TaskbarCompat][Registry] surface=%ls paintXaml=%u effect=%u tint=0x%08X "
-                L"corners=%u cornerType=%u zones=%u patchStroke=%u border=0x%08X",
+                L"corners=%u cornerType=%u zones=%u iconEffect=%u attentionPulse=%u launchBounce=%u patchStroke=%u border=0x%08X",
                 SurfaceName(kind),
                 result.paintPathXaml ? 1u : 0u,
                 result.xamlEffectType,
@@ -284,6 +359,9 @@ namespace TaskbarCompat::Registry
                 result.cornersPresent ? 1u : 0u,
                 result.cornerType,
                 result.separateZones ? 1u : 0u,
+                result.iconAnimationEffect,
+                result.iconAttentionPulseEnabled ? 1u : 0u,
+                result.iconLaunchBounceEnabled ? 1u : 0u,
                 result.patchBorderStroke ? 1u : 0u,
                 result.borderColorArgb);
 

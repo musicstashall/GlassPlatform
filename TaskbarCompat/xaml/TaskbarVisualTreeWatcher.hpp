@@ -12,6 +12,7 @@
 
 #include "config/TaskbarRegistry.h"
 #include "xaml/InputSwitchPanelRegistry.hpp"
+#include "xaml/TaskbarIconAnimationRegistry.hpp"
 #include "xaml/TrayOverflowPanelRegistry.hpp"
 #include "xaml/TrayHoverFlyoutPanelRegistry.hpp"
 #include "xaml/TrayTooltipPanelRegistry.hpp"
@@ -76,6 +77,11 @@ namespace TaskbarCompat
         /// Повторить отложенные Rectangle, у которых ещё не было TaskbarFrame в дереве.
         void RetryPendingRectanglePatches() noexcept;
 
+        // Re-attempt icon-effect registrations deferred at earlier Adds (button
+        // template not applied yet or handle not resolvable). Runs from the VTC
+        // callback only — the same context as RegisterButton.
+        void RetryPendingIconButtons() noexcept;
+
     private:
         struct PendingRectanglePatch
         {
@@ -113,6 +119,7 @@ namespace TaskbarCompat
         std::atomic<bool> m_diagUsable{ true };
         IXamlDiagnostics* m_xamlDiagnostics{ nullptr };
         std::unique_ptr<TaskbarBackgroundRegistry> m_registry;
+        std::unique_ptr<TaskbarIconAnimationRegistry> m_iconAnimationRegistry;
         std::unique_ptr<InputSwitchPanelRegistry> m_inputSwitchRegistry;
         std::unique_ptr<TrayOverflowPanelRegistry> m_overflowRegistry;
         std::unique_ptr<TrayHoverFlyoutPanelRegistry> m_hoverFlyoutRegistry;
@@ -120,5 +127,8 @@ namespace TaskbarCompat
         std::unique_ptr<TrayMenuFlyoutPanelRegistry> m_menuFlyoutRegistry;
         std::mutex m_pendingMx;
         std::vector<PendingRectanglePatch> m_pendingRectangles;
+        // TaskListButton handles whose icon-effect registration is deferred;
+        // flushed by RetryPendingIconButtons on subsequent VTC Adds.
+        std::vector<InstanceHandle> m_pendingIconButtons;
     };
 }

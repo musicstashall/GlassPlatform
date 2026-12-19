@@ -176,6 +176,7 @@
     <ClCompile Include="xaml\XamlDiagInit.cpp" />
     <ClCompile Include="xaml\TaskbarTapSite.cpp" />
     <ClCompile Include="xaml\TaskbarVisualTreeWatcher.cpp" />
+    <ClCompile Include="xaml\TaskbarIconAnimationRegistry.cpp" />
     <ClCompile Include="xaml\TaskbarBackgroundRegistry.cpp" />
     <ClCompile Include="xaml\InputSwitchPanelRegistry.cpp" />
     <ClCompile Include="xaml\TrayOverflowPanelRegistry.cpp" />
@@ -198,6 +199,7 @@
     <ClInclude Include="xaml\XamlComLifetime.hpp" />
     <ClInclude Include="xaml\TaskbarTapSite.hpp" />
     <ClInclude Include="xaml\TaskbarVisualTreeWatcher.hpp" />
+    <ClInclude Include="xaml\TaskbarIconAnimationRegistry.hpp" />
     <ClInclude Include="xaml\TaskbarBackgroundRegistry.hpp" />
     <ClInclude Include="xaml\InputSwitchPanelRegistry.hpp" />
     <ClInclude Include="xaml\TrayOverflowPanelRegistry.hpp" />

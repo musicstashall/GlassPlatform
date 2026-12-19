@@ -22,6 +22,7 @@
 
 #include <DebugLog.h>
 
+#include <algorithm>
 #include <cstdint>
 
 namespace wux = winrt::Windows::UI::Xaml;
@@ -88,6 +89,7 @@ namespace TaskbarCompat
         : m_registry(std::make_unique<TaskbarBackgroundRegistry>(
             settings,
             [this]() noexcept { RefreshDependentSurfaceSettings(); }))
+        , m_iconAnimationRegistry(std::make_unique<TaskbarIconAnimationRegistry>(settings))
         , m_inputSwitchRegistry(std::make_unique<InputSwitchPanelRegistry>(
             Registry::ReadSurface(Registry::SurfaceKind::Popup)))
         , m_overflowRegistry(std::make_unique<TrayOverflowPanelRegistry>(
@@ -242,6 +244,29 @@ namespace TaskbarCompat
         }
     }
 
+    void TaskbarVisualTreeWatcher::RetryPendingIconButtons() noexcept
+    {
+        if (m_pendingIconButtons.empty() || !m_iconAnimationRegistry)
+            return;
+
+        for (auto it = m_pendingIconButtons.begin(); it != m_pendingIconButtons.end();)
+        {
+            const auto button = FromHandle<wux::FrameworkElement>(*it);
+            if (!button)
+            {
+                // Handle ещё не резолвится — оставить до следующего Add.
+                ++it;
+                continue;
+            }
+            // false — контент-панель всё ещё не готова (шаблон не применён);
+            // повторим на следующем Add. true — зарегистрировано, снять с отложенных.
+            if (m_iconAnimationRegistry->RegisterButton(*it, button))
+                it = m_pendingIconButtons.erase(it);
+            else
+                ++it;
+        }
+    }
+
     bool TaskbarVisualTreeWatcher::ApplyRectangleAddFromHandles(
         InstanceHandle parentHandle,
         InstanceHandle elementHandle,
@@ -377,7 +402,62 @@ namespace TaskbarCompat
             g_vtcStage = L"dispatch";
             if (mutationType == Add)
             {
+                // Отложенные регистрации икон-эффектов (шаблон кнопки применился позже
+                // Add'а самой кнопки): дети шаблона приходят следующими Add — на них
+                // и завершаем. У патчей Rectangle есть такая же страховка (Retry*).
+                if (m_iconAnimationRegistry && !m_pendingIconButtons.empty())
+                {
+                    g_vtcStage = L"IconFx:RetryPending";
+                    RetryPendingIconButtons();
+                }
+
                 const std::wstring_view type{ element.Type, SysStringLen(element.Type) };
+
+                // Taskbar item buttons: attach effects only to their XAML content panel.
+                if (type == L"Taskbar.TaskListButton")
+                {
+                    g_vtcStage = L"TaskListButton:ResolveElement";
+                    const auto button = FromHandle<wux::FrameworkElement>(element.Handle);
+                    if (button && m_iconAnimationRegistry)
+                    {
+                        g_vtcStage = L"TaskListButton:RegisterContentPanel";
+                        if (!m_iconAnimationRegistry->RegisterButton(element.Handle, button))
+                        {
+                            // Add пришёл раньше применения шаблона кнопки: контент-панели
+                            // ещё нет. Отложить — RetryPendingIconButtons завершит
+                            // регистрацию на следующих Add, когда дети шаблона появятся.
+                            DebugLog(
+                                DBG_NORMAL,
+                                L"[TaskbarCompat][VTC] TaskListButton registration deferred "
+                                L"(content panel not ready) handle=%llu",
+                                static_cast<unsigned long long>(element.Handle));
+                            if (std::find(
+                                    m_pendingIconButtons.begin(),
+                                    m_pendingIconButtons.end(),
+                                    element.Handle) == m_pendingIconButtons.end())
+                            {
+                                m_pendingIconButtons.push_back(element.Handle);
+                            }
+                        }
+                    }
+                    else if (!button)
+                    {
+                        // Handle ещё не резолвится (нестабилен на Add) — отложить, не бросать.
+                        DebugLog(
+                            DBG_NORMAL,
+                            L"[TaskbarCompat][VTC] TaskListButton FromHandle failed, "
+                            L"registration deferred handle=%llu",
+                            static_cast<unsigned long long>(element.Handle));
+                        if (std::find(
+                                m_pendingIconButtons.begin(),
+                                m_pendingIconButtons.end(),
+                                element.Handle) == m_pendingIconButtons.end())
+                        {
+                            m_pendingIconButtons.push_back(element.Handle);
+                        }
+                    }
+                    return S_OK;
+                }
 
                 // 1) DesktopWindowXamlSource — игнорируем (HWND острова не нужен; см. ниже).
 
@@ -592,6 +672,12 @@ namespace TaskbarCompat
             {
                 g_vtcStage = L"Remove";
                 m_registry->UnregisterFrame(element.Handle);
+                m_pendingIconButtons.erase(
+                    std::remove(
+                        m_pendingIconButtons.begin(), m_pendingIconButtons.end(), element.Handle),
+                    m_pendingIconButtons.end());
+                if (m_iconAnimationRegistry)
+                    m_iconAnimationRegistry->Unregister(element.Handle);
                 if (m_inputSwitchRegistry)
                     m_inputSwitchRegistry->Unregister(element.Handle);
                 if (m_overflowRegistry)
@@ -637,6 +723,8 @@ namespace TaskbarCompat
         m_diagUsable.store(false, std::memory_order_release);
         if (m_registry)
             m_registry->RestoreAll();
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->RestoreAll();
         if (m_inputSwitchRegistry)
             m_inputSwitchRegistry->RestoreAll();
         if (m_overflowRegistry)
@@ -668,6 +756,8 @@ namespace TaskbarCompat
 
     void TaskbarVisualTreeWatcher::RecaptureAfterThemeChange(Registry::Settings barSettings) noexcept
     {
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->UpdateSettings(barSettings);
         if (m_registry)
             m_registry->RecaptureAfterThemeChange(barSettings);
         if (m_inputSwitchRegistry)
@@ -713,6 +803,8 @@ namespace TaskbarCompat
     void TaskbarVisualTreeWatcher::UpdateSettings(Registry::Settings settings) noexcept
     {
         // settings = Bar (Tray\Xaml). Смежные — per-surface.
+        if (m_iconAnimationRegistry)
+            m_iconAnimationRegistry->UpdateSettings(settings);
         if (m_registry)
             m_registry->UpdateSettings(settings);
         RefreshDependentSurfaceSettings();

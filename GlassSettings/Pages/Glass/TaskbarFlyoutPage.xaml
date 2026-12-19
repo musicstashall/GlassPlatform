@@ -49,6 +49,63 @@
                     </StackPanel>
                 </Grid>
             </Grid>
+            <ctrl:SettingsSystemGateExpander
+                x:Name="IconAppearanceExpander"
+                GateToggled="IconAppearanceExpander_OnGateToggled">
+                <StackPanel Spacing="8">
+                    <Grid MinHeight="40" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="IconEffectLabel"
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}" />
+                        <ComboBox
+                            x:Name="IconEffectCombo"
+                            Grid.Column="1"
+                            MinWidth="240"
+                            VerticalAlignment="Center"
+                            SelectionChanged="IconEffectCombo_OnSelectionChanged" />
+                    </Grid>
+                    <Grid MinHeight="40" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="IconAttentionPulseLabel"
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="WrapWholeWords" />
+                        <ctrl:GlassSettingsLabeledToggleSwitch
+                            x:Name="IconAttentionPulseSwitch"
+                            Grid.Column="1"
+                            ShowStateText="False"
+                            Toggled="IconAttentionPulseSwitch_OnToggled" />
+                    </Grid>
+                    <Grid MinHeight="40" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="IconLaunchBounceLabel"
+                            Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            TextWrapping="WrapWholeWords" />
+                        <ctrl:GlassSettingsLabeledToggleSwitch
+                            x:Name="IconLaunchBounceSwitch"
+                            Grid.Column="1"
+                            ShowStateText="False"
+                            Toggled="IconLaunchBounceSwitch_OnToggled" />
+                    </Grid>
+                </StackPanel>
+            </ctrl:SettingsSystemGateExpander>
         </StackPanel>
     </ctrl:SettingsPageShell>
 </Page>
