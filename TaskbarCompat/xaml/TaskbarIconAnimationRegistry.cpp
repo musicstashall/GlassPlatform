@@ -245,9 +245,9 @@ namespace TaskbarCompat
                         OnButtonUnloaded(handle);
                     });
                 registered.tappedToken = eventRoot.Tapped(
-                    [this, handle](auto&&, auto&&)
+                    [this, handle](auto&&, auto&& args)
                     {
-                        OnButtonTapped(handle);
+                        OnButtonTapped(handle, args);
                     });
                 DebugLog(
                     DBG_NORMAL,
@@ -334,13 +334,37 @@ namespace TaskbarCompat
         ResetEntry(it->second);
     }
 
-    void TaskbarIconAnimationRegistry::OnButtonTapped(InstanceHandle handle) noexcept
+    void TaskbarIconAnimationRegistry::OnButtonTapped(
+        InstanceHandle handle,
+        wux::Input::PointerRoutedEventArgs const& args) noexcept
     {
-        if (!m_launchBounceEnabled || m_restoring)
+        if (m_restoring)
             return;
         const auto it = m_buttons.find(handle);
-        if (it != m_buttons.end())
-            StartLaunchBounce(it->second);
+        if (it == m_buttons.end())
+            return;
+
+        // Tapped guarantees the pointer is over this button: refresh the
+        // magnification source/position and re-assert the current scales so a
+        // launch bounce composes with the enlarged state instead of whatever a
+        // transient activation-time reset left behind.
+        if (m_effect == kEffectPointerMagnification)
+        {
+            try
+            {
+                m_magnificationSource = handle;
+                m_magnificationPointerPosition =
+                    args.GetCurrentPoint(it->second.button).Position();
+                UpdateMagnification();
+            }
+            catch (...)
+            {
+            }
+        }
+
+        if (!m_launchBounceEnabled)
+            return;
+        StartLaunchBounce(it->second);
     }
 
     void TaskbarIconAnimationRegistry::AttachAttentionStateHooks(
@@ -605,6 +629,12 @@ namespace TaskbarCompat
             entry.launchAnimatedVisual = visual;
             entry.lastLaunchBounce = now;
             visual.StartAnimation(L"Translation", animation);
+
+            // Activation-time churn (SetIsTranslationEnabled or tree updates
+            // around the tap) can rebuild descendant visuals and drop their
+            // composition Scale: re-assert pointer magnification so the bounce
+            // keeps the icon's current enlarged state.
+            UpdateMagnification();
         }
         catch (...)
         {
