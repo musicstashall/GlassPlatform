@@ -38,6 +38,7 @@ namespace GalleryIds
     inline constexpr UINT kScrollHorz           = 1160;
     inline constexpr UINT kScrollVert           = 1161;
     inline constexpr UINT kScrollReadout        = 1162;
+    inline constexpr UINT kSplitCmdBase         = 1180;
 
     // Вкладка 1: Common Controls
     inline constexpr UINT kListView             = 1201;

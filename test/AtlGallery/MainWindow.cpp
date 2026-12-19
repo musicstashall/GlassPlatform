@@ -416,14 +416,16 @@ void CAtlMainWindow::LayoutMain(int clientW, int clientH) noexcept
 
     for (int i = 0; i < kPageCount; ++i)
     {
-        HWND host = GetPageHost(i);
-        if (host)
+        if (HWND host = GetPageHost(i))
         {
-            ::SetWindowPos(host, m_mainTab.m_hWnd, rcPage.left, rcPage.top, pageW, pageH,
-                SWP_NOACTIVATE);
-            ::SetWindowPos(host, HWND_TOP, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            ::SetWindowPos(host, nullptr, rcPage.left, rcPage.top, pageW, pageH,
+                SWP_NOZORDER | SWP_NOACTIVATE);
         }
+    }
+    if (HWND activeHost = GetPageHost(m_activePage))
+    {
+        ::SetWindowPos(activeHost, HWND_TOP, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     ResizeCommonControlsPage(m_pageCommon, pageW, pageH, m_dpi);
@@ -440,15 +442,38 @@ void CAtlMainWindow::SwitchPage(int index) noexcept
         return;
 
     m_activePage = index;
-    for (int i = 0; i < kPageCount; ++i)
-    {
-        HWND host = GetPageHost(i);
-        if (host)
-            ::ShowWindow(host, (i == index) ? SW_SHOW : SW_HIDE);
-    }
 
     if (m_mainTab.IsWindow() && TabCtrl_GetCurSel(m_mainTab) != index)
         TabCtrl_SetCurSel(m_mainTab, index);
+
+    // Сначала скрываем все неактивные страницы, чтобы при переходе к меньшему
+    // индексу две страницы не оказывались видимыми одновременно.
+    for (int i = 0; i < kPageCount; ++i)
+    {
+        if (i == index)
+            continue;
+        if (HWND host = GetPageHost(i))
+            ::ShowWindow(host, SW_HIDE);
+    }
+
+    HWND activeHost = GetPageHost(index);
+    const bool wasHidden = (activeHost != nullptr && !::IsWindowVisible(activeHost));
+
+    // Пока новая страница ещё скрыта, очищаем область TabControl, чтобы при
+    // DWM/Glass или отложенном WM_ERASEBKGND не оставались пиксели прошлой вкладки.
+    if (wasHidden && m_mainTab.IsWindow())
+    {
+        ::RedrawWindow(m_mainTab, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    }
+
+    if (activeHost)
+    {
+        ::SetWindowPos(activeHost, HWND_TOP, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        ::RedrawWindow(activeHost, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
 
     if (m_statusBar.IsWindow())
     {
@@ -980,6 +1005,31 @@ LRESULT CAtlMainWindow::OnNotify(UINT, WPARAM, LPARAM lParam, BOOL& bHandled)
         return 0;
     }
 
+    if (nmhdr->idFrom == GalleryIds::kBtnSplit && nmhdr->code == BCN_DROPDOWN)
+    {
+        RECT rc{};
+        ::GetWindowRect(nmhdr->hwndFrom, &rc);
+        wil::unique_hmenu menu{ ::CreatePopupMenu() };
+        if (menu)
+        {
+            ::AppendMenuW(menu.get(), MF_STRING, GalleryIds::kSplitCmdBase + 0, L"Split Action 1");
+            ::AppendMenuW(menu.get(), MF_STRING, GalleryIds::kSplitCmdBase + 1, L"Split Action 2");
+            ::AppendMenuW(menu.get(), MF_SEPARATOR, 0, nullptr);
+            ::AppendMenuW(menu.get(),
+                MF_STRING | (m_splitChecked ? MF_CHECKED : MF_UNCHECKED),
+                GalleryIds::kSplitCmdBase + 2,
+                L"Toggle Check Option");
+
+            TPMPARAMS tpm{};
+            tpm.cbSize = sizeof(tpm);
+            tpm.rcExclude = rc;
+            ::TrackPopupMenuEx(menu.get(),
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL,
+                rc.left, rc.bottom, m_hWnd, &tpm);
+        }
+        return 0;
+    }
+
     if (nmhdr->code == TBN_DROPDOWN)
     {
         auto* tb = reinterpret_cast<NMTOOLBARW*>(lParam);
@@ -1078,6 +1128,22 @@ LRESULT CAtlMainWindow::OnCommand(UINT, WPARAM wParam, LPARAM, BOOL& bHandled)
     case GalleryIds::kLvBtnIcon:
         if (m_pageCommon.listView.IsWindow())
             m_pageCommon.listView.SendMessageW(LVM_SETVIEW, LV_VIEW_ICON, 0);
+        return 0;
+
+    case GalleryIds::kBtnSplit:
+        SetStatusText(L"ATL:BUTTON split button clicked");
+        return 0;
+    case GalleryIds::kSplitCmdBase + 0:
+        SetStatusText(L"Split menu: Action 1");
+        return 0;
+    case GalleryIds::kSplitCmdBase + 1:
+        SetStatusText(L"Split menu: Action 2");
+        return 0;
+    case GalleryIds::kSplitCmdBase + 2:
+        m_splitChecked = !m_splitChecked;
+        SetStatusText(m_splitChecked
+            ? L"Split menu: Check option enabled"
+            : L"Split menu: Check option disabled");
         return 0;
 
     case GalleryIds::kTbCmdBase + 0:

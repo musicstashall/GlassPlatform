@@ -142,6 +142,7 @@ private:
     CAtlHexTopLevelWindow m_hexPopupWindow;
     bool                  m_tooltipToolAdded = false;
     bool                  m_tooltipTrackAdded = false;
+    bool                  m_splitChecked = false;
 
     std::vector<ControlMeta>  m_meta;
     std::vector<InspectorRow> m_rows;
