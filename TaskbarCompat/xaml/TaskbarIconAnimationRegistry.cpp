@@ -64,6 +64,76 @@ namespace TaskbarCompat
             }
             return nullptr;
         }
+
+        // Pointer magnification scales only the icon image (the `Icon` child of
+        // the button's IconPanel) so the hover highlight square (BackgroundElement)
+        // keeps its natural size. Child names are re-resolved on every update
+        // because the button template can be reapplied at any time.
+        [[nodiscard]] std::vector<wux::UIElement> FindMagnificationTargets(wuxc::Panel const& panel) noexcept
+        {
+            try
+            {
+                // 1) The named icon image anywhere in the panel subtree.
+                std::vector<wux::UIElement> icons;
+                std::vector<std::pair<wux::DependencyObject, int>> pending{ { panel, 0 } };
+                while (!pending.empty())
+                {
+                    const auto [node, depth] = pending.back();
+                    pending.pop_back();
+                    const int count = wuxm::VisualTreeHelper::GetChildrenCount(node);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const auto child = wuxm::VisualTreeHelper::GetChild(node, i);
+                        if (const auto fe = child.try_as<wux::FrameworkElement>())
+                        {
+                            if (fe.Name() == L"Icon")
+                            {
+                                if (const auto icon = child.try_as<wux::UIElement>())
+                                    icons.push_back(icon);
+                                continue;
+                            }
+                        }
+                        if (depth < 8)
+                            pending.emplace_back(child, depth + 1);
+                    }
+                }
+                if (!icons.empty())
+                    return icons;
+
+                // 2) No named icon (unknown template): scale every child except
+                // the highlight shapes so the hover square stays unscaled.
+                std::vector<wux::UIElement> targets;
+                const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
+                for (int i = 0; i < childCount; ++i)
+                {
+                    const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();
+                    if (!child)
+                        continue;
+                    if (const auto fe = child.try_as<wux::FrameworkElement>())
+                    {
+                        const auto name = fe.Name();
+                        if (name == L"BackgroundElement" || name == L"BackgroundBorder")
+                            continue;
+                    }
+                    targets.push_back(child);
+                }
+                if (!targets.empty())
+                    return targets;
+
+                // 3) Everything is a highlight: keep the effect alive by scaling
+                // all children as a last resort.
+                for (int i = 0; i < childCount; ++i)
+                {
+                    if (const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>())
+                        targets.push_back(child);
+                }
+                return targets;
+            }
+            catch (...)
+            {
+                return {};
+            }
+        }
     }
 
     TaskbarIconAnimationRegistry::TaskbarIconAnimationRegistry(Registry::Settings settings) noexcept
@@ -601,13 +671,8 @@ namespace TaskbarCompat
                 if (!panel)
                     continue;
 
-                const int childCount = wuxm::VisualTreeHelper::GetChildrenCount(panel);
-                for (int i = 0; i < childCount; ++i)
+                for (const auto& child : FindMagnificationTargets(panel))
                 {
-                    const auto child = wuxm::VisualTreeHelper::GetChild(panel, i).try_as<wux::UIElement>();
-                    if (!child)
-                        continue;
-
                     const auto visual = wuxh::ElementCompositionPreview::GetElementVisual(child);
                     const auto size = visual.Size();
                     if (size.x <= 0.0f || size.y <= 0.0f)
