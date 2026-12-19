@@ -16,7 +16,7 @@
 - Prefer transforming button content rather than the button/root HWND, so the hit-test target and taskbar window geometry remain unchanged.
 - Handle button add/remove, setting changes, disable, and module shutdown; restore animation state and detach every event handler before watcher teardown/unload.
 - Validate on supported Windows builds and DPI configurations, including interactions with native taskbar transitions and other XAML styling mods.
-- Expose settings on GlassSettings' Taskbar page under the XAML **Icon appearance and behavior** spoiler; persist under `HKCU\Software\StanislavKa\GlassPlatform\Tray\Xaml` and reload TaskbarCompat through the existing XAML reload path.
+- Expose settings on GlassSettings' Taskbar page under the XAML **Icon animation and behavior** spoiler; persist under `HKCU\Software\StanislavKa\GlassPlatform\Tray\Xaml` and reload TaskbarCompat through the existing XAML reload path.
 
 ## Implemented scope
 
