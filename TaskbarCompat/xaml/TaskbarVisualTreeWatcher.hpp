@@ -77,6 +77,11 @@ namespace TaskbarCompat
         /// Повторить отложенные Rectangle, у которых ещё не было TaskbarFrame в дереве.
         void RetryPendingRectanglePatches() noexcept;
 
+        // Re-attempt icon-effect registrations deferred at earlier Adds (button
+        // template not applied yet or handle not resolvable). Runs from the VTC
+        // callback only — the same context as RegisterButton.
+        void RetryPendingIconButtons() noexcept;
+
     private:
         struct PendingRectanglePatch
         {
@@ -122,5 +127,8 @@ namespace TaskbarCompat
         std::unique_ptr<TrayMenuFlyoutPanelRegistry> m_menuFlyoutRegistry;
         std::mutex m_pendingMx;
         std::vector<PendingRectanglePatch> m_pendingRectangles;
+        // TaskListButton handles whose icon-effect registration is deferred;
+        // flushed by RetryPendingIconButtons on subsequent VTC Adds.
+        std::vector<InstanceHandle> m_pendingIconButtons;
     };
 }

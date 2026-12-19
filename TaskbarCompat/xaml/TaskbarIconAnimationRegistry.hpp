@@ -29,7 +29,10 @@ namespace TaskbarCompat
         TaskbarIconAnimationRegistry(const TaskbarIconAnimationRegistry&) = delete;
         TaskbarIconAnimationRegistry& operator=(const TaskbarIconAnimationRegistry&) = delete;
 
-        void RegisterButton(
+        // Returns true when the content panel was found and subscriptions are
+        // attached. Returns false when registration must be deferred (button
+        // template not applied yet) so the caller can retry on later tree Adds.
+        [[nodiscard]] bool RegisterButton(
             InstanceHandle handle,
             winrt::Windows::UI::Xaml::FrameworkElement const& button) noexcept;
         void Unregister(InstanceHandle handle) noexcept;

@@ -149,12 +149,12 @@ namespace TaskbarCompat
         RestoreAll();
     }
 
-    void TaskbarIconAnimationRegistry::RegisterButton(
+    bool TaskbarIconAnimationRegistry::RegisterButton(
         InstanceHandle handle,
         wux::FrameworkElement const& button) noexcept
     {
         if (handle == 0 || !button || m_restoring)
-            return;
+            return false;
 
         try
         {
@@ -163,8 +163,12 @@ namespace TaskbarCompat
             const auto eventRoot = FindButtonRootPanel(button);
             if (!eventRoot)
             {
+                // The Add mutation can arrive before the button template is applied, so the
+                // content panel does not exist yet. Drop any stale subscription and report
+                // deferral: the watcher re-registers on subsequent visual-tree Adds, when
+                // the template children have appeared.
                 Unregister(handle);
-                return;
+                return false;
             }
 
             Unregister(handle);
@@ -172,7 +176,7 @@ namespace TaskbarCompat
             entry.button = eventRoot;
             const auto [it, inserted] = m_buttons.emplace(handle, std::move(entry));
             if (!inserted)
-                return;
+                return true;
 
             try
             {
@@ -217,10 +221,13 @@ namespace TaskbarCompat
             catch (...)
             {
                 Unregister(handle);
+                return false;
             }
+            return true;
         }
         catch (...)
         {
+            return false;
         }
     }
 
