@@ -70,6 +70,60 @@ static bool Equals(const std::wstring& a, const wchar_t* b)
     return true;
 }
 
+// Выделяет базовое имя класса из ATL:<BaseClass> (без префикса "ATL:").
+[[nodiscard]] static const wchar_t* ExtractAtlSuperclassBase(const std::wstring& cls) noexcept
+{
+    if (!HasPrefixI(cls, L"ATL:", 4))
+        return nullptr;
+    const wchar_t* tail = cls.c_str() + 4;
+    return (*tail != L'\0') ? tail : nullptr;
+}
+
+// Строгий список стандартных Win32/ComCtl32/RichEdit-классов, для которых
+// суперклассы ATL:<BaseClass> направляются на штатные обработчики GlassPlatform.
+// Произвольные ATL:* (например, ATL:CustomCanvas) остаются в Ignored.
+[[nodiscard]] static bool IsSupportedAtlWin32Class(const wchar_t* base) noexcept
+{
+    if (!base || *base == L'\0')
+        return false;
+
+    static constexpr const wchar_t* kSupported[] =
+    {
+        L"Button",
+        L"Static",
+        L"SysLink",
+        L"Edit",
+        L"RichEdit20W",
+        L"RICHEDIT50W",
+        L"ListBox",
+        L"ComboBox",
+        L"ComboBoxEx32",
+        L"ComboLBox",
+        L"SysListView32",
+        L"SysTreeView32",
+        L"SysTabControl32",
+        L"msctls_progress32",
+        L"msctls_statusbar32",
+        L"msctls_trackbar32",
+        L"msctls_updown32",
+        L"SysHeader32",
+        L"SysAnimate32",
+        L"ScrollBar",
+        L"SysDateTimePick32",
+        L"SysMonthCal32",
+        L"ReBarWindow32",
+        L"ToolbarWindow32",
+        L"tooltips_class32",
+    };
+
+    for (const wchar_t* name : kSupported)
+    {
+        if (_wcsicmp(base, name) == 0)
+            return true;
+    }
+    return false;
+}
+
 // Шум / неподдерживаемые ATL/WTL → Ignored до контейнера 5.5 (без Root_Attach).
 [[nodiscard]] static bool IsAtlWtlNoiseOrUnknown(const std::wstring& cls) noexcept
 {
@@ -89,16 +143,11 @@ static bool Equals(const std::wstring& a, const wchar_t* b)
     if (IsAtlHexSuffixClass(cls))
         return false;
 
-    const wchar_t* tail = cls.c_str() + 4;
-    if (*tail == L'\0')
+    const wchar_t* tail = ExtractAtlSuperclassBase(cls);
+    if (!tail)
         return true;
 
-    if (Equals(cls, L"ATL:EDIT") ||
-        Equals(cls, L"ATL:ToolbarWindow32") ||
-        Equals(cls, L"ATL:LISTBOX"))
-        return false;
-
-    return true;
+    return !IsSupportedAtlWin32Class(tail);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -148,6 +197,7 @@ bool WindowClassifier::IsPopupWindow(HWND hwnd, const std::wstring& cls)
 
     if (Equals(cls, L"#32768"))           return true;  // системное меню
     if (Equals(cls, L"tooltips_class32")) return true;  // тултипы Win32
+    if (Equals(cls, L"ATL:tooltips_class32")) return true;  // суперкласс тултипа ATL
     if (Equals(cls, L"MicrosoftWindowsTooltip")) return true;  // WinUI/оболочка (класс как у tooltips_class32)
     if (Equals(cls, L"THintWindow"))      return true;  // Delphi тултипы
     if (Equals(cls, L"KbxLabelClass"))    return true;  // Delphi label popup
@@ -158,7 +208,7 @@ bool WindowClassifier::IsPopupWindow(HWND hwnd, const std::wstring& cls)
 // ─────────────────────────────────────────────────────────────────────────────
 //  SPECIAL (DropDown-специфичные popup-окна)
 // ─────────────────────────────────────────────────────────────────────────────
-bool WindowClassifier::IsSpecialWindow(const std::wstring& cls, ControlKind& outKind)
+bool WindowClassifier::IsSpecialWindow(HWND hwnd, const std::wstring& cls, ControlKind& outKind)
 {
     if (Equals(cls, L"SHELLDLL_DefView") ||
         Equals(cls, L"ShellTabWindowClass") ||
@@ -194,14 +244,16 @@ bool WindowClassifier::IsSpecialWindow(const std::wstring& cls, ControlKind& out
         outKind = ControlKind::WinUiPopupBridge;
         return true;
     }
+    const bool isChild = (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD) != 0;
     // ComboLBox — нативный popup без WS_CHILD, классифицируется как Special
-    if (Equals(cls, L"ComboLBox"))
+    if (Equals(cls, L"ComboLBox") || (!isChild && Equals(cls, L"ATL:ComboLBox")))
     {
         outKind = ControlKind::ComboLBox;
         return true;
     }
-    // ATL:LISTBOX — тот же сценарий хуков ComboLBox, отдельный ControlKind (как WinForms_*)
-    if (Equals(cls, L"ATL:LISTBOX"))
+    // ATL:LISTBOX без WS_CHILD — тот же сценарий хуков ComboLBox (popup);
+    // с WS_CHILD — обычный дочерний ListBox (уходит в IsControlWindow).
+    if (!isChild && Equals(cls, L"ATL:LISTBOX"))
     {
         outKind = ControlKind::Atl_ListBox;
         return true;
@@ -353,6 +405,13 @@ ControlKind WindowClassifier::GetControlKind(const std::wstring& cls)
         return ControlKind::Atl_ListBox;
     if (Equals(cls, L"WTL_SearchBand"))
         return ControlKind::Wtl_SearchBand;
+    // Остальные суперклассы ATL:<Win32Class> из строгого списка направляем
+    // на стандартные ветки ControlKind без дублирования кейсов в WinEventHandler.
+    if (const wchar_t* atlBase = ExtractAtlSuperclassBase(cls);
+        atlBase && IsSupportedAtlWin32Class(atlBase))
+    {
+        return GetControlKind(atlBase);
+    }
 
     // ═══════════════════════════════════════════════════════════════════════
     //  Win32 / Delphi / MFC / wxWidgets
@@ -538,7 +597,9 @@ bool WindowClassifier::IsControlWindow(HWND hwnd, const std::wstring& cls, Contr
     if (!(style & WS_CHILD))
         return false;
 
-    outKind = GetControlKind(cls);
+    // Дочерний ATL:LISTBOX с WS_CHILD обслуживается штатным ListBox_Attach,
+    // тогда как ControlKind::Atl_ListBox зарезервирован за popup ComboLBox.
+    outKind = Equals(cls, L"ATL:LISTBOX") ? ControlKind::ListBox : GetControlKind(cls);
     // WS_CHILD всегда считается Control; Unknown доходит в WinEvent CREATE (case Unknown → Root_Attach при Full).
     return true;
 }
@@ -627,7 +688,7 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     // 4. Special (DropDown-popup окна)
     {
         ControlKind kind = ControlKind::Unknown;
-        if (IsSpecialWindow(cls, kind))
+        if (IsSpecialWindow(hwnd, cls, kind))
             return { WindowRole::Special, kind };
     }
 

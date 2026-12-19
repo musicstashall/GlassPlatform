@@ -153,6 +153,6 @@ private:
     static bool IsSoftBlockedClass(const std::wstring& cls);
     static bool IsTrayWindow(const std::wstring& cls);
     static bool IsPopupWindow(HWND hwnd, const std::wstring& cls);
-    static bool IsSpecialWindow(const std::wstring& cls, ControlKind& outKind);
+    static bool IsSpecialWindow(HWND hwnd, const std::wstring& cls, ControlKind& outKind);
     static bool IsControlWindow(HWND hwnd, const std::wstring& cls, ControlKind& outKind);
 };
