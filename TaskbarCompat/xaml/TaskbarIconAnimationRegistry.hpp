@@ -84,8 +84,7 @@ namespace TaskbarCompat
         void ResetMagnification() noexcept;
         void OnButtonLoaded(InstanceHandle handle) noexcept;
         void OnButtonUnloaded(InstanceHandle handle) noexcept;
-        void OnButtonTapped(InstanceHandle handle,
-                            winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs const& args) noexcept;
+        void OnButtonTapped(InstanceHandle handle) noexcept;
         void AttachAttentionStateHooks(InstanceHandle handle, ButtonEntry& entry) noexcept;
         void DetachAttentionStateHooks(ButtonEntry& entry) noexcept;
         void UpdateAttentionState(InstanceHandle handle) noexcept;

@@ -245,9 +245,9 @@ namespace TaskbarCompat
                         OnButtonUnloaded(handle);
                     });
                 registered.tappedToken = eventRoot.Tapped(
-                    [this, handle](auto&&, auto&& args)
+                    [this, handle](auto&&, auto&&)
                     {
-                        OnButtonTapped(handle, args);
+                        OnButtonTapped(handle);
                     });
                 DebugLog(
                     DBG_NORMAL,
@@ -334,9 +334,7 @@ namespace TaskbarCompat
         ResetEntry(it->second);
     }
 
-    void TaskbarIconAnimationRegistry::OnButtonTapped(
-        InstanceHandle handle,
-        wux::Input::PointerRoutedEventArgs const& args) noexcept
+    void TaskbarIconAnimationRegistry::OnButtonTapped(InstanceHandle handle) noexcept
     {
         if (m_restoring)
             return;
@@ -345,21 +343,15 @@ namespace TaskbarCompat
             return;
 
         // Tapped guarantees the pointer is over this button: refresh the
-        // magnification source/position and re-assert the current scales so a
-        // launch bounce composes with the enlarged state instead of whatever a
-        // transient activation-time reset left behind.
+        // magnification source and re-assert the current scales so a launch
+        // bounce composes with the enlarged state instead of whatever a
+        // transient activation-time reset left behind. The pointer position is
+        // the last known one from PointerEntered/PointerMoved, which is where
+        // the tap happened.
         if (m_effect == kEffectPointerMagnification)
         {
-            try
-            {
-                m_magnificationSource = handle;
-                m_magnificationPointerPosition =
-                    args.GetCurrentPoint(it->second.button).Position();
-                UpdateMagnification();
-            }
-            catch (...)
-            {
-            }
+            m_magnificationSource = handle;
+            UpdateMagnification();
         }
 
         if (!m_launchBounceEnabled)
