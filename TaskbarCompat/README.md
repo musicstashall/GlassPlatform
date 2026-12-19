@@ -87,9 +87,13 @@ so later retry or Stop can unadvise and restore the partial session.
   existing IXDE burst retry is scheduled through `TaskbarCompat_ScheduleIxdeRetry`.
 - **Diagnostics:** `DiagTaskbar` means the TaskbarCompat module is loaded;
   `DiagTaskbarVisualTree` is set only after successful `Advise` and publication.
-  The subsystem matrix uses the latter for the green XAML VisualTree indicator;
-  a loaded module without an active session is shown with a warning on its module
-  dot instead of being reported as running.
+  `DiagTaskbarIconEffects` is published by `TaskbarIconAnimationRegistry` itself:
+  set when any icon effect is enabled and at least one taskbar button is
+  registered, with `DiagLifecycleTaskbarIconEffects` marking the enabled-but-
+  waiting phase (no registered buttons yet). The subsystem matrix uses the
+  former for the green Icon Effects indicator; a loaded module without an
+  active session is shown with a warning on its module dot instead of being
+  reported as running.
 - **Replacement by a new SetSite session:** the new session replaces the pending
   one; `RunShutdownSession` attempts to Unadvise, restore, and release the old
   session. This also handles a XAML host rebuilding its TAP without a timer retry;

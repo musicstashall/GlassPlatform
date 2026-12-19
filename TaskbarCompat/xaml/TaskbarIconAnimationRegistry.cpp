@@ -7,8 +7,10 @@
 #include <winrt/Windows.UI.Xaml.Input.h>
 
 #include <DebugLog.h>
+#include <InjectProcessMap.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string_view>
@@ -41,6 +43,28 @@ namespace TaskbarCompat
         constexpr float kMagnificationPeakScale = 1.40f;
         constexpr float kMagnificationNeighborPeakScale = 1.18f;
         constexpr float kMagnificationRadiusWidths = 2.2f;
+
+        // Состояние подсистемы анимации иконок для InjectProcessMap:
+        // 0 = выключена/остановлена, 1 = стартует (включена, кнопок ещё нет),
+        // 2 = работает (эффекты прикреплены к живым кнопкам).
+        std::atomic<DWORD> g_iconEffectsDiagState{ 0 };
+
+        void ApplyIconEffectsDiagState(DWORD state) noexcept
+        {
+            const DWORD previous = g_iconEffectsDiagState.exchange(state, std::memory_order_acq_rel);
+            if (previous == state)
+                return;
+
+            const DWORD pid = GetCurrentProcessId();
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid,
+                Shared::InjectProcessMap::DiagTaskbarIconEffects,
+                state == 2);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid,
+                Shared::InjectProcessMap::DiagLifecycleTaskbarIconEffects,
+                state == 1);
+        }
 
         [[nodiscard]] wuxc::Panel FindButtonRootPanel(wux::FrameworkElement const& button) noexcept
         {
@@ -142,11 +166,25 @@ namespace TaskbarCompat
         , m_launchBounceEnabled(settings.iconLaunchBounceEnabled)
         , m_startedAt(std::chrono::steady_clock::now())
     {
+        EvaluateDiagState();
     }
 
     TaskbarIconAnimationRegistry::~TaskbarIconAnimationRegistry()
     {
         RestoreAll();
+    }
+
+    DWORD TaskbarIconAnimationRegistry::GetDiagState() noexcept
+    {
+        return g_iconEffectsDiagState.load(std::memory_order_acquire);
+    }
+
+    void TaskbarIconAnimationRegistry::EvaluateDiagState() noexcept
+    {
+        const bool enabled = m_effect != kEffectNone
+            || m_attentionPulseEnabled
+            || m_launchBounceEnabled;
+        ApplyIconEffectsDiagState(!enabled ? 0u : (m_buttons.empty() ? 1u : 2u));
     }
 
     bool TaskbarIconAnimationRegistry::RegisterButton(
@@ -223,6 +261,7 @@ namespace TaskbarCompat
                 Unregister(handle);
                 return false;
             }
+            EvaluateDiagState();
             return true;
         }
         catch (...)
@@ -258,6 +297,7 @@ namespace TaskbarCompat
         {
         }
         m_buttons.erase(it);
+        EvaluateDiagState();
     }
 
     void TaskbarIconAnimationRegistry::OnButtonLoaded(InstanceHandle handle) noexcept
@@ -444,6 +484,7 @@ namespace TaskbarCompat
             if (launchBounceChanged && !m_launchBounceEnabled)
                 ResetLaunchEntry(entry);
         }
+        EvaluateDiagState();
     }
 
     void TaskbarIconAnimationRegistry::RestoreAll() noexcept
@@ -458,6 +499,7 @@ namespace TaskbarCompat
         while (!m_buttons.empty())
             Unregister(m_buttons.begin()->first);
         m_restoring = false;
+        EvaluateDiagState();
     }
 
     void TaskbarIconAnimationRegistry::ResetLaunchEntry(ButtonEntry& entry) noexcept

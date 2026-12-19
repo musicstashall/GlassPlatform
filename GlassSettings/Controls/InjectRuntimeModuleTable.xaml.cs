@@ -95,6 +95,8 @@ public sealed partial class InjectRuntimeModuleTable : UserControl
             NativeHostInterop.InjectModuleBits.Explorer, false),
         new("XAML VisualTree", NativeHostInterop.InjectDiagFlags.TaskbarVisualTree,
             NativeHostInterop.InjectModuleBits.Taskbar, false),
+        new("Icon Effects", NativeHostInterop.InjectDiagFlags.TaskbarIconEffects,
+            NativeHostInterop.InjectModuleBits.Taskbar, false),
         new("IXDE", NativeHostInterop.InjectDiagFlags.UICompat,
             NativeHostInterop.InjectModuleBits.UICompat, false),
     ];

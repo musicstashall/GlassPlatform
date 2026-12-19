@@ -2,6 +2,7 @@
 #include "config/TaskbarRegistry.h"
 #include "xaml/XamlComLifetime.hpp"
 #include "xaml/XamlDiagInit.hpp"
+#include "xaml/TaskbarIconAnimationRegistry.hpp"
 #include "xaml/TaskbarTapSite.hpp"
 
 #include <Helpers/BorderDisplayHelper.h>
@@ -127,6 +128,12 @@ extern "C" __declspec(dllexport) BOOL WINAPI TaskbarCompat_Initialize(HMODULE)
 extern "C" __declspec(dllexport) DWORD WINAPI TaskbarCompat_GetXamlVisualTreeDiagState() noexcept
 {
     return TaskbarCompat::TaskbarTapSite::GetXamlVisualTreeDiagState();
+}
+
+// Состояние подсистемы анимации иконок (0/1/2) — для RepublishDiagFlags.
+extern "C" __declspec(dllexport) DWORD WINAPI TaskbarCompat_GetIconEffectsDiagState() noexcept
+{
+    return TaskbarCompat::TaskbarIconAnimationRegistry::GetDiagState();
 }
 
 extern "C" __declspec(dllexport) void WINAPI TaskbarCompat_ReapplyXamlBackgroundPatches() noexcept

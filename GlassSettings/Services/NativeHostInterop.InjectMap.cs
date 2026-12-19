@@ -59,6 +59,7 @@ public static partial class NativeHostInterop
         UICompat = 1u << 7,
         Loader = 1u << 8,
         TaskbarVisualTree = 1u << 9,
+        TaskbarIconEffects = 1u << 10,
     }
 
     [Flags]
@@ -74,6 +75,7 @@ public static partial class NativeHostInterop
         UICompat = 1u << 7,
         Loader = 1u << 8,
         TaskbarVisualTree = 1u << 9,
+        TaskbarIconEffects = 1u << 10,
     }
 
     public enum InjectShutdownPhase : uint

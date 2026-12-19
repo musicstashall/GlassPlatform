@@ -39,6 +39,12 @@ namespace TaskbarCompat
         void UpdateSettings(Registry::Settings settings) noexcept;
         void RestoreAll() noexcept;
 
+        // 0 = inactive (disabled or stopped), 1 = starting (enabled, no live
+        // buttons yet), 2 = running (effects attached to registered buttons).
+        // Published into InjectProcessMap by this registry; read back through
+        // TaskbarCompat_GetIconEffectsDiagState for map republish.
+        [[nodiscard]] static DWORD GetDiagState() noexcept;
+
     private:
         struct VisualStateHook
         {
@@ -88,6 +94,9 @@ namespace TaskbarCompat
         void ResetHoverEntry(ButtonEntry& entry) noexcept;
         void ResetAttentionEntry(ButtonEntry& entry) noexcept;
         void ResetEntry(ButtonEntry& entry) noexcept;
+        // Пересчитать состояние подсистемы (диаг-биты InjectProcessMap):
+        // включено ли анимацией и есть ли зарегистрированные кнопки.
+        void EvaluateDiagState() noexcept;
 
         DWORD m_effect{};
         bool m_attentionPulseEnabled{};

@@ -464,6 +464,19 @@ namespace
                 pid,
                 Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree,
                 visualTreeState == 1);
+
+            using GetIconEffectsDiagStateFn = DWORD(WINAPI*)();
+            const auto getIconEffectsState = reinterpret_cast<GetIconEffectsDiagStateFn>(
+                GetProcAddress(g_hTaskbar, "TaskbarCompat_GetIconEffectsDiagState"));
+            const DWORD iconEffectsState = getIconEffectsState ? getIconEffectsState() : 0;
+            (void)Shared::InjectProcessMap::TrySetDiagFlag(
+                pid,
+                Shared::InjectProcessMap::DiagTaskbarIconEffects,
+                iconEffectsState == 2);
+            (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+                pid,
+                Shared::InjectProcessMap::DiagLifecycleTaskbarIconEffects,
+                iconEffectsState == 1);
         }
         if (g_hUICompat)
         {
@@ -503,6 +516,10 @@ namespace
             pid, Shared::InjectProcessMap::DiagTaskbarVisualTree, false);
         (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
             pid, Shared::InjectProcessMap::DiagLifecycleTaskbarVisualTree, false);
+        (void)Shared::InjectProcessMap::TrySetDiagFlag(
+            pid, Shared::InjectProcessMap::DiagTaskbarIconEffects, false);
+        (void)Shared::InjectProcessMap::TrySetDiagLifecycle(
+            pid, Shared::InjectProcessMap::DiagLifecycleTaskbarIconEffects, false);
         (void)Shared::InjectProcessMap::TrySetDiagFlag(
             pid, Shared::InjectProcessMap::DiagUICompat, false);
         (void)Shared::InjectProcessMap::TrySetDiagFlag(
