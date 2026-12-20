@@ -1,16 +1,22 @@
 namespace GlassPatchStudio.Probe;
 
-using GlassPatchStudio.Core;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using WinRT.Interop;
 
 /// <summary>
-/// Probe-HUD (Variant 3): отдельное topmost-окно захвата. «Захватить» → SetCapture →
-/// GetCursorPos/WindowFromPoint/ChildWindowFromPointEx → инфо + highlight-оверлей →
-/// черновик правила в редактор (RuleDraftRequested → MainWindow → PatchesPage).
-/// Esc — отмена; Progman/WorkerW — отмена; свои окна (pid) пропускаются.
+/// Probe-HUD: два режима захвата БЕЗ перехвата мыши (SetCapture не даёт меню
+/// открываться — поэтому старый поток меню и не ловился).
+/// 1) Drag-целёк: нажать пад → призрачный «+» летит за курсором → бросок над
+///    целью = анализ и черновик в «Патчи». Down случился на нашем окне: на цели
+///    только hover, кликов и побочных эффектов нет.
+/// 2) Hover-режим «Захватить» (для меню): курсор свободен — выпадашки и
+///    контекстные меню открываются нормально; подтверждение: задержка ~0.7 с,
+///    Enter или щелчок; Esc — отмена.
+/// Свои окна (pid) и рабочий стол (Progman/WorkerW) — отмена.
 /// </summary>
 public sealed partial class ProbeHudWindow : Window
 {
@@ -20,160 +26,225 @@ public sealed partial class ProbeHudWindow : Window
     /// <summary>Накопленные черновики сеанса (для автосохранения при смерти цели).</summary>
     public List<string> Drafts { get; } = new();
 
-    private static readonly UIntPtr ProbeSubclassId = new(0x4750_5248); // GPRH
+    private readonly DispatcherQueueTimer _timer;
 
-    private readonly int? _targetPid;
+    private IntPtr _hwnd;
+    private bool _dragging;
+    private bool _hoverMode;
+    private IntPtr _currentHwnd;
+    private IntPtr _dwellHwnd;
+    private long _dwellStart;
+    private long _ignoreClicksUntil;
 
-    private bool _armed;
-    private IntPtr _selected;
-    private bool _subclassInstalled;
-    private Win32WindowSubclass.Proc? _msgProc;
-    private IntPtr _msgFn;
+    /// <summary>Долгое наведение в hover-режиме — подтверждение без клика (безопасно для меню).</summary>
+    private const long DwellMs = 700;
+
+    private const string HintPad = "Перетащите на объект и отпустите";
+    private const string HintDrag = "Отпустите над целью";
+    private const string HintHover = "Наведите и задержите · Enter · щелчок · Esc";
+    private const string CaptureDefault = "Захватить";
+    private const string CaptureHover = "Отмена (Esc)";
 
     public ProbeHudWindow(int? targetPid)
     {
         InitializeComponent();
-        _targetPid = targetPid;
 
-        // Topmost-хаб: маленькое окно поверх всего (highlight-оверлей — отдельный Win32).
-        var hwnd = WindowNative.GetWindowHandle(this);
-        var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+        // Topmost-хаб: маленькое окно поверх всего (highlight и целёк — отдельные Win32).
+        _hwnd = WindowNative.GetWindowHandle(this);
+        var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hwnd);
         var appWindow = AppWindow.GetFromWindowId(windowId);
-        appWindow.Resize(new Windows.Graphics.SizeInt32(450, 480));
+        appWindow.Resize(new Windows.Graphics.SizeInt32(360, 540));
         if (appWindow.Presenter is OverlappedPresenter presenter)
             presenter.IsAlwaysOnTop = true;
 
-        _msgProc ??= OnWindowMessage;
-        if (Win32WindowSubclass.Install(hwnd, _msgProc, ProbeSubclassId, out _msgFn))
-            _subclassInstalled = true;
+        // Polling-цикл захвата: 16 мс — без SetCapture, меню живут своей жизнью.
+        _timer = DispatcherQueue.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(16);
+        _timer.Tick += OnCaptureTick;
 
-        StatusText.Text = targetPid is int pid
+        InfoText.Text = targetPid is int pid
             ? $"Цель --analyze: PID {pid} (захват не ограничивается целью)"
-            : "Готов к захвату";
+            : "Нет цели — перетащите целёк на окно.";
+        HintText.Text = HintPad;
 
         Closed += (_, _) =>
         {
-            CancelCaptureCore();
+            _timer.Stop();
+            WindowProbe.HideSight();
             WindowProbe.HideHighlight();
-            if (_subclassInstalled)
-            {
-                Win32WindowSubclass.Remove(WindowNative.GetWindowHandle(this), _msgFn, ProbeSubclassId);
-                _subclassInstalled = false;
-            }
         };
+        Activated += (_, _) => CaptureButton.Focus(FocusState.Programmatic);
+    }
+
+    private void DragPad_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(DragPad).Properties.IsLeftButtonPressed)
+            return;
+        e.Handled = true;
+        // Enter, подтвердивший захват, может дойти до кнопки/пада сразу после —глушим короткое окно.
+        if (Environment.TickCount64 < _ignoreClicksUntil || _hoverMode)
+            return;
+
+        _dragging = true;
+        _currentHwnd = IntPtr.Zero;
+        ResetDwell();
+        HintText.Text = HintDrag;
+        _timer.Start();
     }
 
     private void Capture_Click(object sender, RoutedEventArgs e)
     {
-        var hwnd = WindowNative.GetWindowHandle(this);
-        if (WindowProbe.SetCapture(hwnd))
+        // Подтверждение Enter приходит и как Click на сфокусированной кнопке —
+        // не пере-включаем режим сразу после срабатывания захвата.
+        if (Environment.TickCount64 < _ignoreClicksUntil)
+            return;
+
+        if (_hoverMode)
         {
-            _armed = true;
-            CaptureButton.IsEnabled = false;
-            StatusText.Text = "Захват активен: наведите и щёлкните (Esc — отмена)";
+            CancelCapture("Отменено");
+            return;
         }
-        else
-        {
-            StatusText.Text = "SetCapture не удался";
-        }
+
+        if (_dragging)
+            return;
+
+        _hoverMode = true;
+        _currentHwnd = IntPtr.Zero;
+        ResetDwell();
+        HintText.Text = HintHover;
+        CaptureButton.Content = CaptureHover;
+        CaptureButton.Focus(FocusState.Programmatic);
+        _timer.Start();
     }
 
-    private IntPtr OnWindowMessage(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam,
-        UIntPtr uIdSubclass, UIntPtr dwRefData)
+    private void OnCaptureTick(object? sender, object e)
     {
-        switch (uMsg)
+        if (WindowProbe.IsKeyDown(WindowProbe.VkEscape))
         {
-        case WindowProbe.WmMouseMove:
-            if (_armed)
-                UpdateFromCursor();
-            break;
+            CancelCapture("Отменено");
+            return;
+        }
 
-        case WindowProbe.WmLButtonUp:
-            if (_armed)
+        if (!WindowProbe.GetCursorPos(out var point))
+            return;
+
+        var hwnd = WindowProbe.WindowFromPointDeep(point);
+        var valid = IsValidTarget(hwnd);
+
+        if (_dragging)
+        {
+            // Призрачный целёк — всегда под курсором; кнопка отпущена → бросок.
+            WindowProbe.MoveSight(point.X, point.Y);
+            if (!WindowProbe.IsKeyDown(WindowProbe.VkLButton))
             {
-                UpdateFromCursor();
-                _armed = false;
-                WindowProbe.ReleaseCapture();
-                CaptureButton.IsEnabled = true;
-                StatusText.Text = _selected != IntPtr.Zero
-                    ? "Окно выбрано — «Создать правило» отправит черновик в редактор"
-                    : "Отпустено без выбора";
+                CompleteCapture(hwnd, valid);
+                return;
             }
-            break;
+        }
 
-        case WindowProbe.WmKeyDown:
-            if (wParam == (IntPtr)WindowProbe.VkEscape)
+        if (!valid)
+        {
+            if (_currentHwnd != IntPtr.Zero)
             {
-                CancelCaptureCore();
+                _currentHwnd = IntPtr.Zero;
                 WindowProbe.HideHighlight();
-                StatusText.Text = "Отменено";
-                return IntPtr.Zero;
             }
-            break;
+            ResetDwell();
+            return;
         }
 
-        if (!_subclassInstalled)
-            return IntPtr.Zero;
-        return Win32WindowSubclass.CallDef(hWnd, uMsg, wParam, lParam);
+        if (hwnd != _currentHwnd)
+        {
+            _currentHwnd = hwnd;
+            // Живая карточка цели — что именно сейчас под курсором.
+            InfoText.Text = WindowProbe.Describe(hwnd);
+            WindowProbe.ShowHighlight(hwnd);
+            _dwellHwnd = hwnd;
+            _dwellStart = Environment.TickCount64;
+            HintText.Text = _hoverMode
+                ? "Наведите и задержите · Enter · щелчок"
+                : "Отпустите над целью";
+        }
+
+        if (!_hoverMode)
+            return;
+
+        // Подтверждения hover-режима: долгое наведение, Enter или щелчок.
+        if (_dwellHwnd == hwnd && Environment.TickCount64 - _dwellStart >= DwellMs)
+        {
+            CompleteCapture(hwnd, valid: true);
+            return;
+        }
+
+        if (WindowProbe.IsKeyDown(WindowProbe.VkReturn) ||
+            WindowProbe.IsKeyDown(WindowProbe.VkLButton))
+        {
+            CompleteCapture(hwnd, valid: true);
+        }
     }
 
-    private void UpdateFromCursor()
+    private bool IsValidTarget(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero && hwnd != _hwnd && !WindowProbe.IsCancelTarget(hwnd);
+
+    private void CompleteCapture(IntPtr hwnd, bool valid)
     {
-        if (!WindowProbe.GetCursorPos(out var pt))
-            return;
-        var target = WindowProbe.WindowFromPointDeep(pt);
-        if (target == IntPtr.Zero)
-            return;
+        _timer.Stop();
+        _dragging = false;
+        _hoverMode = false;
+        ResetDwell();
+        // Клик/Enter, подтвердивший захват, может дойти до кнопки уже после остановки
+        // таймера — глушим повторное включение режима.
+        _ignoreClicksUntil = Environment.TickCount64 + 600;
+        WindowProbe.HideSight();
 
-        // Не показываем свои окна (HUD и хаб), иначе ловим саму Studio.
-        if (WindowProbe.GetPid(target) == Environment.ProcessId)
-            return;
-
-        var cls = WindowProbe.GetClassName(target);
-        if (cls is "Progman" or "WorkerW")
+        if (!valid)
         {
-            CancelCaptureCore();
+            _currentHwnd = IntPtr.Zero;
             WindowProbe.HideHighlight();
-            StatusText.Text = $"{cls} — рабочий стол, захват отменён";
+            HintText.Text = HintPad;
+            CaptureButton.Content = CaptureDefault;
+            StatusText.Text = "Отпущено без цели";
             return;
         }
 
-        _selected = target;
-        InfoText.Text = WindowProbe.Describe(target);
-        WindowProbe.ShowHighlight(target);
-    }
+        _currentHwnd = hwnd;
+        InfoText.Text = WindowProbe.Describe(hwnd);
+        WindowProbe.ShowHighlight(hwnd);
 
-    private void Draft_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selected == IntPtr.Zero)
-        {
-            StatusText.Text = "Сначала выберите окно («Захватить»)";
-            return;
-        }
-
-        var draft = WindowProbe.BuildRuleDraft(_selected);
+        // Анализ срабатывает на броске/подтверждении: черновик сразу в «Патчи».
+        var draft = WindowProbe.BuildRuleDraft(hwnd);
         Drafts.Add(draft);
         RuleDraftRequested?.Invoke(draft);
+
+        HintText.Text = HintPad;
+        CaptureButton.Content = CaptureDefault;
         StatusText.Text = "Черновик отправлен в редактор (страница «Патчи»)";
+    }
+
+    private void CancelCapture(string status)
+    {
+        _timer.Stop();
+        _dragging = false;
+        _hoverMode = false;
+        ResetDwell();
+        WindowProbe.HideSight();
+        WindowProbe.HideHighlight();
+        HintText.Text = HintPad;
+        CaptureButton.Content = CaptureDefault;
+        StatusText.Text = status;
+    }
+
+    private void ResetDwell()
+    {
+        _dwellHwnd = IntPtr.Zero;
+        _dwellStart = 0;
     }
 
     private void Clear_Click(object sender, RoutedEventArgs e)
     {
-        CancelCaptureCore();
-        WindowProbe.HideHighlight();
-        _selected = IntPtr.Zero;
-        InfoText.Text = string.Empty;
-        StatusText.Text = "Очищено";
+        CancelCapture("Очищено");
+        InfoText.Text = "Нет цели — перетащите целёк на окно.";
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
-
-    private void CancelCaptureCore()
-    {
-        if (!_armed && WindowProbe.GetCapture() == IntPtr.Zero)
-            return;
-        _armed = false;
-        WindowProbe.ReleaseCapture();
-        CaptureButton.IsEnabled = true;
-    }
 }

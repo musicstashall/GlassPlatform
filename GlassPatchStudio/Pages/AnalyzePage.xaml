@@ -4,35 +4,59 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Grid Padding="12" RowSpacing="8" MaxWidth="720" HorizontalAlignment="Left">
+    <Grid Margin="24,20,24,20" MaxWidth="860" HorizontalAlignment="Left">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <TextBlock Text="Анализ" Style="{StaticResource TitleTextBlockStyle}" />
-
-        <TextBlock
-            Grid.Row="1"
-            x:Name="TargetText"
-            Text="Цель не задана. Запустите с --analyze &lt;pid|path&gt; или откройте Probe-HUD вручную."
-            TextWrapping="Wrap" />
-
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-            <Button Content="Открыть Probe-HUD" Click="OpenProbe_Click" />
-            <Button Content="Остановить" Click="StopProbe_Click" />
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="Анализ" Style="{StaticResource PageTitleStyle}" />
+            <TextBlock
+                Style="{StaticResource PageSubtitleStyle}"
+                Text="Захватите окно в Probe: карточка цели, черновик правила, автосохранение при смерти процесса." />
         </StackPanel>
 
-        <TextBlock Grid.Row="3" x:Name="StatusText" Margin="0,4,0,0" TextWrapping="Wrap" />
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <TextBlock Text="Цель" Style="{StaticResource SectionHeaderStyle}" />
+                <TextBlock
+                    x:Name="TargetText"
+                    Text="Цель не задана. Запустите с --analyze &lt;pid|path&gt; или откройте Probe-HUD вручную."
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
 
-        <TextBlock
-            Grid.Row="4"
-            Margin="0,8,0,0"
-            TextWrapping="Wrap"
-            Opacity="0.75"
-            Text="Probe-HUD: «Захватить» → навести → щёлкнуть для выбора окна, Esc — отмена. Черновик правила уходит в редактор на странице «Патчи». При смерти целевого процесса сеанс останавливается, накопленные черновики автосохраняются в каталог Studio." />
+        <Border Grid.Row="2" Margin="0,12,0,0" Style="{StaticResource CardStyle}">
+            <StackPanel>
+                <TextBlock Text="Probe-HUD" Style="{StaticResource SectionHeaderStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        Content="Открыть Probe-HUD"
+                        Click="OpenProbe_Click"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <Button Content="Остановить" Click="StopProbe_Click" />
+                </StackPanel>
+                <TextBlock
+                    x:Name="StatusText"
+                    Margin="0,8,0,0"
+                    Style="{StaticResource HintStyle}" />
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="3" Margin="0,12,0,0" Style="{StaticResource CardStyle}">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Как захватывать" Style="{StaticResource SectionHeaderStyle}" />
+                <TextBlock Style="{StaticResource HintStyle}">
+                    <Run Text="Целёк: перетащите пад в Probe на объект и отпустите — карточка и черновик появятся на броске." />
+                    <LineBreak />
+                    <Run Text="Меню: «Захватить», откройте меню, наведите и задержите (или Enter/щелчок). Esc — отмена." />
+                    <LineBreak />
+                    <Run Text="При смерти целевого процесса сеанс останавливается, накопленные черновики автосохраняются в каталог Studio." />
+                </TextBlock>
+            </StackPanel>
+        </Border>
     </Grid>
 </Page>

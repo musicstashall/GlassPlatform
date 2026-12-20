@@ -6,16 +6,17 @@ using System.Text;
 using GlassPatchStudio.Core;
 
 /// <summary>
-/// Win32-механика Probe-HUD: захват курсора, окно под точкой (с погружением через
-/// ChildWindowFromPointEx), инфо о окне, highlight-оверлей и черновик правила.
+/// Win32-механика Probe-HUD: окно под точкой (с погружением через ChildWindowFromPointEx),
+/// инфо о окне, highlight-оверлей, призрачный целёк и черновик правила. Захват — polling
+/// через GetAsyncKeyState без SetCapture: перехват мыши не даёт меню открываться.
 /// Нормализация класса — порт WndCompat/Tracker/WindowClassUtils.cpp (WinForms/WPF/WinUI).
 /// </summary>
 internal static class WindowProbe
 {
-    public const int WmMouseMove = 0x0200;
-    public const int WmLButtonUp = 0x0202;
-    public const int WmKeyDown = 0x0100;
-    public const uint VkEscape = 0x1B;
+    // Клавиши для polling-захвата (бит 15 GetAsyncKeyState — «нажата»).
+    public const int VkLButton = 0x01;
+    public const int VkReturn = 0x0D;
+    public const int VkEscape = 0x1B;
 
     private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
@@ -257,13 +258,68 @@ internal static class WindowProbe
         s_highlight = IntPtr.Zero;
     }
 
-    // ------------------------------ capture ------------------------------
+    // ------------------------------ захват (polling) ------------------------------
 
-    public static bool SetCapture(IntPtr hwnd) => SetCaptureNative(hwnd) != IntPtr.Zero;
+    /// <summary>Клавиша зажата? Глобально — работает, даже когда фокус в другом окне.</summary>
+    public static bool IsKeyDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
 
-    public static IntPtr GetCapture() => GetCaptureNative();
+    /// <summary>Рабочий стол (guard-лист Classify): бросок целёка сюда = отмена.</summary>
+    public static bool IsCancelTarget(IntPtr hwnd)
+    {
+        var cls = GetClassName(hwnd);
+        return cls is "Progman" or "WorkerW";
+    }
 
-    public static void ReleaseCapture() => ReleaseCaptureNative();
+    // ------------------------------ призрачный целёк ------------------------------
+
+    private const int SsCenter = 0x00000001;
+    private const int WmSetFont = 0x0030;
+
+    private static IntPtr s_sight;
+    private static IntPtr s_sightFont;
+
+    /// <summary>
+    /// Призрачный «+» под курсором во время drag-захвата: WS_EX_TRANSPARENT — клики
+    /// проходят сквозь, WindowFromPoint/ChildWindowFromPointEx его не видят.
+    /// </summary>
+    public static void MoveSight(int screenX, int screenY)
+    {
+        if (s_sight == IntPtr.Zero)
+        {
+            s_sight = CreateWindowExW(
+                WsExTopmost | WsExToolwindow | WsExTransparent | WsExNoactivate,
+                "STATIC",
+                "+",
+                WsPopup | SsCenter,
+                0, 0, 36, 36,
+                IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
+            if (s_sight == IntPtr.Zero)
+                return;
+
+            if (s_sightFont == IntPtr.Zero)
+            {
+                // Один шрифт на процесс: жирный «+» по центру окна 36×36.
+                s_sightFont = CreateFontW(
+                    -28, 0, 0, 0, 700, 0, 0, 0,
+                    1 /*DEFAULT_CHARSET*/, 0, 0, 4 /*ANTIALIASED_QUALITY*/, 0,
+                    "Segoe UI");
+            }
+
+            if (s_sightFont != IntPtr.Zero)
+                _ = SendMessageW(s_sight, WmSetFont, s_sightFont, IntPtr.Zero);
+        }
+
+        _ = SetWindowPos(s_sight, HwndTopmost, screenX - 18, screenY - 18, 0, 0,
+            SwpNoActivate | SwpShowWindow);
+    }
+
+    public static void HideSight()
+    {
+        if (s_sight == IntPtr.Zero)
+            return;
+        _ = DestroyWindow(s_sight);
+        s_sight = IntPtr.Zero;
+    }
 
     // ------------------------------ P/Invoke ------------------------------
 
@@ -326,12 +382,15 @@ internal static class WindowProbe
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? lpModuleName);
 
-    [DllImport("user32.dll", EntryPoint = "SetCapture")]
-    private static extern IntPtr SetCaptureNative(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
-    [DllImport("user32.dll", EntryPoint = "GetCapture")]
-    private static extern IntPtr GetCaptureNative();
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW")]
+    private static extern IntPtr CreateFontW(int cHeight, int cWidth, int cEscapement,
+        int cOrientation, int cWeight, int cItalic, int cUnderline, int cStrikeOut,
+        int cCharSet, int cOutPrecision, int cClipPrecision, int cQuality,
+        int cPitchAndFamily, string pszFacename);
 
-    [DllImport("user32.dll", EntryPoint = "ReleaseCapture")]
-    private static extern void ReleaseCaptureNative();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 }

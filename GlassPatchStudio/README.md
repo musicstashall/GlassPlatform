@@ -24,17 +24,29 @@ Navigation hub (`NavigationView`, Russian UI strings hardcoded in Phase 0):
 
 ## Probe-HUD
 
-Separate topmost window (`ProbeHudWindow`): **Capture** arms `SetCapture` on
-the HUD, mouse move resolves the window under the cursor
-(`GetCursorPos` → `WindowFromPoint` → `ChildWindowFromPointEx` walk with
-`SKIPINVISIBLE|SKIPTRANSPARENT`), shows raw + normalized class, `GWL_STYLE`/
-`GWL_EXSTYLE`, `GetDlgCtrlID`, parent class, pid/exe, and draws a highlight
-overlay (separate Win32 `WS_POPUP|WS_BORDER` window, ex-styles
-`TOPMOST|TOOLWINDOW|TRANSPARENT|NOACTIVATE`, physical-pixel `SetWindowPos`).
-A click finalizes the selection; **Create rule** sends a rule draft JSON
-(`class` normalized, guessed `kind`, role from styles) into the Patches
-editor. Esc cancels; `Progman`/`WorkerW` cancel; Studio's own windows are
-skipped by pid.
+Separate topmost window (`ProbeHudWindow`) with two capture modes, both driven
+by a 16 ms polling loop. The tool never takes mouse capture (`SetCapture` would
+swallow the hover events that open menus — that is why the old click-to-capture
+flow could not grab menus):
+
+- **Crosshair drag (primary):** press and hold the drag pad; a ghost `+`
+  sight follows the cursor (separate Win32 `WS_EX_TRANSPARENT` window, invisible
+  to `WindowFromPoint`) while the highlight rectangle tracks the window under
+  the cursor (`GetCursorPos` → `WindowFromPoint` → `ChildWindowFromPointEx`
+  walk with `SKIPINVISIBLE|SKIPTRANSPARENT`). Releasing over a target runs the
+  analyzer on the drop: the target card fills in (raw + normalized class,
+  `GWL_STYLE`/`GWL_EXSTYLE`, `GetDlgCtrlID`, parent class, pid/exe, guessed
+  role) and a rule draft JSON (`class` normalized, guessed `kind`, role) goes
+  straight into the Patches editor. The press starts on the HUD, so the drop
+  only produces hover over the target — no accidental clicks.
+- **Hover mode (menus):** **Capture** arms hover tracking without holding any
+  button, so menu-bar dropdowns and context menus open normally. Confirm by
+  dwelling ~0.7 s on the target, pressing Enter, or clicking; Esc cancels.
+
+`Progman`/`WorkerW` (desktop) and Studio's own windows cancel a drop; Esc
+cancels either mode. The highlight overlay is a separate Win32
+`WS_POPUP|WS_BORDER` window (`TOPMOST|TOOLWINDOW|TRANSPARENT|NOACTIVATE`,
+physical-pixel `SetWindowPos`).
 
 ## Single instance
 

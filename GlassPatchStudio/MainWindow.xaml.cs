@@ -31,6 +31,20 @@ public sealed partial class MainWindow : Window
         Title = SingleInstance.WindowTitle;
         AppTitleBar.Title = SingleInstance.WindowTitle;
 
+        // Расширенный заголовок — паттерн GlassSettings: system-кнопки поверх
+        // контента, перетаскивание идёт через AppTitleBar.
+        try
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(AppTitleBar);
+        }
+        catch
+        {
+            // TitleBar API может быть недоступен — оставляем стандартный заголовок.
+        }
+
+        AppTitleBar.IsEnabled = true;
+
         // Второй экземпляр шлёт WM_APP+0xA04 — поднять окно.
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         _msgProc ??= OnWindowMessage;

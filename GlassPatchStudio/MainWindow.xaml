@@ -11,6 +11,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- Расширенный заголовок подключается в коде: ExtendsContentIntoTitleBar + SetTitleBar. -->
         <TitleBar
             x:Name="AppTitleBar"
             Grid.Row="0"
@@ -25,14 +26,27 @@
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="False"
             PaneDisplayMode="Left"
+            OpenPaneLength="216"
             SelectionChanged="NavView_SelectionChanged">
+            <NavigationView.PaneHeader>
+                <TextBlock
+                    Margin="4,2,0,10"
+                    CharacterSpacing="80"
+                    Style="{StaticResource HintStyle}"
+                    Text="GLASS PATCH STUDIO" />
+            </NavigationView.PaneHeader>
+
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Патчи" Tag="patches" IsSelected="True" />
                 <NavigationViewItem Content="Анализ" Tag="analyze" />
                 <NavigationViewItem Content="Каталог" Tag="catalog" />
             </NavigationView.MenuItems>
 
-            <Frame x:Name="PageHost" />
+            <NavigationView.Content>
+                <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+                    <Frame x:Name="PageHost" />
+                </Grid>
+            </NavigationView.Content>
         </NavigationView>
     </Grid>
 </Window>
