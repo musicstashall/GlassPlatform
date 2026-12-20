@@ -9,6 +9,7 @@
 #include <GlassBackdropMark.h>
 #include <RootPolicyQuery.h>
 #include <RootEventProvider.h>
+#include <Tracker/WindowClassUtils.h>
 #include <string>
 #include <cwchar>
 
@@ -96,6 +97,45 @@ namespace
             PatBlt(hdc, rc.left, rc.top,
                 rc.right - rc.left, rc.bottom - rc.top, BLACKNESS);
             return TRUE;
+        }
+
+        case WM_CTLCOLORLISTBOX:
+        {
+            if (WinEventHook_GetMode() != Shared::InjectionMode::Full
+                || !GlassShared::GlassIsBackdropAllowedForHwnd(hWnd))
+                break;
+
+            const HWND hChild = reinterpret_cast<HWND>(lParam);
+            if (!hChild
+                || (GlassShared::GlassGetWindowKind(hChild) != GlassShared::GlassControlKind::ComboLBox
+                    && !WndCompat::IsWindowClass(hChild, L"ComboLBox")))
+                break;
+
+            const DWORD entryError = GetLastError();
+            SetLastError(entryError);
+            const LRESULT original = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            const DWORD originalError = GetLastError();
+
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            LRESULT result = original;
+            if (hdc)
+            {
+                const HBRUSH brush = reinterpret_cast<HBRUSH>(original);
+                LOGBRUSH lb{};
+                const bool solid = brush && GetObjectW(brush, sizeof(lb), &lb) == sizeof(lb)
+                    && lb.lbStyle == BS_SOLID;
+                const COLORREF windowColor = GetSysColor(COLOR_WINDOW) & 0xFFFFFFu;
+                if (solid && (lb.lbColor & 0xFFFFFFu) == windowColor)
+                {
+                    if (const HGDIOBJ black = GetStockObject(BLACK_BRUSH);
+                        black && SetBkColor(hdc, 0) != CLR_INVALID)
+                    {
+                        result = reinterpret_cast<LRESULT>(black);
+                    }
+                }
+            }
+            SetLastError(originalError);
+            return result;
         }
 
         case WM_NCDESTROY:

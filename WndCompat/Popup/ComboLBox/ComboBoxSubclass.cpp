@@ -122,7 +122,8 @@ namespace
                 COMBOBOXINFO info{ sizeof(info) };
                 return !WndCompat::IsShuttingDown()
                     && WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
-                    && WndCompat::IsWindowClass(hWnd, L"TComboBox")
+                    && (WndCompat::IsWindowClass(hWnd, L"TComboBox")
+                        || WndCompat::IsWindowClass(hWnd, L"ATL:COMBOBOX"))
                     && GlassShared::GlassIsBackdropAllowedForHwnd(hWnd)
                     && list && IsWindow(list)
                     && WndCompat::IsWindowClass(list, L"ComboLBox")

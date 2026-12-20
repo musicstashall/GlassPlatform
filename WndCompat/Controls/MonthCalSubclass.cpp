@@ -11,14 +11,68 @@
 #include <Tracker/WinEventHandler.h>
 #include <algorithm>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace
 {
     constexpr UINT_PTR kMonthCalSubclassId = 1;
 
+    struct SavedMonthCalColors
+    {
+        COLORREF background = static_cast<COLORREF>(-1);
+        COLORREF titleBk    = static_cast<COLORREF>(-1);
+        COLORREF monthBk    = static_cast<COLORREF>(-1);
+    };
+
     std::vector<HWND> g_monthCalWindows;
+    std::unordered_map<HWND, SavedMonthCalColors> g_monthCalSavedColors;
     std::mutex g_monthCalMutex;
+
+    LRESULT CALLBACK MonthCalSubclassProc(
+        HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
+        UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
+
+    void DetachMonthCalInternal(HWND hWnd, bool restoreVisuals)
+    {
+        GlassShared::GlassUnmarkWindow(hWnd);
+
+        SavedMonthCalColors saved{};
+        bool hadSaved = false;
+        {
+            std::lock_guard lock(g_monthCalMutex);
+            const auto it = std::find(g_monthCalWindows.begin(), g_monthCalWindows.end(), hWnd);
+            if (it != g_monthCalWindows.end())
+                g_monthCalWindows.erase(it);
+            const auto colorIt = g_monthCalSavedColors.find(hWnd);
+            if (colorIt != g_monthCalSavedColors.end())
+            {
+                saved = colorIt->second;
+                hadSaved = true;
+                g_monthCalSavedColors.erase(colorIt);
+            }
+        }
+
+        if (IsWindow(hWnd))
+        {
+            RemoveWindowSubclass(hWnd, MonthCalSubclassProc, kMonthCalSubclassId);
+
+            if (restoreVisuals && hadSaved)
+            {
+                constexpr COLORREF kInvalidColor = static_cast<COLORREF>(-1);
+                if (saved.background != kInvalidColor)
+                    MonthCal_SetColor(hWnd, MCSC_BACKGROUND, saved.background);
+                if (saved.titleBk != kInvalidColor)
+                    MonthCal_SetColor(hWnd, MCSC_TITLEBK, saved.titleBk);
+                if (saved.monthBk != kInvalidColor)
+                    MonthCal_SetColor(hWnd, MCSC_MONTHBK, saved.monthBk);
+                RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+            }
+        }
+
+        DebugLog(L"[WndCompat][MonthCal] MonthCal_Detach: 0x%p restored=%d",
+            hWnd, (restoreVisuals && hadSaved) ? 1 : 0);
+    }
 
     // ── SubclassProc ─────────────────────────────────────────────────────────
 
@@ -115,7 +169,7 @@ namespace
         }
 
         case WM_NCDESTROY:
-            WndCompat::MonthCal_Detach(hWnd);
+            DetachMonthCalInternal(hWnd, false);
             break;
         }
 
@@ -129,6 +183,19 @@ namespace WndCompat
     {
         if (!IsWindow(hWnd))
             return;
+
+        // Сохраняем исходные цвета до подмены, чтобы MonthCal_Detach вернул их после остановки.
+        {
+            std::lock_guard lock(g_monthCalMutex);
+            if (g_monthCalSavedColors.find(hWnd) == g_monthCalSavedColors.end())
+            {
+                SavedMonthCalColors orig{};
+                orig.background = MonthCal_GetColor(hWnd, MCSC_BACKGROUND);
+                orig.titleBk    = MonthCal_GetColor(hWnd, MCSC_TITLEBK);
+                orig.monthBk    = MonthCal_GetColor(hWnd, MCSC_MONTHBK);
+                g_monthCalSavedColors.emplace(hWnd, orig);
+            }
+        }
 
         // Для не-themed календарей (визуальные стили отключены) задаём
         // чёрный системный цвет фона через MCM_SETCOLOR. При включённых
@@ -175,19 +242,7 @@ namespace WndCompat
 
     void MonthCal_Detach(HWND hWnd)
     {
-        GlassShared::GlassUnmarkWindow(hWnd);
-
-        if (IsWindow(hWnd))
-            RemoveWindowSubclass(hWnd, MonthCalSubclassProc, kMonthCalSubclassId);
-
-        {
-            std::lock_guard lock(g_monthCalMutex);
-            const auto it = std::find(g_monthCalWindows.begin(), g_monthCalWindows.end(), hWnd);
-            if (it != g_monthCalWindows.end())
-                g_monthCalWindows.erase(it);
-        }
-
-        DebugLog(L"[WndCompat][MonthCal] MonthCal_Detach: 0x%p", hWnd);
+        DetachMonthCalInternal(hWnd, true);
     }
 
     void MonthCal_DetachAll()

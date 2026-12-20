@@ -420,6 +420,29 @@ static void RestoreDetachedChildGroupBoxes(HWND hParent) noexcept
     }
 }
 
+static BOOL CALLBACK RestoreDetachedAnimateChildProc(HWND child, LPARAM /*lParam*/) noexcept
+{
+    if (!child || !IsWindow(child))
+        return TRUE;
+    if (!WndCompat::IsWindowClass(child, L"SysAnimate32")
+        && !WndCompat::IsWindowClass(child, L"ATL:SysAnimate32"))
+        return TRUE;
+
+    PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+    PostMessageW(child, WM_THEMECHANGED, 0, 0);
+    InvalidateRect(child, nullptr, TRUE);
+    return TRUE;
+}
+
+static void RestoreDetachedChildAnimateControls(HWND hParent) noexcept
+{
+    if (!hParent || !IsWindow(hParent))
+        return;
+    if (GetWindowThreadProcessId(hParent, nullptr) != GetCurrentThreadId())
+        return;
+    EnumChildWindows(hParent, RestoreDetachedAnimateChildProc, 0);
+}
+
 static LRESULT RootHandleDetachRootMessage(
     HWND hWnd,
     SUBCLASSPROC selfProc,
@@ -436,6 +459,7 @@ static LRESULT RootHandleDetachRootMessage(
     DebugLog(L"[WndCompat][Root] WM_GLASS_DETACH_ROOT: субкласс снят hwnd=0x%p", hWnd);
 
     RestoreDetachedChildGroupBoxes(hWnd);
+    RestoreDetachedChildAnimateControls(hWnd);
     if (GetAncestor(hWnd, GA_ROOT) == hWnd)
     {
         const UINT redrawFlags =
@@ -2270,6 +2294,17 @@ namespace WndCompat
         unsigned crossOk = 0;
         unsigned removeFail = 0;
 
+        struct DetachedWindowInfo
+        {
+            HWND hWnd;
+            bool isRoot;
+        };
+        std::vector<DetachedWindowInfo> sameThreadDetached;
+        std::vector<HWND> crossThreadRoots;
+        sameThreadDetached.reserve(windows.size());
+
+        // Фаза 1: снимаем субклассы и возвращаем class-кисти у всех окон до синхронного RedrawWindow,
+        // иначе RDW_ERASENOW | RDW_UPDATENOW на корне перерисует ещё приаттаченные дочерние контейнеры.
         for (HWND hWnd : windows)
         {
             if (!IsWindow(hWnd))
@@ -2296,16 +2331,7 @@ namespace WndCompat
                 WndCompat::Root::ExplorerBridge::RestoreOriginalClassBrush(hWnd, classBrushes);
 
                 if (isRoot)
-                {
-                    const bool hadGlassBackdrop =
-                        Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
-                    auto provider = WndCompat::Root::GetRootEventProvider();
-                    if (provider && provider->OnRootDetach)
-                        provider->OnRootDetach(hWnd);
-
-                    if (hadGlassBackdrop)
-                        RestoreRootNcAfterDetachImpl(hWnd);
-                }
+                    crossThreadRoots.push_back(hWnd);
                 continue;
             }
 
@@ -2333,23 +2359,40 @@ namespace WndCompat
             }
 
             WndCompat::Root::ExplorerBridge::RestoreOriginalClassBrush(hWnd, classBrushes);
+            sameThreadDetached.push_back({ hWnd, isRoot });
+        }
 
-            // Same-thread: субкласс снят выше, восстанавливаем дефолтную отрисовку
-            RestoreDetachedChildGroupBoxes(hWnd);
-            if (isRoot)
+        // Фаза 2: восстанавливаем дочерние контролы и перерисовываем уже отцепленные окна.
+        for (HWND hWnd : crossThreadRoots)
+        {
+            const bool hadGlassBackdrop =
+                Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
+            auto provider = WndCompat::Root::GetRootEventProvider();
+            if (provider && provider->OnRootDetach)
+                provider->OnRootDetach(hWnd);
+
+            if (hadGlassBackdrop)
+                RestoreRootNcAfterDetachImpl(hWnd);
+        }
+
+        for (const auto& entry : sameThreadDetached)
+        {
+            RestoreDetachedChildGroupBoxes(entry.hWnd);
+            RestoreDetachedChildAnimateControls(entry.hWnd);
+            if (entry.isRoot)
             {
                 const bool hadGlassBackdrop =
-                    Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
+                    Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(entry.hWnd);
                 auto provider = WndCompat::Root::GetRootEventProvider();
                 if (provider && provider->OnRootDetach)
-                    provider->OnRootDetach(hWnd);
+                    provider->OnRootDetach(entry.hWnd);
 
                 if (hadGlassBackdrop)
-                    RestoreRootNcAfterDetachImpl(hWnd);
+                    RestoreRootNcAfterDetachImpl(entry.hWnd);
             }
             else
             {
-                RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                RedrawWindow(entry.hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
         }
 

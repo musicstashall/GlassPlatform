@@ -76,8 +76,72 @@ namespace GlassCore::EditControl
         // onBegin (внутри BeginPaint может быть вложенный GetDCEx/WM_NCPAINT).
         HDC paintDc = nullptr;
         bool hotKeyFillHook = false;
+        bool comctlTextHook = false;
         bool numberBackgroundCleared = false;
     };
+
+    [[nodiscard]] static bool HasEditClassNameI(HWND hwnd, const wchar_t* expected) noexcept
+    {
+        WCHAR cls[64]{};
+        return hwnd && GetClassNameW(hwnd, cls, _countof(cls)) > 0
+            && _wcsicmp(cls, expected) == 0;
+    }
+
+    [[nodiscard]] static bool IsNativeHotKey(HWND hwnd) noexcept
+    {
+        return HasEditClassNameI(hwnd, L"msctls_hotkey32")
+            || HasEditClassNameI(hwnd, L"ATL:msctls_hotkey32");
+    }
+
+    [[nodiscard]] static bool IsIPAddress(HWND hwnd) noexcept
+    {
+        return HasEditClassNameI(hwnd, L"SysIPAddress32")
+            || HasEditClassNameI(hwnd, L"ATL:SysIPAddress32");
+    }
+
+    [[nodiscard]] static bool ClearNativeHotKeyOrIpBackground(
+        HWND hwnd, HDC dc, const RECT* rect, HBRUSH brush) noexcept
+    {
+        if ((!IsNativeHotKey(hwnd) && !IsIPAddress(hwnd)) || !dc || !rect || !brush
+            || !GlassCore::PaintDispatcher::IsCurrentPaintDcForHwnd(hwnd, dc))
+            return false;
+        RECT client{}, overlap{};
+        LOGBRUSH lb{};
+        if (!GetClientRect(hwnd, &client) || IsRectEmpty(&client)
+            || !IntersectRect(&overlap, &client, rect) || !EqualRect(&overlap, rect)
+            || GetObjectW(brush, sizeof(lb), &lb) != sizeof(lb) || lb.lbStyle != BS_SOLID
+            || ((lb.lbColor & 0xFFFFFFu) != (GetSysColor(COLOR_WINDOW) & 0xFFFFFFu)
+                && (lb.lbColor & 0xFFFFFFu) != (GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu)))
+            return false;
+        return PatBlt(dc, rect->left, rect->top,
+            rect->right - rect->left, rect->bottom - rect->top, BLACKNESS) != FALSE;
+    }
+
+    static void ClearClientBgExcludingChildren(HWND hwnd, HDC dc) noexcept
+    {
+        RECT client{};
+        if (!hwnd || !dc || !GetClientRect(hwnd, &client) || IsRectEmpty(&client))
+            return;
+
+        const int saved = SaveDC(dc);
+        if (!saved)
+            return;
+
+        for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            if (!IsWindowVisible(child))
+                continue;
+            RECT childRc{};
+            if (!GetWindowRect(child, &childRc))
+                continue;
+            MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&childRc), 2);
+            ExcludeClipRect(dc, childRc.left, childRc.top, childRc.right, childRc.bottom);
+        }
+
+        PatBlt(dc, client.left, client.top,
+            client.right - client.left, client.bottom - client.top, BLACKNESS);
+        RestoreDC(dc, saved);
+    }
 
     thread_local std::vector<EditPaintSession> g_editSessionStack;  // BeginPaint/EndPaint
     thread_local std::vector<EditPaintSession> g_editDcStack;       // GetDC/ReleaseDC
@@ -1271,7 +1335,8 @@ namespace GlassCore::EditControl
         {
             const auto& paint = g_editSessionStack.back();
             if (paint.hotKeyFillHook && paint.paintDc == hdc
-                && GlassCore::DelphiInput::ClearHotKeyBackground(paint.hwnd, hdc, lprc, hbr))
+                && (GlassCore::DelphiInput::ClearHotKeyBackground(paint.hwnd, hdc, lprc, hbr)
+                    || ClearNativeHotKeyOrIpBackground(paint.hwnd, hdc, lprc, hbr)))
                 return TRUE;
         }
 
@@ -1460,22 +1525,35 @@ namespace GlassCore::EditControl
             L"[GlassCore][Edit] BeginPaint: mod=0x%p hWnd=0x%p kind=%d depth=%zu",
             callerMod, hWnd, static_cast<int>(kind), g_editSessionStack.size());
         EnableEditHooksForModule(callerMod, kind, true);
-        if (callerMod && GlassCore::DelphiInput::IsHotKey(hWnd))
+        const bool isComctlHotKeyOrIp = IsNativeHotKey(hWnd) || IsIPAddress(hWnd);
+        if (callerMod && (GlassCore::DelphiInput::IsHotKey(hWnd) || isComctlHotKeyOrIp))
         {
             EnableHooksOnModule(callerMod, EHK_FILLRECT, true);
             g_editSessionStack.back().hotKeyFillHook = true;
+            if (isComctlHotKeyOrIp)
+            {
+                EnableHooksOnModule(callerMod, EHK_EXTTEXTOUT, true);
+                g_editSessionStack.back().comctlTextHook = true;
+            }
         }
     }
 
     [[nodiscard]] static bool OnEditAfterBeginPaint(
         HWND hWnd, HDC hdc, LPPAINTSTRUCT /*ps*/, HMODULE /*callerMod*/) noexcept
     {
+        const bool isComctlHotKeyOrIp = IsNativeHotKey(hWnd) || IsIPAddress(hWnd);
         if (g_shutdown.load(std::memory_order_acquire) || !hdc
             || (!IsDelphiMemo(hWnd) && !GlassCore::DelphiInput::IsSpinEdit(hWnd)
-                && !GlassCore::DelphiInput::IsNumberBox(hWnd) && !GlassCore::DelphiInput::IsHotKey(hWnd))
+                && !GlassCore::DelphiInput::IsNumberBox(hWnd) && !GlassCore::DelphiInput::IsHotKey(hWnd)
+                && !isComctlHotKeyOrIp)
             || g_editSessionStack.empty() || g_editSessionStack.back().hwnd != hWnd)
             return false;
         g_editSessionStack.back().paintDc = hdc;
+        if (isComctlHotKeyOrIp)
+        {
+            ClearClientBgExcludingChildren(hWnd, hdc);
+            return true;
+        }
 #if defined(_DEBUG)
         if (AllowDelphiMemoLog(hWnd, 1))
             DebugLog(DBG_NORMAL, L"[GlassCore][DelphiMemo] PaintBind hwnd=0x%p dc=0x%p depth=%zu",
@@ -1497,6 +1575,7 @@ namespace GlassCore::EditControl
         const EditPaintSession s = g_editSessionStack.back();
         g_editSessionStack.pop_back();
         if (s.hotKeyFillHook) EnableHooksOnModule(s.mod, EHK_FILLRECT, false);
+        if (s.comctlTextHook) EnableHooksOnModule(s.mod, EHK_EXTTEXTOUT, false);
         EnableEditHooksForModule(s.mod, s.kind, false);
         DebugLog(DBG_NORMAL, L"[GlassCore][Edit] EndPaint: hWnd=0x%p depth=%zu",
             hWnd, g_editSessionStack.size());

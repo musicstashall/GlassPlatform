@@ -111,6 +111,8 @@ static bool Equals(const std::wstring& a, const wchar_t* b)
         L"ScrollBar",
         L"SysDateTimePick32",
         L"SysMonthCal32",
+        L"SysIPAddress32",
+        L"msctls_hotkey32",
         L"ReBarWindow32",
         L"ToolbarWindow32",
         L"tooltips_class32",
@@ -448,6 +450,8 @@ ControlKind WindowClassifier::GetControlKind(const std::wstring& cls)
         Equals(cls, L"TNumberBox") ||
         Equals(cls, L"TSpinEdit") ||
         Equals(cls, L"THotKey") ||
+        Equals(cls, L"msctls_hotkey32") ||
+        Equals(cls, L"SysIPAddress32") ||
         Equals(cls, L"TMemo") ||
         Equals(cls, L"TInplaceEdit") ||
         Equals(cls, L"TInplaceEditList"))
