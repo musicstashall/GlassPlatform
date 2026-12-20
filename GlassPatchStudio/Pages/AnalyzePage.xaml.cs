@@ -90,7 +90,7 @@ public sealed partial class AnalyzePage : Page
     {
         _hud ??= new ProbeHudWindow(AnalyzeSession.TargetPid);
         _hud.Activate();
-        StatusText.Text = "Probe-HUD открыт — перетащите целёк на объект; для меню: «Захватить» и наведение (Esc — отмена)";
+        StatusText.Text = "Probe-HUD открыт — перетащите целик на объект; при открытом меню схватите целик с пада (Esc — отмена)";
     }
 
     private void StopProbe_Click(object sender, RoutedEventArgs e)

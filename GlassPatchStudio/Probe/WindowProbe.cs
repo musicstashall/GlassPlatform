@@ -36,8 +36,6 @@ internal static class WindowProbe
     private static readonly IntPtr HwndTopmost = new(-1);
     private const int SwHide = 0;
 
-    private static IntPtr s_highlight;
-
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
     {
@@ -220,9 +218,74 @@ internal static class WindowProbe
         }
     }
 
-    // ------------------------------ highlight ------------------------------
+    // ------------------------------ highlight (слоистое окно) ------------------------------
 
-    /// <summary>Подсветка выбранного окна: Win32 WS_POPUP|WS_BORDER, topmost/toolwindow/transparent.</summary>
+    // WS_EX_LAYERED — «многослойное окно» (MSDN): UpdateLayeredWindow даёт
+    // поэлементную альфу, поэтому шторочка ПОЛНОСТЬЮ прозрачна внутри (alpha 0)
+    // и видна только цветная рамка выделения вокруг объекта под целиком.
+    private const uint WsExLayered = 0x00080000;
+    private const uint UlwAlpha = 0x00000002;
+    private const byte AcSrcOver = 0x00;
+    private const byte AcSrcAlpha = 0x01;
+    private const int HlBorderPx = 3;
+
+    // Рамка выделения: акцентный синий, альфа 0xC8 — читается на светлом и тёмном.
+    private const byte HlAlpha = 0xC8;
+    private const byte HlRed = 0x4C;
+    private const byte HlGreen = 0x8D;
+    private const byte HlBlue = 0xFF;
+
+    private static IntPtr s_highlight;
+    private static IntPtr s_memDc;
+    private static IntPtr s_bitmap;
+    private static IntPtr s_bits;
+    private static int s_hlWidth;
+    private static int s_hlHeight;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public int BiSize;
+        public int BiWidth;
+        public int BiHeight;
+        public short BiPlanes;
+        public short BiBitCount;
+        public int BiCompression;
+        public int BiSizeImage;
+        public int BiXPelsPerMeter;
+        public int BiYPelsPerMeter;
+        public int BiClrUsed;
+        public int BiClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER BmiHeader;
+        public uint BmiColor0; // подложка под colors[1]: для 32bpp BI_RGB не читается
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BLENDFUNCTION
+    {
+        public byte BlendOp;
+        public byte BlendFlags;
+        public byte SourceConstantAlpha;
+        public byte AlphaFormat;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SIZE
+    {
+        public int Cx;
+        public int Cy;
+    }
+
+    /// <summary>
+    /// Шторочка-выделение: многослойное окно (WS_EX_LAYERED + UpdateLayeredWindow,
+    /// premultiplied BGRA) — непрозрачная рамка 3px, всё внутри прозрачно:
+    /// объект под целиком виден сквозь шторочку и обведён рамкой выделения.
+    /// </summary>
     public static void ShowHighlight(IntPtr target)
     {
         if (!GetWindowRect(target, out var rect))
@@ -232,30 +295,168 @@ internal static class WindowProbe
         if (w <= 0 || h <= 0)
             return;
 
+        var created = false;
         if (s_highlight == IntPtr.Zero)
         {
+            // Класс «STATIC» годится: содержимое задаёт только UpdateLayeredWindow.
             s_highlight = CreateWindowExW(
-                WsExTopmost | WsExToolwindow | WsExTransparent | WsExNoactivate,
+                WsExLayered | WsExTopmost | WsExToolwindow | WsExTransparent | WsExNoactivate,
                 "STATIC",
                 string.Empty,
-                WsPopup | WsBorder,
-                rect.Left, rect.Top, w, h,
+                WsPopup,
+                0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
             if (s_highlight == IntPtr.Zero)
                 return;
+            created = true;
         }
 
-        // PerMonitorV2 (манифест): координаты GetWindowRect/SetWindowPos — физические px.
-        SetWindowPos(s_highlight, HwndTopmost, rect.Left, rect.Top, w, h,
+        var rebuilt = false;
+        if (s_bitmap == IntPtr.Zero || w != s_hlWidth || h != s_hlHeight)
+            rebuilt = RebuildHighlightImage(w, h);
+
+        if (!rebuilt && !created)
+        {
+            // Размер тот же — только перенос, без переблита содержимого.
+            // PerMonitorV2 (манифест): координаты GetWindowRect/SetWindowPos — физические px.
+            _ = SetWindowPos(s_highlight, HwndTopmost, rect.Left, rect.Top, 0, 0,
+                SwpNoActivate | SwpShowWindow);
+            return;
+        }
+
+        var hdcWnd = GetDC(s_highlight);
+        var dst = new POINT { X = rect.Left, Y = rect.Top };
+        var src = new POINT { X = 0, Y = 0 };
+        var size = new SIZE { Cx = w, Cy = h };
+        var blend = new BLENDFUNCTION
+        {
+            BlendOp = AcSrcOver,
+            BlendFlags = 0,
+            SourceConstantAlpha = 0xFF,
+            AlphaFormat = AcSrcAlpha, // premultiplied — паттерн альфа-вывода репо
+        };
+        _ = UpdateLayeredWindow(s_highlight, hdcWnd, ref dst, ref size,
+            s_memDc, ref src, 0, ref blend, UlwAlpha);
+        _ = ReleaseDC(s_highlight, hdcWnd);
+        _ = SetWindowPos(s_highlight, HwndTopmost, rect.Left, rect.Top, 0, 0,
             SwpNoActivate | SwpShowWindow);
     }
 
     public static void HideHighlight()
     {
-        if (s_highlight == IntPtr.Zero)
-            return;
-        _ = DestroyWindow(s_highlight);
-        s_highlight = IntPtr.Zero;
+        if (s_highlight != IntPtr.Zero)
+        {
+            _ = DestroyWindow(s_highlight);
+            s_highlight = IntPtr.Zero;
+        }
+
+        DeleteHighlightImage();
+    }
+
+    /// <summary>DIB 32bpp (top-down) + DC; содержимое — premultiplied BGRA-пиксели.</summary>
+    private static bool RebuildHighlightImage(int w, int h)
+    {
+        DeleteHighlightImage();
+
+        var hdcScreen = GetDC(IntPtr.Zero);
+        if (hdcScreen == IntPtr.Zero)
+            return false;
+        s_memDc = CreateCompatibleDC(hdcScreen);
+        _ = ReleaseDC(IntPtr.Zero, hdcScreen);
+        if (s_memDc == IntPtr.Zero)
+            return false;
+
+        var bmi = new BITMAPINFO
+        {
+            BmiHeader = new BITMAPINFOHEADER
+            {
+                BiSize = 40,
+                BiWidth = w,
+                BiHeight = -h, // top-down: строка 0 — верх рамки
+                BiPlanes = 1,
+                BiBitCount = 32,
+                BiCompression = 0, // BI_RGB
+            },
+        };
+        s_bitmap = CreateDIBSection(s_memDc, ref bmi, 0, out s_bits, IntPtr.Zero, 0);
+        if (s_bitmap == IntPtr.Zero || s_bits == IntPtr.Zero)
+        {
+            DeleteHighlightImage();
+            return false;
+        }
+
+        _ = SelectObject(s_memDc, s_bitmap);
+        var pixels = BuildFramePixels(w, h);
+        Marshal.Copy(pixels, 0, s_bits, pixels.Length);
+        s_hlWidth = w;
+        s_hlHeight = h;
+        return true;
+    }
+
+    private static void DeleteHighlightImage()
+    {
+        // DC — до DIB: удаление DC снимает выборку битмапа из контекста.
+        if (s_memDc != IntPtr.Zero)
+        {
+            _ = DeleteDC(s_memDc);
+            s_memDc = IntPtr.Zero;
+        }
+
+        if (s_bitmap != IntPtr.Zero)
+        {
+            _ = DeleteObject(s_bitmap);
+            s_bitmap = IntPtr.Zero;
+        }
+
+        s_bits = IntPtr.Zero;
+        s_hlWidth = 0;
+        s_hlHeight = 0;
+    }
+
+    /// <summary>
+    /// Пиксели шторочки: прозрачная заливка (все байты 0) + рамка 3px в
+    /// premultiplied BGRA — альфа-канал читает UpdateLayeredWindow (AC_SRC_ALPHA).
+    /// </summary>
+    private static byte[] BuildFramePixels(int w, int h)
+    {
+        var buf = new byte[w * h * 4];
+        byte a = HlAlpha;
+        byte r = (byte)(HlRed * a / 255);
+        byte g = (byte)(HlGreen * a / 255);
+        byte b = (byte)(HlBlue * a / 255);
+        uint px = (uint)(a << 24 | b << 16 | g << 8 | r); // BGRA little-endian
+        int t = HlBorderPx;
+
+        for (int x = 0; x < w; x++)
+        {
+            for (int y = 0; y < t; y++)
+            {
+                WriteFramePixel(buf, w, x, y, px);
+                if (h - 1 - y >= t)
+                    WriteFramePixel(buf, w, x, h - 1 - y, px);
+            }
+        }
+
+        for (int y = t; y < h - t; y++)
+        {
+            for (int x = 0; x < t; x++)
+            {
+                WriteFramePixel(buf, w, x, y, px);
+                if (w - 1 - x >= t)
+                    WriteFramePixel(buf, w, w - 1 - x, y, px);
+            }
+        }
+
+        return buf;
+    }
+
+    private static void WriteFramePixel(byte[] buf, int width, int x, int y, uint px)
+    {
+        int o = (y * width + x) * 4;
+        buf[o] = (byte)px;
+        buf[o + 1] = (byte)(px >> 8);
+        buf[o + 2] = (byte)(px >> 16);
+        buf[o + 3] = (byte)(px >> 24);
     }
 
     // ------------------------------ захват (polling) ------------------------------
@@ -270,55 +471,166 @@ internal static class WindowProbe
         return cls is "Progman" or "WorkerW";
     }
 
-    // ------------------------------ призрачный целёк ------------------------------
-
-    private const int SsCenter = 0x00000001;
-    private const int WmSetFont = 0x0030;
+    // ------------------------------ призрачный целик (слоистое окно) ------------------------------
 
     private static IntPtr s_sight;
-    private static IntPtr s_sightFont;
+    private static IntPtr s_sightMemDc;
+    private static IntPtr s_sightBitmap;
+    private static IntPtr s_sightBits;
+
+    private const int SightSize = 36;
+    private const int SightBarHalf = 2; // полутолщина луча «+» (полоса 5px)
+    private const int SightArm = 14;    // полудлина луча
 
     /// <summary>
-    /// Призрачный «+» под курсором во время drag-захвата: WS_EX_TRANSPARENT — клики
+    /// Призрачный целик «+» под курсором во время переноса: многослойное окно
+    /// (WS_EX_LAYERED + UpdateLayeredWindow), пиксели считаются аналитически —
+    /// только полосы «+» непрозрачны, фон alpha 0. WS_EX_TRANSPARENT — клики
     /// проходят сквозь, WindowFromPoint/ChildWindowFromPointEx его не видят.
     /// </summary>
     public static void MoveSight(int screenX, int screenY)
     {
+        var created = false;
         if (s_sight == IntPtr.Zero)
         {
             s_sight = CreateWindowExW(
-                WsExTopmost | WsExToolwindow | WsExTransparent | WsExNoactivate,
+                WsExLayered | WsExTopmost | WsExToolwindow | WsExTransparent | WsExNoactivate,
                 "STATIC",
-                "+",
-                WsPopup | SsCenter,
-                0, 0, 36, 36,
+                string.Empty,
+                WsPopup,
+                0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, GetModuleHandleW(null), IntPtr.Zero);
             if (s_sight == IntPtr.Zero)
                 return;
-
-            if (s_sightFont == IntPtr.Zero)
-            {
-                // Один шрифт на процесс: жирный «+» по центру окна 36×36.
-                s_sightFont = CreateFontW(
-                    -28, 0, 0, 0, 700, 0, 0, 0,
-                    1 /*DEFAULT_CHARSET*/, 0, 0, 4 /*ANTIALIASED_QUALITY*/, 0,
-                    "Segoe UI");
-            }
-
-            if (s_sightFont != IntPtr.Zero)
-                _ = SendMessageW(s_sight, WmSetFont, s_sightFont, IntPtr.Zero);
+            created = true;
         }
 
-        _ = SetWindowPos(s_sight, HwndTopmost, screenX - 18, screenY - 18, 0, 0,
+        var rebuilt = false;
+        if (s_sightBitmap == IntPtr.Zero)
+            rebuilt = RebuildSightImage();
+
+        var x = screenX - SightSize / 2;
+        var y = screenY - SightSize / 2;
+        if (!rebuilt && !created)
+        {
+            _ = SetWindowPos(s_sight, HwndTopmost, x, y, 0, 0,
+                SwpNoActivate | SwpShowWindow);
+            return;
+        }
+
+        var hdcWnd = GetDC(s_sight);
+        var dst = new POINT { X = x, Y = y };
+        var src = new POINT { X = 0, Y = 0 };
+        var size = new SIZE { Cx = SightSize, Cy = SightSize };
+        var blend = new BLENDFUNCTION
+        {
+            BlendOp = AcSrcOver,
+            BlendFlags = 0,
+            SourceConstantAlpha = 0xFF,
+            AlphaFormat = AcSrcAlpha,
+        };
+        _ = UpdateLayeredWindow(s_sight, hdcWnd, ref dst, ref size,
+            s_sightMemDc, ref src, 0, ref blend, UlwAlpha);
+        _ = ReleaseDC(s_sight, hdcWnd);
+        _ = SetWindowPos(s_sight, HwndTopmost, x, y, 0, 0,
             SwpNoActivate | SwpShowWindow);
     }
 
     public static void HideSight()
     {
-        if (s_sight == IntPtr.Zero)
-            return;
-        _ = DestroyWindow(s_sight);
-        s_sight = IntPtr.Zero;
+        if (s_sight != IntPtr.Zero)
+        {
+            _ = DestroyWindow(s_sight);
+            s_sight = IntPtr.Zero;
+        }
+
+        DeleteSightImage();
+    }
+
+    /// <summary>DIB 36×36 + аналитические пиксели «+» (premultiplied BGRA).</summary>
+    private static bool RebuildSightImage()
+    {
+        DeleteSightImage();
+
+        var hdcScreen = GetDC(IntPtr.Zero);
+        if (hdcScreen == IntPtr.Zero)
+            return false;
+        s_sightMemDc = CreateCompatibleDC(hdcScreen);
+        _ = ReleaseDC(IntPtr.Zero, hdcScreen);
+        if (s_sightMemDc == IntPtr.Zero)
+            return false;
+
+        var bmi = new BITMAPINFO
+        {
+            BmiHeader = new BITMAPINFOHEADER
+            {
+                BiSize = 40,
+                BiWidth = SightSize,
+                BiHeight = -SightSize,
+                BiPlanes = 1,
+                BiBitCount = 32,
+                BiCompression = 0,
+            },
+        };
+        s_sightBitmap = CreateDIBSection(s_sightMemDc, ref bmi, 0, out s_sightBits, IntPtr.Zero, 0);
+        if (s_sightBitmap == IntPtr.Zero || s_sightBits == IntPtr.Zero)
+        {
+            DeleteSightImage();
+            return false;
+        }
+
+        _ = SelectObject(s_sightMemDc, s_sightBitmap);
+        var pixels = BuildSightPixels();
+        Marshal.Copy(pixels, 0, s_sightBits, pixels.Length);
+        return true;
+    }
+
+    private static void DeleteSightImage()
+    {
+        if (s_sightMemDc != IntPtr.Zero)
+        {
+            _ = DeleteDC(s_sightMemDc);
+            s_sightMemDc = IntPtr.Zero;
+        }
+
+        if (s_sightBitmap != IntPtr.Zero)
+        {
+            _ = DeleteObject(s_sightBitmap);
+            s_sightBitmap = IntPtr.Zero;
+        }
+
+        s_sightBits = IntPtr.Zero;
+    }
+
+    /// <summary>Пиксели «+»: полосы цвета выделения, фон полностью прозрачен (0).</summary>
+    private static byte[] BuildSightPixels()
+    {
+        var buf = new byte[SightSize * SightSize * 4];
+        byte a = HlAlpha;
+        byte r = (byte)(HlRed * a / 255);
+        byte g = (byte)(HlGreen * a / 255);
+        byte b = (byte)(HlBlue * a / 255);
+        uint px = (uint)(a << 24 | b << 16 | g << 8 | r);
+        int c = SightSize / 2;
+
+        for (int y = 0; y < SightSize; y++)
+        {
+            for (int x = 0; x < SightSize; x++)
+            {
+                bool vertical = Math.Abs(x - c) <= SightBarHalf && Math.Abs(y - c) <= SightArm;
+                bool horizontal = Math.Abs(y - c) <= SightBarHalf && Math.Abs(x - c) <= SightArm;
+                if (!vertical && !horizontal)
+                    continue;
+
+                int o = (y * SightSize + x) * 4;
+                buf[o] = (byte)px;
+                buf[o + 1] = (byte)(px >> 8);
+                buf[o + 2] = (byte)(px >> 16);
+                buf[o + 3] = (byte)(px >> 24);
+            }
+        }
+
+        return buf;
     }
 
     // ------------------------------ P/Invoke ------------------------------
@@ -385,12 +697,33 @@ internal static class WindowProbe
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW")]
-    private static extern IntPtr CreateFontW(int cHeight, int cWidth, int cEscapement,
-        int cOrientation, int cWeight, int cItalic, int cUnderline, int cStrikeOut,
-        int cCharSet, int cOutPrecision, int cClipPrecision, int cQuality,
-        int cPitchAndFamily, string pszFacename);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst,
+        ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey,
+        ref BLENDFUNCTION pblend, uint dwFlags);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint iUsage,
+        out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteDC(IntPtr hdc);
 }

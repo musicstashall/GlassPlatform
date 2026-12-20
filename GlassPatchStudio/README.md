@@ -24,29 +24,30 @@ Navigation hub (`NavigationView`, Russian UI strings hardcoded in Phase 0):
 
 ## Probe-HUD
 
-Separate topmost window (`ProbeHudWindow`) with two capture modes, both driven
-by a 16 ms polling loop. The tool never takes mouse capture (`SetCapture` would
-swallow the hover events that open menus — that is why the old click-to-capture
-flow could not grab menus):
+Separate topmost window (`ProbeHudWindow`) with one capture gesture — drag the
+crosshair pad and drop it on the target; the analyzer runs on the drop (target
+card + rule draft straight into the Patches editor). Two paths feed the same
+16 ms polling loop, and the tool never holds mouse capture:
 
-- **Crosshair drag (primary):** press and hold the drag pad; a ghost `+`
-  sight follows the cursor (separate Win32 `WS_EX_TRANSPARENT` window, invisible
-  to `WindowFromPoint`) while the highlight rectangle tracks the window under
+- **Normal windows:** press the drag pad (`PointerPressed`); a ghost `+`
+  sight follows the cursor (separate Win32 `WS_EX_TRANSPARENT` window,
+  invisible to `WindowFromPoint`) while the highlight tracks the window under
   the cursor (`GetCursorPos` → `WindowFromPoint` → `ChildWindowFromPointEx`
-  walk with `SKIPINVISIBLE|SKIPTRANSPARENT`). Releasing over a target runs the
-  analyzer on the drop: the target card fills in (raw + normalized class,
-  `GWL_STYLE`/`GWL_EXSTYLE`, `GetDlgCtrlID`, parent class, pid/exe, guessed
-  role) and a rule draft JSON (`class` normalized, guessed `kind`, role) goes
-  straight into the Patches editor. The press starts on the HUD, so the drop
-  only produces hover over the target — no accidental clicks.
-- **Hover mode (menus):** **Capture** arms hover tracking without holding any
-  button, so menu-bar dropdowns and context menus open normally. Confirm by
-  dwelling ~0.7 s on the target, pressing Enter, or clicking; Esc cancels.
+  walk with `SKIPINVISIBLE|SKIPTRANSPARENT`). The press starts on the HUD, so
+  the drop only produces hover over the target — no accidental clicks.
+- **Open menus:** menus track with mouse capture and focus, so a click on the
+  HUD would normally close them. `MenuSafeDragHook` (`WH_MOUSE_LL`, installed
+  while the HUD is open — justification in that file, hook precedent:
+  `WH_GETMESSAGE` in WndCompat) swallows the press while a `#32768` menu is
+  visible and the cursor is over the HUD: the menu never sees the down/up,
+  stays open and keeps focus through grab → aim → drop → analysis.
 
-`Progman`/`WorkerW` (desktop) and Studio's own windows cancel a drop; Esc
-cancels either mode. The highlight overlay is a separate Win32
-`WS_POPUP|WS_BORDER` window (`TOPMOST|TOOLWINDOW|TRANSPARENT|NOACTIVATE`,
-physical-pixel `SetWindowPos`).
+The highlight overlay is a **layered window** (`WS_EX_LAYERED` +
+`UpdateLayeredWindow`, premultiplied BGRA): the fill is fully transparent
+(alpha 0) and only a 3 px accent-blue frame is drawn — the element under the
+crosshair stays visible inside the selection frame. Cancel: Esc, a drop on the
+desktop (`Progman`/`WorkerW`), or a drop on Studio's own window (pid check).
+The frame is rebuilt only on size change; moves reuse `SetWindowPos`.
 
 ## Single instance
 

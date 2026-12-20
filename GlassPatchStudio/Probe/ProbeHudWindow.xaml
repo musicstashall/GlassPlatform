@@ -25,7 +25,8 @@
             <TextBlock x:Name="InfoText" Style="{StaticResource MonoTextStyle}" />
         </Border>
 
-        <!-- Пад-целёк: здесь начинается drag-захват (PointerPressed → таймер). -->
+        <!-- Пад-целик: нажать и перенести. При открытом меню клик поглощает
+             MenuSafeDragHook — меню остаётся открытым и с фокусом. -->
         <Border
             Grid.Row="2"
             x:Name="DragPad"
@@ -49,16 +50,15 @@
                     HorizontalAlignment="Center"
                     Style="{StaticResource HintStyle}"
                     TextAlignment="Center"
-                    Text="Перетащите на объект и отпустите" />
+                    Text="Нажмите и перетащите на объект" />
             </StackPanel>
         </Border>
 
-        <!-- Рецепт для меню: hover-режим не захватывает мышь, поэтому меню открываются. -->
         <TextBlock
             Grid.Row="3"
             Margin="0,10,0,0"
             Style="{StaticResource HintStyle}"
-            Text="Меню: «Захватить» → откройте меню → наведите и задержите (или Enter/щелчок). Esc — отмена." />
+            Text="Меню: откройте меню, схватите целик прямо с пада и бросьте на пункт — меню останется открытым и с фокусом. Отмена: Esc или бросок на рабочем столе." />
 
         <TextBlock
             Grid.Row="4"
@@ -71,11 +71,6 @@
             Margin="0,12,0,0"
             Orientation="Horizontal"
             Spacing="8">
-            <Button
-                x:Name="CaptureButton"
-                Content="Захватить"
-                Click="Capture_Click"
-                Style="{StaticResource AccentButtonStyle}" />
             <Button Content="Очистить" Click="Clear_Click" />
             <Button Content="Закрыть" Click="Close_Click" />
         </StackPanel>
