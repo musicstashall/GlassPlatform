@@ -1,4 +1,4 @@
-﻿#include "CompatPch.h"
+#include "CompatPch.h"
 #include "GlassCompat.h"
 #include <windows.h>
 #include <dwmapi.h>
@@ -3172,6 +3172,23 @@ namespace
                             L"[GlassCompat][Core] GlassGuiThread: reload (gen=%lu) → AttachList",
                             static_cast<unsigned long>(gen));
                         ReloadAttachListFromRegistry();
+                    }
+                    if ((reloadFlags & kReloadRenderFlagPatches) != 0)
+                    {
+                        if (const HMODULE hWndCompat = GetModuleHandleW(L"WndCompat.dll"))
+                        {
+                            using WndCompatVoidFn = void(WINAPI*)() noexcept;
+                            if (const auto pfnReloadPatches = reinterpret_cast<WndCompatVoidFn>(
+                                    GetProcAddress(hWndCompat, "WndCompat_ReloadPatches")))
+                            {
+                                DebugLog(
+                                    DBG_IMPORTANT,
+                                    L"[GlassCompat][Core] GlassGuiThread: reload (gen=%lu) → "
+                                    L"WndCompat_ReloadPatches",
+                                    static_cast<unsigned long>(gen));
+                                pfnReloadPatches();
+                            }
+                        }
                     }
                     // Не continue в обход post-drain StopEvent poll.
                     if (hPlatformStop && WaitForSingleObject(hPlatformStop, 0) == WAIT_OBJECT_0)

@@ -11,6 +11,7 @@
 #include <thread>
 #include <BitmapUtils.h>
 #include "Popup/Menu/MenuSubclass.h"
+#include "Patch/PatchLibrary.h"
 #include "MenuEventProvider.h"
 #include "DropDownEventProvider.h"
 #include "MenuContext.h"
@@ -399,6 +400,10 @@ namespace WndCompat
         }
 
         InstallGuiMessageHook(tid);
+
+        // .glasspatch: индекс пользовательских правил классификации до первого
+        // Classify (WinEventHook ниже делает initial scan окон).
+        PatchLibrary::Load();
 
         // mode передаётся в WinEventHook — там определяет поведение WinEventProc.
         // Всегда: иначе HandleWinEvent навешивает субклассы, а Shutdown early-return без Detach.
@@ -899,5 +904,12 @@ extern "C"
     __declspec(dllexport) void WINAPI WndCompat_ReapplyTaskbarBackdrops() noexcept
     {
         WndCompat::TaskbarHost_ReapplyBackdropToTracked();
+    }
+
+    // .glasspatch: полный (пере)загруз индекса правил. Сигнал из GlassCompat
+    // (kReloadRenderFlagPatches=0x800) и rundll32 /reloadRenderPatches.
+    __declspec(dllexport) void WINAPI WndCompat_ReloadPatches() noexcept
+    {
+        WndCompat::PatchLibrary::Load();
     }
 }

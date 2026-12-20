@@ -19,6 +19,7 @@
 #include <ProcessBlockList.h>
 #include <TrayXamlPolicyMap.h>
 #include <ReloadRenderFlags.h>
+#include <GlassPatchPaths.h>
 #include <ForceUnloadGlassModules.h>
 #include <windows.h>
 #include <sddl.h>
@@ -527,6 +528,52 @@ namespace
         RegCloseKey(hKey);
     }
 
+    // Прогрев OS-кэша файлов патчей: WndCompat::PatchLibrary читает .glasspatch
+    // при Initialize в каждом инжектированном процессе — заранее читаем по одному
+    // блоку каждого файла. Fail-open: любая ошибка — тихий пропуск.
+    void PrewarmGlassPatchFiles() noexcept
+    {
+        wchar_t localAppData[MAX_PATH]{};
+        const DWORD envLen =
+            GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, _countof(localAppData));
+        if (envLen == 0 || envLen >= _countof(localAppData))
+            return;
+
+        wchar_t dir[MAX_PATH + 64]{};
+        if (swprintf_s(dir, L"%s\\%s", localAppData, kGlassPatchDirSuffix) <= 0)
+            return;
+        wchar_t pattern[MAX_PATH + 96]{};
+        if (swprintf_s(pattern, L"%s\\%s", dir, kGlassPatchSearchPattern) <= 0)
+            return;
+
+        WIN32_FIND_DATAW fd{};
+        const HANDLE hFind = FindFirstFileW(pattern, &fd);
+        if (hFind == INVALID_HANDLE_VALUE)
+            return;
+        do
+        {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                continue;
+            wchar_t path[MAX_PATH + 160]{};
+            if (swprintf_s(path, L"%s\\%s", dir, fd.cFileName) <= 0)
+                continue;
+            // Raw HANDLE (GlassCompat без WIL): один ReadFile — прогрев кэша.
+            const HANDLE hFile = CreateFileW(path, GENERIC_READ,
+                                             FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                                 FILE_SHARE_DELETE,
+                                             nullptr, OPEN_EXISTING,
+                                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+                                             nullptr);
+            if (hFile == INVALID_HANDLE_VALUE)
+                continue;
+            char buf[4096];
+            DWORD read = 0;
+            (void)ReadFile(hFile, buf, sizeof(buf), &read, nullptr);
+            CloseHandle(hFile);
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+
     void WriteAttachGateFile() noexcept
     {
         wchar_t modeEnv[16]{};
@@ -879,6 +926,12 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     const bool isReloadRender =
         cmd.find(L"/reloadRender") != std::wstring::npos ||
         cmd.find(L"-reloadRender") != std::wstring::npos;
+    // Строго после объявления isReloadRender не нужно, но ВЕТКА ниже обязана
+    // предшествовать ветке isReloadRender: "/reloadRenderPatches" содержит
+    // "/reloadRender" как подстроку.
+    const bool isReloadPatches =
+        cmd.find(L"/reloadRenderPatches") != std::wstring::npos ||
+        cmd.find(L"-reloadRenderPatches") != std::wstring::npos;
 
     if (isReloadTaskbarSwca)
     {
@@ -901,6 +954,12 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     if (isReloadRenderCommit)
     {
         SignalReloadRender(kReloadRenderFlagGlassSettingsCommit);
+        StopLogClientForShortLivedMain();
+        return;
+    }
+    if (isReloadPatches)
+    {
+        SignalReloadRender(kReloadRenderFlagPatches);
         StopLogClientForShortLivedMain();
         return;
     }
@@ -1133,6 +1192,8 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     // при каждом INCONTEXT-attach в любом процессе, в том числе на стартовом пинге.
     AttachList::Initialize();
     WriteAttachGateFile();
+    // Прогрев кэша .glasspatch до установки хуков (см. PrewarmGlassPatchFiles).
+    PrewarmGlassPatchFiles();
 
     // Устанавливаем глобальный INCONTEXT WinEvent-хук для всех процессов.
     // Диапазон CREATE..SHOW: тултип (tooltips_class32) после скрытия получает WM_NCDESTROY

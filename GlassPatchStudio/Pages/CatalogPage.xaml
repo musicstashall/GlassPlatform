@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GlassPatchStudio.Pages.CatalogPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="12" RowSpacing="8" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Каталог" Style="{StaticResource TitleTextBlockStyle}" />
+        <TextBlock
+            TextWrapping="Wrap"
+            Text="Фаза 2: Resources/Patches/catalog.json — атомарная выгрузка + SHA-256 в каталог GlassPlatform\Patches. Скачивание выполняется только из Studio; рантайм платформы в сеть не ходит." />
+        <TextBlock
+            Opacity="0.75"
+            TextWrapping="Wrap"
+            Text="Phase 0: карточки каталога не реализованы." />
+    </Grid>
+</Page>

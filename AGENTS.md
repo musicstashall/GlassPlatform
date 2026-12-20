@@ -78,6 +78,7 @@ Cosmetic → NoticeSync.
 | TaskbarCompat | [TaskbarCompat/README.md](TaskbarCompat/README.md) | [TaskbarBorders](TaskbarCompat/docs/TaskbarBorders.md) |
 | UICompat | [UICompat/README.md](UICompat/README.md) | [UICompat-CoreWindow](UICompat/docs/UICompat-CoreWindow.md) |
 | GlassSettings | [GlassSettings/README.md](GlassSettings/README.md) | [WinUI](GlassSettings/docs/GlassSettings-WinUI.md), [page-pipeline](GlassSettings/docs/GlassSettings-page-pipeline.md) |
+| GlassPatchStudio | [GlassPatchStudio/README.md](GlassPatchStudio/README.md) | — |
 | GlassSetup | [GlassSetup/README.md](GlassSetup/README.md) | [publishing](GlassSetup/docs/release-publish.md), [docs](GlassSetup/docs/) |
 | GlassShared | [GlassShared/README.md](GlassShared/README.md) | [gdi-alpha](GlassShared/docs/gdi-alpha.md) |
 | LogViewer | [LogViewer/README.md](LogViewer/README.md) | — |

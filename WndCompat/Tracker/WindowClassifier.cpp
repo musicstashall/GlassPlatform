@@ -7,6 +7,7 @@
 #include <ExplorerCompatHostPolicy.h>
 #include <RootBackdropPolicy.h>
 #include <SystemHelper.h>
+#include "Patch/PatchLibrary.h"
 
 #include <array>
 #include <algorithm>
@@ -662,6 +663,21 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     // 1. Жёсткий блок‑лист
     if (IsHardBlockedClass(cls))
         return {};
+
+    // 1а. Пользовательский патч (.glasspatch): применяется после hard-block и до
+    //     ATL-шума. Системные окна (tray, поддерево Progman, host-мосты, DropDown,
+    //     #32768) — под runtime-гардами; если патчей нет — один atomic-загруз.
+    if (WndCompat::PatchLibrary::HasRules() && !IsTrayWindow(cls) &&
+        !IsUnderShellDesktopOrTrayRoot(hwnd) &&
+        !Shared::ExplorerCompatHostPolicy::IsHostWindowClass(cls) &&
+        !Equals(cls, L"DropDown") && !Equals(cls, L"#32768"))
+    {
+        if (std::optional<ClassifyResult> patched =
+                WndCompat::PatchLibrary::TryClassify(hwnd, cls))
+        {
+            return *patched;
+        }
+    }
 
     // 1b. ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
     if (IsAtlWtlNoiseOrUnknown(cls))

@@ -27,6 +27,7 @@ flowchart TD
 |---|---|---|
 | 0 | `CoreWindow` / `ControlCenter` | `Special` (UWP hosts) |
 | 1 | `IsHardBlockedClass` · unknown non-hex `ATL:*` · HostPolicy | `Ignored` |
+| 1a | `.glasspatch` user rules (PatchLibrary, first match) | patched `{ WindowRole, ControlKind }` |
 | 2 | `Shell_TrayWnd` / `Progman` subtree | `Tray` |
 | 3 | Popup: `#32768`, Tooltip | `Popup` |
 | 4 | `Special` · `NetUiToolWindow` | `Special` |

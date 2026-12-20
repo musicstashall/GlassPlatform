@@ -37,6 +37,9 @@
     <Filter Include="WinUiBridge">
       <UniqueIdentifier>{109C8F88-7EEA-46AE-A714-B42AF0E37356}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Patch">
+      <UniqueIdentifier>{A7C3E5D2-4B8F-4E21-9D6A-1F0E7B3C5A92}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Controls\ButtonHost.cpp">
@@ -202,6 +205,12 @@
     <ClCompile Include="WinUiBridge\WinUiDesktopBridgeHost.cpp">
       <Filter>WinUiBridge</Filter>
     </ClCompile>
+    <ClCompile Include="Patch\PatchLibrary.cpp">
+      <Filter>Patch</Filter>
+    </ClCompile>
+    <ClCompile Include="Patch\PatchSchema.cpp">
+      <Filter>Patch</Filter>
+    </ClCompile>
     <ClCompile Include="WndCompat.cpp">
     </ClCompile>
     <ClCompile Include="WndPch.cpp">
@@ -355,6 +364,12 @@
     </ClInclude>
     <ClInclude Include="WinUiBridge\WinUiDesktopBridgeHost.h">
       <Filter>WinUiBridge</Filter>
+    </ClInclude>
+    <ClInclude Include="Patch\PatchLibrary.h">
+      <Filter>Patch</Filter>
+    </ClInclude>
+    <ClInclude Include="Patch\PatchSchema.h">
+      <Filter>Patch</Filter>
     </ClInclude>
     <ClInclude Include="WndCompat.h">
     </ClInclude>

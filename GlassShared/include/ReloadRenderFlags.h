@@ -40,3 +40,6 @@ inline constexpr DWORD kReloadRenderFlagRenderText = 0x00000200u;
 /// Visual style / ImmersiveColorSet: UICompat force re-brush без ClearValue-Recapture.
 /// Не ставить на GS commit / обычный TaskbarXaml — только host theme debounce.
 inline constexpr DWORD kReloadRenderFlagUiThemeBrushRefresh = 0x00000400u;
+/// Перечитать пользовательские патчи классификации (.glasspatch) в WndCompat
+/// (WndCompat_ReloadPatches). Не входит в kReloadRenderFlagAll.
+inline constexpr DWORD kReloadRenderFlagPatches = 0x00000800u;

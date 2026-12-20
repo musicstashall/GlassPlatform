@@ -28,3 +28,4 @@ EXPORTS
     WndCompat_NudgeExplorerShellNativeChrome
     WndCompat_SyncExplorerShellChromeRedrawAll
     WndCompat_SyncExplorerShellRootRedrawAll
+    WndCompat_ReloadPatches

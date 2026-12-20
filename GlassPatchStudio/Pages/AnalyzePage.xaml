@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GlassPatchStudio.Pages.AnalyzePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="12" RowSpacing="8" MaxWidth="720" HorizontalAlignment="Left">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Анализ" Style="{StaticResource TitleTextBlockStyle}" />
+
+        <TextBlock
+            Grid.Row="1"
+            x:Name="TargetText"
+            Text="Цель не задана. Запустите с --analyze &lt;pid|path&gt; или откройте Probe-HUD вручную."
+            TextWrapping="Wrap" />
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+            <Button Content="Открыть Probe-HUD" Click="OpenProbe_Click" />
+            <Button Content="Остановить" Click="StopProbe_Click" />
+        </StackPanel>
+
+        <TextBlock Grid.Row="3" x:Name="StatusText" Margin="0,4,0,0" TextWrapping="Wrap" />
+
+        <TextBlock
+            Grid.Row="4"
+            Margin="0,8,0,0"
+            TextWrapping="Wrap"
+            Opacity="0.75"
+            Text="Probe-HUD: «Захватить» → навести → щёлкнуть для выбора окна, Esc — отмена. Черновик правила уходит в редактор на странице «Патчи». При смерти целевого процесса сеанс останавливается, накопленные черновики автосохраняются в каталог Studio." />
+    </Grid>
+</Page>

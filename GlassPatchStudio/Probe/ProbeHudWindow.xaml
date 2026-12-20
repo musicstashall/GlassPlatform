@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="GlassPatchStudio.Probe.ProbeHudWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Glass Patch Studio — Probe">
+
+    <Grid Padding="10" RowSpacing="6" Width="430">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock
+            x:Name="HintText"
+            TextWrapping="Wrap"
+            Text="«Захватить» → навести курсор на окно → щёлкнуть для выбора. Esc — отмена. Свои окна Studio пропускаются." />
+
+        <TextBlock
+            Grid.Row="1"
+            x:Name="InfoText"
+            FontFamily="Consolas"
+            FontSize="12"
+            TextWrapping="Wrap"
+            Margin="0,4,0,0" />
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
+            <Button x:Name="CaptureButton" Content="Захватить" Click="Capture_Click" />
+            <Button Content="Создать правило" Click="Draft_Click" />
+            <Button Content="Очистить" Click="Clear_Click" />
+            <Button Content="Закрыть" Click="Close_Click" />
+        </StackPanel>
+
+        <TextBlock Grid.Row="3" x:Name="StatusText" Opacity="0.8" TextWrapping="Wrap" />
+    </Grid>
+</Window>

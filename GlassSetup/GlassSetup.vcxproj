@@ -147,6 +147,8 @@
     <None Include="scripts\New-ReleaseCatalog.ps1" />
     <None Include="tests\package_catalog_tests.cpp" />
     <None Include="tests\run_package_catalog_tests.py" />
+    <None Include="tests\glasspatch_schema_mock.py" />
+    <None Include="tests\glasspatch_schema_tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\InstallSupport\GlassMaintenanceCache.h" />

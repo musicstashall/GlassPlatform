@@ -104,6 +104,63 @@ other threads, it uses `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 1000ms)`.
   no `WM_APP` message are used for IE). The marker is removed on
   `EVENT_OBJECT_DESTROY` and by `IeServer_DetachAll` during shutdown.
 
+## User classification patches (`.glasspatch`)
+
+WndCompat loads user-authored JSON patches from
+`%LOCALAPPDATA%\GlassPlatform\Patches\*.glasspatch` during `Initialize` — per
+process, synchronous, fail-open (any error → empty index; classification is
+never affected). A patch re-classifies a window **after** the hard-block list
+and **before** the ATL/WTL-noise check (slot 1a in
+`WindowClassifier::Classify`). Consult is skipped entirely (one atomic load)
+when no rules match the current process.
+
+Format (schema v1):
+
+```json
+{
+  "schemaVersion": 1,
+  "exe": "explorer.exe",
+  "name": "optional",
+  "author": "optional",
+  "rules": [
+    {
+      "class": "SysListView32",
+      "kind": "ListView",
+      "role": "control",
+      "styleMask": "0x10000",
+      "styleClearMask": 3,
+      "controlId": 101,
+      "parentClass": "WorkerW"
+    }
+  ]
+}
+```
+
+- `exe` — process image name, ASCII case-insensitive, no path separators; only
+  the matching process loads the file (per-exe pre-filter).
+- `class` — normalized class name (`NormalizeWindowClass`), ASCII
+  case-insensitive; `kind` must be a `ControlKind` name (58 names, X-macro
+  `WNDCOMPAT_PATCH_KINDS` in `Patch/PatchLibrary.cpp`).
+- `role` — `control` (requires `WS_CHILD`), `root` (`GA_ROOT == hwnd`),
+  `popup` (`WS_POPUP` sanity); default `control`.
+- masks — JSON integer or `"0x..."` string, matched against `GWL_STYLE`;
+  `styleClearMask` must be clear. `parentClass` compares the normalized parent.
+- first match wins (file name ordinal, then rule index). Unknown/duplicate
+  keys, invalid UTF-8, floats, depth > 32 are rejected at load.
+
+Limits: 64 files, 64 KB per file, 4 MB total. Protected classes (hard-block
+list, tray/desktop/host bridges, `DropDown`, `#32768`, `TApplication`,
+`TPUtilWindow`) are rejected at load; runtime guards re-check them at the
+consult site.
+
+Reload: `kReloadRenderFlagPatches` (`0x800`, deliberately not part of
+`kReloadRenderFlagAll`) → GlassGuiThread calls `WndCompat_ReloadPatches`, or
+run `rundll32 <entry>,Main /reloadRenderPatches` (EntryRundll prewarms the
+file cache on inject via `PrewarmGlassPatchFiles`). The editor is
+`GlassPatchStudio` (WinUI 3). Verification: parser mock
+`GlassSetup/tests/glasspatch_schema_mock.py`, contract test
+`contributing/tests/test_glasspatch_contract.py`.
+
 ## Documentation
 
 | Topic | Document |

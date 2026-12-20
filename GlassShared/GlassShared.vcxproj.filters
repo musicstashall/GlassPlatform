@@ -184,6 +184,9 @@
     <ClInclude Include="include\GlassPlatformTask.h">
       <Filter>include</Filter>
     </ClInclude>
+    <ClInclude Include="include\GlassPatchPaths.h">
+      <Filter>include</Filter>
+    </ClInclude>
     <ClInclude Include="include\GlassStop.h">
       <Filter>include</Filter>
     </ClInclude>

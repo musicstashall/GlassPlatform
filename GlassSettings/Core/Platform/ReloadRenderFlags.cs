@@ -37,5 +37,8 @@ public static class ReloadRenderFlags
 
     /// <summary>Перечитать GlobalTextGlow / ink globals в инжектированных процессах.</summary>
     public const uint RenderText = 0x00000200;
+
+    /// <summary>Перечитать пользовательские патчи классификации (.glasspatch) в WndCompat.</summary>
+    public const uint Patches = 0x00000800;
 }
 

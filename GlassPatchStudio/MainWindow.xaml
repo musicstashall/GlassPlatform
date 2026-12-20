@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="GlassPatchStudio.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Glass Patch Studio">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Title=""
+            IsEnabled="False"
+            IsBackButtonVisible="False"
+            IsPaneToggleButtonVisible="False" />
+
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            PaneDisplayMode="Left"
+            SelectionChanged="NavView_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="Патчи" Tag="patches" IsSelected="True" />
+                <NavigationViewItem Content="Анализ" Tag="analyze" />
+                <NavigationViewItem Content="Каталог" Tag="catalog" />
+            </NavigationView.MenuItems>
+
+            <Frame x:Name="PageHost" />
+        </NavigationView>
+    </Grid>
+</Window>

@@ -94,6 +94,7 @@ namespace
             L"rundll32.exe",
             L"GlassPlatform.exe",
             L"GlassSettings.exe",
+            L"GlassPatchStudio.exe",
             L"LogViewer.exe",
             L"explorer.exe",
             L"shellexperiencehost.exe",

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="GlassPatchStudio.Pages.PatchesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="12" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Патчи" Style="{StaticResource TitleTextBlockStyle}" />
+            <Button Grid.Column="1" Content="Обновить" Click="Refresh_Click" />
+            <Button Grid.Column="2" Content="Новый" Click="New_Click" />
+            <TextBlock Grid.Column="3" x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <ListView
+                x:Name="FileList"
+                Grid.Column="0"
+                DisplayMemberPath="FileName"
+                SelectionChanged="FileList_SelectionChanged" />
+            <TextBox
+                x:Name="Editor"
+                Grid.Column="1"
+                AcceptsReturn="True"
+                TextWrapping="NoWrap"
+                FontFamily="Consolas"
+                IsSpellCheckEnabled="False"
+                IsVerticalScrollBarVisible="True" />
+        </Grid>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">
+            <Button Content="Сохранить" Click="Save_Click" />
+            <Button Content="Применить (сигнал Patches)" Click="Apply_Click" />
+        </StackPanel>
+    </Grid>
+</Page>

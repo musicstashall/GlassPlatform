@@ -178,6 +178,7 @@
     <ClInclude Include="include\Helpers\AddressBarPieUtils.h" />
     <ClInclude Include="include\Helpers\BorderDisplayHelper.h" />
     <ClInclude Include="include\GlassPlatformTask.h" />
+    <ClInclude Include="include\GlassPatchPaths.h" />
     <ClInclude Include="include\GlassModulePath.h" />
     <ClInclude Include="include\Helpers\WinApiUtils.h" />
     <ClInclude Include="include\Helpers\DwmGlassOpacity.h" />

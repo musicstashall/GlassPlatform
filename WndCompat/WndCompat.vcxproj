@@ -230,6 +230,10 @@
     <ClCompile Include="WinUiBridge\CoreWindowHost.cpp" />
     <ClCompile Include="Controls\ScrollBarHost.cpp" />
     <ClCompile Include="UiDispatcher.cpp" />
+    <ClCompile Include="Patch\PatchLibrary.cpp" />
+    <ClCompile Include="Patch\PatchSchema.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="WndCompat.cpp" />
     <ClCompile Include="WndPch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
@@ -289,6 +293,8 @@
     <ClInclude Include="Controls\ScrollBarHost.h" />
     <ClInclude Include="uah.h" />
     <ClInclude Include="UiDispatcher.h" />
+    <ClInclude Include="Patch\PatchLibrary.h" />
+    <ClInclude Include="Patch\PatchSchema.h" />
     <ClInclude Include="WndCompat.h" />
     <ClInclude Include="WndPch.h" />
   </ItemGroup>
