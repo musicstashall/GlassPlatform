@@ -19,12 +19,14 @@
 
 #include <Module/ModuleHandler.h>
 #include <GlassControlKind.h>
+#include <GlassBackdropMark.h>
 #include <wil.h>
 #include <uxtheme.h>
 #include <WinApiUtils.h>
 #include <Hooks/ComboAddressPieSkip.h>
 #include <DebugLog.h>
 
+#include <algorithm>
 #include <optional>
 #include <vssym32.h>
 
@@ -1187,9 +1189,54 @@ namespace GlassCore::ComboBoxControl
         PrewarmModule(mod);
     }
 
+    // CBS_SIMPLE (в том числе ATL:COMBOBOX): зазор между Edit и дочерним ComboLBox
+    // (например, из-за integral height списка) не перекрашивается CP_BORDER при BeginPaint.
+    // Очищаем открытые пиксели rcPaint в BLACKNESS, исключая видимых детей.
+    [[nodiscard]] static bool OnSimpleComboBoxAfterBeginPaint(
+        HWND hWnd, HDC hdc, LPPAINTSTRUCT ps, HMODULE /*callerMod*/) noexcept
+    {
+        if (g_shutdown.load(std::memory_order_acquire))
+            return false;
+        if (!hdc || !ps || IsRectEmpty(&ps->rcPaint))
+            return false;
+        if (!IsComboBoxSessionKind(GlassShared::GlassGetWindowKind(hWnd))
+            || !GlassShared::GlassIsBackdropAllowedForHwnd(hWnd))
+            return false;
+        if ((GetWindowLongW(hWnd, GWL_STYLE) & 0x3L) != CBS_SIMPLE)
+            return false;
+
+        const int saved = SaveDC(hdc);
+        if (!saved)
+            return false;
+
+        for (HWND child = GetWindow(hWnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            if (!IsWindowVisible(child))
+                continue;
+            RECT childRc{};
+            if (!GetWindowRect(child, &childRc))
+                continue;
+            MapWindowPoints(HWND_DESKTOP, hWnd, reinterpret_cast<LPPOINT>(&childRc), 2);
+            if (childRc.left > childRc.right)
+                std::swap(childRc.left, childRc.right);
+            if (childRc.top > childRc.bottom)
+                std::swap(childRc.top, childRc.bottom);
+            ExcludeClipRect(hdc, childRc.left, childRc.top, childRc.right, childRc.bottom);
+        }
+
+        const BOOL cleared = PatBlt(hdc,
+            ps->rcPaint.left, ps->rcPaint.top,
+            ps->rcPaint.right - ps->rcPaint.left,
+            ps->rcPaint.bottom - ps->rcPaint.top,
+            BLACKNESS);
+        RestoreDC(hdc, saved);
+        return cleared != FALSE;
+    }
+
     void Startup()
     {
         GlassCore::PaintDispatcher::RegisterPaintProvider({ OnBeginPaintGlobal, OnEndPaintGlobal });
+        GlassCore::PaintDispatcher::RegisterPostPaintProvider({ OnSimpleComboBoxAfterBeginPaint });
         GlassCore::PaintDispatcher::RegisterGetDCProvider({ OnHotBeginGlobal, OnHotEndGlobal });
         PrewarmModule(GlassCore::ModuleHandler::g_comctl32New);
         PrewarmModule(GlassCore::ModuleHandler::g_comctl32Legacy);

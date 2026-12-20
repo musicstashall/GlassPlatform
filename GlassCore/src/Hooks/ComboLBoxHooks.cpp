@@ -1741,6 +1741,11 @@ namespace GlassCore::ComboLBox
         if (!hWnd || !::IsWindow(hWnd))
             return;
 
+        // Child ComboLBox (e.g. CBS_SIMPLE) is not a top-level flyout popup:
+        // SWCA/DWM/cloak/popup animation and menu border fail or paint a foreign ring.
+        if ((::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+            return;
+
         const DWORD tick = ::GetTickCount();
 
         if (GlassCore::FlyoutFrame::IsHostBorderDeferred(hWnd))
@@ -1783,6 +1788,12 @@ namespace GlassCore::ComboLBox
 
     void OnComboLBoxDetach(HWND hWnd)
     {
+        if (!hWnd || !::IsWindow(hWnd))
+            return;
+
+        if ((::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+            return;
+
         DebugLog(L"[GlassCore][ComboLBox] OnComboLBoxDetach: hwnd=0x%p", hWnd);
 
         if (hWnd == s_comboLBoxAppliedRoot)

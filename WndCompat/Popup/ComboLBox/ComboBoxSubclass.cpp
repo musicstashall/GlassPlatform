@@ -23,6 +23,11 @@ namespace
             || WndCompat::IsWindowClass(hwnd, L"TFilterComboBox");
     }
 
+    [[nodiscard]] bool IsSimpleComboBox(HWND hwnd) noexcept
+    {
+        return hwnd && (GetWindowLongW(hwnd, GWL_STYLE) & 0x3L) == CBS_SIMPLE;
+    }
+
     LRESULT CALLBACK ComboBoxSubclassProc(
         HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
         UINT_PTR /*uIdSubclass*/, DWORD_PTR /*dwRefData*/)
@@ -167,6 +172,45 @@ namespace
             (void)replaced;
             SetLastError(originalError);
             return result;
+        }
+
+        case WM_ERASEBKGND:
+        {
+            if (WndCompat::WinEventHook_GetMode() != Shared::InjectionMode::Full
+                || !GlassShared::GlassIsBackdropAllowedForHwnd(hWnd)
+                || !IsSimpleComboBox(hWnd))
+                break;
+
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            RECT rc{};
+            if (!hdc || !GetClientRect(hWnd, &rc) || IsRectEmpty(&rc))
+                break;
+
+            const int saved = SaveDC(hdc);
+            if (!saved)
+                break;
+
+            for (HWND child = GetWindow(hWnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+            {
+                if (!IsWindowVisible(child))
+                    continue;
+                RECT childRc{};
+                if (!GetWindowRect(child, &childRc))
+                    continue;
+                MapWindowPoints(HWND_DESKTOP, hWnd, reinterpret_cast<LPPOINT>(&childRc), 2);
+                if (childRc.left > childRc.right)
+                    std::swap(childRc.left, childRc.right);
+                if (childRc.top > childRc.bottom)
+                    std::swap(childRc.top, childRc.bottom);
+                ExcludeClipRect(hdc, childRc.left, childRc.top, childRc.right, childRc.bottom);
+            }
+
+            const BOOL cleared = PatBlt(hdc, rc.left, rc.top,
+                rc.right - rc.left, rc.bottom - rc.top, BLACKNESS);
+            RestoreDC(hdc, saved);
+            if (cleared)
+                return 1;
+            break;
         }
 
         case WM_LBUTTONDOWN:

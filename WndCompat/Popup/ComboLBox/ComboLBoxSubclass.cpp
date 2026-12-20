@@ -69,15 +69,61 @@ namespace
         return false;
     }
 
-    void PaintComboLBoxNcBlackFill(HDC hdc, const RECT& paintRect) noexcept
+    [[nodiscard]] bool IsChildComboLBox(HWND hWnd) noexcept
     {
-        constexpr MARGINS mr{ 1, 1, 1, 1 };
+        return hWnd && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0;
+    }
+
+    [[nodiscard]] bool HasVisibleVerticalScrollBar(HWND hWnd) noexcept
+    {
+        SCROLLBARINFO sbi{};
+        sbi.cbSize = sizeof(sbi);
+        return hWnd && ::GetScrollBarInfo(hWnd, OBJID_VSCROLL, &sbi)
+            && (sbi.rgstate[0] & STATE_SYSTEM_INVISIBLE) == 0;
+    }
+
+    void PaintComboLBoxNcBlackFill(HDC hdc, HWND hWnd, const RECT& paintRect) noexcept
+    {
         const int savedDC = SaveDC(hdc);
-        ExcludeClipRect(hdc,
-            paintRect.left + mr.cxLeftWidth,
-            paintRect.top + mr.cyTopHeight,
-            paintRect.right - mr.cxRightWidth,
-            paintRect.bottom - mr.cyBottomHeight);
+        RECT windowScreen{};
+        RECT clientInWindow{};
+        if (hWnd && GetWindowRect(hWnd, &windowScreen) && GetClientRect(hWnd, &clientInWindow))
+        {
+            MapWindowPoints(hWnd, HWND_DESKTOP, reinterpret_cast<LPPOINT>(&clientInWindow), 2);
+            OffsetRect(&clientInWindow, -windowScreen.left, -windowScreen.top);
+            if (clientInWindow.left > clientInWindow.right)
+                std::swap(clientInWindow.left, clientInWindow.right);
+            if (clientInWindow.top > clientInWindow.bottom)
+                std::swap(clientInWindow.top, clientInWindow.bottom);
+            ExcludeClipRect(hdc,
+                clientInWindow.left,
+                clientInWindow.top,
+                clientInWindow.right,
+                clientInWindow.bottom);
+
+            SCROLLBARINFO sbi{};
+            sbi.cbSize = sizeof(sbi);
+            if (::GetScrollBarInfo(hWnd, OBJID_VSCROLL, &sbi)
+                && (sbi.rgstate[0] & STATE_SYSTEM_INVISIBLE) == 0)
+            {
+                RECT sbRect = sbi.rcScrollBar;
+                OffsetRect(&sbRect, -windowScreen.left, -windowScreen.top);
+                if (sbRect.left > sbRect.right)
+                    std::swap(sbRect.left, sbRect.right);
+                if (sbRect.top > sbRect.bottom)
+                    std::swap(sbRect.top, sbRect.bottom);
+                ExcludeClipRect(hdc, sbRect.left, sbRect.top, sbRect.right, sbRect.bottom);
+            }
+        }
+        else
+        {
+            constexpr MARGINS mr{ 1, 1, 1, 1 };
+            ExcludeClipRect(hdc,
+                paintRect.left + mr.cxLeftWidth,
+                paintRect.top + mr.cyTopHeight,
+                paintRect.right - mr.cxRightWidth,
+                paintRect.bottom - mr.cyBottomHeight);
+        }
         PatBlt(hdc, paintRect.left, paintRect.top,
             paintRect.right - paintRect.left,
             paintRect.bottom - paintRect.top,
@@ -103,7 +149,7 @@ namespace
         GetWindowRect(hWnd, &paintRect);
         OffsetRect(&paintRect, -paintRect.left, -paintRect.top);
 
-        PaintComboLBoxNcBlackFill(hdc, paintRect);
+        PaintComboLBoxNcBlackFill(hdc, hWnd, paintRect);
 
         HWND hwndForOutline = nullptr;
         if (border.cornerType == DWMWCP_DONOTROUND && !forThumbnailCapture)
@@ -200,7 +246,8 @@ namespace
             // WS_VISIBLE (и в non-anim ветке OnFlyoutAnimationFinished не вызывается).
             // К моменту асинхронного WM_GLASS_FLYOUT_CLIENT_REFRESH окно уже видимо —
             // повторяем SWCA-backdrop в non-anim ветке (wParam == 0) через ACCENT_DISABLED → desired.
-            if (wParam == 0 && Shared::SystemHelper::g_buildNumber < 22000 && ::IsWindowVisible(hWnd))
+            if (wParam == 0 && !IsChildComboLBox(hWnd)
+                && Shared::SystemHelper::g_buildNumber < 22000 && ::IsWindowVisible(hWnd))
             {
                 auto* provider = WndCompat::DropDown::GetDropDownEventProvider();
                 WndCompat::DropDownContext ctx{};
@@ -263,6 +310,9 @@ namespace
         {
         case WM_SHOWWINDOW:
         {
+            if (IsChildComboLBox(hWnd))
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
             if (!wParam)
             {
                 // ComboLBox скрывается — снимаем DWM-эффекты (backdrop, corners, border).
@@ -318,12 +368,33 @@ namespace
 
         case WM_NCPAINT:
         {
-            auto* provider = WndCompat::DropDown::GetDropDownEventProvider();
-            const bool defer = IsFlyoutBorderDeferredForDropDown(hWnd, provider);
-
             HRGN clipRgn = nullptr;
             if (wParam != NULLREGION && wParam != ERROR)
                 clipRgn = reinterpret_cast<HRGN>(wParam);
+
+            // Child ComboLBox (e.g. CBS_SIMPLE): clear the full NC border ring to BLACKNESS
+            // instead of painting a flyout popup menu outline or leaving a white CLIENTEDGE bevel.
+            if (IsChildComboLBox(hWnd))
+            {
+                if (HasVisibleVerticalScrollBar(hWnd))
+                    (void)SafeDefSubclassProcNc(hWnd, uMsg, wParam, lParam);
+
+                HDC hdc = GetWindowDC(hWnd);
+                if (hdc)
+                {
+                    if (clipRgn)
+                        SelectClipRgn(hdc, clipRgn);
+                    RECT paintRect{};
+                    GetWindowRect(hWnd, &paintRect);
+                    OffsetRect(&paintRect, -paintRect.left, -paintRect.top);
+                    PaintComboLBoxNcBlackFill(hdc, hWnd, paintRect);
+                    ReleaseDC(hWnd, hdc);
+                }
+                return 0;
+            }
+
+            auto* provider = WndCompat::DropDown::GetDropDownEventProvider();
+            const bool defer = IsFlyoutBorderDeferredForDropDown(hWnd, provider);
 
             if (defer)
             {
@@ -346,7 +417,7 @@ namespace
                         RECT paintRect{};
                         GetWindowRect(hWnd, &paintRect);
                         OffsetRect(&paintRect, -paintRect.left, -paintRect.top);
-                        PaintComboLBoxNcBlackFill(hdc, paintRect);
+                        PaintComboLBoxNcBlackFill(hdc, hWnd, paintRect);
                     }
 
                     ReleaseDC(hWnd, hdc);
@@ -372,7 +443,7 @@ namespace
                 }
                 else
                 {
-                    PaintComboLBoxNcBlackFill(hdc, paintRect);
+                    PaintComboLBoxNcBlackFill(hdc, hWnd, paintRect);
                 }
 
                 ReleaseDC(hWnd, hdc);
@@ -383,6 +454,9 @@ namespace
 
         case WM_PRINT:
         {
+            if (IsChildComboLBox(hWnd))
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+
             auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
             auto* provider = WndCompat::DropDown::GetDropDownEventProvider();
             const bool defer = IsFlyoutBorderDeferredForDropDown(hWnd, provider);
@@ -476,6 +550,8 @@ namespace WndCompat
             g_comboLBoxWindows.push_back(hWnd);
             GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::ComboLBox);
             WndCompat::RegisterTextGlowPopupClientWithGlassCore(hWnd, 0);
+            if (IsChildComboLBox(hWnd))
+                RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
             DebugLog(L"[WndCompat][ComboLBox] ComboLBox_Attach: subclassed 0x%p", hWnd);
         }
         else
