@@ -1736,6 +1736,18 @@ namespace GlassCore::ComboLBox
         }
     }
 
+    [[nodiscard]] static bool IsEmbeddedComboLBox(HWND hWnd) noexcept
+    {
+        if (!hWnd || (::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0)
+            return false;
+        // On Windows, CBS_DROPDOWN / CBS_DROPDOWNLIST ComboLBox can keep WS_CHILD set
+        // after being reparented to the desktop (GA_ROOT == hWnd). Only a ComboLBox
+        // still parented inside a window (e.g. CBS_SIMPLE) is genuinely embedded.
+        const HWND gaParent = ::GetAncestor(hWnd, GA_PARENT);
+        const HWND gaRoot = ::GetAncestor(hWnd, GA_ROOT);
+        return gaParent && gaParent != ::GetDesktopWindow() && gaRoot && gaRoot != hWnd;
+    }
+
     void OnComboLBoxShow(HWND hWnd, bool isComboBoxAnimation)
     {
         if (!hWnd || !::IsWindow(hWnd))
@@ -1743,7 +1755,7 @@ namespace GlassCore::ComboLBox
 
         // Child ComboLBox (e.g. CBS_SIMPLE) is not a top-level flyout popup:
         // SWCA/DWM/cloak/popup animation and menu border fail or paint a foreign ring.
-        if ((::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+        if (IsEmbeddedComboLBox(hWnd))
             return;
 
         const DWORD tick = ::GetTickCount();
@@ -1791,7 +1803,7 @@ namespace GlassCore::ComboLBox
         if (!hWnd || !::IsWindow(hWnd))
             return;
 
-        if ((::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+        if (hWnd != s_comboLBoxAppliedRoot && IsEmbeddedComboLBox(hWnd))
             return;
 
         DebugLog(L"[GlassCore][ComboLBox] OnComboLBoxDetach: hwnd=0x%p", hWnd);

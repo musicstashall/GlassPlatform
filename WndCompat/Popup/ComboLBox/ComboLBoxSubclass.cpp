@@ -69,9 +69,16 @@ namespace
         return false;
     }
 
-    [[nodiscard]] bool IsChildComboLBox(HWND hWnd) noexcept
+    [[nodiscard]] bool IsEmbeddedComboLBox(HWND hWnd) noexcept
     {
-        return hWnd && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0;
+        if (!hWnd || (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0)
+            return false;
+        // On Windows, CBS_DROPDOWN / CBS_DROPDOWNLIST ComboLBox can keep WS_CHILD set
+        // after being reparented to the desktop (GA_ROOT == hWnd). Only a ComboLBox
+        // still parented inside a window (e.g. CBS_SIMPLE) is genuinely embedded.
+        const HWND gaParent = GetAncestor(hWnd, GA_PARENT);
+        const HWND gaRoot = GetAncestor(hWnd, GA_ROOT);
+        return gaParent && gaParent != GetDesktopWindow() && gaRoot && gaRoot != hWnd;
     }
 
     [[nodiscard]] bool HasVisibleVerticalScrollBar(HWND hWnd) noexcept
@@ -246,7 +253,7 @@ namespace
             // WS_VISIBLE (и в non-anim ветке OnFlyoutAnimationFinished не вызывается).
             // К моменту асинхронного WM_GLASS_FLYOUT_CLIENT_REFRESH окно уже видимо —
             // повторяем SWCA-backdrop в non-anim ветке (wParam == 0) через ACCENT_DISABLED → desired.
-            if (wParam == 0 && !IsChildComboLBox(hWnd)
+            if (wParam == 0 && !IsEmbeddedComboLBox(hWnd)
                 && Shared::SystemHelper::g_buildNumber < 22000 && ::IsWindowVisible(hWnd))
             {
                 auto* provider = WndCompat::DropDown::GetDropDownEventProvider();
@@ -310,8 +317,17 @@ namespace
         {
         case WM_SHOWWINDOW:
         {
-            if (IsChildComboLBox(hWnd))
+            if (IsEmbeddedComboLBox(hWnd))
+            {
+                DebugLog(
+                    L"[WndCompat][ComboLBox] ComboLBox: WM_SHOWWINDOW skipped embedded hwnd=0x%p show=%d style=0x%08X gaParent=0x%p gaRoot=0x%p",
+                    hWnd,
+                    wParam ? 1 : 0,
+                    static_cast<unsigned>(GetWindowLongW(hWnd, GWL_STYLE)),
+                    GetAncestor(hWnd, GA_PARENT),
+                    GetAncestor(hWnd, GA_ROOT));
                 return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            }
 
             if (!wParam)
             {
@@ -374,7 +390,7 @@ namespace
 
             // Child ComboLBox (e.g. CBS_SIMPLE): clear the full NC border ring to BLACKNESS
             // instead of painting a flyout popup menu outline or leaving a white CLIENTEDGE bevel.
-            if (IsChildComboLBox(hWnd))
+            if (IsEmbeddedComboLBox(hWnd))
             {
                 if (HasVisibleVerticalScrollBar(hWnd))
                     (void)SafeDefSubclassProcNc(hWnd, uMsg, wParam, lParam);
@@ -454,7 +470,7 @@ namespace
 
         case WM_PRINT:
         {
-            if (IsChildComboLBox(hWnd))
+            if (IsEmbeddedComboLBox(hWnd))
                 return DefSubclassProc(hWnd, uMsg, wParam, lParam);
 
             auto result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
@@ -550,7 +566,7 @@ namespace WndCompat
             g_comboLBoxWindows.push_back(hWnd);
             GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::ComboLBox);
             WndCompat::RegisterTextGlowPopupClientWithGlassCore(hWnd, 0);
-            if (IsChildComboLBox(hWnd))
+            if (IsEmbeddedComboLBox(hWnd) && IsWindowVisible(hWnd))
                 RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
             DebugLog(L"[WndCompat][ComboLBox] ComboLBox_Attach: subclassed 0x%p", hWnd);
         }
