@@ -101,7 +101,7 @@ namespace
 
         case WM_CTLCOLORLISTBOX:
         {
-            if (WinEventHook_GetMode() != Shared::InjectionMode::Full
+            if (WndCompat::WinEventHook_GetMode() != Shared::InjectionMode::Full
                 || !GlassShared::GlassIsBackdropAllowedForHwnd(hWnd))
                 break;
 
