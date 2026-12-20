@@ -13,7 +13,7 @@ flowchart TD
   NORM --> POPUP["Popup (4 families)<br/>Menu #32768 · Tooltip/KbxLabel<br/>ComboLBox · DropDown"]
   NORM --> SPECIAL["Special<br/>CoreWindow / WinUI / MSHTML"]
   NORM --> TRAY["Tray<br/>Shell_TrayWnd / SecondaryTray"]
-  NORM --> IGN["Ignored<br/>HardBlock · ATL:HEX · Progman subtree"]
+  NORM --> IGN["Ignored<br/>HardBlock · unknown non-hex ATL:* · Progman subtree"]
   SKIP --> IGN
   TRAY -.->|"WM_GLASS_ENSURE_TASKBAR_COMPAT (0xB02)"| TB["TaskbarCompat"]
   SPECIAL -.-> UI["UICompat (tid-scoped IXDE)"]
@@ -26,7 +26,7 @@ flowchart TD
 | Step | Check | Result |
 |---|---|---|
 | 0 | `CoreWindow` / `ControlCenter` | `Special` (UWP hosts) |
-| 1 | `IsHardBlockedClass` · `ATL:HEX` · HostPolicy | `Ignored` |
+| 1 | `IsHardBlockedClass` · unknown non-hex `ATL:*` · HostPolicy | `Ignored` |
 | 2 | `Shell_TrayWnd` / `Progman` subtree | `Tray` |
 | 3 | Popup: `#32768`, Tooltip | `Popup` |
 | 4 | `Special` · `NetUiToolWindow` | `Special` |
@@ -34,7 +34,7 @@ flowchart TD
 | 6 | Soft-blocked (`GA_ROOT` exists) | `Control`, `*Host` strategy |
 | 7 | `GA_ROOT` | Explorer / native top-level |
 
-Output: `{ WindowRole, ControlKind }`; `ControlKind` is then refined into 11 `WinForms_*` and 4 `Atl/Wtl` variants.
+Output: `{ WindowRole, ControlKind }`; `ControlKind` is then refined into 11 `WinForms_*` and 4 `Atl/Wtl` variants. Supported `ATL:<Win32Class>` superclasses (27 standard Win32/ComCtl32/RichEdit classes) route to their corresponding standard `ControlKind` branch; `ATL:LISTBOX` and `ATL:ComboLBox` use the popup path only without `WS_CHILD`, while `ATL:<hex>` containers pass through as `WS_CHILD` windows.
 
 ## Attachment strategies
 
