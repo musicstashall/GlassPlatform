@@ -736,33 +736,6 @@ namespace
         GlassShared::SetDelphiInputDefaultBackground(child, isDefault);
     }
 
-#if defined(_DEBUG)
-    static void LogIPAddressCtlColor(
-        HWND parent, UINT uMsg, HWND child, HDC dc, LRESULT originalBrush, LRESULT resultBrush) noexcept
-    {
-        if (!parent
-            || (!WndCompat::IsWindowClass(parent, L"SysIPAddress32")
-                && !WndCompat::IsWindowClass(parent, L"ATL:SysIPAddress32")))
-            return;
-        static thread_local ULONGLONG epoch = 0;
-        static thread_local unsigned budget = 0;
-        const ULONGLONG now = GetTickCount64();
-        if (!epoch || now - epoch >= 1000) { epoch = now; budget = 16; }
-        if (!budget) return;
-        --budget;
-        LOGBRUSH lb{};
-        const bool solid = originalBrush
-            && GetObjectW(reinterpret_cast<HGDIOBJ>(originalBrush), sizeof(lb), &lb) == sizeof(lb)
-            && lb.lbStyle == BS_SOLID;
-        DebugLog(DBG_NORMAL,
-            L"[WndCompat][IPAddress] CTLCOLOR parent=0x%p child=0x%p msg=0x%X dc=0x%p orig=0x%p solid=%d color=0x%08X bk=0x%08X result=0x%p",
-            parent, child, uMsg, dc, reinterpret_cast<void*>(originalBrush),
-            solid ? 1 : 0, static_cast<unsigned>(lb.lbColor),
-            dc ? static_cast<unsigned>(GetBkColor(dc)) : 0u,
-            reinterpret_cast<void*>(resultBrush));
-    }
-#endif
-
     // BWM WinHandler WM_CTLCOLORSTATIC/LISTBOX — probe кисти через DefSubclassProc + SetBkColor hook.
     [[nodiscard]] bool TryResolveCtlColorStaticBrush(
         HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT& outResult) noexcept
@@ -822,20 +795,12 @@ namespace
                 else
                 {
                     outResult = defResult;
-#if defined(_DEBUG)
-                    if (uMsg == WM_CTLCOLORSTATIC)
-                        LogIPAddressCtlColor(hWnd, uMsg, memo, hdc, defResult, outResult);
-#endif
                     return true;
                 }
             }
             else if (lb.lbStyle == BS_NULL && GetBkMode(hdc) == TRANSPARENT)
             {
                 outResult = defResult;
-#if defined(_DEBUG)
-                if (uMsg == WM_CTLCOLORSTATIC)
-                    LogIPAddressCtlColor(hWnd, uMsg, memo, hdc, defResult, outResult);
-#endif
                 return true;
             }
         }
@@ -843,10 +808,6 @@ namespace
         // Keep COLOR_WINDOW distinguishable from a genuinely black TMemo.
         if (!memoBackground) SetBkColor(hdc, 0);
         outResult = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-        if (uMsg == WM_CTLCOLORSTATIC)
-            LogIPAddressCtlColor(hWnd, uMsg, memo, hdc, defResult, outResult);
-#endif
         return true;
     }
 
@@ -1370,10 +1331,6 @@ namespace
             if (uMsg != WM_CTLCOLOREDIT || !WndCompat::IsWindowClass(reinterpret_cast<HWND>(lParam), L"TMemo"))
                 SetBkColor(hdc, 0);
             const LRESULT resultBrush = reinterpret_cast<LRESULT>(GetStockObject(BLACK_BRUSH));
-#if defined(_DEBUG)
-            if (uMsg == WM_CTLCOLOREDIT)
-                LogIPAddressCtlColor(hWnd, uMsg, reinterpret_cast<HWND>(lParam), hdc, originalBrush, resultBrush);
-#endif
             return resultBrush;
         }
 

@@ -46,7 +46,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <Core/Intercept/DebugDetourHooks.h>
 
 using namespace std::literals;
 
@@ -1065,8 +1064,6 @@ namespace GlassCore::Root
 
     void Startup() noexcept
     {
-        /*using namespace GlassCore::Hooks::DebugDetourHooks;
-        SetEnabled(DDH_All, true);*/
         // Предпрогрев IAT точки входа для динамического SETBKCOLOR
         // (BWM window / caller == EntryPoint): холодный скан PE уходит из первого кадра.
         if (void* ep = GlassCore::ModuleHandler::g_entryPointModule)
@@ -1101,8 +1098,6 @@ namespace GlassCore::Root
         SetRootGdiShutdown(false);
         
         g_shutdown.store(false, std::memory_order_release);
-        /*using namespace GlassCore::Hooks::DebugDetourHooks;
-        SetEnabled(DDH_All, false);*/
     }
 
     // DirectUI: WndCompat передаёт спеку в paint через AppendRootPaintSpecs.
