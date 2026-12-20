@@ -9,6 +9,7 @@
 #include <Controls/DirectUIHost.h>
 #include <Controls/EditHost.h>
 #include <Controls/HeaderHost.h>
+#include <Controls/ListBoxHost.h>
 #include <Controls/ListViewHost.h>
 #include <Controls/MonthCalSubclass.h>
 #include <Controls/NetUIHost.h>
@@ -190,6 +191,7 @@ namespace WndCompat
         TrackBar_DetachAll();
         UpDown_DetachAll();
         Header_DetachAll();
+        ListBox_DetachAll();
         ListView_DetachAll();
         Rebar_DetachAll();
         CoolBar_DetachAll();

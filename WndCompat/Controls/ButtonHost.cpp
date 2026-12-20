@@ -100,8 +100,10 @@ namespace WndCompat
             if (!IsWindow(hWnd))
                 continue;
 
+            WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
             WndCompat::UnregisterThemedChromeClientWithGlassCore(hWnd);
             GlassShared::GlassUnmarkWindow(hWnd);
+            InvalidateRect(hWnd, nullptr, TRUE);
             DebugLog(L"[WndCompat][Button] Button_DetachAll: unmarked 0x%p", hWnd);
         }
     }
@@ -134,6 +136,7 @@ namespace WndCompat
             else
             {
                 WndCompat::UnregisterThemedChromeClientWithGlassCore(hWnd);
+                InvalidateRect(hWnd, nullptr, TRUE);
             }
         }
     }

@@ -876,6 +876,25 @@ namespace GlassCore::Button
             });
     }
 
+    [[nodiscard]] static bool TryResolveSolidFillBrushColor(HBRUSH hbr, COLORREF& outRgb) noexcept
+    {
+        if (!hbr)
+            return false;
+        const ULONG_PTR raw = reinterpret_cast<ULONG_PTR>(hbr);
+        if (raw > 0 && raw <= static_cast<ULONG_PTR>(COLOR_MENUBAR + 1))
+        {
+            outRgb = ::GetSysColor(static_cast<int>(raw - 1)) & 0xFFFFFFu;
+            return true;
+        }
+        LOGBRUSH lb{};
+        if (GetObjectW(hbr, sizeof(lb), &lb) == sizeof(lb) && lb.lbStyle == BS_SOLID)
+        {
+            outRgb = lb.lbColor & 0xFFFFFFu;
+            return true;
+        }
+        return false;
+    }
+
     // ── DrawTextW отрисовка стрелки в сплит-кнопке глиф с индексом 6 ────────────────────────────────────────────────────────────
     int WINAPI Overall_MyDrawTextW(
         HDC hdc, LPCWSTR lpchText, int cchText, LPRECT lprc, UINT format)
@@ -886,7 +905,10 @@ namespace GlassCore::Button
         if (!orig)
             return DrawTextW(hdc, lpchText, cchText, lprc, format);
 
-        if (g_buttonSessionStack.empty())
+        const bool inPaintSession = !g_buttonSessionStack.empty();
+        HWND ownerDrawHwnd = nullptr;
+        const bool inOwnerDraw = !inPaintSession && TryGetNativeOwnerDrawButton(hdc, ownerDrawHwnd);
+        if (!inPaintSession && !inOwnerDraw)
             return orig(hdc, lpchText, cchText, lprc, format);
 
         if (format & DT_CALCRECT)
@@ -895,22 +917,24 @@ namespace GlassCore::Button
         if (!lprc || IsRectEmpty(lprc) || !lpchText || cchText == 0)
             return orig(hdc, lpchText, cchText, lprc, format);
 
-        const ButtonPaintSession& sess = g_buttonSessionStack.back();
-        const bool splitArrowGlyph =
-            sess.hWnd && IsSplitButtonStyle(sess.hWnd) && IsMarlettSplitArrowGlyph(lpchText, cchText);
+        const bool splitArrowGlyph = inPaintSession
+            && g_buttonSessionStack.back().hWnd
+            && IsSplitButtonStyle(g_buttonSessionStack.back().hWnd)
+            && IsMarlettSplitArrowGlyph(lpchText, cchText);
 
+        const int logLen = cchText >= 0 ? cchText : static_cast<int>(wcsnlen(lpchText, 128));
         DebugLog(DBG_NORMAL,
-            L"[GlassCore][Button] Overall_MyDrawTextW: caller=%p text=\"%.*s\" rect=[%d,%d,%d,%d] format=0x%X",
-            callerMod, cchText, lpchText, lprc->left, lprc->top, lprc->right, lprc->bottom, format);
+            L"[GlassCore][Button] Overall_MyDrawTextW: caller=%p ownerDraw=%d text=\"%.*s\" rect=[%d,%d,%d,%d] format=0x%X",
+            callerMod, inOwnerDraw ? 1 : 0, logLen, lpchText, lprc->left, lprc->top, lprc->right, lprc->bottom, format);
 
-        // Сплит-стрелка Marlett: полный lprc (DT_VCENTER). Buffered paint с BPPF_ERASE заливает весь rect
-        // непрозрачным фоном окна — transparentBufferBackground убирает erase и обнуляет DIB.
-        if (splitArrowGlyph)
+        // Сплит-стрелка Marlett и owner-draw текст поверх полупрозрачной кнопки:
+        // transparentBufferBackground убирает BPPF_ERASE и сохраняет фон под глифами.
+        if (splitArrowGlyph || (inOwnerDraw && GetBkMode(hdc) == TRANSPARENT))
         {
-            int splitResult = 0;
+            int transparentResult = 0;
             if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
-                    hdc, lpchText, cchText, lprc, format, splitResult, true)))
-                return splitResult;
+                    hdc, lpchText, cchText, lprc, format, transparentResult, true)))
+                return transparentResult;
         }
 
         int result = 0;
@@ -934,7 +958,10 @@ namespace GlassCore::Button
         if (!orig)
             return DrawTextExW(hdc, lpchText, cchText, lprc, format, lpdtp);
 
-        if (g_buttonSessionStack.empty())
+        const bool inPaintSession = !g_buttonSessionStack.empty();
+        HWND ownerDrawHwnd = nullptr;
+        const bool inOwnerDraw = !inPaintSession && TryGetNativeOwnerDrawButton(hdc, ownerDrawHwnd);
+        if (!inPaintSession && !inOwnerDraw)
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
 
         if (format & DT_CALCRECT)
@@ -944,17 +971,42 @@ namespace GlassCore::Button
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
 
         DebugLog(DBG_NORMAL,
-            L"[GlassCore][Button] Overall_MyDrawTextExW: caller=%p textLen=%d rect=[%d,%d,%d,%d] format=0x%X",
-            callerMod, cchText, lprc->left, lprc->top, lprc->right, lprc->bottom, format);
+            L"[GlassCore][Button] Overall_MyDrawTextExW: caller=%p ownerDraw=%d textLen=%d rect=[%d,%d,%d,%d] format=0x%X",
+            callerMod, inOwnerDraw ? 1 : 0, cchText, lprc->left, lprc->top, lprc->right, lprc->bottom, format);
 
         if (lpdtp)
             return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
 
-        PatBlt(hdc, lprc->left, lprc->top,
-            lprc->right - lprc->left, lprc->bottom - lprc->top, BLACKNESS);
+        bool transparentBg = false;
+        if (inOwnerDraw)
+        {
+            transparentBg = true;
+            if (GetBkMode(hdc) == OPAQUE)
+            {
+                const COLORREF bk = GetBkColor(hdc) & 0xFFFFFFu;
+                const COLORREF sysBtn = ::GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu;
+                const COLORREF sysWin = ::GetSysColor(COLOR_WINDOW) & 0xFFFFFFu;
+                if (bk == sysBtn || bk == sysWin)
+                {
+                    PatBlt(hdc, lprc->left, lprc->top,
+                        lprc->right - lprc->left, lprc->bottom - lprc->top, BLACKNESS);
+                }
+                else if (HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(bk, 255))
+                {
+                    FillRect(hdc, lprc, alphaBrush);
+                    DeleteObject(alphaBrush);
+                }
+            }
+        }
+        else
+        {
+            PatBlt(hdc, lprc->left, lprc->top,
+                lprc->right - lprc->left, lprc->bottom - lprc->top, BLACKNESS);
+        }
 
         int result = 0;
-        if (!FAILED(GlassCore::Text::DrawTextWithAlpha(hdc, lpchText, cchText, lprc, format, result)))
+        if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
+                hdc, lpchText, cchText, lprc, format, result, transparentBg)))
             return result;
 
         return orig(hdc, lpchText, cchText, lprc, format, lpdtp);
@@ -971,18 +1023,41 @@ namespace GlassCore::Button
         if (!orig)
             return ExtTextOutW(hdc, x, y, options, lprect, lpString, c, lpDx);
 
-        if (g_buttonSessionStack.empty())
+        const bool inPaintSession = !g_buttonSessionStack.empty();
+        HWND ownerDrawHwnd = nullptr;
+        const bool inOwnerDraw = !inPaintSession && TryGetNativeOwnerDrawButton(hdc, ownerDrawHwnd);
+        if (!inPaintSession && !inOwnerDraw)
             return orig(hdc, x, y, options, lprect, lpString, c, lpDx);
 
         DebugLog(DBG_NORMAL,
-            L"[GlassCore][Button] Overall_MyExtTextOutW: caller=%p options=0x%X c=%u rect=%p",
-            callerMod, options, c, lprect);
+            L"[GlassCore][Button] Overall_MyExtTextOutW: caller=%p ownerDraw=%d options=0x%X c=%u rect=%p",
+            callerMod, inOwnerDraw ? 1 : 0, options, c, lprect);
 
         if ((options & ETO_OPAQUE) && lprect)
         {
-            PatBlt(hdc, lprect->left, lprect->top,
-                lprect->right - lprect->left, lprect->bottom - lprect->top,
-                BLACKNESS);
+            if (inOwnerDraw)
+            {
+                const COLORREF bk = GetBkColor(hdc) & 0xFFFFFFu;
+                const COLORREF sysBtn = ::GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu;
+                const COLORREF sysWin = ::GetSysColor(COLOR_WINDOW) & 0xFFFFFFu;
+                if (bk == sysBtn || bk == sysWin)
+                {
+                    PatBlt(hdc, lprect->left, lprect->top,
+                        lprect->right - lprect->left, lprect->bottom - lprect->top,
+                        BLACKNESS);
+                }
+                else if (HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(bk, 255))
+                {
+                    FillRect(hdc, lprect, alphaBrush);
+                    DeleteObject(alphaBrush);
+                }
+            }
+            else
+            {
+                PatBlt(hdc, lprect->left, lprect->top,
+                    lprect->right - lprect->left, lprect->bottom - lprect->top,
+                    BLACKNESS);
+            }
 
             if (!c) return TRUE;
 
@@ -995,8 +1070,16 @@ namespace GlassCore::Button
                 callerMod, c);
 
             int result = 0;
-            if (!FAILED(GlassCore::Text::DrawTextWithAlpha(hdc, lpString, c, &rc, flags, result)))
+            if (!FAILED(GlassCore::Text::DrawTextWithAlpha(
+                    hdc, lpString, c, &rc, flags, result, inOwnerDraw)))
                 return result;
+        }
+        else if (inOwnerDraw && c > 0 && lpString
+            && !(GetTextAlign(hdc) & TA_UPDATECP) && !(options & ETO_PDY))
+        {
+            if (SUCCEEDED(GlassCore::Text::ExtTextOutWithAlpha(
+                    hdc, x, y, options, lprect, lpString, c, lpDx, orig)))
+                return TRUE;
         }
 
         return orig(hdc, x, y, options, lprect, lpString, c, lpDx);
@@ -1012,14 +1095,41 @@ namespace GlassCore::Button
         if (!orig)
             return FillRect(hdc, lprc, hbr);
 
-        if (g_buttonSessionStack.empty())
+        const bool inPaintSession = !g_buttonSessionStack.empty();
+        HWND ownerDrawHwnd = nullptr;
+        const bool inOwnerDraw = !inPaintSession && TryGetNativeOwnerDrawButton(hdc, ownerDrawHwnd);
+        if (!inPaintSession && !inOwnerDraw)
             return orig(hdc, lprc, hbr);
 
         if (lprc && hbr)
         {
             // Сравнение по RGB (LOGBRUSH), а не по HBRUSH: у системных кистей дескрипторы нестабильны.
-            const COLORREF sysBtn = ::GetSysColor(COLOR_BTNFACE);
-            const COLORREF sysWin = ::GetSysColor(COLOR_WINDOW);
+            const COLORREF sysBtn = ::GetSysColor(COLOR_BTNFACE) & 0xFFFFFFu;
+            const COLORREF sysWin = ::GetSysColor(COLOR_WINDOW) & 0xFFFFFFu;
+            if (inOwnerDraw)
+            {
+                COLORREF rgb = 0;
+                if (TryResolveSolidFillBrushColor(hbr, rgb))
+                {
+                    if (rgb == sysBtn || rgb == sysWin)
+                    {
+                        PatBlt(hdc,
+                            lprc->left, lprc->top,
+                            lprc->right - lprc->left, lprc->bottom - lprc->top,
+                            BLACKNESS);
+                        return TRUE;
+                    }
+                    HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(rgb, 255);
+                    if (alphaBrush)
+                    {
+                        BOOL res = orig(hdc, lprc, alphaBrush);
+                        DeleteObject(alphaBrush);
+                        return res;
+                    }
+                }
+                return orig(hdc, lprc, hbr);
+            }
+
             bool isSysBg = false;
             if (hbr == static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)))
                 isSysBg = true;
@@ -1027,7 +1137,7 @@ namespace GlassCore::Button
             {
                 LOGBRUSH lb{};
                 if (GetObjectW(hbr, sizeof(lb), &lb) == sizeof(lb) && lb.lbStyle == BS_SOLID)
-                    isSysBg = (lb.lbColor == sysBtn || lb.lbColor == sysWin);
+                    isSysBg = ((lb.lbColor & 0xFFFFFFu) == sysBtn || (lb.lbColor & 0xFFFFFFu) == sysWin);
             }
 
             if (isSysBg)
@@ -1041,9 +1151,9 @@ namespace GlassCore::Button
 
             // Прочие кисти — рисуем через alpha-совместимую кисть
             LOGBRUSH lb{};
-            if (GetObject(hbr, sizeof(lb), &lb) && lb.lbStyle == BS_SOLID && lb.lbColor != 0)
+            if (GetObject(hbr, sizeof(lb), &lb) && lb.lbStyle == BS_SOLID && (lb.lbColor & 0xFFFFFFu) != 0)
             {
-                HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor, 255);
+                HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor & 0xFFFFFFu, 255);
                 if (alphaBrush)
                 {
                     BOOL res = orig(hdc, lprc, alphaBrush);
@@ -1235,6 +1345,48 @@ namespace GlassCore::Button
         EnableHooksOnModule(mod, OHK_DELPHI_BITBTN_THEME + index, false);
     }
 
+    static constexpr std::array<size_t, 4> kOwnerDrawButtonGdiHooks{
+        OHK_FILLRECT, OHK_DRAWTEXT, OHK_DRAWTEXTEX, OHK_EXTTEXTOUT
+    };
+
+    bool AcquireOwnerDrawButtonGdiHooks(HMODULE mod, std::array<bool, 4>& acquired) noexcept
+    {
+        acquired.fill(false);
+        if (!mod || g_shutdown.load(std::memory_order_acquire))
+            return false;
+        auto lock = g_overallLock.lock_exclusive();
+        auto it = g_overallMap.find(mod);
+        if (it == g_overallMap.end())
+        {
+            auto [ins, inserted] = g_overallMap.emplace(
+                std::piecewise_construct, std::forward_as_tuple(mod),
+                std::forward_as_tuple(g_overallHookDep, mod));
+            it = ins;
+            it->second.CacheHookData();
+        }
+        bool any = false;
+        for (size_t i = 0; i < kOwnerDrawButtonGdiHooks.size(); ++i)
+        {
+            const size_t hookIndex = kOwnerDrawButtonGdiHooks[i];
+            const int before = it->second.GetRef(hookIndex);
+            it->second.EnableHook(hookIndex, true);
+            acquired[i] = it->second.GetRef(hookIndex) > before;
+            any = any || acquired[i];
+        }
+        return any;
+    }
+
+    void ReleaseOwnerDrawButtonGdiHooks(HMODULE mod, const std::array<bool, 4>& acquired) noexcept
+    {
+        if (!mod)
+            return;
+        for (size_t i = 0; i < kOwnerDrawButtonGdiHooks.size(); ++i)
+        {
+            if (acquired[i])
+                EnableHooksOnModule(mod, kOwnerDrawButtonGdiHooks[i], false);
+        }
+    }
+
     bool IsButtonHookShutdown() noexcept { return g_shutdown.load(std::memory_order_acquire); }
 
     decltype(&DrawThemeBackground) GetDelphiBitBtnThemeOriginal(HMODULE mod) noexcept
@@ -1329,18 +1481,73 @@ namespace GlassCore::Button
         PopButtonPaintSession(hWnd, L"ReleaseDC");
     }
 
+    [[nodiscard]] static bool ClearGroupBoxBeginPaintBackground(
+        HWND hWnd, HDC hdc, LPPAINTSTRUCT ps) noexcept
+    {
+        const int saved = SaveDC(hdc);
+        if (!saved)
+            return false;
+
+        const LONG style = GetWindowLongW(hWnd, GWL_STYLE);
+        if (!(style & WS_CLIPSIBLINGS))
+        {
+            HWND parent = GetParent(hWnd);
+            RECT selfScreen{};
+            if (parent && GetWindowRect(hWnd, &selfScreen))
+            {
+                for (HWND sib = GetWindow(parent, GW_CHILD); sib; sib = GetWindow(sib, GW_HWNDNEXT))
+                {
+                    if (sib == hWnd || !IsWindowVisible(sib))
+                        continue;
+                    RECT sibScreen{};
+                    if (!GetWindowRect(sib, &sibScreen))
+                        continue;
+                    // Sibling enclosing the groupbox acts as background/container, not an inner control.
+                    if (sibScreen.left <= selfScreen.left && sibScreen.top <= selfScreen.top
+                        && sibScreen.right >= selfScreen.right && sibScreen.bottom >= selfScreen.bottom)
+                        continue;
+                    RECT overlap{};
+                    if (!IntersectRect(&overlap, &selfScreen, &sibScreen))
+                        continue;
+                    MapWindowPoints(HWND_DESKTOP, hWnd, reinterpret_cast<LPPOINT>(&overlap), 2);
+                    if (overlap.left > overlap.right) std::swap(overlap.left, overlap.right);
+                    if (overlap.top > overlap.bottom) std::swap(overlap.top, overlap.bottom);
+                    ExcludeClipRect(hdc, overlap.left, overlap.top, overlap.right, overlap.bottom);
+                }
+            }
+        }
+
+        const BOOL cleared = PatBlt(hdc,
+            ps->rcPaint.left, ps->rcPaint.top,
+            ps->rcPaint.right - ps->rcPaint.left,
+            ps->rcPaint.bottom - ps->rcPaint.top,
+            BLACKNESS);
+        RestoreDC(hdc, saved);
+        return cleared != FALSE;
+    }
+
     // BWM WndList: erase=true для WinForms .BUTTON → PatBlt по rcPaint после BeginPaint.
+    // Для нативного BS_GROUPBOX (в том числе ATL:BUTTON) внутри WS_CLIPCHILDREN-контейнера
+    // comctl32 не стирает фон сам: очищаем rcPaint, исключая перекрывающих видимых соседей.
     [[nodiscard]] static bool OnWinFormsButtonAfterBeginPaint(
         HWND hWnd, HDC hdc, LPPAINTSTRUCT ps, HMODULE /*callerMod*/) noexcept
     {
         if (g_shutdown.load(std::memory_order_acquire))
             return false;
 
-        using namespace GlassShared;
-        if (GlassGetWindowKind(hWnd) != GlassControlKind::WinForms_Button)
+        if (!hdc || !ps || IsRectEmpty(&ps->rcPaint))
             return false;
 
-        if (!hdc || !ps || IsRectEmpty(&ps->rcPaint))
+        using namespace GlassShared;
+        const auto kind = GlassGetWindowKind(hWnd);
+        if (kind == GlassControlKind::Button)
+        {
+            if ((GetWindowLongW(hWnd, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX)
+                return false;
+            return ClearGroupBoxBeginPaintBackground(hWnd, hdc, ps);
+        }
+
+        if (kind != GlassControlKind::WinForms_Button)
             return false;
 
         PatBlt(hdc,

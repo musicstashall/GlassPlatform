@@ -68,6 +68,7 @@ namespace GlassCore::DelphiListBox
             bool colorList;
             bool checkList;
             bool plainList{};
+            bool nativeList{};
             bool selected{};
             // Keep the supplied full-row brush colour in this draw only.
             // A black text DC alone may be Root's COLOR_WINDOW mapping.
@@ -109,6 +110,24 @@ namespace GlassCore::DelphiListBox
             if (s.combo && !s.field && !comboRowFill) return nullptr;
             return dc && dc == s.dc ? &s : nullptr;
         }
+        bool TryResolveSolidBrushColor(HBRUSH brush, COLORREF& outRgb) noexcept
+        {
+            if (!brush)
+                return false;
+            const ULONG_PTR raw = reinterpret_cast<ULONG_PTR>(brush);
+            if (raw > 0 && raw <= static_cast<ULONG_PTR>(COLOR_MENUBAR + 1))
+            {
+                outRgb = GetSysColor(static_cast<int>(raw - 1)) & 0xFFFFFFu;
+                return true;
+            }
+            LOGBRUSH lb{};
+            if (GetObjectW(brush, sizeof(lb), &lb) == sizeof(lb) && lb.lbStyle == BS_SOLID)
+            {
+                outRgb = lb.lbColor & 0xFFFFFFu;
+                return true;
+            }
+            return false;
+        }
         bool SystemBackground(COLORREF c) noexcept
         {
             c &= 0xFFFFFFu;
@@ -125,7 +144,7 @@ namespace GlassCore::DelphiListBox
         }
         void RememberRowBackground(const Session& s, const RECT& r, COLORREF color, int result) noexcept
         {
-            if (result && s.plainList && EqualRect(&r, &s.item)
+            if (result && (s.plainList || s.nativeList) && EqualRect(&r, &s.item)
                 && !g_stack.empty() && g_stack.back().serial == s.serial)
                 g_stack.back().rowBackground = color & 0xFFFFFFu;
         }
@@ -628,8 +647,8 @@ namespace GlassCore::DelphiListBox
             if (!IntersectRect(&clipped, r, &s.bounds)) return orig(dc, r, brush);
             // Do not change a call crossing the item boundary.
             if (!EqualRect(&clipped, r)) return orig(dc, r, brush);
-            LOGBRUSH lb{};
-            if (GetObjectW(brush, sizeof(lb), &lb) != sizeof(lb) || lb.lbStyle != BS_SOLID)
+            COLORREF brushColor = 0;
+            if (!TryResolveSolidBrushColor(brush, brushColor))
                 return orig(dc, r, brush);
             if (s.combo && !s.field)
             {
@@ -638,7 +657,7 @@ namespace GlassCore::DelphiListBox
                 // their RGB/A255, including white, black and system colours.
                 g_inHook = true;
                 auto guard = wil::scope_exit([]() noexcept { g_inHook = false; });
-                if (!s.selected && EqualRect(r, &s.item) && SystemBackground(lb.lbColor))
+                if (!s.selected && EqualRect(r, &s.item) && SystemBackground(brushColor))
                 {
                     SetLastError(entryError);
                     const int result = orig(dc, r, brush);
@@ -655,7 +674,7 @@ namespace GlassCore::DelphiListBox
                     return result;
                 }
                 wil::unique_hbrush opaque{
-                    Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor, 255) };
+                    Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(brushColor, 255) };
                 SetLastError(entryError);
                 const int result = opaque ? orig(dc, r, opaque.get()) : orig(dc, r, brush);
                 const DWORD error = GetLastError();
@@ -680,14 +699,14 @@ namespace GlassCore::DelphiListBox
                     && fieldArea > 0 && fillArea * 2 >= fieldArea;
                 g_inHook = true;
                 auto guard = wil::scope_exit([]() noexcept { g_inHook = false; });
-                if (SystemBackground(lb.lbColor) && fieldBackground)
+                if (SystemBackground(brushColor) && fieldBackground)
                 {
                     const BOOL cleared = PatBlt(dc, r->left, r->top,
                         r->right - r->left, r->bottom - r->top, BLACKNESS);
                     return cleared ? 1 : orig(dc, r, brush);
                 }
                 wil::unique_hbrush opaque{
-                    Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor, 255) };
+                    Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(brushColor, 255) };
                 const int result = opaque ? orig(dc, r, opaque.get()) : orig(dc, r, brush);
                 return result;
             }
@@ -696,19 +715,19 @@ namespace GlassCore::DelphiListBox
             // Do not infer or alter checkbox geometry or clipping here.
             g_inHook = true;
             auto guard = wil::scope_exit([]() noexcept { g_inHook = false; });
-            if (!sample && SystemBackground(lb.lbColor))
+            if (!sample && SystemBackground(brushColor))
             {
                 const BOOL cleared = PatBlt(dc, r->left, r->top, r->right-r->left, r->bottom-r->top, BLACKNESS);
                 const int result = cleared ? 1 : orig(dc, r, brush);
-                RememberRowBackground(s, *r, lb.lbColor, result);
+                RememberRowBackground(s, *r, brushColor, result);
                 return result;
             }
             // A full row is a proven background. Smaller application graphics
             // keep their existing A255, even in an unselected TListBox row.
-            const BYTE opacity = EqualRect(r, &s.item) ? BackgroundAlpha(s, lb.lbColor) : 255;
-            wil::unique_hbrush alpha{ Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor, opacity) };
+            const BYTE opacity = EqualRect(r, &s.item) ? BackgroundAlpha(s, brushColor) : 255;
+            wil::unique_hbrush alpha{ Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(brushColor, opacity) };
             const int result = alpha ? orig(dc, r, alpha.get()) : orig(dc, r, brush);
-            RememberRowBackground(s, *r, lb.lbColor, result);
+            RememberRowBackground(s, *r, brushColor, result);
             return result;
         }
         BOOL WINAPI MyExtText(HDC dc, int x, int y, UINT options, const RECT* rect,
@@ -749,7 +768,7 @@ namespace GlassCore::DelphiListBox
                 const COLORREF bk = GetBkColor(dc);
                 // Keep the old mapped-black fallback unless this row actually
                 // supplied a black full-row brush. No HWND/global colour cache.
-                const bool confirmedBlack = s.plainList && s.rowBackground == 0;
+                const bool confirmedBlack = (s.plainList || s.nativeList) && s.rowBackground == 0;
                 if (((bk & 0xFFFFFFu) == 0 && !confirmedBlack) || SystemBackground(bk))
                 {
                     if (!PatBlt(dc, rect->left, rect->top, rect->right-rect->left, rect->bottom-rect->top, BLACKNESS))
@@ -800,10 +819,12 @@ namespace GlassCore::DelphiListBox
             g_inHook = true;
             auto guard = wil::scope_exit([]() noexcept { g_inHook = false; });
             int result = 0;
-            // Exact TListBox already painted its row (A100 or selection A255).
+            // Exact TListBox already painted its row (A100 or selection A255);
+            // native owner-draw listboxes may also draw transparent text over a painted row.
             // Do not let the text buffer's BPPF_ERASE replace that background.
+            const bool transparentBg = s.plainList || (s.nativeList && GetBkMode(dc) == TRANSPARENT);
             if (SUCCEEDED(GlassCore::Text::DrawTextWithAlpha(
-                    dc, text, count, rect, format, result, s.plainList))) return result;
+                    dc, text, count, rect, format, result, transparentBg))) return result;
             return orig(dc, text, count, rect, format);
         }
     }
@@ -856,9 +877,11 @@ namespace GlassCore::DelphiListBox
         const bool comboRow = combo && !comboField && _wcsicmp(cls, L"TColorBox") == 0
             && dis->itemID != static_cast<UINT>(-1)
             && (dis->itemAction & (ODA_DRAWENTIRE | ODA_SELECT)) != 0;
+        const bool nativeList = list && (_wcsicmp(cls, L"ListBox") == 0
+            || _wcsicmp(cls, L"ATL:LISTBOX") == 0);
         if (list)
         {
-            if (!color && !check && _wcsicmp(cls, L"TListBox") != 0
+            if (!color && !check && !nativeList && _wcsicmp(cls, L"TListBox") != 0
                 && _wcsicmp(cls, L"TFileListBox") != 0
                 && _wcsicmp(cls, L"TDirectoryListBox") != 0) return false;
             if (GlassShared::GlassGetWindowKind(dis->hwndItem) != GlassShared::GlassControlKind::ListBox)
@@ -886,12 +909,13 @@ namespace GlassCore::DelphiListBox
                 GlassCore::Settings::QueryIconBackgroundColorRemovalContext(
                     { L"Root", L"Control", L"ComboBox" }, g_iconRemoval);
         }
-        if (list)
+        if (list && !nativeList)
             GlassCore::DelphiBackground::ClearObservedListTail(dis->hwndItem, dis);
         HMODULE mod = GlassCore::ModuleHandler::g_entryPointModule;
         if (!mod) return false;
         Session s{dis->hwndItem, dis->hDC, dis->rcItem, color, check};
         s.plainList = list && _wcsicmp(cls, L"TListBox") == 0;
+        s.nativeList = nativeList;
         s.selected = (dis->itemState & ODS_SELECTED) != 0;
         s.combo = combo;
         s.field = comboField;

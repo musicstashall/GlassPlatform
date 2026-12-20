@@ -59,6 +59,12 @@ namespace WndCompat
             g_listBoxWindows.clear();
         }
         for (HWND h : copy)
+        {
+            if (!IsWindow(h))
+                continue;
+            WndCompat::UnregisterTextGlowClientWithGlassCore(h);
             GlassShared::GlassUnmarkWindow(h);
+            InvalidateRect(h, nullptr, TRUE);
+        }
     }
 }
