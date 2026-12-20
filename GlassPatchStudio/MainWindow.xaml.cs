@@ -17,7 +17,8 @@ public sealed partial class MainWindow : Window
 
     private static readonly UIntPtr ActivateSubclassId = new(0x4750_5341); // GPSA
 
-    private readonly Dictionary<string, Page> _pages = new();
+    /// <summary>Текущая страница Frame (навигация только Type-based, как в GlassSettings).</summary>
+    private string? _currentTag;
 
     private bool _msgSubclassInstalled;
     private Win32WindowSubclass.Proc? _msgProc;
@@ -86,21 +87,18 @@ public sealed partial class MainWindow : Window
 
     private void NavigateTo(string tag)
     {
-        if (!_pages.TryGetValue(tag, out var page))
+        if (!string.Equals(_currentTag, tag, StringComparison.Ordinal))
         {
-            page = tag switch
+            _currentTag = tag;
+            var pageType = tag switch
             {
-                "analyze" => new AnalyzePage(),
-                "catalog" => new CatalogPage(),
-                _ => new PatchesPage(),
+                "analyze" => typeof(AnalyzePage),
+                "catalog" => typeof(CatalogPage),
+                _ => typeof(PatchesPage),
             };
-            _pages[tag] = page;
-        }
-
-        if (!ReferenceEquals(PageHost.Content, page))
-        {
-            // SuppressNavigationTransitionInfo — как в GlassSettings (без анимации перехода).
-            PageHost.Navigate(page, null, new SuppressNavigationTransitionInfo());
+            // WinUI Frame навигирует только по Type (как GlassSettings NavFrame);
+            // экземпляры кэшируются страницами через NavigationCacheMode.Required.
+            PageHost.Navigate(pageType, null, new SuppressNavigationTransitionInfo());
         }
 
         foreach (var item in NavView.MenuItems.OfType<NavigationViewItem>())
@@ -109,14 +107,8 @@ public sealed partial class MainWindow : Window
 
     private void OnRuleDraftRequested(string draftJson)
     {
-        if (!_pages.TryGetValue("patches", out var page))
-        {
-            page = new PatchesPage();
-            _pages["patches"] = page;
-        }
-
-        if (page is PatchesPage patches)
-            patches.InsertDraft(draftJson);
         NavigateTo("patches");
+        if (PageHost.Content is PatchesPage patches)
+            patches.InsertDraft(draftJson);
     }
 }

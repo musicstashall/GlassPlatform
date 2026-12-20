@@ -18,6 +18,9 @@ public sealed partial class AnalyzePage : Page
     public AnalyzePage()
     {
         InitializeComponent();
+        // Кэш экземпляра: таймер жизни цели и ссылка на HUD не пересоздаются
+        // при каждом показе страницы.
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         // HUD — отдельное окно, переживает переключение страниц; Unloaded не закрываем.
         Loaded += (_, _) => StartSession();
     }

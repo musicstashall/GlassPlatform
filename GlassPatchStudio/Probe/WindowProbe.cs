@@ -208,8 +208,10 @@ internal static class WindowProbe
     {
         try
         {
+            // MainModule?.FileName — путь образа (паттерн RunningProcessCatalog в GlassSettings);
+            // бросает при недоступном/чужой битности процессе — тогда "?".
             using var p = Process.GetProcessById((int)pid);
-            return p.ProcessPath ?? "?";
+            return p.MainModule?.FileName ?? "?";
         }
         catch
         {

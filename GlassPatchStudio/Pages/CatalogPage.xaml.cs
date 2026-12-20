@@ -8,5 +8,6 @@ public sealed partial class CatalogPage : Page
     public CatalogPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
     }
 }

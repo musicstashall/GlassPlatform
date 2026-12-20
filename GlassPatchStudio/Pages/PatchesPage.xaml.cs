@@ -19,6 +19,9 @@ public sealed partial class PatchesPage : Page
     public PatchesPage()
     {
         InitializeComponent();
+        // Frame создаёт страницу по Type: кэш экземпляра сохраняет текст редактора
+        // и выбранный файл при переключении страниц.
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Required;
         Loaded += (_, _) => Refresh();
     }
 

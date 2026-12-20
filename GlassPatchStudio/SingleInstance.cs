@@ -106,7 +106,9 @@ internal static class SingleInstance
                 return true;
             if (!IsWindowVisible(hwnd) && !IsIconic(hwnd))
                 return true;
-            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            // Внимание: внутри этой лямбды `_` — параметр (IntPtr), а не discard:
+            // присваивать сюда нельзя (CS0266).
+            GetWindowThreadProcessId(hwnd, out var pid);
             try
             {
                 using var proc = Process.GetProcessById((int)pid);
