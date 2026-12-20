@@ -2,6 +2,7 @@ namespace GlassPatchStudio.Pages;
 
 using GlassPatchStudio.Core;
 using GlassPatchStudio.Probe;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 

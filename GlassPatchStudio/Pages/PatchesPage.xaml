@@ -41,7 +41,8 @@
                 TextWrapping="NoWrap"
                 FontFamily="Consolas"
                 IsSpellCheckEnabled="False"
-                IsVerticalScrollBarVisible="True" />
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                ScrollViewer.HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8">

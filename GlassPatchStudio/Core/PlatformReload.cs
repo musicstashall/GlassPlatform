@@ -25,7 +25,7 @@ public static class PlatformReload
     public static bool IsGlassPlatformRunning(string mutexName)
     {
         // SYNCHRONIZE; bInheritHandle — BOOL (4 байта), не C# bool/I1 (на x86 иначе AV).
-        var h = OpenMutex(Syncronize, inheritHandle: false, mutexName);
+        var h = OpenMutex(Syncronize, bInheritHandle: false, mutexName);
         if (h == IntPtr.Zero)
             return false;
         CloseHandle(h);
