@@ -142,11 +142,17 @@ namespace GlassCore::TextGlow
             if (!hWnd || !IsWindow(hWnd))
                 return;
 
+            const bool isAtlPopupListBox = IsWindowClassHwnd(hWnd, L"ATL:LISTBOX")
+                && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0;
+
             if (IsWindowClassHwnd(hWnd, L"DropDown")
                 || IsWindowClassHwnd(hWnd, L"ViewControlClass")
                 || IsWindowClassHwnd(hWnd, L"ComboLBox")
+                || IsWindowClassHwnd(hWnd, L"ATL:ComboLBox")
+                || isAtlPopupListBox
                 || IsWindowClassHwnd(hWnd, L"ListviewPopup")
                 || IsWindowClassHwnd(hWnd, L"tooltips_class32")
+                || IsWindowClassHwnd(hWnd, L"ATL:tooltips_class32")
                 || IsWindowClassHwnd(hWnd, L"MicrosoftWindowsTooltip"))
             {
                 RegisterTextGlowPopupClient(hWnd, TextGlowSpreadCategory::Minimal);

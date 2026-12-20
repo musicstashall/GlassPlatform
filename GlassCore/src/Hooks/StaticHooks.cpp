@@ -208,7 +208,7 @@ namespace GlassCore::StaticControl
         const bool winHasTheme = (GetWindowTheme(hWnd) != nullptr);
         const bool staticUxThemed = Shared::WinApiUtils::IsThemed(hWnd, L"Static")
             || (BaseNameEq(base, L"COMCTL32.dll") && winHasTheme);
-        const bool nativeStaticClass = StrEq(cls, L"Static");
+        const bool nativeStaticClass = StrEq(cls, L"Static") || StrEq(cls, L"ATL:STATIC");
 
         if (nativeStaticClass && BaseNameEq(base, L"USER32.dll") && !winHasTheme)
         {

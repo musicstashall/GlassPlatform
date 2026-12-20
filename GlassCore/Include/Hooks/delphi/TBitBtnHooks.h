@@ -11,6 +11,7 @@ namespace GlassCore::Button
 #endif
     bool BeginDelphiBitBtnOwnerDraw(HWND parent, const DRAWITEMSTRUCT* dis) noexcept;
     void EndDelphiBitBtnOwnerDraw() noexcept;
+    bool TryGetNativeOwnerDrawButton(HDC dc, HWND& outHwnd) noexcept;
     void ClearDelphiBitBtnDraw() noexcept;
     bool TryDelphiBitBtnThemeBgDetour(decltype(&DrawThemeBackground) orig,
         HTHEME theme, HDC dc, int part, int state, LPCRECT rect, LPCRECT clip,

@@ -354,6 +354,107 @@ void MarshalApplyRootBackdropReapplyForHwnd(HWND hRoot) noexcept
 }
 } // namespace WndCompat
 
+static void RestoreDetachedChildGroupBoxes(HWND hParent) noexcept
+{
+    if (!hParent || !IsWindow(hParent))
+        return;
+    if (GetWindowThreadProcessId(hParent, nullptr) != GetCurrentThreadId())
+        return;
+
+    for (HWND child = GetWindow(hParent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        if (!IsWindowVisible(child))
+            continue;
+        if (!WndCompat::IsWindowClass(child, L"Button")
+            && !WndCompat::IsWindowClass(child, L"ATL:BUTTON"))
+            continue;
+        if ((GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK) != BS_GROUPBOX)
+            continue;
+
+        RECT selfScreen{};
+        RECT client{};
+        if (!GetWindowRect(child, &selfScreen) || !GetClientRect(child, &client) || IsRectEmpty(&client))
+            continue;
+
+        HDC hdc = GetDC(child);
+        if (!hdc)
+            continue;
+        const int saved = SaveDC(hdc);
+        if (!saved)
+        {
+            ReleaseDC(child, hdc);
+            continue;
+        }
+
+        if (!(GetWindowLongW(child, GWL_STYLE) & WS_CLIPSIBLINGS))
+        {
+            for (HWND sib = GetWindow(hParent, GW_CHILD); sib; sib = GetWindow(sib, GW_HWNDNEXT))
+            {
+                if (sib == child || !IsWindowVisible(sib))
+                    continue;
+                RECT sibScreen{};
+                if (!GetWindowRect(sib, &sibScreen))
+                    continue;
+                if (sibScreen.left <= selfScreen.left && sibScreen.top <= selfScreen.top
+                    && sibScreen.right >= selfScreen.right && sibScreen.bottom >= selfScreen.bottom)
+                    continue;
+                RECT overlap{};
+                if (!IntersectRect(&overlap, &selfScreen, &sibScreen))
+                    continue;
+                MapWindowPoints(HWND_DESKTOP, child, reinterpret_cast<LPPOINT>(&overlap), 2);
+                if (overlap.left > overlap.right) std::swap(overlap.left, overlap.right);
+                if (overlap.top > overlap.bottom) std::swap(overlap.top, overlap.bottom);
+                ExcludeClipRect(hdc, overlap.left, overlap.top, overlap.right, overlap.bottom);
+            }
+        }
+
+        if (HBRUSH hbr = reinterpret_cast<HBRUSH>(SendMessageW(
+                hParent, WM_CTLCOLORSTATIC,
+                reinterpret_cast<WPARAM>(hdc), reinterpret_cast<LPARAM>(child))))
+        {
+            FillRect(hdc, &client, hbr);
+        }
+
+        RestoreDC(hdc, saved);
+        ReleaseDC(child, hdc);
+    }
+}
+
+static BOOL CALLBACK RestoreDetachedAnimateChildProc(HWND child, LPARAM /*lParam*/) noexcept
+{
+    if (!child || !IsWindow(child))
+        return TRUE;
+    if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId())
+        return TRUE;
+    if (!WndCompat::IsWindowClass(child, L"SysAnimate32")
+        && !WndCompat::IsWindowClass(child, L"ATL:SysAnimate32"))
+        return TRUE;
+
+    PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+    PostMessageW(child, WM_THEMECHANGED, 0, 0);
+    if (IsWindowVisible(child))
+    {
+        // SysAnimate32 (ACS_TRANSPARENT) после остановки не сбрасывает чёрный фон
+        // по одному InvalidateRect; цикл скрытия/показа без активации восстанавливает отрисовку.
+        constexpr UINT kSwpFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+            | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        SetWindowPos(child, nullptr, 0, 0, 0, 0, kSwpFlags | SWP_HIDEWINDOW);
+        SetWindowPos(child, nullptr, 0, 0, 0, 0, kSwpFlags | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        RedrawWindow(child, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ERASENOW | RDW_UPDATENOW);
+    }
+    return TRUE;
+}
+
+static void RestoreDetachedChildAnimateControls(HWND hParent) noexcept
+{
+    if (!hParent || !IsWindow(hParent))
+        return;
+    if (GetWindowThreadProcessId(hParent, nullptr) != GetCurrentThreadId())
+        return;
+    EnumChildWindows(hParent, RestoreDetachedAnimateChildProc, 0);
+}
+
 static LRESULT RootHandleDetachRootMessage(
     HWND hWnd,
     SUBCLASSPROC selfProc,
@@ -369,6 +470,8 @@ static LRESULT RootHandleDetachRootMessage(
     GlassShared::GlassClearComctlScrollHost(hWnd);
     DebugLog(L"[WndCompat][Root] WM_GLASS_DETACH_ROOT: субкласс снят hwnd=0x%p", hWnd);
 
+    RestoreDetachedChildGroupBoxes(hWnd);
+    RestoreDetachedChildAnimateControls(hWnd);
     if (GetAncestor(hWnd, GA_ROOT) == hWnd)
     {
         const UINT redrawFlags =
@@ -376,6 +479,10 @@ static LRESULT RootHandleDetachRootMessage(
             | (Shared::RootBackdropPolicy::ShouldPreserveWin10ExplorerChromeForOpenGlass(hWnd)
                 ? 0u : RDW_FRAME);
         RedrawWindow(hWnd, nullptr, nullptr, redrawFlags);
+    }
+    else
+    {
+        RedrawWindow(hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
     return 0;
@@ -502,7 +609,9 @@ namespace WndCompat::Root::ExplorerBridge
     {
         if (!rootClassName || !rootClassName[0])
             return false;
-        if (_wcsicmp(rootClassName, L"ComboBoxEx32") == 0)
+        if (_wcsicmp(rootClassName, L"ComboBoxEx32") == 0
+            || _wcsicmp(rootClassName, L"SysIPAddress32") == 0
+            || _wcsicmp(rootClassName, L"ATL:SysIPAddress32") == 0)
             return false;
         return true;
     }
@@ -1144,8 +1253,31 @@ namespace
                 if (isGaRoot || isShellDocObject)*/
                 {
                     HDC hdc = reinterpret_cast<HDC>(wParam);
+                    if (!hdc)
+                        break;
                     RECT clipRect{};
-                    GetClipBox(hdc, &clipRect);
+                    if (GetClipBox(hdc, &clipRect) == ERROR || IsRectEmpty(&clipRect))
+                        return 1;
+                    // У дочерних окон с CS_PARENTDC / DCX_PARENTCLIP (например, суперклассов
+                    // EDIT/BUTTON/STATIC) clip box DC равен клиенту родителя в координатах
+                    // дочернего окна. Ограничиваем заливку клиентской областью самого окна,
+                    // иначе PatBlt стирает соседние контролы на странице.
+                    if ((GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+                    {
+                        RECT clientRect{};
+                        POINT winOrg{};
+                        POINT vpOrg{};
+                        if (GetClientRect(hWnd, &clientRect)
+                            && GetMapMode(hdc) == MM_TEXT
+                            && GetWindowOrgEx(hdc, &winOrg) && winOrg.x == 0 && winOrg.y == 0
+                            && GetViewportOrgEx(hdc, &vpOrg) && vpOrg.x == 0 && vpOrg.y == 0)
+                        {
+                            RECT clamped{};
+                            if (!IntersectRect(&clamped, &clipRect, &clientRect) || IsRectEmpty(&clamped))
+                                return 1;
+                            clipRect = clamped;
+                        }
+                    }
                     // Узкое исключение header язычков таба: корень без WS_CLIPCHILDREN
                     // накрывал таб чёрным после его paint (perfmon). Pane/тело чернятся.
                     const int savedDc = SaveDC(hdc);
@@ -1420,11 +1552,14 @@ namespace
                 }
             }
 #endif
-            // Не меняем VCL WM_DRAWITEM: на время DefSubclassProc передаём
+            // Не меняем VCL/owner-draw WM_DRAWITEM: на время DefSubclassProc передаём
             // GlassCore именно DRAWITEMSTRUCT.hDC и затем закрываем сессию.
-            if (dis->CtlType == ODT_BUTTON && dis->hwndItem
+            const bool buttonOwnerDraw = dis->CtlType == ODT_BUTTON && dis->hwndItem
                 && GetParent(dis->hwndItem) == hWnd
-                && WndCompat::IsWindowClass(dis->hwndItem, L"TBitBtn"))
+                && (WndCompat::IsWindowClass(dis->hwndItem, L"TBitBtn")
+                    || WndCompat::IsWindowClass(dis->hwndItem, L"Button")
+                    || WndCompat::IsWindowClass(dis->hwndItem, L"ATL:BUTTON"));
+            if (buttonOwnerDraw)
             {
                 using BeginFn = BOOL (WINAPI*)(HWND, const DRAWITEMSTRUCT*) noexcept;
                 using EndFn = void (WINAPI*)() noexcept;
@@ -1437,15 +1572,17 @@ namespace
                     return DefSubclassProc(hWnd, uMsg, wParam, lParam);
                 }
             }
-            // VCL рисует строку в HDC из DRAWITEMSTRUCT. Production сессия
-            // обрабатывает только этот DC.
+            // VCL и нативные owner-draw списки рисуют строку в HDC из DRAWITEMSTRUCT.
+            // Production сессия обрабатывает только этот DC.
             const bool listOwnerDraw = dis->CtlType == ODT_LISTBOX && dis->hwndItem
                 && GetParent(dis->hwndItem) == hWnd
                 && (WndCompat::IsWindowClass(dis->hwndItem, L"TListBox")
                     || WndCompat::IsWindowClass(dis->hwndItem, L"TCheckListBox")
                     || WndCompat::IsWindowClass(dis->hwndItem, L"TColorListBox")
                     || WndCompat::IsWindowClass(dis->hwndItem, L"TFileListBox")
-                    || WndCompat::IsWindowClass(dis->hwndItem, L"TDirectoryListBox"));
+                    || WndCompat::IsWindowClass(dis->hwndItem, L"TDirectoryListBox")
+                    || WndCompat::IsWindowClass(dis->hwndItem, L"ListBox")
+                    || WndCompat::IsWindowClass(dis->hwndItem, L"ATL:LISTBOX"));
             // VCL combo fields that draw their item themselves. TComboBox is not
             // here: its field text already goes through the child Edit path.
             const bool comboOwnerDraw = dis->CtlType == ODT_COMBOBOX && dis->hwndItem
@@ -2086,6 +2223,14 @@ namespace WndCompat
                 RedrawWindow(hRoot, nullptr, nullptr, redrawFlags);
             }
         }
+        else if (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full
+            && GlassShared::GlassIsBackdropAllowedForHwnd(hRoot)
+            && (_wcsicmp(rootClassName, L"SysIPAddress32") == 0
+                || _wcsicmp(rootClassName, L"ATL:SysIPAddress32") == 0))
+        {
+            // При позднем attach уже созданные дочерние Edit должны заново запросить WM_CTLCOLOR*.
+            RedrawWindow(hRoot, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        }
 
         DebugLog(std::format(
             L"[WndCompat][Root] Root_Attach: subclassed 0x{:X} class=\"{}\"",
@@ -2194,6 +2339,17 @@ namespace WndCompat
         unsigned crossOk = 0;
         unsigned removeFail = 0;
 
+        struct DetachedWindowInfo
+        {
+            HWND hWnd;
+            bool isRoot;
+        };
+        std::vector<DetachedWindowInfo> sameThreadDetached;
+        std::vector<HWND> crossThreadRoots;
+        sameThreadDetached.reserve(windows.size());
+
+        // Фаза 1: снимаем субклассы и возвращаем class-кисти у всех окон до синхронного RedrawWindow,
+        // иначе RDW_ERASENOW | RDW_UPDATENOW на корне перерисует ещё приаттаченные дочерние контейнеры.
         for (HWND hWnd : windows)
         {
             if (!IsWindow(hWnd))
@@ -2220,16 +2376,7 @@ namespace WndCompat
                 WndCompat::Root::ExplorerBridge::RestoreOriginalClassBrush(hWnd, classBrushes);
 
                 if (isRoot)
-                {
-                    const bool hadGlassBackdrop =
-                        Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
-                    auto provider = WndCompat::Root::GetRootEventProvider();
-                    if (provider && provider->OnRootDetach)
-                        provider->OnRootDetach(hWnd);
-
-                    if (hadGlassBackdrop)
-                        RestoreRootNcAfterDetachImpl(hWnd);
-                }
+                    crossThreadRoots.push_back(hWnd);
                 continue;
             }
 
@@ -2257,18 +2404,40 @@ namespace WndCompat
             }
 
             WndCompat::Root::ExplorerBridge::RestoreOriginalClassBrush(hWnd, classBrushes);
+            sameThreadDetached.push_back({ hWnd, isRoot });
+        }
 
-            // Same-thread: субкласс снят выше, восстанавливаем дефолтную отрисовку
-            if (isRoot)
+        // Фаза 2: восстанавливаем дочерние контролы и перерисовываем уже отцепленные окна.
+        for (HWND hWnd : crossThreadRoots)
+        {
+            const bool hadGlassBackdrop =
+                Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
+            auto provider = WndCompat::Root::GetRootEventProvider();
+            if (provider && provider->OnRootDetach)
+                provider->OnRootDetach(hWnd);
+
+            if (hadGlassBackdrop)
+                RestoreRootNcAfterDetachImpl(hWnd);
+        }
+
+        for (const auto& entry : sameThreadDetached)
+        {
+            RestoreDetachedChildGroupBoxes(entry.hWnd);
+            RestoreDetachedChildAnimateControls(entry.hWnd);
+            if (entry.isRoot)
             {
                 const bool hadGlassBackdrop =
-                    Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(hWnd);
+                    Shared::RootBackdropPolicy::DidGlassApplyRootBackdrop(entry.hWnd);
                 auto provider = WndCompat::Root::GetRootEventProvider();
                 if (provider && provider->OnRootDetach)
-                    provider->OnRootDetach(hWnd);
+                    provider->OnRootDetach(entry.hWnd);
 
                 if (hadGlassBackdrop)
-                    RestoreRootNcAfterDetachImpl(hWnd);
+                    RestoreRootNcAfterDetachImpl(entry.hWnd);
+            }
+            else
+            {
+                RedrawWindow(entry.hWnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
         }
 

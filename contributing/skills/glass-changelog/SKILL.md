@@ -124,10 +124,14 @@ reliability, or bug fix without evidence.
 | Refactoring and stability improvements | Cancelling an update restores the previous bundle instead of leaving mixed versions. |
 | Added publication instructions | Omit as a standalone entry; describe a meaningful automation outcome separately if one exists. |
 
-Write concise, specific English. Include Windows version, architecture, or mode
-when relevant. Do not promise "all issues fixed". Retain important warnings.
-Do not attribute OpenGlass/SecureUxTheme changes to the platform: distinguish our
-integration behavior from the third-party authors' fixes.
+Write concise, general, user-facing English. Summarize related implementation
+details under a single high-level outcome instead of listing internal mechanisms,
+helper names, message names, or exhaustive class/control lists unless a detail is
+essential to understanding the behavioral change, scope, or limitation. Include
+Windows version, architecture, or mode when relevant. Do not promise "all issues
+fixed". Retain important warnings. Do not attribute OpenGlass/SecureUxTheme
+changes to the platform: distinguish our integration behavior from the third-party
+authors' fixes.
 
 ## Step 4. Approve and save during merge preparation
 

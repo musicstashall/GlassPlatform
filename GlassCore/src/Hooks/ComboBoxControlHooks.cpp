@@ -19,12 +19,14 @@
 
 #include <Module/ModuleHandler.h>
 #include <GlassControlKind.h>
+#include <GlassBackdropMark.h>
 #include <wil.h>
 #include <uxtheme.h>
 #include <WinApiUtils.h>
 #include <Hooks/ComboAddressPieSkip.h>
 #include <DebugLog.h>
 
+#include <algorithm>
 #include <optional>
 #include <vssym32.h>
 
@@ -123,14 +125,14 @@ namespace GlassCore::ComboBoxControl
 
         static bool CbxSessionActive() noexcept { return g_activePaintMod != nullptr || g_activeHotMod != nullptr; }
 
-        // A window of the predefined class "ComboBox" may be painted by the host
-        // application instead of comctl32 (LogViewer-8: BeginPaint caller == EXE).
-        // Only this exact class is allowed to open a session from the EXE IAT.
+        // Окно штатного класса "ComboBox" или его ATL-суперкласса "ATL:COMBOBOX"
+        // может отрисовываться приложением, а не comctl32 (BeginPaint caller == EXE).
+        // Только эти точные классы допускаются к открытию сессии из IAT EXE.
         [[nodiscard]] static bool IsNativeComboBoxClass(HWND hWnd) noexcept
         {
             wchar_t cls[64]{};
             return hWnd && GetClassNameW(hWnd, cls, _countof(cls))
-                && StrEq(cls, L"ComboBox");
+                && (StrEq(cls, L"ComboBox") || StrEq(cls, L"ATL:COMBOBOX"));
         }
 
         // Имя caller-модуля без пути — узкая проверка своих сценариев (паритет ListView/ComboLBox).
@@ -1187,9 +1189,54 @@ namespace GlassCore::ComboBoxControl
         PrewarmModule(mod);
     }
 
+    // CBS_SIMPLE (в том числе ATL:COMBOBOX): зазор между Edit и дочерним ComboLBox
+    // (например, из-за integral height списка) не перекрашивается CP_BORDER при BeginPaint.
+    // Очищаем открытые пиксели rcPaint в BLACKNESS, исключая видимых детей.
+    [[nodiscard]] static bool OnSimpleComboBoxAfterBeginPaint(
+        HWND hWnd, HDC hdc, LPPAINTSTRUCT ps, HMODULE /*callerMod*/) noexcept
+    {
+        if (g_shutdown.load(std::memory_order_acquire))
+            return false;
+        if (!hdc || !ps || IsRectEmpty(&ps->rcPaint))
+            return false;
+        if (!IsComboBoxSessionKind(GlassShared::GlassGetWindowKind(hWnd))
+            || !GlassShared::GlassIsBackdropAllowedForHwnd(hWnd))
+            return false;
+        if ((GetWindowLongW(hWnd, GWL_STYLE) & 0x3L) != CBS_SIMPLE)
+            return false;
+
+        const int saved = SaveDC(hdc);
+        if (!saved)
+            return false;
+
+        for (HWND child = GetWindow(hWnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            if (!IsWindowVisible(child))
+                continue;
+            RECT childRc{};
+            if (!GetWindowRect(child, &childRc))
+                continue;
+            MapWindowPoints(HWND_DESKTOP, hWnd, reinterpret_cast<LPPOINT>(&childRc), 2);
+            if (childRc.left > childRc.right)
+                std::swap(childRc.left, childRc.right);
+            if (childRc.top > childRc.bottom)
+                std::swap(childRc.top, childRc.bottom);
+            ExcludeClipRect(hdc, childRc.left, childRc.top, childRc.right, childRc.bottom);
+        }
+
+        const BOOL cleared = PatBlt(hdc,
+            ps->rcPaint.left, ps->rcPaint.top,
+            ps->rcPaint.right - ps->rcPaint.left,
+            ps->rcPaint.bottom - ps->rcPaint.top,
+            BLACKNESS);
+        RestoreDC(hdc, saved);
+        return cleared != FALSE;
+    }
+
     void Startup()
     {
         GlassCore::PaintDispatcher::RegisterPaintProvider({ OnBeginPaintGlobal, OnEndPaintGlobal });
+        GlassCore::PaintDispatcher::RegisterPostPaintProvider({ OnSimpleComboBoxAfterBeginPaint });
         GlassCore::PaintDispatcher::RegisterGetDCProvider({ OnHotBeginGlobal, OnHotEndGlobal });
         PrewarmModule(GlassCore::ModuleHandler::g_comctl32New);
         PrewarmModule(GlassCore::ModuleHandler::g_comctl32Legacy);

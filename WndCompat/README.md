@@ -9,11 +9,17 @@
 - **WindowClassifier** — `ControlKind::WinForms_*` and
   `ControlKind::Atl_*` / `Wtl_*` distinguish alternative class names from native
   ones. `WinEventHandler` uses separate `case` branches with the same `*_Attach`
-  handlers. Unstable `ATL:` + hex suffixes and other unrecognized ATL/WTL noise
-  are classified as `Ignored` (no container 5.5 / `Root_Attach`). The MMC chart
-  scenario is detected in `RootWindowHooks` using the `ChartGraphClass` parent
-  and `wvc`, not arbitrary `ATL:+hex` names. Upward lookup for `ChartGraphClass`
-  is memoized per HWND (`GlassPlatform.ChartMemoParent` /
+  handlers. Supported `ATL:<Win32Class>` superclasses (27 standard
+  Win32/ComCtl32/RichEdit classes) route to the corresponding standard
+  `ControlKind` branch; `ATL:LISTBOX` and `ATL:ComboLBox` use the popup
+  `ComboLBox` path only when `WS_CHILD` is not set (child `ATL:LISTBOX` routes
+  to `ControlKind::ListBox`, and embedded `ComboLBox` windows skip flyout/popup
+  chrome while retaining popup behavior for desktop-reparented lists that keep
+  `WS_CHILD`). `ATL:<hex>` child containers pass through as `WS_CHILD` windows,
+  while unrecognized non-hex `ATL:*` / WTL noise is classified as `Ignored`. The
+  MMC chart scenario is detected in `RootWindowHooks` using the `ChartGraphClass`
+  parent and `wvc`, not arbitrary `ATL:+hex` names. Upward lookup for
+  `ChartGraphClass` is memoized per HWND (`GlassPlatform.ChartMemoParent` /
   `ChartMemoResult`); changing the immediate parent invalidates the memo.
 - **RootSubclassProc** — root-window subclassing: DWM blur, `WM_ERASEBKGND`,
   `WM_CTLCOLOR*`, Win10 SWCA clipping synchronization

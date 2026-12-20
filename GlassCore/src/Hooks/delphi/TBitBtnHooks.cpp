@@ -26,6 +26,11 @@ namespace GlassCore::Button
             && _wcsicmp(cls, L"TBitBtn") == 0;
     }
 
+    [[nodiscard]] static bool IsNativeOwnerDrawButtonClass(LPCWSTR cls) noexcept
+    {
+        return cls && (_wcsicmp(cls, L"Button") == 0 || _wcsicmp(cls, L"ATL:BUTTON") == 0);
+    }
+
 #if defined(_DEBUG)
     void LogDelphiBitBtnBeginPaint(HWND hWnd, HMODULE callerMod, size_t depth) noexcept
     {
@@ -57,6 +62,8 @@ namespace GlassCore::Button
         RECT rect;
         HMODULE module;
         std::array<bool, 3> acquired{};
+        std::array<bool, 4> gdiAcquired{};
+        bool nativeOwnerDraw{};
         bool themeDetourAcquired{};
 #if defined(_DEBUG)
         std::array<bool, 3> slotFound{};
@@ -87,12 +94,34 @@ namespace GlassCore::Button
             || GlassShared::GlassGetWindowKind(dis->hwndItem) != GlassShared::GlassControlKind::Button
             || !GlassShared::GlassIsBackdropAllowedForHwnd(dis->hwndItem)) return false;
         wchar_t cls[64]{};
-        if (!GetClassNameW(dis->hwndItem, cls, _countof(cls)) || _wcsicmp(cls, L"TBitBtn") != 0
+        if (!GetClassNameW(dis->hwndItem, cls, _countof(cls))
             || (GetWindowLongW(dis->hwndItem, GWL_STYLE) & BS_TYPEMASK) != BS_OWNERDRAW)
+            return false;
+        const bool isTBitBtn = _wcsicmp(cls, L"TBitBtn") == 0;
+        const bool isNativeOwnerDraw = !isTBitBtn && IsNativeOwnerDrawButtonClass(cls);
+        if (!isTBitBtn && !isNativeOwnerDraw)
             return false;
         HMODULE module = GlassCore::ModuleHandler::g_entryPointModule;
         if (!module) return false;
+        // Native BS_OWNERDRAW repaints directly onto the previous frame without erasing.
+        // Clear to transparent black before full/select redraws so translucent chrome does not accumulate.
+        if (isNativeOwnerDraw && (dis->itemAction & (ODA_DRAWENTIRE | ODA_SELECT)) != 0)
+        {
+            const int saved = SaveDC(dis->hDC);
+            if (saved)
+            {
+                if (IntersectClipRect(dis->hDC, dis->rcItem.left, dis->rcItem.top,
+                    dis->rcItem.right, dis->rcItem.bottom) != ERROR)
+                {
+                    PatBlt(dis->hDC, dis->rcItem.left, dis->rcItem.top,
+                        dis->rcItem.right - dis->rcItem.left,
+                        dis->rcItem.bottom - dis->rcItem.top, BLACKNESS);
+                }
+                RestoreDC(dis->hDC, saved);
+            }
+        }
         DelphiBitBtnDrawSession session{ dis->hwndItem, dis->hDC, dis->rcItem, module };
+        session.nativeOwnerDraw = isNativeOwnerDraw;
         for (size_t i = 0; i < session.acquired.size(); ++i)
         {
 #if defined(_DEBUG)
@@ -101,6 +130,8 @@ namespace GlassCore::Button
             session.acquired[i] = AcquireDelphiBitBtnHook(module, i, nullptr);
 #endif
         }
+        if (isNativeOwnerDraw)
+            AcquireOwnerDrawButtonGdiHooks(module, session.gdiAcquired);
         g_delphiBitBtnDrawStack.push_back(session);
         // VCL может закешировать адрес DTB, минуя именованный IAT. Используем
         // общий detour UxTheme (ref-count с меню), а IAT оставляем для обычных импортов.
@@ -117,8 +148,10 @@ namespace GlassCore::Button
             HasDelphiThemeImport(module, "DrawThemeParentBackground"),
             HasDelphiThemeImport(module, "DrawThemeParentBackgroundEx")
         };
-        DebugLog(DBG_NORMAL, L"[GlassCore][DelphiBitBtn] DrawItem begin hwnd=0x%p dc=0x%p action=0x%X theme=%d text=%d parent=%d slotTheme=%d slotText=%d slotParent=%d importDtb=%d importDtbEx=%d importParent=%d importParentEx=%d detourTheme=%d",
-            session.hwnd, session.dc, dis->itemAction, session.acquired[0], session.acquired[1], session.acquired[2],
+        DebugLog(DBG_NORMAL, L"[GlassCore][DelphiBitBtn] DrawItem begin hwnd=0x%p dc=0x%p native=%d action=0x%X theme=%d text=%d parent=%d gdi=[%d,%d,%d,%d] slotTheme=%d slotText=%d slotParent=%d importDtb=%d importDtbEx=%d importParent=%d importParentEx=%d detourTheme=%d",
+            session.hwnd, session.dc, session.nativeOwnerDraw ? 1 : 0, dis->itemAction,
+            session.acquired[0], session.acquired[1], session.acquired[2],
+            session.gdiAcquired[0], session.gdiAcquired[1], session.gdiAcquired[2], session.gdiAcquired[3],
             session.slotFound[0], session.slotFound[1], session.slotFound[2],
             namedImports[0], namedImports[1], namedImports[2], namedImports[3], session.themeDetourAcquired);
 #endif
@@ -132,8 +165,22 @@ namespace GlassCore::Button
         g_delphiBitBtnDrawStack.pop_back();
         if (session.themeDetourAcquired)
             GlassCore::Hooks::UxThemeHooks::EnableThemeHooks(false);
+        if (session.nativeOwnerDraw)
+            ReleaseOwnerDrawButtonGdiHooks(session.module, session.gdiAcquired);
         for (size_t i = 0; i < session.acquired.size(); ++i)
             if (session.acquired[i]) ReleaseDelphiBitBtnHook(session.module, i);
+    }
+
+    bool TryGetNativeOwnerDrawButton(HDC dc, HWND& outHwnd) noexcept
+    {
+        outHwnd = nullptr;
+        if (IsButtonHookShutdown() || g_delphiBitBtnDrawStack.empty() || !dc)
+            return false;
+        const auto& s = g_delphiBitBtnDrawStack.back();
+        if (!s.nativeOwnerDraw || s.dc != dc)
+            return false;
+        outHwnd = s.hwnd;
+        return true;
     }
 
     [[nodiscard]] static const DelphiBitBtnDrawSession* GetDelphiBitBtnDraw(HDC dc) noexcept

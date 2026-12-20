@@ -181,19 +181,29 @@ namespace GlassCore::ComboLBox
         if (!hdc)
             return nullptr;
         HWND w = WindowFromDC(hdc);
-        wchar_t cls[64]{};
-        const auto isComboLBoxCls = [](const wchar_t* c) noexcept
-        { return StrEq(c, L"ComboLBox"); };
+        const auto isComboLBoxHwnd = [](HWND hwnd) noexcept
+        {
+            if (!hwnd)
+                return false;
+            wchar_t c[64]{};
+            if (GetClassNameW(hwnd, c, _countof(c)) <= 0)
+                return false;
+            if (StrEq(c, L"ComboLBox"))
+                return true;
+            if (StrEq(c, L"ATL:ComboLBox") || StrEq(c, L"ATL:LISTBOX"))
+                return (GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD) == 0;
+            return false;
+        };
         if (w)
         {
-            if (GetClassNameW(w, cls, _countof(cls)) > 0 && isComboLBoxCls(cls))
+            if (isComboLBoxHwnd(w))
                 return w;
             return nullptr;
         }
         w = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd();
         if (!w || !IsWindow(w))
             return nullptr;
-        if (GetClassNameW(w, cls, _countof(cls)) > 0 && isComboLBoxCls(cls))
+        if (isComboLBoxHwnd(w))
             return w;
         if (h_combolbox && IsWindow(h_combolbox))
             return h_combolbox;
@@ -1726,9 +1736,26 @@ namespace GlassCore::ComboLBox
         }
     }
 
+    [[nodiscard]] static bool IsEmbeddedComboLBox(HWND hWnd) noexcept
+    {
+        if (!hWnd || (::GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) == 0)
+            return false;
+        // On Windows, CBS_DROPDOWN / CBS_DROPDOWNLIST ComboLBox can keep WS_CHILD set
+        // after being reparented to the desktop (GA_ROOT == hWnd). Only a ComboLBox
+        // still parented inside a window (e.g. CBS_SIMPLE) is genuinely embedded.
+        const HWND gaParent = ::GetAncestor(hWnd, GA_PARENT);
+        const HWND gaRoot = ::GetAncestor(hWnd, GA_ROOT);
+        return gaParent && gaParent != ::GetDesktopWindow() && gaRoot && gaRoot != hWnd;
+    }
+
     void OnComboLBoxShow(HWND hWnd, bool isComboBoxAnimation)
     {
         if (!hWnd || !::IsWindow(hWnd))
+            return;
+
+        // Child ComboLBox (e.g. CBS_SIMPLE) is not a top-level flyout popup:
+        // SWCA/DWM/cloak/popup animation and menu border fail or paint a foreign ring.
+        if (IsEmbeddedComboLBox(hWnd))
             return;
 
         const DWORD tick = ::GetTickCount();
@@ -1773,6 +1800,12 @@ namespace GlassCore::ComboLBox
 
     void OnComboLBoxDetach(HWND hWnd)
     {
+        if (!hWnd || !::IsWindow(hWnd))
+            return;
+
+        if (hWnd != s_comboLBoxAppliedRoot && IsEmbeddedComboLBox(hWnd))
+            return;
+
         DebugLog(L"[GlassCore][ComboLBox] OnComboLBoxDetach: hwnd=0x%p", hWnd);
 
         if (hWnd == s_comboLBoxAppliedRoot)

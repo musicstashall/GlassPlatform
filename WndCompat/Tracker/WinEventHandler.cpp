@@ -620,6 +620,7 @@ namespace
                 break;
 
             if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                 WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))
             {
                 WndCompat::Tooltip_AttachIfNeeded(hWnd);
@@ -722,6 +723,7 @@ namespace
                     WndCompat::KbxLabel_Attach(hWnd);
                 }
                 else if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                     WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))
                 {
                     DebugLog(L"[WndCompat][WinEvent] Tooltip_AttachIfNeeded (tooltips_class32 / MicrosoftWindowsTooltip): hwnd=0x%p", hWnd);
@@ -1158,6 +1160,15 @@ namespace
                     {
                         DebugLog(L"[WndCompat][WinEvent] Edit_Attach: hwnd=0x%p kind=%d", hWnd, static_cast<int>(kind));
                         WndCompat::Edit_Attach(hWnd);
+                        if (WndCompat::IsWindowClass(hWnd, L"SysIPAddress32")
+                            || WndCompat::IsWindowClass(hWnd, L"ATL:SysIPAddress32"))
+                        {
+                            // Дочерние Edit внутри SysIPAddress32 запрашивают кисть у прямого
+                            // родителя через WM_CTLCOLOREDIT / WM_CTLCOLORSTATIC; без Root_Attach
+                            // родитель возвращает COLOR_WINDOW (как в ComboBoxEx32 / GenericContainer).
+                            LogWinEventRootAttach(L"SysIPAddress32", hWnd);
+                            DispatchRootAttachToOwnerThread(hWnd);
+                        }
                         DebugLog(DBG_IMPORTANT,
                             L"[WndCompat][WinEvent][Trace] Edit_Attach returned ok hwnd=0x%p tid=%u", hWnd,
                             GetCurrentThreadId());
@@ -1339,6 +1350,7 @@ namespace
                 WndCompat::Menu_Detach(hWnd);
                 DebugLog(L"[WndCompat][WinEvent] Menu_Detach (safety): hwnd=0x%p", hWnd);
                 if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
                     WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip") ||
                     WndCompat::IsWindowClass(hWnd, L"THintWindow"))
                     WndCompat::Tooltip_Detach(hWnd);
