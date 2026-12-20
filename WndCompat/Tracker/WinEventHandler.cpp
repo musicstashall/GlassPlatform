@@ -1160,6 +1160,15 @@ namespace
                     {
                         DebugLog(L"[WndCompat][WinEvent] Edit_Attach: hwnd=0x%p kind=%d", hWnd, static_cast<int>(kind));
                         WndCompat::Edit_Attach(hWnd);
+                        if (WndCompat::IsWindowClass(hWnd, L"SysIPAddress32")
+                            || WndCompat::IsWindowClass(hWnd, L"ATL:SysIPAddress32"))
+                        {
+                            // Дочерние Edit внутри SysIPAddress32 запрашивают кисть у прямого
+                            // родителя через WM_CTLCOLOREDIT / WM_CTLCOLORSTATIC; без Root_Attach
+                            // родитель возвращает COLOR_WINDOW (как в ComboBoxEx32 / GenericContainer).
+                            LogWinEventRootAttach(L"SysIPAddress32", hWnd);
+                            DispatchRootAttachToOwnerThread(hWnd);
+                        }
                         DebugLog(DBG_IMPORTANT,
                             L"[WndCompat][WinEvent][Trace] Edit_Attach returned ok hwnd=0x%p tid=%u", hWnd,
                             GetCurrentThreadId());
