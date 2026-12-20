@@ -1292,8 +1292,31 @@ namespace
                 if (isGaRoot || isShellDocObject)*/
                 {
                     HDC hdc = reinterpret_cast<HDC>(wParam);
+                    if (!hdc)
+                        break;
                     RECT clipRect{};
-                    GetClipBox(hdc, &clipRect);
+                    if (GetClipBox(hdc, &clipRect) == ERROR || IsRectEmpty(&clipRect))
+                        return 1;
+                    // У дочерних окон с CS_PARENTDC / DCX_PARENTCLIP (например, суперклассов
+                    // EDIT/BUTTON/STATIC) clip box DC равен клиенту родителя в координатах
+                    // дочернего окна. Ограничиваем заливку клиентской областью самого окна,
+                    // иначе PatBlt стирает соседние контролы на странице.
+                    if ((GetWindowLongW(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+                    {
+                        RECT clientRect{};
+                        POINT winOrg{};
+                        POINT vpOrg{};
+                        if (GetClientRect(hWnd, &clientRect)
+                            && GetMapMode(hdc) == MM_TEXT
+                            && GetWindowOrgEx(hdc, &winOrg) && winOrg.x == 0 && winOrg.y == 0
+                            && GetViewportOrgEx(hdc, &vpOrg) && vpOrg.x == 0 && vpOrg.y == 0)
+                        {
+                            RECT clamped{};
+                            if (!IntersectRect(&clamped, &clipRect, &clientRect) || IsRectEmpty(&clamped))
+                                return 1;
+                            clipRect = clamped;
+                        }
+                    }
                     // Узкое исключение header язычков таба: корень без WS_CLIPCHILDREN
                     // накрывал таб чёрным после его paint (perfmon). Pane/тело чернятся.
                     const int savedDc = SaveDC(hdc);
