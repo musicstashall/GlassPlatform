@@ -424,13 +424,25 @@ static BOOL CALLBACK RestoreDetachedAnimateChildProc(HWND child, LPARAM /*lParam
 {
     if (!child || !IsWindow(child))
         return TRUE;
+    if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId())
+        return TRUE;
     if (!WndCompat::IsWindowClass(child, L"SysAnimate32")
         && !WndCompat::IsWindowClass(child, L"ATL:SysAnimate32"))
         return TRUE;
 
     PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
     PostMessageW(child, WM_THEMECHANGED, 0, 0);
-    InvalidateRect(child, nullptr, TRUE);
+    if (IsWindowVisible(child))
+    {
+        // SysAnimate32 (ACS_TRANSPARENT) после остановки не сбрасывает чёрный фон
+        // по одному InvalidateRect; цикл скрытия/показа без активации восстанавливает отрисовку.
+        constexpr UINT kSwpFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+            | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+        SetWindowPos(child, nullptr, 0, 0, 0, 0, kSwpFlags | SWP_HIDEWINDOW);
+        SetWindowPos(child, nullptr, 0, 0, 0, 0, kSwpFlags | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        RedrawWindow(child, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ERASENOW | RDW_UPDATENOW);
+    }
     return TRUE;
 }
 
