@@ -87,6 +87,10 @@ namespace WndCompat
     // акрилового заголовка Win11 (caption NONE / blur / extend) после NCACTIVATE.
     inline constexpr UINT WM_GLASS_SWCA_TITLEBAR_REASSERT = WM_APP + 0x227;
 
+    // PostMessage → WndCompat ControlWndProc → PatchOverlay::HandleReloadMessage:
+    // перечитать *.glasspatch (GlassUIStudio) и rescan затронутых процессов.
+    inline constexpr UINT WM_GLASS_PATCH_RELOAD = WM_APP + 0x228;
+
     // PostMessage → RootSubclassProc → GlassCore SoftInvalidateTree (InvalidateRect chrome вне nested NCACTIVATE).
     inline constexpr UINT WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE = WM_APP + 0x21D;
 

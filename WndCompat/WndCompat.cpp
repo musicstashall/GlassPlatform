@@ -3,6 +3,7 @@
 #include <GlassMessages.h>
 #include <GlassControlKind.h>
 #include "Tracker/WinEventHandler.h"
+#include "Tracker/PatchOverlay.h"
 #include "UiDispatcher.h"
 
 #include <windows.h>
@@ -92,6 +93,12 @@ namespace WndCompat
                 if (hp->OnRootDwmColorizationChanged)
                     hp->OnRootDwmColorizationChanged(nullptr, maxWave, WndCompat::kGlassLiveRootScopeInfer);
             }
+            return 0;
+        }
+
+        if (msg == WM_GLASS_PATCH_RELOAD)
+        {
+            PatchOverlay::HandleReloadMessage();
             return 0;
         }
 
@@ -283,6 +290,9 @@ namespace WndCompat
 
             DebugLog(L"[WndCompat][Core] ExecuteShutdownCore: BEGIN");
 
+            // Watcher патчей и снапшот — до снятия хуков (пост идёт в control window).
+            PatchOverlay::Shutdown();
+
             // 1) Снимаем WH_GETMESSAGE
             UninstallGuiMessageHook();
 
@@ -398,6 +408,9 @@ namespace WndCompat
                 L"WinEventHook_Initialize всё равно обязателен (иначе Stop без DetachAll)");
         }
 
+        // Патчи GlassUIStudio — до начального скана окон (Classify уже видит оверлей).
+        PatchOverlay::LoadFromDisk();
+
         InstallGuiMessageHook(tid);
 
         // mode передаётся в WinEventHook — там определяет поведение WinEventProc.
@@ -408,6 +421,9 @@ namespace WndCompat
         }
 
         Internal::EnsureControlWindow();
+
+        // Watcher каталога патчей: перезагрузка по WM_GLASS_PATCH_RELOAD.
+        PatchOverlay::StartWatcher();
 
         DebugLog(L"[WndCompat][Core] Initialize: END");
     }

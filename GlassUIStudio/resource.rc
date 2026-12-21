@@ -1,0 +1,71 @@
+#include "resource.h"
+#include <windows.h>
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "Pick &target...\tCtrl+Alt+T",    ID_PICK
+        MENUITEM "&Grab crosshair\tCtrl+Alt+P",    ID_GRAB
+        MENUITEM SEPARATOR
+        MENUITEM "Patch &catalog (GitHub)...",     ID_CATALOG
+        MENUITEM "&Save patch...\tCtrl+S",         ID_SAVE
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit",                          ID_EXIT
+    END
+    POPUP "&Analyze"
+    BEGIN
+        MENUITEM "&Classify selection...",         ID_CLASSIFY
+        MENUITEM "&Force repaint selection\tCtrl+Alt+R", ID_REPAINT
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Hotkeys\tF1",                   ID_HELP_KEYS
+    END
+END
+
+IDD_CLASSIFY DIALOGEX 0, 0, 360, 288
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Classify element"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "WindowRole:",         -1,        10, 12, 66, 10
+    COMBOBOX        IDC_ROLE,                       82, 10, 160, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "All processes",     IDC_SCOPE_ALL, 252, 11, 98, 12, BS_AUTOCHECKBOX | WS_TABSTOP
+    LTEXT           "ControlKind:",         -1,        10, 32, 66, 10
+    COMBOBOX        IDC_KIND,                       82, 30, 160, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX    "Auto hooks (preset)", IDC_AUTO_HOOKS, 252, 31, 98, 12, BS_AUTOCHECKBOX | WS_TABSTOP
+    LTEXT           "Parent class (match):",-1,       10, 54, 90, 10
+    EDITTEXT        IDC_PARENTCLASS,                106, 52, 136, 14, ES_AUTOHSCROLL
+    LTEXT           "Style mask (match):",  -1,      10, 74, 90, 10
+    EDITTEXT        IDC_STYLEMASK,                  106, 72, 136, 14, ES_AUTOHSCROLL
+    GROUPBOX        "Manual hooks",          -1,       6, 94, 348, 116
+    LTEXT           "Background API:",       -1,      12, 108, 96, 10
+    LTEXT           "Mode:",                 -1,     134, 108, 76, 10
+    LTEXT           "Caller module:",        -1,     226, 108, 116, 10
+    COMBOBOX        IDC_BG_API,                     12, 120, 116, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        IDC_BG_MODE,                   134, 120, 86, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    EDITTEXT        IDC_BG_CALLER,                 226, 120, 120, 14, ES_AUTOHSCROLL
+    LTEXT           "Text API:",             -1,      12, 146, 96, 10
+    LTEXT           "Caller module:",        -1,     134, 146, 116, 10
+    COMBOBOX        IDC_TXT_API,                    12, 158, 116, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    EDITTEXT        IDC_TXT_CALLER,                134, 158, 120, 14, ES_AUTOHSCROLL
+    LTEXT           "Caller module is fixed in the patch and checked at runtime.", IDC_HOOKS_HINT, 12, 182, 336, 20
+    LTEXT           "", IDC_PREVIEW,                 10, 216, 340, 34
+    DEFPUSHBUTTON   "&Apply",       IDC_APPLY,      210, 264, 68, 15
+    PUSHBUTTON      "Cancel",       IDCANCEL,       284, 264, 68, 15
+END
+
+IDD_CATALOG DIALOGEX 0, 0, 470, 300
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+CAPTION "Patch catalog (GitHub)"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL         "", IDC_CATALOG_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 8, 8, 454, 228
+    LTEXT           "Loading...", IDC_CATALOG_STATUS, 8, 242, 454, 22
+    PUSHBUTTON      "&Refresh", IDC_CATALOG_REFRESH, 8, 274, 70, 16
+    DEFPUSHBUTTON   "&Download and enable", IDC_CATALOG_ENABLE, 84, 274, 116, 16
+    PUSHBUTTON      "Close", IDCANCEL, 394, 274, 68, 16
+END
