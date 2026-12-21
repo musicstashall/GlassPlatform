@@ -219,7 +219,6 @@
     <ClCompile Include="Root\TaskbarHost.cpp" />
     <ClCompile Include="Explorer\ExplorerIslandContainerSubclass.cpp" />
     <ClCompile Include="Tracker\WindowClassifier.cpp" />
-    <ClCompile Include="Tracker\PatchOverlay.cpp" />
     <ClCompile Include="Tracker\WindowClassUtils.cpp" />
     <ClCompile Include="Tracker\BackdropPolicyRescan.cpp" />
     <ClCompile Include="Tracker\WinEventHandler.cpp" />
@@ -279,7 +278,6 @@
     <ClInclude Include="Root\DelphiShowErase.h" />
     <ClInclude Include="Explorer\ExplorerIslandContainerSubclass.h" />
     <ClInclude Include="Tracker\WindowClassifier.h" />
-    <ClInclude Include="Tracker\PatchOverlay.h" />
     <ClInclude Include="Tracker\WindowClassUtils.h" />
     <ClInclude Include="Tracker\BackdropPolicyRescan.h" />
     <ClInclude Include="Tracker\WinEventHandler.h" />
