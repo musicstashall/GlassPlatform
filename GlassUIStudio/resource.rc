@@ -1,0 +1,44 @@
+#include "resource.h"
+#include <windows.h>
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "Pick &target...\t(overlay)",     ID_PICK
+        MENUITEM "&Grab crosshair\tCtrl+Alt+P",    ID_GRAB
+        MENUITEM SEPARATOR
+        MENUITEM "&Save patch...\tCtrl+S",         ID_SAVE
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit",                          ID_EXIT
+    END
+    POPUP "&Analyze"
+    BEGIN
+        MENUITEM "&Classify selection...",         ID_CLASSIFY
+        MENUITEM "&Force repaint selection\tCtrl+Alt+R", ID_REPAINT
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Hotkeys\tF1",                   ID_HELP_KEYS
+    END
+END
+
+IDD_CLASSIFY DIALOGEX 0, 0, 330, 178
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Classify element"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT           "WindowRole:",         -1,        10, 12, 66, 10
+    COMBOBOX        IDC_ROLE,                       82, 10, 160, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "ControlKind:",         -1,        10, 32, 66, 10
+    COMBOBOX        IDC_KIND,                       82, 30, 160, 140, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Parent class (match):",-1,       10, 54, 90, 10
+    EDITTEXT        IDC_PARENTCLASS,                106, 52, 150, 14, ES_AUTOHSCROLL
+    LTEXT           "Style mask (match):",  -1,      10, 74, 90, 10
+    EDITTEXT        IDC_STYLEMASK,                  106, 72, 150, 14, ES_AUTOHSCROLL
+    LTEXT           "", IDC_PREVIEW,                 10, 94, 310, 34
+    DEFPUSHBUTTON   "&Apply",       IDC_APPLY,      180, 158, 68, 15
+    PUSHBUTTON      "Cancel",       IDCANCEL,       254, 158, 68, 15
+END

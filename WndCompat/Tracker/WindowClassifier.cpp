@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "Tracker/WindowClassifier.h"
+#include "Tracker/PatchOverlay.h"
 #include "Tracker/WindowClassUtils.h"
 #include <Controls/TCoolBarSubclass.h>
 #include <GlassDelphiPanel.h>
@@ -663,10 +664,6 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     if (IsHardBlockedClass(cls))
         return {};
 
-    // 1b. ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
-    if (IsAtlWtlNoiseOrUnknown(cls))
-        return {};
-
     // 1c. DropDown — top-level оболочка ListviewPopup; attach через ListviewPopup_Attach,
     //     не через WndHandler. Не в kHardList, чтобы GlassAttachGate не блокировал дочерние окна.
     if (Equals(cls, L"DropDown"))
@@ -683,6 +680,19 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
 
     // 2a. Поддерево Progman / Shell_TrayWnd (в т.ч. ListView рабочего стола)
     if (IsUnderShellDesktopOrTrayRoot(hwnd))
+        return {};
+
+    // 2b. Оверлей патчей GlassUIStudio (*.glasspatch): явная классификация
+    //     поверх эвристик. Только после всех safety-проверок (hard block,
+    //     DropDown/WinUI-host, Tray, поддерево рабочего стола).
+    {
+        ClassifyResult patched{};
+        if (PatchOverlay::TryClassify(hwnd, cls, patched))
+            return patched;
+    }
+
+    // 1b (перенесён после оверлея). ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
+    if (IsAtlWtlNoiseOrUnknown(cls))
         return {};
 
     // 3. Popup (меню, тултипы)
