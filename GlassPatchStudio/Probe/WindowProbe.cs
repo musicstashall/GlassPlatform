@@ -94,6 +94,12 @@ internal static class WindowProbe
         return pid;
     }
 
+    /// <summary>Короткое описание окна для логов диагностики (без Process — дёшево для тиков).</summary>
+    public static string Short(IntPtr hwnd) =>
+        hwnd == IntPtr.Zero
+            ? "(нет)"
+            : $"0x{hwnd.ToInt64():X} cls={GetClassName(hwnd)} pid={GetPid(hwnd)}";
+
     /// <summary>Нормализация класса — точный порт NormalizeWindowClass (WindowClassUtils.cpp).</summary>
     public static string NormalizeWindowClass(IntPtr hwnd, string? raw = null)
     {
@@ -657,6 +663,11 @@ internal static class WindowProbe
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
 
+    /// <summary>Клиентские координаты (физ. px) → экранные; для прямоугольника пада-целика.</summary>
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
@@ -741,6 +752,18 @@ internal static class WindowProbe
     [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr hCursor);
 
+    /// <summary>Копия курсора (handle не общий — обязателен для SetSystemCursor).</summary>
+    [DllImport("user32.dll")]
+    private static extern IntPtr CopyIcon(IntPtr hIcon);
+
+    /// <summary>
+    /// Заменяет системный курсор (OCR-слот) на hcur ГЛОБАЛЬНО на всю сессию;
+    /// handle hcur при этом уничтожается — передавать свежую копию.
+    /// </summary>
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey,
@@ -754,29 +777,56 @@ internal static class WindowProbe
 
     private const uint IdcArrow = 32512;
     private const uint IdcCross = 32515;
+    private const uint OcrNormal = 32512; // слот системной стрелки для SetSystemCursor
     private const uint LwaAlpha = 0x00000002;
 
-    private static IntPtr s_cursorArrow;
-    private static IntPtr s_cursorCross;
+    private static IntPtr s_savedArrow;
+    private static bool s_systemCross;
+    private static bool s_exitHooked;
 
     /// <summary>
-    /// Курсор во время переноса — крестик; по завершении — стрелка. Системные
-    /// курсоры загружаются один раз и не уничтожаются. Тик переноса повторно
-    /// ставит крестик: WM_SETCURSOR от окна под курсором его сбрасывает.
+    /// Курсор во время переноса — крестик; по завершении — стрелка. Как в
+    /// референсной AutoIt-реализации (IngeneringMode: _SetCursor/_RestoreCursors):
+    /// стрелка подменяется СИСТЕМНО (SetSystemCursor), поэтому WM_SETCURSOR от
+    /// окон под курсором уже ставит крестик — без мерцания. SetCursor на каждом
+    /// тике — подстраховка для окон с собственными курсорами (рука и т.п.).
+    /// SetSystemCursor уничтожает переданный handle — каждый раз свежая
+    /// копия (CopyIcon); исходная стрелка сохраняется копией до первой подмены.
+    /// Подстраховка восстановления — ProcessExit (смерть процесса посреди переноса).
     /// </summary>
     public static void SetDragCursor(bool cross)
     {
+        if (!s_exitHooked)
+        {
+            s_exitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => SetDragCursor(false);
+        }
+
         if (cross)
         {
-            if (s_cursorCross == IntPtr.Zero)
-                s_cursorCross = LoadCursorW(IntPtr.Zero, new IntPtr(IdcCross));
-            _ = SetCursor(s_cursorCross);
+            if (!s_systemCross)
+            {
+                // Копия ДО подмены: LoadCursor(OCR_NORMAL) после подмены вернул бы крестик.
+                if (s_savedArrow == IntPtr.Zero)
+                    s_savedArrow = CopyIcon(LoadCursorW(IntPtr.Zero, new IntPtr(IdcArrow)));
+                _ = SetSystemCursor(CopyIcon(LoadCursorW(IntPtr.Zero, new IntPtr(IdcCross))), OcrNormal);
+                s_systemCross = true;
+                ProbeLog.Drag("курсор: системная стрелка → крестик");
+            }
+
+            _ = SetCursor(LoadCursorW(IntPtr.Zero, new IntPtr(IdcCross)));
         }
         else
         {
-            if (s_cursorArrow == IntPtr.Zero)
-                s_cursorArrow = LoadCursorW(IntPtr.Zero, new IntPtr(IdcArrow));
-            _ = SetCursor(s_cursorArrow);
+            if (s_systemCross)
+            {
+                if (s_savedArrow != IntPtr.Zero)
+                    _ = SetSystemCursor(CopyIcon(s_savedArrow), OcrNormal);
+                s_systemCross = false;
+                ProbeLog.Drag("курсор: крестик → системная стрелка");
+            }
+
+            _ = SetCursor(LoadCursorW(IntPtr.Zero, new IntPtr(IdcArrow)));
         }
     }
 }
