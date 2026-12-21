@@ -53,8 +53,12 @@ private:
 
     // ── режимы ───────────────────────────────────────────────────────────────
     void SetMode(Mode mode, const wchar_t* statusHint);
-    void ArmLivePick();
+    // held=true — захват начат с ручки (drag: бросок по отпусканию);
+    // held=false — взвод горячей клавишей (бросок следующим кликом).
+    void ArmLivePick(bool held);
     void ReleaseLivePick();
+    // Esc / Ctrl+Alt+Esc: выход из picker или live-pick без броска.
+    void CancelPickOrLive();
     void OnLivePickGrab();
     void OnLivePickDrop();
 
@@ -95,6 +99,8 @@ private:
     std::wstring m_targetExeBase;
     HWND m_liveTarget = nullptr;
     bool m_livePickActive = false;
+    bool m_livePickHeld = false;
+    bool m_escHotkeyRegistered = false;
     std::wstring m_statusHint;
     POINT m_crossParking{ 0, 0 };
     UINT_PTR m_pollTimer = 0;

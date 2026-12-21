@@ -1,4 +1,5 @@
 #include "ClassifyDialog.h"
+#include "StudioFont.h"
 #include <cstdio>
 #include <cwchar>
 #include <cstdlib>
@@ -56,6 +57,9 @@ bool ClassifyDialog::Show(
         &ClassifyDialog::DlgProc, reinterpret_cast<LPARAM>(this));
     if (!m_hwnd)
         return false;
+
+    // Segoe UI для кнопок/комбо/редактов диалога.
+    StudioFont::Apply(m_hwnd);
 
     // Заполнить поля initial.
     if (HWND comboRole = GetDlgItem(m_hwnd, IDC_ROLE))

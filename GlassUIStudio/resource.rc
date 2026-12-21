@@ -7,7 +7,7 @@ IDR_MENU MENU
 BEGIN
     POPUP "&File"
     BEGIN
-        MENUITEM "Pick &target...\t(overlay)",     ID_PICK
+        MENUITEM "Pick &target...\tCtrl+Alt+T",    ID_PICK
         MENUITEM "&Grab crosshair\tCtrl+Alt+P",    ID_GRAB
         MENUITEM SEPARATOR
         MENUITEM "&Save patch...\tCtrl+S",         ID_SAVE

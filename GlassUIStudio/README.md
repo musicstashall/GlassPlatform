@@ -39,9 +39,11 @@ Open `GlassProject.sln` in Visual Studio 2022 and build `GlassUIStudio`
 
 | Key | Action |
 | --- | --- |
-| `Ctrl+Alt+P` | Arm the crosshair (live pick) |
+| `Ctrl+Alt+T` | Pick target: floating crosshair widget (never steals focus) |
+| `Ctrl+Alt+P` | Arm the crosshair (live pick): click to select |
 | `Ctrl+Alt+D` | Classify the selected window |
-| `Ctrl+Alt+Esc` | Cancel live pick / close the picker |
+| `Esc` | Exit the current pick mode without dropping (registered while armed) |
+| `Ctrl+Alt+Esc` | Same as `Esc`, always registered |
 | `F1` | Help |
 
 ## Workflow

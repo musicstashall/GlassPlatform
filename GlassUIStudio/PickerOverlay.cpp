@@ -1,22 +1,30 @@
 #include "PickerOverlay.h"
 
-#include <shellapi.h>
+#include "CrosshairHandle.h"   // StudioMsg::WM_STUDIO_STATUS
+#include "MouseIntercept.h"
+
 #include <wil.h>
-#include <cwchar>
 
+#include <algorithm>
 #include <array>
-
-#pragma comment(lib, "shell32.lib")
+#include <utility>
 
 namespace
 {
-    constexpr wchar_t kClassName[] = L"GlassUIStudio.PickerOverlay";
+    constexpr wchar_t kClassName[] = L"GlassUIStudio.PickWidget";
+    constexpr int kWidth = 96;
+    constexpr int kHeight = 64;
+    constexpr int kGripHeight = 20;   // верхняя полоса перетаскивания
 
     struct State
     {
         HWND hwnd = nullptr;
+        HWND notify = nullptr;
         PickerOverlay::PickedCallback callback;
+        HINSTANCE instance = nullptr;
         bool active = false;
+        bool dragging = false;
+        POINT dragOffset{ 0, 0 };
     };
 
     State g_state;
@@ -39,9 +47,8 @@ namespace
     [[nodiscard]] std::wstring QueryExePath(DWORD pid)
     {
         wchar_t path[MAX_PATH]{};
-        // QueryFullProcessImageName без открытия процесса недоступен —
-        // открываем с минимальным доступом (как в WindowProcessPicker).
-        wil::unique_handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+        wil::unique_handle process(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
         if (!process)
             return {};
         DWORD size = MAX_PATH;
@@ -49,77 +56,220 @@ namespace
         return ok ? std::wstring(path) : std::wstring{};
     }
 
+    void Notify(const wchar_t* text)
+    {
+        if (g_state.notify && IsWindow(g_state.notify))
+        {
+            // Синхронно: строка-литерал живёт дольше доставки.
+            SendMessageW(g_state.notify, StudioMsg::WM_STUDIO_STATUS, 0,
+                         reinterpret_cast<LPARAM>(text));
+        }
+    }
+
+    void Cleanup()
+    {
+        if (g_state.hwnd)
+        {
+            MouseIntercept::SetHandler(g_state.hwnd, nullptr);
+            ShowWindow(g_state.hwnd, SW_HIDE);
+        }
+        g_state.active = false;
+        g_state.dragging = false;
+    }
+
     void Complete(std::wstring exePath, DWORD pid)
     {
         auto callback = std::move(g_state.callback);
         g_state.callback = nullptr;
-        g_state.active = false;
-        if (g_state.hwnd)
-        {
-            ShowWindow(g_state.hwnd, SW_HIDE);
-        }
+        Cleanup();
         if (callback)
             callback(pid, std::move(exePath));
+    }
+
+    void CancelImpl()
+    {
+        if (!g_state.active)
+            return;
+        Complete(L"", 0);
+    }
+
+    // Захват: скрыть виджет → WindowFromPoint видит реальное окно.
+    void CaptureAt(POINT pt)
+    {
+        ShowWindow(g_state.hwnd, SW_HIDE);
+
+        HWND hit = WindowFromPoint(pt);
+        HWND root = hit ? GetAncestor(hit, GA_ROOT) : nullptr;
+        if (!root)
+            root = hit;
+
+        DWORD pid = 0;
+        if (root)
+            GetWindowThreadProcessId(root, &pid);
+
+        wchar_t cls[128]{};
+        if (root)
+            GetClassNameW(root, cls, 128);
+
+        const DWORD selfPid = GetCurrentProcessId();
+        std::wstring exe;
+        if (root && pid != 0 && pid != selfPid && !IsExcludedClass(cls))
+            exe = QueryExePath(pid);
+
+        if (exe.empty())
+        {
+            // Не цель — вернуть виджет и остаться во взведённом состоянии.
+            SetWindowPos(
+                g_state.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            Notify(L"Pick: not a valid target (own/shell window) — try again.");
+            return;
+        }
+        Complete(std::move(exe), pid);
+    }
+
+    void MoveWidgetTo(POINT pt)
+    {
+        // Полностью внутри виртуального экрана.
+        const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        int x = pt.x;
+        int y = pt.y;
+        if (vw > 0)
+        {
+            x = (std::max)(vx, (std::min)(x, vx + vw - kWidth));
+            y = (std::max)(vy, (std::min)(y, vy + vh - kHeight));
+        }
+        SetWindowPos(
+            g_state.hwnd, HWND_TOPMOST, x, y, 0, 0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+
+    // ── Обработчик WH_MOUSE_LL: поглощаем клики только по виджету ───────────
+    bool HandleIntercept(UINT msg, POINT pt)
+    {
+        if (!g_state.active || !g_state.hwnd || !IsWindow(g_state.hwnd))
+            return false;
+
+        RECT wr{};
+        GetWindowRect(g_state.hwnd, &wr);
+        const bool inWidget = PtInRect(&wr, pt);
+        const bool inGrip =
+            inWidget && pt.y < wr.top + kGripHeight;
+        const bool inAim = inWidget && !inGrip;
+
+        switch (msg)
+        {
+        case WM_LBUTTONDOWN:
+            if (inGrip)
+            {
+                g_state.dragging = true;
+                g_state.dragOffset.x = pt.x - wr.left;
+                g_state.dragOffset.y = pt.y - wr.top;
+                return true;
+            }
+            if (inAim)
+            {
+                CaptureAt(pt);
+                return true;
+            }
+            return false; // мимо виджета — клик проходит как обычно
+
+        case WM_MOUSEMOVE:
+            if (!g_state.dragging)
+                return false;
+            MoveWidgetTo(POINT{ pt.x - g_state.dragOffset.x,
+                                pt.y - g_state.dragOffset.y });
+            return true;
+
+        case WM_LBUTTONUP:
+            if (g_state.dragging)
+            {
+                g_state.dragging = false;
+                return true;
+            }
+            return false;
+
+        case WM_RBUTTONDOWN:
+            if (inWidget)
+            {
+                CancelImpl();
+                return true;
+            }
+            return false;
+
+        default:
+            return false;
+        }
+    }
+
+    void Paint(HWND hwnd)
+    {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+
+        // Фон виджета.
+        HBRUSH bg = CreateSolidBrush(RGB(30, 30, 34));
+        FillRect(dc, &rc, bg);
+        DeleteObject(bg);
+
+        // Гриппер: три короткие горизонтальные полосы.
+        HPEN pen = CreatePen(PS_SOLID, 2, RGB(140, 140, 150));
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        const int cx = (rc.right - rc.left) / 2;
+        for (int i = 0; i < 3; ++i)
+        {
+            const int y = 5 + i * 4;
+            MoveToEx(dc, cx - 12, y, nullptr);
+            LineTo(dc, cx + 12, y);
+        }
+        // Разделительная линия под гриппером.
+        SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+        MoveToEx(dc, 0, kGripHeight, nullptr);
+        LineTo(dc, rc.right, kGripHeight);
+
+        // Прицел: круг + перекрестие в нижней зоне.
+        const int ax = cx;
+        const int ay = kGripHeight + (rc.bottom - kGripHeight) / 2;
+        const int r = 12;
+        HPEN cross = CreatePen(PS_SOLID, 2, RGB(255, 176, 0));
+        SelectObject(dc, cross);
+        HGDIOBJ oldBrush = SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+        Ellipse(dc, ax - r, ay - r, ax + r, ay + r);
+        MoveToEx(dc, ax - r - 5, ay, nullptr);
+        LineTo(dc, ax + r + 5, ay);
+        MoveToEx(dc, ax, ay - r - 5, nullptr);
+        LineTo(dc, ax, ay + r + 5);
+
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        DeleteObject(cross);
+        DeleteObject(pen);
+        EndPaint(hwnd, &ps);
     }
 
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
         switch (msg)
         {
-        case WM_LBUTTONDOWN:
-        {
-            // Скрыть оверлей → WindowFromPoint видит реальное окно.
-            ShowWindow(hwnd, SW_HIDE);
-
-            POINT pt{};
-            if (!GetCursorPos(&pt))
-            {
-                ShowWindow(hwnd, SW_SHOWNA);
-                return 0;
-            }
-            HWND hit = WindowFromPoint(pt);
-            if (!hit)
-            {
-                ShowWindow(hwnd, SW_SHOWNA);
-                return 0;
-            }
-            HWND root = GetAncestor(hit, GA_ROOT);
-            if (!root)
-                root = hit;
-
-            DWORD pid = 0;
-            GetWindowThreadProcessId(root, &pid);
-            wchar_t cls[128]{};
-            GetClassNameW(root, cls, 128);
-
-            const DWORD selfPid = GetCurrentProcessId();
-            if (pid == 0 || pid == selfPid || IsExcludedClass(cls))
-            {
-                ShowWindow(hwnd, SW_SHOWNA);
-                return 0;
-            }
-
-            std::wstring exe = QueryExePath(pid);
-            if (exe.empty())
-            {
-                ShowWindow(hwnd, SW_SHOWNA);
-                return 0;
-            }
-            Complete(std::move(exe), pid);
+        case WM_PAINT:
+            Paint(hwnd);
             return 0;
-        }
-        case WM_RBUTTONDOWN:
-            Complete(L"", 0);
-            return 0;
-        case WM_KEYDOWN:
-            if (wParam == VK_ESCAPE)
-            {
-                Complete(L"", 0);
-                return 0;
-            }
-            break;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_SETCURSOR:
+            SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+            return TRUE;
         case WM_CLOSE:
-            Complete(L"", 0);
+            CancelImpl();
+            return 0;
+        case WM_DESTROY:
+            MouseIntercept::SetHandler(hwnd, nullptr);
+            g_state.hwnd = nullptr;
             return 0;
         default:
             break;
@@ -130,12 +280,16 @@ namespace
 
 namespace PickerOverlay
 {
-    bool Start(HINSTANCE instance, PickedCallback callback)
+    bool Start(HINSTANCE instance, HWND notify, PickedCallback callback)
     {
         if (g_state.active)
             return false;
-        g_state.active = true;
+
+        g_state.instance = instance;
+        g_state.notify = notify;
         g_state.callback = std::move(callback);
+        g_state.active = true;
+        g_state.dragging = false;
 
         if (!g_state.hwnd)
         {
@@ -154,9 +308,9 @@ namespace PickerOverlay
             }
 
             g_state.hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 kClassName, L"", WS_POPUP,
-                0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+                0, 0, kWidth, kHeight, nullptr, nullptr, instance, nullptr);
             if (!g_state.hwnd)
             {
                 g_state.active = false;
@@ -165,32 +319,23 @@ namespace PickerOverlay
             }
         }
 
-        // Весь виртуальный экран; почти невидимый (alpha = 1), но hit-testable.
-        const int x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        const int y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int cx = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        int cy = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        if (cx <= 0 || cy <= 0)
-        {
-            cx = GetSystemMetrics(SM_CXSCREEN);
-            cy = GetSystemMetrics(SM_CYSCREEN);
-        }
+        // Появиться у курсора — там, куда пользователь целится.
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        MoveWidgetTo(POINT{ cursor.x + 24, cursor.y + 24 });
 
-        SetWindowLongPtrW(
-            g_state.hwnd, GWL_EXSTYLE,
-            GetWindowLongPtrW(g_state.hwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
-        SetLayeredWindowAttributes(g_state.hwnd, 0, 1, LWA_ALPHA);
+        // NOACTIVATE: показ без активации — фокус (и открытое меню) не трогаем.
         SetWindowPos(
-            g_state.hwnd, HWND_TOPMOST, x, y, cx, cy,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        SetForegroundWindow(g_state.hwnd);
-        SetFocus(g_state.hwnd);
+            g_state.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+        MouseIntercept::SetHandler(g_state.hwnd, &HandleIntercept);
+        Notify(L"Pick widget: drag the grip to aim, click the crosshair to capture, RMB/Esc to cancel.");
         return true;
     }
 
     void Cancel()
     {
-        if (g_state.active)
-            Complete(L"", 0);
+        CancelImpl();
     }
 }

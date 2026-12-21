@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "PickerOverlay.h"
+#include "StudioFont.h"
 #include "resource.h"
 
 #include <GlassPatch.h>
@@ -188,6 +189,7 @@ void MainWindow::OnCreate()
     m_pollTimer = SetTimer(m_hwnd, kPollTimer, kPollIntervalMs, nullptr);
 
     RegisterStudioHotKeys();
+    StudioFont::Apply(m_hwnd); // кнопки/статики/редакты/tree/list — Segoe UI
     Layout();
     UpdateStats();
 }
@@ -274,27 +276,17 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             switch (id)
             {
             case ID_HOTKEY_PICK:
-                ArmLivePick();
+                ArmLivePick(false);
+                return 0;
+            case ID_HOTKEY_PICKTARGET:
+                PickTarget();
                 return 0;
             case ID_HOTKEY_CLASSIFY:
                 ShowClassify();
                 return 0;
             case ID_HOTKEY_ESC:
-                if (m_mode == Mode::Picker)
-                {
-                    // Отмена picker'а — его own-код также слушает Esc,
-                    // публикуем закрытие на случай потери фокуса.
-                    PickerOverlay::Cancel();
-                }
-                else if (m_livePickActive)
-                {
-                    ReleaseLivePick();
-                    SetStatus(L"Live pick cancelled.");
-                }
-                else
-                {
-                    m_frame.Hide();
-                }
+            case ID_HOTKEY_ESC_CANCEL:
+                CancelPickOrLive();
                 return 0;
             case ID_HOTKEY_HELP:
                 ShowHelp();
@@ -309,7 +301,7 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             PickTarget();
             return 0;
         case ID_GRAB:
-            ArmLivePick();
+            ArmLivePick(false);
             return 0;
         case ID_CLASSIFY:
             ShowClassify();
@@ -389,9 +381,9 @@ void MainWindow::PickTarget()
     if (m_livePickActive)
         ReleaseLivePick();
 
-    SetMode(Mode::Picker, L"Select the target window — LMB: choose, RMB/Esc: cancel");
+    SetMode(Mode::Picker, L"Pick widget: drag the grip, click the crosshair to capture, RMB/Esc to cancel");
     const bool started = PickerOverlay::Start(
-        m_instance,
+        m_instance, m_hwnd,
         [this](DWORD pid, std::wstring exePath) {
             if (exePath.empty())
             {
@@ -460,36 +452,86 @@ void MainWindow::SetMode(Mode mode, const wchar_t* statusHint)
         SetWindowTextW(m_modeLabel, (std::wstring(L"Mode: ") + name).c_str());
     if (statusHint)
         m_statusHint = statusHint;
+
+    // plain Esc взводится только на время режима прицела — выход без броска
+    // (цель могла исчезнуть; фокус чужих окон при этом не перехватывается).
+    const bool wantEsc = (mode != Mode::Idle);
+    if (wantEsc && !m_escHotkeyRegistered)
+    {
+        m_escHotkeyRegistered = RegisterHotKey(
+            m_hwnd, ID_HOTKEY_ESC_CANCEL, 0, VK_ESCAPE) != FALSE;
+    }
+    else if (!wantEsc && m_escHotkeyRegistered)
+    {
+        UnregisterHotKey(m_hwnd, ID_HOTKEY_ESC_CANCEL);
+        m_escHotkeyRegistered = false;
+    }
+
+    // Ручка прицела: в режимах прицела скрыта (не мешает прицеливанию),
+    // в idle — припаркована при выбранной цели.
+    if (mode == Mode::Idle)
+    {
+        if (m_targetPid)
+            m_cross.ShowParked(m_crossParking);
+    }
+    else
+    {
+        m_cross.Hide();
+    }
+
     UpdateStats();
+    SetStatus(m_statusHint); // перерисовать строку статуса с новым режимом
 }
 
-void MainWindow::ArmLivePick()
+void MainWindow::ArmLivePick(bool held)
 {
     if (!m_targetPid)
     {
-        SetStatus(L"No target — pick one first (Ctrl+Alt+P).");
+        SetStatus(L"No target — pick one first (Ctrl+Alt+T).");
         return;
     }
     if (m_mode == Mode::Picker)
         return;
     m_livePickActive = true;
+    m_livePickHeld = held;
     m_liveTarget = nullptr;
-    SetMode(Mode::LivePick, L"Crosshair armed — click the element to select it, Esc to cancel.");
+    m_cross.SetLiveState(true, held);
+    SetMode(
+        Mode::LivePick,
+        held ? L"Crosshair grabbed — release over the element (Esc cancels)."
+             : L"Crosshair armed — click the element to select it (Esc cancels).");
     m_cross.Hide();
 }
 
 void MainWindow::ReleaseLivePick()
 {
     m_livePickActive = false;
+    m_livePickHeld = false;
     m_liveTarget = nullptr;
-    SetMode(Mode::Idle, L"Crosshair released.");
-    m_cross.ShowParked(m_crossParking);
+    m_cross.SetLiveState(false, false);
+    SetMode(Mode::Idle, L"Crosshair released."); // SetMode паркует ручку
     UpdateHighlight();
 }
 
 void MainWindow::OnLivePickGrab()
 {
-    ArmLivePick();
+    ArmLivePick(true);
+}
+
+void MainWindow::CancelPickOrLive()
+{
+    if (m_mode == Mode::Picker)
+    {
+        PickerOverlay::Cancel(); // callback переведёт режим в Idle
+        return;
+    }
+    if (m_livePickActive)
+    {
+        ReleaseLivePick();
+        SetStatus(L"Live pick cancelled.");
+        return;
+    }
+    m_frame.Hide();
 }
 
 void MainWindow::OnLivePickDrop()
@@ -657,7 +699,7 @@ void MainWindow::SavePatch()
 {
     if (!m_doc.HasExe())
     {
-        SetStatus(L"No target — pick one first (Ctrl+Alt+P).");
+        SetStatus(L"No target — pick one first (Ctrl+Alt+T).");
         return;
     }
     const std::wstring dir = PatchDir();
@@ -764,13 +806,17 @@ void MainWindow::ShowHelp() const
     MessageBoxW(
         m_hwnd,
         L"Glass UI Studio — hotkeys:\n\n"
+        L"Ctrl+Alt+T — pick target: floating crosshair widget\n"
         L"Ctrl+Alt+P — arm the crosshair (live pick)\n"
         L"Ctrl+Alt+D — classify the selected window\n"
-        L"Ctrl+Alt+Esc — cancel live pick / close picker\n"
+        L"Esc — exit the current pick mode (no drop)\n"
+        L"Ctrl+Alt+Esc — same as Esc (always registered)\n"
         L"F1 — this help\n\n"
-        L"Pick LMB — choose the target application\n"
-        L"Crosshair drag: LMB on the handle, release over the element\n"
-        L"(the ROOT window is selected — drop highlight).\n\n"
+        L"Pick widget: drag the grip to aim, click the crosshair\n"
+        L"to capture the window underneath; RMB cancels. It never\n"
+        L"steals focus — an open context menu stays open.\n"
+        L"Live pick: aim, then click (or release the grabbed handle)\n"
+        L"to select the ROOT window — drop highlight.\n\n"
         L"Workflow: pick target → select window in tree → Classify… → "
         L"Save patch → Repaint…\n"
         L"Patch files: %LOCALAPPDATA%\\GlassPlatform\\Patches\\*.glasspatch\n"
@@ -928,6 +974,7 @@ void MainWindow::SetStatus(const std::wstring& text)
 
 void MainWindow::RegisterStudioHotKeys()
 {
+    RegisterHotKey(m_hwnd, ID_HOTKEY_PICKTARGET, MOD_CONTROL | MOD_ALT, 'T');
     RegisterHotKey(m_hwnd, ID_HOTKEY_PICK, MOD_CONTROL | MOD_ALT, 'P');
     RegisterHotKey(m_hwnd, ID_HOTKEY_CLASSIFY, MOD_CONTROL | MOD_ALT, 'D');
     RegisterHotKey(m_hwnd, ID_HOTKEY_ESC, MOD_CONTROL | MOD_ALT, VK_ESCAPE);
@@ -936,8 +983,14 @@ void MainWindow::RegisterStudioHotKeys()
 
 void MainWindow::UnregisterStudioHotKeys()
 {
+    UnregisterHotKey(m_hwnd, ID_HOTKEY_PICKTARGET);
     UnregisterHotKey(m_hwnd, ID_HOTKEY_PICK);
     UnregisterHotKey(m_hwnd, ID_HOTKEY_CLASSIFY);
     UnregisterHotKey(m_hwnd, ID_HOTKEY_ESC);
     UnregisterHotKey(m_hwnd, ID_HOTKEY_HELP);
+    if (m_escHotkeyRegistered)
+    {
+        UnregisterHotKey(m_hwnd, ID_HOTKEY_ESC_CANCEL);
+        m_escHotkeyRegistered = false;
+    }
 }

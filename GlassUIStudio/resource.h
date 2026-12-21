@@ -35,3 +35,5 @@
 #define ID_HOTKEY_CLASSIFY          40402
 #define ID_HOTKEY_ESC               40403
 #define ID_HOTKEY_HELP              40404
+#define ID_HOTKEY_PICKTARGET        40405
+#define ID_HOTKEY_ESC_CANCEL        40406

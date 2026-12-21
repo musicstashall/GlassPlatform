@@ -1,5 +1,7 @@
 #include "CrosshairHandle.h"
 
+#include "MouseIntercept.h"
+
 namespace
 {
     constexpr wchar_t kClassName[] = L"GlassUIStudio.CrosshairHandle";
@@ -25,16 +27,27 @@ bool CrosshairHandle::Create(HINSTANCE instance, HWND owner)
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         kClassName, L"", WS_POPUP,
         0, 0, kSize, kSize, owner, nullptr, instance, this);
-    return m_hwnd != nullptr;
+    if (!m_hwnd)
+        return false;
+
+    // Хук живёт всё время ручки: пока режим idle — клики по ней поглощаются
+    // и взводят live-pick; в режиме live-pick ручка скрыта, но хук ловит
+    // drop-клик/отпускание в любом месте экрана.
+    MouseIntercept::SetHandler(
+        m_hwnd,
+        [this](UINT msg, POINT pt) { return HandleIntercept(msg, pt); });
+    return true;
 }
 
 void CrosshairHandle::Destroy() noexcept
 {
     if (m_hwnd)
     {
+        MouseIntercept::SetHandler(m_hwnd, nullptr);
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
     }
+    m_visible = false;
 }
 
 void CrosshairHandle::ShowParked(POINT at) noexcept
@@ -55,6 +68,12 @@ void CrosshairHandle::Hide() noexcept
     m_visible = false;
 }
 
+void CrosshairHandle::SetLiveState(bool active, bool held) noexcept
+{
+    m_liveActive = active;
+    m_liveHeld = held;
+}
+
 void CrosshairHandle::SetArmedVisual(bool armed) noexcept
 {
     if (m_armed == armed)
@@ -62,6 +81,63 @@ void CrosshairHandle::SetArmedVisual(bool armed) noexcept
     m_armed = armed;
     if (m_hwnd)
         InvalidateRect(m_hwnd, nullptr, TRUE);
+}
+
+bool CrosshairHandle::HandleIntercept(UINT msg, POINT pt)
+{
+    if (!m_hwnd || !IsWindow(m_hwnd))
+        return false;
+
+    RECT wr{};
+    GetWindowRect(m_hwnd, &wr);
+    const bool inHandle = m_visible && PtInRect(&wr, pt);
+
+    switch (msg)
+    {
+    case WM_LBUTTONDOWN:
+        if (m_liveActive)
+        {
+            // click-режим (взвод горячей клавишей): следующий клик = бросок.
+            if (!m_liveHeld && !m_grabPending)
+            {
+                m_swallowUp = true;
+                if (m_owner)
+                    PostMessageW(m_owner, StudioMsg::WM_STUDIO_CROSSHAIR_DROP, 0, 0);
+                return true;
+            }
+            return false;
+        }
+        if (inHandle)
+        {
+            // Захват с ручки (drag-режим): DOWN поглощён — меню не закроется.
+            m_grabPending = true;
+            SetArmedVisual(true);
+            if (m_owner)
+                PostMessageW(m_owner, StudioMsg::WM_STUDIO_CROSSHAIR_GRAB, 0, 0);
+            return true;
+        }
+        return false;
+
+    case WM_LBUTTONUP:
+        if (m_grabPending)
+        {
+            // Отпускание после drag-захвата — бросок.
+            m_grabPending = false;
+            SetArmedVisual(false);
+            if (m_owner)
+                PostMessageW(m_owner, StudioMsg::WM_STUDIO_CROSSHAIR_DROP, 0, 0);
+            return true;
+        }
+        if (m_swallowUp)
+        {
+            m_swallowUp = false;
+            return true;
+        }
+        return false;
+
+    default:
+        return false;
+    }
 }
 
 LRESULT CALLBACK CrosshairHandle::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -87,34 +163,12 @@ LRESULT CrosshairHandle::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
     {
-    case WM_LBUTTONDOWN:
-    {
-        // Захват: при захвате WM_SETCURSOR идёт сюда → drag-crosshair
-        // отображается системно поверх любого приложения.
-        SetCapture(m_hwnd);
-        SetArmedVisual(true);
-        if (m_owner)
-            PostMessageW(m_owner, StudioMsg::WM_STUDIO_CROSSHAIR_GRAB, 0, 0);
-        return 0;
-    }
-    case WM_LBUTTONUP:
-    {
-        if (GetCapture() == m_hwnd)
-            ReleaseCapture();
-        SetArmedVisual(false);
-        if (m_owner)
-            PostMessageW(m_owner, StudioMsg::WM_STUDIO_CROSSHAIR_DROP, 0, 0);
-        return 0;
-    }
-    case WM_CAPTURECHANGED:
-    {
-        // Потеря захвата (Escape и т.п.) — снять взвод.
-        SetArmedVisual(false);
-        return 0;
-    }
     case WM_SETCURSOR:
         SetCursor(LoadCursorW(nullptr, IDC_CROSS));
         return TRUE;
+    case WM_NCHITTEST:
+        // Весь ввод перехватывает хук; окно визуально.
+        return HTTRANSPARENT;
     case WM_PAINT:
     {
         PAINTSTRUCT ps{};

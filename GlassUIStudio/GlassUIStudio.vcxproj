@@ -184,6 +184,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="ClassifyDialog.h" />
+    <ClInclude Include="MouseIntercept.h" />
+    <ClInclude Include="StudioFont.h" />
     <ClInclude Include="CrosshairHandle.h" />
     <ClInclude Include="HighlightFrame.h" />
     <ClInclude Include="MainWindow.h" />
@@ -194,6 +196,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ClassifyDialog.cpp" />
+    <ClCompile Include="MouseIntercept.cpp" />
     <ClCompile Include="CrosshairHandle.cpp" />
     <ClCompile Include="HighlightFrame.cpp" />
     <ClCompile Include="MainWindow.cpp" />

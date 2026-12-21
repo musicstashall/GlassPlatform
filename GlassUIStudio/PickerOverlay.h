@@ -6,21 +6,27 @@
 #include <string>
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  PickerOverlay — оверлей выбора цели (порт WindowProcessPicker из
-//  GlassSettings на C++): почти невидимое fullscreen layered WS_EX_NOACTIVATE
-//  окно с курсором IDC_CROSS. ЛКМ выбирает root-окно под курсором (exe + PID),
-//  ПКМ/Esc отменяет; исключённые shell-окна и собственный процесс пропускаются
-//  без завершения pick.
+//  PickerOverlay — плавающее окно-прицел выбора цели (вместо fullscreen-
+//  оверлея): маленький topmost-виджет WS_EX_NOACTIVATE, который НЕ отнимает
+//  фокус — открытое контекстное меню чужого приложения остаётся открытым.
+//
+//  Элементы виджета:
+//   • верхняя полоса-гриппер — перетаскивание виджета по рабочему столу;
+//   • прицел (нижняя часть) — клик выбирает окно под точкой захвата.
+//
+//  Клики перехватываются общим WH_MOUSE_LL хуком (MouseIntercept): событие
+//  поглощается и не доходит до системы — фокус и меню не сбиваются.
+//  Отмена: Esc (горячая клавиша главного окна) или ПКМ по виджету.
 // ─────────────────────────────────────────────────────────────────────────────
 namespace PickerOverlay
 {
     using PickedCallback = std::function<void(DWORD pid, std::wstring exePath)>;
 
-    // Запуск pick (оверлей живёт в основном message loop процесса).
-    // Возвращает false, если pick уже активен. callback вызывается с GUI-потока
-    // при выборе (пустой exe = отмена).
-    bool Start(HINSTANCE instance, PickedCallback callback);
+    // Показать виджет у курсора. notify — окно для синхронных статусов
+    // (StudioMsg::WM_STUDIO_STATUS). callback вызывается с GUI-потока:
+    // путь пуст = отмена. false — pick уже активен.
+    bool Start(HINSTANCE instance, HWND notify, PickedCallback callback);
 
-    // Отмена активного pick извне (Ctrl+Alt+Esc), если он активен.
+    // Отмена активного pick (Esc / ПКМ).
     void Cancel();
 }
