@@ -1767,7 +1767,9 @@ namespace GlassCore::Hooks::DebugDetourHooks
             const auto id = ++g_streamSequence;
             DWORD words[24]{};
             SIZE_T copied = 0;
-            const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), sizeof(words));
+            // x86: SIZE_T (unsigned long) и size_t (unsigned int) — разные типы,
+            // шаблон std::min не выводит T (C2672/C2737); оба аргумента к SIZE_T.
+            const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), static_cast<SIZE_T>(sizeof(words)));
             const BOOL readOk = stream && requested
                 ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
             wchar_t module[64]{};

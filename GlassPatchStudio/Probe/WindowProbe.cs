@@ -529,8 +529,16 @@ internal static class WindowProbe
             SourceConstantAlpha = 0xFF,
             AlphaFormat = AcSrcAlpha,
         };
-        _ = UpdateLayeredWindow(s_sight, hdcWnd, ref dst, ref size,
+        var ulwOk = UpdateLayeredWindow(s_sight, hdcWnd, ref dst, ref size,
             s_sightMemDc, ref src, 0, ref blend, UlwAlpha);
+        if (!ulwOk)
+        {
+            // Fallback: ULW не встал — показываем окно сплошной заливкой (SLWA)
+            // с текстом «+», чтобы целик хотя бы был виден и двигался.
+            _ = SetLayeredWindowAttributes(s_sight, 0x00FFFFFF, 0xFF, LwaAlpha);
+            _ = SetWindowTextW(s_sight, "+");
+        }
+
         _ = ReleaseDC(s_sight, hdcWnd);
         _ = SetWindowPos(s_sight, HwndTopmost, x, y, 0, 0,
             SwpNoActivate | SwpShowWindow);
@@ -726,4 +734,49 @@ internal static class WindowProbe
     [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursorW(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr hCursor);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey,
+        byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowTextW(IntPtr hWnd, string lpString);
+
+    // ------------------------------ курсор переноса ------------------------------
+
+    private const uint IdcArrow = 32512;
+    private const uint IdcCross = 32515;
+    private const uint LwaAlpha = 0x00000002;
+
+    private static IntPtr s_cursorArrow;
+    private static IntPtr s_cursorCross;
+
+    /// <summary>
+    /// Курсор во время переноса — крестик; по завершении — стрелка. Системные
+    /// курсоры загружаются один раз и не уничтожаются. Тик переноса повторно
+    /// ставит крестик: WM_SETCURSOR от окна под курсором его сбрасывает.
+    /// </summary>
+    public static void SetDragCursor(bool cross)
+    {
+        if (cross)
+        {
+            if (s_cursorCross == IntPtr.Zero)
+                s_cursorCross = LoadCursorW(IntPtr.Zero, new IntPtr(IdcCross));
+            _ = SetCursor(s_cursorCross);
+        }
+        else
+        {
+            if (s_cursorArrow == IntPtr.Zero)
+                s_cursorArrow = LoadCursorW(IntPtr.Zero, new IntPtr(IdcArrow));
+            _ = SetCursor(s_cursorArrow);
+        }
+    }
 }

@@ -14,6 +14,9 @@ using System.Runtime.InteropServices;
 /// завершении переноса тоже поглощается. Так выполняется поток «открыл меню →
 /// схватил целик → бросил → анализ → меню цело и с фокусом». Без открытого
 /// меню хук пропускает всё насквозь — захват идёт штатным PointerPressed пада.
+/// Каждый физический WM_LBUTTONUP дополнительно доносится в ProbeHudWindow
+/// (released): отпускание — авторитетное завершение броска, независимое от
+/// GetAsyncKeyState-поллинга.
 ///
 /// Таймаут: колбэк обязан вернуться быстрее HKCU\Control Panel\Desktop\
 /// LowLevelHooksTimeout (REG_DWORD, мс; на Windows 10 1709+ потолок 1000 мс) —
@@ -31,6 +34,7 @@ internal sealed class MenuSafeDragHook : IDisposable
 
     private readonly IntPtr _hud;
     private readonly Action _grabbed;
+    private readonly Action? _released;
 
     /// <summary>Живая ссылка на колбэк: иначе GC вычистит его до вызова системой.</summary>
     private readonly LowLevelMouseProc _proc;
@@ -52,10 +56,11 @@ internal sealed class MenuSafeDragHook : IDisposable
         public IntPtr DwExtraInfo;
     }
 
-    public MenuSafeDragHook(IntPtr hud, Action grabbed)
+    public MenuSafeDragHook(IntPtr hud, Action grabbed, Action? released = null)
     {
         _hud = hud;
         _grabbed = grabbed;
+        _released = released;
         _proc = HookCallback;
         _hook = SetWindowsHookExW(WhMouseLl, _proc, GetModuleHandleW(null), 0);
     }
@@ -79,11 +84,19 @@ internal sealed class MenuSafeDragHook : IDisposable
                     return (IntPtr)1;
                 }
             }
-            else if (msg == WmLButtonUp && _hookDrag)
+            else if (msg == WmLButtonUp)
             {
-                _hookDrag = false;
-                // Бросок: up тоже поглощается — меню остаётся открытым и с фокусом.
-                return (IntPtr)1;
+                if (_hookDrag)
+                {
+                    _hookDrag = false;
+                    // Бросок: up поглощается — меню остаётся открытым и с фокусом.
+                    _released?.Invoke();
+                    return (IntPtr)1;
+                }
+
+                // Обычный режим: up проходит насквозь, но завершение броска
+                // доносим в любом случае (ProbeHudWindow сам решает, тянется ли перенос).
+                _released?.Invoke();
             }
         }
 

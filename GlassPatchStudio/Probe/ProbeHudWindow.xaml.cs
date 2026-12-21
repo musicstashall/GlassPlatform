@@ -10,9 +10,10 @@ using WinRT.Interop;
 /// Probe-HUD: перенос целика и анализ на броске. Обычный режим — штатный
 /// PointerPressed пада; при ОТКРЫТОМ меню клик по HUD поглощает
 /// MenuSafeDragHook (WH_MOUSE_LL, см. обоснование там) — меню остаётся
-/// открытым и с фокусом («открыл меню → схватил целик → бросил → анализ →
-/// меню цело»). Отмена: Esc, бросок на рабочем столе (Progman/WorkerW) или на
-/// собственном окне; свои окна (pid) — не цели.
+/// открытым и с фокусом. Физический отпуск кнопки хук доносит отдельным
+/// событием (авторитетное завершение броска); GetAsyncKeyState-поллинг —
+/// резерв с грейсом DragGraceMs. Свои окна (pid) — не цели. Отмена: Esc,
+/// бросок на рабочем столе (Progman/WorkerW) или на своём окне.
 /// </summary>
 public sealed partial class ProbeHudWindow : Window
 {
@@ -29,6 +30,10 @@ public sealed partial class ProbeHudWindow : Window
     private IntPtr _hwnd;
     private bool _dragging;
     private IntPtr _currentHwnd;
+    private long _dragStartedAt;
+
+    /// <summary>Резервный поллинг не должен завершать перенос сразу после старта.</summary>
+    private const long DragGraceMs = 150;
 
     private const string HintPad = "Нажмите и перетащите на объект";
     private const string HintDrag = "Отпустите над целью";
@@ -37,7 +42,7 @@ public sealed partial class ProbeHudWindow : Window
     {
         InitializeComponent();
 
-        // Topmost-хаб: маленькое окно поверх всего (highlight и целёк — отдельные Win32).
+        // Topmost-хаб: маленькое окно поверх всего (highlight и целик — отдельные Win32).
         _hwnd = WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hwnd);
         var appWindow = AppWindow.GetFromWindowId(windowId);
@@ -50,8 +55,9 @@ public sealed partial class ProbeHudWindow : Window
         _timer.Interval = TimeSpan.FromMilliseconds(16);
         _timer.Tick += OnCaptureTick;
 
-        // Меню-безопасный захват: хук живёт, пока открыто HUD (см. MenuSafeDragHook).
-        _grabHook = new MenuSafeDragHook(_hwnd, StartDrag);
+        // Хук: поглощение клика при открытом меню + событие физического
+        // отпускания для завершения броска (см. MenuSafeDragHook).
+        _grabHook = new MenuSafeDragHook(_hwnd, StartDrag, OnPhysicalRelease);
 
         // Снятие LL-хука по LowLevelHooksTimeout недетектируемо — watchdog
         // переустанавливает его каждые 5 с (см. MenuSafeDragHook.Reinstall).
@@ -70,6 +76,7 @@ public sealed partial class ProbeHudWindow : Window
             _timer.Stop();
             _hookWatchdog.Stop();
             _grabHook.Dispose();
+            WindowProbe.SetDragCursor(false);
             WindowProbe.HideSight();
             WindowProbe.HideHighlight();
         };
@@ -90,9 +97,26 @@ public sealed partial class ProbeHudWindow : Window
         if (_dragging)
             return;
         _dragging = true;
+        _dragStartedAt = Environment.TickCount64;
         _currentHwnd = IntPtr.Zero;
         HintText.Text = HintDrag;
+        WindowProbe.SetDragCursor(true); // курсор-крестик на время переноса
         _timer.Start();
+    }
+
+    /// <summary>
+    /// Физический отпуск кнопки (событие из WH_MOUSE_LL-хука) — авторитетное
+    /// завершение броска: не зависит от GetAsyncKeyState-поллинга.
+    /// </summary>
+    private void OnPhysicalRelease()
+    {
+        if (!_dragging)
+            return;
+        if (!WindowProbe.GetCursorPos(out var point))
+            return;
+
+        var hwnd = WindowProbe.WindowFromPointDeep(point);
+        CompleteCapture(hwnd, IsValidTarget(hwnd));
     }
 
     private void OnCaptureTick(object? sender, object e)
@@ -111,9 +135,15 @@ public sealed partial class ProbeHudWindow : Window
 
         if (_dragging)
         {
-            // Призрачный целик — всегда под курсором; кнопка отпущена → бросок.
+            // Призрачный целик — всегда под курсором; крестик повторно ставим
+            // каждый тик: WM_SETCURSOR от окна под курсором его сбрасывает.
             WindowProbe.MoveSight(point.X, point.Y);
-            if (!WindowProbe.IsKeyDown(WindowProbe.VkLButton))
+            WindowProbe.SetDragCursor(true);
+
+            // Резерв: если событие отпускания потеряно (хук снят по таймауту),
+            // поллинг завершает бросок после грейса.
+            if (!WindowProbe.IsKeyDown(WindowProbe.VkLButton) &&
+                Environment.TickCount64 - _dragStartedAt >= DragGraceMs)
             {
                 CompleteCapture(hwnd, valid);
                 return;
@@ -143,12 +173,20 @@ public sealed partial class ProbeHudWindow : Window
     }
 
     private bool IsValidTarget(IntPtr hwnd) =>
-        hwnd != IntPtr.Zero && hwnd != _hwnd && !WindowProbe.IsCancelTarget(hwnd);
+        hwnd != IntPtr.Zero &&
+        hwnd != _hwnd &&
+        // Свои окна (Probe, MainWindow, призрачный целик, подсветка) — не цели.
+        WindowProbe.GetPid(hwnd) != (uint)Environment.ProcessId &&
+        !WindowProbe.IsCancelTarget(hwnd);
 
     private void CompleteCapture(IntPtr hwnd, bool valid)
     {
+        // Защита от двойного завершения (событие отпускания + поллинг).
+        if (!_dragging)
+            return;
         _timer.Stop();
         _dragging = false;
+        WindowProbe.SetDragCursor(false);
         WindowProbe.HideSight();
 
         if (!valid)
@@ -178,6 +216,7 @@ public sealed partial class ProbeHudWindow : Window
     {
         _timer.Stop();
         _dragging = false;
+        WindowProbe.SetDragCursor(false);
         WindowProbe.HideSight();
         WindowProbe.HideHighlight();
         HintText.Text = HintPad;
