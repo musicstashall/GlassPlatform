@@ -37,4 +37,15 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'GlassUIStudio'">
+    <GlassUIStudioUnpackagedDir>$(SolutionRoot)Build\$(Platform)\$(Configuration)\GlassUIStudioUnpackaged\</GlassUIStudioUnpackagedDir>
+    <BaseOutputPath>$(SolutionRoot)Build\</BaseOutputPath>
+    <OutputPath>$(GlassUIStudioUnpackagedDir)</OutputPath>
+    <BaseIntermediateOutputPath>$(SolutionRoot)Cache\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <IntermediateOutputPath>$(BaseIntermediateOutputPath)$(Platform)\$(Configuration)\</IntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(BaseIntermediateOutputPath)</MSBuildProjectExtensionsPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
 </Project>

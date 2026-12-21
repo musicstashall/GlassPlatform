@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="GlassUIStudio.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.Resources>
+            <Style x:Key="CardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="14" />
+            </Style>
+            <Style x:Key="SectionTitleStyle" BasedOn="{StaticResource BodyStrongTextBlockStyle}" TargetType="TextBlock" />
+            <Style x:Key="HintStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="MonoStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Command bar -->
+        <Border Grid.Row="0" Padding="16,12" BorderThickness="0,0,0,1"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Border Width="34" Height="34" CornerRadius="8"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}">
+                        <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="White" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="GlassUI Studio" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="ProbeStateText" Text="Probe: ready" Style="{StaticResource HintStyle}" />
+                    </StackPanel>
+                    <Border Margin="12,0,0,0" Padding="10,4" CornerRadius="12" VerticalAlignment="Center"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <TextBlock x:Name="TargetPillText" Text="No target" FontSize="12"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="Ctrl+Alt+Shift+P — probe   ·   Esc — cancel"
+                               Style="{StaticResource HintStyle}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <Button x:Name="ProbeButton" Content="Probe" Style="{StaticResource AccentButtonStyle}"
+                            Click="ProbeButton_Click" />
+                    <Button x:Name="SaveTopButton" Content="Save &amp; enable" Click="SaveEnable_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="304" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="396" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Library -->
+            <Border Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <Grid Padding="12,10,12,12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Library" Style="{StaticResource SectionTitleStyle}" Margin="2,4,0,6" />
+                    <Pivot x:Name="LibraryPivot" Grid.Row="1" SelectionChanged="LibraryPivot_SelectionChanged">
+                        <PivotItem Header="Local">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,8">
+                                    <Button Content="Refresh" Click="RefreshLocal_Click" />
+                                    <TextBlock x:Name="LocalCountText" Text="0 patches" Style="{StaticResource HintStyle}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <ListView x:Name="LocalList" Grid.Row="1" SelectionChanged="LocalList_SelectionChanged"
+                                          ItemsSource="{x:Bind LocalPatches, Mode=OneWay}">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Padding="2,6" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Application}" Style="{StaticResource HintStyle}" />
+                                                </StackPanel>
+                                                <Border Grid.Column="1" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
+                                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                                    <TextBlock Text="{Binding StateText}" FontSize="11" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </Grid>
+                        </PivotItem>
+                        <PivotItem Header="Catalog">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Spacing="4" Margin="0,4,0,8">
+                                    <Button Content="Refresh catalog" Click="RefreshCatalog_Click" />
+                                    <TextBlock x:Name="CatalogStatusText"
+                                               Text="Patches are published as .glasspatch files in Resources/Patches on GitHub. Download is verified by SHA-256; nothing is enabled until you press Enable."
+                                               Style="{StaticResource HintStyle}" />
+                                </StackPanel>
+                                <ListView x:Name="CatalogList" Grid.Row="1" SelectionChanged="CatalogList_SelectionChanged"
+                                          ItemsSource="{x:Bind CatalogItems, Mode=OneWay}">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Padding="2,6" ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding ScopeText}" Style="{StaticResource HintStyle}" />
+                                                    <TextBlock Text="{Binding Author}" Style="{StaticResource HintStyle}" />
+                                                </StackPanel>
+                                                <Border Grid.Column="1" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
+                                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                                    <TextBlock Text="{Binding StateText}" FontSize="11" />
+                                                </Border>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                                    <Button x:Name="CatalogEnableButton" Content="Download &amp; enable"
+                                            Click="CatalogEnable_Click" />
+                                    <Button x:Name="CatalogDisableButton" Content="Disable" Click="CatalogDisable_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </PivotItem>
+                    </Pivot>
+                </Grid>
+            </Border>
+
+            <!-- Single window tree -->
+            <Grid Grid.Column="1" Padding="16,12,16,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Window tree" Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock x:Name="TreeHintText" Text="Arm Probe and hover a control. The tree always shows one root and replaces itself on a new target."
+                                   Style="{StaticResource HintStyle}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="CancelProbeButton" Content="Cancel probe (Esc)"
+                            Click="CancelProbe_Click" VerticalAlignment="Top" />
+                </Grid>
+                <Border Grid.Row="1" Margin="0,10,0,8" Padding="10,6" CornerRadius="6"
+                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                    <TextBlock x:Name="PathText" Text="root › … › hovered element" Style="{StaticResource MonoStyle}"
+                               TextTrimming="CharacterEllipsis" />
+                </Border>
+                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
+                    <TreeView x:Name="WindowTreeView" SelectionMode="Single"
+                              ItemInvoked="WindowTreeView_ItemInvoked">
+                        <TreeView.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="2,4" Spacing="1">
+                                    <TextBlock Text="{Binding Header}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </TreeView.ItemTemplate>
+                    </TreeView>
+                </Border>
+                <TextBlock Grid.Row="3" x:Name="HoverText" Margin="2,8,0,0"
+                           Text="Hover: —" Style="{StaticResource HintStyle}" />
+            </Grid>
+
+            <!-- Inspector -->
+            <Border Grid.Column="2" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <ScrollViewer Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Inspector" Style="{StaticResource SectionTitleStyle}" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="ElementClassText" Text="No element selected"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="ElementMetaText" Text="Lock an element with Probe or click a tree node."
+                                           Style="{StaticResource HintStyle}" />
+                                <TextBlock x:Name="ElementRectText" Text="" Style="{StaticResource MonoStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                    <Button x:Name="RepaintButton" Content="Repaint target" Click="Repaint_Click" />
+                                    <Button x:Name="HighlightButton" Content="Highlight in target" Click="Highlight_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Classification" Style="{StaticResource SectionTitleStyle}" />
+                                <Grid ColumnSpacing="10" RowSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <ComboBox x:Name="RoleCombo" Header="Window role" HorizontalAlignment="Stretch"
+                                              SelectionChanged="InspectorField_Changed" />
+                                    <ComboBox x:Name="KindCombo" Grid.Column="1" Header="Control kind"
+                                              HorizontalAlignment="Stretch" SelectionChanged="InspectorField_Changed" />
+                                    <TextBox x:Name="ParentClassBox" Grid.Row="1" Header="Parent class (optional match)"
+                                             PlaceholderText="e.g. AfxWnd42u" TextChanged="InspectorText_Changed" />
+                                    <TextBox x:Name="StyleMaskBox" Grid.Row="1" Grid.Column="1"
+                                             Header="Style mask (optional)" PlaceholderText="0x10000000"
+                                             TextChanged="InspectorText_Changed" />
+                                </Grid>
+                                <ToggleSwitch x:Name="AllProcessesToggle" Header="Scope"
+                                              OnContent="All processes" OffContent="This process"
+                                              Toggled="InspectorField_Changed" />
+                                <TextBlock Text="Global scope matches the class in every non-excluded process; the caller module in each hook is the main discriminator."
+                                           Style="{StaticResource HintStyle}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Drawing hooks" Style="{StaticResource SectionTitleStyle}" />
+                                <ToggleSwitch x:Name="AutoHooksToggle" Header="Hook set"
+                                              OnContent="Auto (standard preset)" OffContent="Manual"
+                                              Toggled="HooksMode_Toggled" />
+                                <TextBlock x:Name="AutoHooksHint"
+                                           Text="Auto writes the standard background and text hooks for the selected ControlKind."
+                                           Style="{StaticResource HintStyle}" />
+                                <StackPanel x:Name="ManualHooksPanel" Spacing="8" Visibility="Collapsed">
+                                    <TextBlock Text="Background hook" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13" />
+                                    <ComboBox x:Name="BackgroundApiCombo" Header="API" HorizontalAlignment="Stretch"
+                                              SelectionChanged="BackgroundApi_SelectionChanged" />
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="BackgroundModeCombo" Header="Mode" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="InspectorField_Changed" />
+                                        <TextBox x:Name="BackgroundCallerBox" Grid.Column="1" Header="Caller module"
+                                                 PlaceholderText="app.exe" TextChanged="InspectorText_Changed" />
+                                    </Grid>
+                                    <TextBlock Text="opaqueBlack — opaque black base; alphaBrush — alpha brush for coloured elements. Caller is the module name whose call is intercepted."
+                                               Style="{StaticResource HintStyle}" />
+                                    <TextBlock Text="Text hook" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13" Margin="0,4,0,0" />
+                                    <ComboBox x:Name="TextApiCombo" Header="API" HorizontalAlignment="Stretch"
+                                              SelectionChanged="InspectorField_Changed" />
+                                    <TextBox x:Name="TextCallerBox" Header="Caller module" PlaceholderText="app.exe"
+                                             TextChanged="InspectorText_Changed" />
+                                </StackPanel>
+                                <TextBlock x:Name="HooksPreviewText" Text="Hooks: —" Style="{StaticResource MonoStyle}" />
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ApplyRuleButton" Content="Apply rule" Click="ApplyRule_Click" />
+                            <Button x:Name="SaveEnableButton" Content="Save &amp; enable" Style="{StaticResource AccentButtonStyle}"
+                                    Click="SaveEnable_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="PatchSummaryText" Text="No patch loaded. Probe a control to start."
+                                   Style="{StaticResource HintStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Status bar -->
+        <Border Grid.Row="2" Padding="16,8" BorderThickness="0,1,0,0"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <TextBlock x:Name="StatusText" Text="Ready." Style="{StaticResource HintStyle}" />
+        </Border>
+    </Grid>
+</Window>

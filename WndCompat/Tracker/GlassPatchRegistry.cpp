@@ -1,0 +1,758 @@
+#include "WndPch.h"
+
+#include "GlassPatchRegistry.h"
+
+#include <GlassPatch.h>
+#include <GlassMessages.h>
+#include "BackdropPolicyRescan.h"
+#include "WinEventHandler.h"
+#include "WndCompat.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include <bcrypt.h>
+#include <winver.h>
+#pragma comment(lib, "version.lib")
+#pragma comment(lib, "bcrypt.lib")
+
+namespace WndCompat::GlassPatchRegistry
+{
+    namespace
+    {
+        constexpr UINT kPatchReloadMessage = WM_APP + 0xE10;
+
+        struct Version
+        {
+            std::array<DWORD, 4> p{ 0, 0, 0, 0 };
+            bool valid = false;
+        };
+
+        struct ProcessInfo
+        {
+            std::wstring exeLower;
+            std::wstring productLower;
+            Version version;
+            std::wstring sha256Lower;
+            bool shaAttempted = false;
+        };
+
+        struct Entry
+        {
+            bool global = false;
+            std::wstring exeLower;
+            std::wstring arch;
+            std::wstring productLower;
+            Version versionMin;
+            Version versionMax;
+            std::wstring sha256Lower;
+
+            std::wstring clsLower;
+            GlassShared::GlassPatchClassMatch classMatch = GlassShared::GlassPatchClassMatch::Exact;
+            bool hasParent = false;
+            std::wstring parentLower;
+            bool hasPopup = false;
+            bool popup = false;
+            bool hasMask = false;
+            UINT mask = 0;
+
+            WindowRole role = WindowRole::Ignored;
+            ControlKind kind = ControlKind::Unknown;
+            int score = 0;
+            std::wstring patchId;
+        };
+
+        struct Snapshot
+        {
+            std::vector<Entry> entries;
+            bool needsSha = false;
+            bool hasGlobal = false;
+        };
+
+        std::mutex g_snapshotMutex;
+        std::shared_ptr<const Snapshot> g_snapshot;
+
+        std::mutex g_infoMutex;
+        std::unordered_map<DWORD, ProcessInfo> g_info;
+
+        std::mutex g_watcherMutex;
+        std::thread g_watcher;
+        HANDLE g_stopEvent = nullptr;
+        std::atomic<bool> g_running{ false };
+        std::atomic<bool> g_reloadQueued{ false };
+
+        bool Ci(std::wstring_view a, std::wstring_view b) noexcept
+        {
+            return a.size() == b.size() &&
+                   (a.empty() || _wcsnicmp(a.data(), b.data(), a.size()) == 0);
+        }
+
+        bool Ci(std::wstring_view a, const wchar_t* b) noexcept
+        {
+            const size_t n = wcslen(b);
+            return a.size() == n && _wcsnicmp(a.data(), b, n) == 0;
+        }
+
+        std::wstring Lower(std::wstring s)
+        {
+            for (auto& c : s)
+                c = static_cast<wchar_t>(towlower(c));
+            return s;
+        }
+
+        std::wstring Trim(std::wstring s)
+        {
+            while (!s.empty() && iswspace(s.front()))
+                s.erase(s.begin());
+            while (!s.empty() && iswspace(s.back()))
+                s.pop_back();
+            return s;
+        }
+
+        const wchar_t* ThisArch() noexcept
+        {
+#if defined(_WIN64)
+            return L"x64";
+#else
+            return L"x86";
+#endif
+        }
+
+        Version ParseVersion(const std::wstring& text)
+        {
+            Version out;
+            size_t start = 0;
+            for (size_t i = 0; i < 4 && start <= text.size(); ++i)
+            {
+                const size_t dot = text.find(L'.', start);
+                const std::wstring part =
+                    dot == std::wstring::npos ? text.substr(start) : text.substr(start, dot - start);
+                if (part.empty())
+                    return {};
+                wchar_t* end = nullptr;
+                const unsigned long value = wcstoul(part.c_str(), &end, 10);
+                if (!end || *end != L'\0' || value > 65535)
+                    return {};
+                out.p[i] = value;
+                out.valid = true;
+                if (dot == std::wstring::npos)
+                    break;
+                start = dot + 1;
+            }
+            return out;
+        }
+
+        int CompareVersion(const Version& a, const Version& b) noexcept
+        {
+            for (size_t i = 0; i < a.p.size(); ++i)
+            {
+                if (a.p[i] != b.p[i])
+                    return a.p[i] < b.p[i] ? -1 : 1;
+            }
+            return 0;
+        }
+
+        WindowRole ToRole(const std::wstring& name) noexcept
+        {
+            if (Ci(name, L"Root")) return WindowRole::Root;
+            if (Ci(name, L"Popup")) return WindowRole::Popup;
+            if (Ci(name, L"Control")) return WindowRole::Control;
+            if (Ci(name, L"Tray")) return WindowRole::Tray;
+            if (Ci(name, L"Special")) return WindowRole::Special;
+            return WindowRole::Ignored;
+        }
+
+        ControlKind ToKind(const std::wstring& name) noexcept
+        {
+            if (Ci(name, L"Unknown")) return ControlKind::Unknown;
+            if (Ci(name, L"Button")) return ControlKind::Button;
+            if (Ci(name, L"Static")) return ControlKind::Static;
+            if (Ci(name, L"Edit")) return ControlKind::Edit;
+            if (Ci(name, L"RichEdit20W")) return ControlKind::RichEdit20W;
+            if (Ci(name, L"RichEdit50W")) return ControlKind::RichEdit50W;
+            if (Ci(name, L"ListBox")) return ControlKind::ListBox;
+            if (Ci(name, L"ComboBox")) return ControlKind::ComboBox;
+            if (Ci(name, L"ComboBoxEx32")) return ControlKind::ComboBoxEx32;
+            if (Ci(name, L"ListView")) return ControlKind::ListView;
+            if (Ci(name, L"TreeView")) return ControlKind::TreeView;
+            if (Ci(name, L"TabControl")) return ControlKind::TabControl;
+            if (Ci(name, L"ProgressBar")) return ControlKind::ProgressBar;
+            if (Ci(name, L"StatusBar")) return ControlKind::StatusBar;
+            if (Ci(name, L"TrackBar")) return ControlKind::TrackBar;
+            if (Ci(name, L"UpDown")) return ControlKind::UpDown;
+            if (Ci(name, L"Header")) return ControlKind::Header;
+            if (Ci(name, L"Animate")) return ControlKind::Animate;
+            if (Ci(name, L"ScrollBar")) return ControlKind::ScrollBar;
+            if (Ci(name, L"DateTimePicker")) return ControlKind::DateTimePicker;
+            if (Ci(name, L"MonthCal")) return ControlKind::MonthCal;
+            if (Ci(name, L"ReBar")) return ControlKind::ReBar;
+            if (Ci(name, L"CoolBar")) return ControlKind::CoolBar;
+            if (Ci(name, L"ToolBar")) return ControlKind::ToolBar;
+            if (Ci(name, L"DirectUI")) return ControlKind::DirectUI;
+            if (Ci(name, L"NetUI")) return ControlKind::NetUI;
+            if (Ci(name, L"NetUiToolWindow")) return ControlKind::NetUiToolWindow;
+            if (Ci(name, L"AMCCustomTab")) return ControlKind::AMCCustomTab;
+            if (Ci(name, L"DelphiContainer")) return ControlKind::DelphiContainer;
+            if (Ci(name, L"GenericContainer")) return ControlKind::GenericContainer;
+            if (Ci(name, L"WinForms_Button")) return ControlKind::WinForms_Button;
+            if (Ci(name, L"WinForms_Static")) return ControlKind::WinForms_Static;
+            if (Ci(name, L"WinForms_Edit")) return ControlKind::WinForms_Edit;
+            if (Ci(name, L"WinForms_RichEdit20W")) return ControlKind::WinForms_RichEdit20W;
+            if (Ci(name, L"WinForms_RichEdit50W")) return ControlKind::WinForms_RichEdit50W;
+            if (Ci(name, L"WinForms_ListBox")) return ControlKind::WinForms_ListBox;
+            if (Ci(name, L"WinForms_ListView")) return ControlKind::WinForms_ListView;
+            if (Ci(name, L"WinForms_TabControl")) return ControlKind::WinForms_TabControl;
+            if (Ci(name, L"WinForms_DateTimePicker")) return ControlKind::WinForms_DateTimePicker;
+            if (Ci(name, L"WinForms_ComboBox")) return ControlKind::WinForms_ComboBox;
+            if (Ci(name, L"WinForms_Window")) return ControlKind::WinForms_Window;
+            if (Ci(name, L"Atl_Edit")) return ControlKind::Atl_Edit;
+            if (Ci(name, L"Atl_ToolBar")) return ControlKind::Atl_ToolBar;
+            if (Ci(name, L"Atl_ListBox")) return ControlKind::Atl_ListBox;
+            if (Ci(name, L"Wtl_SearchBand")) return ControlKind::Wtl_SearchBand;
+            if (Ci(name, L"WinUiDesktopBridge")) return ControlKind::WinUiDesktopBridge;
+            if (Ci(name, L"WinUiContentBridge")) return ControlKind::WinUiContentBridge;
+            if (Ci(name, L"WinUiPopupBridge")) return ControlKind::WinUiPopupBridge;
+            if (Ci(name, L"ListviewPopup")) return ControlKind::ListviewPopup;
+            if (Ci(name, L"ViewControl")) return ControlKind::ViewControl;
+            if (Ci(name, L"ComboLBox")) return ControlKind::ComboLBox;
+            if (Ci(name, L"InternetExplorer_Server")) return ControlKind::InternetExplorer_Server;
+            if (Ci(name, L"ShellTray")) return ControlKind::ShellTray;
+            if (Ci(name, L"ShellNotificationCore")) return ControlKind::ShellNotificationCore;
+            if (Ci(name, L"ShellStartMenuCore")) return ControlKind::ShellStartMenuCore;
+            if (Ci(name, L"NativeTopLevelRoot")) return ControlKind::NativeTopLevelRoot;
+            if (Ci(name, L"FileExplorerShellRoot")) return ControlKind::FileExplorerShellRoot;
+            if (Ci(name, L"FileExplorerIslandContainer")) return ControlKind::FileExplorerIslandContainer;
+            return ControlKind::Unknown;
+        }
+
+        bool ProcessPath(DWORD pid, std::wstring& path)
+        {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!process)
+                return false;
+            wchar_t buffer[32768]{};
+            DWORD size = static_cast<DWORD>(std::size(buffer));
+            const BOOL ok = QueryFullProcessImageNameW(process, 0, buffer, &size);
+            CloseHandle(process);
+            if (!ok)
+                return false;
+            path.assign(buffer, size);
+            return !path.empty();
+        }
+
+        std::wstring BaseLower(const std::wstring& path)
+        {
+            const size_t slash = path.find_last_of(L"\\/");
+            return Lower(slash == std::wstring::npos ? path : path.substr(slash + 1));
+        }
+
+        bool ExeBaseLower(DWORD pid, std::wstring& out)
+        {
+            std::wstring path;
+            if (!ProcessPath(pid, path))
+                return false;
+            out = BaseLower(path);
+            return !out.empty();
+        }
+
+        void ReadVersion(const std::wstring& path, ProcessInfo& info)
+        {
+            DWORD dummy = 0;
+            const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
+            if (!size)
+                return;
+            std::vector<BYTE> data(size);
+            if (!GetFileVersionInfoW(path.c_str(), 0, size, data.data()))
+                return;
+
+            VS_FIXEDFILEINFO* ffi = nullptr;
+            UINT ffiSize = 0;
+            if (VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&ffi), &ffiSize) &&
+                ffi && ffiSize >= sizeof(VS_FIXEDFILEINFO))
+            {
+                info.version.p = {
+                    HIWORD(ffi->dwFileVersionMS), LOWORD(ffi->dwFileVersionMS),
+                    HIWORD(ffi->dwFileVersionLS), LOWORD(ffi->dwFileVersionLS),
+                };
+                info.version.valid = true;
+            }
+
+            struct Translation { WORD language; WORD codePage; };
+            Translation* tr = nullptr;
+            UINT trSize = 0;
+            if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation",
+                                reinterpret_cast<void**>(&tr), &trSize) ||
+                !tr || trSize < sizeof(Translation))
+            {
+                return;
+            }
+            wchar_t query[128]{};
+            swprintf_s(query, L"\\StringFileInfo\\%04x%04x\\ProductName",
+                       tr[0].language, tr[0].codePage);
+            wchar_t* product = nullptr;
+            UINT productSize = 0;
+            if (VerQueryValueW(data.data(), query, reinterpret_cast<void**>(&product), &productSize) &&
+                product && productSize > 0)
+            {
+                info.productLower = Lower(Trim(std::wstring(product)));
+            }
+        }
+
+        std::wstring FileSha256(const std::wstring& path)
+        {
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (file == INVALID_HANDLE_VALUE)
+                return {};
+            BCRYPT_ALG_HANDLE alg = nullptr;
+            BCRYPT_HASH_HANDLE hash = nullptr;
+            std::wstring result;
+            DWORD objectLen = 0;
+            DWORD hashLen = 0;
+            DWORD cb = 0;
+            const bool opened = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0;
+            bool ok = opened &&
+                      BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH,
+                                        reinterpret_cast<PUCHAR>(&objectLen), sizeof(objectLen), &cb, 0) >= 0 &&
+                      BCryptGetProperty(alg, BCRYPT_HASH_LENGTH,
+                                        reinterpret_cast<PUCHAR>(&hashLen), sizeof(hashLen), &cb, 0) >= 0 &&
+                      objectLen > 0 && hashLen == 32;
+            std::vector<BYTE> object(objectLen);
+            if (ok)
+                ok = BCryptCreateHash(alg, &hash, object.data(), objectLen, nullptr, 0, 0) >= 0;
+
+            std::vector<BYTE> buffer(64 * 1024);
+            while (ok)
+            {
+                DWORD read = 0;
+                if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) || read == 0)
+                    break;
+                ok = BCryptHashData(hash, buffer.data(), read, 0) >= 0;
+            }
+            BYTE digest[32]{};
+            if (ok)
+                ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0;
+            if (hash)
+                BCryptDestroyHash(hash);
+            if (alg)
+                BCryptCloseAlgorithmProvider(alg, 0);
+            CloseHandle(file);
+
+            if (ok)
+            {
+                static constexpr wchar_t kHex[] = L"0123456789abcdef";
+                result.reserve(64);
+                for (const BYTE b : digest)
+                {
+                    result.push_back(kHex[b >> 4]);
+                    result.push_back(kHex[b & 0x0F]);
+                }
+            }
+            return result;
+        }
+
+        ProcessInfo LookupInfo(DWORD pid, bool needSha)
+        {
+            {
+                std::lock_guard lock(g_infoMutex);
+                const auto it = g_info.find(pid);
+                if (it != g_info.end() && (!needSha || it->second.shaAttempted))
+                    return it->second;
+            }
+
+            ProcessInfo info;
+            std::wstring path;
+            if (ProcessPath(pid, path))
+            {
+                info.exeLower = BaseLower(path);
+                ReadVersion(path, info);
+                if (needSha)
+                {
+                    info.sha256Lower = FileSha256(path);
+                    info.shaAttempted = true;
+                }
+            }
+            else if (needSha)
+            {
+                info.shaAttempted = true;
+            }
+
+            std::lock_guard lock(g_infoMutex);
+            if (g_info.size() > 2048)
+                g_info.clear();
+            auto& slot = g_info[pid];
+            if (slot.exeLower.empty() && !info.exeLower.empty())
+                slot = info;
+            else if (needSha && !slot.shaAttempted)
+            {
+                slot.sha256Lower = info.sha256Lower;
+                slot.shaAttempted = true;
+            }
+            return slot;
+        }
+
+        void LoadFile(const std::wstring& path, Snapshot& snapshot)
+        {
+            GlassShared::GlassPatchDocument doc;
+            std::wstring error;
+            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
+            {
+                DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
+                return;
+            }
+            const bool global = doc.scope == GlassShared::GlassPatchScope::All;
+            for (const auto& rule : doc.rules)
+            {
+                Entry e;
+                e.global = global;
+                e.exeLower = global ? L"" : Lower(doc.process.exe);
+                e.arch = Lower(doc.process.arch);
+                if (e.arch == L"any")
+                    e.arch.clear();
+                e.productLower = Lower(doc.process.product);
+                e.versionMin = ParseVersion(doc.process.versionMin);
+                e.versionMax = ParseVersion(doc.process.versionMax);
+                e.sha256Lower = Lower(doc.process.sha256);
+                e.clsLower = Lower(rule.match.cls);
+                e.classMatch = rule.match.classMatch;
+                e.hasParent = !rule.match.parentClass.empty();
+                e.parentLower = Lower(rule.match.parentClass);
+                e.hasPopup = rule.match.hasPopup;
+                e.popup = rule.match.popup;
+                e.hasMask = rule.match.hasStyleMask;
+                e.mask = rule.match.styleMask;
+                e.role = ToRole(rule.classify.role);
+                e.kind = ToKind(rule.classify.kind);
+                e.patchId = doc.id;
+                e.score = global ? 0 : 1000;
+                e.score += e.classMatch == GlassShared::GlassPatchClassMatch::Exact ? 100 : 40;
+                if (e.hasParent) e.score += 10;
+                if (e.hasPopup) e.score += 10;
+                if (e.hasMask) e.score += 5;
+                if (!e.arch.empty()) e.score += 2;
+                if (!e.productLower.empty()) e.score += 2;
+                if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
+                if (!e.sha256Lower.empty()) e.score += 4;
+                if (!global && !e.sha256Lower.empty())
+                    snapshot.needsSha = true;
+                if (global)
+                    snapshot.hasGlobal = true;
+                snapshot.entries.push_back(std::move(e));
+            }
+            DebugLog(L"[WndCompat][GlassPatch] loaded %s (%s, rules=%u)",
+                     doc.id.c_str(), global ? L"all" : doc.process.exe.c_str(),
+                     static_cast<unsigned>(doc.rules.size()));
+        }
+
+        void Publish(std::shared_ptr<const Snapshot> next)
+        {
+            std::lock_guard lock(g_snapshotMutex);
+            g_snapshot = std::move(next);
+            std::lock_guard infoLock(g_infoMutex);
+            g_info.clear();
+        }
+
+        void LoadNow()
+        {
+            auto snapshot = std::make_shared<Snapshot>();
+            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
+            if (!dir.empty())
+            {
+                WIN32_FIND_DATAW fd{};
+                HANDLE find = FindFirstFileW((dir + L"\\*.glasspatch").c_str(), &fd);
+                if (find != INVALID_HANDLE_VALUE)
+                {
+                    do
+                    {
+                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                            LoadFile(dir + L"\\" + fd.cFileName, *snapshot);
+                    } while (FindNextFileW(find, &fd));
+                    FindClose(find);
+                }
+            }
+            Publish(std::move(snapshot));
+        }
+
+        bool Matches(const Entry& e, const ProcessInfo& info, const wchar_t* arch,
+                     std::wstring_view rawClass, std::wstring_view normalizedClass, HWND hwnd)
+        {
+            if (!e.global)
+            {
+                if (!Ci(e.exeLower, info.exeLower))
+                    return false;
+                if (!e.arch.empty() && !Ci(e.arch, arch))
+                    return false;
+                if (!e.productLower.empty() && !Ci(e.productLower, info.productLower))
+                    return false;
+                if (e.versionMin.valid &&
+                    (!info.version.valid || CompareVersion(info.version, e.versionMin) < 0))
+                    return false;
+                if (e.versionMax.valid &&
+                    (!info.version.valid || CompareVersion(info.version, e.versionMax) > 0))
+                    return false;
+                if (!e.sha256Lower.empty() && !Ci(e.sha256Lower, info.sha256Lower))
+                    return false;
+            }
+
+            auto classOk = [&](std::wstring_view value) noexcept
+            {
+                if (value.size() < e.clsLower.size())
+                    return false;
+                return e.classMatch == GlassShared::GlassPatchClassMatch::Exact
+                           ? Ci(value, e.clsLower)
+                           : _wcsnicmp(e.clsLower.c_str(), value.data(), e.clsLower.size()) == 0;
+            };
+            if (!classOk(normalizedClass) && !classOk(rawClass))
+                return false;
+
+            if (e.hasParent)
+            {
+                HWND parent = GetParent(hwnd);
+                if (!parent)
+                    return false;
+                wchar_t buf[128]{};
+                if (!GetClassNameW(parent, buf, 128) || !Ci(e.parentLower, Lower(buf)))
+                    return false;
+            }
+            if (e.hasPopup)
+            {
+                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                const bool isPopup = (style & WS_CHILD) == 0 && GetAncestor(hwnd, GA_ROOT) != hwnd;
+                if (isPopup != e.popup)
+                    return false;
+            }
+            if (e.hasMask)
+            {
+                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                if ((style & e.mask) != e.mask)
+                    return false;
+            }
+            return true;
+        }
+
+        struct PidList
+        {
+            std::vector<DWORD> pids;
+            std::unordered_set<DWORD> seen;
+        };
+
+        void RescanMatchingProcesses()
+        {
+            PidList list;
+            EnumWindows(
+                [](HWND hwnd, LPARAM lp) -> BOOL
+                {
+                    auto* out = reinterpret_cast<PidList*>(lp);
+                    DWORD pid = 0;
+                    GetWindowThreadProcessId(hwnd, &pid);
+                    if (!pid || out->seen.contains(pid))
+                        return TRUE;
+                    std::wstring exe;
+                    if (!ExeBaseLower(pid, exe))
+                        return TRUE;
+
+                    auto snapshot = [&]()
+                    {
+                        std::lock_guard lock(g_snapshotMutex);
+                        return g_snapshot;
+                    }();
+                    if (!snapshot)
+                        return TRUE;
+                    bool match = false;
+                    for (const auto& e : snapshot->entries)
+                    {
+                        if (e.global || Ci(e.exeLower, exe))
+                        {
+                            match = true;
+                            break;
+                        }
+                    }
+                    if (match)
+                    {
+                        out->seen.insert(pid);
+                        out->pids.push_back(pid);
+                    }
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&list));
+
+            for (const DWORD pid : list.pids)
+            {
+                BackdropPolicyRescan::WindowScanContext scan;
+                scan.pid = pid;
+                scan.scanTid = GetCurrentThreadId();
+                scan.mode = WinEventHook_GetMode();
+                scan.phase = L"glasspatch-reload";
+                BackdropPolicyRescan::RunProcessWindowScan(scan);
+                DebugLog(L"[WndCompat][GlassPatch] rescan pid=%u top=%u/%u child=%u/%u",
+                         pid, scan.stats.topDirect, scan.stats.topPosted,
+                         scan.stats.childDirect, scan.stats.childPosted);
+            }
+        }
+
+        void WatcherMain()
+        {
+            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
+            if (dir.empty())
+                return;
+            HANDLE directory = CreateFileW(
+                dir.c_str(), FILE_LIST_DIRECTORY,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+            if (directory == INVALID_HANDLE_VALUE)
+                return;
+            HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!event)
+            {
+                CloseHandle(directory);
+                return;
+            }
+            OVERLAPPED ov{};
+            ov.hEvent = event;
+            alignas(DWORD) BYTE buffer[4096];
+
+            while (g_running.load())
+            {
+                ZeroMemory(buffer, sizeof(buffer));
+                DWORD bytes = 0;
+                if (!ReadDirectoryChangesW(directory, buffer, sizeof(buffer), FALSE,
+                                           FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE |
+                                               FILE_NOTIFY_CHANGE_SIZE,
+                                           &bytes, &ov, nullptr))
+                    break;
+                HANDLE waits[2] = { g_stopEvent, event };
+                const DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+                if (wait != WAIT_OBJECT_0 + 1)
+                    break;
+                DWORD transferred = 0;
+                if (!GetOverlappedResult(directory, &ov, &transferred, FALSE))
+                {
+                    ResetEvent(event);
+                    continue;
+                }
+                ResetEvent(event);
+
+                bool relevant = false;
+                for (DWORD offset = 0; offset < transferred;)
+                {
+                    const auto* fni = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer + offset);
+                    const std::wstring name(fni->FileName, fni->FileNameLength / sizeof(wchar_t));
+                    if (name.size() >= 11 && Ci(std::wstring_view(name).substr(name.size() - 11), L".glasspatch"))
+                        relevant = true;
+                    if (!fni->NextEntryOffset)
+                        break;
+                    offset += fni->NextEntryOffset;
+                }
+                if (relevant && !g_reloadQueued.exchange(true))
+                {
+                    HWND control = WndCompat::GetControlWindow();
+                    if (!control || !PostMessageW(control, kPatchReloadMessage, 0, 0))
+                        g_reloadQueued.store(false);
+                }
+            }
+            CloseHandle(event);
+            CloseHandle(directory);
+        }
+    }
+
+    void Initialize()
+    {
+        LoadNow();
+        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!g_stopEvent)
+            return;
+        g_running.store(true);
+        g_watcher = std::thread(WatcherMain);
+    }
+
+    void Shutdown()
+    {
+        g_running.store(false);
+        if (g_stopEvent)
+            SetEvent(g_stopEvent);
+        if (g_watcher.joinable())
+            g_watcher.join();
+        if (g_stopEvent)
+        {
+            CloseHandle(g_stopEvent);
+            g_stopEvent = nullptr;
+        }
+        Publish(nullptr);
+    }
+
+    void ReloadFromDisk()
+    {
+        LoadNow();
+        RescanMatchingProcesses();
+    }
+
+    void HandleReloadMessage()
+    {
+        g_reloadQueued.store(false);
+        if (WndCompat::IsShuttingDown())
+            return;
+        ReloadFromDisk();
+    }
+
+    bool TryClassify(HWND hwnd, const std::wstring& normalizedClass, ClassifyResult& out)
+    {
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+        auto snapshot = [&]()
+        {
+            std::lock_guard lock(g_snapshotMutex);
+            return g_snapshot;
+        }();
+        if (!snapshot || snapshot->entries.empty())
+            return false;
+
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (!pid)
+            return false;
+        wchar_t rawBuf[256]{};
+        if (!GetClassNameW(hwnd, rawBuf, 256))
+            return false;
+        const std::wstring raw = Lower(rawBuf);
+        const std::wstring norm = Lower(normalizedClass);
+        const wchar_t* arch = ThisArch();
+        const ProcessInfo info = LookupInfo(pid, snapshot->needsSha);
+
+        int bestScore = -1;
+        bool found = false;
+        bool ambiguous = false;
+        WindowRole bestRole = WindowRole::Ignored;
+        ControlKind bestKind = ControlKind::Unknown;
+        for (const auto& e : snapshot->entries)
+        {
+            if (!Matches(e, info, arch, raw, norm, hwnd))
+                continue;
+            if (e.score > bestScore)
+            {
+                bestScore = e.score;
+                bestRole = e.role;
+                bestKind = e.kind;
+                found = true;
+                ambiguous = false;
+            }
+            else if (e.score == bestScore && (e.role != bestRole || e.kind != bestKind))
+            {
+                ambiguous = true;
+            }
+        }
+        if (!found || ambiguous)
+            return false;
+        out.role = bestRole;
+        out.kind = bestKind;
+        return true;
+    }
+}

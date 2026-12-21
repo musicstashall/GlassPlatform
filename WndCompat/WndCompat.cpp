@@ -3,6 +3,7 @@
 #include <GlassMessages.h>
 #include <GlassControlKind.h>
 #include "Tracker/WinEventHandler.h"
+#include "Tracker/GlassPatchRegistry.h"
 #include "UiDispatcher.h"
 
 #include <windows.h>
@@ -48,6 +49,7 @@ namespace WndCompat
     }
 
     static const wchar_t* kControlClassName = L"WndCompat.ControlWindow";
+    constexpr UINT kGlassPatchReloadMessage = WM_APP + 0xE10;
 
     // ============================================
     // Вперёд объявление
@@ -65,6 +67,12 @@ namespace WndCompat
 
     static LRESULT CALLBACK ControlWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
+        if (msg == kGlassPatchReloadMessage)
+        {
+            GlassPatchRegistry::HandleReloadMessage();
+            return 0;
+        }
+
         if (msg == WM_GLASS_DWMCOLORIZATION_DISPATCH)
         {
             if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
@@ -283,6 +291,9 @@ namespace WndCompat
 
             DebugLog(L"[WndCompat][Core] ExecuteShutdownCore: BEGIN");
 
+            // 0) Останавливаем watcher включённых патчей
+            GlassPatchRegistry::Shutdown();
+
             // 1) Снимаем WH_GETMESSAGE
             UninstallGuiMessageHook();
 
@@ -408,6 +419,7 @@ namespace WndCompat
         }
 
         Internal::EnsureControlWindow();
+        GlassPatchRegistry::Initialize();
 
         DebugLog(L"[WndCompat][Core] Initialize: END");
     }

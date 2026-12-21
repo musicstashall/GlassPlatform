@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "Tracker/WindowClassifier.h"
+#include "Tracker/GlassPatchRegistry.h"
 #include "Tracker/WindowClassUtils.h"
 #include <Controls/TCoolBarSubclass.h>
 #include <GlassDelphiPanel.h>
@@ -676,6 +677,14 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     if (Shared::ExplorerCompatHostPolicy::IsHostWindowClass(cls)
         && !Shared::ExplorerCompatHostPolicy::ShouldWndCompatHandleHostWindow(cls))
         return {};
+
+    // 1e. Включённые *.glasspatch: классификация нестандартных классов.
+    //     Hard-blocked и служебные классы выше не переопределяются.
+    {
+        ClassifyResult patched;
+        if (WndCompat::GlassPatchRegistry::TryClassify(hwnd, cls, patched))
+            return patched;
+    }
 
     // 2. Tray
     if (IsTrayWindow(cls))
