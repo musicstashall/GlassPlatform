@@ -177,6 +177,13 @@ WindowTree::Node* WindowTree::NodeFrom(HTREEITEM item) const
     return it == self->m_nodes.end() ? nullptr : &it->second;
 }
 
+HWND WindowTree::SelectedHwnd() const noexcept
+{
+    if (const Node* node = NodeFrom(m_lastSelection))
+        return node->hwnd;
+    return nullptr;
+}
+
 int WindowTree::BadgeFor(HWND hwnd, const PatchDocument* doc, bool isRoot) const
 {
     if (doc && doc->Matches(hwnd))

@@ -49,7 +49,7 @@ public:
     void SetFilter(std::wstring filter, const PatchDocument& doc);
 
     //HWND выделенного узла (0 — ничего).
-    [[nodiscard]] HWND SelectedHwnd() const noexcept { return m_selected; }
+    [[nodiscard]] HWND SelectedHwnd() const noexcept;
 
     // Колбэки владельца.
     std::function<void(HWND)> OnSelectionChanged;
@@ -74,7 +74,7 @@ private:
     [[nodiscard]] std::vector<HWND> BuildChain(HWND hwnd) const;
     void BuildFiltered(HTREEITEM parent, HWND hwnd, const std::wstring& filter);
     [[nodiscard]] static bool NodeMatches(HWND hwnd, const std::wstring& filter);
-    [[nodiscard]] static Node* NodeFrom(HTREEITEM item) const;
+    [[nodiscard]] Node* NodeFrom(HTREEITEM item) const;
     [[nodiscard]] int BadgeFor(HWND hwnd, const PatchDocument* doc, bool isRoot) const;
 
     HWND m_hwnd = nullptr;

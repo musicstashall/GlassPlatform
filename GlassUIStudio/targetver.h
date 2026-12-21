@@ -1,5 +1,10 @@
 #pragma once
 
+// std::min/std::max без макросов windows.h (глобальный запрет min/max).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #ifndef WINVER
 #define WINVER 0x0A00
 #endif

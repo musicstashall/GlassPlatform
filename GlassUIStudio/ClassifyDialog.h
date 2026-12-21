@@ -33,6 +33,9 @@ public:
     // HWND целевого элемента (для обновления при переключении selection).
     void SetTarget(HWND target) noexcept { m_target = target; }
 
+    // HWND целевого элемента на момент диалога.
+    [[nodiscard]] HWND Target() const noexcept { return m_target; }
+
 private:
     static INT_PTR CALLBACK DlgProc(HWND, UINT, WPARAM, LPARAM);
     INT_PTR HandleMessage(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam);

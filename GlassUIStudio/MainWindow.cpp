@@ -306,12 +306,12 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         switch (id)
         {
         case ID_PICK:
-        case ID_ANALYZE_PICK:
-        case ID_ANALYZE_PICK_WINDOW:
             PickTarget();
             return 0;
+        case ID_GRAB:
+            ArmLivePick();
+            return 0;
         case ID_CLASSIFY:
-        case ID_ANALYZE_CLASSIFY:
             ShowClassify();
             return 0;
         case ID_SAVE:
@@ -321,10 +321,9 @@ LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             ForceRepaint();
             return 0;
         case ID_HELP_KEYS:
-        case ID_HELP:
             ShowHelp();
             return 0;
-        case ID_FILE_EXIT:
+        case ID_EXIT:
             SendMessageW(m_hwnd, WM_CLOSE, 0, 0);
             return 0;
         default:

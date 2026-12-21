@@ -687,7 +687,7 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     //     DropDown/WinUI-host, Tray, поддерево рабочего стола).
     {
         ClassifyResult patched{};
-        if (PatchOverlay::TryClassify(hwnd, cls, patched))
+        if (WndCompat::PatchOverlay::TryClassify(hwnd, cls, patched))
             return patched;
     }
 
