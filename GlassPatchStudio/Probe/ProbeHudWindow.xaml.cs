@@ -23,6 +23,7 @@ public sealed partial class ProbeHudWindow : Window
     public List<string> Drafts { get; } = new();
 
     private readonly DispatcherQueueTimer _timer;
+    private readonly DispatcherQueueTimer _hookWatchdog;
     private readonly MenuSafeDragHook _grabHook;
 
     private IntPtr _hwnd;
@@ -52,6 +53,13 @@ public sealed partial class ProbeHudWindow : Window
         // Меню-безопасный захват: хук живёт, пока открыто HUD (см. MenuSafeDragHook).
         _grabHook = new MenuSafeDragHook(_hwnd, StartDrag);
 
+        // Снятие LL-хука по LowLevelHooksTimeout недетектируемо — watchdog
+        // переустанавливает его каждые 5 с (см. MenuSafeDragHook.Reinstall).
+        _hookWatchdog = DispatcherQueue.CreateTimer();
+        _hookWatchdog.Interval = TimeSpan.FromSeconds(5);
+        _hookWatchdog.Tick += (_, _) => _grabHook.Reinstall();
+        _hookWatchdog.Start();
+
         InfoText.Text = targetPid is int pid
             ? $"Цель --analyze: PID {pid} (захват не ограничивается целью)"
             : "Нет цели — перетащите целик на окно.";
@@ -60,6 +68,7 @@ public sealed partial class ProbeHudWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
+            _hookWatchdog.Stop();
             _grabHook.Dispose();
             WindowProbe.HideSight();
             WindowProbe.HideHighlight();

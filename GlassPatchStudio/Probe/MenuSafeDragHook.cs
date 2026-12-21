@@ -14,6 +14,14 @@ using System.Runtime.InteropServices;
 /// завершении переноса тоже поглощается. Так выполняется поток «открыл меню →
 /// схватил целик → бросил → анализ → меню цело и с фокусом». Без открытого
 /// меню хук пропускает всё насквозь — захват идёт штатным PointerPressed пада.
+///
+/// Таймаут: колбэк обязан вернуться быстрее HKCU\Control Panel\Desktop\
+/// LowLevelHooksTimeout (REG_DWORD, мс; на Windows 10 1709+ потолок 1000 мс) —
+/// иначе система МОЛЧА снимает хук, недетектируемо для приложения. Поэтому
+/// в колбэке нет WindowFromPoint (синхронный кросс-процессный WM_NCHITTEST —
+/// типичный убийца таймаута на занятом окне): границы HUD читаются через
+/// GetWindowRect собственного окна. Снятие по таймауту восстанавливает
+/// watchdog: ProbeHudWindow переустанавливает хук каждые 5 с (Reinstall).
 /// </summary>
 internal sealed class MenuSafeDragHook : IDisposable
 {
@@ -63,7 +71,7 @@ internal sealed class MenuSafeDragHook : IDisposable
             if (msg == WmLButtonDown)
             {
                 var pt = Marshal.PtrToStructure<MsllHookStruct>(lParam).Pt;
-                if (IsMenuOpen() && WindowFromPoint(pt) == _hud)
+                if (IsMenuOpen() && IsOverHud(pt))
                 {
                     _hookDrag = true;
                     // Меню не получает ни down, ни смены фокуса — старт переноса.
@@ -82,6 +90,20 @@ internal sealed class MenuSafeDragHook : IDisposable
         return CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
+    /// <summary>
+    /// Клик внутри HUD? GetWindowRect собственного окна — win32k-чтение без
+    /// сообщений; WindowFromPoint в LL-колбэке шлёт синхронный кросс-процессный
+    /// WM_NCHITTEST и может зависнуть на занятом окне → превышение
+    /// LowLevelHooksTimeout → система молча снимает хук.
+    /// </summary>
+    private bool IsOverHud(WindowProbe.POINT pt)
+    {
+        if (!GetWindowRect(_hud, out var rect))
+            return false;
+        return pt.X >= rect.Left && pt.X < rect.Right &&
+               pt.Y >= rect.Top && pt.Y < rect.Bottom;
+    }
+
     /// <summary>Открыто ли хоть одно меню: top-level окна класса #32768 (MenuClass).</summary>
     private static bool IsMenuOpen()
     {
@@ -98,6 +120,28 @@ internal sealed class MenuSafeDragHook : IDisposable
             return true;
         }, IntPtr.Zero);
         return found;
+    }
+
+    /// <summary>
+    /// Переустановка хука (watchdog ProbeHudWindow, каждые 5 с): снятие по
+    /// LowLevelHooksTimeout недетектируемо — периодический re-arm возвращает
+    /// хук. Во время активного переноса (_hookDrag) не переустанавливаем:
+    /// up ещё должен быть поглощён.
+    /// </summary>
+    public void Reinstall()
+    {
+        if (_hookDrag)
+            return;
+
+        if (_hook != IntPtr.Zero)
+        {
+            // Старый handle может быть уже молча снят системой — Unhook
+            // вернёт false, это безопасно.
+            _ = UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+        }
+
+        _hook = SetWindowsHookExW(WhMouseLl, _proc, GetModuleHandleW(null), 0);
     }
 
     public void Dispose()
@@ -123,7 +167,8 @@ internal sealed class MenuSafeDragHook : IDisposable
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(WindowProbe.POINT point);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out WindowProbe.RECT lpRect);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? lpModuleName);
