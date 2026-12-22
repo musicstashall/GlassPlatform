@@ -45,6 +45,7 @@ public partial class App : Application
             _window = new MainWindow();
             _window.Activate();
             StudioLog.Info("main window activated");
+            StudioLog.Info("build stamp: probe-guards eb08333");
         }
         catch (Exception ex)
         {

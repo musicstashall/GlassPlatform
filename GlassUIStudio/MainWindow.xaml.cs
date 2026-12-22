@@ -113,7 +113,18 @@ public sealed partial class MainWindow : Window
         // Шапка: ToggleButton платформы актуален без перезапуска студии —
         // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
         _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _platformTimer.Tick += (_, _) => RefreshPlatformToggle();
+        _platformTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                RefreshPlatformToggle();
+            }
+            catch (Exception ex)
+            {
+                App.LogCrash("MainWindow.PlatformTimer", ex);
+                StudioLog.Error("platform toggle refresh failed: " + ex);
+            }
+        };
         _platformTimer.Start();
         RefreshPlatformToggle();
         // Startup review: open every patch from the library for editing; temp.*
