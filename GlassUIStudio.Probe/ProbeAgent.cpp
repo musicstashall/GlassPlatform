@@ -37,8 +37,8 @@ namespace
     using TextOutWFn = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
     using FillRectFn = int(WINAPI*)(HDC, const RECT*, HBRUSH);
     using PatBltFn = BOOL(WINAPI*)(HDC, int, int, int, int, DWORD);
-    using DrawThemeBackgroundFn = HRESULT(WINAPI*)(HTHEME, HDC, int, int, const RECT*, const RECT*);
-    using DrawThemeTextExFn = HRESULT(WINAPI*)(HTHEME, HDC, int, int, LPCWSTR, int, DWORD, LPRECT, const DTTOPTS*);
+    using DrawThemeBackgroundFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, const RECT*, const RECT*);
+    using DrawThemeTextExFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, LPCWSTR, int, LPRECT, const DTTOPTS*);
     using SetBkColorFn = COLORREF(WINAPI*)(HDC, COLORREF);
     using GetSysColorBrushFn = HBRUSH(WINAPI*)(int);
     using CreateSolidBrushFn = HBRUSH(WINAPI*)(COLORREF);
@@ -260,7 +260,7 @@ namespace
         return g_patBlt(hdc, x, y, cx, cy, rop);
     }
 
-    HRESULT WINAPI HookDrawThemeBackground(HTHEME theme, HDC hdc, int part, int state,
+    HRESULT WINAPI HookDrawThemeBackground(HDC hdc, HTHEME theme, int part, int state,
                                            const RECT* rect, const RECT* clip)
     {
         if (g_traceActive)
@@ -269,21 +269,21 @@ namespace
             swprintf_s(head, L"part=%d state=%d ", part, state);
             Record(L"uxtheme!DrawThemeBackground", hdc, std::wstring(head) + RectText(rect));
         }
-        return g_drawThemeBackground(theme, hdc, part, state, rect, clip);
+        return g_drawThemeBackground(hdc, theme, part, state, rect, clip);
     }
 
-    HRESULT WINAPI HookDrawThemeTextEx(HTHEME theme, HDC hdc, int part, int state, LPCWSTR text,
-                                       int count, DWORD flags, LPRECT rect, const DTTOPTS* options)
+    HRESULT WINAPI HookDrawThemeTextEx(HDC hdc, HTHEME theme, int part, int state, LPCWSTR text,
+                                       int count, LPRECT rect, const DTTOPTS* options)
     {
         if (g_traceActive)
         {
             wchar_t head[128]{};
-            swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, flags,
-                       options ? options->dwFlags : 0u);
+            swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, 0u,
+                       (options && options->dwSize >= sizeof(DTTOPTS)) ? options->dwFlags : 0u);
             Record(L"uxtheme!DrawThemeTextEx", hdc,
                    std::wstring(head) + RectText(rect) + L" text=\"" + TextExcerpt(text, count) + L"\"");
         }
-        return g_drawThemeTextEx(theme, hdc, part, state, text, count, flags, rect, options);
+        return g_drawThemeTextEx(hdc, theme, part, state, text, count, rect, options);
     }
 
     COLORREF WINAPI HookSetBkColor(HDC hdc, COLORREF color)

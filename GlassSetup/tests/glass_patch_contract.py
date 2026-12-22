@@ -57,6 +57,11 @@ assert "GetActiveMode(hWnd, OHK_FILLRECT" in root_gdi and "GetActiveBackgroundMo
 assert "uxtheme!DrawThemeBackground" not in impl and "uxtheme!DrawThemeTextEx" in impl
 assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in patch_hooks
 assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+_probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+assert "DrawThemeBackgroundFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, const RECT*, const RECT*)" in _probe_src
+assert "DrawThemeTextExFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, LPCWSTR, int, LPRECT, const DTTOPTS*)" in _probe_src
+assert "g_drawThemeTextEx(hdc, theme, part, state, text, count, rect, options)" in _probe_src
+assert "LPCWSTR, int, DWORD, LPRECT" not in _probe_src
 assert "glasspatch-catalog/1" in catalog and "SHA-256" in catalog and "CatalogUrl" in catalog
 assert "http://" not in catalog and "raw.githubusercontent.com" in catalog
 assert "DownloadAndEnableAsync" in catalog and "EnabledPath" in catalog

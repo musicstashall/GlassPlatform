@@ -612,8 +612,15 @@ namespace
                 workDir.empty() ? nullptr : workDir.c_str(),
                 &si,
                 &pi);
+            const DWORD createErr = ok ? ERROR_SUCCESS : GetLastError();
             if (srcEnv)
                 FreeEnvironmentStringsW(const_cast<wchar_t*>(srcEnv));
+#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
+            DebugLog(DBG_IMPORTANT,
+                     L"[GlassCompat][Host] AutoReport CreateProcess ok=%d gle=%lu rundll=%s dll=%s cmdline=%s",
+                     ok ? 1 : 0, static_cast<unsigned long>(createErr),
+                     rundll.c_str(), nativeDllPath.c_str(), mutableCmd.data());
+#endif
             if (!ok)
                 return false;
 
