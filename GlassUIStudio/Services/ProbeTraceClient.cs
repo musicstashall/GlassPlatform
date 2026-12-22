@@ -78,21 +78,124 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             _alphaText = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Detail));
+            OnPropertyChanged(nameof(ShowConditionsEditor));
         }
     }
 
-    // Условия перехвата (BWM-пресет по API), действуют при AlphaText.
-    private GlassPatchHookConditions? _conditions;
-    public GlassPatchHookConditions? Conditions
+    // --- Инструменты условий перехвата (действуют при alphaText) ---
+    // Условия собирает пользователь по трассе: флаги первого вызова
+    // развёрнуты в Detail именами, редактор ставит forbid/require по имени.
+    private int _forbidIndex;
+    private int _requireIndex;
+    private int _fillIndex;
+    private string _clipDxText = "";
+    private string _clipDyText = "";
+    private bool _glyphWindowText;
+    private string _themePartText = "";
+    private string _themeStateText = "";
+
+    // Флаги первого вызова группы (opt у ExtTextOutW, fmt у DrawText*).
+    public uint FlagsValue { get; set; }
+
+    private bool SetScalar<T>(ref T field, T value, string name)
     {
-        get => _conditions;
-        set
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+        field = value;
+        OnPropertyChanged(name);
+        OnPropertyChanged(nameof(Detail));
+        return true;
+    }
+
+    public IReadOnlyList<string> FlagNames => new[] { StudioResources.Get("Trace_CondNone") }
+        .Concat(GlassPatchCatalog.FlagsFor(Api).Select(f => f.Name)).ToList();
+
+    public IReadOnlyList<string> FillNames =>
+        [StudioResources.Get("Trace_CondNone"), "blackness", "highlight"];
+
+    public bool ShowConditionsEditor => ShowAlphaToggle && AlphaText;
+
+    public bool ShowGlyphToggle => string.Equals(Api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase);
+
+    public bool ShowThemePartState => string.Equals(Api, "uxtheme!DrawThemeTextEx", StringComparison.OrdinalIgnoreCase);
+
+    public string CondForbidLabel => StudioResources.Get("Trace_CondForbid");
+    public string CondRequireLabel => StudioResources.Get("Trace_CondRequire");
+    public string CondFillLabel => StudioResources.Get("Trace_CondFill");
+    public string CondClipLabel => StudioResources.Get("Trace_CondClip");
+    public string CondGlyphLabel => StudioResources.Get("Trace_CondGlyph");
+    public string CondPartLabel => StudioResources.Get("Trace_CondPart");
+    public string CondStateLabel => StudioResources.Get("Trace_CondState");
+
+    public int ForbidIndex { get => _forbidIndex; set => SetScalar(ref _forbidIndex, value, nameof(ForbidIndex)); }
+    public int RequireIndex { get => _requireIndex; set => SetScalar(ref _requireIndex, value, nameof(RequireIndex)); }
+    public int FillIndex { get => _fillIndex; set => SetScalar(ref _fillIndex, value, nameof(FillIndex)); }
+    public string ClipDxText { get => _clipDxText; set => SetScalar(ref _clipDxText, value, nameof(ClipDxText)); }
+    public string ClipDyText { get => _clipDyText; set => SetScalar(ref _clipDyText, value, nameof(ClipDyText)); }
+    public bool GlyphWindowText { get => _glyphWindowText; set => SetScalar(ref _glyphWindowText, value, nameof(GlyphWindowText)); }
+    public string ThemePartText { get => _themePartText; set => SetScalar(ref _themePartText, value, nameof(ThemePartText)); }
+    public string ThemeStateText { get => _themeStateText; set => SetScalar(ref _themeStateText, value, nameof(ThemeStateText)); }
+
+    private uint FlagValueAt(int index)
+    {
+        var flags = GlassPatchCatalog.FlagsFor(Api);
+        return index >= 1 && index <= flags.Count ? flags[index - 1].Value : 0;
+    }
+
+    private int FlagIndexOf(uint value)
+    {
+        var flags = GlassPatchCatalog.FlagsFor(Api);
+        for (var i = 0; i < flags.Count; i++)
         {
-            if (ReferenceEquals(_conditions, value))
-                return;
-            _conditions = value;
-            OnPropertyChanged(nameof(Detail));
+            if (flags[i].Value == value)
+                return i + 1;
         }
+        return 0;
+    }
+
+    private static int ParseClip(string text) =>
+        int.TryParse(text, out var v) ? Math.Clamp(v, -64, 64) : 0;
+
+    private static int? ParseNullableInt(string text) =>
+        int.TryParse(text, out var v) ? v : null;
+
+    // Скалярные поля редактора -> условия документа (null = все по умолчанию).
+    public GlassPatchHookConditions? BuildConditions()
+    {
+        var forbid = FlagValueAt(ForbidIndex);
+        var require = FlagValueAt(RequireIndex);
+        var fill = FillIndex == 1 ? "blackness" : FillIndex == 2 ? "highlight" : null;
+        var dx = ParseClip(ClipDxText);
+        var dy = ParseClip(ClipDyText);
+        var part = ParseNullableInt(ThemePartText);
+        var state = ParseNullableInt(ThemeStateText);
+        var glyph = ShowGlyphToggle && GlyphWindowText;
+        if (forbid == 0 && require == 0 && fill is null && dx == 0 && dy == 0 &&
+            !glyph && part is null && state is null)
+            return null;
+        return new GlassPatchHookConditions
+        {
+            ForbidFlag = forbid == 0 ? null : (int)forbid,
+            RequireFlag = require == 0 ? null : (int)require,
+            OpaqueFill = fill,
+            ClipOffset = dx == 0 && dy == 0 ? null : [dx, dy],
+            GlyphIndexUseWindowText = glyph ? true : null,
+            ThemePart = part,
+            ThemeState = state,
+        };
+    }
+
+    // Условия сохранённого правила -> поля редактора.
+    public void LoadConditions(GlassPatchHookConditions? c)
+    {
+        ForbidIndex = c?.ForbidFlag is { } f ? FlagIndexOf((uint)f) : 0;
+        RequireIndex = c?.RequireFlag is { } r ? FlagIndexOf((uint)r) : 0;
+        FillIndex = c?.OpaqueFill == "blackness" ? 1 : c?.OpaqueFill == "highlight" ? 2 : 0;
+        ClipDxText = c?.ClipOffset is { Length: 2 } o && o[0] != 0 ? o[0].ToString() : "";
+        ClipDyText = c?.ClipOffset is { Length: 2 } o2 && o2[1] != 0 ? o2[1].ToString() : "";
+        GlyphWindowText = c?.GlyphIndexUseWindowText == true;
+        ThemePartText = c?.ThemePart?.ToString() ?? "";
+        ThemeStateText = c?.ThemeState?.ToString() ?? "";
     }
     public bool Supported { get; set; } = true;
     public bool HandledByPlatform { get; set; }
@@ -135,10 +238,17 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             var text = IsBackground
                 ? $"{Caller} ×{Count} [{Mode ?? "opaqueBlack"}] · {Sample}"
                 : $"{Caller} ×{Count} · {Sample}";
+            if (!IsBackground && FlagsValue != 0)
+            {
+                var decoded = GlassPatchCatalog.DecodeFlags(Api, FlagsValue);
+                var kind = string.Equals(Api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase)
+                    ? "opt" : "fmt";
+                text += $" {kind}=0x{FlagsValue:X}" + (decoded.Length > 0 ? $" {decoded}" : "");
+            }
             if (!IsBackground && AlphaText)
             {
                 text += " [alphaText]";
-                if (Conditions is { } c)
+                if (BuildConditions() is { } c)
                 {
                     var parts = new List<string>();
                     if (c.ForbidFlag is { } ff && ff != 0)

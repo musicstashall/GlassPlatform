@@ -251,7 +251,6 @@
                                     <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                     <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                 </StackPanel>
-                                <Button x:Name="TracePresetBwmButton" HorizontalAlignment="Left" Click="TracePresetBwm_Click" />
                                 <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
                                           ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
                                     <ListView.ItemTemplate>
@@ -298,9 +297,55 @@
                                                             <CheckBox Content="alphaText"
                                                                       IsChecked="{x:Bind AlphaText, Mode=TwoWay}"
                                                                       Click="TraceRowAlpha_Click"
-                                                                      Tag="{x:Bind}"
                                                                       Visibility="{x:Bind ShowAlphaToggle, Converter={StaticResource BoolToVisibilityConverter}}"
                                                                       MinHeight="0" Padding="4,0" FontSize="11" />
+                                                        </StackPanel>
+                                                        <!-- Инструменты условий alphaText: условия собирает пользователь
+                                                             по записанной трассе (флаги вызова видны в строке выше) -->
+                                                        <StackPanel Spacing="3"
+                                                                      Visibility="{x:Bind ShowConditionsEditor, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="{x:Bind CondForbidLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <ComboBox ItemsSource="{x:Bind FlagNames}"
+                                                                          SelectedIndex="{x:Bind ForbidIndex, Mode=TwoWay}"
+                                                                          SelectionChanged="TraceRowCond_Changed"
+                                                                          Width="180" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                                <TextBlock Text="{x:Bind CondRequireLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <ComboBox ItemsSource="{x:Bind FlagNames}"
+                                                                          SelectedIndex="{x:Bind RequireIndex, Mode=TwoWay}"
+                                                                          SelectionChanged="TraceRowCond_Changed"
+                                                                          Width="180" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                            </StackPanel>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="{x:Bind CondFillLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <ComboBox ItemsSource="{x:Bind FillNames}"
+                                                                          SelectedIndex="{x:Bind FillIndex, Mode=TwoWay}"
+                                                                          SelectionChanged="TraceRowCond_Changed"
+                                                                          Width="120" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                                <TextBlock Text="{x:Bind CondClipLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <TextBox Text="{x:Bind ClipDxText, Mode=TwoWay}"
+                                                                         TextChanged="TraceRowCond_TextChanged"
+                                                                         Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                                <TextBox Text="{x:Bind ClipDyText, Mode=TwoWay}"
+                                                                         TextChanged="TraceRowCond_TextChanged"
+                                                                         Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                                <CheckBox Content="{x:Bind CondGlyphLabel}"
+                                                                          IsChecked="{x:Bind GlyphWindowText, Mode=TwoWay}"
+                                                                          Click="TraceRowCond_Click"
+                                                                          Visibility="{x:Bind ShowGlyphToggle, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                          MinHeight="0" Padding="4,0" FontSize="11" />
+                                                            </StackPanel>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                                                          Visibility="{x:Bind ShowThemePartState, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                <TextBlock Text="{x:Bind CondPartLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <TextBox Text="{x:Bind ThemePartText, Mode=TwoWay}"
+                                                                         TextChanged="TraceRowCond_TextChanged"
+                                                                         Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                                <TextBlock Text="{x:Bind CondStateLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
+                                                                <TextBox Text="{x:Bind ThemeStateText, Mode=TwoWay}"
+                                                                         TextChanged="TraceRowCond_TextChanged"
+                                                                         Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                            </StackPanel>
                                                         </StackPanel>
                                                     </StackPanel>
                                                     <Button Grid.Column="2" Content="◎" Click="TraceRect_Click"

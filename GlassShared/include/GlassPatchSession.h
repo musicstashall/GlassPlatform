@@ -86,7 +86,7 @@ namespace GlassShared
         LONG rectRight = 0;
         LONG rectBottom = 0;
         DWORD color = 0;   // COLORREF по API (кисть/текст/фон), 0 — не применимо
-        LONG themePart = 0;
+        LONG themePart = 0; // для text-out API — флаги вызова (fuOptions / uFormat)
         LONG themeState = 0;
         UINT64 callerModuleBase = 0;
         DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)

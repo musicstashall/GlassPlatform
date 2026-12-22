@@ -636,18 +636,28 @@ probe_cpp = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="ut
 assert "AgentLog" not in probe_cpp and ".log" not in probe_cpp
 # Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
 assert "IsSessionHeader" in main_cs and "BuildTraceList" in main_cs
-assert "TraceRoleFilter" in main_cs and "TracePresetBwm" in main_cs
-assert "BwmPresetConditions" in main_cs
+assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
+# Пресета PropertyGrid в карточке трассы нет: условия собирает пользователь
+# инструментами (флаги по именам, заливка, clip, part/state).
+assert "TracePresetBwm" not in main_cs
+assert "BuildConditions" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "FlagsValue" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+models_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
+assert "FlagsFor" in models_cs and "DecodeFlags" in models_cs
+paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
+assert "static_cast<LONG>(opt)" in paint_trace and "static_cast<LONG>(format)" in paint_trace
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
-assert "TraceRoleTextRadio" in xaml and "TracePresetBwmButton" in xaml
+assert "TraceRoleTextRadio" in xaml and "ShowConditionsEditor" in xaml
+assert "TraceRowCond_Changed" in xaml and "TracePresetBwm" not in xaml
 assert "BoolToVisibilityConverter" in xaml
 assert (root / "GlassUIStudio/Services/Converters.cs").exists()
 for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
              "GlassUIStudio/Strings/ru-RU/Resources.resw"):
     text = (root / resw).read_text(encoding="utf-8")
-    for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat"):
+    for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat",
+                "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
 
 exe = next((p for p in [

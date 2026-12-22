@@ -370,14 +370,16 @@ namespace GlassCore::PaintTrace
                                   LPCWSTR s, UINT c, const INT* dx)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), 0, 0, _ReturnAddress() });
+            // themePart-слот для text-out API хранит флаги вызова (opt): студия
+            // показывает их развёрнутыми именами — по ним ставят условия патча.
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress() });
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
         int WINAPI MyDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rect, UINT format)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), 0, 0, _ReturnAddress() });
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
 
@@ -385,7 +387,7 @@ namespace GlassCore::PaintTrace
                                  DRAWTEXTPARAMS* params)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), 0, 0, _ReturnAddress() });
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
 

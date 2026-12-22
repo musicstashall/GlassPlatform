@@ -76,6 +76,45 @@ public static class GlassPatchCatalog
         _ => null,
     };
 
+    // Имена флагов text-out API: инструменты условий студии (forbid/require)
+    // выбирают флаги по имени, а не по hex; записанные трассой флаги
+    // разворачиваются этими же именами в строке.
+    private static readonly (string Name, uint Value)[] EtoFlags =
+    [
+        ("ETO_OPAQUE", 0x0001), ("ETO_CLIPPED", 0x0002), ("ETO_GLYPH_INDEX", 0x0010),
+        ("ETO_RTLREADING", 0x0080), ("ETO_NUMERICSLATIN", 0x0800),
+        ("ETO_IGNORELANGUAGE", 0x1000), ("ETO_PDY", 0x2000),
+    ];
+
+    private static readonly (string Name, uint Value)[] DtFlags =
+    [
+        ("DT_CENTER", 0x0001), ("DT_RIGHT", 0x0002), ("DT_VCENTER", 0x0004),
+        ("DT_BOTTOM", 0x0008), ("DT_WORDBREAK", 0x0010), ("DT_SINGLELINE", 0x0020),
+        ("DT_EXPANDTABS", 0x0040), ("DT_TABSTOP", 0x0080), ("DT_NOCLIP", 0x0100),
+        ("DT_EXTERNALLEADING", 0x0200), ("DT_CALCRECT", 0x0400), ("DT_NOPREFIX", 0x0800),
+        ("DT_INTERNAL", 0x1000), ("DT_EDITCONTROL", 0x2000), ("DT_PATH_ELLIPSIS", 0x4000),
+        ("DT_END_ELLIPSIS", 0x8000), ("DT_MODIFYSTRING", 0x10000), ("DT_RTLREADING", 0x20000),
+        ("DT_WORD_ELLIPSIS", 0x40000), ("DT_HIDEPREFIX", 0x100000), ("DT_PREFIXONLY", 0x200000),
+    ];
+
+    public static IReadOnlyList<(string Name, uint Value)> FlagsFor(string? api) => api switch
+    {
+        "gdi32!ExtTextOutW" => EtoFlags,
+        "user32!DrawTextW" or "user32!DrawTextExW" or "uxtheme!DrawThemeTextEx" => DtFlags,
+        _ => [],
+    };
+
+    // Записанные флаги -> "ETO_CLIPPED|ETO_IGNORELANGUAGE" ("" если пусто).
+    public static string DecodeFlags(string? api, uint flags)
+    {
+        if (flags == 0)
+            return "";
+        var names = FlagsFor(api)
+            .Where(f => f.Value != 0 && (flags & f.Value) == f.Value)
+            .Select(f => f.Name);
+        return string.Join("|", names);
+    }
+
     public static HookSpec? FindHook(string? api) =>
         api is null ? null : Hooks.FirstOrDefault(h => string.Equals(h.Api, api, StringComparison.OrdinalIgnoreCase));
 

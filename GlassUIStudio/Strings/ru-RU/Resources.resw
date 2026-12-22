@@ -79,10 +79,17 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
+  <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
+  <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
+  <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>
+  <data name="Trace_CondFill" xml:space="preserve"><value>Заливка:</value></data>
+  <data name="Trace_CondClip" xml:space="preserve"><value>Сдвиг clip:</value></data>
+  <data name="Trace_CondGlyph" xml:space="preserve"><value>Glyph: текст окна</value></data>
+  <data name="Trace_CondPart" xml:space="preserve"><value>Part:</value></data>
+  <data name="Trace_CondState" xml:space="preserve"><value>State:</value></data>
   <data name="Trace_RoleText" xml:space="preserve"><value>Текст</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
-  <data name="Trace_PresetBwmButton" xml:space="preserve"><value>Пресет BWM PropertyGrid: alphaText + alphaBrush</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} · вызовов: {1}</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe-трасса (без paint-сессий)</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>

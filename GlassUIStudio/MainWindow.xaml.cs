@@ -331,7 +331,6 @@ public sealed partial class MainWindow : Window
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
-            TracePresetBwmButton.Content = T("Trace_PresetBwmButton");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -1238,7 +1237,7 @@ public sealed partial class MainWindow : Window
         foreach (var hook in rule.Hooks.Background.Concat(rule.Hooks.Text))
         {
             var mode = hook.IsBackground ? (hook.Mode ?? "opaqueBlack") : null;
-            TraceEvents.Add(new TraceEventViewModel
+            var vm = new TraceEventViewModel
             {
                 Api = hook.Api,
                 Caller = hook.Caller.Module,
@@ -1246,10 +1245,11 @@ public sealed partial class MainWindow : Window
                 Sample = "saved rule",
                 Mode = mode,
                 AlphaText = hook.Mode == "alphaText",
-                Conditions = hook.Conditions,
                 Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
                 Selected = true,
-            });
+            };
+            vm.LoadConditions(hook.Conditions);
+            TraceEvents.Add(vm);
         }
         TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
     }
@@ -1281,7 +1281,7 @@ public sealed partial class MainWindow : Window
             }
             var isBackground = spec.Role == "background";
             var hookMode = isBackground ? (ev.Mode ?? mode) : (ev.AlphaText ? "alphaText" : null);
-            var conditions = !isBackground && ev.AlphaText ? ev.Conditions : null;
+            var conditions = !isBackground && ev.AlphaText ? ev.BuildConditions() : null;
             // Группы по сессиям могут повторять API+caller — правило одно.
             var existing = hooks.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
             if (existing is not null)
@@ -1433,6 +1433,7 @@ public sealed partial class MainWindow : Window
                         Count = apiGroup.Count(),
                         Sample = FormatRawSample(first),
                         ColorValue = first.Color,
+                        FlagsValue = IsTextOutApi(first.Api) ? unchecked((uint)first.Part) : 0,
                         Mode = spec?.Role == "background" ? mode : null,
                         Supported = spec is not null,
                         HandledByPlatform = apiGroup.Any(r => r.HandledByPlatform),
@@ -1465,6 +1466,7 @@ public sealed partial class MainWindow : Window
                 Count = ev.Count,
                 Sample = ev.Sample,
                 ColorValue = ParseSampleColor(ev.Sample),
+                FlagsValue = ParseSampleFlags(ev.Sample),
                 Mode = spec?.Role == "background" ? mode : null,
                 Supported = spec is not null,
                 HandledByPlatform = ev.HandledByPlatform,
@@ -1475,6 +1477,36 @@ public sealed partial class MainWindow : Window
         return list;
     }
 
+    private static bool IsTextOutApi(string api) =>
+        string.Equals(api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(api, "user32!DrawTextW", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(api, "user32!DrawTextExW", StringComparison.OrdinalIgnoreCase);
+
+    // Probe-образец: "opt=0x%X" (ExtTextOutW) / "fmt=0x%X" (DrawText*) —
+    // флаги первого вызова для строки и редактора условий.
+    private static uint ParseSampleFlags(string sample)
+    {
+        foreach (var tag in new[] { "opt=0x", "fmt=0x" })
+        {
+            var i = sample.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            if (i < 0)
+                continue;
+            var value = 0u;
+            var any = false;
+            foreach (var ch in sample.AsSpan(i + tag.Length))
+            {
+                var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
+                if (d < 0)
+                    break;
+                value = (value << 4) | (uint)d;
+                any = true;
+            }
+            if (any)
+                return value;
+        }
+        return 0;
+    }
+
     // Образец из сырой записи — паритет с FormatSample клиента сессии.
     private static string FormatRawSample(TraceRawEntry r)
     {
@@ -1483,7 +1515,7 @@ public sealed partial class MainWindow : Window
             text = $"rect=[{r.Left},{r.Top},{r.Right},{r.Bottom}]";
         if (r.Color != 0)
             text += (text.Length > 0 ? " " : "") + $"color=0x{r.Color:X6}";
-        if (r.Part != 0 || r.State != 0)
+        if (!IsTextOutApi(r.Api) && (r.Part != 0 || r.State != 0))
             text += (text.Length > 0 ? " " : "") + $"part={r.Part} state={r.State}";
         return text;
     }
@@ -1574,34 +1606,14 @@ public sealed partial class MainWindow : Window
 
     private void TraceRowMode_Changed(object sender, SelectionChangedEventArgs e) => UpdateTracePreview();
 
-    private void TraceRowAlpha_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox { Tag: TraceEventViewModel vm } && vm.AlphaText)
-            vm.Conditions ??= GlassPatchCatalog.BwmPresetConditions(vm.Api);
-        UpdateTracePreview();
-    }
+    private void TraceRowAlpha_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
 
-    // Пакет BWM для WTL_PropertyGrid одним нажатием: фон — alphaBrush
-    // (тот же цвет с альфой), текст — alphaText с условиями по API.
-    private void TracePresetBwm_Click(object sender, RoutedEventArgs e)
-    {
-        foreach (var vm in _allTraceEvents)
-        {
-            if (vm.IsSessionHeader || !vm.Supported)
-                continue;
-            if (vm.IsBackground)
-            {
-                vm.Mode = "alphaBrush";
-            }
-            else if (vm.SupportsAlphaText)
-            {
-                vm.Conditions = GlassPatchCatalog.BwmPresetConditions(vm.Api);
-                vm.AlphaText = true;
-            }
-            vm.Selected = true;
-        }
-        UpdateTracePreview();
-    }
+    // Инструменты условий: любое изменение полей редактора — в превью документа.
+    private void TraceRowCond_Changed(object sender, SelectionChangedEventArgs e) => UpdateTracePreview();
+
+    private void TraceRowCond_TextChanged(object sender, TextChangedEventArgs e) => UpdateTracePreview();
+
+    private void TraceRowCond_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
 
     // Клик по строке: подсветка rect первого вызова группы (этап 3).
     private void TraceRect_Click(object sender, RoutedEventArgs e)
