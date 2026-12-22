@@ -1,7 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Security.Principal;
-using System.Security.Principal.Windows;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
 using Microsoft.UI.Windowing;
@@ -55,9 +53,7 @@ public sealed partial class MainWindow : Window
     private int _whyQuerySerial;
     private string _whyAction = "";
     private string _whyExe = "";
-    private static readonly bool StudioElevated =
-        new WindowsPrincipal(WindowsIdentity.GetCurrent())
-            .IsInRole(WindowsBuiltInAccountType.Administrator);
+    private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
     {

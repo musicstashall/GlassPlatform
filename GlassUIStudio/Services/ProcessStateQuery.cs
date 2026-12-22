@@ -219,6 +219,27 @@ public static class ProcessStateQuery
         }
     }
 
+    /// <summary>Текущий процесс студии повышен (свой токен, TokenElevation).</summary>
+    public static bool IsCurrentProcessElevated()
+    {
+        if (!NativeMethods.OpenProcessToken(NativeMethods.GetCurrentProcess(),
+                NativeMethods.TOKEN_QUERY, out var token))
+        {
+            return false;
+        }
+        try
+        {
+            var elevation = new NativeMethods.TOKEN_ELEVATION();
+            return NativeMethods.GetTokenInformation(token, NativeMethods.TokenElevation,
+                       ref elevation, (uint)Marshal.SizeOf<NativeMethods.TOKEN_ELEVATION>(), out _) &&
+                   elevation.TokenIsElevated != 0;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(token);
+        }
+    }
+
     /// <summary>
     /// Включает Full для exe в HKCU AttachList (значение 2 = InjectionMode.Full).
     /// Действует со следующего запуска приложения: уже идущий процесс не переинжектируется.
