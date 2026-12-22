@@ -1,5 +1,9 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
 
@@ -21,7 +25,7 @@ public sealed class WindowElement
     public string DisplayName => ClassName;
 }
 
-public sealed class WindowNode
+public sealed class WindowNode : INotifyPropertyChanged
 {
     public IntPtr Hwnd { get; init; }
     public string ClassName { get; init; } = "";
@@ -31,9 +35,57 @@ public sealed class WindowNode
     public WindowNode? Parent { get; init; }
     public List<WindowNode> Children { get; } = [];
 
-    // Глиф состояния (этап 3): платформа / патч / неклассифицирован / заблокирован.
-    // Выставляется студией при построении дерева; пусто — без значка.
-    public string StateGlyph { get; set; } = "";
+    // Состояние узла (этап 3): "blocked" / "patch" / "platform" / "".
+    // Выставляется студией при построении дерева; в шаблоне — цветная точка.
+    private string _stateKind = "";
+    public string StateKind
+    {
+        get => _stateKind;
+        set
+        {
+            if (_stateKind == value)
+                return;
+            _stateKind = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StateBrush));
+        }
+    }
+
+    public Brush StateBrush => _stateKind switch
+    {
+        "blocked" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xD1, 0x34, 0x38)),
+        "patch" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10)),
+        "platform" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0F, 0x6C, 0xBD)),
+        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+    };
+
+    // Иконка узла по виду: контейнер/корень — папка, лист — документ
+    // (те же коды, что в дереве GlassSettings).
+    public string IconGlyph => Parent is null || Children.Count > 0 ? "\uE8B7" : "\uE8A5";
+
+    // Глаз дерева: элемент скрыт из подбора (проба проходит сквозь него
+    // к тому, что под ним). Иконка одна (View), скрытое состояние — диммер.
+    private bool _isHidden;
+    public bool IsHidden
+    {
+        get => _isHidden;
+        set
+        {
+            if (_isHidden == value)
+                return;
+            _isHidden = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(EyeOpacity));
+        }
+    }
+
+    public string EyeGlyph => "\uE890";
+    public double EyeOpacity => _isHidden ? 0.35 : 1.0;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
     public string Header => string.IsNullOrWhiteSpace(Title) ? ClassName : $"{ClassName} — {Title}";
     public string Detail
@@ -45,11 +97,7 @@ public sealed class WindowNode
         }
     }
 
-    // Default TreeView item content is rendered through ToString(); using plain text
-    // here avoids WinUI runtime-binding data-context pitfalls (empty nodes).
-    public override string ToString() => string.IsNullOrEmpty(StateGlyph)
-        ? $"{Header}   {Detail}"
-        : $"{StateGlyph} {Header}   {Detail}";
+    public override string ToString() => $"{Header}   {Detail}";
 }
 
 public static class WindowProbe

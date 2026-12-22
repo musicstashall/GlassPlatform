@@ -60,6 +60,7 @@ namespace GlassCore::PaintTrace
 
         thread_local bool g_inRecord = false;
         thread_local DWORD g_sessionSeq = 0;
+        thread_local DWORD g_sessionFromGetDc = 0; // 1 — сессия открыта через GetDC, не BeginPaint
         volatile LONG g_paintSessionSeq = 0;
 
         void DbgInc(DWORD index) noexcept
@@ -214,6 +215,7 @@ namespace GlassCore::PaintTrace
             entry.reserved1 = (GlassShared::GlassGetWindowKind(hwnd) != GlassShared::GlassControlKind::None
                                    ? 1u
                                    : 0u) |
+                              ((g_sessionFromGetDc & 1u) << 1) |
                               ((g_sessionSeq & 0x0FFFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             DbgInc(kGlassPatchTraceDbgRecorded);
@@ -327,6 +329,7 @@ namespace GlassCore::PaintTrace
                 {
                     g_sessionSeq = static_cast<DWORD>(
                         InterlockedIncrement(&g_paintSessionSeq));
+                    g_sessionFromGetDc = 0;
                     DbgInc(kGlassPatchTraceDbgBeginPaint);
                 }
                 PushDc(hdc, hwnd);
@@ -339,6 +342,7 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             Record(GlassPatchTraceEndPaint, hwnd, { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() });
+            g_sessionFromGetDc = 0;
             if (ps)
                 PopDc(ps->hdc);
             return g_origEndPaint(hwnd, ps);
@@ -351,7 +355,15 @@ namespace GlassCore::PaintTrace
             if (hdc && hwnd)
             {
                 if (RecordingNow())
+                {
+                    // GetDC тоже открывает paint-сессию: рисование вне
+                    // BeginPaint (WM_PAINT через GetDC, фоновые потоки)
+                    // иначе получало чужой/нулевой id сессии.
+                    g_sessionSeq = static_cast<DWORD>(
+                        InterlockedIncrement(&g_paintSessionSeq));
+                    g_sessionFromGetDc = 1;
                     DbgInc(kGlassPatchTraceDbgGetDc);
+                }
                 PushDc(hdc, hwnd);
                 Record(GlassPatchTraceGetDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() });
             }
@@ -362,6 +374,8 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             Record(GlassPatchTraceReleaseDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() });
+            if (g_sessionFromGetDc)
+                g_sessionFromGetDc = 0;
             PopDc(hdc);
             return g_origReleaseDC(hwnd, hdc);
         }

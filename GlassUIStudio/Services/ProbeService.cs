@@ -643,21 +643,67 @@ public sealed class ProbeService : IDisposable
         }
     }
 
-    private static IntPtr HitTestCandidate(NativeMethods.POINT pt)
+    // Элементы, скрытые глазом дерева: подбор проходит сквозь них к тому,
+    // что ниже в Z-порядке (перекрывающий элемент может блокировать
+    // изменение фона/текста, и пользователю нужен доступ под ним).
+    private readonly HashSet<IntPtr> _hiddenHwnds = [];
+
+    public void SetElementHidden(IntPtr hwnd, bool hidden)
+    {
+        if (hwnd == IntPtr.Zero)
+            return;
+        if (hidden)
+            _hiddenHwnds.Add(hwnd);
+        else
+            _hiddenHwnds.Remove(hwnd);
+    }
+
+    public bool IsElementHidden(IntPtr hwnd) => _hiddenHwnds.Contains(hwnd);
+
+    private IntPtr TopLevelAtPoint(NativeMethods.POINT pt)
     {
         var hwnd = NativeMethods.WindowFromPoint(pt);
+        if (hwnd != IntPtr.Zero && !_hiddenHwnds.Contains(hwnd))
+            return hwnd;
+        // Верхний скрыт: идём вниз по Z-порядку верхних окон.
+        for (var w = NativeMethods.GetTopWindow(IntPtr.Zero); w != IntPtr.Zero;
+             w = NativeMethods.GetWindow(w, NativeMethods.GW_HWNDNEXT))
+        {
+            if (_hiddenHwnds.Contains(w) || !NativeMethods.IsWindowVisible(w))
+                continue;
+            if (NativeMethods.GetWindowRect(w, out var rect) && NativeMethods.PtInRect(ref rect, pt))
+                return w;
+        }
+        return IntPtr.Zero;
+    }
+
+    private IntPtr ChildAtPoint(IntPtr parent, NativeMethods.POINT screenPt)
+    {
+        var pt = screenPt;
+        if (!NativeMethods.ScreenToClient(parent, ref pt))
+            return IntPtr.Zero;
+        for (var c = NativeMethods.GetWindow(parent, NativeMethods.GW_CHILD); c != IntPtr.Zero;
+             c = NativeMethods.GetWindow(c, NativeMethods.GW_HWNDNEXT))
+        {
+            if (_hiddenHwnds.Contains(c) || !NativeMethods.IsWindowVisible(c))
+                continue;
+            if (NativeMethods.GetClientRect(c, out var rect) && NativeMethods.PtInRect(ref rect, pt))
+                return c;
+        }
+        return IntPtr.Zero;
+    }
+
+    private IntPtr HitTestCandidate(NativeMethods.POINT pt)
+    {
+        var hwnd = TopLevelAtPoint(pt);
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
-        // Этап 4: каждый уровень считаем от ИСХОДНОЙ экранной точки (прежний
-        // код первый ChildWindowFromPointEx получал экранные координаты, а
-        // ScreenToClient ниже преобразовывал уже преобразованную точку).
-        // Невидимых детей пропускаем (CWP_SKIPINVISIBLE), отключённые — нет.
+        // Каждый уровень считаем от ИСХОДНОЙ экранной точки; невидимых
+        // детей и скрытых глазом пропускаем (ручной обход в Z-порядке
+        // вместо ChildWindowFromPointEx — ему список исключений не дать).
         for (var i = 0; i < 64; i++)
         {
-            var point = pt;
-            if (!NativeMethods.ScreenToClient(hwnd, ref point))
-                break;
-            var child = NativeMethods.ChildWindowFromPointEx(hwnd, point, NativeMethods.CWP_SKIPINVISIBLE);
+            var child = ChildAtPoint(hwnd, pt);
             if (child == IntPtr.Zero || child == hwnd)
                 break;
             hwnd = child;
@@ -670,7 +716,7 @@ public sealed class ProbeService : IDisposable
         return hwnd;
     }
 
-    private static IntPtr HitTestTarget(NativeMethods.POINT pt)
+    private IntPtr HitTestTarget(NativeMethods.POINT pt)
     {
         var hwnd = HitTestCandidate(pt);
         // Этап 4: меню (#32768) остаётся целью захвата (раньше подменялось

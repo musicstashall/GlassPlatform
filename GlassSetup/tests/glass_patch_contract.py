@@ -537,10 +537,10 @@ assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hook
 # Stage 4: прицел — координаты от экранной точки, меню как цель, HUD-drag,
 # цепочка предков на ховере, Probe переподключение, Repaint с ERASE.
 probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
-assert "CWP_SKIPINVISIBLE" in probe_service
-_hit = probe_service[probe_service.index("private static IntPtr HitTestCandidate"):probe_service.index("private static IntPtr HitTestTarget")]
-assert "ScreenToClient(hwnd, ref point)" in _hit  # каждый уровень от экранной точки
-_hitt = probe_service[probe_service.index("private static IntPtr HitTestTarget"):]
+assert "GetTopWindow" in probe_service and "ChildAtPoint" in probe_service
+_hit = probe_service[probe_service.index("private IntPtr TopLevelAtPoint"):probe_service.index("private IntPtr HitTestTarget")]
+assert "ScreenToClient(parent, ref pt)" in _hit  # каждый уровень от экранной точки
+_hitt = probe_service[probe_service.index("private IntPtr HitTestTarget"):]
 _hitt = _hitt[:_hitt.index("// ── hooks")]
 assert "GW_OWNER" not in _hitt and "hwnd = owner" not in _hitt  # меню не подменяем владельцем
 assert "_hudDragging" in probe_service  # нажал HUD -> ведёшь -> отпустил = захват
@@ -665,6 +665,18 @@ for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
     for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat",
                 "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
+# Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи),
+# студия показывает источник и фильтрует группы по нему.
+assert "g_sessionFromGetDc" in paint_trace
+assert "TraceSessionGetDcRadio" in xaml and "Trace_SessionGetDc" in main_cs
+assert "(reserved1 & 2)" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
+# Раскладка: инспектор 480/MinWidth, дерево с иконками и глазом.
+assert 'Width="480"' in xaml and "TreeEye_Click" in xaml
+probe_cs = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
+assert "SetElementHidden" in probe_cs and "TopLevelAtPoint" in probe_cs
+assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
+assert "MonitorFromPoint" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8")
+assert "OverlappedPresenterState.Maximized" in main_cs
 
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

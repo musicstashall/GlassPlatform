@@ -268,6 +268,17 @@ public static class NativeMethods
     public static extern bool IsWindowVisible(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetTopWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PtInRect(ref RECT rect, POINT pt);
+
+    [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hwnd);
 
     [DllImport("user32.dll", SetLastError = true)]

@@ -19,7 +19,7 @@ public sealed record TraceRawEntry(
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
-    uint SessionId, bool HandledByPlatform, string Caller = "");
+    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false);
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
@@ -53,6 +53,11 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     // платформенный PaintDispatcher (сессия BeginPaint/GetDC -> хуки -> тела).
     public bool IsSessionHeader { get; set; }
     public string HeaderText { get; set; } = "";
+
+    // Источник сессии заголовка: false — BeginPaint, true — GetDC.
+    // HasSessionSource=false у probe-группы (сессий там нет — фильтр не применяется).
+    public bool SessionFromGetDc { get; set; }
+    public bool HasSessionSource { get; set; }
 
     // Цвет первого вызова группы (сессионная трасса, поле color записи):
     // для фоновых API — цвет заливаемого квадрата/фигуры.

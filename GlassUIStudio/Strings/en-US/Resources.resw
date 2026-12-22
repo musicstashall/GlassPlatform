@@ -79,6 +79,9 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
+  <data name="Trace_SessionAll" xml:space="preserve"><value>All sessions</value></data>
+  <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
+  <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(none)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Forbid flag:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Require flag:</value></data>
@@ -90,7 +93,7 @@
   <data name="Trace_RoleText" xml:space="preserve"><value>Text</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Background</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>All roles</value></data>
-  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint session S{0} · {1} call(s)</value></data>
+  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint session S{0} ({1}) · {2} call(s)</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe trace (no paint sessions)</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>

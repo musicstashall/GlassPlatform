@@ -79,6 +79,9 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
+  <data name="Trace_SessionAll" xml:space="preserve"><value>Все сессии</value></data>
+  <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
+  <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>
@@ -90,7 +93,7 @@
   <data name="Trace_RoleText" xml:space="preserve"><value>Текст</value></data>
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
-  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} · вызовов: {1}</value></data>
+  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} ({1}) · вызовов: {2}</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe-трасса (без paint-сессий)</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>

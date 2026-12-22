@@ -17,17 +17,12 @@ public static class StudioRegistry
 /// </summary>
 public static class StudioWindowPlacement
 {
-    public const int MinWindowW = 1000;
+    public const int MinWindowW = 1080;
     public const int MinWindowH = 620;
     private const int DefaultWindowW = 1180;
     private const int DefaultWindowH = 720;
-    private const int MinVisiblePx = 64;
-
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
     private const int SpiGetWorkArea = 0x0030;
+    private const uint MonitorDefaultToNearest = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -38,8 +33,30 @@ public static class StudioWindowPlacement
         public int Bottom;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfoEx
+    {
+        public uint CbSize;
+        public NativeRect Monitor;
+        public NativeRect Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+    }
+
     [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int nIndex);
+    private static extern IntPtr MonitorFromPoint(POINT point, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfoEx info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
 
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -70,7 +87,7 @@ public static class StudioWindowPlacement
 
     public static void Save(int showCmd, int left, int top, int width, int height)
     {
-        if (width <= 0 || height <= 0 || !IsVisibleOnSomeScreen(left, top, width, height))
+        if (width <= 0 || height <= 0)
             return;
         try
         {
@@ -109,22 +126,29 @@ public static class StudioWindowPlacement
     private static (int showCmd, int left, int top, int width, int height) Sanitize(
         (int showCmd, int left, int top, int width, int height) placement)
     {
-        if (IsVisibleOnSomeScreen(placement.left, placement.top, placement.width, placement.height))
-            return placement;
-        return DefaultPlacement();
-    }
-
-    private static bool IsVisibleOnSomeScreen(int left, int top, int width, int height)
-    {
-        var vx = GetSystemMetrics(SmXVirtualScreen);
-        var vy = GetSystemMetrics(SmYVirtualScreen);
-        var vw = GetSystemMetrics(SmCxVirtualScreen);
-        var vh = GetSystemMetrics(SmCyVirtualScreen);
-        if (vw <= 0 || vh <= 0)
-            return true;
-        var overlapX = Math.Min(left + width, vx + vw) - Math.Max(left, vx);
-        var overlapY = Math.Min(top + height, vy + vh) - Math.Max(top, vy);
-        return overlapX >= MinVisiblePx && overlapY >= MinVisiblePx;
+        // Не просто «пересекается с виртуальным экраном», а целиком внутри
+        // рабочей области монитора, ближайшего к центру окна: после смены
+        // монитора/DPI окно не уезжает за край и не теряется за пределами.
+        var (showCmd, left, top, width, height) = placement;
+        width = Math.Max(width, 1);
+        height = Math.Max(height, 1);
+        var center = new POINT { X = left + width / 2, Y = top + height / 2 };
+        var monitor = MonitorFromPoint(center, MonitorDefaultToNearest);
+        if (monitor == IntPtr.Zero)
+            return DefaultPlacement();
+        var info = new MonitorInfoEx { CbSize = (uint)Marshal.SizeOf<MonitorInfoEx>() };
+        if (!GetMonitorInfoW(monitor, ref info))
+            return DefaultPlacement();
+        var work = info.Work;
+        var workW = Math.Max(1, work.Right - work.Left);
+        var workH = Math.Max(1, work.Bottom - work.Top);
+        var clampedLeft = width <= workW
+            ? Math.Clamp(left, work.Left, work.Right - width)
+            : work.Left;
+        var clampedTop = height <= workH
+            ? Math.Clamp(top, work.Top, work.Bottom - height)
+            : work.Top;
+        return (showCmd, clampedLeft, clampedTop, width, height);
     }
 
     private static bool TryGetPrimaryWorkArea(out int left, out int top, out int width, out int height)

@@ -315,7 +315,7 @@ public sealed class PatchSessionClient : IDisposable
                 ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
                 callerBase,
                 (uint)ReadInt32At(IntPtr.Add(entry, 60)),
-                reserved1 >> 4, (reserved1 & 1) != 0, callerName));
+                reserved1 >> 4, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0));
         }
         return result;
     }

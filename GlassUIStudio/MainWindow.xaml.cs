@@ -140,14 +140,21 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            var (_, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
+            var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
             var appWindow = AppWindow;
             appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             appWindow.Move(new Windows.Graphics.PointInt32(left, top));
+            _normalRect = (left, top, width, height);
+            _normalRectReady = true;
+            appWindow.Changed += OnAppWindowChanged;
             if (appWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.PreferredMinimumWidth = StudioWindowPlacement.MinWindowW;
                 presenter.PreferredMinimumHeight = StudioWindowPlacement.MinWindowH;
+                // Развёрнутое состояние восстанавливаем как состояние, а не
+                // как гигантский «обычный» rect во весь монитор.
+                if (showCmd == 3)
+                    presenter.Maximize();
             }
             appWindow.Closing += OnAppWindowClosing;
             StudioLog.Info($"initial window placement: {width}x{height} @ {left},{top}");
@@ -158,10 +165,40 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    // Обычный (восстановленный) rect окна: при максимизации/сворачивании
+    // Position/Size отдают служебный rect, а не пользовательский.
+    private (int X, int Y, int Width, int Height) _normalRect;
+    private bool _normalRectReady;
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+        {
+            var pos = sender.Position;
+            var size = sender.Size;
+            if (size.Width > 0 && size.Height > 0)
+            {
+                _normalRect = (pos.X, pos.Y, size.Width, size.Height);
+                _normalRectReady = true;
+            }
+        }
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         try
         {
+            var presenter = sender.Presenter as OverlappedPresenter;
+            if (presenter?.State == OverlappedPresenterState.Maximized && _normalRectReady)
+            {
+                StudioWindowPlacement.Save(3, _normalRect.X, _normalRect.Y, _normalRect.Width, _normalRect.Height);
+                return;
+            }
+            if (presenter?.State == OverlappedPresenterState.Minimized && _normalRectReady)
+            {
+                StudioWindowPlacement.Save(1, _normalRect.X, _normalRect.Y, _normalRect.Width, _normalRect.Height);
+                return;
+            }
             var pos = sender.Position;
             var size = sender.Size;
             StudioWindowPlacement.Save(1, pos.X, pos.Y, size.Width, size.Height);
@@ -331,6 +368,9 @@ public sealed partial class MainWindow : Window
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
+            TraceSessionAllRadio.Content = T("Trace_SessionAll");
+            TraceSessionBeginPaintRadio.Content = T("Trace_SessionBeginPaint");
+            TraceSessionGetDcRadio.Content = T("Trace_SessionGetDc");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -668,9 +708,10 @@ public sealed partial class MainWindow : Window
         ApplyGlyphs(root, exact, prefixes);
     }
 
-    private static void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
+    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
     {
-        node.StateGlyph = GlyphFor(node.ClassName, patchExact, patchPrefixes);
+        node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
+        node.IsHidden = _probe.IsElementHidden(node.Hwnd);
         foreach (var child in node.Children)
             ApplyGlyphs(child, patchExact, patchPrefixes);
     }
@@ -685,17 +726,17 @@ public sealed partial class MainWindow : Window
             tail = className[(colon + 1)..];
         if (HardBlockedClasses.Contains(className) || HardBlockedClasses.Contains(tail) ||
             className.StartsWith("WPF_HwndWrapper", StringComparison.OrdinalIgnoreCase))
-            return "\u26D4";
+            return "blocked";
         foreach (var prefix in patchPrefixes)
         {
             if (className.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                return "\uD83E\uDDE9";
+                return "patch";
         }
         if (patchExact.Contains(className) || patchExact.Contains(tail))
-            return "\uD83E\uDDE9";
+            return "patch";
         if (PlatformClasses.Contains(className) || PlatformClasses.Contains(tail))
-            return "\uD83D\uDFE6";
-        return "\u25CB";
+            return "platform";
+        return "";
     }
 
     private static bool IsOnPath(WindowNode candidate, WindowNode? selected)
@@ -730,6 +771,17 @@ public sealed partial class MainWindow : Window
             parts.Add(n.ClassName);
         parts.Reverse();
         return string.Join(" › ", parts);
+    }
+
+    // Глаз узла дерева: скрыть элемент из подбора, чтобы проба достала
+    // то, что под ним (перекрывающий элемент может блокировать фон/текст).
+    private void TreeEye_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: WindowNode node })
+        {
+            node.IsHidden = !node.IsHidden;
+            _probe.SetElementHidden(node.Hwnd, node.IsHidden);
+        }
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
@@ -1376,8 +1428,11 @@ public sealed partial class MainWindow : Window
             _allTraceEvents = BuildTraceList(events, mode);
             RefreshTraceApiFilter();
             _traceRoleFilter = null;
+            _traceSessionFilter = null;
             if (TraceRoleAllRadio is not null)
                 TraceRoleAllRadio.IsChecked = true;
+            if (TraceSessionAllRadio is not null)
+                TraceSessionAllRadio.IsChecked = true;
             RebuildTraceView();
             var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
             TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
@@ -1404,6 +1459,7 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
 
     private string? _traceRoleFilter; // "text" | "background" | null
+    private string? _traceSessionFilter; // "begin" | "getdc" | null
 
     // Список трассы — зеркало стадий платформы: заголовок paint-сессии
     // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
@@ -1414,14 +1470,20 @@ public sealed partial class MainWindow : Window
         var list = new List<TraceEventViewModel>();
         if (_lastTraceRaw.Count > 0)
         {
-            foreach (var session in _lastTraceRaw.GroupBy(r => r.SessionId).OrderBy(g => g.Key))
+            foreach (var session in _lastTraceRaw
+                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc))
+                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc))
             {
                 list.Add(new TraceEventViewModel
                 {
                     IsSessionHeader = true,
                     Supported = false,
                     CanSelect = false,
-                    HeaderText = F("Trace_SessionHeaderFormat", session.Key, session.Count()),
+                    HasSessionSource = true,
+                    SessionFromGetDc = session.Key.SessionFromGetDc,
+                    HeaderText = F("Trace_SessionHeaderFormat", session.Key.SessionId,
+                        T(session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
+                        session.Count()),
                 });
                 foreach (var apiGroup in session.GroupBy(r => r.Api))
                 {
@@ -1565,16 +1627,20 @@ public sealed partial class MainWindow : Window
         TraceEvents.Clear();
         TraceEventViewModel? pendingHeader = null;
         var headerShown = false;
+        var groupVisible = true;
         foreach (var vm in _allTraceEvents)
         {
             if (vm.IsSessionHeader)
             {
                 pendingHeader = vm;
                 headerShown = false;
+                groupVisible = _traceSessionFilter is null || !vm.HasSessionSource ||
+                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc");
                 continue;
             }
             var role = vm.IsBackground ? "background" : "text";
-            var visible = (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
+            var visible = groupVisible &&
+                          (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
                           (_traceRoleFilter is null || role == _traceRoleFilter);
             if (!visible)
                 continue;
@@ -1598,6 +1664,16 @@ public sealed partial class MainWindow : Window
     }
 
     // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
+    // Фильтр сессий по источнику: BeginPaint/EndPaint или GetDC/ReleaseDC.
+    private void TraceSessionFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        _traceSessionFilter = TraceSessionBeginPaintRadio.IsChecked == true ? "begin"
+            : TraceSessionGetDcRadio.IsChecked == true ? "getdc" : null;
+        RebuildTraceView();
+    }
+
     private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
     {
         if (_allTraceEvents.Count == 0)
