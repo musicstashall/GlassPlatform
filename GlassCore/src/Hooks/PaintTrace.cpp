@@ -5,6 +5,7 @@
 #include <GlassPatchSession.h>
 
 #include <detours.h>
+#include <tlhelp32.h>
 
 #include <DebugLog.h>
 
@@ -146,27 +147,32 @@ namespace GlassCore::PaintTrace
         }
 
         // ── Типы и оригиналы ──────────────────────────────────────────────────
-        using PfnBeginPaint = HDC(WINAPI*)(HWND, LPPAINTSTRUCT);
-        using PfnEndPaint = BOOL(WINAPI*)(HWND, const PAINTSTRUCT*);
-        using PfnGetDC = HDC(WINAPI*)(HWND);
-        using PfnReleaseDC = int(WINAPI*)(HWND, HDC);
-        using PfnExtTextOutW = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
-        using PfnDrawTextW = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
-        using PfnDrawTextExW = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, DRAWTEXTPARAMS*);
-        using PfnTextOutW = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
-        using PfnFillRect = int(WINAPI*)(HDC, const RECT*, HBRUSH);
-        using PfnPatBlt = BOOL(WINAPI*)(HDC, int, int, int, int, DWORD);
-        using PfnDrawThemeTextEx = HRESULT(WINAPI*)(HDC, HMODULE, int, int, LPCWSTR, int, const RECT*, DRAWTEXTPARAMS*);
-        using PfnSetBkColor = COLORREF(WINAPI*)(HDC, COLORREF);
-        using PfnBitBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, DWORD);
-        using PfnStretchBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
-        using PfnAlphaBlend = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
-        using PfnTransparentBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, UINT);
-        using PfnStretchDIBits = int(WINAPI*)(HDC, int, int, int, int, int, int, int, int, const BITMAPINFO*, UINT, DWORD);
-        using PfnDrawFrameControl = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);
-        using PfnDrawEdge = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);
-        using PfnDrawIconEx = BOOL(WINAPI*)(HDC, int, int, HICON, int, int, UINT, HBRUSH, UINT);
-        using PfnGradientFill = BOOL(WINAPI*)(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
+        // Типы оригиналов — только decltype(&::Api). Ручные сигнатуры дважды
+        // расходились с настоящими прототипами (DrawThemeTextEx: 9 параметров,
+        // HTHEME первым; StretchDIBits: пропущен lpBits) и роняли целевые
+        // процессы. Шаблонный AttachOne ниже требует совпадения типа детура
+        // с decltype-оригиналом на этапе компиляции.
+        using PfnBeginPaint = decltype(&::BeginPaint);
+        using PfnEndPaint = decltype(&::EndPaint);
+        using PfnGetDC = decltype(&::GetDC);
+        using PfnReleaseDC = decltype(&::ReleaseDC);
+        using PfnExtTextOutW = decltype(&::ExtTextOutW);
+        using PfnDrawTextW = decltype(&::DrawTextW);
+        using PfnDrawTextExW = decltype(&::DrawTextExW);
+        using PfnTextOutW = decltype(&::TextOutW);
+        using PfnFillRect = decltype(&::FillRect);
+        using PfnPatBlt = decltype(&::PatBlt);
+        using PfnDrawThemeTextEx = decltype(&::DrawThemeTextEx);
+        using PfnSetBkColor = decltype(&::SetBkColor);
+        using PfnBitBlt = decltype(&::BitBlt);
+        using PfnStretchBlt = decltype(&::StretchBlt);
+        using PfnAlphaBlend = decltype(&::AlphaBlend);
+        using PfnTransparentBlt = decltype(&::TransparentBlt);
+        using PfnStretchDIBits = decltype(&::StretchDIBits);
+        using PfnDrawFrameControl = decltype(&::DrawFrameControl);
+        using PfnDrawEdge = decltype(&::DrawEdge);
+        using PfnDrawIconEx = decltype(&::DrawIconEx);
+        using PfnGradientFill = decltype(&::GradientFill);
 
         PfnBeginPaint g_origBeginPaint = nullptr;
         PfnEndPaint g_origEndPaint = nullptr;
@@ -267,12 +273,12 @@ namespace GlassCore::PaintTrace
             return g_origPatBlt(hdc, x, y, w, h, rop);
         }
 
-        HRESULT WINAPI MyDrawThemeTextEx(HDC hdc, HMODULE theme, int partId, int stateId,
-                                         LPCWSTR text, int textLen, const RECT* rect,
-                                         DRAWTEXTPARAMS* params)
+        HRESULT WINAPI MyDrawThemeTextEx(HTHEME theme, HDC hdc, int partId, int stateId,
+                                         LPCWSTR text, int textLen, DWORD textFlags,
+                                         LPRECT rect, const DTTOPTS* options)
         {
             RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc);
-            return g_origDrawThemeTextEx(hdc, theme, partId, stateId, text, textLen, rect, params);
+            return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 
         COLORREF WINAPI MySetBkColor(HDC hdc, COLORREF color)
@@ -310,11 +316,11 @@ namespace GlassCore::PaintTrace
 
         int WINAPI MyStretchDIBits(HDC hdc, int xDest, int yDest, int wDest, int hDest,
                                    int xSrc, int ySrc, int wSrc, int hSrc,
-                                   const BITMAPINFO* info, UINT usage, DWORD rop)
+                                   const VOID* bits, const BITMAPINFO* info, UINT usage, DWORD rop)
         {
             RecordForDc(GlassPatchTraceStretchDIBits, hdc);
             return g_origStretchDIBits(hdc, xDest, yDest, wDest, hDest,
-                                       xSrc, ySrc, wSrc, hSrc, info, usage, rop);
+                                       xSrc, ySrc, wSrc, hSrc, bits, info, usage, rop);
         }
 
         BOOL WINAPI MyDrawFrameControl(HDC hdc, LPRECT rect, UINT type, UINT state)
@@ -346,6 +352,81 @@ namespace GlassCore::PaintTrace
         [[nodiscard]] FARPROC Proc(HMODULE module, const char* name) noexcept
         {
             return module ? GetProcAddress(module, name) : nullptr;
+        }
+
+        enum class AttachOutcome
+        {
+            Absent, // символа нет в DLL — пропускаем, это не ошибка
+            Attached,
+            Failed,
+        };
+
+        // Тип детура обязан совпасть с типом оригинала (decltype(&::Api)):
+        // расхождение сигнатур ловится компилятором, а не падением цели.
+        template <typename Fn>
+        AttachOutcome AttachOne(Fn*& original, Fn* detour) noexcept
+        {
+            if (!original)
+                return AttachOutcome::Absent;
+            return DetourAttach(reinterpret_cast<PVOID*>(&original),
+                                reinterpret_cast<PVOID>(detour)) == NO_ERROR
+                       ? AttachOutcome::Attached
+                       : AttachOutcome::Failed;
+        }
+
+        template <typename Fn>
+        bool DetachOne(Fn*& original, Fn* detour) noexcept
+        {
+            if (!original)
+                return true;
+            return DetourDetach(reinterpret_cast<PVOID*>(&original),
+                                reinterpret_cast<PVOID>(detour)) == NO_ERROR;
+        }
+
+        // Внутри транзакции Detours обновить все потоки процесса: UI-поток цели
+        // в это время рисует, и без DetourUpdateThread он может исполнить
+        // наполовину записанный детур. Идентификаторы собираются ДО первого
+        // обновления: между DetourUpdateThread и Commit/Abort нельзя выделять
+        // память и брать CRT-блокировки (потоки приостановлены) — только
+        // OpenThread/CloseHandle.
+        bool UpdateAllThreads() noexcept
+        {
+            const DWORD selfId = GetCurrentThreadId();
+            const DWORD selfPid = GetCurrentProcessId();
+            DWORD threadIds[512]{};
+            DWORD count = 0;
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (snap != INVALID_HANDLE_VALUE)
+            {
+                THREADENTRY32 entry{};
+                entry.dwSize = sizeof(entry);
+                if (Thread32First(snap, &entry))
+                {
+                    do
+                    {
+                        if (entry.th32OwnerProcessID == selfPid &&
+                            entry.th32ThreadID != selfId &&
+                            count < static_cast<DWORD>(_countof(threadIds)))
+                        {
+                            threadIds[count++] = entry.th32ThreadID;
+                        }
+                    }
+                    while (Thread32Next(snap, &entry));
+                }
+                CloseHandle(snap);
+            }
+
+            bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
+            for (DWORD i = 0; i < count; ++i)
+            {
+                HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
+                if (!thread)
+                    continue; // поток уже завершился — обновлять некого
+                if (DetourUpdateThread(thread) != NO_ERROR)
+                    ok = false;
+                CloseHandle(thread);
+            }
+            return ok;
         }
 
         void AttachAll() noexcept
@@ -382,44 +463,61 @@ namespace GlassCore::PaintTrace
             if (DetourTransactionBegin() != NO_ERROR)
             {
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionBegin failed");
+                InterlockedExchange(&g_installed, 0);
+                return;
+            }
+            if (!UpdateAllThreads())
+            {
+                DetourTransactionAbort();
+                InterlockedExchange(&g_installed, 0);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourUpdateThread(all) failed, transaction aborted");
                 return;
             }
 
             int index = 0;
-            auto attach = [&](auto* original, auto* detour) {
-                bool attached = false;
-                if (original && *original)
-                {
-                    attached = DetourAttach(reinterpret_cast<PVOID*>(original),
-                                            reinterpret_cast<PVOID>(detour)) == NO_ERROR;
-                }
-                g_attachedBits[index++] = attached;
+            bool failed = false;
+            auto tally = [&](AttachOutcome outcome) {
+                g_attachedBits[index++] = outcome == AttachOutcome::Attached;
+                if (outcome == AttachOutcome::Failed)
+                    failed = true;
             };
 
-            attach(&g_origBeginPaint, &MyBeginPaint);
-            attach(&g_origEndPaint, &MyEndPaint);
-            attach(&g_origGetDC, &MyGetDC);
-            attach(&g_origReleaseDC, &MyReleaseDC);
-            attach(&g_origExtTextOutW, &MyExtTextOutW);
-            attach(&g_origDrawTextW, &MyDrawTextW);
-            attach(&g_origDrawTextExW, &MyDrawTextExW);
-            attach(&g_origTextOutW, &MyTextOutW);
-            attach(&g_origFillRect, &MyFillRect);
-            attach(&g_origPatBlt, &MyPatBlt);
-            attach(&g_origDrawThemeTextEx, &MyDrawThemeTextEx);
-            attach(&g_origSetBkColor, &MySetBkColor);
-            attach(&g_origBitBlt, &MyBitBlt);
-            attach(&g_origStretchBlt, &MyStretchBlt);
-            attach(&g_origAlphaBlend, &MyAlphaBlend);
-            attach(&g_origTransparentBlt, &MyTransparentBlt);
-            attach(&g_origStretchDIBits, &MyStretchDIBits);
-            attach(&g_origDrawFrameControl, &MyDrawFrameControl);
-            attach(&g_origDrawEdge, &MyDrawEdge);
-            attach(&g_origDrawIconEx, &MyDrawIconEx);
-            attach(&g_origGradientFill, &MyGradientFill);
+            tally(AttachOne(g_origBeginPaint, &MyBeginPaint));
+            tally(AttachOne(g_origEndPaint, &MyEndPaint));
+            tally(AttachOne(g_origGetDC, &MyGetDC));
+            tally(AttachOne(g_origReleaseDC, &MyReleaseDC));
+            tally(AttachOne(g_origExtTextOutW, &MyExtTextOutW));
+            tally(AttachOne(g_origDrawTextW, &MyDrawTextW));
+            tally(AttachOne(g_origDrawTextExW, &MyDrawTextExW));
+            tally(AttachOne(g_origTextOutW, &MyTextOutW));
+            tally(AttachOne(g_origFillRect, &MyFillRect));
+            tally(AttachOne(g_origPatBlt, &MyPatBlt));
+            tally(AttachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx));
+            tally(AttachOne(g_origSetBkColor, &MySetBkColor));
+            tally(AttachOne(g_origBitBlt, &MyBitBlt));
+            tally(AttachOne(g_origStretchBlt, &MyStretchBlt));
+            tally(AttachOne(g_origAlphaBlend, &MyAlphaBlend));
+            tally(AttachOne(g_origTransparentBlt, &MyTransparentBlt));
+            tally(AttachOne(g_origStretchDIBits, &MyStretchDIBits));
+            tally(AttachOne(g_origDrawFrameControl, &MyDrawFrameControl));
+            tally(AttachOne(g_origDrawEdge, &MyDrawEdge));
+            tally(AttachOne(g_origDrawIconEx, &MyDrawIconEx));
+            tally(AttachOne(g_origGradientFill, &MyGradientFill));
 
+            // Частичная установка запрещена: полуприменённая цепочка детуров
+            // опаснее отсутствующей (см. падения целей). Откатываем всё.
+            if (failed)
+            {
+                DetourTransactionAbort();
+                for (bool& bit : g_attachedBits)
+                    bit = false;
+                InterlockedExchange(&g_installed, 0);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] attach failed, transaction aborted");
+                return;
+            }
             if (DetourTransactionCommit() != NO_ERROR)
             {
+                DetourTransactionAbort();
                 for (bool& bit : g_attachedBits)
                     bit = false;
                 InterlockedExchange(&g_installed, 0);
@@ -440,41 +538,56 @@ namespace GlassCore::PaintTrace
             if (InterlockedExchange(&g_installed, 0) == 0)
                 return;
             if (DetourTransactionBegin() != NO_ERROR)
+            {
+                InterlockedExchange(&g_installed, 1);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionBegin (detach) failed");
                 return;
+            }
+            if (!UpdateAllThreads())
+            {
+                DetourTransactionAbort();
+                InterlockedExchange(&g_installed, 1);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourUpdateThread(all) (detach) failed, transaction aborted");
+                return;
+            }
 
-            int index = 0;
-            auto detach = [&](auto* original, auto* detour) {
-                if (g_attachedBits[index] && original && *original)
-                {
-                    DetourDetach(reinterpret_cast<PVOID*>(original),
-                                 reinterpret_cast<PVOID>(detour));
-                }
-                ++index;
-            };
+            bool ok = true;
+            if (g_attachedBits[0]) ok &= DetachOne(g_origBeginPaint, &MyBeginPaint);
+            if (g_attachedBits[1]) ok &= DetachOne(g_origEndPaint, &MyEndPaint);
+            if (g_attachedBits[2]) ok &= DetachOne(g_origGetDC, &MyGetDC);
+            if (g_attachedBits[3]) ok &= DetachOne(g_origReleaseDC, &MyReleaseDC);
+            if (g_attachedBits[4]) ok &= DetachOne(g_origExtTextOutW, &MyExtTextOutW);
+            if (g_attachedBits[5]) ok &= DetachOne(g_origDrawTextW, &MyDrawTextW);
+            if (g_attachedBits[6]) ok &= DetachOne(g_origDrawTextExW, &MyDrawTextExW);
+            if (g_attachedBits[7]) ok &= DetachOne(g_origTextOutW, &MyTextOutW);
+            if (g_attachedBits[8]) ok &= DetachOne(g_origFillRect, &MyFillRect);
+            if (g_attachedBits[9]) ok &= DetachOne(g_origPatBlt, &MyPatBlt);
+            if (g_attachedBits[10]) ok &= DetachOne(g_origDrawThemeTextEx, &MyDrawThemeTextEx);
+            if (g_attachedBits[11]) ok &= DetachOne(g_origSetBkColor, &MySetBkColor);
+            if (g_attachedBits[12]) ok &= DetachOne(g_origBitBlt, &MyBitBlt);
+            if (g_attachedBits[13]) ok &= DetachOne(g_origStretchBlt, &MyStretchBlt);
+            if (g_attachedBits[14]) ok &= DetachOne(g_origAlphaBlend, &MyAlphaBlend);
+            if (g_attachedBits[15]) ok &= DetachOne(g_origTransparentBlt, &MyTransparentBlt);
+            if (g_attachedBits[16]) ok &= DetachOne(g_origStretchDIBits, &MyStretchDIBits);
+            if (g_attachedBits[17]) ok &= DetachOne(g_origDrawFrameControl, &MyDrawFrameControl);
+            if (g_attachedBits[18]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
+            if (g_attachedBits[19]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
+            if (g_attachedBits[20]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
 
-            detach(&g_origBeginPaint, &MyBeginPaint);
-            detach(&g_origEndPaint, &MyEndPaint);
-            detach(&g_origGetDC, &MyGetDC);
-            detach(&g_origReleaseDC, &MyReleaseDC);
-            detach(&g_origExtTextOutW, &MyExtTextOutW);
-            detach(&g_origDrawTextW, &MyDrawTextW);
-            detach(&g_origDrawTextExW, &MyDrawTextExW);
-            detach(&g_origTextOutW, &MyTextOutW);
-            detach(&g_origFillRect, &MyFillRect);
-            detach(&g_origPatBlt, &MyPatBlt);
-            detach(&g_origDrawThemeTextEx, &MyDrawThemeTextEx);
-            detach(&g_origSetBkColor, &MySetBkColor);
-            detach(&g_origBitBlt, &MyBitBlt);
-            detach(&g_origStretchBlt, &MyStretchBlt);
-            detach(&g_origAlphaBlend, &MyAlphaBlend);
-            detach(&g_origTransparentBlt, &MyTransparentBlt);
-            detach(&g_origStretchDIBits, &MyStretchDIBits);
-            detach(&g_origDrawFrameControl, &MyDrawFrameControl);
-            detach(&g_origDrawEdge, &MyDrawEdge);
-            detach(&g_origDrawIconEx, &MyDrawIconEx);
-            detach(&g_origGradientFill, &MyGradientFill);
-
-            DetourTransactionCommit();
+            if (!ok)
+            {
+                DetourTransactionAbort();
+                InterlockedExchange(&g_installed, 1);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] detach failed, transaction aborted");
+                return;
+            }
+            if (DetourTransactionCommit() != NO_ERROR)
+            {
+                DetourTransactionAbort();
+                InterlockedExchange(&g_installed, 1);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionCommit (detach) failed");
+                return;
+            }
             for (bool& bit : g_attachedBits)
                 bit = false;
         }

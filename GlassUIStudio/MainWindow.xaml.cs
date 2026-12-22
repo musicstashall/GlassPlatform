@@ -1162,21 +1162,40 @@ public sealed partial class MainWindow : Window
             TraceStatusText.Text = T("Status_NeedLocked");
             return;
         }
+        var info = _selected;
         TraceButton.IsEnabled = false;
         TraceStatusText.Text = T("Trace_StatusRunning");
-        StudioLog.Info($"trace requested pid={_selected.ProcessId} hwnd=0x{_selected.Hwnd.ToInt64():X} class={_selected.ClassName}");
+        StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
         try
         {
-            var result = await _traceClient.TraceAsync(_selected.ProcessId, _selected.ProcessArch, _selected.Hwnd, 900);
-            if (!result.Ok)
+            IReadOnlyList<TraceEventInfo>? events;
+            // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
+            // Probe поверх неё не ставим: у Probe и GlassCore отдельные копии
+            // Detours, и снятие не в обратном порядке восстанавливает чужие байты.
+            if (PlatformLauncher.HasControlWindow(info.ProcessId))
             {
-                TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
-                StudioLog.Warn("trace failed: " + result.Error);
-                return;
+                events = await RunSessionTraceAsync(info);
+                if (events is null || events.Count == 0)
+                {
+                    TraceStatusText.Text = T("Trace_StatusSessionEmpty");
+                    StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
+                    return;
+                }
+            }
+            else
+            {
+                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900);
+                if (!result.Ok)
+                {
+                    TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
+                    StudioLog.Warn("trace failed: " + result.Error);
+                    return;
+                }
+                events = result.Events;
             }
             var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
             TraceEvents.Clear();
-            foreach (var ev in result.Events)
+            foreach (var ev in events)
             {
                 var spec = GlassPatchCatalog.FindHook(ev.Api);
                 TraceEvents.Add(new TraceEventViewModel
@@ -1203,6 +1222,52 @@ public sealed partial class MainWindow : Window
         finally
         {
             TraceButton.IsEnabled = true;
+        }
+    }
+
+    // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
+    // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
+    private async Task<IReadOnlyList<TraceEventInfo>?> RunSessionTraceAsync(WindowElement info)
+    {
+        PatchSessionClient? session = null;
+        var ownSession = false;
+        if (_sessionPreview is not null && _sessionPreview.TargetPid == info.ProcessId)
+        {
+            session = _sessionPreview;
+        }
+        else
+        {
+            try
+            {
+                session = new PatchSessionClient(info.ProcessId);
+                ownSession = true;
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Warn("session trace: client failed: " + ex.Message);
+                return null;
+            }
+        }
+        try
+        {
+            session.SetTraceTarget(info.Hwnd);
+            if (!session.TryStartTrace(out var traceError))
+            {
+                StudioLog.Warn("session trace start failed: " + traceError);
+                return null;
+            }
+            WindowProbe.Repaint(info.Hwnd);
+            var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != info.Hwnd)
+                WindowProbe.Repaint(root);
+            await Task.Delay(700);
+            session.StopTrace();
+            return session.ReadTrace();
+        }
+        finally
+        {
+            if (ownSession)
+                session?.Dispose();
         }
     }
 
@@ -1381,7 +1446,7 @@ public sealed partial class MainWindow : Window
 
         // Auto verdict aid: collect one repaint trace for the previewed HWND and
         // show how many observed call groups have IAT patch support.
-        // Этап 2: сначала PaintTrace из PatchSession, Probe-трасса — fallback.
+        // Трасса вердикта: PaintTrace из PatchSession; Probe — только без платформы.
         if (NativeMethods.IsWindow(info.Hwnd))
         {
             IReadOnlyList<TraceEventInfo>? events = null;
@@ -1399,20 +1464,24 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    StudioLog.Warn("session trace failed, Probe fallback: " + traceError);
+                    StudioLog.Warn("session trace failed: " + traceError);
                 }
             }
-            if (events is null || events.Count == 0)
+            if ((events is null || events.Count == 0) &&
+                !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
             {
-                // Пустое кольцо сессии — цель могла умереть на перерисовке с трассой:
-                // не показываем пустоту, пробуем probe-трассу (fallback).
-                if (sessionApplied)
-                    StudioLog.Warn("session trace empty, Probe fallback");
+                // Probe-трасса разрешена только без платформы в процессе:
+                // поверх PaintTrace её ставить нельзя (две копии Detours).
                 var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
                 if (trace.Ok)
                     events = trace.Events;
                 else
                     StudioLog.Warn("auto preview trace failed: " + trace.Error);
+            }
+            else if (events is null || events.Count == 0)
+            {
+                StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
+                TraceStatusText.Text = T("Trace_StatusSessionEmpty");
             }
             if (events is not null && events.Count > 0)
             {

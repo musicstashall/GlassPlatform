@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <uxtheme.h>
 #include <detours.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -27,21 +28,26 @@ namespace
         HDC hdc = nullptr;
     };
 
-    using BeginPaintFn = HDC(WINAPI*)(HWND, LPPAINTSTRUCT);
-    using EndPaintFn = BOOL(WINAPI*)(HWND, const PAINTSTRUCT*);
-    using GetDCFn = HDC(WINAPI*)(HWND);
-    using ReleaseDCFn = int(WINAPI*)(HWND, HDC);
-    using ExtTextOutWFn = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
-    using DrawTextWFn = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
-    using DrawTextExWFn = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
-    using TextOutWFn = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
-    using FillRectFn = int(WINAPI*)(HDC, const RECT*, HBRUSH);
-    using PatBltFn = BOOL(WINAPI*)(HDC, int, int, int, int, DWORD);
-    using DrawThemeBackgroundFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, const RECT*, const RECT*);
-    using DrawThemeTextExFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, LPCWSTR, int, LPRECT, const DTTOPTS*);
-    using SetBkColorFn = COLORREF(WINAPI*)(HDC, COLORREF);
-    using GetSysColorBrushFn = HBRUSH(WINAPI*)(int);
-    using CreateSolidBrushFn = HBRUSH(WINAPI*)(COLORREF);
+    // Типы оригиналов — только decltype(&::Api). Ручные сигнатуры uxtheme
+    // дважды расходились с настоящими прототипами (DrawThemeTextEx: 9
+    // параметров, HTHEME первым, DWORD flags перед rect) и роняли целевые
+    // процессы. Шаблонный AttachOne требует совпадения типа детура с
+    // decltype-оригиналом на этапе компиляции.
+    using BeginPaintFn = decltype(&::BeginPaint);
+    using EndPaintFn = decltype(&::EndPaint);
+    using GetDCFn = decltype(&::GetDC);
+    using ReleaseDCFn = decltype(&::ReleaseDC);
+    using ExtTextOutWFn = decltype(&::ExtTextOutW);
+    using DrawTextWFn = decltype(&::DrawTextW);
+    using DrawTextExWFn = decltype(&::DrawTextExW);
+    using TextOutWFn = decltype(&::TextOutW);
+    using FillRectFn = decltype(&::FillRect);
+    using PatBltFn = decltype(&::PatBlt);
+    using DrawThemeBackgroundFn = decltype(&::DrawThemeBackground);
+    using DrawThemeTextExFn = decltype(&::DrawThemeTextEx);
+    using SetBkColorFn = decltype(&::SetBkColor);
+    using GetSysColorBrushFn = decltype(&::GetSysColorBrush);
+    using CreateSolidBrushFn = decltype(&::CreateSolidBrush);
 
     BeginPaintFn g_beginPaint = nullptr;
     EndPaintFn g_endPaint = nullptr;
@@ -260,7 +266,7 @@ namespace
         return g_patBlt(hdc, x, y, cx, cy, rop);
     }
 
-    HRESULT WINAPI HookDrawThemeBackground(HDC hdc, HTHEME theme, int part, int state,
+    HRESULT WINAPI HookDrawThemeBackground(HTHEME theme, HDC hdc, int part, int state,
                                            const RECT* rect, const RECT* clip)
     {
         if (g_traceActive)
@@ -269,21 +275,21 @@ namespace
             swprintf_s(head, L"part=%d state=%d ", part, state);
             Record(L"uxtheme!DrawThemeBackground", hdc, std::wstring(head) + RectText(rect));
         }
-        return g_drawThemeBackground(hdc, theme, part, state, rect, clip);
+        return g_drawThemeBackground(theme, hdc, part, state, rect, clip);
     }
 
-    HRESULT WINAPI HookDrawThemeTextEx(HDC hdc, HTHEME theme, int part, int state, LPCWSTR text,
-                                       int count, LPRECT rect, const DTTOPTS* options)
+    HRESULT WINAPI HookDrawThemeTextEx(HTHEME theme, HDC hdc, int part, int state, LPCWSTR text,
+                                       int count, DWORD flags, LPRECT rect, const DTTOPTS* options)
     {
         if (g_traceActive)
         {
             wchar_t head[128]{};
-            swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, 0u,
+            swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, flags,
                        (options && options->dwSize >= sizeof(DTTOPTS)) ? options->dwFlags : 0u);
             Record(L"uxtheme!DrawThemeTextEx", hdc,
                    std::wstring(head) + RectText(rect) + L" text=\"" + TextExcerpt(text, count) + L"\"");
         }
-        return g_drawThemeTextEx(hdc, theme, part, state, text, count, rect, options);
+        return g_drawThemeTextEx(theme, hdc, part, state, text, count, flags, rect, options);
     }
 
     COLORREF WINAPI HookSetBkColor(HDC hdc, COLORREF color)
@@ -326,11 +332,69 @@ namespace
         return DetourAttach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
     }
 
+    // Внутри транзакции Detours обновить все потоки процесса: UI-поток цели в
+    // это время рисует, и без DetourUpdateThread он может исполнить частично
+    // записанный детур. Идентификаторы собираются ДО первого обновления:
+    // между DetourUpdateThread и Commit/Abort нельзя выделять память и брать
+    // CRT-блокировки (потоки приостановлены) — только OpenThread/CloseHandle.
+    bool UpdateAllThreads()
+    {
+        const DWORD selfId = GetCurrentThreadId();
+        const DWORD selfPid = GetCurrentProcessId();
+        DWORD threadIds[512]{};
+        DWORD count = 0;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap != INVALID_HANDLE_VALUE)
+        {
+            THREADENTRY32 entry{};
+            entry.dwSize = sizeof(entry);
+            if (Thread32First(snap, &entry))
+            {
+                do
+                {
+                    if (entry.th32OwnerProcessID == selfPid &&
+                        entry.th32ThreadID != selfId &&
+                        count < static_cast<DWORD>(_countof(threadIds)))
+                    {
+                        threadIds[count++] = entry.th32ThreadID;
+                    }
+                }
+                while (Thread32Next(snap, &entry));
+            }
+            CloseHandle(snap);
+        }
+
+        bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
+        for (DWORD i = 0; i < count; ++i)
+        {
+            HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
+            if (!thread)
+                continue; // поток уже завершился — обновлять некого
+            if (DetourUpdateThread(thread) != NO_ERROR)
+                ok = false;
+            CloseHandle(thread);
+        }
+        return ok;
+    }
+
+    template <typename T>
+    bool DetachOne(T& target, T detour)
+    {
+        if (!target)
+            return true;
+        return DetourDetach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
+    }
+
     bool InstallHooks()
     {
         DetourRestoreAfterWith();
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
+        if (DetourTransactionBegin() != NO_ERROR)
+            return false;
+        if (!UpdateAllThreads())
+        {
+            DetourTransactionAbort();
+            return false;
+        }
         HMODULE user32 = GetModuleHandleW(L"user32.dll");
         HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
         HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
@@ -350,30 +414,53 @@ namespace
         ok &= AttachOne(gdi32, "SetBkColor", g_setBkColor, &HookSetBkColor);
         ok &= AttachOne(user32, "GetSysColorBrush", g_getSysColorBrush, &HookGetSysColorBrush);
         ok &= AttachOne(gdi32, "CreateSolidBrush", g_createSolidBrush, &HookCreateSolidBrush);
-        const LONG err = DetourTransactionCommit();
-        return ok && err == NO_ERROR;
+        // Частичная установка запрещена: полуприменённая цепочка детуров
+        // опаснее отсутствующей. Откатываем всё.
+        if (!ok)
+        {
+            DetourTransactionAbort();
+            return false;
+        }
+        if (DetourTransactionCommit() != NO_ERROR)
+        {
+            DetourTransactionAbort();
+            return false;
+        }
+        return true;
     }
 
     void UninstallHooks()
     {
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
-        if (g_beginPaint) DetourDetach(reinterpret_cast<PVOID*>(&g_beginPaint), reinterpret_cast<PVOID>(&HookBeginPaint));
-        if (g_endPaint) DetourDetach(reinterpret_cast<PVOID*>(&g_endPaint), reinterpret_cast<PVOID>(&HookEndPaint));
-        if (g_getDC) DetourDetach(reinterpret_cast<PVOID*>(&g_getDC), reinterpret_cast<PVOID>(&HookGetDC));
-        if (g_releaseDC) DetourDetach(reinterpret_cast<PVOID*>(&g_releaseDC), reinterpret_cast<PVOID>(&HookReleaseDC));
-        if (g_extTextOutW) DetourDetach(reinterpret_cast<PVOID*>(&g_extTextOutW), reinterpret_cast<PVOID>(&HookExtTextOutW));
-        if (g_drawTextW) DetourDetach(reinterpret_cast<PVOID*>(&g_drawTextW), reinterpret_cast<PVOID>(&HookDrawTextW));
-        if (g_drawTextExW) DetourDetach(reinterpret_cast<PVOID*>(&g_drawTextExW), reinterpret_cast<PVOID>(&HookDrawTextExW));
-        if (g_textOutW) DetourDetach(reinterpret_cast<PVOID*>(&g_textOutW), reinterpret_cast<PVOID>(&HookTextOutW));
-        if (g_fillRect) DetourDetach(reinterpret_cast<PVOID*>(&g_fillRect), reinterpret_cast<PVOID>(&HookFillRect));
-        if (g_patBlt) DetourDetach(reinterpret_cast<PVOID*>(&g_patBlt), reinterpret_cast<PVOID>(&HookPatBlt));
-        if (g_drawThemeBackground) DetourDetach(reinterpret_cast<PVOID*>(&g_drawThemeBackground), reinterpret_cast<PVOID>(&HookDrawThemeBackground));
-        if (g_drawThemeTextEx) DetourDetach(reinterpret_cast<PVOID*>(&g_drawThemeTextEx), reinterpret_cast<PVOID>(&HookDrawThemeTextEx));
-        if (g_setBkColor) DetourDetach(reinterpret_cast<PVOID*>(&g_setBkColor), reinterpret_cast<PVOID>(&HookSetBkColor));
-        if (g_getSysColorBrush) DetourDetach(reinterpret_cast<PVOID*>(&g_getSysColorBrush), reinterpret_cast<PVOID>(&HookGetSysColorBrush));
-        if (g_createSolidBrush) DetourDetach(reinterpret_cast<PVOID*>(&g_createSolidBrush), reinterpret_cast<PVOID>(&HookCreateSolidBrush));
-        DetourTransactionCommit();
+        if (DetourTransactionBegin() != NO_ERROR)
+            return;
+        if (!UpdateAllThreads())
+        {
+            DetourTransactionAbort();
+            return;
+        }
+        bool ok = true;
+        ok &= DetachOne(g_beginPaint, &HookBeginPaint);
+        ok &= DetachOne(g_endPaint, &HookEndPaint);
+        ok &= DetachOne(g_getDC, &HookGetDC);
+        ok &= DetachOne(g_releaseDC, &HookReleaseDC);
+        ok &= DetachOne(g_extTextOutW, &HookExtTextOutW);
+        ok &= DetachOne(g_drawTextW, &HookDrawTextW);
+        ok &= DetachOne(g_drawTextExW, &HookDrawTextExW);
+        ok &= DetachOne(g_textOutW, &HookTextOutW);
+        ok &= DetachOne(g_fillRect, &HookFillRect);
+        ok &= DetachOne(g_patBlt, &HookPatBlt);
+        ok &= DetachOne(g_drawThemeBackground, &HookDrawThemeBackground);
+        ok &= DetachOne(g_drawThemeTextEx, &HookDrawThemeTextEx);
+        ok &= DetachOne(g_setBkColor, &HookSetBkColor);
+        ok &= DetachOne(g_getSysColorBrush, &HookGetSysColorBrush);
+        ok &= DetachOne(g_createSolidBrush, &HookCreateSolidBrush);
+        if (!ok)
+        {
+            DetourTransactionAbort();
+            return;
+        }
+        if (DetourTransactionCommit() != NO_ERROR)
+            DetourTransactionAbort();
     }
 
     std::string Utf8(const std::wstring& text)

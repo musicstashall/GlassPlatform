@@ -229,6 +229,16 @@ public sealed class PatchSessionClient : IDisposable
         return SendCommand(control, CmdApplyPreview, out error);
     }
 
+    public uint TargetPid => _pid;
+
+    // Только цель трассы в секции: превью патча при этом не применяется.
+    // PaintTrace читает targetHwnd/traceEnabled напрямую из секции.
+    public void SetTraceTarget(IntPtr hwnd)
+    {
+        WriteInt64(OffTargetHwnd, hwnd.ToInt64());
+        WriteInt32(OffTraceEnabled, 0);
+    }
+
     public bool TryStartTrace(out string error)
     {
         error = "";

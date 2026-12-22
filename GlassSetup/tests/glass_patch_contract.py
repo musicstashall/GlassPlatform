@@ -58,10 +58,22 @@ assert "uxtheme!DrawThemeBackground" not in impl and "uxtheme!DrawThemeTextEx" i
 assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in patch_hooks
 assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 _probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert "DrawThemeBackgroundFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, const RECT*, const RECT*)" in _probe_src
-assert "DrawThemeTextExFn = HRESULT(WINAPI*)(HDC, HTHEME, int, int, LPCWSTR, int, LPRECT, const DTTOPTS*)" in _probe_src
-assert "g_drawThemeTextEx(hdc, theme, part, state, text, count, rect, options)" in _probe_src
-assert "LPCWSTR, int, DWORD, LPRECT" not in _probe_src
+_paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
+# Stage 0 (dump 95008): detour typedefs only via decltype(&::Api). Hand-written
+# signatures were wrong twice: DrawThemeTextEx is 9 params HTHEME-first with a
+# DWORD flags before rect; StretchDIBits has lpBits (13 params). The previous
+# literal asserts pinned the wrong variant and passed while targets crashed.
+assert "decltype(&::DrawThemeTextEx)" in _probe_src and "decltype(&::DrawThemeBackground)" in _probe_src
+assert "decltype(&::DrawThemeTextEx)" in _paint_trace_src and "decltype(&::StretchDIBits)" in _paint_trace_src
+assert _probe_src.count("decltype(&::") >= 15
+assert _paint_trace_src.count("decltype(&::") >= 21
+assert "HRESULT(WINAPI*)" not in _probe_src and "(WINAPI*)" not in _probe_src
+assert "(WINAPI*)" not in _paint_trace_src
+assert "PfnStretchDIBits = int" not in _paint_trace_src and "PfnDrawThemeTextEx = HRESULT" not in _paint_trace_src
+# All process threads updated inside the transaction + abort on partial failure.
+assert "DetourUpdateThread" in _probe_src and "DetourTransactionAbort" in _probe_src
+assert "DetourUpdateThread" in _paint_trace_src and "DetourTransactionAbort" in _paint_trace_src
+assert "UpdateAllThreads" in _probe_src and "UpdateAllThreads" in _paint_trace_src
 assert "glasspatch-catalog/1" in catalog and "SHA-256" in catalog and "CatalogUrl" in catalog
 assert "http://" not in catalog and "raw.githubusercontent.com" in catalog
 assert "DownloadAndEnableAsync" in catalog and "EnabledPath" in catalog
@@ -362,6 +374,12 @@ auto_click = main_cs[main_cs.index("AutoPreview_Click"):]
 assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.SaveTemp"), \
     "session preview must be tried before temp file"
 assert "_sessionPreview.ClearPreview()" in main_cs  # Discard temp снимает сессию
+# Stage 0: Probe and PaintTrace must never hook the same functions in one
+# process (separate Detours copies). Session trace is used when the platform
+# is present; Probe fallback only without it.
+assert "PlatformLauncher.HasControlWindow(info.ProcessId)" in main_cs
+assert "session trace empty, Probe fallback" not in main_cs
+assert "RunSessionTraceAsync" in main_cs and "Trace_StatusSessionEmpty" in main_cs
 
 # --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
