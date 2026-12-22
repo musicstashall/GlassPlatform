@@ -679,15 +679,18 @@ public sealed class ProbeService : IDisposable
 
     private IntPtr ChildAtPoint(IntPtr parent, NativeMethods.POINT screenPt)
     {
-        var pt = screenPt;
-        if (!NativeMethods.ScreenToClient(parent, ref pt))
-            return IntPtr.Zero;
+        // Ручной обход детей в Z-порядке (только когда глаз активен):
+        // точка — экранная, rect ребёнка — экранный (GetWindowRect),
+        // никаких клиентских пересчётов между уровнями.
+        var guard = 0;
         for (var c = NativeMethods.GetWindow(parent, NativeMethods.GW_CHILD); c != IntPtr.Zero;
              c = NativeMethods.GetWindow(c, NativeMethods.GW_HWNDNEXT))
         {
+            if (++guard > 8192)
+                break;
             if (_hiddenHwnds.Contains(c) || !NativeMethods.IsWindowVisible(c))
                 continue;
-            if (NativeMethods.GetClientRect(c, out var rect) && NativeMethods.PtInRect(ref rect, pt))
+            if (NativeMethods.GetWindowRect(c, out var rect) && NativeMethods.PtInRect(ref rect, screenPt))
                 return c;
         }
         return IntPtr.Zero;
@@ -698,9 +701,25 @@ public sealed class ProbeService : IDisposable
         var hwnd = TopLevelAtPoint(pt);
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
-        // Каждый уровень считаем от ИСХОДНОЙ экранной точки; невидимых
-        // детей и скрытых глазом пропускаем (ручной обход в Z-порядке
-        // вместо ChildWindowFromPointEx — ему список исключений не дать).
+        if (_hiddenHwnds.Count == 0)
+        {
+            // Быстрый штатный спуск (горячий путь поллинга/хука): ручной
+            // перебор детей на каждый тик таймера и движение мыши нельзя —
+            // UI-поток уходит в перебор чужих деревьев окон.
+            // Каждый уровень — от ИСХОДНОЙ экранной точки.
+            for (var i = 0; i < 64; i++)
+            {
+                var point = pt;
+                if (!NativeMethods.ScreenToClient(hwnd, ref point))
+                    break;
+                var child = NativeMethods.ChildWindowFromPointEx(hwnd, point, NativeMethods.CWP_SKIPINVISIBLE);
+                if (child == IntPtr.Zero || child == hwnd)
+                    break;
+                hwnd = child;
+            }
+            return FinishCandidateChecks(hwnd);
+        }
+        // Глаз активен: ручной спуск со пропуском скрытых.
         for (var i = 0; i < 64; i++)
         {
             var child = ChildAtPoint(hwnd, pt);
@@ -708,6 +727,11 @@ public sealed class ProbeService : IDisposable
                 break;
             hwnd = child;
         }
+        return FinishCandidateChecks(hwnd);
+    }
+
+    private static IntPtr FinishCandidateChecks(IntPtr hwnd)
+    {
         if (WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
         var cls = WindowProbe.ClassNameOf(hwnd);

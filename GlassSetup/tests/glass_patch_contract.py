@@ -539,7 +539,7 @@ assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hook
 probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
 assert "GetTopWindow" in probe_service and "ChildAtPoint" in probe_service
 _hit = probe_service[probe_service.index("private IntPtr TopLevelAtPoint"):probe_service.index("private IntPtr HitTestTarget")]
-assert "ScreenToClient(parent, ref pt)" in _hit  # каждый уровень от экранной точки
+assert "ScreenToClient(hwnd, ref point)" in _hit and "ChildWindowFromPointEx" in _hit  # штатный быстрый спуск от экранной точки
 _hitt = probe_service[probe_service.index("private IntPtr HitTestTarget"):]
 _hitt = _hitt[:_hitt.index("// ── hooks")]
 assert "GW_OWNER" not in _hitt and "hwnd = owner" not in _hitt  # меню не подменяем владельцем
