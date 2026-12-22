@@ -912,7 +912,7 @@ public sealed partial class MainWindow : Window
     };
 
     // ── Платформа: ToggleButton в шапке ─────────────────────────────────────
-    // Состояние — HostAlive-мьютекс хоста битности выбранной цели (без цели —
+    // Состояние — Instance-мьютекс хоста битности выбранной цели (без цели —
     // битности самой студии); текст кнопки следует за состоянием, а не
     // остаётся «Запустить» при уже запущенной платформе. Опрос таймером
     // (2 с) ловит и внешние start/stop (Планировщик, LogViewer).
@@ -925,11 +925,11 @@ public sealed partial class MainWindow : Window
         if (_platformBusy)
             return;
         var arch = PlatformArchForToggle();
-        // Основной признак — HostAlive-мьютекс хоста; запасной — control-окно
-        // выбранной цели (если мьютекс по какой-то причине не виден из студии,
-        // надпись всё равно не должна залипать на «Запустить»).
-        var running = PlatformLauncher.IsPlatformRunning(arch) ||
-                      (_selected is not null && PlatformLauncher.HasControlWindow(_selected.ProcessId));
+        // Единственный признак — Instance-мьютекс хоста (критерий самой
+        // платформы). Control-окно цели здесь НЕ запасной вариант: в
+        // зависшей/невыгрузившейся цели оно остаётся после остановки и
+        // даёт ложное «запущена».
+        var running = PlatformLauncher.IsPlatformRunning(arch);
         if (running != _platformRunningShown)
         {
             _platformRunningShown = running;

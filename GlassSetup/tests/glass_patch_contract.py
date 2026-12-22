@@ -484,7 +484,7 @@ main_xaml_low = main_xaml.lower()
 assert "platformtogglebutton" in main_xaml_low and "togglebutton" in main_xaml_low
 assert "StartPlatformButton" not in main_xaml and "StartPlatform_Click" not in main_cs
 assert "TryStopPlatform" in launcher_cs and "IsPlatformRunning" in launcher_cs
-assert "GlassPlatform.HostAlive." in launcher_cs
+assert "GlassPlatform.Instance.Mutex." in launcher_cs and "GlassPlatform.HostAlive." not in launcher_cs  # критерий IsGlassPlatformRunning; HostAlive переживает хоста
 assert ",Main /stop" in launcher_cs
 # Трасса: карточка на виду в инспекторе и прокрутка к ней после захвата
 assert 'x:Name="TraceCard"' in main_xaml and 'x:Name="InspectorScroll"' in main_xaml

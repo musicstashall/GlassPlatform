@@ -150,12 +150,15 @@ public static class PlatformLauncher
         }
     }
 
-    // Платформа битности arch запущена, если жив хост со своим HostAlive-
-    // мьютексом (GlassShared kHostAliveMutexName: GlassPlatform.HostAlive.x86/.x64).
-    // Открытие с SYNCHRONIZE объекта не захватывает.
+    // Платформа битности arch запущена, если жив хост со своим Instance-
+    // мьютексом — ровно критерий GlassPlatformTask::IsGlassPlatformRunning
+    // (GlassPlatform.Instance.Mutex.x86/.x64, создаёт только хост и держит
+    // всю жизнь). HostAlive-мьютекс для этого НЕ годится: его handle держат
+    // клиенты в инжектированных процессах, объект переживает остановленного
+    // хоста — студия показывала «Остановить» при остановленной платформе.
     public static bool IsPlatformRunning(string arch)
     {
-        var name = arch == "x86" ? "GlassPlatform.HostAlive.x86" : "GlassPlatform.HostAlive.x64";
+        var name = arch == "x86" ? "GlassPlatform.Instance.Mutex.x86" : "GlassPlatform.Instance.Mutex.x64";
         var handle = NativeMethods.OpenMutexW(NativeMethods.MUTEX_SYNCHRONIZE, false, name);
         if (handle == IntPtr.Zero)
             return false;
