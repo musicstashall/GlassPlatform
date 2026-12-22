@@ -222,8 +222,20 @@
   <data name="Btn_StartPlatformFormat" xml:space="preserve">
     <value>Запустить платформу ({0})</value>
   </data>
+  <data name="Btn_StopPlatformFormat" xml:space="preserve">
+    <value>Остановить платформу ({0})</value>
+  </data>
   <data name="Platform_StartingFormat" xml:space="preserve">
     <value>Запуск платформы ({0})…</value>
+  </data>
+  <data name="Platform_StoppingFormat" xml:space="preserve">
+    <value>Остановка платформы ({0})…</value>
+  </data>
+  <data name="Platform_StopFailed" xml:space="preserve">
+    <value>Не удалось остановить платформу</value>
+  </data>
+  <data name="Platform_Stopped" xml:space="preserve">
+    <value>Платформа остановлена</value>
   </data>
   <data name="Platform_StartFailed" xml:space="preserve">
     <value>Не удалось запустить платформу: GlassCompat.dll не найден рядом со студией или в установленной платформе.</value>

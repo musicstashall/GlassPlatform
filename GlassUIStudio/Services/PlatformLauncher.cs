@@ -5,8 +5,8 @@ namespace GlassUIStudio.Services;
 
 // Запуск платформы GlassPlatform битности целевого процесса.
 // Механика — как в LogViewer (UiMainWindow_ImplPlatform.StartPlatform):
-// rundll32 "<GlassCompat.dll>",Main /start; остановка — сигналом задачи
-// (GlassShared::GlassPlatformTask::SignalPlatformStop), студии не нужна.
+// rundll32 "<GlassCompat.dll>",Main /start; остановка — тот же путь с /stop
+// (EntryRundll → GlassStop::Request; сигнал GlassPlatform.StopEvent).
 public static class PlatformLauncher
 {
     private static readonly IntPtr HWND_MESSAGE = new(-3);
@@ -112,6 +112,55 @@ public static class PlatformLauncher
             StudioLog.Warn("platform launch failed: " + ex.Message);
             return false;
         }
+    }
+
+    // Остановка платформы битности arch: тот же rundll32-путь, что и старт,
+    // но с /stop (EntryRundll: GlassStop::Request — хост выгружает GlassCore
+    // из всех процессов и завершается). Короткоживущий rundll32 возвращается
+    // сразу; фактическую остановку подтверждает IsPlatformRunning.
+    public static bool TryStopPlatform(string arch, out string? error)
+    {
+        error = null;
+        var dll = ResolveCompatDll(arch);
+        var rundll = ResolveRundll32(arch);
+        if (dll is null || rundll is null)
+        {
+            error = $"compat={(dll is null ? "missing" : dll)} rundll={(rundll is null ? "missing" : rundll)}";
+            StudioLog.Warn("platform stop unresolved: " + error);
+            return false;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = rundll,
+                Arguments = $"\"{dll}\",Main /stop",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = Process.Start(psi);
+            StudioLog.Info($"platform stop arch={arch} rundll={rundll} dll={dll} started={proc is not null}");
+            return proc is not null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            StudioLog.Warn("platform stop failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    // Платформа битности arch запущена, если жив хост со своим HostAlive-
+    // мьютексом (GlassShared kHostAliveMutexName: GlassPlatform.HostAlive.x86/.x64).
+    // Открытие с SYNCHRONIZE объекта не захватывает.
+    public static bool IsPlatformRunning(string arch)
+    {
+        var name = arch == "x86" ? "GlassPlatform.HostAlive.x86" : "GlassPlatform.HostAlive.x64";
+        var handle = NativeMethods.OpenMutexW(NativeMethods.MUTEX_SYNCHRONIZE, false, name);
+        if (handle == IntPtr.Zero)
+            return false;
+        NativeMethods.CloseHandle(handle);
+        return true;
     }
 
     // Единственный поиск control-окна платформы: окно создано с HWND_MESSAGE,

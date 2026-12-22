@@ -1044,8 +1044,14 @@ namespace WndCompat::GlassPatchRegistry
                 session->traceEnabled = 1;
             break;
         case GlassShared::GlassPatchSessionCmdStopTrace:
+            // Только флаг: детуры НЕ снимаем. Снятие — транзакция Detours с
+            // приостановкой всех потоков, и в этот момент UI-поток цели
+            // гарантированно рисует перерисовку трассы внутри наших же
+            // детуров: suspend посреди paint'а вешал подопытный процесс
+            // (живой тест этапа 4: студия отвечает, цель — нет). За запись
+            // отвечает traceEnabled; детуры снимает heartbeat-таймаут ниже
+            // (студия молчит) или завершение работы платформы.
             session->traceEnabled = 0;
-            DetachPaintTrace();
             ok = true;
             break;
         default:

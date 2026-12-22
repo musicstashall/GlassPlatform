@@ -235,10 +235,14 @@ public sealed class PatchSessionClient : IDisposable
         // Сброс кольца до старта: детуры ещё выключены (traceEnabled=0).
         WriteInt32(OffTraceHead, 0);
         WriteInt32(OffTraceCount, 0);
-        return SendCommand(CmdStartTrace, out error);
+        // Attach детуров приостанавливает все потоки цели: в большом процессе
+        // это дольше 2 с. Короткий таймаут рвал протокол (StopTrace поверх
+        // ещё идущего StartTrace терял обе команды, трасса оставалась пустой).
+        return SendCommand(CmdStartTrace, 15000, out error);
     }
 
-    public void StopTrace() => SendCommand(CmdStopTrace, out _);
+    // Дренаж детуров на стороне платформы долгий — тот же запас времени.
+    public void StopTrace() => SendCommand(CmdStopTrace, 15000, out _);
 
     public void ClearPreview() => SendCommand(CmdClearPreview, out _);
 
@@ -391,8 +395,10 @@ public sealed class PatchSessionClient : IDisposable
         return false;
     }
 
-    private bool SendCommand(uint command, out string error) =>
-        SendCommandCore(command, 2000, out error, out _, out _);
+    private bool SendCommand(uint command, int timeoutMs, out string error) =>
+        SendCommandCore(command, timeoutMs, out error, out _, out _);
+
+    private bool SendCommand(uint command, out string error) => SendCommand(command, 2000, out error);
 
     private string ReadErrorText()
     {

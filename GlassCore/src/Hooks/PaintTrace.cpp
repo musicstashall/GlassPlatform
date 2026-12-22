@@ -179,17 +179,12 @@ namespace GlassCore::PaintTrace
             entry.reserved1 = GlassShared::GlassGetWindowKind(hwnd) != GlassShared::GlassControlKind::None
                                   ? 1u
                                   : 0u;
-            const LONG total = InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
+            (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;
-            // Диагностика первых записей: не чаще одного раза на API за процесс.
-            static volatile LONG g_firstLogged[23] = {};
-            if (apiId >= 1 && apiId <= 23 &&
-                InterlockedCompareExchange(&g_firstLogged[apiId - 1], 1, 0) == 0)
-            {
-                DebugLog(DBG_IMPORTANT,
-                    L"[GlassCore][PaintTrace] record api=%u hwnd=0x%p count=%ld",
-                    apiId, hwnd, total);
-            }
+            // Никакого DebugLog из детура: лог-клиент берёт свои блокировки,
+            // а поток внутри хука в момент транзакции Detours может быть
+            // приостановлен с этими блокировками — дренаж/снятие тогда
+            // ждут вечно и процесс выглядит зависшим.
         }
 
         void RecordForDc(DWORD apiId, HDC hdc, const TraceDetails& d = {}) noexcept

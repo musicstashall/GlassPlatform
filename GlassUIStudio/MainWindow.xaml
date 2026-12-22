@@ -154,6 +154,8 @@
                                VerticalAlignment="Center" Margin="0,0,4,0" />
                     <ComboBox x:Name="LanguageCombo" Width="112" VerticalAlignment="Center"
                               SelectionChanged="LanguageCombo_SelectionChanged" />
+                    <ToggleButton x:Name="PlatformToggleButton"
+                                  Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
                     <Button x:Name="ProbeButton" Style="{StaticResource AccentButtonStyle}"
                             Click="ProbeButton_Click" />
                     <Button x:Name="SaveTopButton" Click="SaveEnable_Click" />
@@ -208,7 +210,7 @@
 
             <!-- Inspector -->
             <Border x:Name="InspectorPanel" Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
-                <ScrollViewer Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="InspectorScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12">
                         <TextBlock x:Name="InspectorTitleText" Style="{StaticResource SectionTitleStyle}" />
 
@@ -225,7 +227,39 @@
                                 <!-- «Почему не действует»: строка причины + одно действие -->
                                 <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
                                 <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
-                                <Button x:Name="StartPlatformButton" HorizontalAlignment="Left" Click="StartPlatform_Click" Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="TraceCard" Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="TraceButton" Click="Trace_Click" />
+                                    <ComboBox x:Name="TraceModeCombo" Width="132"
+                                              SelectionChanged="TraceMode_SelectionChanged" />
+                                </StackPanel>
+                                <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
+                                <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
+                                          ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="services:TraceEventViewModel">
+                                            <Grid ColumnSpacing="8" Padding="0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
+                                                          IsEnabled="{x:Bind Selectable}"
+                                                          MinWidth="0" VerticalAlignment="Top" />
+                                                <StackPanel Grid.Column="1" Spacing="1">
+                                                    <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
+                                                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock x:Name="HooksPreviewText" Style="{StaticResource MonoStyle}" />
                             </StackPanel>
                         </Border>
 
@@ -272,39 +306,6 @@
                             <Button x:Name="UndoButton" Content="&#x21B6;" Click="Undo_Click" />
                             <Button x:Name="RedoButton" Content="&#x21B7;" Click="Redo_Click" />
                         </StackPanel>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="TraceButton" Click="Trace_Click" />
-                                    <ComboBox x:Name="TraceModeCombo" Width="132"
-                                              SelectionChanged="TraceMode_SelectionChanged" />
-                                </StackPanel>
-                                <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
-                                <ListView x:Name="TraceList" MaxHeight="190" SelectionMode="None"
-                                          ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="services:TraceEventViewModel">
-                                            <Grid ColumnSpacing="8" Padding="0,3">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
-                                                          IsEnabled="{x:Bind Selectable}"
-                                                          MinWidth="0" VerticalAlignment="Top" />
-                                                <StackPanel Grid.Column="1" Spacing="1">
-                                                    <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
-                                                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                                <TextBlock x:Name="HooksPreviewText" Style="{StaticResource MonoStyle}" />
-                            </StackPanel>
-                        </Border>
 
                         <TextBlock x:Name="PatchSummaryText" Style="{StaticResource HintStyle}" />
                     </StackPanel>

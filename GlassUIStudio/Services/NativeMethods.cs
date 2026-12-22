@@ -460,6 +460,13 @@ public static class NativeMethods
     [DllImport("kernel32.dll")]
     public static extern bool CloseHandle(IntPtr handle);
 
+    // SYNCHRONIZE-доступ: проверка существования именованного объекта без
+    // захвата (признак «платформа битности arch запущена» — HostAlive-мьютекс).
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr OpenMutexW(uint desiredAccess, bool inheritHandle, string name);
+
+    public const uint MUTEX_SYNCHRONIZE = 0x00100000;
+
     [DllImport("kernel32.dll")]
     public static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
 

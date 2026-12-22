@@ -58,6 +58,9 @@ public sealed partial class MainWindow : Window
     private int _whyQuerySerial;
     private string _whyAction = "";
     private string _whyExe = "";
+    private DispatcherTimer? _platformTimer;
+    private bool _syncingPlatformToggle;
+    private bool _platformBusy;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
@@ -106,6 +109,12 @@ public sealed partial class MainWindow : Window
         RefreshLocalLibrary();
         UpdateProbeStateUi();
         UpdateTempButtons();
+        // Шапка: ToggleButton платформы актуален без перезапуска студии —
+        // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
+        _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _platformTimer.Tick += (_, _) => RefreshPlatformToggle();
+        _platformTimer.Start();
+        RefreshPlatformToggle();
         // Startup review: open every patch from the library for editing; temp.*
         // files are opened the same way and wait for Accept/Discard.
         StudioLog.Info($"startup patch scan: {LocalPatches.Count} item(s) in library");
@@ -338,6 +347,7 @@ public sealed partial class MainWindow : Window
 
             TargetPillText.Text = T("Top_NoTarget");
             UpdateProbeStateUi();
+            RefreshPlatformToggle();
         }
         finally
         {
@@ -791,8 +801,7 @@ public sealed partial class MainWindow : Window
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
-        StartPlatformButton.Content = F("Btn_StartPlatformFormat", info.ProcessArch);
-        StartPlatformButton.Visibility = Visibility.Visible;
+        RefreshPlatformToggle();
         RefreshWhyNot(info);
     }
 
@@ -901,36 +910,124 @@ public sealed partial class MainWindow : Window
         _ => mode.ToString(CultureInfo.InvariantCulture),
     };
 
-    // Запуск платформы битности целевого процесса (rundll32, как в LogViewer),
-    // затем ожидание подключения к процессу и обновление «Почему не действует».
-    private async void StartPlatform_Click(object sender, RoutedEventArgs e)
+    // ── Платформа: ToggleButton в шапке ─────────────────────────────────────
+    // Состояние — HostAlive-мьютекс хоста битности выбранной цели (без цели —
+    // битности самой студии); текст кнопки следует за состоянием, а не
+    // остаётся «Запустить» при уже запущенной платформе. Опрос таймером
+    // (2 с) ловит и внешние start/stop (Планировщик, LogViewer).
+
+    private string PlatformArchForToggle() =>
+        _selected?.ProcessArch ?? (Environment.Is64BitProcess ? "x64" : "x86");
+
+    private void RefreshPlatformToggle()
     {
+        if (_platformBusy)
+            return;
+        var arch = PlatformArchForToggle();
+        var running = PlatformLauncher.IsPlatformRunning(arch);
+        _syncingPlatformToggle = true;
+        try
+        {
+            PlatformToggleButton.IsOn = running;
+            PlatformToggleButton.Content = F(running ? "Btn_StopPlatformFormat" : "Btn_StartPlatformFormat", arch);
+        }
+        finally
+        {
+            _syncingPlatformToggle = false;
+        }
+    }
+
+    private void PlatformToggle_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingPlatformToggle)
+            _ = SetPlatformAsync(start: true);
+    }
+
+    private void PlatformToggle_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingPlatformToggle)
+            _ = SetPlatformAsync(start: false);
+    }
+
+    private async Task SetPlatformAsync(bool start)
+    {
+        var arch = PlatformArchForToggle();
         var info = _selected;
-        if (info is null)
-            return;
-        StartPlatformButton.IsEnabled = false;
-        StatusText.Text = F("Platform_StartingFormat", info.ProcessArch);
-        StudioLog.Info($"platform launch requested arch={info.ProcessArch} pid={info.ProcessId}");
-        var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(info.ProcessArch, out _));
-        if (!started)
+        _platformBusy = true;
+        PlatformToggleButton.IsEnabled = false;
+        try
         {
-            StatusText.Text = T("Platform_StartFailed");
-            StartPlatformButton.IsEnabled = true;
-            return;
+            if (start)
+            {
+                StatusText.Text = F("Platform_StartingFormat", arch);
+                StudioLog.Info($"platform toggle ON arch={arch} pid={info?.ProcessId}");
+                var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(arch, out _));
+                if (!started)
+                {
+                    StatusText.Text = T("Platform_StartFailed");
+                    return;
+                }
+                var connected = false;
+                if (info is not null)
+                {
+                    for (var i = 0; i < 40 && !connected; i++)
+                    {
+                        await Task.Delay(250);
+                        connected = PlatformLauncher.HasControlWindow(info.ProcessId);
+                    }
+                    StudioLog.Info($"platform launch arch={arch} connected={connected}");
+                    StatusText.Text = connected
+                        ? F("Platform_ConnectedFormat", info.ExeName)
+                        : F("Platform_StartedNotConnectedFormat", info.ExeName);
+                    if (connected)
+                        RefreshWhyNot(info);
+                    if (connected)
+                        _ = RunTraceAsync();
+                }
+                else
+                {
+                    StatusText.Text = F("Platform_StartingFormat", arch);
+                }
+            }
+            else
+            {
+                StatusText.Text = F("Platform_StoppingFormat", arch);
+                StudioLog.Info($"platform toggle OFF arch={arch} pid={info?.ProcessId}");
+                var requested = await Task.Run(() => PlatformLauncher.TryStopPlatform(arch, out _));
+                if (!requested)
+                {
+                    StatusText.Text = T("Platform_StopFailed");
+                    return;
+                }
+                for (var i = 0; i < 40 && PlatformLauncher.IsPlatformRunning(arch); i++)
+                    await Task.Delay(250);
+                StatusText.Text = T("Platform_Stopped");
+                StudioLog.Info($"platform stop arch={arch} running={PlatformLauncher.IsPlatformRunning(arch)}");
+                if (info is not null)
+                    RefreshWhyNot(info);
+            }
         }
-        var connected = false;
-        for (var i = 0; i < 40 && !connected; i++)
+        finally
         {
-            await Task.Delay(250);
-            connected = PlatformLauncher.HasControlWindow(info.ProcessId);
+            _platformBusy = false;
+            PlatformToggleButton.IsEnabled = true;
+            RefreshPlatformToggle();
         }
-        StudioLog.Info($"platform launch arch={info.ProcessArch} connected={connected}");
-        StatusText.Text = connected
-            ? F("Platform_ConnectedFormat", info.ExeName)
-            : F("Platform_StartedNotConnectedFormat", info.ExeName);
-        StartPlatformButton.IsEnabled = true;
-        if (connected)
-            RefreshWhyNot(info);
+    }
+
+    // После захвата карточка трассы — сразу под карточкой элемента и список
+    // прокручивается в видимую область: результат захвата должен быть виден
+    // без ручного поиска по инспектору.
+    private void ScrollToTraceCard()
+    {
+        try
+        {
+            InspectorScroll.ScrollToElement(TraceCard);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("scroll to trace card failed: " + ex.Message);
+        }
     }
 
     private void WhyAction_Click(object sender, RoutedEventArgs e)
@@ -1249,6 +1346,7 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"trace result: events={TraceEvents.Count} " +
                            string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             UpdateTracePreview();
+            ScrollToTraceCard();
         }
         catch (Exception ex)
         {
@@ -1635,6 +1733,7 @@ public sealed partial class MainWindow : Window
                     : "AutoVerdict_NotWorked";
                 var verdict = T(verdictKey);
                 TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
+                ScrollToTraceCard();
                 StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
                 PatchSummaryText.Text = StatusText.Text;
                 StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +

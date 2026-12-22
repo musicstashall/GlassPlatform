@@ -222,8 +222,20 @@
   <data name="Btn_StartPlatformFormat" xml:space="preserve">
     <value>Start platform ({0})</value>
   </data>
+  <data name="Btn_StopPlatformFormat" xml:space="preserve">
+    <value>Stop platform ({0})</value>
+  </data>
   <data name="Platform_StartingFormat" xml:space="preserve">
     <value>Starting platform ({0})…</value>
+  </data>
+  <data name="Platform_StoppingFormat" xml:space="preserve">
+    <value>Stopping platform ({0})…</value>
+  </data>
+  <data name="Platform_StopFailed" xml:space="preserve">
+    <value>Failed to stop the platform</value>
+  </data>
+  <data name="Platform_Stopped" xml:space="preserve">
+    <value>Platform stopped</value>
   </data>
   <data name="Platform_StartFailed" xml:space="preserve">
     <value>Failed to start the platform: GlassCompat.dll was not found next to the studio or in the installed platform.</value>

@@ -369,7 +369,7 @@ assert "HandleSessionMessage" in registry and "ProcessSessionHeartbeat" in regis
 assert "ReportPreviewOutcome" in registry
 assert "GlassPatchSessionStatusPending" in registry
 assert "WndCompat_TryGetAcceptedPreview" in registry
-assert "DetachPaintTrace" in registry  # GlassPaintTraceDetachAll на StopTrace/таймауте
+assert registry.count("DetachPaintTrace();") == 1  # снятие детуров только по heartbeat-таймауту: StopTrace лишь опускает traceEnabled (транзакция снятия посреди paint'а вешала цель)
 assert "SessionAlive" in registry  # temp снапшота без живой сессии не применяется
 assert "g_previewHwnd == hwnd" in registry  # preview привязан к конкретному HWND
 assert "GlassPaintTraceEnsureSession" in registry  # новый экспорт GlassCore через GetProcAddress
@@ -475,6 +475,20 @@ assert "RDW_ERASE" in window_probe and "RDW_NOERASE" not in window_probe
 assert "RDW_ERASE | RDW_FRAME" in probe and "RDW_NOERASE" not in probe
 # Синхронный paint из чужого процесса вешает обе стороны (репорт этапа 4).
 assert "RDW_UPDATENOW" not in window_probe and "RDW_UPDATENOW" not in probe
+paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
+assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void RecordForDc")[0]
+
+# Платформа: ToggleButton в шапке студии, состояние по HostAlive-мьютексу
+main_xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
+main_xaml_low = main_xaml.lower()
+assert "platformtogglebutton" in main_xaml_low and "togglebutton" in main_xaml_low
+assert "StartPlatformButton" not in main_xaml and "StartPlatform_Click" not in main_cs
+assert "TryStopPlatform" in launcher_cs and "IsPlatformRunning" in launcher_cs
+assert "GlassPlatform.HostAlive." in launcher_cs
+assert ",Main /stop" in launcher_cs
+# Трасса: карточка на виду в инспекторе и прокрутка к ней после захвата
+assert 'x:Name="TraceCard"' in main_xaml and 'x:Name="InspectorScroll"' in main_xaml
+assert "ScrollToTraceCard" in main_cs
 assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
 assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
@@ -503,7 +517,7 @@ assert "CaptureThumbAsync" not in main_cs
 assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
 assert "GlassCompat.dll" in launcher_cs and "Main /start" in launcher_cs  # запуск платформы как в LogViewer
-assert "StartPlatformButton" in xaml and "HasControlWindow" in launcher_cs
+assert "PlatformToggleButton" in xaml and "HasControlWindow" in launcher_cs  # платформа — тоггл в шапке
 assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
 # Паритет хардблок-списка студии с платформенным (RootBackdropPolicy kHardList).
 policy_cpp = (root / "GlassShared/src/RootBackdropPolicy.cpp").read_text(encoding="utf-8", errors="ignore")
