@@ -73,6 +73,7 @@ public sealed class PatchSessionClient : IDisposable
     public PatchSessionClient(uint targetPid)
     {
         _pid = targetPid;
+        TargetPid = targetPid;
         var name = $"Local\\GlassPlatform.PatchSession.{targetPid}";
         var (attributes, descriptor) = BuildSecurityAttributes();
         try
@@ -416,6 +417,12 @@ public sealed class PatchSessionClient : IDisposable
         Marshal.Copy(addr, bytes, 0, bytes.Length);
         return BitConverter.ToInt16(bytes, 0);
     }
+
+    // PID цели сессии (MainWindow сравнивает клиент с выбранным процессом).
+    public uint TargetPid { get; }
+
+    // Установить целевую HWND окна трассы в секции.
+    public void SetTraceTarget(IntPtr hwnd) => WriteInt64(OffTargetHwnd, hwnd.ToInt64());
 
     public void Dispose()
     {

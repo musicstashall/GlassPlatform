@@ -235,6 +235,7 @@ namespace GlassCore::PaintTrace
 
         BOOL WINAPI MyEndPaint(HWND hwnd, const PAINTSTRUCT* ps)
         {
+            HookScope hookScope;
             Record(GlassPatchTraceEndPaint, hwnd);
             if (ps)
                 PopDc(ps->hdc);
@@ -279,6 +280,7 @@ namespace GlassCore::PaintTrace
         int WINAPI MyDrawTextExW(HDC hdc, LPWSTR text, int count, LPRECT rect, UINT format,
                                  DRAWTEXTPARAMS* params)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawTextExW, hdc);
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
@@ -292,6 +294,7 @@ namespace GlassCore::PaintTrace
 
         int WINAPI MyFillRect(HDC hdc, const RECT* rect, HBRUSH brush)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceFillRect, hdc);
             return g_origFillRect(hdc, rect, brush);
         }
@@ -337,6 +340,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyAlphaBlend(HDC hdc, int x, int y, int w, int h,
                                  HDC src, int sx, int sy, int sw, int sh, BLENDFUNCTION blend)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceAlphaBlend, hdc);
             return g_origAlphaBlend(hdc, x, y, w, h, src, sx, sy, sw, sh, blend);
         }
@@ -368,6 +372,7 @@ namespace GlassCore::PaintTrace
 
         BOOL WINAPI MyDrawEdge(HDC hdc, LPRECT rect, UINT edge, UINT flags)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawEdge, hdc);
             return g_origDrawEdge(hdc, rect, edge, flags);
         }
@@ -383,6 +388,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyGradientFill(HDC hdc, PTRIVERTEX vertices, ULONG count,
                                   PVOID mesh, ULONG meshCount, ULONG mode)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceGradientFill, hdc);
             return g_origGradientFill(hdc, vertices, count, mesh, meshCount, mode);
         }
@@ -679,7 +685,6 @@ namespace GlassCore::PaintTrace
     {
         __try
         {
-            HookScope hookScope;
             if (!OpenViewIfNeeded(/*force*/ true))
                 return false;
 

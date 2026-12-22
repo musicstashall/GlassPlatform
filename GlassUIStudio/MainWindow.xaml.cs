@@ -1471,16 +1471,17 @@ public sealed partial class MainWindow : Window
         {
             var candidate = new PatchSessionClient(info.ProcessId);
             outcome = await candidate.ApplyPreviewAsync(info.Hwnd, _doc);
-            if (outcome.Connected)
+            var oc = outcome.Value;
+            if (oc.Connected)
             {
                 session = candidate;
                 sessionApplied = true;
             }
             else
             {
-                sessionError = outcome.RequiresRestart
+                sessionError = oc.RequiresRestart
                     ? T("Status_PreviewRequiresRestart")
-                    : string.IsNullOrEmpty(outcome.Error) ? T("Status_PreviewNotAttached") : outcome.Error;
+                    : string.IsNullOrEmpty(oc.Error) ? T("Status_PreviewNotAttached") : oc.Error;
                 candidate.Dispose();
             }
         }
@@ -1511,8 +1512,8 @@ public sealed partial class MainWindow : Window
                 WindowProbe.Repaint(root);
         }
         StatusText.Text = sessionApplied && outcome is not null
-            ? outcome.PreviewKind != 0
-                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)outcome.PreviewKind))
+            ? outcome.Value.PreviewKind != 0
+                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)outcome.Value.PreviewKind))
                 : T("Status_PreviewConnected")
             : F("Status_AutoPreviewTempOnlyFormat", sessionError, tempPath);
         StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, session={sessionApplied}, temp={tempPath}");
