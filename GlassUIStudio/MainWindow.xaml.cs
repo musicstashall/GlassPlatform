@@ -1439,8 +1439,10 @@ public sealed partial class MainWindow : Window
             // Detours, и снятие не в обратном порядке восстанавливает чужие байты.
             // Гейт шире control-окна: GlassCore загружена — Probe инжектить нельзя
             // (две копии Detours в цепочке портят вызовы, дамп 86976).
-            if (PlatformLauncher.HasControlWindow(info.ProcessId) ||
-                PlatformLauncher.HasGlassCoreLoaded(info.ProcessId))
+            var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId) ||
+                                  PlatformLauncher.HasGlassCoreLoaded(info.ProcessId);
+            StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
+            if (platformPresent)
             {
                 events = await RunSessionTraceAsync(info);
                 if (events is null || events.Count == 0)
@@ -1482,7 +1484,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            StudioLog.Warn("trace failed: " + ex.Message);
+            App.LogCrash("MainWindow.RunTraceAsync", ex);
+            StudioLog.Warn("trace failed: " + ex);
             TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
         }
         finally
@@ -1795,7 +1798,9 @@ public sealed partial class MainWindow : Window
         {
             session.SetTraceTarget(info.Hwnd);
             session.ResetTraceDbg();
+            StudioLog.Info($"session trace: client ready pid={info.ProcessId}, starting");
             var (traceStarted, traceError) = await session.StartTraceAsync();
+            StudioLog.Info($"session trace: start returned ok={traceStarted} error=\"{traceError}\"");
             if (!traceStarted)
             {
                 StudioLog.Warn("session trace start failed: " + traceError);
@@ -1810,7 +1815,9 @@ public sealed partial class MainWindow : Window
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
                 await Task.Delay(50);
             await Task.Delay(300);
+            StudioLog.Info("session trace: stopping");
             await session.StopTraceAsync();
+            StudioLog.Info("session trace: stopped, reading ring");
             var events = session.ReadTrace();
             _lastTraceDbg = session.TraceDbgValues;
             _lastTraceRaw = session.ReadTraceRaw();

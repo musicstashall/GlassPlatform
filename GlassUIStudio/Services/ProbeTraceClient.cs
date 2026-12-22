@@ -413,10 +413,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             }
             return new TraceResult(true, "", events);
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException
-                                       or UnauthorizedAccessException or JsonException)
+        catch (Exception ex)
         {
-            StudioLog.Error($"probe trace failed pid={pid}: {ex.Message}");
+            // Раньше фильтр пропускал прочие исключения (например, форму JSON)
+            // наружу с потерей стека. Теперь любой сбой трассы — в crash log.
+            App.LogCrash("ProbeTraceClient.TraceAsync", ex);
+            StudioLog.Error($"probe trace failed pid={pid}: {ex}");
             await DisconnectAsync();
             return new TraceResult(false, ex.Message, []);
         }
@@ -478,7 +480,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(6));
         var waitTask = server.WaitForConnectionAsync(timeout.Token);
-        var injectError = InjectDll(pid, dll);
+        // Инжекция синхронная (WaitForSingleObject до 5 с): на UI-потоке это
+        // мгновенное зависание студии при старте трассы — только в пул.
+        var injectError = await Task.Run(() => InjectDll(pid, dll));
         if (injectError is not null)
         {
             server.Dispose();
