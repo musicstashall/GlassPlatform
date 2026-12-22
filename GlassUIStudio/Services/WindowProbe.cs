@@ -299,6 +299,7 @@ public static class WindowProbe
     // слишком большое, PrintWindow не поддержал).
     public static bool CaptureWindowBmp(IntPtr hwnd, string path)
     {
+        StudioLog.Info($"capture begin hwnd=0x{hwnd.ToInt64():X}");
         IntPtr memDc = IntPtr.Zero;
         IntPtr bmp = IntPtr.Zero;
         IntPtr oldObj = IntPtr.Zero;
@@ -363,6 +364,7 @@ public static class WindowProbe
                 writer.Write(0u);
                 writer.Write(pixels);
             }
+            StudioLog.Info($"capture written {width}x{height}");
             return true;
         }
         catch

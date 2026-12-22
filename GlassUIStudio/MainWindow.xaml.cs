@@ -1266,6 +1266,7 @@ public sealed partial class MainWindow : Window
 
     private async void AutoPreview_Click(object sender, RoutedEventArgs e)
     {
+        StudioLog.Info("auto preview clicked");
         if (_doc is null || _selected is null)
         {
             StatusText.Text = T("Status_NeedLocked");

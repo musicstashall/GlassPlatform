@@ -53,6 +53,7 @@ public sealed class PatchSessionClient : IDisposable
     // крашем указывает шаг). Убрать после локализации падения на Auto preview.
     private static void Breadcrumb(string step)
     {
+        StudioLog.Info("[session] " + step);
         try
         {
             File.AppendAllText(
