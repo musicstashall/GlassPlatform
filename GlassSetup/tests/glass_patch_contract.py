@@ -495,6 +495,12 @@ assert "PaintTrace attach failed" in registry
 assert "return InterlockedCompareExchange(&g_installed, 0, 0) != 0" in paint_trace
 assert "AttachAttempt" in paint_trace and "attach attempt %d failed" in paint_trace
 assert "TraceCountRaw" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
+# CrashGuard: VEH/UEF не имеют права фолтиться на TLS (рекурсия в дампе 98264)
+cg_reentry = (root / "GlassCompat/Include/CrashGuardReentry.h").read_text(encoding="utf-8")
+assert "bool active" not in cg_reentry and "ownerThreadId" in cg_reentry
+crashguard = (root / "GlassCompat/src/CrashGuard.cpp").read_text(encoding="utf-8")
+assert "static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};" in crashguard
+assert crashguard.count("entered = g_crashGuardReentry.TryEnter()") == 2
 assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
 assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
 # Stage 0: Probe and PaintTrace must never hook the same functions in one

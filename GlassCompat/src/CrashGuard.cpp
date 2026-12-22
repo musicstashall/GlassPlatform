@@ -35,8 +35,9 @@ namespace
     bool g_vehRecordFastFail = false;
     bool g_vehRecordStowed = false;
     bool g_crashGuardInstalled = false;
-    // Одна метка на поток для VEH и UEF; обычный TLS без динамической инициализации.
-    static thread_local GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};
+    // Одна метка на процесс для VEH и UEF. НЕ thread_local: обработчик
+    // исключений не имеет права фолтиться на доступе к TLS (см. заголовок).
+    static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};
 
     // Release-safe, allocation-free ring: sequence, event and time are published as one atomic word.
     std::atomic<std::uint32_t> g_breadcrumbSequence{ 0 };
@@ -849,13 +850,24 @@ namespace
 
     LONG NTAPI GlassVectoredDumpHandler(EXCEPTION_POINTERS* info) noexcept
     {
-        if (!g_crashGuardReentry.TryEnter())
+        LONG result = EXCEPTION_CONTINUE_SEARCH;
+        bool entered = false;
+        __try
+        {
+            entered = g_crashGuardReentry.TryEnter();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            // Вход в обработчик не должен фолтиться наружу: исключение здесь
+            // уходит на повторный dispatch и зацикливает VEH (дамп 98264).
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardException);
+        }
+        if (!entered)
         {
             RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
-            return EXCEPTION_CONTINUE_SEARCH;
+            return result;
         }
 
-        LONG result = EXCEPTION_CONTINUE_SEARCH;
         __try
         {
             result = GlassVectoredDumpHandlerImpl(info);
@@ -884,7 +896,16 @@ namespace
 
     LONG NTAPI ExplorerCrashGuardFilter(EXCEPTION_POINTERS* info) noexcept
     {
-        if (!g_crashGuardReentry.TryEnter())
+        bool entered = false;
+        __try
+        {
+            entered = g_crashGuardReentry.TryEnter();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbGuardException);
+        }
+        if (!entered)
         {
             RecordBreadcrumb(Shared::CrashUserStream::BreadcrumbReentryBlocked);
             return EXCEPTION_CONTINUE_SEARCH;
