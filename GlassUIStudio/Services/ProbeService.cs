@@ -211,10 +211,25 @@ public sealed class ProbeService : IDisposable
         }
     }
 
-    private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam) =>
-        s_instance is null
-            ? NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam)
-            : s_instance.HandleWindowMessage(hwnd, msg, wParam, lParam);
+    private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (s_instance is null)
+            return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+        try
+        {
+            return s_instance.HandleWindowMessage(hwnd, msg, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            // Сбой одного сообщения не должен ни ронять overlay-поток
+            // (раньше исключение уходило в ThreadMain и поток завершался),
+            // ни долетать до UnhandledException студии: пишем в crash log,
+            // сообщаем через Faulted и просто пропускаем сообщение.
+            App.LogCrash("ProbeService.WndProc", ex);
+            s_instance.PostFault(StudioResources.Format("Probe_FaultThreadFormat", ex.Message));
+            return IntPtr.Zero;
+        }
+    }
 
     private IntPtr HandleWindowMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
@@ -648,28 +663,51 @@ public sealed class ProbeService : IDisposable
     // изменение фона/текста, и пользователю нужен доступ под ним).
     private readonly HashSet<IntPtr> _hiddenHwnds = [];
 
+    // Доступ к множеству: UI-поток (глаз дерева, глифы узлов) и overlay-поток
+    // (подбор в поллинге/хуке). Без замка параллельные Contains/Add с двух
+    // потоков могут испортить внутренние бакеты HashSet.
+    private readonly object _hiddenGate = new();
+
     public void SetElementHidden(IntPtr hwnd, bool hidden)
     {
         if (hwnd == IntPtr.Zero)
             return;
-        if (hidden)
-            _hiddenHwnds.Add(hwnd);
-        else
-            _hiddenHwnds.Remove(hwnd);
+        lock (_hiddenGate)
+        {
+            if (hidden)
+                _hiddenHwnds.Add(hwnd);
+            else
+                _hiddenHwnds.Remove(hwnd);
+        }
     }
 
-    public bool IsElementHidden(IntPtr hwnd) => _hiddenHwnds.Contains(hwnd);
+    public bool IsElementHidden(IntPtr hwnd) => IsHiddenNow(hwnd);
+
+    private bool IsHiddenNow(IntPtr hwnd)
+    {
+        lock (_hiddenGate)
+            return _hiddenHwnds.Contains(hwnd);
+    }
+
+    private bool HasHiddenElements
+    {
+        get
+        {
+            lock (_hiddenGate)
+                return _hiddenHwnds.Count != 0;
+        }
+    }
 
     private IntPtr TopLevelAtPoint(NativeMethods.POINT pt)
     {
         var hwnd = NativeMethods.WindowFromPoint(pt);
-        if (hwnd != IntPtr.Zero && !_hiddenHwnds.Contains(hwnd))
+        if (hwnd != IntPtr.Zero && !IsHiddenNow(hwnd))
             return hwnd;
         // Верхний скрыт: идём вниз по Z-порядку верхних окон.
         for (var w = NativeMethods.GetTopWindow(IntPtr.Zero); w != IntPtr.Zero;
              w = NativeMethods.GetWindow(w, NativeMethods.GW_HWNDNEXT))
         {
-            if (_hiddenHwnds.Contains(w) || !NativeMethods.IsWindowVisible(w))
+            if (IsHiddenNow(w) || !NativeMethods.IsWindowVisible(w))
                 continue;
             if (NativeMethods.GetWindowRect(w, out var rect) && NativeMethods.PtInRect(ref rect, pt))
                 return w;
@@ -688,7 +726,7 @@ public sealed class ProbeService : IDisposable
         {
             if (++guard > 8192)
                 break;
-            if (_hiddenHwnds.Contains(c) || !NativeMethods.IsWindowVisible(c))
+            if (IsHiddenNow(c) || !NativeMethods.IsWindowVisible(c))
                 continue;
             if (NativeMethods.GetWindowRect(c, out var rect) && NativeMethods.PtInRect(ref rect, screenPt))
                 return c;
@@ -701,7 +739,7 @@ public sealed class ProbeService : IDisposable
         var hwnd = TopLevelAtPoint(pt);
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
-        if (_hiddenHwnds.Count == 0)
+        if (!HasHiddenElements)
         {
             // Быстрый штатный спуск (горячий путь поллинга/хука): ручной
             // перебор детей на каждый тик таймера и движение мыши нельзя —
@@ -783,6 +821,22 @@ public sealed class ProbeService : IDisposable
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        try
+        {
+            return MouseHookCallbackCore(nCode, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            // Исключение в LL-колбэке нельзя выпускать в нативный код:
+            // событие уходит дальше по цепочке хуков, сбой — в crash log.
+            App.LogCrash("ProbeService.MouseHook", ex);
+            StudioLog.Error("probe mouse hook callback failed: " + ex);
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+    }
+
+    private IntPtr MouseHookCallbackCore(int nCode, IntPtr wParam, IntPtr lParam)
+    {
         if (nCode < 0)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var msg = (uint)wParam.ToInt64();
@@ -847,6 +901,20 @@ public sealed class ProbeService : IDisposable
     }
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            return KeyboardHookCallbackCore(nCode, wParam, lParam);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("ProbeService.KeyboardHook", ex);
+            StudioLog.Error("probe keyboard hook callback failed: " + ex);
+            return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+    }
+
+    private IntPtr KeyboardHookCallbackCore(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode < 0 || _state == ProbeState.Idle)
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
@@ -1190,17 +1258,32 @@ public sealed class ProbeService : IDisposable
     private void PostToUi(Action action)
     {
         if (_dispatcher.HasThreadAccess)
-            action();
+            RunUiGuarded(action);
         else
-            _dispatcher.TryEnqueue(() => action());
+            _dispatcher.TryEnqueue(() => RunUiGuarded(action));
+    }
+
+    // UI-колбэки Probe (StateChanged/HoverChanged/ArchMismatchChanged/Faulted/
+    // Locked/Cancelled) не должны пробрасывать исключение в сгенерированный
+    // обработчик UnhandledException студии (в Debug это Debugger.Break в
+    // App.g.i.cs): сбой колбэка пишется в crash log и StudioLog, зонд и
+    // студия продолжают работу.
+    private static void RunUiGuarded(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("ProbeService.UI", ex);
+            StudioLog.Error("probe UI callback failed: " + ex);
+        }
     }
 
     private void PostFault(string message)
     {
         StudioLog.Error("probe fault: " + message);
-        if (_dispatcher.HasThreadAccess)
-            Faulted?.Invoke(message);
-        else
-            _dispatcher.TryEnqueue(() => Faulted?.Invoke(message));
+        PostToUi(() => Faulted?.Invoke(message));
     }
 }

@@ -486,6 +486,22 @@ public sealed partial class MainWindow : Window
 
     private async void OnProbeLocked(WindowElement info)
     {
+        // async void: исключение после первого await не возвращается в
+        // guard PostToUi, а улетает в UnhandledException студии. Поэтому
+        // тело — в Core, а здесь ловим и пишем в crash log.
+        try
+        {
+            await OnProbeLockedCore(info);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.OnProbeLocked", ex);
+            StudioLog.Error("probe lock handling failed: " + ex);
+        }
+    }
+
+    private async Task OnProbeLockedCore(WindowElement info)
+    {
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
@@ -885,7 +901,18 @@ public sealed partial class MainWindow : Window
             {
                 StudioLog.Info($"WhyNot query failed for {info.ExeName}: {ex.Message}");
             }
-            DispatcherQueue.TryEnqueue(() => ApplyWhyNot(info, serial, state));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    ApplyWhyNot(info, serial, state);
+                }
+                catch (Exception ex)
+                {
+                    App.LogCrash("MainWindow.ApplyWhyNot", ex);
+                    StudioLog.Error("ApplyWhyNot failed: " + ex);
+                }
+            });
         });
     }
 
