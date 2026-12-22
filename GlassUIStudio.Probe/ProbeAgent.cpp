@@ -79,11 +79,29 @@ namespace
     // исполняющегося потока (этап 4).
     volatile LONG g_inHook = 0;
     HMODULE g_module = nullptr;
+    // Диагностика пустой трассы (дамп/лог 80740): входы в тела хуков,
+    // прошедшие фильтр Record и отфильтрованные по владельцу DC.
+    volatile LONG g_cntHookBodies = 0;
+    volatile LONG g_cntRecordPass = 0;
+    volatile LONG g_cntRecordFiltered = 0;
+    // Shutdown: после установки хуки идут транзитом и не считаются —
+    // дренаж перед detach-транзакцией видит только уже вошедших (лог 80740:
+    // зависание было на снятии, потоки оставались подвешенными).
+    volatile LONG g_detaching = 0;
 
     struct HookScope
     {
-        HookScope() noexcept { InterlockedIncrement(&g_inHook); }
-        ~HookScope() noexcept { InterlockedDecrement(&g_inHook); }
+        bool counted = false;
+        HookScope() noexcept
+        {
+            InterlockedIncrement(&g_cntHookBodies);
+            if (!g_detaching)
+            {
+                InterlockedIncrement(&g_inHook);
+                counted = true;
+            }
+        }
+        ~HookScope() noexcept { if (counted) InterlockedDecrement(&g_inHook); }
         HookScope(const HookScope&) = delete;
         HookScope& operator=(const HookScope&) = delete;
     };
@@ -177,7 +195,11 @@ namespace
             return;
         const HWND owner = hdc ? HwndForHdc(hdc) : (t_depth > 0 ? t_stack[t_depth - 1].hwnd : nullptr);
         if (owner != target)
+        {
+            InterlockedIncrement(&g_cntRecordFiltered);
             return;
+        }
+        InterlockedIncrement(&g_cntRecordPass);
         const std::wstring caller = CallerModuleName(returnAddress);
         const std::pair<std::wstring, std::wstring> key{ api, caller };
         std::lock_guard lock(g_mutex);
@@ -513,15 +535,21 @@ namespace
         return true;
     }
 
-    void UninstallHooks()
+    bool UninstallHooks()
     {
+        AgentLog("uninstall begin");
         if (DetourTransactionBegin() != NO_ERROR)
-            return;
+        {
+            AgentLog("uninstall: transaction begin FAIL");
+            return false;
+        }
         if (!UpdateAllThreads())
         {
+            AgentLog("uninstall: update threads FAIL");
             DetourTransactionAbort();
-            return;
+            return false;
         }
+        AgentLog("uninstall: threads suspended, detaching");
         bool ok = true;
         ok &= DetachOne(g_beginPaint, &HookBeginPaint);
         ok &= DetachOne(g_endPaint, &HookEndPaint);
@@ -540,11 +568,19 @@ namespace
         ok &= DetachOne(g_createSolidBrush, &HookCreateSolidBrush);
         if (!ok)
         {
+            AgentLog("uninstall: detach FAIL, aborting");
             DetourTransactionAbort();
-            return;
+            return false;
         }
+        AgentLog("uninstall: commit begin");
         if (DetourTransactionCommit() != NO_ERROR)
+        {
+            AgentLog("uninstall: commit FAIL, aborting");
             DetourTransactionAbort();
+            return false;
+        }
+        AgentLog("uninstall: commit ok");
+        return true;
     }
 
     std::string Utf8(const std::wstring& text)
@@ -681,20 +717,40 @@ namespace
             g_events.clear();
         }
         g_target = hwnd;
+        InterlockedExchange(&g_cntHookBodies, 0);
+        InterlockedExchange(&g_cntRecordPass, 0);
+        InterlockedExchange(&g_cntRecordFiltered, 0);
         AgentLog("trace begin");
         InterlockedExchange(&g_traceActive, 1);
         // Без UPDATENOW (этап 4 фикс зависания): синхронная перерисовка
         // блокировала бы поток агента до конца paint'а цели; асинхронный
         // invalidate цель выполнит сама, Sleep(duration) ниже это покрывает.
-        RedrawWindow(hwnd, nullptr, nullptr,
-                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
+        const BOOL rdw1 = RedrawWindow(hwnd, nullptr, nullptr,
+                                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
         const HWND root = GetAncestor(hwnd, GA_ROOT);
+        BOOL rdw2 = TRUE;
         if (root && root != hwnd)
-            RedrawWindow(root, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+            rdw2 = RedrawWindow(root, nullptr, nullptr,
+                                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+        {
+            wchar_t b[160]{};
+            swprintf_s(b, L"hwnd=0x%p root=0x%p rdw=%d/%d visible=%d",
+                       reinterpret_cast<void*>(hwnd), reinterpret_cast<void*>(root),
+                       static_cast<int>(rdw1), static_cast<int>(rdw2),
+                       static_cast<int>(IsWindowVisible(hwnd)));
+            AgentLog("trace redraw calls", b);
+        }
         AgentLog("trace redraw done, sleeping");
         Sleep(duration);
         InterlockedExchange(&g_traceActive, 0);
+        {
+            wchar_t b[160]{};
+            swprintf_s(b, L"bodies=%ld pass=%ld filtered=%ld",
+                       InterlockedCompareExchange(&g_cntHookBodies, 0, 0),
+                       InterlockedCompareExchange(&g_cntRecordPass, 0, 0),
+                       InterlockedCompareExchange(&g_cntRecordFiltered, 0, 0));
+            AgentLog("trace counters", b);
+        }
         AgentLog("trace sleep done");
 
         std::vector<Event> events;
@@ -729,11 +785,36 @@ namespace
     [[noreturn]] void ShutdownAgent()
     {
         AgentLog("shutdown agent");
-        UninstallHooks();
+        InterlockedExchange(&g_traceActive, 0);
+        InterlockedExchange(&g_detaching, 1);
+        // Дренаж ДО detach (лог 80740: зависание на снятии при потоках,
+        // возможно исполнявшихся в телах хуков): ждём только вошедших до флага.
+        {
+            const ULONGLONG deadline = GetTickCount64() + 5000;
+            while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
+                Sleep(1);
+            wchar_t b[64]{};
+            swprintf_s(b, L"pre-detach drain inHook=%ld", InterlockedCompareExchange(&g_inHook, 0, 0));
+            AgentLog("shutdown", b);
+        }
+        const bool detached = UninstallHooks();
         g_hooksInstalled = false;
-        const ULONGLONG deadline = GetTickCount64() + 5000;
-        while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
-            Sleep(1);
+        if (!detached)
+        {
+            // Хуки живы: выгружать модуль НЕЛЬЗЯ (точки входа укажут в пустоту).
+            // Остаёмся загруженными транзитными заглушками до конца процесса.
+            AgentLog("shutdown: detach failed, module stays loaded (pass-through hooks)");
+            ExitThread(0);
+        }
+        {
+            const ULONGLONG deadline = GetTickCount64() + 2000;
+            while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
+                Sleep(1);
+            wchar_t b[64]{};
+            swprintf_s(b, L"post-detach drain inHook=%ld", InterlockedCompareExchange(&g_inHook, 0, 0));
+            AgentLog("shutdown", b);
+        }
+        AgentLog("shutdown: free library + exit thread");
         if (g_module)
             FreeLibraryAndExitThread(g_module, 0);
         ExitThread(0);

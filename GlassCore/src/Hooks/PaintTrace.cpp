@@ -635,6 +635,14 @@ namespace GlassCore::PaintTrace
 
         bool AttachAttempt() noexcept
         {
+            // Симметрично отказу Probe (дамп 86976): две копии Detours в цепочке
+            // одного вызова портят аргументы. Живой Probe в процессе — не аттачимся.
+            if (GetModuleHandleW(L"GlassUIStudio.Probe.dll"))
+            {
+                DebugLog(DBG_WARNING,
+                         L"[GlassCore][PaintTrace] GlassUIStudio.Probe present: attach refused (double-detour)");
+                return false;
+            }
             HookScope hookScope;
             HMODULE user32 = GetModuleHandleW(L"user32.dll");
             HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");

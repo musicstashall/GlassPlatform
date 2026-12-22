@@ -410,6 +410,12 @@ assert "double-detour" in _agent_src
 assert "AgentLog(\"install begin\")" in _agent_src and "AgentLog(\"trace begin\")" in _agent_src
 assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
+# Лог 80740: агент вис на detach при quit (потоки подвешены в транзакции) и
+# трасса вернулась пустой. Дренаж до detach + счётчики тел/фильтра в агенте.
+assert "g_detaching" in _agent_src and "pre-detach drain" in _agent_src
+assert "g_cntRecordFiltered" in _agent_src and "trace counters" in _agent_src
+assert "GlassUIStudio.Probe.dll" in _paint_trace_src and "attach refused (double-detour)" in _paint_trace_src
+
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
