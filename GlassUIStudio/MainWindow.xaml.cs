@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _platformTimer;
     private bool _syncingPlatformToggle;
     private bool _platformBusy;
+    private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
@@ -924,7 +925,16 @@ public sealed partial class MainWindow : Window
         if (_platformBusy)
             return;
         var arch = PlatformArchForToggle();
-        var running = PlatformLauncher.IsPlatformRunning(arch);
+        // Основной признак — HostAlive-мьютекс хоста; запасной — control-окно
+        // выбранной цели (если мьютекс по какой-то причине не виден из студии,
+        // надпись всё равно не должна залипать на «Запустить»).
+        var running = PlatformLauncher.IsPlatformRunning(arch) ||
+                      (_selected is not null && PlatformLauncher.HasControlWindow(_selected.ProcessId));
+        if (running != _platformRunningShown)
+        {
+            _platformRunningShown = running;
+            StudioLog.Info($"platform toggle state arch={arch} running={running}");
+        }
         _syncingPlatformToggle = true;
         try
         {
@@ -939,14 +949,20 @@ public sealed partial class MainWindow : Window
 
     private void PlatformToggle_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_syncingPlatformToggle)
-            _ = SetPlatformAsync(start: true);
+        if (_syncingPlatformToggle)
+            return;
+        // Надпись меняется сразу по клику, не дожидаясь подтверждения
+        // состоянием; финальный RefreshPlatformToggle сверит с фактом.
+        PlatformToggleButton.Content = F("Btn_StopPlatformFormat", PlatformArchForToggle());
+        _ = SetPlatformAsync(start: true);
     }
 
     private void PlatformToggle_Unchecked(object sender, RoutedEventArgs e)
     {
-        if (!_syncingPlatformToggle)
-            _ = SetPlatformAsync(start: false);
+        if (_syncingPlatformToggle)
+            return;
+        PlatformToggleButton.Content = F("Btn_StartPlatformFormat", PlatformArchForToggle());
+        _ = SetPlatformAsync(start: false);
     }
 
     private async Task SetPlatformAsync(bool start)
