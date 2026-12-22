@@ -360,8 +360,12 @@ public static class WindowProbe
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
             return;
         NativeMethods.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
-            // Этап 4: трасса должна видеть WM_ERASEBKGND — без подавления стирания фона.
-            NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_UPDATENOW |
+            // Этап 4: трасса должна видеть WM_ERASEBKGND (ERASE|FRAME).
+            // БЕЗ UPDATENOW: синхронная перерисовка из UI-потока студии ждёт
+            // paint цели — зависший/зацикленный paint цели вешал студию
+            // намертво (репорт по этапу 4). Асинхронный invalidate цель
+            // обработает в своём pump'е; у трассы есть своя пауза ожидания.
+            NativeMethods.RDW_INVALIDATE |
             NativeMethods.RDW_ALLCHILDREN | NativeMethods.RDW_ERASE | NativeMethods.RDW_FRAME);
     }
 }

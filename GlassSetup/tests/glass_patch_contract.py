@@ -473,6 +473,8 @@ window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encodi
 assert "MenuOwnerOf" in window_probe and "hwndMenuOwner" in window_probe
 assert "RDW_ERASE" in window_probe and "RDW_NOERASE" not in window_probe
 assert "RDW_ERASE | RDW_FRAME" in probe and "RDW_NOERASE" not in probe
+# Синхронный paint из чужого процесса вешает обе стороны (репорт этапа 4).
+assert "RDW_UPDATENOW" not in window_probe and "RDW_UPDATENOW" not in probe
 assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
 assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
 # Stage 0: Probe and PaintTrace must never hook the same functions in one

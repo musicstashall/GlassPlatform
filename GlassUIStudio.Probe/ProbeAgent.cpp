@@ -629,12 +629,15 @@ namespace
         }
         g_target = hwnd;
         InterlockedExchange(&g_traceActive, 1);
+        // Без UPDATENOW (этап 4 фикс зависания): синхронная перерисовка
+        // блокировала бы поток агента до конца paint'а цели; асинхронный
+        // invalidate цель выполнит сама, Sleep(duration) ниже это покрывает.
         RedrawWindow(hwnd, nullptr, nullptr,
-                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
+                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
         const HWND root = GetAncestor(hwnd, GA_ROOT);
         if (root && root != hwnd)
             RedrawWindow(root, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_FRAME);
+                         RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
         Sleep(duration);
         InterlockedExchange(&g_traceActive, 0);
 
