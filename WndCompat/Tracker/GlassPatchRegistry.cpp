@@ -448,6 +448,9 @@ namespace WndCompat::GlassPatchRegistry
             view->status = status;
         }
 
+        bool ApplyPaintRuntime(HWND hwnd);
+        void ReleasePaintRuntime(HWND hwnd);
+
         bool ApplyPreviewFromSession(GlassShared::GlassPatchSession* session)
         {
             const DWORD bytes = session->patchJsonBytes;
