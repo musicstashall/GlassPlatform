@@ -1385,7 +1385,7 @@ public sealed partial class MainWindow : Window
         }
         StatusText.Text = sessionApplied
             ? F("Status_AutoSessionPreviewFormat", info.ProcessId)
-            : F("Status_AutoPreviewAppliedFormat", tempPath);
+            : F("Status_AutoPreviewTempOnlyFormat", sessionError, tempPath);
         StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, session={sessionApplied}, temp={tempPath}");
         SaveEnableButton.IsEnabled = true;
         SaveTopButton.IsEnabled = true;
