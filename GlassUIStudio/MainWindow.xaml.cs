@@ -1402,15 +1402,19 @@ public sealed partial class MainWindow : Window
                     StudioLog.Warn("session trace failed, Probe fallback: " + traceError);
                 }
             }
-            if (events is null)
+            if (events is null || events.Count == 0)
             {
+                // Пустое кольцо сессии — цель могла умереть на перерисовке с трассой:
+                // не показываем пустоту, пробуем probe-трассу (fallback).
+                if (sessionApplied)
+                    StudioLog.Warn("session trace empty, Probe fallback");
                 var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
                 if (trace.Ok)
                     events = trace.Events;
                 else
                     StudioLog.Warn("auto preview trace failed: " + trace.Error);
             }
-            if (events is not null)
+            if (events is not null && events.Count > 0)
             {
                 var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
                 TraceEvents.Clear();
@@ -1440,8 +1444,15 @@ public sealed partial class MainWindow : Window
                 StudioLog.Info($"auto preview trace: groups={TraceEvents.Count} patchable={supported} " +
                                $"outside={outside} verdict={verdictKey}");
             }
+            else
+            {
+                // Трассы нет (цель недоступна) — прежний список не затираем.
+                StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
+            }
         }
-        _previewSucceeded = true;
+        // Успешный preview для verified — только если целевое окно ещё живо:
+        // падение цели на перерисовке успешным preview не считается.
+        _previewSucceeded = NativeMethods.IsWindow(info.Hwnd);
     }
 
     private void CaptureUndo()

@@ -6,6 +6,8 @@
 
 #include <detours.h>
 
+#include <DebugLog.h>
+
 // Реализация PaintTrace: см. PaintTrace.h. Все детуры тонкие: записать вызов
 // в кольцо (если сессия пишет и HWND совпадает) и передать управление цепочке.
 namespace GlassCore::PaintTrace
@@ -122,8 +124,17 @@ namespace GlassCore::PaintTrace
             entry.tick64 = GetTickCount64();
             entry.reserved0 = 0;
             entry.reserved1 = 0;
-            InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
+            const LONG total = InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;
+            // Диагностика первых записей: не чаще одного раза на API за процесс.
+            static volatile LONG g_firstLogged[21] = {};
+            if (apiId >= 1 && apiId <= 21 &&
+                InterlockedCompareExchange(&g_firstLogged[apiId - 1], 1, 0) == 0)
+            {
+                DebugLog(DBG_IMPORTANT,
+                    L"[GlassCore][PaintTrace] record api=%u hwnd=0x%p count=%ld",
+                    apiId, hwnd, total);
+            }
         }
 
         void RecordForDc(DWORD apiId, HDC hdc) noexcept
@@ -369,7 +380,10 @@ namespace GlassCore::PaintTrace
             g_origGradientFill = reinterpret_cast<PfnGradientFill>(Proc(msimg32, "GradientFill"));
 
             if (DetourTransactionBegin() != NO_ERROR)
+            {
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionBegin failed");
                 return;
+            }
 
             int index = 0;
             auto attach = [&](auto* original, auto* detour) {
@@ -409,6 +423,15 @@ namespace GlassCore::PaintTrace
                 for (bool& bit : g_attachedBits)
                     bit = false;
                 InterlockedExchange(&g_installed, 0);
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionCommit failed");
+                return;
+            }
+            {
+                int attachedCount = 0;
+                for (bool bit : g_attachedBits)
+                    if (bit)
+                        ++attachedCount;
+                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/21", attachedCount);
             }
         }
 
