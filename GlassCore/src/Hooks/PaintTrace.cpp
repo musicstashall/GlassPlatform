@@ -155,6 +155,7 @@ namespace GlassCore::PaintTrace
         using PfnDrawFrameControl = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);
         using PfnDrawEdge = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);
         using PfnDrawIconEx = BOOL(WINAPI*)(HDC, int, int, HICON, int, int, UINT, HBRUSH, UINT);
+        using PfnGradientFill = BOOL(WINAPI*)(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
 
         PfnBeginPaint g_origBeginPaint = nullptr;
         PfnEndPaint g_origEndPaint = nullptr;
@@ -176,8 +177,9 @@ namespace GlassCore::PaintTrace
         PfnDrawFrameControl g_origDrawFrameControl = nullptr;
         PfnDrawEdge g_origDrawEdge = nullptr;
         PfnDrawIconEx g_origDrawIconEx = nullptr;
+        PfnGradientFill g_origGradientFill = nullptr;
 
-        bool g_attachedBits[20] = {};
+        bool g_attachedBits[21] = {};
 
         HDC WINAPI MyBeginPaint(HWND hwnd, LPPAINTSTRUCT ps)
         {
@@ -323,6 +325,13 @@ namespace GlassCore::PaintTrace
             return g_origDrawIconEx(hdc, x, y, icon, w, h, step, brush, flags);
         }
 
+        BOOL WINAPI MyGradientFill(HDC hdc, PTRIVERTEX vertices, ULONG count,
+                                  PVOID mesh, ULONG meshCount, ULONG mode)
+        {
+            RecordForDc(GlassPatchTraceGradientFill, hdc);
+            return g_origGradientFill(hdc, vertices, count, mesh, meshCount, mode);
+        }
+
         [[nodiscard]] FARPROC Proc(HMODULE module, const char* name) noexcept
         {
             return module ? GetProcAddress(module, name) : nullptr;
@@ -357,6 +366,7 @@ namespace GlassCore::PaintTrace
             g_origDrawFrameControl = reinterpret_cast<PfnDrawFrameControl>(Proc(user32, "DrawFrameControl"));
             g_origDrawEdge = reinterpret_cast<PfnDrawEdge>(Proc(user32, "DrawEdge"));
             g_origDrawIconEx = reinterpret_cast<PfnDrawIconEx>(Proc(user32, "DrawIconEx"));
+            g_origGradientFill = reinterpret_cast<PfnGradientFill>(Proc(msimg32, "GradientFill"));
 
             if (DetourTransactionBegin() != NO_ERROR)
                 return;
@@ -392,6 +402,7 @@ namespace GlassCore::PaintTrace
             attach(&g_origDrawFrameControl, &MyDrawFrameControl);
             attach(&g_origDrawEdge, &MyDrawEdge);
             attach(&g_origDrawIconEx, &MyDrawIconEx);
+            attach(&g_origGradientFill, &MyGradientFill);
 
             if (DetourTransactionCommit() != NO_ERROR)
             {
@@ -438,6 +449,7 @@ namespace GlassCore::PaintTrace
             detach(&g_origDrawFrameControl, &MyDrawFrameControl);
             detach(&g_origDrawEdge, &MyDrawEdge);
             detach(&g_origDrawIconEx, &MyDrawIconEx);
+            detach(&g_origGradientFill, &MyGradientFill);
 
             DetourTransactionCommit();
             for (bool& bit : g_attachedBits)

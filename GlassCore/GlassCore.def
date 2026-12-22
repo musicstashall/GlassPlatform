@@ -69,3 +69,5 @@ EXPORTS
     GlassCore_UnregisterThemedChromeClient
     GlassPaintTraceDetachAll
     GlassPaintTraceEnsureSession
+    GlassPatchPaintRuntimeApplyForHwnd
+    GlassPatchPaintRuntimeReleaseForHwnd

@@ -109,6 +109,19 @@ hooks with the caller module.
   windows (`ChildWindowFromPointEx`) instead of stopping at `WindowFromPoint`,
   and popup menus (`#32768`) resolve to their owner via `GW_OWNER`.
   Ctrl+Alt+Shift+P arms/aims as before.
+- **Patch paint runtime (stage 4)** — `GlassCore::PatchPaintRuntime` applies a
+  resolved patch's hooks to any HWND (not only roots): `PatchHooks::ResolveHooks`
+  + `RegisterActive` + ref-counted `EnableRootHook` per caller module through
+  HookDispatcher. WndCompat calls it (new `GlassPatchPaintRuntime*` exports via
+  GetProcAddress) on session apply/clear; non-empty hooks therefore run on top
+  of the assigned kind. `caller.match: stack` resolves the same module scope as
+  `direct` (call-time depth checks are future work). `GradientFill` maps both
+  `msimg32!` and `gdi32!` names to the single msimg32 slot. On platform
+  shutdown the session closes first (`ReleaseAll` + `PaintTrace::DetachAll`)
+  before PaintDispatcher teardown, without SendMessage waits. Accepting a temp
+  patch now requires explicit confirmation: `verified: true` is set only when
+  the user confirms after a successful preview (the confirm button is disabled
+  until Auto/Test has run).
 - **PatchSession preview (stage 2)** — Auto preview first tries the session
   channel: the studio creates `Local\GlassPlatform.PatchSession.<pid>` (DACL:
   current user + AppContainer), writes the patch JSON and posts

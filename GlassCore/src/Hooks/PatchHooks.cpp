@@ -516,6 +516,14 @@ namespace GlassCore::PatchHooks
                 role = GlassShared::GlassPatchHookRole::Text;
                 return true;
             }
+            // GradientFill живёт в msimg32; патчи могут ссылаться и как gdi32! —
+            // оба имени ведут в один слот (этап 4: gdi32=msimg32).
+            if (Ci(api, L"msimg32!GradientFill") || Ci(api, L"gdi32!GradientFill"))
+            {
+                ohk = GlassCore::Root::OHK_GRADIENTFILL;
+                role = GlassShared::GlassPatchHookRole::Background;
+                return true;
+            }
             if (Ci(api, L"uxtheme!DrawThemeTextEx"))
             {
                 ohk = GlassCore::Root::OHK_DELPHI_DRAWTHEMETEXTEX;
@@ -527,7 +535,10 @@ namespace GlassCore::PatchHooks
 
         void* ResolveCallerModule(const GlassShared::GlassPatchCaller& caller)
         {
-            if (caller.match != GlassShared::GlassPatchCallerMatch::Direct)
+            // direct и stack на этапе разрешения дают одинаковый IAT-скоуп по модулю;
+            // проверка глубины стека в момент вызова — будущая работа тел хуков.
+            if (caller.match != GlassShared::GlassPatchCallerMatch::Direct &&
+                caller.match != GlassShared::GlassPatchCallerMatch::Stack)
                 return nullptr;
             if (Ci(caller.module, EntryExeLower()))
                 return GlassCore::ModuleHandler::g_entryPointModule;

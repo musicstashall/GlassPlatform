@@ -8,6 +8,12 @@
   <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
   <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</value></data>
+  <data name="Verify_Title" xml:space="preserve"><value>Verification confirmation</value></data>
+  <data name="Verify_AskAfterPreview" xml:space="preserve"><value>The preview was applied to the target. Confirm the result is as expected? The patch will then be marked verified.</value></data>
+  <data name="Verify_AskNoPreview" xml:space="preserve"><value>This document has not had a successful preview yet. Run Auto preview or Test (temp) before accepting, or accept the patch without the verified mark.</value></data>
+  <data name="Verify_Confirm" xml:space="preserve"><value>Confirm: it works</value></data>
+  <data name="Verify_AcceptUnverified" xml:space="preserve"><value>Accept without verified</value></data>
+  <data name="Dlg_Cancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="Btn_PatchMenu" xml:space="preserve"><value>Patch ▾</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Inspector</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Tree filter: class or title</value></data>

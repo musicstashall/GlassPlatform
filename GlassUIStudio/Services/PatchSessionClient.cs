@@ -65,12 +65,16 @@ public sealed class PatchSessionClient : IDisposable
         }
     }
 
+    // Имена API в каталожной форме "модуль!Имя" (как Probe-трасса): каталог и
+    // вердикт Auto считают группы по этим строкам.
     private static readonly string[] TraceApiNames =
     {
-        "", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "ExtTextOutW", "DrawTextW",
-        "DrawTextExW", "TextOutW", "FillRect", "PatBlt", "DrawThemeTextEx", "SetBkColor",
-        "BitBlt", "StretchBlt", "AlphaBlend", "TransparentBlt", "StretchDIBits",
-        "DrawFrameControl", "DrawEdge", "DrawIconEx",
+        "", "user32!BeginPaint", "user32!EndPaint", "user32!GetDC", "user32!ReleaseDC",
+        "gdi32!ExtTextOutW", "user32!DrawTextW", "user32!DrawTextExW", "gdi32!TextOutW",
+        "user32!FillRect", "gdi32!PatBlt", "uxtheme!DrawThemeTextEx", "gdi32!SetBkColor",
+        "gdi32!BitBlt", "gdi32!StretchBlt", "msimg32!AlphaBlend", "msimg32!TransparentBlt",
+        "gdi32!StretchDIBits", "user32!DrawFrameControl", "user32!DrawEdge",
+        "user32!DrawIconEx", "msimg32!GradientFill",
     };
 
     private readonly uint _pid;

@@ -14,6 +14,8 @@
 #include "Subsystems\TextGlowClientRegistry.h"
 #include "Subsystems\TextInkClientRegistry.h"
 #include <Hooks/DropDown.h>
+#include <Hooks/PaintTrace.h>
+#include <Hooks/PatchPaintRuntime.h>
 #include <Hooks/ComboLBox.h>
 #include <Hooks/MonthCal.h>
 #include <Hooks/DirectUI.h>
@@ -255,6 +257,8 @@ namespace GlassCore::Engine
         if (!g_initialized.exchange(false))
             return;
 
+        GlassCore::PatchPaintRuntime::ReleaseAll();
+        GlassCore::PaintTrace::DetachAll();
         GlassCore::Animation::ShutdownHostExit();
         BufferedPaintUnInit();
         GlassCore::Hooks::Uninstall();
@@ -267,6 +271,12 @@ namespace GlassCore::Engine
         if (!g_initialized.exchange(false))
             return;
 
+
+        // Этап 4: сессия студии закрывается раньше PaintDispatcher/DetachAll —
+        // сначала патчевый рантайм (IAT по caller-модулям) и детуры трассы,
+        // без SendMessage: тела хуков видят shutdown-флаги и проходят в оригиналы.
+        GlassCore::PatchPaintRuntime::ReleaseAll();
+        GlassCore::PaintTrace::DetachAll();
 
         // 0) Сначала останавливаем анимационный поток
         GlassCore::Animation::Shutdown();

@@ -60,6 +60,7 @@ namespace GlassShared
         GlassPatchTraceDrawFrameControl,
         GlassPatchTraceDrawEdge,
         GlassPatchTraceDrawIconEx,
+        GlassPatchTraceGradientFill,
     };
 
     // Одна запись трассы: ровно 32 байта при любой разрядности.

@@ -472,6 +472,9 @@ namespace WndCompat::GlassPatchRegistry
             }
             // Поток-владелец окна: откат по записи + CREATE с preview-классификацией.
             PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
+            // Этап 4: paint-рантайм патча (хуки по caller-модулям), best effort —
+            // Auto с пустыми hooks здесь штатно получает false.
+            ApplyPaintRuntime(hwnd);
             return true;
         }
 
@@ -496,6 +499,45 @@ namespace WndCompat::GlassPatchRegistry
             }
         }
 
+        // GlassCore PatchPaintRuntime (этап 4): экспорт через GetProcAddress.
+        // Непустые hooks патча = рантайм поверх назначенного kind.
+        bool ApplyPaintRuntime(HWND hwnd)
+        {
+            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
+            if (!hCore)
+                return false;
+            using PfnApply = BOOL(WINAPI*)(HWND);
+            auto pfn = reinterpret_cast<PfnApply>(GetProcAddress(hCore, "GlassPatchPaintRuntimeApplyForHwnd"));
+            if (!pfn)
+                return false;
+            __try
+            {
+                return pfn(hwnd) != FALSE;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
+        void ReleasePaintRuntime(HWND hwnd)
+        {
+            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
+            if (!hCore)
+                return;
+            using PfnRelease = void(WINAPI*)(HWND);
+            auto pfn = reinterpret_cast<PfnRelease>(GetProcAddress(hCore, "GlassPatchPaintRuntimeReleaseForHwnd"));
+            if (!pfn)
+                return;
+            __try
+            {
+                pfn(hwnd);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
         void ClearPreview()
         {
             HWND hwnd = nullptr;
@@ -507,7 +549,10 @@ namespace WndCompat::GlassPatchRegistry
                 g_previewJsonUtf8.clear();
             }
             if (hwnd && IsWindow(hwnd))
+            {
+                ReleasePaintRuntime(hwnd);
                 PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
+            }
         }
 
         ProcessInfo LookupInfo(DWORD pid, bool needSha)

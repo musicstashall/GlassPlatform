@@ -384,6 +384,24 @@ assert cs_m, "HardBlockedClasses not found"
 cs_hard = re.findall(r'"([^"]+)"', cs_m.group(1))
 assert cpp_hard == cs_hard, (len(cpp_hard), len(cs_hard), set(cpp_hard) ^ set(cs_hard))
 
+# --- Этап 4: PatchPaintRuntime / shutdown-порядок / verified ---
+runtime_h = (root / "GlassCore/Include/Hooks/PatchPaintRuntime.h").read_text(encoding="utf-8")
+runtime_cpp = (root / "GlassCore/src/Hooks/PatchPaintRuntime.cpp").read_text(encoding="utf-8")
+for token in ["ApplyForHwnd", "ReleaseForHwnd", "ReleaseAll"]:
+    assert token in runtime_h and token in runtime_cpp, token
+assert "EnableRootHook" in runtime_cpp and "ResolveHooks" in runtime_cpp
+assert "GlassPatchPaintRuntimeApplyForHwnd" in exports_cpp and "GlassPatchPaintRuntimeApplyForHwnd" in glass_def
+assert "msimg32!GradientFill" in patch_hooks and "gdi32!GradientFill" in patch_hooks
+assert "GlassPatchTraceGradientFill" in session_h
+assert "user32!FillRect" in session_cs and "msimg32!GradientFill" in session_cs
+engine_cpp = (root / "GlassCore/src/Core/Engine.cpp").read_text(encoding="utf-8")
+shutdown_body = engine_cpp[engine_cpp.index("    void Shutdown()"):]
+assert shutdown_body.index("PaintTrace::DetachAll") < shutdown_body.index("PaintDispatcher::Shutdown")
+assert shutdown_body.index("PatchPaintRuntime::ReleaseAll") < shutdown_body.index("PaintDispatcher::Shutdown")
+assert "ApplyPaintRuntime" in registry and "ReleasePaintRuntime" in registry
+assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
+assert "Verify_Title" in main_cs
+
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
     root / "Build/x86/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

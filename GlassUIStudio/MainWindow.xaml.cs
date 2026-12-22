@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
     private PatchSessionClient? _sessionPreview;
+    private bool _previewSucceeded;
     private string _treeFilter = "";
     private bool _inspectorShownNarrow;
     private List<KindOption> _kindOptions = [];
@@ -443,6 +444,7 @@ public sealed partial class MainWindow : Window
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
+        _previewSucceeded = false;
         _ = RunTraceAsync();
     }
 
@@ -1453,6 +1455,7 @@ public sealed partial class MainWindow : Window
                                $"outside={outside} verdict={verdictKey}");
             }
         }
+        _previewSucceeded = true;
         CaptureThumbAsync(before: false);
     }
 
@@ -1498,6 +1501,7 @@ public sealed partial class MainWindow : Window
         }
         to.Push(current);
         _doc = doc;
+        _previewSucceeded = false;
         UpdatePatchSummaryText();
         UpdateTempButtons();
         UpdateUndoButtons();
@@ -1655,23 +1659,46 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
         RefreshLocalLibrary();
         UpdateTempButtons();
+        _previewSucceeded = true;
         CaptureThumbAsync(before: false);
     }
 
-    private void AcceptTemp_Click(object sender, RoutedEventArgs e)
+    private async void AcceptTemp_Click(object sender, RoutedEventArgs e)
     {
         if (_doc is null || !PatchStore.HasTemp(_doc.Id))
         {
             StatusText.Text = T("Status_NoTempPatch");
             return;
         }
-        foreach (var autoRule in _doc.Rules.Where(r => r.Origin == "auto"))
-            autoRule.Verified = true;
+        // Этап 4: verified — только после явного подтверждения успешности preview.
+        var markVerified = false;
+        if (_doc.Rules.Any(r => !r.Verified))
+        {
+            var dialog = new ContentDialog
+            {
+                Title = T("Verify_Title"),
+                Content = _previewSucceeded ? T("Verify_AskAfterPreview") : T("Verify_AskNoPreview"),
+                PrimaryButtonText = T("Verify_Confirm"),
+                SecondaryButtonText = T("Verify_AcceptUnverified"),
+                CloseButtonText = T("Dlg_Cancel"),
+                IsPrimaryButtonEnabled = _previewSucceeded,
+                XamlRoot = Content.XamlRoot,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.None)
+                return;
+            markVerified = result == ContentDialogResult.Primary;
+        }
         if (!PatchStore.AcceptTemp(_doc, out var localPath, out var enabledPath, out var error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             StudioLog.Error($"temp accept failed: {error}");
             return;
+        }
+        if (markVerified)
+        {
+            foreach (var rule in _doc.Rules)
+                rule.Verified = true;
         }
         StatusText.Text = F("Status_TempAcceptedFormat", enabledPath);
         StudioLog.Info($"temp patch accepted id={_doc.Id} local={localPath} enabled={enabledPath}");
@@ -1757,6 +1784,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         _doc = doc;
+        _previewSucceeded = false;
         UpdatePatchSummaryText();
         SaveEnableButton.IsEnabled = _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;

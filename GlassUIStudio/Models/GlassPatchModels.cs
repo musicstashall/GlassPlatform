@@ -16,6 +16,8 @@ public static class GlassPatchCatalog
         new("gdi32!TextOutW", "text", false, false),
         new("gdi32!ExtTextOutW", "text", false, false),
         new("uxtheme!DrawThemeTextEx", "text", false, false),
+        // msimg32 (gdi32!GradientFill — алиас того же слота в PatchHooks::MapApi).
+        new("msimg32!GradientFill", "background", false, false),
     ];
 
     public static readonly IReadOnlyList<string> Roles =
