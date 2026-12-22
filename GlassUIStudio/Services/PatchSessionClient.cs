@@ -118,10 +118,14 @@ public sealed class PatchSessionClient : IDisposable
                 $"MapViewOfFile(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
         }
         WriteInt32(OffVersion, (int)Version);
+        Breadcrumb("ctor wrote version");
         WriteInt32(OffTargetPid, (int)targetPid);
+        Breadcrumb("ctor wrote pid");
         WriteInt32(OffCommand, (int)CmdNone);
         WriteInt32(OffStatus, (int)StatusIdle);
+        Breadcrumb("ctor wrote cmd/status");
         TouchHeartbeat();
+        Breadcrumb("ctor init done");
     }
 
     // DACL: текущий пользователь + AppContainer (AU в SDDL). При неудаче — IntPtr.Zero
@@ -202,12 +206,15 @@ public sealed class PatchSessionClient : IDisposable
     public bool TryApplyPreview(IntPtr hwnd, GlassPatchDocument doc, out string error)
     {
         error = "";
+        Breadcrumb("apply begin");
         var control = FindControlWindow(_pid);
+        Breadcrumb($"apply control=0x{control.ToInt64():X}");
         if (control == IntPtr.Zero)
         {
             error = "WndCompat control window not found (platform not injected or PopupOnly without it)";
             return false;
         }
+        Breadcrumb("apply serialize begin");
         var json = Encoding.UTF8.GetBytes(GlassPatchCodec.Serialize(doc));
         if (json.Length == 0 || json.Length > JsonBufferBytes)
         {
@@ -267,14 +274,14 @@ public sealed class PatchSessionClient : IDisposable
         for (var i = start; i < total; i++)
         {
             var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
-            var apiId = (uint)Marshal.ReadInt32(entry, 0);
+            var apiId = (uint)ReadInt32At(entry);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
                 continue;
             if (!counts.ContainsKey(apiId))
             {
                 order.Add(apiId);
-                var threadId = Marshal.ReadInt32(entry, 4);
-                var tick = Marshal.ReadInt64(entry, 16);
+                var threadId = ReadInt32At(IntPtr.Add(entry, 4));
+                var tick = ReadInt64At(IntPtr.Add(entry, 16));
                 samples[apiId] = $"tid={threadId} tick={tick}";
             }
             counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
@@ -326,7 +333,7 @@ public sealed class PatchSessionClient : IDisposable
     {
         var end = OffErrorText;
         var limit = OffErrorText + 128 * 2;
-        while (end + 1 < limit && Marshal.ReadInt16(_view, end) != 0)
+        while (end + 1 < limit && ReadInt16At(IntPtr.Add(_view, end)) != 0)
             end += 2;
         return Marshal.PtrToStringUni(IntPtr.Add(_view, OffErrorText), (end - OffErrorText) / 2) ?? "";
     }
@@ -374,20 +381,52 @@ public sealed class PatchSessionClient : IDisposable
         var child = IntPtr.Zero;
         while (true)
         {
+            Breadcrumb($"find iter begin after=0x{child.ToInt64():X}");
             child = NativeMethods.FindWindowExW(HWND_MESSAGE, child, ControlClassName, null);
             if (child == IntPtr.Zero)
+            {
+                Breadcrumb("find iter done: none");
                 return IntPtr.Zero;
+            }
             NativeMethods.GetWindowThreadProcessId(child, out var ownerPid);
+            Breadcrumb($"find candidate hwnd=0x{child.ToInt64():X} owner={ownerPid}");
             if (ownerPid == pid)
                 return child;
         }
     }
 
-    private int ReadInt32(int offset) => Marshal.ReadInt32(_view, offset);
+    // Чтение/запись секции — через Marshal.Copy, а не Marshal.WriteInt32/64:
+    // первые оказались недоступны/падающие на x86 Auto preview (AV в CoreLib на
+    // первом вызове из конструктора), тогда как Marshal.Copy в этом же процессе
+    // успешно работает в захвате BMP. Раскладка little-endian (Windows x86/x64).
+    private int ReadInt32(int offset) => ReadInt32At(IntPtr.Add(_view, offset));
 
-    private void WriteInt32(int offset, int value) => Marshal.WriteInt32(_view, offset, value);
+    private void WriteInt32(int offset, int value) =>
+        Marshal.Copy(BitConverter.GetBytes(value), 0, IntPtr.Add(_view, offset), 4);
 
-    private void WriteInt64(int offset, long value) => Marshal.WriteInt64(_view, offset, value);
+    private void WriteInt64(int offset, long value) =>
+        Marshal.Copy(BitConverter.GetBytes(value), 0, IntPtr.Add(_view, offset), 8);
+
+    private static int ReadInt32At(IntPtr addr)
+    {
+        var bytes = new byte[4];
+        Marshal.Copy(addr, bytes, 0, bytes.Length);
+        return BitConverter.ToInt32(bytes, 0);
+    }
+
+    private static long ReadInt64At(IntPtr addr)
+    {
+        var bytes = new byte[8];
+        Marshal.Copy(addr, bytes, 0, bytes.Length);
+        return BitConverter.ToInt64(bytes, 0);
+    }
+
+    private static short ReadInt16At(IntPtr addr)
+    {
+        var bytes = new byte[2];
+        Marshal.Copy(addr, bytes, 0, bytes.Length);
+        return BitConverter.ToInt16(bytes, 0);
+    }
 
     public void Dispose()
     {
