@@ -655,10 +655,10 @@ assert "static_cast<LONG>(opt)" in paint_trace and "static_cast<LONG>(format)" i
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
-assert "TraceRoleTextRadio" in xaml and "ShowConditionsEditor" in xaml
+assert "TraceRoleTextRadio" in xaml and "CondEditorVisibility" in xaml
 assert "TracePresetBwm" not in xaml and "TraceRowCond" not in xaml and "TraceRowSelect_Click" not in xaml
-assert "BoolToVisibilityConverter" in xaml
-assert (root / "GlassUIStudio/Services/Converters.cs").exists()
+assert "Converter=" not in xaml and "HeaderVisibility" in xaml
+assert "CondEditorVisibility" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
              "GlassUIStudio/Strings/ru-RU/Resources.resw"):
     text = (root / resw).read_text(encoding="utf-8")

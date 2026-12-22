@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
@@ -80,6 +81,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(Detail));
             OnPropertyChanged(nameof(ShowConditionsEditor));
+            OnPropertyChanged(nameof(CondEditorVisibility));
             NotifyEdited();
         }
     }
@@ -127,6 +129,18 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public bool ShowGlyphToggle => string.Equals(Api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase);
 
     public bool ShowThemePartState => string.Equals(Api, "uxtheme!DrawThemeTextEx", StringComparison.OrdinalIgnoreCase);
+
+    // Visibility для шаблона без конвертеров: x:Bind Converter={StaticResource}
+    // в DataTemplate на Window-хосте генератор WinUI превращает в каст хоста
+    // к FrameworkElement (CS1503) — прямых Visibility-свойств там достаточно.
+    public Visibility HeaderVisibility => IsSessionHeader ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility EventVisibility => IsSessionHeader ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility SwatchVisibility => HasColor ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ModeVisibility => IsBackground ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AlphaVisibility => ShowAlphaToggle ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CondEditorVisibility => ShowConditionsEditor ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility GlyphVisibility => ShowGlyphToggle ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ThemePartVisibility => ShowThemePartState ? Visibility.Visible : Visibility.Collapsed;
 
     public string CondForbidLabel => StudioResources.Get("Trace_CondForbid");
     public string CondRequireLabel => StudioResources.Get("Trace_CondRequire");

@@ -6,8 +6,6 @@
     xmlns:services="using:GlassUIStudio.Services">
     <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="RootGrid_SizeChanged">
         <Grid.Resources>
-            <services:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
-            <services:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter" />
             <Style x:Key="CardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -257,13 +255,13 @@
                                         <DataTemplate x:DataType="services:TraceEventViewModel">
                                             <Grid Padding="0,3">
                                                 <!-- Заголовок paint-сессии: граница BeginPaint..EndPaint/GetDC..ReleaseDC -->
-                                                <Border Visibility="{x:Bind IsSessionHeader, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                <Border Visibility="{x:Bind HeaderVisibility}"
                                                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                         BorderThickness="0,0,0,1" Padding="2,4">
                                                     <TextBlock Text="{x:Bind HeaderText}" FontWeight="SemiBold" FontSize="12" />
                                                 </Border>
-                                                <Grid Visibility="{x:Bind IsSessionHeader, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                                <Grid Visibility="{x:Bind EventVisibility}"
                                                       ColumnSpacing="8">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
@@ -279,7 +277,7 @@
                                                             <Border Width="12" Height="12" CornerRadius="2" BorderThickness="1"
                                                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                                     Background="{x:Bind SwatchBrush}"
-                                                                    Visibility="{x:Bind HasColor, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    Visibility="{x:Bind SwatchVisibility}"
                                                                     VerticalAlignment="Center" />
                                                             <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
                                                             <TextBlock Text="{x:Bind RoleText}" Style="{StaticResource HintStyle}" FontSize="10" VerticalAlignment="Center" />
@@ -289,18 +287,18 @@
                                                             <!-- Фон: чёрным или тем же цветом с альфой (alphaBrush) -->
                                                             <ComboBox ItemsSource="{x:Bind BackgroundModes}"
                                                                       SelectedItem="{x:Bind Mode, Mode=TwoWay}"
-                                                                      Visibility="{x:Bind IsBackground, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                      Visibility="{x:Bind ModeVisibility}"
                                                                       Width="140" MinHeight="0" Padding="4,0" FontSize="11" />
                                                             <!-- Текст: режим alphaText с BWM-условиями по API -->
                                                             <CheckBox Content="alphaText"
                                                                       IsChecked="{x:Bind AlphaText, Mode=TwoWay}"
-                                                                      Visibility="{x:Bind ShowAlphaToggle, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                      Visibility="{x:Bind AlphaVisibility}"
                                                                       MinHeight="0" Padding="4,0" FontSize="11" />
                                                         </StackPanel>
                                                         <!-- Инструменты условий alphaText: условия собирает пользователь
                                                              по записанной трассе (флаги вызова видны в строке выше) -->
                                                         <StackPanel Spacing="3"
-                                                                      Visibility="{x:Bind ShowConditionsEditor, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                      Visibility="{x:Bind CondEditorVisibility}">
                                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                                 <TextBlock Text="{x:Bind CondForbidLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
                                                                 <ComboBox ItemsSource="{x:Bind FlagNames}"
@@ -323,11 +321,11 @@
                                                                          Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
                                                                 <CheckBox Content="{x:Bind CondGlyphLabel}"
                                                                           IsChecked="{x:Bind GlyphWindowText, Mode=TwoWay}"
-                                                                          Visibility="{x:Bind ShowGlyphToggle, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                          Visibility="{x:Bind GlyphVisibility}"
                                                                           MinHeight="0" Padding="4,0" FontSize="11" />
                                                             </StackPanel>
                                                             <StackPanel Orientation="Horizontal" Spacing="6"
-                                                                          Visibility="{x:Bind ShowThemePartState, Converter={StaticResource BoolToVisibilityConverter}}">
+                                                                          Visibility="{x:Bind ThemePartVisibility}">
                                                                 <TextBlock Text="{x:Bind CondPartLabel}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" />
                                                                 <TextBox Text="{x:Bind ThemePartText, Mode=TwoWay}"
                                                                          Width="44" MinHeight="0" Padding="4,0" FontSize="11" />
