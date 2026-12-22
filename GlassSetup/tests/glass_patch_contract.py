@@ -407,6 +407,7 @@ assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 _agent_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 assert 'GetModuleHandleW(L"GlassCore.dll")' in _agent_src
 assert "double-detour" in _agent_src
+assert "AgentLog(\"install begin\")" in _agent_src and "AgentLog(\"trace begin\")" in _agent_src
 assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
