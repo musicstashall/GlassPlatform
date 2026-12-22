@@ -45,6 +45,10 @@ assert 'doc.arch' in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client and 'GlassUIStudio.Probe' in trace_client
+# Probe artifact: one name for both architectures (separate output folders).
+probe_vcxproj = (root / "GlassUIStudio.Probe/GlassUIStudio.Probe.vcxproj").read_text(encoding="utf-8")
+assert "<TargetName>GlassUIStudio.Probe</TargetName>" in probe_vcxproj
+assert "GlassUIStudio.Probe.{arch}.dll" not in trace_client and "Probe.$(ProbeArchDir)" not in probe_vcxproj
 assert "GlassCore::PatchHooks::ResolveHooks" in root_hooks and "ApplyPatchHooks" in root_hooks
 assert "ApplyPatchHooks(hRoot, cache)" in root_hooks
 assert classifier.index("GlassPatchRegistry::TryClassify") < classifier.index("IsAtlWtlNoiseOrUnknown(cls)")

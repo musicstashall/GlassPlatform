@@ -205,7 +205,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
         var dll = FindProbeDll(arch);
         if (dll is null)
-            return $"probe agent GlassUIStudio.Probe.{arch}.dll not found near studio";
+            return "probe agent GlassUIStudio.Probe.dll not found near studio";
         if (!File.Exists(dll))
             return "probe agent is missing: " + dll;
 
@@ -240,7 +240,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return null;
-        var fileName = $"GlassUIStudio.Probe.{arch}.dll";
+        // x64/x86 — разные продукты в разных каталогах: имя одно, без разрядности.
+        var fileName = "GlassUIStudio.Probe.dll";
         var baseDir = AppContext.BaseDirectory;
         var candidate = Path.Combine(baseDir, fileName);
         return File.Exists(candidate) ? candidate : null;

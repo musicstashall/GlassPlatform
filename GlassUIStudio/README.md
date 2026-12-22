@@ -76,8 +76,9 @@ hooks with the caller module.
   to APIs with a real IAT Root slot (`FillRect`, `PatBlt`, `ExtTextOutW`,
   `DrawTextW`, `DrawTextExW`, `TextOutW`).
 - **Bitness isolation** — Studio x64 works only with x64 target processes and
-  injects only `GlassUIStudio.Probe.x64.dll`; Studio x86 works only with x86
-  targets and injects only `GlassUIStudio.Probe.x86.dll`. Probe hit-testing
+  injects only `GlassUIStudio.Probe.dll` from its own architecture folder;
+  Studio x86 works only with x86 targets and injects only `GlassUIStudio.Probe.dll`
+  from the x86 folder. Probe hit-testing
   rejects targets of the other architecture, and `ProbeTraceClient` refuses a
   mismatched trace request. When the Aim cursor enters a window of the other
   bitness, Studio shows a warning `InfoBar` in the main window, clears any
@@ -132,7 +133,8 @@ hooks with the caller module.
   classes are report-only. Temp previews attach even in `PopupOnly` mode;
   permanent patches still require `Full`.
 - **Probe agent (Detours)** — `GlassUIStudio.Probe/ProbeAgent.cpp` builds
-  `GlassUIStudio.Probe.x64.dll`; Studio injects it via `LoadLibraryW` remote
+  `GlassUIStudio.Probe.dll` (one name for both architectures, separate output
+  folders); Studio injects it via `LoadLibraryW` remote
   thread and talks over a per-PID named pipe. The agent installs Detours on
   `BeginPaint/EndPaint/GetDC/ReleaseDC` (HDC→HWND context) and the six catalog
   APIs, forces `RedrawWindow` for the target HWND, aggregates calls by API +
@@ -225,7 +227,7 @@ opening the UI.
    open the popup, then click the HUD grip or press the hotkey to return to Aim.
    A wrong-bitness target shows the warning InfoBar and the prohibition cursor.
 3. In the inspector open **API trace (probe agent)**, press **Collect API trace**.
-   Studio injects `GlassUIStudio.Probe.<arch>.dll`, the agent forces a repaint
+   Studio injects `GlassUIStudio.Probe.dll`, the agent forces a repaint
    of the locked HWND and returns grouped calls (`API`, caller module, count,
    sample arguments).
 4. Tick the needed rows (for example `gdi32!ExtTextOutW`, `user32!DrawTextW`,
