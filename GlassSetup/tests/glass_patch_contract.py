@@ -317,12 +317,15 @@ for token in [
     "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
     "GlassPatchSessionCmdStartTrace", "GlassPatchSessionCmdStopTrace",
     "GlassPatchSessionTraceEntry", "patchJsonUtf8", "traceEnabled",
+    "GlassPatchSessionStatusPending", "kGlassPatchSessionErrRequiresRestart",
+    "kGlassPatchSessionErrNotAttached", "previewKind",
+    "GlassPatchTraceDrawThemeBackground", "GlassPatchTraceDrawThemeBackgroundEx",
 ]:
     assert token in session_h, token
 # Порядок полей секции стабилен (офсеты C# ниже сверяются с ним).
 session_region = session_h[session_h.index("struct GlassPatchSession\n"):]
 session_fields = ["DWORD version", "DWORD command", "DWORD status", "DWORD errorCode",
-                  "DWORD targetPid", "DWORD reserved0", "UINT64 targetHwnd",
+                  "DWORD targetPid", "DWORD previewKind", "UINT64 targetHwnd",
                   "UINT64 heartbeatTick64", "DWORD patchJsonBytes", "DWORD traceEnabled",
                   "DWORD traceHead", "DWORD traceCount", "errorText[128]",
                   "patchJsonUtf8[", "trace[kGlassPatchSessionTraceCapacity]"]
@@ -341,7 +344,9 @@ for token in [
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
     "TraceEntrySize = 32", "TraceCapacity = 512",
-    "CreateFileMappingW", "FindWindowExW", "WndCompat.ControlWindow",
+    "CreateFileMappingW",
+    "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
+    "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
     "WM_GLASS_PATCH_SESSION = 0x8000 + 0xE11", "A;;GA;;;EU",  # placeholder replaced below
 ]:
     if token == "A;;GA;;;EU":
@@ -349,7 +354,23 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 
+# Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
+# прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
+launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
+assert "public static IntPtr FindControlWindow(uint pid)" in launcher_cs
+assert "FindWindowExW(HWND_MESSAGE" in launcher_cs and "WndCompat.ControlWindow" in launcher_cs
+state_query = (root / "GlassUIStudio/Services/ProcessStateQuery.cs").read_text(encoding="utf-8")
+assert "PlatformLauncher.FindControlWindow(pid)" in state_query
+assert "EnumWindows(" not in state_query  # вызовов не осталось (слово в комменте допустимо)
+
 assert "HandleSessionMessage" in registry and "ProcessSessionHeartbeat" in registry
+# Stage 2: терминальный исход предпросмотра пишет обработчик переподключения
+# на потоке-владельце (Pending до него); runtime применяется только там.
+assert "ReportPreviewOutcome" in registry
+assert "GlassPatchSessionStatusPending" in registry
+assert "WndCompat_TryGetAcceptedPreview" in registry
+assert "DetachPaintTrace" in registry  # GlassPaintTraceDetachAll на StopTrace/таймауте
+assert "SessionAlive" in registry  # temp снапшота без живой сессии не применяется
 assert "g_previewHwnd == hwnd" in registry  # preview привязан к конкретному HWND
 assert "GlassPaintTraceEnsureSession" in registry  # новый экспорт GlassCore через GetProcAddress
 assert "WM_GLASS_FORCE_REATTACH" in registry
@@ -357,6 +378,7 @@ control_reattach = (root / "WndCompat/Tracker/ControlReattach.cpp").read_text(en
 assert "ForceReattach" in control_reattach
 win_event = (root / "WndCompat/Tracker/WinEventHandler.cpp").read_text(encoding="utf-8")
 assert "WM_GLASS_FORCE_REATTACH" in win_event and "ForceReattach" in win_event
+assert "ReportPreviewOutcome" in win_event  # исход — после ForceReattach на потоке-владельце
 wnd_compat = (root / "WndCompat/WndCompat.cpp").read_text(encoding="utf-8")
 assert "WM_GLASS_PATCH_SESSION" in wnd_compat and "kGlassPatchSessionTimerId" in wnd_compat
 
@@ -396,18 +418,23 @@ assert "classifyResult.fromPatch ||" in win_event and "fromPatch ||" in win_even
 
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 for token in ["DetourAttach", "MyBeginPaint", "MyGetDC", "MyExtTextOutW", "MyBitBlt",
-              "GlassPatchTraceDrawThemeTextEx", "traceHead", "g_inRecord"]:
+              "GlassPatchTraceDrawThemeTextEx", "traceHead", "g_inRecord",
+              "MyDrawThemeBackground", "MyDrawThemeBackgroundEx", "g_inHook", "HookScope"]:
     assert token in paint_trace, token
 exports_cpp = (root / "GlassCore/src/Core/Exports.cpp").read_text(encoding="utf-8")
 glass_def = (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
 assert "GlassPaintTraceEnsureSession" in exports_cpp and "GlassPaintTraceEnsureSession" in glass_def
-assert "ResolvePreviewHooks" in patch_hooks and "SessionTargetHwnd" in patch_hooks
+assert "ResolvePreviewHooks" in patch_hooks and "WndCompat_TryGetAcceptedPreview" in patch_hooks
+assert "SessionTargetHwnd" not in patch_hooks  # превью-JSON только из принятого состояния WndCompat
 
 main_cs = (root / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
 auto_click = main_cs[main_cs.index("AutoPreview_Click"):]
 assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.SaveTemp"), \
     "session preview must be tried before temp file"
-assert "_sessionPreview.ClearPreview()" in main_cs  # Discard temp снимает сессию
+assert "_sessionPreview.ClearPreviewAsync()" in main_cs  # Discard temp снимает сессию
+# Stage 2: «Авто» — только для Unknown; ручное правило с хуками не затирается молча.
+assert 'kind != "Unknown"' in main_cs
+assert "Auto_ConfirmReplaceTitle" in main_cs
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.

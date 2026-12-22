@@ -21,6 +21,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffStatus = 8;
     private const int OffErrorCode = 12;
     private const int OffTargetPid = 16;
+    private const int OffPreviewKind = 20;
     private const int OffTargetHwnd = 24;
     private const int OffHeartbeat = 32;
     private const int OffPatchJsonBytes = 40;
@@ -44,27 +45,10 @@ public sealed class PatchSessionClient : IDisposable
     private const uint StatusIdle = 0;
     private const uint StatusOk = 1;
     private const uint StatusError = 2;
+    private const uint StatusPending = 3;
+    private const int ErrRequiresRestart = 1; // зеркало kGlassPatchSessionErrRequiresRestart
 
     private const uint WM_GLASS_PATCH_SESSION = 0x8000 + 0xE11;
-    private const string ControlClassName = "WndCompat.ControlWindow";
-    private static readonly IntPtr HWND_MESSAGE = new(-3);
-
-    // Диагностика: синхронные записи шагов сессии в файл (последняя строка перед
-    // крашем указывает шаг). Убрать после локализации падения на Auto preview.
-    private static void Breadcrumb(string step)
-    {
-        StudioLog.Info("[session] " + step);
-        try
-        {
-            File.AppendAllText(
-                Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
-                $"{DateTime.UtcNow:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] {step}\n");
-        }
-        catch
-        {
-            // диагностика не должна влиять на работу
-        }
-    }
 
     // Имена API в каталожной форме "модуль!Имя" (как Probe-трасса): каталог и
     // вердикт Auto считают группы по этим строкам.
@@ -76,6 +60,7 @@ public sealed class PatchSessionClient : IDisposable
         "gdi32!BitBlt", "gdi32!StretchBlt", "msimg32!AlphaBlend", "msimg32!TransparentBlt",
         "gdi32!StretchDIBits", "user32!DrawFrameControl", "user32!DrawEdge",
         "user32!DrawIconEx", "msimg32!GradientFill",
+        "uxtheme!DrawThemeBackground", "uxtheme!DrawThemeBackgroundEx",
     };
 
     private readonly uint _pid;
@@ -89,9 +74,7 @@ public sealed class PatchSessionClient : IDisposable
     {
         _pid = targetPid;
         var name = $"Local\\GlassPlatform.PatchSession.{targetPid}";
-        Breadcrumb($"ctor pid={targetPid} begin");
         var (attributes, descriptor) = BuildSecurityAttributes();
-        Breadcrumb($"ctor security attrs=0x{attributes.ToInt64():X} desc=0x{descriptor.ToInt64():X}");
         try
         {
             _mapping = NativeMethods.CreateFileMappingW(
@@ -107,10 +90,8 @@ public sealed class PatchSessionClient : IDisposable
         if (_mapping == IntPtr.Zero)
             throw new InvalidOperationException(
                 $"CreateFileMapping(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
-        Breadcrumb($"ctor mapping=0x{_mapping.ToInt64():X}");
         _view = NativeMethods.MapViewOfFile(_mapping, NativeMethods.FILE_MAP_ALL_ACCESS, 0, 0,
             (UIntPtr)SectionSize);
-        Breadcrumb($"ctor view=0x{_view.ToInt64():X}");
         if (_view == IntPtr.Zero)
         {
             NativeMethods.CloseHandle(_mapping);
@@ -118,14 +99,10 @@ public sealed class PatchSessionClient : IDisposable
                 $"MapViewOfFile(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
         }
         WriteInt32(OffVersion, (int)Version);
-        Breadcrumb("ctor wrote version");
         WriteInt32(OffTargetPid, (int)targetPid);
-        Breadcrumb("ctor wrote pid");
         WriteInt32(OffCommand, (int)CmdNone);
         WriteInt32(OffStatus, (int)StatusIdle);
-        Breadcrumb("ctor wrote cmd/status");
         TouchHeartbeat();
-        Breadcrumb("ctor init done");
     }
 
     // DACL: текущий пользователь + AppContainer (AU в SDDL). При неудаче — IntPtr.Zero
@@ -203,41 +180,47 @@ public sealed class PatchSessionClient : IDisposable
         }
     }
 
-    public bool TryApplyPreview(IntPtr hwnd, GlassPatchDocument doc, out string error)
+    // Исход предпросмотра: Connected — платформа подтвердила подключение окна
+    // (PreviewKind — GlassControlKind, 0 — подключено без маркера); Error —
+    // текст причины из секции; RequiresRestart — прежний kind окна не имеет
+    // полного detach, нужен перезапуск приложения.
+    public readonly record struct PreviewOutcome(bool Connected, uint PreviewKind, bool RequiresRestart, string Error);
+
+    public Task<PreviewOutcome> ApplyPreviewAsync(IntPtr hwnd, GlassPatchDocument doc)
     {
-        error = "";
-        Breadcrumb("apply begin");
-        var control = FindControlWindow(_pid);
-        Breadcrumb($"apply control=0x{control.ToInt64():X}");
-        if (control == IntPtr.Zero)
+        return Task.Run(() =>
         {
-            error = "WndCompat control window not found (platform not injected or PopupOnly without it)";
-            return false;
-        }
-        Breadcrumb("apply serialize begin");
-        var json = Encoding.UTF8.GetBytes(GlassPatchCodec.Serialize(doc));
-        if (json.Length == 0 || json.Length > JsonBufferBytes)
-        {
-            error = $"patch JSON is {json.Length} bytes (buffer {JsonBufferBytes})";
-            return false;
-        }
-        Breadcrumb($"apply: copy json {json.Length}B to view+{OffPatchJson}");
-        Marshal.Copy(json, 0, IntPtr.Add(_view, OffPatchJson), json.Length);
-        WriteInt64(OffTargetHwnd, hwnd.ToInt64());
-        WriteInt32(OffPatchJsonBytes, json.Length);
-        WriteInt32(OffTraceEnabled, 0);
-        return SendCommand(control, CmdApplyPreview, out error);
+            var json = Encoding.UTF8.GetBytes(GlassPatchCodec.Serialize(doc));
+            if (json.Length == 0 || json.Length > JsonBufferBytes)
+            {
+                return new PreviewOutcome(false, 0, false,
+                    $"patch JSON is {json.Length} bytes (buffer {JsonBufferBytes})");
+            }
+            Marshal.Copy(json, 0, IntPtr.Add(_view, OffPatchJson), json.Length);
+            WriteInt64(OffTargetHwnd, hwnd.ToInt64());
+            WriteInt32(OffPatchJsonBytes, json.Length);
+            WriteInt32(OffTraceEnabled, 0);
+            return SendPreviewCommand(CmdApplyPreview);
+        });
     }
 
-    public uint TargetPid => _pid;
+    public Task<PreviewOutcome> ClearPreviewAsync() => Task.Run(() => SendPreviewCommand(CmdClearPreview));
 
-    // Только цель трассы в секции: превью патча при этом не применяется.
-    // PaintTrace читает targetHwnd/traceEnabled напрямую из секции.
-    public void SetTraceTarget(IntPtr hwnd)
+    private PreviewOutcome SendPreviewCommand(uint command)
     {
-        WriteInt64(OffTargetHwnd, hwnd.ToInt64());
-        WriteInt32(OffTraceEnabled, 0);
+        if (SendCommandCore(command, 5000, out var error, out var code, out var kind))
+            return new PreviewOutcome(true, kind, false, "");
+        return new PreviewOutcome(false, 0, code == ErrRequiresRestart, error);
     }
+
+    public Task<(bool Ok, string Error)> StartTraceAsync() =>
+        Task.Run(() =>
+        {
+            var ok = TryStartTrace(out var error);
+            return (ok, error);
+        });
+
+    public Task StopTraceAsync() => Task.Run(StopTrace);
 
     public bool TryStartTrace(out string error)
     {
@@ -251,24 +234,12 @@ public sealed class PatchSessionClient : IDisposable
         // Сброс кольца до старта: детуры ещё выключены (traceEnabled=0).
         WriteInt32(OffTraceHead, 0);
         WriteInt32(OffTraceCount, 0);
-        return SendCommand(control, CmdStartTrace, out error);
+        return SendCommand(CmdStartTrace, out error);
     }
 
-    public void StopTrace()
-    {
-        var control = FindControlWindow(_pid);
-        if (control == IntPtr.Zero)
-            return;
-        SendCommand(control, CmdStopTrace, out _);
-    }
+    public void StopTrace() => SendCommand(CmdStopTrace, out _);
 
-    public void ClearPreview()
-    {
-        var control = FindControlWindow(_pid);
-        if (control == IntPtr.Zero)
-            return;
-        SendCommand(control, CmdClearPreview, out _);
-    }
+    public void ClearPreview() => SendCommand(CmdClearPreview, out _);
 
     // Группы по API в порядке первого появления (как ProbeTrace: Api/Count/Sample).
     // Caller кольцом не записывается (этап 2), помечается "session".
@@ -281,6 +252,7 @@ public sealed class PatchSessionClient : IDisposable
         var order = new List<uint>();
         var counts = new Dictionary<uint, int>();
         var samples = new Dictionary<uint, string>();
+        var handled = new Dictionary<uint, bool>();
         for (var i = start; i < total; i++)
         {
             var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
@@ -295,49 +267,71 @@ public sealed class PatchSessionClient : IDisposable
                 samples[apiId] = $"tid={threadId} tick={tick}";
             }
             counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
+            if ((ReadInt32At(IntPtr.Add(entry, 28)) & 1) != 0)
+                handled[apiId] = true;
         }
         var result = new List<TraceEventInfo>(order.Count);
         foreach (var apiId in order)
         {
             result.Add(new TraceEventInfo(TraceApiNames[apiId], "session",
-                counts[apiId], samples[apiId]));
+                counts[apiId], samples[apiId], handled.GetValueOrDefault(apiId)));
         }
         return result;
     }
 
-    private bool SendCommand(IntPtr control, uint command, out string error)
+    // Синхронное ядро отправки: пишет команду, постит в control-окно, ждёт
+    // терминальный статус (Ok/Error); Pending означает, что финал напишет
+    // обработчик переподключения на потоке-владельце окна. Вызывать НЕ с
+    // UI-потока (ожидание до timeoutMs) — публичные async-обёртки рядом.
+    private bool SendCommandCore(uint command, int timeoutMs, out string error, out int errorCode, out uint previewKind)
     {
         error = "";
+        errorCode = 0;
+        previewKind = 0;
+        var control = FindControlWindow(_pid);
+        if (control == IntPtr.Zero)
+        {
+            error = "WndCompat control window not found";
+            errorCode = -1;
+            return false;
+        }
         TouchHeartbeat();
         WriteInt32(OffStatus, (int)StatusIdle);
         WriteInt32(OffErrorCode, 0);
         WriteInt32(OffCommand, (int)command);
-        Breadcrumb($"send cmd={command} to 0x{control.ToInt64():X}");
         if (!NativeMethods.PostMessageW(control, WM_GLASS_PATCH_SESSION, IntPtr.Zero, IntPtr.Zero))
         {
             error = $"PostMessage(WM_GLASS_PATCH_SESSION) failed: {Marshal.GetLastWin32Error()}";
+            errorCode = -1;
             return false;
         }
         EnsureHeartbeatLoop();
-        for (var waited = 0; waited < 2000; waited += 20)
+        for (var waited = 0; waited < timeoutMs; waited += 20)
         {
             var status = (uint)ReadInt32(OffStatus);
             if (status == StatusOk)
+            {
+                previewKind = (uint)ReadInt32(OffPreviewKind);
                 return true;
+            }
             if (status == StatusError)
             {
-                var code = ReadInt32(OffErrorCode);
+                errorCode = ReadInt32(OffErrorCode);
                 var text = ReadErrorText();
                 error = string.IsNullOrEmpty(text)
-                    ? $"platform rejected command {command} (error {code})"
+                    ? $"platform rejected command {command} (error {errorCode})"
                     : text;
                 return false;
             }
-            System.Threading.Thread.Sleep(20);
+            Thread.Sleep(20);
         }
-        error = $"no response from platform for command {command} within 2s";
+        error = $"no response from platform for command {command} within {timeoutMs}ms";
+        errorCode = -1;
         return false;
     }
+
+    private bool SendCommand(uint command, out string error) =>
+        SendCommandCore(command, 2000, out error, out _, out _);
 
     private string ReadErrorText()
     {
@@ -386,24 +380,9 @@ public sealed class PatchSessionClient : IDisposable
         WriteInt64(OffHeartbeat, Environment.TickCount64);
     }
 
-    private static IntPtr FindControlWindow(uint pid)
-    {
-        var child = IntPtr.Zero;
-        while (true)
-        {
-            Breadcrumb($"find iter begin after=0x{child.ToInt64():X}");
-            child = NativeMethods.FindWindowExW(HWND_MESSAGE, child, ControlClassName, null);
-            if (child == IntPtr.Zero)
-            {
-                Breadcrumb("find iter done: none");
-                return IntPtr.Zero;
-            }
-            NativeMethods.GetWindowThreadProcessId(child, out var ownerPid);
-            Breadcrumb($"find candidate hwnd=0x{child.ToInt64():X} owner={ownerPid}");
-            if (ownerPid == pid)
-                return child;
-        }
-    }
+    // Единственный поиск control-окна — PlatformLauncher.FindControlWindow
+    // (окно с HWND_MESSAGE; EnumWindows его не видит).
+    private static IntPtr FindControlWindow(uint pid) => PlatformLauncher.FindControlWindow(pid);
 
     // Запись/чтение секции — Marshal.Copy + BitConverter (little-endian, Windows x86/x64).
     // Корень падений Auto preview был не в примитивах записи: представление секции

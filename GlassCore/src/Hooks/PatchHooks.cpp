@@ -642,11 +642,29 @@ namespace GlassCore::PatchHooks
         bool ResolvePreviewHooks(HWND hwnd, std::vector<ResolvedHook>& out, bool& matched)
         {
             matched = false;
-            if (PaintTrace::SessionTargetHwnd() != hwnd)
+            // Источник предпросмотра — принятое WndCompat состояние
+            // (WndCompat_TryGetAcceptedPreview), НЕ секция студии: секция —
+            // только транспорт команды; после отката/таймаута принятое
+            // состояние очищено реестром, и GlassCore не применит старое.
+            using PfnGetAcceptedPreview = BOOL(WINAPI*)(HWND, char*, DWORD, DWORD*);
+            static HMODULE s_compat = GetModuleHandleW(L"WndCompat.dll");
+            static PfnGetAcceptedPreview s_getAccepted = s_compat
+                ? reinterpret_cast<PfnGetAcceptedPreview>(
+                      GetProcAddress(s_compat, "WndCompat_TryGetAcceptedPreview"))
+                : nullptr;
+            if (!s_getAccepted)
                 return false;
-            DWORD jsonBytes = 0;
-            const char* jsonPtr = PaintTrace::SessionJsonUtf8(jsonBytes);
-            if (!jsonPtr || jsonBytes == 0)
+
+            thread_local std::string s_jsonBuffer;
+            DWORD required = 0;
+            (void)s_getAccepted(hwnd, nullptr, 0, &required); // FALSE + required (размер)
+            if (required == 0)
+                return false; // принятого превью для окна нет
+            s_jsonBuffer.resize(required);
+            if (!s_getAccepted(hwnd, s_jsonBuffer.data(),
+                               static_cast<DWORD>(s_jsonBuffer.size()), &required))
+                return false;
+            if (s_jsonBuffer.empty())
                 return false;
 
             static std::mutex s_previewMutex;
@@ -655,7 +673,7 @@ namespace GlassCore::PatchHooks
             static bool s_previewValid = false;
             static ULONGLONG s_previewTick = 0;
 
-            std::string json(jsonPtr, jsonBytes);
+            std::string json = s_jsonBuffer;
             GlassShared::GlassPatchDocument doc;
             {
                 std::lock_guard lock(s_previewMutex);

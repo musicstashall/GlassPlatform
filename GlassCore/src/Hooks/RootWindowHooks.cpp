@@ -1082,9 +1082,18 @@ namespace GlassCore::Root
             return;
         if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             GlassCore::ExplorerFrameControl::OnExplorerRootDetach(hRoot);
-        GlassCore::PatchHooks::UnregisterActive(hRoot);
-        auto lock = s_cacheLock.lock_exclusive();
-        s_rootCache.erase(hRoot);
+        bool hadCache = false;
+        {
+            auto lock = s_cacheLock.lock_exclusive();
+            hadCache = s_rootCache.erase(hRoot) != 0;
+        }
+        // Регистрацию активных патч-хуков снимаем только если detach закрывает
+        // ЖИВОЙ attach этого HWND. Безусловный UnregisterActive — гонка:
+        // повторный/stale detach (несколько хостов зовут detach при выгрузке)
+        // стёр бы регистрацию, которую свежий attach/runtime превью уже
+        // успел поставить для этого окна.
+        if (hadCache)
+            GlassCore::PatchHooks::UnregisterActive(hRoot);
     }
 
     // Аналог BWM WndList::IsDataAttach: окно тематизируется, только если attach'нуто.

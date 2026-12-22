@@ -24,6 +24,11 @@ namespace WndCompat::GlassPatchRegistry
     // дольше 3 с при активном preview/трассе — автооткат на обычную классификацию.
     void ProcessSessionHeartbeat();
 
+    // Исход переподключения превью (поток-владелец, после ForceReattach):
+    // фактический терминальный статус в секцию + paint-runtime при подключении.
+    // reattachResult — ControlReattach::ReattachResult как int.
+    void ReportPreviewOutcome(HWND hwnd, int reattachResult) noexcept;
+
     // Представление PatchSession для GlassCore PaintTrace (nullptr — сессии нет).
     [[nodiscard]] void* EnsureSessionView() noexcept;
 

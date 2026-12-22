@@ -114,18 +114,23 @@ public static class PlatformLauncher
         }
     }
 
-    // Платформа подключена к процессу, если у него есть control-окно WndCompat.
-    public static bool HasControlWindow(uint pid)
+    // Единственный поиск control-окна платформы: окно создано с HWND_MESSAGE,
+    // и EnumWindows его НЕ перечисляет (прежний поиск через EnumWindows в
+    // ProcessStateQuery всегда возвращал «не подключено»).
+    public static IntPtr FindControlWindow(uint pid)
     {
         var child = IntPtr.Zero;
         while (true)
         {
             child = NativeMethods.FindWindowExW(HWND_MESSAGE, child, ControlClassName, null);
             if (child == IntPtr.Zero)
-                return false;
+                return IntPtr.Zero;
             NativeMethods.GetWindowThreadProcessId(child, out var ownerPid);
             if (ownerPid == pid)
-                return true;
+                return child;
         }
     }
+
+    // Платформа подключена к процессу, если у него есть control-окно WndCompat.
+    public static bool HasControlWindow(uint pid) => FindControlWindow(pid) != IntPtr.Zero;
 }

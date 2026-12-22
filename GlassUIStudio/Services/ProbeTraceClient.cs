@@ -9,7 +9,7 @@ using GlassUIStudio.Models;
 
 namespace GlassUIStudio.Services;
 
-public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample);
+public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
@@ -21,6 +21,8 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public string Sample { get; set; } = "";
     public string? Mode { get; set; }
     public bool Supported { get; set; } = true;
+    public bool HandledByPlatform { get; set; }
+    public bool IsService { get; set; }
 
     public bool Selected
     {
@@ -44,7 +46,13 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             var text = IsBackground
                 ? $"{Caller} ×{Count} [{Mode ?? "opaqueBlack"}] · {Sample}"
                 : $"{Caller} ×{Count} · {Sample}";
-            return Supported ? text : text + StudioResources.Get("Trace_UnsupportedSuffix");
+            if (HandledByPlatform)
+                text += StudioResources.Get("Trace_HandledSuffix");
+            if (!Supported)
+                text += StudioResources.Get("Trace_UnsupportedSuffix");
+            else if (IsService)
+                text += StudioResources.Get("Trace_ServiceSuffix");
+            return text;
         }
     }
 

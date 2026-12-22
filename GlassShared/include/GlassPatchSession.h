@@ -34,7 +34,14 @@ namespace GlassShared
         GlassPatchSessionStatusIdle = 0,  // команда ещё не выполнена/не принята
         GlassPatchSessionStatusOk = 1,
         GlassPatchSessionStatusError = 2,
+        // Команда принята; финальный исход напишет обработчик переподключения
+        // на потоке-владельце (ReportPreviewOutcome). Студия ждёт терминальный.
+        GlassPatchSessionStatusPending = 3,
     };
+
+    // Коды исхода при status=Error (поле errorCode):
+    inline constexpr DWORD kGlassPatchSessionErrRequiresRestart = 1; // прежний kind без полного detach
+    inline constexpr DWORD kGlassPatchSessionErrNotAttached = 2;     // платформа окно не подключила
 
     // Идентификаторы API трассы (кольцо). Порядок стабилен между процессами.
     enum GlassPatchTraceApi : DWORD
@@ -61,6 +68,8 @@ namespace GlassShared
         GlassPatchTraceDrawEdge,
         GlassPatchTraceDrawIconEx,
         GlassPatchTraceGradientFill,
+        GlassPatchTraceDrawThemeBackground,
+        GlassPatchTraceDrawThemeBackgroundEx,
     };
 
     // Одна запись трассы: ровно 32 байта при любой разрядности.
@@ -71,7 +80,7 @@ namespace GlassShared
         UINT64 hwnd = 0;
         UINT64 tick64 = 0;
         DWORD reserved0 = 0;
-        DWORD reserved1 = 0;
+        DWORD reserved1 = 0; // bit0: вызов обработан штатным путём платформы (PaintTrace, этап 2)
     };
 
     struct GlassPatchSession
@@ -81,7 +90,7 @@ namespace GlassShared
         DWORD status = 0;                            // out: GlassPatchSessionStatus
         DWORD errorCode = 0;                         // out: код ошибки платформы
         DWORD targetPid = 0;                         // in: процесс-владелец секции
-        DWORD reserved0 = 0;
+        DWORD previewKind = 0;                       // out: GlassControlKind подключённого превью-окна (0 — нет/неизвестно)
         UINT64 targetHwnd = 0;                       // in: HWND предпросмотра/трассы
         UINT64 heartbeatTick64 = 0;                  // in: GetTickCount64 студии (обновлять >= 1/с)
         DWORD patchJsonBytes = 0;                    // in: байтов JSON в patchJsonUtf8

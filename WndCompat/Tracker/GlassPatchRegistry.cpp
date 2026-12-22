@@ -11,6 +11,8 @@
 #include "BackdropPolicyRescan.h"
 #include "WindowClassUtils.h"
 #include "WinEventHandler.h"
+#include "ControlReattach.h"
+#include <GlassControlKind.h>
 #include "WndCompat.h"
 
 #include <algorithm>
@@ -424,6 +426,22 @@ namespace WndCompat::GlassPatchRegistry
         // стартует при первом открытии вида (или при оживлении командой
         // студии), останавливается при закрытии сессии. Представление НЕ
         // отменяем: горячий путь классификации может держать указатель.
+        // Жива ли сессия студии прямо сейчас: вид открыт и heartbeat свежий.
+        // Используется guard'ом temp-правил файлового снапшота.
+        bool SessionAlive()
+        {
+            const auto* session = g_sessionView;
+            if (!session)
+                return false;
+            const ULONGLONG heartbeat = session->heartbeatTick64;
+            const ULONGLONG lastSeen = heartbeat != 0 ? heartbeat : g_sessionOpenedTick;
+            if (lastSeen == 0)
+                return false;
+            const ULONGLONG now = GetTickCount64();
+            return now >= lastSeen &&
+                   now - lastSeen <= GlassShared::kGlassPatchSessionHeartbeatTimeoutMs;
+        }
+
         void EnsureSessionTimer()
         {
             if (g_sessionTimerRunning)
@@ -505,11 +523,20 @@ namespace WndCompat::GlassPatchRegistry
                 g_previewJsonUtf8 = json;
             }
             // Поток-владелец окна: откат по записи + CREATE с preview-классификацией.
-            PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
-            // Этап 4: paint-рантайм патча (хуки по caller-модулям), best effort —
-            // Auto с пустыми hooks здесь штатно получает false.
-            ApplyPaintRuntime(hwnd);
-            return true;
+            // Без GetMsg-хука на потоке окна сообщение уйдёт в WndProc приложения.
+            // Paint-runtime применяется ПОЗЖЕ, в ReportPreviewOutcome на потоке-
+            // владельце: detach внутри ForceReattach иначе сотрёт только что
+            // зарегистрированные активные хуки.
+            EnsureGetMsgHookForHwnd(hwnd);
+            if (!PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0))
+            {
+                std::lock_guard lock(g_previewMutex);
+                g_previewSnapshot.reset();
+                g_previewHwnd = nullptr;
+                g_previewJsonUtf8.clear();
+                return false;
+            }
+            return true; // финал — терминальный статус из ReportPreviewOutcome
         }
 
         // GlassCore PaintTrace: новый экспорт через GetProcAddress (этап 2).
@@ -530,6 +557,26 @@ namespace WndCompat::GlassPatchRegistry
             __except (EXCEPTION_EXECUTE_HANDLER)
             {
                 return false;
+            }
+        }
+
+        // Снятие PaintTrace (хуки, дренаж активных вызовов, закрытие вида
+        // секции — внутри GlassCore): StopTrace и закрытие сессии по таймауту.
+        void DetachPaintTrace()
+        {
+            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
+            if (!hCore)
+                return;
+            using PfnDetach = void(WINAPI*)();
+            auto pfn = reinterpret_cast<PfnDetach>(GetProcAddress(hCore, "GlassPaintTraceDetachAll"));
+            if (!pfn)
+                return;
+            __try
+            {
+                pfn();
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
             }
         }
 
@@ -572,7 +619,10 @@ namespace WndCompat::GlassPatchRegistry
             }
         }
 
-        void ClearPreview()
+        // Откат предпросмотра. Возвращает: 0 — активного превью не было,
+        // 1 — откат уйдёт на поток-владелец (финал — ReportPreviewOutcome),
+        // 2 — превью было, но PostMessage не прошёл (сообщение потеряно).
+        int ClearPreview()
         {
             HWND hwnd = nullptr;
             {
@@ -582,11 +632,20 @@ namespace WndCompat::GlassPatchRegistry
                 g_previewHwnd = nullptr;
                 g_previewJsonUtf8.clear();
             }
-            if (hwnd && IsWindow(hwnd))
+            // Источник предпросмотра для GlassCore — принятое состояние выше
+            // (WndCompat_TryGetAcceptedPreview), но поля секции тоже чистим:
+            // PaintTrace читает targetHwnd как цель трассы, patchJsonBytes —
+            // перенесённый JSON не должен пережить откат.
+            if (auto* session = g_sessionView)
             {
-                ReleasePaintRuntime(hwnd);
-                PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
+                session->targetHwnd = 0;
+                session->patchJsonBytes = 0;
             }
+            if (!hwnd || !IsWindow(hwnd))
+                return 0;
+            ReleasePaintRuntime(hwnd);
+            EnsureGetMsgHookForHwnd(hwnd);
+            return PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0) ? 1 : 2;
         }
 
         ProcessInfo LookupInfo(DWORD pid, bool needSha)
@@ -983,15 +1042,27 @@ namespace WndCompat::GlassPatchRegistry
         auto* session = g_sessionView;
         const DWORD command = session->command;
         bool ok = false;
+        bool pending = false; // терминальный статус напишет ReportPreviewOutcome
         DWORD errorCode = ERROR_INVALID_DATA;
         switch (command)
         {
         case GlassShared::GlassPatchSessionCmdApplyPreview:
             ok = ApplyPreviewFromSession(session);
+            pending = ok;
             break;
         case GlassShared::GlassPatchSessionCmdClearPreview:
-            ClearPreview();
-            ok = true;
+            switch (ClearPreview())
+            {
+            case 1:
+                pending = true; // исход — на потоке-владельце
+                break;
+            case 2:
+                errorCode = ERROR_INVALID_HANDLE;
+                break;
+            default:
+                ok = true; // активного превью не было — откатывать нечего
+                break;
+            }
             break;
         case GlassShared::GlassPatchSessionCmdStartTrace:
             ok = EnablePaintTrace();
@@ -1000,17 +1071,71 @@ namespace WndCompat::GlassPatchRegistry
             break;
         case GlassShared::GlassPatchSessionCmdStopTrace:
             session->traceEnabled = 0;
+            DetachPaintTrace();
             ok = true;
             break;
         default:
             break;
         }
         session->command = GlassShared::GlassPatchSessionCmdNone;
-        if (ok)
+        if (pending)
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusPending, 0, L"");
+        else if (ok)
             SessionSetStatus(GlassShared::GlassPatchSessionStatusOk, 0, L"");
         else
             SessionSetStatus(GlassShared::GlassPatchSessionStatusError, errorCode,
                              L"PatchSession command rejected");
+    }
+
+    // Исход переподключения предпросмотра (вызывается из GetMsgHook-обработчика
+    // WM_GLASS_FORCE_REATTACH на потоке-владельце, ПОСЛЕ ForceReattach): пишет
+    // фактический терминальный статус в секцию. reattachResult — значения
+    // ControlReattach::ReattachResult как int (3 = RequiresRestart).
+    void ReportPreviewOutcome(HWND hwnd, int reattachResult) noexcept
+    {
+        if (!hwnd)
+            return;
+        auto* session = g_sessionView;
+        if (!session)
+            return;
+
+        bool previewActive = false;
+        {
+            std::lock_guard lock(g_previewMutex);
+            previewActive = g_previewHwnd == hwnd && g_previewSnapshot != nullptr;
+        }
+
+        if (reattachResult == 3)
+        {
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusError,
+                             GlassShared::kGlassPatchSessionErrRequiresRestart,
+                             L"preview reattach requires app restart");
+            return;
+        }
+
+        const GlassShared::GlassControlKind kind = GlassShared::GlassGetWindowKind(hwnd);
+        session->previewKind = static_cast<DWORD>(kind);
+        // Факт подключения — по состоянию после CREATE, а не по enum-результату
+        // (ForceReattach возвращает NotAttached и при успешном CREATE без записи).
+        const bool connected = kind != GlassShared::GlassControlKind::None ||
+                               HasRecordedAttachment(hwnd);
+        if (!previewActive)
+        {
+            // Откат предпросмотра завершён.
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusOk, 0, L"");
+            return;
+        }
+        if (!connected)
+        {
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusError,
+                             GlassShared::kGlassPatchSessionErrNotAttached,
+                             L"preview window not attached by platform");
+            return;
+        }
+        // Paint-runtime — здесь, на потоке-владельце и ПОСЛЕ переподключения:
+        // detach внутри ForceReattach уже завершён и не сотрёт регистрацию.
+        ApplyPaintRuntime(hwnd);
+        SessionSetStatus(GlassShared::GlassPatchSessionStatusOk, 0, L"");
     }
 
     void ProcessSessionHeartbeat()
@@ -1031,6 +1156,7 @@ namespace WndCompat::GlassPatchRegistry
         // студии через HandleSessionMessage).
         ClearPreview();
         session->traceEnabled = 0;
+        DetachPaintTrace();
         CloseSessionView();
     }
 
@@ -1061,6 +1187,25 @@ namespace WndCompat::GlassPatchRegistry
         {
             return false;
         }
+    }
+
+    // C ABI для GlassCore (PatchHooks): принятое WndCompat превью — единственный
+    // источник preview-хуков; секция студии — только транспорт команды.
+    // Протокол: сначала вызов с buffer=nullptr даёт requiredBytes; FALSE с
+    // ненулевым requiredBytes означает «буфер мал, повторите».
+    extern "C" __declspec(dllexport) BOOL WINAPI WndCompat_TryGetAcceptedPreview(
+        HWND hwnd, char* buffer, DWORD bufferBytes, DWORD* requiredBytes) noexcept
+    {
+        std::string json;
+        if (!TryGetPreviewJsonFor(hwnd, json))
+            return FALSE;
+        if (requiredBytes)
+            *requiredBytes = static_cast<DWORD>(json.size());
+        if (!buffer || bufferBytes < json.size())
+            return FALSE;
+        if (!json.empty())
+            std::memcpy(buffer, json.data(), json.size());
+        return TRUE;
     }
 
     namespace
@@ -1133,6 +1278,11 @@ namespace WndCompat::GlassPatchRegistry
             if (snapshot)
             for (const auto& e : snapshot->entries)
             {
+                // Temp-правила файлового снапшота действуют только при живой
+                // сессии студии: без неё они переживают закрытие студии и
+                // применяются ко всем окнам класса без владельца.
+                if (e.temp && !SessionAlive())
+                    continue;
                 if (!Matches(e, info, arch, raw, norm, hwnd))
                     continue;
                 if (e.score > bestScore)

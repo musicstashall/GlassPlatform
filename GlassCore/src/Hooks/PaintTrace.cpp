@@ -3,6 +3,7 @@
 #include <Hooks/PaintTrace.h>
 
 #include <GlassPatchSession.h>
+#include <GlassControlKind.h>
 
 #include <detours.h>
 #include <tlhelp32.h>
@@ -124,12 +125,17 @@ namespace GlassCore::PaintTrace
             entry.hwnd = reinterpret_cast<UINT64>(hwnd);
             entry.tick64 = GetTickCount64();
             entry.reserved0 = 0;
-            entry.reserved1 = 0;
+            // bit0: окно распознано/подключено штатным путём платформы
+            // (маркер GlassControlKind) — вердикт студии отличает его от
+            // «рисования мимо платформы» (GDI+/Direct2D/буферы).
+            entry.reserved1 = GlassShared::GlassGetWindowKind(hwnd) != GlassShared::GlassControlKind::None
+                                  ? 1u
+                                  : 0u;
             const LONG total = InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;
             // Диагностика первых записей: не чаще одного раза на API за процесс.
-            static volatile LONG g_firstLogged[21] = {};
-            if (apiId >= 1 && apiId <= 21 &&
+            static volatile LONG g_firstLogged[23] = {};
+            if (apiId >= 1 && apiId <= 23 &&
                 InterlockedCompareExchange(&g_firstLogged[apiId - 1], 1, 0) == 0)
             {
                 DebugLog(DBG_IMPORTANT,
@@ -173,6 +179,8 @@ namespace GlassCore::PaintTrace
         using PfnDrawEdge = decltype(&::DrawEdge);
         using PfnDrawIconEx = decltype(&::DrawIconEx);
         using PfnGradientFill = decltype(&::GradientFill);
+        using PfnDrawThemeBackground = decltype(&::DrawThemeBackground);
+        using PfnDrawThemeBackgroundEx = decltype(&::DrawThemeBackgroundEx);
 
         PfnBeginPaint g_origBeginPaint = nullptr;
         PfnEndPaint g_origEndPaint = nullptr;
@@ -195,11 +203,27 @@ namespace GlassCore::PaintTrace
         PfnDrawEdge g_origDrawEdge = nullptr;
         PfnDrawIconEx g_origDrawIconEx = nullptr;
         PfnGradientFill g_origGradientFill = nullptr;
+        PfnDrawThemeBackground g_origDrawThemeBackground = nullptr;
+        PfnDrawThemeBackgroundEx g_origDrawThemeBackgroundEx = nullptr;
 
-        bool g_attachedBits[21] = {};
+        bool g_attachedBits[23] = {};
+
+        // Число активных вызовов хуков на всех потоках. DetachAll ждёт нуля
+        // перед возвратом, чтобы вызывающий мог выгрузить GlassCore, не
+        // оставив исполняющийся код хуков в выгружаемом модуле.
+        volatile LONG g_inHook = 0;
+
+        struct HookScope
+        {
+            HookScope() noexcept { InterlockedIncrement(&g_inHook); }
+            ~HookScope() noexcept { InterlockedDecrement(&g_inHook); }
+            HookScope(const HookScope&) = delete;
+            HookScope& operator=(const HookScope&) = delete;
+        };
 
         HDC WINAPI MyBeginPaint(HWND hwnd, LPPAINTSTRUCT ps)
         {
+            HookScope hookScope;
             HDC hdc = g_origBeginPaint(hwnd, ps);
             if (hdc)
             {
@@ -219,6 +243,7 @@ namespace GlassCore::PaintTrace
 
         HDC WINAPI MyGetDC(HWND hwnd)
         {
+            HookScope hookScope;
             HDC hdc = g_origGetDC(hwnd);
             if (hdc && hwnd)
             {
@@ -230,6 +255,7 @@ namespace GlassCore::PaintTrace
 
         int WINAPI MyReleaseDC(HWND hwnd, HDC hdc)
         {
+            HookScope hookScope;
             Record(GlassPatchTraceReleaseDC, hwnd);
             PopDc(hdc);
             return g_origReleaseDC(hwnd, hdc);
@@ -238,12 +264,14 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyExtTextOutW(HDC hdc, int x, int y, UINT opt, const RECT* lpr,
                                   LPCWSTR s, UINT c, const INT* dx)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceExtTextOutW, hdc);
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
         int WINAPI MyDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rect, UINT format)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawTextW, hdc);
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
@@ -257,6 +285,7 @@ namespace GlassCore::PaintTrace
 
         BOOL WINAPI MyTextOutW(HDC hdc, int x, int y, LPCWSTR text, int count)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceTextOutW, hdc);
             return g_origTextOutW(hdc, x, y, text, count);
         }
@@ -269,6 +298,7 @@ namespace GlassCore::PaintTrace
 
         BOOL WINAPI MyPatBlt(HDC hdc, int x, int y, int w, int h, DWORD rop)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTracePatBlt, hdc);
             return g_origPatBlt(hdc, x, y, w, h, rop);
         }
@@ -277,18 +307,21 @@ namespace GlassCore::PaintTrace
                                          LPCWSTR text, int textLen, DWORD textFlags,
                                          LPRECT rect, const DTTOPTS* options)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc);
             return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 
         COLORREF WINAPI MySetBkColor(HDC hdc, COLORREF color)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceSetBkColor, hdc);
             return g_origSetBkColor(hdc, color);
         }
 
         BOOL WINAPI MyBitBlt(HDC hdc, int x, int y, int w, int h, HDC src, int sx, int sy, DWORD rop)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceBitBlt, hdc);
             return g_origBitBlt(hdc, x, y, w, h, src, sx, sy, rop);
         }
@@ -296,6 +329,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyStretchBlt(HDC hdc, int x, int y, int w, int h,
                                  HDC src, int sx, int sy, int sw, int sh, DWORD rop)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceStretchBlt, hdc);
             return g_origStretchBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, rop);
         }
@@ -310,6 +344,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyTransparentBlt(HDC hdc, int x, int y, int w, int h,
                                      HDC src, int sx, int sy, int sw, int sh, UINT colorKey)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceTransparentBlt, hdc);
             return g_origTransparentBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, colorKey);
         }
@@ -318,6 +353,7 @@ namespace GlassCore::PaintTrace
                                    int xSrc, int ySrc, int wSrc, int hSrc,
                                    const VOID* bits, const BITMAPINFO* info, UINT usage, DWORD rop)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceStretchDIBits, hdc);
             return g_origStretchDIBits(hdc, xDest, yDest, wDest, hDest,
                                        xSrc, ySrc, wSrc, hSrc, bits, info, usage, rop);
@@ -325,6 +361,7 @@ namespace GlassCore::PaintTrace
 
         BOOL WINAPI MyDrawFrameControl(HDC hdc, LPRECT rect, UINT type, UINT state)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawFrameControl, hdc);
             return g_origDrawFrameControl(hdc, rect, type, state);
         }
@@ -338,6 +375,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyDrawIconEx(HDC hdc, int x, int y, HICON icon, int w, int h,
                                  UINT step, HBRUSH brush, UINT flags)
         {
+            HookScope hookScope;
             RecordForDc(GlassPatchTraceDrawIconEx, hdc);
             return g_origDrawIconEx(hdc, x, y, icon, w, h, step, brush, flags);
         }
@@ -349,8 +387,25 @@ namespace GlassCore::PaintTrace
             return g_origGradientFill(hdc, vertices, count, mesh, meshCount, mode);
         }
 
+        HRESULT WINAPI MyDrawThemeBackground(HTHEME theme, HDC hdc, int partId, int stateId,
+                                             const RECT* rect, const RECT* clipRect)
+        {
+            HookScope hookScope;
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc);
+            return g_origDrawThemeBackground(theme, hdc, partId, stateId, rect, clipRect);
+        }
+
+        HRESULT WINAPI MyDrawThemeBackgroundEx(HTHEME theme, HDC hdc, int partId, int stateId,
+                                                const RECT* rect, const DTBGOPTS* options)
+        {
+            HookScope hookScope;
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc);
+            return g_origDrawThemeBackgroundEx(theme, hdc, partId, stateId, rect, options);
+        }
+
         [[nodiscard]] FARPROC Proc(HMODULE module, const char* name) noexcept
         {
+            HookScope hookScope;
             return module ? GetProcAddress(module, name) : nullptr;
         }
 
@@ -366,6 +421,7 @@ namespace GlassCore::PaintTrace
         template <typename Fn>
         AttachOutcome AttachOne(Fn*& original, Fn* detour) noexcept
         {
+            HookScope hookScope;
             if (!original)
                 return AttachOutcome::Absent;
             return DetourAttach(reinterpret_cast<PVOID*>(&original),
@@ -391,6 +447,7 @@ namespace GlassCore::PaintTrace
         // OpenThread/CloseHandle.
         bool UpdateAllThreads() noexcept
         {
+            HookScope hookScope;
             const DWORD selfId = GetCurrentThreadId();
             const DWORD selfPid = GetCurrentProcessId();
             DWORD threadIds[512]{};
@@ -431,6 +488,7 @@ namespace GlassCore::PaintTrace
 
         void AttachAll() noexcept
         {
+            HookScope hookScope;
             HMODULE user32 = GetModuleHandleW(L"user32.dll");
             HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
             HMODULE msimg32 = GetModuleHandleW(L"msimg32.dll");
@@ -459,6 +517,8 @@ namespace GlassCore::PaintTrace
             g_origDrawEdge = reinterpret_cast<PfnDrawEdge>(Proc(user32, "DrawEdge"));
             g_origDrawIconEx = reinterpret_cast<PfnDrawIconEx>(Proc(user32, "DrawIconEx"));
             g_origGradientFill = reinterpret_cast<PfnGradientFill>(Proc(msimg32, "GradientFill"));
+            g_origDrawThemeBackground = reinterpret_cast<PfnDrawThemeBackground>(Proc(uxtheme, "DrawThemeBackground"));
+            g_origDrawThemeBackgroundEx = reinterpret_cast<PfnDrawThemeBackgroundEx>(Proc(uxtheme, "DrawThemeBackgroundEx"));
 
             if (DetourTransactionBegin() != NO_ERROR)
             {
@@ -503,6 +563,8 @@ namespace GlassCore::PaintTrace
             tally(AttachOne(g_origDrawEdge, &MyDrawEdge));
             tally(AttachOne(g_origDrawIconEx, &MyDrawIconEx));
             tally(AttachOne(g_origGradientFill, &MyGradientFill));
+            tally(AttachOne(g_origDrawThemeBackground, &MyDrawThemeBackground));
+            tally(AttachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx));
 
             // Частичная установка запрещена: полуприменённая цепочка детуров
             // опаснее отсутствующей (см. падения целей). Откатываем всё.
@@ -529,12 +591,13 @@ namespace GlassCore::PaintTrace
                 for (bool bit : g_attachedBits)
                     if (bit)
                         ++attachedCount;
-                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/21", attachedCount);
+                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/23", attachedCount);
             }
         }
 
         void DetachAttached() noexcept
         {
+            HookScope hookScope;
             if (InterlockedExchange(&g_installed, 0) == 0)
                 return;
             if (DetourTransactionBegin() != NO_ERROR)
@@ -573,6 +636,8 @@ namespace GlassCore::PaintTrace
             if (g_attachedBits[18]) ok &= DetachOne(g_origDrawEdge, &MyDrawEdge);
             if (g_attachedBits[19]) ok &= DetachOne(g_origDrawIconEx, &MyDrawIconEx);
             if (g_attachedBits[20]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
+            if (g_attachedBits[21]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
+            if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
 
             if (!ok)
             {
@@ -591,12 +656,30 @@ namespace GlassCore::PaintTrace
             for (bool& bit : g_attachedBits)
                 bit = false;
         }
+
+        // Закрыть представление секции. Вызывать только после дренажа
+        // активных хуков: потоки внутри Record() читают g_view.
+        void CloseView() noexcept
+        {
+            if (g_view)
+            {
+                UnmapViewOfFile(g_view);
+                g_view = nullptr;
+            }
+            if (g_mapping)
+            {
+                CloseHandle(g_mapping);
+                g_mapping = nullptr;
+            }
+            InterlockedExchange64(&g_lastOpenTryTick, 0);
+        }
     }
 
     bool EnsureSession() noexcept
     {
         __try
         {
+            HookScope hookScope;
             if (!OpenViewIfNeeded(/*force*/ true))
                 return false;
 
@@ -616,6 +699,18 @@ namespace GlassCore::PaintTrace
     void DetachAll() noexcept
     {
         DetachAttached();
+        // Дождаться выхода активных вызовов хуков: после DetachAll вызывающий
+        // вправе выгрузить GlassCore (Engine shutdown) — исполняющегося кода
+        // хуков в выгружаемом модуле остаться не должно. Ожидание ограничено.
+        const ULONGLONG deadline = GetTickCount64() + 10000;
+        while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 &&
+               GetTickCount64() < deadline)
+        {
+            Sleep(1);
+        }
+        if (InterlockedCompareExchange(&g_inHook, 0, 0) != 0)
+            DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] detach drain timeout: hooks still active");
+        CloseView();
     }
 
     bool IsRecording() noexcept

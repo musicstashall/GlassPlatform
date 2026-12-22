@@ -87,6 +87,10 @@ public sealed partial class MainWindow : Window
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
         Closed += (_, _) =>
         {
+            // Temp предпросмотра не должен переживать студию: иначе платформа
+            // применит его при рескане в следующий запуск цели молча.
+            if (_doc is not null && PatchStore.HasTemp(_doc.Id))
+                PatchStore.DiscardTemp(_doc.Id, out _);
             _sessionPreview?.Dispose();
             _sessionPreview = null;
             _probe.Dispose();
@@ -824,7 +828,13 @@ public sealed partial class MainWindow : Window
                 action = "enableFull";
             }
         }
-        else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
+        else if (state.Has(ProcessStateInfo.FlagInBlockList))
+        {
+            // Платформа отказывает во внедрении этому exe (BlockList) —
+            // ни постоянный патч, ни предпросмотр не применятся.
+            text = F("Why_InBlockListFormat", info.ExeName);
+        }
+                else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
         {
             // Жёстко заблокированный класс: только отчёт, действия нет.
             text = F("Why_HardBlockedFormat", info.ClassName);
@@ -1206,6 +1216,8 @@ public sealed partial class MainWindow : Window
                     Sample = ev.Sample,
                     Mode = spec?.Role == "background" ? mode : null,
                     Supported = spec is not null,
+                    HandledByPlatform = ev.HandledByPlatform,
+                    IsService = IsServiceApi(ev.Api),
                     Selected = false,
                 });
             }
@@ -1251,7 +1263,8 @@ public sealed partial class MainWindow : Window
         try
         {
             session.SetTraceTarget(info.Hwnd);
-            if (!session.TryStartTrace(out var traceError))
+            var (traceStarted, traceError) = await session.StartTraceAsync();
+            if (!traceStarted)
             {
                 StudioLog.Warn("session trace start failed: " + traceError);
                 return null;
@@ -1261,7 +1274,7 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != info.Hwnd)
                 WindowProbe.Repaint(root);
             await Task.Delay(700);
-            session.StopTrace();
+            await session.StopTraceAsync();
             return session.ReadTrace();
         }
         finally
@@ -1314,6 +1327,40 @@ public sealed partial class MainWindow : Window
         UpdateTracePreview();
     }
 
+    // Служебные вызовы paint-цикла: ничего не рисуют, в вердикт «Авто» не входят.
+    private static bool IsServiceApi(string api) => api switch
+    {
+        "user32!BeginPaint" or "user32!EndPaint" or "user32!GetDC" or
+        "user32!ReleaseDC" or "gdi32!SetBkColor" => true,
+        _ => false,
+    };
+
+    // Блиты готового bitmap: признак рисования в буфер мимо темы.
+    private static bool IsBlitApi(string api) => api switch
+    {
+        "gdi32!BitBlt" or "gdi32!StretchBlt" or "gdi32!StretchDIBits" or
+        "gdi32!TransparentBlt" or "msimg32!AlphaBlend" => true,
+        _ => false,
+    };
+
+    // Имя GlassControlKind для статус-текстов исхода предпросмотра
+    // (значения — GlassShared/include/GlassControlKind.h).
+    private static string PreviewKindName(int kind) => kind switch
+    {
+        1 => "Button", 2 => "WinForms_Button", 3 => "Static", 4 => "ComboLBox",
+        5 => "ComboBox", 6 => "Toolbar", 7 => "MonthCal", 8 => "DirectUI",
+        9 => "TreeView", 10 => "ListView", 11 => "Rebar", 12 => "TabControl",
+        13 => "Header", 14 => "WinForms_ListView", 15 => "WinForms_Window",
+        16 => "NetUI", 17 => "NetUiToolWindow", 18 => "InternetExplorer_Server",
+        19 => "Edit", 20 => "WinForms_Edit", 21 => "RichEdit20W",
+        22 => "WinForms_RichEdit20W", 23 => "RichEdit50W", 24 => "WinForms_RichEdit50W",
+        25 => "ScrollBar", 26 => "ListBox", 27 => "WinForms_ListBox",
+        28 => "StatusBar", 29 => "ProgressBar", 30 => "DateTimePicker",
+        32 => "TrackBar", 33 => "WinForms_Static", 34 => "WinForms_ComboBox",
+        35 => "WinForms_DateTimePicker", 36 => "UpDown", 37 => "Root",
+        _ => "#" + kind,
+    };
+
     private async void AutoPreview_Click(object sender, RoutedEventArgs e)
     {
         StudioLog.Info("auto preview clicked");
@@ -1328,6 +1375,14 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(kind))
         {
             StatusText.Text = T("Status_SelectRoleKind");
+            return;
+        }
+        if (kind != "Unknown")
+        {
+            // «Авто» — только для неклассифицированных элементов: платформа
+            // сама классифицирует окно по временному правилу. Известному типу
+            // нужно ручное правило с хуками (иначе Auto затёр бы его пустыми).
+            StatusText.Text = T("Auto_HintManualKind");
             return;
         }
         uint styleMask = 0;
@@ -1358,6 +1413,23 @@ public sealed partial class MainWindow : Window
             string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(r.Match.StyleMask ?? "", normalizedMask, StringComparison.OrdinalIgnoreCase));
         var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
+        if (previousRule is not null &&
+            (previousRule.Hooks.Background.Count > 0 || previousRule.Hooks.Text.Count > 0))
+        {
+            var confirm = new ContentDialog
+            {
+                Title = T("Auto_ConfirmReplaceTitle"),
+                Content = T("Auto_ConfirmReplaceText"),
+                PrimaryButtonText = T("Auto_ConfirmReplacePrimary"),
+                CloseButtonText = T("Dlg_Cancel"),
+                XamlRoot = Content.XamlRoot,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                StatusText.Text = T("Status_AutoManualKept");
+                return;
+            }
+        }
         var rule = new GlassPatchRule
         {
             Match = new GlassPatchMatch
@@ -1394,16 +1466,21 @@ public sealed partial class MainWindow : Window
         PatchSessionClient? session = null;
         var sessionApplied = false;
         var sessionError = "";
+        PatchSessionClient.PreviewOutcome? outcome = null;
         try
         {
             var candidate = new PatchSessionClient(info.ProcessId);
-            if (candidate.TryApplyPreview(info.Hwnd, _doc, out sessionError))
+            outcome = await candidate.ApplyPreviewAsync(info.Hwnd, _doc);
+            if (outcome.Connected)
             {
                 session = candidate;
                 sessionApplied = true;
             }
             else
             {
+                sessionError = outcome.RequiresRestart
+                    ? T("Status_PreviewRequiresRestart")
+                    : string.IsNullOrEmpty(outcome.Error) ? T("Status_PreviewNotAttached") : outcome.Error;
                 candidate.Dispose();
             }
         }
@@ -1433,8 +1510,10 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != info.Hwnd)
                 WindowProbe.Repaint(root);
         }
-        StatusText.Text = sessionApplied
-            ? F("Status_AutoSessionPreviewFormat", info.ProcessId)
+        StatusText.Text = sessionApplied && outcome is not null
+            ? outcome.PreviewKind != 0
+                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)outcome.PreviewKind))
+                : T("Status_PreviewConnected")
             : F("Status_AutoPreviewTempOnlyFormat", sessionError, tempPath);
         StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, session={sessionApplied}, temp={tempPath}");
         SaveEnableButton.IsEnabled = true;
@@ -1452,14 +1531,15 @@ public sealed partial class MainWindow : Window
             IReadOnlyList<TraceEventInfo>? events = null;
             if (sessionApplied && _sessionPreview is not null)
             {
-                if (_sessionPreview.TryStartTrace(out var traceError))
+                var (traceStarted, traceError) = await _sessionPreview.StartTraceAsync();
+                if (traceStarted)
                 {
                     WindowProbe.Repaint(info.Hwnd);
                     var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
                     if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
                         WindowProbe.Repaint(traceRoot);
                     await Task.Delay(700);
-                    _sessionPreview.StopTrace();
+                    await _sessionPreview.StopTraceAsync();
                     events = _sessionPreview.ReadTrace();
                 }
                 else
@@ -1498,20 +1578,33 @@ public sealed partial class MainWindow : Window
                         Sample = ev.Sample,
                         Mode = spec?.Role == "background" ? mode : null,
                         Supported = spec is not null,
+                        HandledByPlatform = ev.HandledByPlatform,
+                        IsService = IsServiceApi(ev.Api),
                         Selected = false,
                     });
                 }
-                var supported = TraceEvents.Count(e => e.Supported);
-                var outside = TraceEvents.Count - supported;
-                var verdictKey = TraceEvents.Count == 0 || supported == 0
+                // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
+                // ничего не рисуют и не должны делать «Сработал» недостижимым.
+                // Handled — штатный путь платформы обработал окно (маркер);
+                // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
+                var drawing = TraceEvents.Where(e => !e.IsService).ToList();
+                var supported = drawing.Count(e => e.Supported);
+                var outside = drawing.Count - supported;
+                var handledAny = drawing.Any(e => e.HandledByPlatform);
+                var bufferedOnly = drawing.Count > 0 && !handledAny &&
+                                   drawing.All(e => IsBlitApi(e.Api));
+                var verdictKey = drawing.Count == 0
                     ? "AutoVerdict_NotWorked"
-                    : outside > 0 ? "AutoVerdict_Partial" : "AutoVerdict_Worked";
+                    : bufferedOnly ? "AutoVerdict_Buffered"
+                    : outside == 0 ? "AutoVerdict_Worked"
+                    : handledAny || supported > 0 ? "AutoVerdict_Partial"
+                    : "AutoVerdict_NotWorked";
                 var verdict = T(verdictKey);
                 TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-                StatusText.Text = F("Status_AutoVerdictFormat", verdict, TraceEvents.Count, supported, outside);
+                StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
                 PatchSummaryText.Text = StatusText.Text;
-                StudioLog.Info($"auto preview trace: groups={TraceEvents.Count} patchable={supported} " +
-                               $"outside={outside} verdict={verdictKey}");
+                StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
+                               $"outside={outside} handled={handledAny} verdict={verdictKey}");
             }
             else
             {
@@ -1519,9 +1612,11 @@ public sealed partial class MainWindow : Window
                 StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
             }
         }
-        // Успешный preview для verified — только если целевое окно ещё живо:
-        // падение цели на перерисовке успешным preview не считается.
-        _previewSucceeded = NativeMethods.IsWindow(info.Hwnd);
+        // Успех предпросмотра — только подтверждённое платформой подключение;
+        // падение цели на перерисовке или отказ переподключения успехом не считаются.
+        _previewSucceeded = sessionApplied
+            ? outcome?.Connected == true
+            : NativeMethods.IsWindow(info.Hwnd);
     }
 
     private void CaptureUndo()
@@ -1724,12 +1819,18 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
         RefreshLocalLibrary();
         UpdateTempButtons();
-        _previewSucceeded = true;
+        // Сам temp-файл ничего не доказывает: платформа могла не подключить
+        // окно. Успешным preview считается только Connected из PatchSession.
+        _previewSucceeded = false;
     }
 
     private async void AcceptTemp_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        // Один путь для сессионного предпросмотра и temp-файла: принять можно
+        // любой из них (прежде требовался именно temp, и сессионный preview
+        // принять было нельзя).
+        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id);
+        if (_doc is null || (!hasTemp && _sessionPreview is null))
         {
             StatusText.Text = T("Status_NoTempPatch");
             return;
@@ -1753,17 +1854,30 @@ public sealed partial class MainWindow : Window
                 return;
             markVerified = result == ContentDialogResult.Primary;
         }
-        if (!PatchStore.AcceptTemp(_doc, out var localPath, out var enabledPath, out var error))
-        {
-            StatusText.Text = F("Status_SaveFailedFormat", error);
-            StudioLog.Error($"temp accept failed: {error}");
-            return;
-        }
+        // verified пишется ДО файла: иначе на диске останется Verified=false,
+        // а в памяти — true, и следующее открытие прочитает ложь.
+        var previousVerified = _doc.Rules.Select(r => r.Verified).ToList();
         if (markVerified)
         {
             foreach (var rule in _doc.Rules)
                 rule.Verified = true;
         }
+        if (!PatchStore.AcceptTemp(_doc, out var localPath, out var enabledPath, out var error))
+        {
+            for (var i = 0; i < _doc.Rules.Count; i++)
+                _doc.Rules[i].Verified = previousVerified[i];
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            StudioLog.Error($"temp accept failed: {error}");
+            return;
+        }
+        // Постоянный патч записан — временное сессионное состояние больше не нужно.
+        if (_sessionPreview is not null)
+        {
+            await _sessionPreview.ClearPreviewAsync();
+            _sessionPreview.Dispose();
+            _sessionPreview = null;
+        }
+        _previewSucceeded = false;
         StatusText.Text = F("Status_TempAcceptedFormat", enabledPath);
         StudioLog.Info($"temp patch accepted id={_doc.Id} local={localPath} enabled={enabledPath}");
         UpdatePatchSummaryText();
@@ -1771,32 +1885,38 @@ public sealed partial class MainWindow : Window
         UpdateTempButtons();
     }
 
-    private void DiscardTemp_Click(object sender, RoutedEventArgs e)
+    private async void DiscardTemp_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        // Один путь отмены для temp-файла и PatchSession: раньше при наличии
+        // temp сессия не снималась, и предпросмотр оставался висеть в секции.
+        if (_doc is null)
         {
-            // Этап 2: сессионного temp-файла нет — снимать PatchSession preview.
-            if (_sessionPreview is not null)
-            {
-                _sessionPreview.ClearPreview();
-                _sessionPreview.Dispose();
-                _sessionPreview = null;
-                StatusText.Text = T("Status_SessionPreviewCleared");
-                StudioLog.Info("session preview cleared via Discard temp");
-                UpdateTempButtons();
-                return;
-            }
+            StatusText.Text = T("Status_NoTempPatch");
+            return;
+        }
+        var hasTemp = PatchStore.HasTemp(_doc.Id);
+        if (!hasTemp && _sessionPreview is null)
+        {
             StatusText.Text = T("Status_NoTempPatch");
             return;
         }
         var path = PatchPaths.TempPath(_doc.Id);
-        if (!PatchStore.DiscardTemp(_doc.Id, out var error))
+        if (hasTemp && !PatchStore.DiscardTemp(_doc.Id, out var error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             return;
         }
-        StatusText.Text = F("Status_TempDiscardedFormat", path);
-        StudioLog.Info($"temp patch discarded id={_doc.Id} path={path}");
+        if (_sessionPreview is not null)
+        {
+            await _sessionPreview.ClearPreviewAsync();
+            _sessionPreview.Dispose();
+            _sessionPreview = null;
+        }
+        _previewSucceeded = false;
+        StatusText.Text = hasTemp
+            ? F("Status_TempDiscardedFormat", path)
+            : T("Status_SessionPreviewCleared");
+        StudioLog.Info($"temp discarded id={_doc.Id} file={hasTemp} sessionCleared=true");
         RefreshLocalLibrary();
         UpdateTempButtons();
     }

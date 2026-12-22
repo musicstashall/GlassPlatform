@@ -40,7 +40,6 @@ public static class ProcessStateQuery
 {
     private const uint CopyDataId = 0x47505331; // 'GPS1', GlassShared::kGlassCopyDataProcessState
     private const uint QueryVersion = 1;
-    private const string ControlWindowClass = "WndCompat.ControlWindow";
     private const string ReplyWindowClass = "GlassUIStudio.ProcessStateReply";
 
     // Зеркало HKCU\Software\StanislavKa\GlassPlatform\AttachList
@@ -122,26 +121,8 @@ public static class ProcessStateQuery
         return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    private static IntPtr FindControlWindow(uint pid)
-    {
-        if (pid == 0)
-            return IntPtr.Zero;
-        var found = IntPtr.Zero;
-        NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
-        {
-            if (WindowProbe.ClassNameOf(hwnd) != ControlWindowClass)
-                return true;
-            NativeMethods.GetWindowThreadProcessId(hwnd, out var windowPid);
-            if (windowPid == pid)
-            {
-                found = hwnd;
-                return false;
-            }
-            return true;
-        };
-        NativeMethods.EnumWindows(callback, IntPtr.Zero);
-        return found;
-    }
+    // Общий поиск: control-окно живёт под HWND_MESSAGE и EnumWindows его не видит.
+    private static IntPtr FindControlWindow(uint pid) => PlatformLauncher.FindControlWindow(pid);
 
     /// <summary>
     /// Синхронный запрос (вызывать с фонового потока: внутри SendMessageTimeout

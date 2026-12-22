@@ -33,8 +33,18 @@
     <value>Session unavailable ({0}); only the temp file {1} was written. If the platform is still attaching to the process, wait a few seconds and click Auto Preview again.</value>
   </data>
   <data name="Status_AutoSessionPreviewFormat" xml:space="preserve"><value>Auto preview applied via PatchSession (pid {0}): temporary classification for this HWND only, trace goes to the session ring. Evaluate the target, then Accept temp or Discard temp.</value></data>
+  <data name="Status_PreviewConnectedFormat" xml:space="preserve"><value>Preview connected: the platform applied kind {0} to the window.</value></data>
+  <data name="Status_PreviewConnected" xml:space="preserve"><value>Preview connected (no kind marker, but an attachment record exists).</value></data>
+  <data name="Status_PreviewRequiresRestart" xml:space="preserve"><value>Preview NOT applied: the previous kind of this window has no full detach — restart the application.</value></data>
+  <data name="Status_PreviewNotAttached" xml:space="preserve"><value>Preview NOT applied: the platform did not attach this window (see “Why it does not work”).</value></data>
+  <data name="Status_AutoManualKept" xml:space="preserve"><value>Manual rule kept: Auto preview cancelled.</value></data>
   <data name="Status_SessionPreviewCleared" xml:space="preserve"><value>Session preview cleared: window is back to normal classification.</value></data>
   <data name="AutoVerdict_Worked" xml:space="preserve"><value>worked (heuristic: all traced groups are patchable)</value></data>
+  <data name="AutoVerdict_Buffered" xml:space="preserve"><value>probably GDI+/Direct2D/buffered: no themed drawing observed, only ready-bitmap blits</value></data>
+  <data name="Auto_HintManualKind" xml:space="preserve"><value>This element type is already classified — use Manual: pick hooks in the trace and click Apply rule.</value></data>
+  <data name="Auto_ConfirmReplaceTitle" xml:space="preserve"><value>Replace manual rule?</value></data>
+  <data name="Auto_ConfirmReplaceText" xml:space="preserve"><value>A manual rule with hooks matches this element. Auto preview would replace it with empty hooks. Continue?</value></data>
+  <data name="Auto_ConfirmReplacePrimary" xml:space="preserve"><value>Replace</value></data>
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>partially (some calls are outside the patch catalog)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>no patchable calls (likely GDI+/Direct2D/bitmap buffer)</value></data>
   <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Auto verdict: {0} — trace groups {1}, patchable {2}, outside {3}.</value></data>
@@ -65,6 +75,8 @@
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>
   <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Target {0} is {1}, but this Studio is {2}. Only {2} applications can be analyzed; the Probe cursor shows a prohibition sign.</value></data>
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · trace only, no IAT patch hook yet</value></data>
+  <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
+  <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
   <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or Ctrl+Alt+Shift+P</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: ready · HUD only</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Aim — LMB locks, RMB opens a menu</value></data>
@@ -191,6 +203,7 @@
   <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Profile:</value></data>
   <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Rule applied: {0} → {1}/{2}, profile {3}. Save &amp; enable to activate.</value></data>
   <data name="Why_NotAttachedFormat" xml:space="preserve"><value>The platform is not attached to {0}: the patch has no effect. Enable Full for the process and restart the application.</value></data>
+  <data name="Why_InBlockListFormat" xml:space="preserve"><value>Process {0} is in the platform BlockList: injection is refused, the patch has no effect.</value></data>
   <data name="Why_HardBlockedFormat" xml:space="preserve"><value>Class {0} is hard-blocked by the classifier — no patch can apply (report only).</value></data>
   <data name="Why_ConflictFormat" xml:space="preserve"><value>Rule conflict for class {1}: patch &quot;{0}&quot; ties with another result. Show the rule and remove the duplicate.</value></data>
   <data name="Why_ElevatedFormat" xml:space="preserve"><value>{0} is elevated but the studio is not: the platform cannot manage it from here. Restart the studio as administrator.</value></data>

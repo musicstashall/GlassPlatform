@@ -33,8 +33,18 @@
     <value>Сессия недоступна ({0}); записан только temp-файл {1}. Если платформа ещё подключается к процессу — подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
   </data>
   <data name="Status_AutoSessionPreviewFormat" xml:space="preserve"><value>Авто-предпросмотр применён через PatchSession (pid {0}): временная классификация только для этого HWND, трасса пишется в кольцо сессии. Оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_PreviewConnectedFormat" xml:space="preserve"><value>Предпросмотр подключён: платформа применила к окну kind {0}.</value></data>
+  <data name="Status_PreviewConnected" xml:space="preserve"><value>Предпросмотр подключён (kind не помечен маркером, но запись подключения есть).</value></data>
+  <data name="Status_PreviewRequiresRestart" xml:space="preserve"><value>Предпросмотр НЕ применён: у прежнего вида этого окна нет полного detach — перезапустите приложение.</value></data>
+  <data name="Status_PreviewNotAttached" xml:space="preserve"><value>Предпросмотр НЕ применён: платформа не подключила это окно (см. «Почему не действует»).</value></data>
+  <data name="Status_AutoManualKept" xml:space="preserve"><value>Ручное правило сохранено: Auto-превью отменено.</value></data>
   <data name="Status_SessionPreviewCleared" xml:space="preserve"><value>Session-предпросмотр снят: окно возвращено к обычной классификации.</value></data>
   <data name="AutoVerdict_Worked" xml:space="preserve"><value>сработал (эвристика: все группы вызовов поддерживаются)</value></data>
+  <data name="AutoVerdict_Buffered" xml:space="preserve"><value>вероятно GDI+/Direct2D/буфер: тематизированного рисования нет, только блиты готового bitmap</value></data>
+  <data name="Auto_HintManualKind" xml:space="preserve"><value>Тип элемента уже классифицирован — используй «Вручную»: выбери хуки в трассе и нажми «Применить правило».</value></data>
+  <data name="Auto_ConfirmReplaceTitle" xml:space="preserve"><value>Заменить ручное правило?</value></data>
+  <data name="Auto_ConfirmReplaceText" xml:space="preserve"><value>Найдено ручное правило с хуками под этот элемент. Auto-превью заменит его пустыми hooks. Продолжить?</value></data>
+  <data name="Auto_ConfirmReplacePrimary" xml:space="preserve"><value>Заменить</value></data>
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>частично (часть вызовов вне каталога патча)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>нет патчуемых вызовов (вероятно GDI+/Direct2D/буфер)</value></data>
   <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Вердикт авто: {0} — групп вызовов {1}, патчуемых {2}, вне каталога {3}.</value></data>
@@ -65,6 +75,8 @@
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>
   <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Цель {0} имеет разрядность {1}, а эта студия — {2}. Анализировать можно только {2}-приложения; курсор Probe показывает знак запрета.</value></data>
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · только трасса, IAT-хука пока нет</value></data>
+  <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
+  <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
   <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или Ctrl+Alt+Shift+P</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>
@@ -191,6 +203,7 @@
   <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Профиль:</value></data>
   <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Правило применено: {0} → {1}/{2}, профиль {3}. Сохрани и включи для активации.</value></data>
   <data name="Why_NotAttachedFormat" xml:space="preserve"><value>Платформа не подключена к процессу {0}: патч не применяется. Включите Full для процесса и перезапустите приложение.</value></data>
+  <data name="Why_InBlockListFormat" xml:space="preserve"><value>Процесс {0} в BlockList платформы: внедрение запрещено, патч не применяется.</value></data>
   <data name="Why_HardBlockedFormat" xml:space="preserve"><value>Класс {0} жёстко заблокирован классификатором — патч примениться не может (только отчёт).</value></data>
   <data name="Why_ConflictFormat" xml:space="preserve"><value>Конфликт правил для класса {1}: патч «{0}» даёт то же совпадение с другим результатом. Покажите правило и устраните дубль.</value></data>
   <data name="Why_ElevatedFormat" xml:space="preserve"><value>Процесс {0} повышен, а студия — нет: платформа не может управлять им отсюда. Перезапустите студию от администратора.</value></data>

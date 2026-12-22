@@ -7,6 +7,7 @@
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 #include "Tracker/WindowClassifier.h"
+#include "Tracker/GlassPatchRegistry.h"
 #include "Root/RootSubclass.h"
 #include "Root/RootExplorerSubclassBridge.h"
 #include "Root/Win32ChromeRestore.h"
@@ -271,7 +272,9 @@ namespace
             }
             else if (msg && msg->message == WndCompat::WM_GLASS_FORCE_REATTACH && IsWindow(msg->hwnd))
             {
-                WndCompat::ForceReattach(msg->hwnd);
+                const auto reattachResult = WndCompat::ForceReattach(msg->hwnd);
+                WndCompat::GlassPatchRegistry::ReportPreviewOutcome(
+                    msg->hwnd, static_cast<int>(reattachResult));
                 msg->message = WM_NULL;
             }
             else if (msg && msg->message == WndCompat::WM_GLASS_ATTACH_IESERVER && IsWindow(msg->hwnd))
