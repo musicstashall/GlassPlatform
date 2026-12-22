@@ -148,9 +148,9 @@ namespace GlassCore::PaintTrace
         using PfnDrawThemeTextEx = HRESULT(WINAPI*)(HDC, HMODULE, int, int, LPCWSTR, int, const RECT*, DRAWTEXTPARAMS*);
         using PfnSetBkColor = COLORREF(WINAPI*)(HDC, COLORREF);
         using PfnBitBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, DWORD);
-        using PfnStretchBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, DWORD);
-        using PfnAlphaBlend = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, BLENDFUNCTION);
-        using PfnTransparentBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, UINT);
+        using PfnStretchBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, DWORD);
+        using PfnAlphaBlend = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
+        using PfnTransparentBlt = BOOL(WINAPI*)(HDC, int, int, int, int, HDC, int, int, int, int, UINT);
         using PfnStretchDIBits = int(WINAPI*)(HDC, int, int, int, int, int, int, int, int, const BITMAPINFO*, UINT, DWORD);
         using PfnDrawFrameControl = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);
         using PfnDrawEdge = BOOL(WINAPI*)(HDC, LPRECT, UINT, UINT);

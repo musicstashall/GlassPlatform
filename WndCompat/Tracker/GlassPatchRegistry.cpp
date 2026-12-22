@@ -662,7 +662,6 @@ namespace WndCompat::GlassPatchRegistry
         {
             auto preview = std::make_shared<Snapshot>();
             AppendDocEntries(doc, /*temp*/ true, *preview);
-            ++preview->generation;
             for (auto& e : preview->entries)
                 e.score += 100000;
             out = std::move(preview);
