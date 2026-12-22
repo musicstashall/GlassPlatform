@@ -498,8 +498,6 @@ namespace WndCompat::GlassPatchRegistry
             view->status = status;
         }
 
-        bool ApplyPaintRuntime(HWND hwnd);
-        void ReleasePaintRuntime(HWND hwnd);
 
         bool ApplyPreviewFromSession(GlassShared::GlassPatchSession* session)
         {
@@ -581,6 +579,8 @@ namespace WndCompat::GlassPatchRegistry
             }
         }
 
+    } // анонимное пространство закрыто ради именованных Apply/Release ниже (этап 3)
+
         // GlassCore PatchPaintRuntime (этап 4): экспорт через GetProcAddress.
         // Непустые hooks патча = рантайм поверх назначенного kind.
         bool ApplyPaintRuntime(HWND hwnd)
@@ -619,6 +619,9 @@ namespace WndCompat::GlassPatchRegistry
             {
             }
         }
+
+    namespace
+    {
 
         // Откат предпросмотра. Возвращает: 0 — активного превью не было,
         // 1 — откат уйдёт на поток-владелец (финал — ReportPreviewOutcome),

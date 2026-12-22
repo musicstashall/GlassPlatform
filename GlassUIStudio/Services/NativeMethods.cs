@@ -499,6 +499,4 @@ public static class NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool Module32NextW(IntPtr hSnapshot, ref MODULEENTRY32W lpme);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool CloseHandle(IntPtr hObject);
 }
