@@ -10,7 +10,7 @@ namespace GlassUIStudio.Services;
 /// </summary>
 public sealed class ProbeService : IDisposable
 {
-    public enum ProbeState { Idle, Armed, Locked }
+    public enum ProbeState { Idle, Aim, Interact, Locked }
 
     private enum FrameKind { Hover = 0, Locked = 1, Selected = 2 }
 
@@ -24,7 +24,6 @@ public sealed class ProbeService : IDisposable
     private static readonly UIntPtr PollTimerId = new(1);
     private const string WindowClassName = "GlassUIStudio.ProbeOverlay";
     private const int HudSize = 54;
-    private const int ReticleSize = 30;
 
     private static ProbeService? s_instance;
     private static NativeMethods.WndProc? s_wndProc;
@@ -39,7 +38,12 @@ public sealed class ProbeService : IDisposable
     private IntPtr _hidden;
     private IntPtr _frame;
     private IntPtr _hud;
-    private IntPtr _reticle;
+    private enum CursorMode { None, Reticle, Forbidden }
+
+    private IntPtr _probeCursor;
+    private bool _cursorReplaced;
+    private CursorMode _cursorMode = CursorMode.None;
+    private IntPtr _mismatchHwnd;
     private IntPtr _mouseHook;
     private IntPtr _keyboardHook;
     private bool _classRegistered;
@@ -48,8 +52,6 @@ public sealed class ProbeService : IDisposable
     private WindowElement? _hover;
     private WindowElement? _locked;
     private IntPtr _lastHoverHwnd;
-    private NativeMethods.RECT _lastMenuRect;
-    private int _lastMenuItem = -1;
     private IntPtr _staticHwnd;
     private IntPtr _frameTarget;
     private NativeMethods.RECT _frameRect;
@@ -59,11 +61,12 @@ public sealed class ProbeService : IDisposable
     private bool _lockRequested;
     private bool _disposed;
 
-    public event Action<bool>? ArmedChanged;
+    public event Action<ProbeState>? StateChanged;
     public event Action<WindowElement?>? HoverChanged;
     public event Action<WindowElement>? Locked;
     public event Action? Cancelled;
     public event Action<string>? Faulted;
+    public event Action<WindowElement?>? ArchMismatchChanged;
 
     public bool HotkeyRegistered => _hotkeyRegistered;
     public ProbeState State => _state;
@@ -151,15 +154,11 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeHud", NativeMethods.WS_POPUP,
                 0, 0, HudSize, HudSize, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
-            _reticle = NativeMethods.CreateWindowExW(
-                NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT |
-                NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST,
-                WindowClassName, "ProbeReticle", NativeMethods.WS_POPUP,
-                0, 0, ReticleSize, ReticleSize, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            LoadProbeCursor();
 
-            if (_hidden == IntPtr.Zero || _frame == IntPtr.Zero || _hud == IntPtr.Zero || _reticle == IntPtr.Zero)
+            if (_hidden == IntPtr.Zero || _frame == IntPtr.Zero || _hud == IntPtr.Zero)
             {
-                PostFault("failed to create probe overlay windows");
+                PostFault(StudioResources.Get("Probe_FaultCreate"));
             }
             else
             {
@@ -168,12 +167,14 @@ public sealed class ProbeService : IDisposable
                     NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT,
                     0x50); // P
                 var screenW = NativeMethods.GetSystemMetrics(0);
-                RenderHud();
+                RenderHud(interact: false);
                 NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
                     HudSize, HudSize, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
                 NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
-                RenderReticle();
             }
+            StudioLog.Info(
+                $"overlay thread ready hidden=0x{_hidden.ToInt64():X} frame=0x{_frame.ToInt64():X} " +
+                $"hud=0x{_hud.ToInt64():X} hotkey={_hotkeyRegistered} cursor=0x{_probeCursor.ToInt64():X}");
             _ready?.Set();
 
             while (NativeMethods.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
@@ -184,7 +185,7 @@ public sealed class ProbeService : IDisposable
         }
         catch (Exception ex)
         {
-            PostFault("probe thread failed: " + ex.Message);
+            PostFault(StudioResources.Format("Probe_FaultThreadFormat", ex.Message));
             _ready?.Set();
         }
         finally
@@ -210,12 +211,14 @@ public sealed class ProbeService : IDisposable
             {
                 if (_state == ProbeState.Idle)
                     Arm();
+                else if (_state == ProbeState.Interact)
+                    ResumeAimFromInteract();
                 return IntPtr.Zero;
             }
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
         }
 
-        if (hwnd == _frame || hwnd == _reticle)
+        if (hwnd == _frame)
         {
             if (msg == NativeMethods.WM_NCHITTEST)
                 return new IntPtr(NativeMethods.HTTRANSPARENT);
@@ -231,18 +234,10 @@ public sealed class ProbeService : IDisposable
         {
             case NativeMethods.WM_HOTKEY:
                 if (wParam.ToInt32() == HotkeyId)
-                {
-                    if (_state == ProbeState.Idle)
-                        Arm();
-                    else
-                        CancelSession();
-                }
+                    AdvanceState();
                 return IntPtr.Zero;
             case WM_PROBE_TOGGLE:
-                if (_state == ProbeState.Idle)
-                    Arm();
-                else
-                    CancelSession();
+                AdvanceState();
                 return IntPtr.Zero;
             case WM_PROBE_SET_HIGHLIGHT:
                 HandleSetHighlight(wParam);
@@ -252,10 +247,9 @@ public sealed class ProbeService : IDisposable
                 return IntPtr.Zero;
             case WM_PROBE_QUIT:
                 CancelSession();
+                RestoreProbeCursor();
                 NativeMethods.UnregisterHotKey(_hidden, HotkeyId);
                 _hotkeyRegistered = false;
-                NativeMethods.DestroyWindow(_reticle);
-                _reticle = IntPtr.Zero;
                 NativeMethods.DestroyWindow(_hud);
                 _hud = IntPtr.Zero;
                 NativeMethods.DestroyWindow(_frame);
@@ -265,7 +259,7 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.PostQuitMessage(0);
                 return IntPtr.Zero;
             case WM_PROBE_LOCK_AT:
-                if (_state == ProbeState.Armed)
+                if (_state == ProbeState.Aim)
                 {
                     _lockRequested = false;
                     LockAt(new NativeMethods.POINT { X = wParam.ToInt32(), Y = lParam.ToInt32() });
@@ -274,7 +268,7 @@ public sealed class ProbeService : IDisposable
             case NativeMethods.WM_TIMER:
                 if (wParam.ToInt64() == (long)PollTimerId.ToUInt64())
                 {
-                    if (_state == ProbeState.Armed)
+                    if (_state == ProbeState.Aim)
                         PollArmed();
                     else
                         TrackFrame();
@@ -292,27 +286,97 @@ public sealed class ProbeService : IDisposable
         }
     }
 
+    private void AdvanceState()
+    {
+        switch (_state)
+        {
+            case ProbeState.Idle:
+                Arm();
+                break;
+            case ProbeState.Aim:
+                EnterInteract();
+                break;
+            case ProbeState.Interact:
+                ResumeAimFromInteract();
+                break;
+            default:
+                CancelSession();
+                break;
+        }
+    }
+
     private void Arm()
     {
         if (_state != ProbeState.Idle)
             return;
-        _state = ProbeState.Armed;
+        _state = ProbeState.Aim;
         _hover = null;
         _locked = null;
         _lastHoverHwnd = IntPtr.Zero;
-        _lastMenuItem = -1;
-        _lastMenuRect = default;
+        _mismatchHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _lockRequested = false;
         _staticHwnd = IntPtr.Zero;
+        StudioLog.Info("state Idle -> Aim");
         HideFrame();
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
-        NativeMethods.ShowWindow(_reticle, NativeMethods.SW_SHOWNOACTIVATE);
+        ApplyProbeCursor();
         NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
         PollArmed();
-        PostToUi(() => ArmedChanged?.Invoke(true));
+        PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
+    }
+
+    // Aim -> Interact: normal cursor and unmodified clicks go to the target so a
+    // ComboBox/list/menu can be opened by the application's own input path.
+    private void EnterInteract()
+    {
+        if (_state != ProbeState.Aim)
+            return;
+        _state = ProbeState.Interact;
+        StudioLog.Info("state Aim -> Interact");
+        _hover = null;
+        _lastHoverHwnd = IntPtr.Zero;
+        _suppressLeftUp = false;
+        _lockRequested = false;
+        ClearMismatch();
+        RestoreProbeCursor();
+        UninstallMouseHook();
+        if (_hidden != IntPtr.Zero)
+            NativeMethods.KillTimer(_hidden, PollTimerId);
+        HideFrame();
+        if (_hud != IntPtr.Zero)
+        {
+            RenderHud(interact: true);
+            NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+        }
+        PostToUi(() =>
+        {
+            HoverChanged?.Invoke(null);
+            StateChanged?.Invoke(ProbeState.Interact);
+        });
+    }
+
+    // Interact -> Aim: popup stays open because this transition happens by HUD
+    // click (no activation) or global hotkey; foreground never leaves the target.
+    private void ResumeAimFromInteract()
+    {
+        if (_state != ProbeState.Interact)
+            return;
+        _state = ProbeState.Aim;
+        StudioLog.Info("state Interact -> Aim");
+        _hover = null;
+        _lastHoverHwnd = IntPtr.Zero;
+        _suppressLeftUp = false;
+        _lockRequested = false;
+        if (_hud != IntPtr.Zero)
+            NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
+        InstallHooks();
+        ApplyProbeCursor();
+        NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        PollArmed();
+        PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
 
     private void LockAt(NativeMethods.POINT pt)
@@ -320,22 +384,31 @@ public sealed class ProbeService : IDisposable
         var hwnd = HitTestTarget(pt);
         if (hwnd == IntPtr.Zero)
             return;
-        var info = WindowProbe.Describe(hwnd, pt);
+        var info = WindowProbe.Describe(hwnd);
         _state = ProbeState.Locked;
         _locked = info;
         _hover = info;
+        StudioLog.Info(
+            $"locked hwnd=0x{info.Hwnd.ToInt64():X} class=\"{info.ClassName}\" pid={info.ProcessId} " +
+            $"exe={info.ExeName} rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
+            $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
         // Mouse hook stays until the suppressed button-up is swallowed, otherwise
-        // the menu item under the cursor could activate on release.
-        if (_reticle != IntPtr.Zero)
-            NativeMethods.ShowWindow(_reticle, NativeMethods.SW_HIDE);
+        // the control under the cursor could activate on release.
+        RestoreProbeCursor();
         RenderFrame(info.HighlightRect, FrameKind.Locked, info.Hwnd);
         NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
-        PostToUi(() => Locked?.Invoke(info));
+        PostToUi(() =>
+        {
+            StateChanged?.Invoke(ProbeState.Locked);
+            Locked?.Invoke(info);
+        });
     }
 
     private void CancelSession()
     {
         var wasActive = _state != ProbeState.Idle || _staticHwnd != IntPtr.Zero;
+        if (wasActive)
+            StudioLog.Info($"state {_state} -> Idle (cancel/exit)");
         _state = ProbeState.Idle;
         _hover = null;
         _locked = null;
@@ -343,19 +416,22 @@ public sealed class ProbeService : IDisposable
         _staticHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _lockRequested = false;
+        ClearMismatch();
         if (_hidden != IntPtr.Zero)
             NativeMethods.KillTimer(_hidden, PollTimerId);
         UninstallHooks();
+        RestoreProbeCursor();
         HideFrame();
-        if (_reticle != IntPtr.Zero)
-            NativeMethods.ShowWindow(_reticle, NativeMethods.SW_HIDE);
         if (_hud != IntPtr.Zero)
+        {
+            RenderHud(interact: false);
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+        }
         if (wasActive)
         {
             PostToUi(() =>
             {
-                ArmedChanged?.Invoke(false);
+                StateChanged?.Invoke(ProbeState.Idle);
                 Cancelled?.Invoke();
             });
         }
@@ -363,7 +439,7 @@ public sealed class ProbeService : IDisposable
 
     private void HandleSetHighlight(IntPtr hwnd)
     {
-        if (_state == ProbeState.Armed)
+        if (_state == ProbeState.Aim || _state == ProbeState.Interact)
             return;
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
         {
@@ -388,53 +464,74 @@ public sealed class ProbeService : IDisposable
 
     private void PollArmed()
     {
-        if (_state != ProbeState.Armed)
+        if (_state != ProbeState.Aim)
             return;
         if (!NativeMethods.GetCursorPos(out var cursor))
             return;
-        if (_reticle != IntPtr.Zero)
+
+        var candidate = HitTestCandidate(cursor);
+        if (candidate != IntPtr.Zero && !WindowProbe.MatchesStudioArch(candidate))
         {
-            NativeMethods.SetWindowPos(_reticle, NativeMethods.HWND_TOPMOST,
-                cursor.X - ReticleSize / 2, cursor.Y - ReticleSize / 2, ReticleSize, ReticleSize,
-                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+            // Bitness mismatch: explicit warning and "forbidden" cursor, no highlight.
+            var mismatchInfo = WindowProbe.Describe(candidate);
+            ApplyForbiddenCursor();
+            if (_hover is not null)
+            {
+                _hover = null;
+                _lastHoverHwnd = IntPtr.Zero;
+                HideFrame();
+                PostToUi(() => HoverChanged?.Invoke(null));
+            }
+            if (_mismatchHwnd != candidate)
+            {
+                _mismatchHwnd = candidate;
+                StudioLog.Warn(
+                    $"architecture mismatch: studio={PatchPaths.Arch} target={mismatchInfo.ExeName} arch={mismatchInfo.ProcessArch} " +
+                    $"hwnd=0x{mismatchInfo.Hwnd.ToInt64():X}");
+                PostToUi(() => ArchMismatchChanged?.Invoke(mismatchInfo));
+            }
+            return;
         }
 
-        var hwnd = HitTestTarget(cursor);
+        ClearMismatch();
+        ApplyProbeCursor();
+
+        var hwnd = candidate != IntPtr.Zero && WindowProbe.MatchesStudioArch(candidate) ? candidate : IntPtr.Zero;
         if (hwnd == IntPtr.Zero)
         {
             if (_hover is not null)
             {
                 _hover = null;
                 _lastHoverHwnd = IntPtr.Zero;
-                _lastMenuItem = -1;
                 HideFrame();
                 PostToUi(() => HoverChanged?.Invoke(null));
             }
             return;
         }
 
-        var cls = WindowProbe.ClassNameOf(hwnd);
-        var isMenu = string.Equals(cls, "#32768", StringComparison.OrdinalIgnoreCase);
-        if (hwnd == _lastHoverHwnd && !isMenu && _hover is not null)
+        // HWND-only analysis: moving inside the same menu/control does not change
+        // the highlighted element.
+        if (hwnd == _lastHoverHwnd && _hover is not null)
             return;
 
-        var info = WindowProbe.Describe(hwnd, cursor);
-        var changed = _hover is null || _hover.Hwnd != info.Hwnd ||
-                      _hover.MenuItemIndex != info.MenuItemIndex ||
-                      !RectEquals(_hover.HighlightRect, info.HighlightRect);
+        var info = WindowProbe.Describe(hwnd);
         _lastHoverHwnd = hwnd;
-        if (!changed)
-            return;
         _hover = info;
-        _lastMenuItem = info.MenuItemIndex;
-        _lastMenuRect = info.HighlightRect;
         RenderFrame(info.HighlightRect, FrameKind.Hover, info.Hwnd);
         PostToUi(() => HoverChanged?.Invoke(info));
     }
 
+    private void ClearMismatch()
+    {
+        if (_mismatchHwnd == IntPtr.Zero)
+            return;
+        _mismatchHwnd = IntPtr.Zero;
+        PostToUi(() => ArchMismatchChanged?.Invoke(null));
+    }
+
     private void TrackFrame()
     {
-        if (_state == ProbeState.Armed)
+        if (_state == ProbeState.Aim)
             return;
         if (_state == ProbeState.Locked)
         {
@@ -459,12 +556,9 @@ public sealed class ProbeService : IDisposable
                     HideFrame();
                     return;
                 }
-                if (!_locked.IsMenu)
-                {
-                    var rect = WindowProbe.WindowRect(_locked.Hwnd);
-                    if (!RectEquals(rect, _frameRect))
-                        RenderFrame(rect, FrameKind.Locked, _locked.Hwnd);
-                }
+                var rect = WindowProbe.WindowRect(_locked.Hwnd);
+                if (!RectEquals(rect, _frameRect))
+                    RenderFrame(rect, FrameKind.Locked, _locked.Hwnd);
                 return;
             }
             return;
@@ -491,13 +585,22 @@ public sealed class ProbeService : IDisposable
         }
     }
 
-    private static IntPtr HitTestTarget(NativeMethods.POINT pt)
+    private static IntPtr HitTestCandidate(NativeMethods.POINT pt)
     {
         var hwnd = NativeMethods.WindowFromPoint(pt);
         if (hwnd == IntPtr.Zero || WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
         var cls = WindowProbe.ClassNameOf(hwnd);
         if (cls is "Progman" or "WorkerW")
+            return IntPtr.Zero;
+        return hwnd;
+    }
+
+    private static IntPtr HitTestTarget(NativeMethods.POINT pt)
+    {
+        var hwnd = HitTestCandidate(pt);
+        // Bitness guard: x64 Studio works only with x64 targets, x86 only with x86.
+        if (hwnd != IntPtr.Zero && !WindowProbe.MatchesStudioArch(hwnd))
             return IntPtr.Zero;
         return hwnd;
     }
@@ -545,7 +648,7 @@ public sealed class ProbeService : IDisposable
             }
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
-        if (_state != ProbeState.Armed)
+        if (_state != ProbeState.Aim)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         if (msg == NativeMethods.WM_MOUSEMOVE)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -569,7 +672,7 @@ public sealed class ProbeService : IDisposable
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode < 0 || (_state != ProbeState.Armed && _state != ProbeState.Locked))
+        if (nCode < 0 || _state == ProbeState.Idle)
             return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
         var info = Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
         var msg = (uint)wParam.ToInt64();
@@ -683,13 +786,19 @@ public sealed class ProbeService : IDisposable
         _frameRect = default;
     }
 
-    private void RenderHud()
+    private void RenderHud(bool interact)
     {
         if (_hud == IntPtr.Zero)
             return;
         const int size = HudSize;
         var pixels = new byte[size * size * 4];
         var c = size / 2.0;
+        var accentR = interact ? 134.0 : 226.0;
+        var accentG = interact ? 239.0 : 241.0;
+        var accentB = interact ? 172.0 : 255.0;
+        var fillR = interact ? 16.0 : 18.0;
+        var fillG = interact ? 36.0 : 24.0;
+        var fillB = interact ? 29.0 : 33.0;
         for (var y = 0; y < size; ++y)
         {
             for (var x = 0; x < size; ++x)
@@ -713,9 +822,9 @@ public sealed class ProbeService : IDisposable
                 if (alpha <= 0.004)
                     continue;
                 var ringWeight = Math.Max(ring, cross);
-                var baseR = 18.0 + (226.0 - 18.0) * ringWeight;
-                var baseG = 24.0 + (241.0 - 24.0) * ringWeight;
-                var baseB = 33.0 + (255.0 - 33.0) * ringWeight;
+                var baseR = fillR + (accentR - fillR) * ringWeight;
+                var baseG = fillG + (accentG - fillG) * ringWeight;
+                var baseB = fillB + (accentB - fillB) * ringWeight;
                 var a = Math.Clamp(alpha, 0.0, 1.0);
                 var offset = (y * size + x) * 4;
                 pixels[offset + 0] = (byte)Math.Round(baseB * a);
@@ -727,40 +836,99 @@ public sealed class ProbeService : IDisposable
         PresentLayered(_hud, pixels, size, size, 0, 0, 255, showNoActivate: false);
     }
 
-    private void RenderReticle()
+    // ── probe cursor resource ────────────────────────────────────────────────
+    private void LoadProbeCursor()
     {
-        if (_reticle == IntPtr.Zero)
-            return;
-        const int size = ReticleSize;
-        var pixels = new byte[size * size * 4];
-        var c = size / 2.0;
-        for (var y = 0; y < size; ++y)
+        try
         {
-            for (var x = 0; x < size; ++x)
+            using var stream = typeof(ProbeService).Assembly.GetManifestResourceStream("probe-reticle.cur");
+            if (stream is not null)
             {
-                var dx = x + 0.5 - c;
-                var dy = y + 0.5 - c;
-                var r = Math.Sqrt(dx * dx + dy * dy);
-                var ring = Math.Clamp(1.9 - Math.Abs(r - 6.5), 0.0, 1.0);
-                var tick = 0.0;
-                if (r >= 7.0 && r <= 13.5)
+                var bytes = new byte[stream.Length];
+                stream.ReadExactly(bytes);
+                var path = Path.Combine(PatchPaths.CacheDir, "probe-reticle.cur");
+                var same = false;
+                if (File.Exists(path))
                 {
-                    tick = Math.Max(
-                        Math.Abs(dx) <= 1.15 ? Math.Clamp(1.6 - Math.Abs(dx) + 0.4, 0.0, 1.0) : 0.0,
-                        Math.Abs(dy) <= 1.15 ? Math.Clamp(1.6 - Math.Abs(dy) + 0.4, 0.0, 1.0) : 0.0);
+                    var existing = File.ReadAllBytes(path);
+                    same = existing.AsSpan().SequenceEqual(bytes);
                 }
-                var alpha = Math.Clamp(Math.Max(ring, tick), 0.0, 1.0) * 0.96;
-                if (alpha <= 0.004)
-                    continue;
-                var offset = (y * size + x) * 4;
-                pixels[offset + 0] = (byte)Math.Round(255.0 * alpha);
-                pixels[offset + 1] = (byte)Math.Round(205.0 * alpha);
-                pixels[offset + 2] = (byte)Math.Round(96.0 * alpha);
-                pixels[offset + 3] = (byte)Math.Round(alpha * 255.0);
+                if (!same)
+                    File.WriteAllBytes(path, bytes);
+                _probeCursor = NativeMethods.LoadCursorFromFileW(path);
             }
         }
-        PresentLayered(_reticle, pixels, size, size, 0, 0, 255, showNoActivate: false);
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe cursor resource failed: " + ex.Message);
+            _probeCursor = IntPtr.Zero;
+        }
+        if (_probeCursor == IntPtr.Zero)
+        {
+            _probeCursor = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32515)); // IDC_CROSS fallback
+            StudioLog.Warn("probe cursor fallback to IDC_CROSS");
+        }
+        else
+        {
+            StudioLog.Info($"probe cursor loaded handle=0x{_probeCursor.ToInt64():X}");
+        }
     }
+
+    private void SetProbeCursorMode(CursorMode mode)
+    {
+        if (_cursorMode == mode)
+            return;
+        if (_cursorMode != CursorMode.None && _cursorReplaced)
+        {
+            NativeMethods.SystemParametersInfoW(NativeMethods.SPI_SETCURSORS, 0, IntPtr.Zero,
+                NativeMethods.SPIF_SENDCHANGE);
+            _cursorReplaced = false;
+        }
+        _cursorMode = mode;
+        if (mode == CursorMode.None)
+        {
+            StudioLog.Info("standard cursors restored");
+            return;
+        }
+        IntPtr source;
+        if (mode == CursorMode.Reticle)
+        {
+            if (_probeCursor == IntPtr.Zero)
+                LoadProbeCursor();
+            source = _probeCursor;
+        }
+        else
+        {
+            source = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32648)); // IDC_NO
+        }
+        if (source == IntPtr.Zero)
+            return;
+        var failed = 0;
+        foreach (var id in NativeMethods.SystemCursorIds)
+        {
+            var copy = NativeMethods.CopyImage(source, NativeMethods.IMAGE_CURSOR, 0, 0, 0);
+            if (copy == IntPtr.Zero)
+            {
+                ++failed;
+                continue;
+            }
+            // SetSystemCursor takes ownership of the copy and destroys it.
+            if (!NativeMethods.SetSystemCursor(copy, id))
+            {
+                ++failed;
+                NativeMethods.DestroyCursor(copy);
+            }
+        }
+        NativeMethods.SetCursor(source);
+        _cursorReplaced = true;
+        StudioLog.Info($"probe cursor mode={mode} applied to standard cursors (failed={failed})");
+    }
+
+    private void ApplyProbeCursor() => SetProbeCursorMode(CursorMode.Reticle);
+
+    private void ApplyForbiddenCursor() => SetProbeCursorMode(CursorMode.Forbidden);
+
+    private void RestoreProbeCursor() => SetProbeCursorMode(CursorMode.None);
 
     private static double RoundedRectSdf(double px, double py, double left, double top, double right, double bottom, double radius)
     {
@@ -834,12 +1002,13 @@ public sealed class ProbeService : IDisposable
         if (_hidden != IntPtr.Zero)
             NativeMethods.UnregisterHotKey(_hidden, HotkeyId);
         _hotkeyRegistered = false;
-        foreach (var hwnd in new[] { _reticle, _hud, _frame, _hidden })
+        RestoreProbeCursor();
+        foreach (var hwnd in new[] { _hud, _frame, _hidden })
         {
             if (hwnd != IntPtr.Zero)
                 NativeMethods.DestroyWindow(hwnd);
         }
-        _reticle = _hud = _frame = _hidden = IntPtr.Zero;
+        _hud = _frame = _hidden = IntPtr.Zero;
     }
 
     private void PostToUi(Action action)
@@ -852,6 +1021,7 @@ public sealed class ProbeService : IDisposable
 
     private void PostFault(string message)
     {
+        StudioLog.Error("probe fault: " + message);
         if (_dispatcher.HasThreadAccess)
             Faulted?.Invoke(message);
         else

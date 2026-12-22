@@ -58,15 +58,32 @@ public static class NativeMethods
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
     public const uint VK_ESCAPE = 0x1B;
-    public const uint SMTO_ABORTIFHUNG = 0x0002;
-    public const uint MN_GETHMENU = 0x01E1;
-    public const uint MF_BYPOSITION = 0x0400;
     public const uint RDW_INVALIDATE = 0x0001;
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_ALLCHILDREN = 0x0080;
     public const uint RDW_NOERASE = 0x0020;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    public const uint SPI_SETCURSORS = 0x0057;
+    public const uint SPIF_SENDCHANGE = 0x0002;
+    public const uint IMAGE_CURSOR = 2;
+    public static readonly uint[] SystemCursorIds =
+    [
+        32512, // OCR_NORMAL
+        32513, // OCR_IBEAM
+        32514, // OCR_WAIT
+        32515, // OCR_CROSS
+        32516, // OCR_UP
+        32642, // OCR_SIZENWSE
+        32643, // OCR_SIZENESW
+        32644, // OCR_SIZEWE
+        32645, // OCR_SIZENS
+        32646, // OCR_SIZEALL
+        32648, // OCR_NO
+        32649, // OCR_HAND
+        32650, // OCR_APPSTARTING
+        32651, // OCR_HELP
+    ];
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -191,6 +208,9 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetParent(IntPtr hwnd);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern int GetClassNameW(IntPtr hwnd, StringBuilder text, int maxCount);
 
@@ -252,13 +272,6 @@ public static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam,
-        uint flags, uint timeout, out IntPtr result);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-
     [DllImport("user32.dll")]
     public static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint elapse, IntPtr timerProc);
 
@@ -297,15 +310,6 @@ public static class NativeMethods
         IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint flags);
 
     [DllImport("user32.dll")]
-    public static extern int MenuItemFromPoint(IntPtr hwnd, IntPtr hmenu, POINT pt);
-
-    [DllImport("user32.dll")]
-    public static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr hmenu, uint item, out RECT rect);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern int GetMenuStringW(IntPtr hmenu, uint item, StringBuilder text, int maxCount, uint flags);
-
-    [DllImport("user32.dll")]
     public static extern bool RedrawWindow(IntPtr hwnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
 
     [DllImport("gdi32.dll")]
@@ -341,4 +345,28 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadCursorFromFileW(string path);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadCursorW(IntPtr instance, IntPtr name);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetSystemCursor(IntPtr cursor, uint id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CopyImage(IntPtr handle, uint type, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyCursor(IntPtr cursor);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCursor(IntPtr cursor);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfoW(uint action, uint param, IntPtr vparam, uint winIni);
 }

@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
+  <data name="Language_Label" xml:space="preserve"><value>Язык</value></data>
+  <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
+  <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Наведение/Взаимодействие · Esc — отмена</value></data>
+  <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
+  <data name="Btn_CancelProbe" xml:space="preserve"><value>Отменить Probe</value></data>
+  <data name="Btn_InteractMode" xml:space="preserve"><value>Взаимодействие</value></data>
+  <data name="Btn_AimMode" xml:space="preserve"><value>Наведение</value></data>
+  <data name="Btn_SaveEnable" xml:space="preserve"><value>Сохранить и включить</value></data>
+  <data name="Btn_ApplyRule" xml:space="preserve"><value>Применить правило</value></data>
+  <data name="Btn_AutoPreview" xml:space="preserve"><value>Авто-предпросмотр (штатный путь, temp)</value></data>
+  <data name="Inspector_Undo" xml:space="preserve"><value>Отменено</value></data>
+  <data name="Inspector_Redo" xml:space="preserve"><value>Повторено</value></data>
+  <data name="Status_AutoPreviewAppliedFormat" xml:space="preserve"><value>Авто-предпросмотр применён через {0}. Для этого HWND активен штатный путь; оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="AutoVerdict_Worked" xml:space="preserve"><value>сработал (эвристика: все группы вызовов поддерживаются)</value></data>
+  <data name="AutoVerdict_Partial" xml:space="preserve"><value>частично (часть вызовов вне каталога патча)</value></data>
+  <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>нет патчуемых вызовов (вероятно GDI+/Direct2D/буфер)</value></data>
+  <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Вердикт авто: {0} — групп вызовов {1}, патчуемых {2}, вне каталога {3}.</value></data>
+  <data name="Btn_Repaint" xml:space="preserve"><value>Перерисовать цель</value></data>
+  <data name="Btn_Highlight" xml:space="preserve"><value>Подсветить в цели</value></data>
+  <data name="Btn_Refresh" xml:space="preserve"><value>Обновить</value></data>
+  <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Обновить каталог</value></data>
+  <data name="Btn_DownloadEnable" xml:space="preserve"><value>Скачать и включить</value></data>
+  <data name="Btn_Disable" xml:space="preserve"><value>Выключить</value></data>
+  <data name="Btn_CancelProbeEsc" xml:space="preserve"><value>Отменить Probe (Esc)</value></data>
+  <data name="Btn_TestTemp" xml:space="preserve"><value>Проверить (temp)</value></data>
+  <data name="Btn_AcceptTemp" xml:space="preserve"><value>Принять temp</value></data>
+  <data name="Btn_DiscardTemp" xml:space="preserve"><value>Удалить temp</value></data>
+  <data name="PatchState_Temp" xml:space="preserve"><value>temp</value></data>
+  <data name="Status_TempSavedFormat" xml:space="preserve"><value>Временный патч сохранён: {0}. Перерисовка цели запрошена; выбери «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Временный патч принят: сохранён в Local и Enabled, temp-файл удалён ({0}).</value></data>
+  <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Временный патч удалён: {0}.</value></data>
+  <data name="Status_NoTempPatch" xml:space="preserve"><value>Нет временного патча для принятия или удаления.</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>Трасса API (probe-агент)</value></data>
+  <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
+  <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: probe-агент принудительно перерисует окно и запишет вызовы API с вызывающим модулем и аргументами.</value></data>
+  <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
+  <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0}. Отметь хуки, которые нужно включить в патч.</value></data>
+  <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
+  <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
+  <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>
+  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Цель {0} имеет разрядность {1}, а эта студия — {2}. Анализировать можно только {2}-приложения; курсор Probe показывает знак запрета.</value></data>
+  <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · только трасса, IAT-хука пока нет</value></data>
+  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или Ctrl+Alt+Shift+P</value></data>
+  <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
+  <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>
+  <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Взаимодействие — обычный курсор, клики идут цели</value></data>
+  <data name="Probe_StateLocked" xml:space="preserve"><value>Probe: зафиксировано — Esc выходит</value></data>
+  <data name="Status_Ready" xml:space="preserve"><value>Готово. Включи Probe (HUD или Ctrl+Alt+Shift+P): курсор станет прицелом. ПКМ открывает меню цели, наведи на контрол и зафиксируй ЛКМ; Esc отменяет.</value></data>
+  <data name="Status_Aim" xml:space="preserve"><value>Наведение: курсор-прицел. ПКМ открывает меню цели; наведи на контрол и зафиксируй ЛКМ. Ctrl+Alt+Shift+P переключает на «Взаимодействие» (обычный курсор, клики идут цели). Esc отменяет.</value></data>
+  <data name="Status_Interact" xml:space="preserve"><value>Взаимодействие: обычный курсор, клики идут цели. Открой ComboBox/список/меню, затем нажми круглую HUD-ручку или Ctrl+Alt+Shift+P для возврата в «Наведение». Esc отменяет Probe.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Зафиксировано: {0}. Дерево содержит только HWND. Примени правило и сохрани/включи. Esc выходит из Probe.</value></data>
+  <data name="Status_ProbeExited" xml:space="preserve"><value>Probe завершён. Дерево и патч остались как снимок; клик по живому HWND-узлу подсветит его.</value></data>
+  <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Ошибка Probe: {0}</value></data>
+  <data name="Status_NoRulesToSave" xml:space="preserve"><value>Нет правил для сохранения. Зафиксируй контрол и примени правило.</value></data>
+  <data name="Status_SaveFailedFormat" xml:space="preserve"><value>Ошибка сохранения: {0}</value></data>
+  <data name="Status_SaveEnabledFormat" xml:space="preserve"><value>Сохранено и включено. Локально: {0}. Платформа подхватывает Enabled-снимки автоматически.</value></data>
+  <data name="Status_CannotLoadPatchFormat" xml:space="preserve"><value>Не удалось загрузить патч: {0}</value></data>
+  <data name="Status_LoadedLocalPatchFormat" xml:space="preserve"><value>Загружен локальный патч {0}. Включи Probe на целевом приложении для редактирования правил.</value></data>
+  <data name="Status_RuleAppliedFormat" xml:space="preserve"><value>Правило применено: {0} → {1}/{2}, хуков: {3}. Сохрани и включи для активации.</value></data>
+  <data name="Status_RuleRejectedFormat" xml:space="preserve"><value>Правило отклонено: {0}</value></data>
+  <data name="Status_NeedLocked" xml:space="preserve"><value>Сначала включи Probe и зафиксируй контрол.</value></data>
+  <data name="Status_SelectRoleKind" xml:space="preserve"><value>Выбери роль окна и тип контрола.</value></data>
+  <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Некорректная маска стиля; используй hex вроде 0x10000000 или оставь поле пустым.</value></data>
+  <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
+  <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
+  <data name="Tree_Title" xml:space="preserve"><value>Дерево окна</value></data>
+  <data name="Tree_Hint" xml:space="preserve"><value>Дерево только по HWND. Включи Probe, при необходимости открой меню/списки в «Взаимодействии», вернись в «Наведение» и наведи на контрол; один корень заменяет прежнее дерево.</value></data>
+  <data name="Tree_SummaryFormat" xml:space="preserve"><value>Одно дерево · корень {0} · узлов: {1}. Клик по узлу подсвечивает элемент в цели.</value></data>
+  <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>
+  <data name="Hover_None" xml:space="preserve"><value>Наведение: —</value></data>
+  <data name="Hover_Format" xml:space="preserve"><value>Наведение: {0} · {1} · {2}</value></data>
+  <data name="Locked_Format" xml:space="preserve"><value>Зафиксировано: {0} · {1} · {2}</value></data>
+  <data name="Library_Title" xml:space="preserve"><value>Библиотека</value></data>
+  <data name="Library_Local" xml:space="preserve"><value>Локальные</value></data>
+  <data name="Library_Catalog" xml:space="preserve"><value>Каталог</value></data>
+  <data name="Library_LocalCountFormat" xml:space="preserve"><value>Патчей: {0}</value></data>
+  <data name="Library_CatalogHint" xml:space="preserve"><value>Патчи публикуются файлами .glasspatch в Resources/Patches на GitHub. Загрузка проверяется по SHA-256; ничего не включается до нажатия «Включить».</value></data>
+  <data name="Catalog_Loading" xml:space="preserve"><value>Загрузка каталога с GitHub…</value></data>
+  <data name="Catalog_FetchErrorFormat" xml:space="preserve"><value>Ошибка каталога: {0}</value></data>
+  <data name="Catalog_LoadedFormat" xml:space="preserve"><value>{0}: патчей — {1}. Загрузка проверяется по SHA-256; включение только вручную.</value></data>
+  <data name="Catalog_Online" xml:space="preserve"><value>Каталог</value></data>
+  <data name="Catalog_OfflineCache" xml:space="preserve"><value>Офлайн-кэш</value></data>
+  <data name="Catalog_SelectFirst" xml:space="preserve"><value>Сначала выбери патч в каталоге.</value></data>
+  <data name="Catalog_DownloadingFormat" xml:space="preserve"><value>Загрузка и проверка {0}…</value></data>
+  <data name="Catalog_EnableFailedFormat" xml:space="preserve"><value>Не удалось включить: {0}</value></data>
+  <data name="Catalog_DisabledFormat" xml:space="preserve"><value>Выключено: {0} ({1})</value></data>
+  <data name="Catalog_DisableFailedFormat" xml:space="preserve"><value>Не удалось выключить: {0}</value></data>
+  <data name="Catalog_Closed" xml:space="preserve"><value>Каталог закрыт. Включённые снимки подхватывает watcher платформы.</value></data>
+  <data name="Inspector_Title" xml:space="preserve"><value>Инспектор</value></data>
+  <data name="Inspector_NoElement" xml:space="preserve"><value>Элемент не выбран</value></data>
+  <data name="Inspector_SelectHint" xml:space="preserve"><value>Зафиксируй элемент через Probe или выбери узел дерева.</value></data>
+  <data name="Inspector_Classification" xml:space="preserve"><value>Классификация</value></data>
+  <data name="Inspector_WindowRole" xml:space="preserve"><value>Роль окна</value></data>
+  <data name="Inspector_ControlKind" xml:space="preserve"><value>Тип контрола</value></data>
+  <data name="Inspector_ParentClassHeader" xml:space="preserve"><value>Класс родителя (условие)</value></data>
+  <data name="Inspector_ParentClassPlaceholder" xml:space="preserve"><value>например, AfxWnd42u</value></data>
+  <data name="Inspector_StyleMaskHeader" xml:space="preserve"><value>Маска стиля (опционально)</value></data>
+  <data name="Inspector_StyleMaskPlaceholder" xml:space="preserve"><value>0x10000000</value></data>
+  <data name="Inspector_ScopeHeader" xml:space="preserve"><value>Область действия</value></data>
+  <data name="Inspector_ScopeAll" xml:space="preserve"><value>Все процессы</value></data>
+  <data name="Inspector_ScopeProcess" xml:space="preserve"><value>Этот процесс</value></data>
+  <data name="Inspector_ScopeHint" xml:space="preserve"><value>Глобальная область действия сопоставляет класс во всех неисключённых процессах; основной различитель — вызывающий модуль в каждом хуке.</value></data>
+  <data name="Inspector_DrawingHooks" xml:space="preserve"><value>Хуки отрисовки</value></data>
+  <data name="Inspector_HookSetHeader" xml:space="preserve"><value>Набор хуков</value></data>
+  <data name="Inspector_HookSetAuto" xml:space="preserve"><value>Авто (стандартный пресет)</value></data>
+  <data name="Inspector_HookSetManual" xml:space="preserve"><value>Вручную</value></data>
+  <data name="Inspector_AutoHint" xml:space="preserve"><value>Авто записывает стандартные фоновые и текстовые хуки для выбранного ControlKind. Типы без пресета сохраняются только с классификацией.</value></data>
+  <data name="Inspector_ManualHint" xml:space="preserve"><value>Вручную фиксирует выбранные API фона/текста, режим и вызывающий модуль. Вызовы из других модулей проходят без изменений.</value></data>
+  <data name="Inspector_BackgroundHook" xml:space="preserve"><value>Фоновый хук</value></data>
+  <data name="Inspector_TextHook" xml:space="preserve"><value>Текстовый хук</value></data>
+  <data name="Inspector_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Inspector_Mode" xml:space="preserve"><value>Режим</value></data>
+  <data name="Inspector_CallerModule" xml:space="preserve"><value>Вызывающий модуль</value></data>
+  <data name="Inspector_CallerPlaceholder" xml:space="preserve"><value>app.exe</value></data>
+  <data name="Inspector_BackgroundModeHint" xml:space="preserve"><value>opaqueBlack — непрозрачная чёрная база; alphaBrush — кисть с альфой для цветных элементов. Вызывающий модуль — имя модуля, чей вызов перехватывается.</value></data>
+  <data name="Inspector_Empty" xml:space="preserve"><value>Патч не загружен. Включи Probe и зафиксируй контрол.</value></data>
+  <data name="Inspector_ApplyNeedsLock" xml:space="preserve"><value>Зафиксируй контрол через Probe, чтобы создать документ патча.</value></data>
+  <data name="Inspector_LoadedOtherProcessFormat" xml:space="preserve"><value>Загруженный патч {0} относится к другому процессу. Включи Probe на этом приложении для редактирования.</value></data>
+  <data name="Inspector_HooksNone" xml:space="preserve"><value>Хуки: нет (только классификация)</value></data>
+  <data name="Inspector_HooksPrefixAuto" xml:space="preserve"><value>Авто-пресет:</value></data>
+  <data name="Inspector_HooksPrefixManual" xml:space="preserve"><value>Вручную:</value></data>
+  <data name="Inspector_HooksErrorFormat" xml:space="preserve"><value>Хуки: — {0}</value></data>
+  <data name="Inspector_PatchSummaryFormat" xml:space="preserve"><value>{0} · правил: {1} · {2} · {3}</value></data>
+  <data name="Inspector_SavedSummaryFormat" xml:space="preserve"><value>{0} · сохранено · включённый снимок: {1}</value></data>
+  <data name="Inspector_AllProcesses" xml:space="preserve"><value>все процессы</value></data>
+  <data name="Inspector_ProbeThisApp" xml:space="preserve"><value> · включи Probe для этого приложения, чтобы редактировать правила</value></data>
+  <data name="Inspector_Unverified" xml:space="preserve"><value>не сохранено, не проверено</value></data>
+  <data name="Inspector_Verified" xml:space="preserve"><value>проверено</value></data>
+  <data name="Inspector_NotVerified" xml:space="preserve"><value>не проверено</value></data>
+  <data name="Element_MetaFormat" xml:space="preserve"><value>{0} · {1} · PID {2}</value></data>
+  <data name="Element_PopupSuffix" xml:space="preserve"><value> · popup</value></data>
+  <data name="Element_RectFormat" xml:space="preserve"><value>HWND {0} · [{1},{2} {3}×{4}]</value></data>
+  <data name="Error_CallerInvalid" xml:space="preserve"><value>Некорректный вызывающий модуль (нужно имя файла вроде app.exe).</value></data>
+  <data name="Error_AutoNoPresetFormat" xml:space="preserve"><value>Для {0} нет стандартного авто-пресета хуков. Переключись на «Вручную».</value></data>
+  <data name="Error_BackgroundApiNotInCatalog" xml:space="preserve"><value>Фоновый API отсутствует в каталоге хуков.</value></data>
+  <data name="Error_SelectBackgroundMode" xml:space="preserve"><value>Выбери режим фона.</value></data>
+  <data name="Error_BackgroundCallerInvalid" xml:space="preserve"><value>Некорректный вызывающий модуль фонового хука.</value></data>
+  <data name="Error_TextApiNotInCatalog" xml:space="preserve"><value>Текстовый API отсутствует в каталоге хуков.</value></data>
+  <data name="Error_TextCallerInvalid" xml:space="preserve"><value>Некорректный вызывающий модуль текстового хука.</value></data>
+  <data name="PatchState_Enabled" xml:space="preserve"><value>включён</value></data>
+  <data name="PatchState_Disabled" xml:space="preserve"><value>выключен</value></data>
+  <data name="PatchState_Cached" xml:space="preserve"><value>в кэше</value></data>
+  <data name="PatchState_NotDownloaded" xml:space="preserve"><value>не скачан</value></data>
+  <data name="Scope_AllProcesses" xml:space="preserve"><value>все процессы</value></data>
+  <data name="Scope_ThisProcess" xml:space="preserve"><value>этот процесс</value></data>
+  <data name="Probe_FaultCreate" xml:space="preserve"><value>не удалось создать окна overlay Probe</value></data>
+  <data name="Probe_FaultThreadFormat" xml:space="preserve"><value>ошибка потока Probe: {0}</value></data>
+  <data name="Kind_ContainerGeneric" xml:space="preserve"><value>Контейнер (обычный) — GenericContainer</value></data>
+  <data name="Kind_ContainerDelphi" xml:space="preserve"><value>Контейнер (Delphi/VCL) — DelphiContainer</value></data>
+  <data name="Kind_ContainerWinForms" xml:space="preserve"><value>Контейнер (WinForms Form/Panel) — WinForms_Window</value></data>
+  <data name="Kind_Unknown" xml:space="preserve"><value>Не классифицировано — Unknown</value></data>
+  <data name="Kind_PopupMenu" xml:space="preserve"><value>Меню / popup — PopupMenu</value></data>
+  <data name="Kind_PopupTooltip" xml:space="preserve"><value>Подсказка — PopupTooltip</value></data>
+  <data name="Kind_PopupGeneric" xml:space="preserve"><value>Общий popup — PopupGeneric</value></data>
+  <data name="Role_Root" xml:space="preserve"><value>Корень — корневое окно</value></data>
+  <data name="Role_Popup" xml:space="preserve"><value>Popup — всплывающее окно</value></data>
+  <data name="Role_Control" xml:space="preserve"><value>Control — дочерний контрол</value></data>
+  <data name="Role_Tray" xml:space="preserve"><value>Tray — панель задач</value></data>
+  <data name="Role_Special" xml:space="preserve"><value>Special — выпадающий список</value></data>
+  <data name="Role_Ignored" xml:space="preserve"><value>Ignored — игнорировать</value></data>
+  <data name="Profile_Label" xml:space="preserve"><value>Профиль хуков (GlassCore)</value></data>
+  <data name="Profile_None" xml:space="preserve"><value>— (встроенный путь / только классификация)</value></data>
+  <data name="Profile_ContainerGdiEntry" xml:space="preserve"><value>Контейнер GDI, модуль точки входа — container.gdi.entry</value></data>
+  <data name="Profile_ContainerGdiWindow" xml:space="preserve"><value>Контейнер GDI, модуль окна — container.gdi.window</value></data>
+  <data name="Inspector_ProfileHint" xml:space="preserve"><value>Профиль заменяет классовые Root-хуки отрисовки для совпавшего HWND в GlassCore. Пусто — встроенный путь; API-хуки ниже используются только без профиля.</value></data>
+  <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Профиль:</value></data>
+  <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Правило применено: {0} → {1}/{2}, профиль {3}. Сохрани и включи для активации.</value></data>
+</root>

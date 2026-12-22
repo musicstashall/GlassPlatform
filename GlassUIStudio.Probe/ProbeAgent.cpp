@@ -1,0 +1,617 @@
+#include <windows.h>
+#include <uxtheme.h>
+#include <detours.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace
+{
+    struct Event
+    {
+        std::wstring api;
+        std::wstring caller;
+        unsigned count = 0;
+        std::wstring sample;
+    };
+
+    struct TlsFrame
+    {
+        HWND hwnd = nullptr;
+        HDC hdc = nullptr;
+    };
+
+    using BeginPaintFn = HDC(WINAPI*)(HWND, LPPAINTSTRUCT);
+    using EndPaintFn = BOOL(WINAPI*)(HWND, const PAINTSTRUCT*);
+    using GetDCFn = HDC(WINAPI*)(HWND);
+    using ReleaseDCFn = int(WINAPI*)(HWND, HDC);
+    using ExtTextOutWFn = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
+    using DrawTextWFn = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
+    using DrawTextExWFn = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
+    using TextOutWFn = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
+    using FillRectFn = int(WINAPI*)(HDC, const RECT*, HBRUSH);
+    using PatBltFn = BOOL(WINAPI*)(HDC, int, int, int, int, DWORD);
+    using DrawThemeBackgroundFn = HRESULT(WINAPI*)(HTHEME, HDC, int, int, const RECT*, const RECT*);
+    using DrawThemeTextExFn = HRESULT(WINAPI*)(HTHEME, HDC, int, int, LPCWSTR, int, DWORD, LPRECT, const DTTOPTS*);
+    using SetBkColorFn = COLORREF(WINAPI*)(HDC, COLORREF);
+    using GetSysColorBrushFn = HBRUSH(WINAPI*)(int);
+    using CreateSolidBrushFn = HBRUSH(WINAPI*)(COLORREF);
+
+    BeginPaintFn g_beginPaint = nullptr;
+    EndPaintFn g_endPaint = nullptr;
+    GetDCFn g_getDC = nullptr;
+    ReleaseDCFn g_releaseDC = nullptr;
+    ExtTextOutWFn g_extTextOutW = nullptr;
+    DrawTextWFn g_drawTextW = nullptr;
+    DrawTextExWFn g_drawTextExW = nullptr;
+    TextOutWFn g_textOutW = nullptr;
+    FillRectFn g_fillRect = nullptr;
+    PatBltFn g_patBlt = nullptr;
+    DrawThemeBackgroundFn g_drawThemeBackground = nullptr;
+    DrawThemeTextExFn g_drawThemeTextEx = nullptr;
+    SetBkColorFn g_setBkColor = nullptr;
+    GetSysColorBrushFn g_getSysColorBrush = nullptr;
+    CreateSolidBrushFn g_createSolidBrush = nullptr;
+
+    thread_local TlsFrame t_stack[32];
+    thread_local int t_depth = 0;
+
+    std::mutex g_mutex;
+    std::map<std::pair<std::wstring, std::wstring>, Event> g_events;
+    volatile LONG g_traceActive = 0;
+    HWND g_target = nullptr;
+    bool g_hooksInstalled = false;
+
+    std::wstring ModuleBase(HMODULE mod)
+    {
+        wchar_t path[MAX_PATH * 2]{};
+        if (!mod || !GetModuleFileNameW(mod, path, _countof(path)))
+            return L"?";
+        const wchar_t* base = wcsrchr(path, L'\\');
+        return base ? base + 1 : path;
+    }
+
+    std::wstring CallerModuleName()
+    {
+        HMODULE mod = DetourGetContainingModule(_ReturnAddress());
+        return ModuleBase(mod);
+    }
+
+    HWND HwndForHdc(HDC hdc)
+    {
+        if (!hdc)
+            return nullptr;
+        if (HWND w = WindowFromDC(hdc))
+            return w;
+        for (int i = t_depth - 1; i >= 0; --i)
+        {
+            if (t_stack[i].hdc == hdc)
+                return t_stack[i].hwnd;
+        }
+        return t_depth > 0 ? t_stack[t_depth - 1].hwnd : nullptr;
+    }
+
+    void PushFrame(HWND hwnd, HDC hdc)
+    {
+        if (t_depth < static_cast<int>(std::size(t_stack)))
+            t_stack[t_depth++] = { hwnd, hdc };
+    }
+
+    void PopFrame(HWND hwnd, HDC hdc)
+    {
+        for (int i = t_depth - 1; i >= 0; --i)
+        {
+            if ((!hwnd || t_stack[i].hwnd == hwnd) && (!hdc || t_stack[i].hdc == hdc))
+            {
+                for (int j = i; j + 1 < t_depth; ++j)
+                    t_stack[j] = t_stack[j + 1];
+                --t_depth;
+                return;
+            }
+        }
+    }
+
+    void Record(const wchar_t* api, HDC hdc, const std::wstring& sample)
+    {
+        if (!g_traceActive)
+            return;
+        const HWND target = g_target;
+        if (!target)
+            return;
+        const HWND owner = hdc ? HwndForHdc(hdc) : (t_depth > 0 ? t_stack[t_depth - 1].hwnd : nullptr);
+        if (owner != target)
+            return;
+        const std::wstring caller = CallerModuleName();
+        const std::pair<std::wstring, std::wstring> key{ api, caller };
+        std::lock_guard lock(g_mutex);
+        auto& e = g_events[key];
+        if (e.count == 0)
+        {
+            e.api = api;
+            e.caller = caller;
+            e.sample = sample;
+        }
+        ++e.count;
+    }
+
+    std::wstring RectText(const RECT* rc)
+    {
+        if (!rc)
+            return L"rect=null";
+        wchar_t buf[128]{};
+        swprintf_s(buf, L"rect=[%ld,%ld,%ld,%ld]", rc->left, rc->top, rc->right, rc->bottom);
+        return buf;
+    }
+
+    std::wstring TextExcerpt(LPCWSTR text, int count)
+    {
+        if (!text || count <= 0)
+            return L"";
+        const int n = (std::min)(count, 48);
+        std::wstring out(text, static_cast<size_t>(n));
+        if (count > n)
+            out += L"…";
+        return out;
+    }
+
+    HDC WINAPI HookBeginPaint(HWND hwnd, LPPAINTSTRUCT ps)
+    {
+        const HDC hdc = g_beginPaint(hwnd, ps);
+        PushFrame(hwnd, hdc);
+        return hdc;
+    }
+
+    BOOL WINAPI HookEndPaint(HWND hwnd, const PAINTSTRUCT* ps)
+    {
+        PopFrame(hwnd, ps ? ps->hdc : nullptr);
+        return g_endPaint(hwnd, ps);
+    }
+
+    HDC WINAPI HookGetDC(HWND hwnd)
+    {
+        const HDC hdc = g_getDC(hwnd);
+        if (hwnd)
+            PushFrame(hwnd, hdc);
+        return hdc;
+    }
+
+    int WINAPI HookReleaseDC(HWND hwnd, HDC hdc)
+    {
+        PopFrame(hwnd, hdc);
+        return g_releaseDC(hwnd, hdc);
+    }
+
+    BOOL WINAPI HookExtTextOutW(HDC hdc, int x, int y, UINT options, const RECT* rc,
+                                LPCWSTR text, UINT count, const INT* dx)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[128]{};
+            swprintf_s(head, L"x=%d y=%d opt=0x%X ", x, y, options);
+            Record(L"gdi32!ExtTextOutW", hdc,
+                   std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, static_cast<int>(count)) + L"\"");
+        }
+        return g_extTextOutW(hdc, x, y, options, rc, text, count, dx);
+    }
+
+    int WINAPI HookDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rc, UINT format)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[96]{};
+            swprintf_s(head, L"fmt=0x%X ", format);
+            Record(L"user32!DrawTextW", hdc,
+                   std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, count) + L"\"");
+        }
+        return g_drawTextW(hdc, text, count, rc, format);
+    }
+
+    int WINAPI HookDrawTextExW(HDC hdc, LPWSTR text, int count, LPRECT rc, UINT format, LPDRAWTEXTPARAMS params)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[96]{};
+            swprintf_s(head, L"fmt=0x%X ", format);
+            Record(L"user32!DrawTextExW", hdc,
+                   std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, count) + L"\"");
+        }
+        return g_drawTextExW(hdc, text, count, rc, format, params);
+    }
+
+    BOOL WINAPI HookTextOutW(HDC hdc, int x, int y, LPCWSTR text, int count)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[64]{};
+            swprintf_s(head, L"x=%d y=%d ", x, y);
+            Record(L"gdi32!TextOutW", hdc,
+                   std::wstring(head) + L"text=\"" + TextExcerpt(text, count) + L"\"");
+        }
+        return g_textOutW(hdc, x, y, text, count);
+    }
+
+    int WINAPI HookFillRect(HDC hdc, const RECT* rc, HBRUSH brush)
+    {
+        if (g_traceActive)
+        {
+            LOGBRUSH lb{};
+            GetObjectW(brush, sizeof(lb), &lb);
+            wchar_t head[96]{};
+            swprintf_s(head, L"color=0x%08X style=%u ", static_cast<unsigned>(lb.lbColor), lb.lbStyle);
+            Record(L"user32!FillRect", hdc, std::wstring(head) + RectText(rc));
+        }
+        return g_fillRect(hdc, rc, brush);
+    }
+
+    BOOL WINAPI HookPatBlt(HDC hdc, int x, int y, int cx, int cy, DWORD rop)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[128]{};
+            swprintf_s(head, L"x=%d y=%d w=%d h=%d rop=0x%X", x, y, cx, cy, rop);
+            Record(L"gdi32!PatBlt", hdc, head);
+        }
+        return g_patBlt(hdc, x, y, cx, cy, rop);
+    }
+
+    HRESULT WINAPI HookDrawThemeBackground(HTHEME theme, HDC hdc, int part, int state,
+                                           const RECT* rect, const RECT* clip)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[96]{};
+            swprintf_s(head, L"part=%d state=%d ", part, state);
+            Record(L"uxtheme!DrawThemeBackground", hdc, std::wstring(head) + RectText(rect));
+        }
+        return g_drawThemeBackground(theme, hdc, part, state, rect, clip);
+    }
+
+    HRESULT WINAPI HookDrawThemeTextEx(HTHEME theme, HDC hdc, int part, int state, LPCWSTR text,
+                                       int count, DWORD flags, LPRECT rect, const DTTOPTS* options)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[128]{};
+            swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, flags,
+                       options ? options->dwFlags : 0u);
+            Record(L"uxtheme!DrawThemeTextEx", hdc,
+                   std::wstring(head) + RectText(rect) + L" text=\"" + TextExcerpt(text, count) + L"\"");
+        }
+        return g_drawThemeTextEx(theme, hdc, part, state, text, count, flags, rect, options);
+    }
+
+    COLORREF WINAPI HookSetBkColor(HDC hdc, COLORREF color)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[64]{};
+            swprintf_s(head, L"color=0x%06X", static_cast<unsigned>(color));
+            Record(L"gdi32!SetBkColor", hdc, head);
+        }
+        return g_setBkColor(hdc, color);
+    }
+
+    HBRUSH WINAPI HookGetSysColorBrush(int index)
+    {
+        if (g_traceActive)
+            Record(L"user32!GetSysColorBrush", nullptr, L"index=" + std::to_wstring(index));
+        return g_getSysColorBrush(index);
+    }
+
+    HBRUSH WINAPI HookCreateSolidBrush(COLORREF color)
+    {
+        if (g_traceActive)
+        {
+            wchar_t head[64]{};
+            swprintf_s(head, L"color=0x%06X", static_cast<unsigned>(color));
+            Record(L"gdi32!CreateSolidBrush", nullptr, head);
+        }
+        return g_createSolidBrush(color);
+    }
+
+    template <typename T>
+    bool AttachOne(HMODULE mod, const char* name, T& target, T detour)
+    {
+        if (!mod)
+            return true; // optional module not loaded
+        target = reinterpret_cast<T>(GetProcAddress(mod, name));
+        if (!target)
+            return true; // optional export absent
+        return DetourAttach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
+    }
+
+    bool InstallHooks()
+    {
+        DetourRestoreAfterWith();
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
+        HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
+        bool ok = true;
+        ok &= AttachOne(user32, "BeginPaint", g_beginPaint, &HookBeginPaint);
+        ok &= AttachOne(user32, "EndPaint", g_endPaint, &HookEndPaint);
+        ok &= AttachOne(user32, "GetDC", g_getDC, &HookGetDC);
+        ok &= AttachOne(user32, "ReleaseDC", g_releaseDC, &HookReleaseDC);
+        ok &= AttachOne(gdi32, "ExtTextOutW", g_extTextOutW, &HookExtTextOutW);
+        ok &= AttachOne(user32, "DrawTextW", g_drawTextW, &HookDrawTextW);
+        ok &= AttachOne(user32, "DrawTextExW", g_drawTextExW, &HookDrawTextExW);
+        ok &= AttachOne(gdi32, "TextOutW", g_textOutW, &HookTextOutW);
+        ok &= AttachOne(user32, "FillRect", g_fillRect, &HookFillRect);
+        ok &= AttachOne(gdi32, "PatBlt", g_patBlt, &HookPatBlt);
+        ok &= AttachOne(uxtheme, "DrawThemeBackground", g_drawThemeBackground, &HookDrawThemeBackground);
+        ok &= AttachOne(uxtheme, "DrawThemeTextEx", g_drawThemeTextEx, &HookDrawThemeTextEx);
+        ok &= AttachOne(gdi32, "SetBkColor", g_setBkColor, &HookSetBkColor);
+        ok &= AttachOne(user32, "GetSysColorBrush", g_getSysColorBrush, &HookGetSysColorBrush);
+        ok &= AttachOne(gdi32, "CreateSolidBrush", g_createSolidBrush, &HookCreateSolidBrush);
+        const LONG err = DetourTransactionCommit();
+        return ok && err == NO_ERROR;
+    }
+
+    void UninstallHooks()
+    {
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        if (g_beginPaint) DetourDetach(reinterpret_cast<PVOID*>(&g_beginPaint), reinterpret_cast<PVOID>(&HookBeginPaint));
+        if (g_endPaint) DetourDetach(reinterpret_cast<PVOID*>(&g_endPaint), reinterpret_cast<PVOID>(&HookEndPaint));
+        if (g_getDC) DetourDetach(reinterpret_cast<PVOID*>(&g_getDC), reinterpret_cast<PVOID>(&HookGetDC));
+        if (g_releaseDC) DetourDetach(reinterpret_cast<PVOID*>(&g_releaseDC), reinterpret_cast<PVOID>(&HookReleaseDC));
+        if (g_extTextOutW) DetourDetach(reinterpret_cast<PVOID*>(&g_extTextOutW), reinterpret_cast<PVOID>(&HookExtTextOutW));
+        if (g_drawTextW) DetourDetach(reinterpret_cast<PVOID*>(&g_drawTextW), reinterpret_cast<PVOID>(&HookDrawTextW));
+        if (g_drawTextExW) DetourDetach(reinterpret_cast<PVOID*>(&g_drawTextExW), reinterpret_cast<PVOID>(&HookDrawTextExW));
+        if (g_textOutW) DetourDetach(reinterpret_cast<PVOID*>(&g_textOutW), reinterpret_cast<PVOID>(&HookTextOutW));
+        if (g_fillRect) DetourDetach(reinterpret_cast<PVOID*>(&g_fillRect), reinterpret_cast<PVOID>(&HookFillRect));
+        if (g_patBlt) DetourDetach(reinterpret_cast<PVOID*>(&g_patBlt), reinterpret_cast<PVOID>(&HookPatBlt));
+        if (g_drawThemeBackground) DetourDetach(reinterpret_cast<PVOID*>(&g_drawThemeBackground), reinterpret_cast<PVOID>(&HookDrawThemeBackground));
+        if (g_drawThemeTextEx) DetourDetach(reinterpret_cast<PVOID*>(&g_drawThemeTextEx), reinterpret_cast<PVOID>(&HookDrawThemeTextEx));
+        if (g_setBkColor) DetourDetach(reinterpret_cast<PVOID*>(&g_setBkColor), reinterpret_cast<PVOID>(&HookSetBkColor));
+        if (g_getSysColorBrush) DetourDetach(reinterpret_cast<PVOID*>(&g_getSysColorBrush), reinterpret_cast<PVOID>(&HookGetSysColorBrush));
+        if (g_createSolidBrush) DetourDetach(reinterpret_cast<PVOID*>(&g_createSolidBrush), reinterpret_cast<PVOID>(&HookCreateSolidBrush));
+        DetourTransactionCommit();
+    }
+
+    std::string Utf8(const std::wstring& text)
+    {
+        if (text.empty())
+            return {};
+        const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+        std::string out(static_cast<size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+        return out;
+    }
+
+    std::string JsonEscape(const std::wstring& text)
+    {
+        const std::string u = Utf8(text);
+        std::string out;
+        out.reserve(u.size() + 16);
+        for (const char c : u)
+        {
+            switch (c)
+            {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20)
+                {
+                    char buf[8]{};
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
+                    out += buf;
+                }
+                else
+                    out.push_back(c);
+                break;
+            }
+        }
+        return out;
+    }
+
+    bool ReadExact(HANDLE pipe, void* data, DWORD size)
+    {
+        auto* p = static_cast<BYTE*>(data);
+        while (size > 0)
+        {
+            DWORD read = 0;
+            if (!ReadFile(pipe, p, size, &read, nullptr) || read == 0)
+                return false;
+            p += read;
+            size -= read;
+        }
+        return true;
+    }
+
+    bool WriteExact(HANDLE pipe, const void* data, DWORD size)
+    {
+        auto* p = static_cast<const BYTE*>(data);
+        while (size > 0)
+        {
+            DWORD written = 0;
+            if (!WriteFile(pipe, p, size, &written, nullptr) || written == 0)
+                return false;
+            p += written;
+            size -= written;
+        }
+        return true;
+    }
+
+    bool ReadMessage(HANDLE pipe, std::string& out)
+    {
+        DWORD size = 0;
+        if (!ReadExact(pipe, &size, sizeof(size)) || size == 0 || size > 1024 * 1024)
+            return false;
+        out.resize(size);
+        return ReadExact(pipe, out.data(), size);
+    }
+
+    bool WriteMessage(HANDLE pipe, const std::string& body)
+    {
+        const DWORD size = static_cast<DWORD>(body.size());
+        return WriteExact(pipe, &size, sizeof(size)) && WriteExact(pipe, body.data(), size);
+    }
+
+    std::string FindString(const std::string& json, const char* key)
+    {
+        const std::string pattern = std::string("\"") + key + "\"";
+        size_t pos = json.find(pattern);
+        if (pos == std::string::npos)
+            return {};
+        pos = json.find(':', pos + pattern.size());
+        if (pos == std::string::npos)
+            return {};
+        pos = json.find('"', pos + 1);
+        if (pos == std::string::npos)
+            return {};
+        const size_t end = json.find('"', pos + 1);
+        return end == std::string::npos ? std::string() : json.substr(pos + 1, end - pos - 1);
+    }
+
+    unsigned long long FindUInt(const std::string& json, const char* key)
+    {
+        const std::string pattern = std::string("\"") + key + "\"";
+        size_t pos = json.find(pattern);
+        if (pos == std::string::npos)
+            return 0;
+        pos = json.find(':', pos + pattern.size());
+        if (pos == std::string::npos)
+            return 0;
+        ++pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '"'))
+            ++pos;
+        char* end = nullptr;
+        if (pos + 2 <= json.size() && json[pos] == '0' && (json[pos + 1] == 'x' || json[pos + 1] == 'X'))
+            return std::strtoull(json.c_str() + pos, &end, 16);
+        return std::strtoull(json.c_str() + pos, &end, 10);
+    }
+
+    void HandleTrace(HANDLE pipe, const std::string& request)
+    {
+        const HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(FindUInt(request, "hwnd")));
+        unsigned duration = static_cast<unsigned>(FindUInt(request, "durationMs"));
+        if (duration < 100)
+            duration = 800;
+        if (duration > 10000)
+            duration = 10000;
+        if (!hwnd || !IsWindow(hwnd))
+        {
+            WriteMessage(pipe, "{\"ok\":false,\"events\":[],\"error\":\"target hwnd is invalid\"}");
+            return;
+        }
+        {
+            std::lock_guard lock(g_mutex);
+            g_events.clear();
+        }
+        g_target = hwnd;
+        InterlockedExchange(&g_traceActive, 1);
+        RedrawWindow(hwnd, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_NOERASE);
+        const HWND root = GetAncestor(hwnd, GA_ROOT);
+        if (root && root != hwnd)
+            RedrawWindow(root, nullptr, nullptr,
+                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+        Sleep(duration);
+        InterlockedExchange(&g_traceActive, 0);
+
+        std::vector<Event> events;
+        {
+            std::lock_guard lock(g_mutex);
+            for (const auto& [key, e] : g_events)
+                events.push_back(e);
+            g_events.clear();
+        }
+        std::sort(events.begin(), events.end(), [](const Event& a, const Event& b)
+        {
+            if (a.count != b.count)
+                return a.count > b.count;
+            return a.api < b.api;
+        });
+        std::string body = "{\"ok\":true,\"events\":[";
+        for (size_t i = 0; i < events.size(); ++i)
+        {
+            if (i)
+                body += ",";
+            body += "{\"api\":\"" + JsonEscape(events[i].api) + "\",\"caller\":\"" +
+                    JsonEscape(events[i].caller) + "\",\"count\":" + std::to_string(events[i].count) +
+                    ",\"sample\":\"" + JsonEscape(events[i].sample) + "\"}";
+        }
+        body += "]}";
+        WriteMessage(pipe, body);
+    }
+
+    DWORD WINAPI AgentThread(LPVOID)
+    {
+        wchar_t pipeName[128]{};
+        swprintf_s(pipeName, L"\\\\.\\pipe\\GlassUIStudio.Probe.%lu", GetCurrentProcessId());
+        for (;;)
+        {
+            HANDLE pipe = INVALID_HANDLE_VALUE;
+            for (int attempt = 0; attempt < 200 && pipe == INVALID_HANDLE_VALUE; ++attempt)
+            {
+                pipe = CreateFileW(pipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (pipe == INVALID_HANDLE_VALUE)
+                    Sleep(50);
+            }
+            if (pipe == INVALID_HANDLE_VALUE)
+                return 0;
+            if (!g_hooksInstalled)
+            {
+                g_hooksInstalled = InstallHooks();
+                if (!g_hooksInstalled)
+                {
+                    WriteMessage(pipe, "{\"ok\":false,\"events\":[],\"error\":\"detours install failed\"}");
+                    CloseHandle(pipe);
+                    return 0;
+                }
+            }
+            bool quit = false;
+            std::string request;
+            while (ReadMessage(pipe, request))
+            {
+                const std::string cmd = FindString(request, "cmd");
+                if (cmd == "trace")
+                {
+                    HandleTrace(pipe, request);
+                }
+                else if (cmd == "quit")
+                {
+                    WriteMessage(pipe, "{\"ok\":true}");
+                    quit = true;
+                    break;
+                }
+                else
+                {
+                    WriteMessage(pipe, "{\"ok\":true,\"pid\":" + std::to_string(GetCurrentProcessId()) +
+                                           ",\"hooks\":" + (g_hooksInstalled ? "true" : "false") + "}");
+                }
+            }
+            CloseHandle(pipe);
+            if (quit)
+            {
+                UninstallHooks();
+                g_hooksInstalled = false;
+                return 0;
+            }
+            Sleep(100);
+        }
+    }
+}
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        DisableThreadLibraryCalls(module);
+        HANDLE thread = CreateThread(nullptr, 0, &AgentThread, nullptr, 0, nullptr);
+        if (thread)
+            CloseHandle(thread);
+    }
+    return TRUE;
+}

@@ -29,6 +29,7 @@
 #include "CorePch.h"
 #include <Hooks/RootWindowHooks.h>
 #include <Hooks/RootGdiHooks.h>
+#include <Hooks/PatchHooks.h>
 #include <Hooks/delphi/BomeMemoDraw.h>
 #include <Hooks/ExplorerFrame.h>
 #include <Module/ModuleHandler.h>
@@ -979,6 +980,40 @@ namespace GlassCore::Root
 
     // ── Lifecycle ────────────────────────────────────────────────────────
 
+    // Патчевый Root-профиль (этап A): для HWND, совпавшего с правилом *.glasspatch,
+    // заменяет классовый набор drawing-хуков на слоты выбранного профиля. Модуль
+    // выбирается профилем (entry module или HINSTANCE окна); тела Root_My* и
+    // сессионное включение IAT остаются прежними.
+    // Патчевые IAT-хуки (без классовых профилей): правило *.glasspatch с
+    // непустым hooks заменяет встроенный Root-набор для совпавшего HWND.
+    static bool ApplyPatchHooks(HWND hWnd, RootHookCache& cache) noexcept
+    {
+        std::vector<GlassCore::PatchHooks::ResolvedHook> resolved;
+        if (!GlassCore::PatchHooks::ResolveHooks(hWnd, resolved) || resolved.empty())
+        {
+            GlassCore::PatchHooks::UnregisterActive(hWnd);
+            return false;
+        }
+
+        RootHookCache patched;
+        for (const auto& h : resolved)
+        {
+            if (h.paint)
+                PushPaint(h.module, h.ohk, patched);
+            if (h.dc)
+                PushDc(h.module, h.ohk, patched);
+        }
+        GlassCore::PatchHooks::RegisterActive(hWnd, resolved);
+        cache = std::move(patched);
+        wchar_t cn[128]{};
+        GetClassNameW(hWnd, cn, _countof(cn));
+        DebugLog(DBG_IMPORTANT,
+                 L"[GlassCore][Patch][Hooks] applied hwnd=0x%p class=%s hooks=%zu paint=%u dc=%u",
+                 hWnd, cn, resolved.size(), static_cast<unsigned>(cache.paintHooks.size()),
+                 static_cast<unsigned>(cache.dcHooks.size()));
+        return true;
+    }
+
     // RootEventProvider: RootSubclass вызывает сразу после SetWindowSubclass.
     // Только кеш; IAT включатся при первом BeginPaint / GetDC / CreateCompatibleDC для HWND.
     void OnRootHooksAttach(HWND hRoot) noexcept
@@ -990,6 +1025,7 @@ namespace GlassCore::Root
         
         RootHookCache cache;
         ClassifyRootWindow(hRoot, cache);
+        (void)ApplyPatchHooks(hRoot, cache);
 
         if (cache.paintHooks.empty() && cache.dcHooks.empty()
             && cache.compatDcHooks.empty() && !cache.winFormsDrawTextEx && !cache.bomeMemo)
@@ -1046,6 +1082,7 @@ namespace GlassCore::Root
             return;
         if (Shared::RootBackdropPolicy::IsFileExplorerShellRootHwnd(hRoot))
             GlassCore::ExplorerFrameControl::OnExplorerRootDetach(hRoot);
+        GlassCore::PatchHooks::UnregisterActive(hRoot);
         auto lock = s_cacheLock.lock_exclusive();
         s_rootCache.erase(hRoot);
     }

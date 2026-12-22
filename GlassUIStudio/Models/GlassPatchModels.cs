@@ -6,19 +6,15 @@ public static class GlassPatchCatalog
 {
     public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush);
 
+    // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
     public static readonly IReadOnlyList<HookSpec> Hooks =
     [
-        new("uxtheme!DrawThemeBackground", "background", true, true),
-        new("uxtheme!DrawThemeBackgroundEx", "background", true, true),
-        new("uxtheme!DrawThemeParentBackground", "background", true, false),
         new("user32!FillRect", "background", true, true),
         new("gdi32!PatBlt", "background", true, false),
-        new("gdi32!GradientFill", "background", false, true),
         new("user32!DrawTextW", "text", false, false),
         new("user32!DrawTextExW", "text", false, false),
         new("gdi32!TextOutW", "text", false, false),
         new("gdi32!ExtTextOutW", "text", false, false),
-        new("uxtheme!DrawThemeText", "text", false, false),
         new("uxtheme!DrawThemeTextEx", "text", false, false),
     ];
 
@@ -39,6 +35,7 @@ public static class GlassPatchCatalog
         "WinUiContentBridge", "WinUiPopupBridge", "ListviewPopup", "ViewControl", "ComboLBox",
         "InternetExplorer_Server", "ShellTray", "ShellNotificationCore", "ShellStartMenuCore",
         "NativeTopLevelRoot", "FileExplorerShellRoot", "FileExplorerIslandContainer",
+        "PopupMenu", "PopupTooltip", "PopupGeneric",
     ];
 
     private static readonly HashSet<string> PresetKinds = new(StringComparer.OrdinalIgnoreCase)
@@ -68,14 +65,14 @@ public static class GlassPatchCatalog
 
         result.Add(new GlassPatchHook
         {
-            Api = "uxtheme!DrawThemeBackground",
+            Api = "user32!FillRect",
             Mode = "opaqueBlack",
             Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
         });
         foreach (var api in new[]
                  {
-                     "uxtheme!DrawThemeTextEx", "uxtheme!DrawThemeText",
-                     "user32!DrawTextExW", "user32!DrawTextW",
+                     "gdi32!ExtTextOutW", "uxtheme!DrawThemeTextEx", "user32!DrawTextExW",
+                     "user32!DrawTextW", "gdi32!TextOutW",
                  })
         {
             result.Add(new GlassPatchHook
@@ -92,6 +89,7 @@ public static class GlassPatchCatalog
 public sealed class GlassPatchDocument
 {
     public string Schema { get; set; } = "glasspatch/1";
+    public string Arch { get; set; } = "";
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? Description { get; set; }

@@ -664,10 +664,6 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
     if (IsHardBlockedClass(cls))
         return {};
 
-    // 1b. ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
-    if (IsAtlWtlNoiseOrUnknown(cls))
-        return {};
-
     // 1c. DropDown — top-level оболочка ListviewPopup; attach через ListviewPopup_Attach,
     //     не через WndHandler. Не в kHardList, чтобы GlassAttachGate не блокировал дочерние окна.
     if (Equals(cls, L"DropDown"))
@@ -679,12 +675,18 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
         return {};
 
     // 1e. Включённые *.glasspatch: классификация нестандартных классов.
-    //     Hard-blocked и служебные классы выше не переопределяются.
+    //     Стоит ВЫШЕ фильтра ATL/WTL-шума, чтобы патч мог классифицировать
+    //     WTL_PropertyGrid, Afx:* и ATL:* (hard-blocked и shell-исключения выше
+    //     не переопределяются).
     {
         ClassifyResult patched;
         if (WndCompat::GlassPatchRegistry::TryClassify(hwnd, cls, patched))
             return patched;
     }
+
+    // 1f. ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
+    if (IsAtlWtlNoiseOrUnknown(cls))
+        return {};
 
     // 2. Tray
     if (IsTrayWindow(cls))

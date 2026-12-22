@@ -27,6 +27,7 @@
 #include <GlassDelphiButtonGroups.h>
 #include <Hooks/RootGdiHooks.h>
 #include <Hooks/RootWindowHooks.h>
+#include <Hooks/PatchHooks.h>
 #include <Core/Intercept/HookDispatcher.h>
 #include <Core/Intercept/IATRegistry.h>
 #include <Module/ModuleHandler.h>
@@ -1307,14 +1308,62 @@ namespace GlassCore::Root
             HTHEME theme, HDC dc, int part, int state, LPCWSTR text, int count,
             DWORD flags, LPRECT rect, const DTTOPTS* options)
         {
-            // This slot is installed only on the entry-point EXE. An IAT-chain
-            // trampoline may return into GlassCore, not into that EXE.
-            const auto orig = GetRootOrg<OHK_DELPHI_DRAWTHEMETEXTEX, decltype(&::DrawThemeTextEx)>(
-                GlassCore::ModuleHandler::g_entryPointModule);
+            // This slot is installed on the importing module. An IAT-chain
+            // trampoline may return into GlassCore, so fall back to the entry EXE.
+            auto orig = GetRootOrg<OHK_DELPHI_DRAWTHEMETEXTEX, decltype(&::DrawThemeTextEx)>(
+                GetCallerModule(_ReturnAddress()));
+            if (!orig)
+                orig = GetRootOrg<OHK_DELPHI_DRAWTHEMETEXTEX, decltype(&::DrawThemeTextEx)>(
+                    GlassCore::ModuleHandler::g_entryPointModule);
             if (!orig)
                 return ::DrawThemeTextEx(theme, dc, part, state, text, count, flags, rect, options);
             if (g_shutdown.load(std::memory_order_acquire))
                 return orig(theme, dc, part, state, text, count, flags, rect, options);
+
+            // Патчевый текстовый хук DrawThemeTextEx (без классовых профилей):
+            // для окна с активным патчевым слотом рисуем в buffered DC с
+            // DTT_COMPOSITED, как WSB WinHooks, затем alpha-композитим.
+            HWND patchHwnd = dc ? WindowFromDC(dc) : nullptr;
+            if (!patchHwnd)
+                patchHwnd = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd();
+            if (patchHwnd &&
+                GlassCore::PatchHooks::IsActive(patchHwnd, OHK_DELPHI_DRAWTHEMETEXTEX))
+            {
+                static thread_local bool busy = false;
+                if (!busy)
+                {
+                    const bool valid = rect && !IsRectEmpty(rect) && text && count != 0 &&
+                        !(flags & (DT_CALCRECT | DT_MODIFYSTRING)) &&
+                        (!options || (options->dwSize == sizeof(DTTOPTS) &&
+                                      !(options->dwFlags & (DTT_CALCRECT | DTT_CALLBACK))));
+                    if (valid)
+                    {
+                        DTTOPTS work{};
+                        if (options)
+                            work = *options;
+                        else
+                            work.dwSize = sizeof(DTTOPTS);
+                        work.dwFlags |= DTT_COMPOSITED;
+                        RECT drawRect = *rect;
+                        HRESULT drawn = E_FAIL;
+                        HRESULT buffered = E_FAIL;
+                        busy = true;
+                        {
+                            auto reset = wil::scope_exit([&]() noexcept { busy = false; });
+                            buffered = GlassCore::Text::DrawThemeContent(
+                                dc, *rect, nullptr, nullptr, 0,
+                                [&](HDC memoryDc, HPAINTBUFFER, RGBQUAD*, int)
+                                {
+                                    drawn = orig(theme, memoryDc, part, state, text, count, flags,
+                                                 &drawRect, &work);
+                                },
+                                0xFF, false, true, false);
+                        }
+                        if (SUCCEEDED(buffered) && SUCCEEDED(drawn))
+                            return drawn;
+                    }
+                }
+            }
             return GlassCore::DelphiPanel::DrawContainerThemeTextEx(
                 orig, theme, dc, part, state, text, count, flags, rect, options);
         }
@@ -1429,6 +1478,19 @@ namespace GlassCore::Root
                             lpr->right - lpr->left,
                             lpr->bottom - lpr->top,
                             BLACKNESS);
+                        // Патчевый фон alphaBrush: после чёрной очистки заливаем
+                        // прямоугольник цветом фона полупрозрачной кистью.
+                        GlassShared::GlassPatchBackgroundMode patchBg{};
+                        if (hW && GlassCore::PatchHooks::GetActiveBackgroundMode(hW, patchBg) &&
+                            patchBg == GlassShared::GlassPatchBackgroundMode::AlphaBrush)
+                        {
+                            HBRUSH brush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(GetBkColor(hdc), 255);
+                            if (brush)
+                            {
+                                FillRect(hdc, lpr, brush);
+                                DeleteObject(brush);
+                            }
+                        }
                     }
                 }
                 if (!s || c == 0)
@@ -1792,6 +1854,17 @@ namespace GlassCore::Root
             }
             if (g_shutdown.load(std::memory_order_acquire))
                 return o(hdc, x, y, cx, cy, rop);
+
+            // Патчевый фоновый хук PatBlt: opaqueBlack очищает чёрным.
+            if (hWnd)
+            {
+                GlassShared::GlassPatchBackgroundMode patchMode{};
+                if (GlassCore::PatchHooks::GetActiveMode(hWnd, OHK_PATBLT, patchMode) &&
+                    patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                {
+                    return o(hdc, x, y, cx, cy, BLACKNESS);
+                }
+            }
 
             LOGBRUSH lbrush{};
             HGDIOBJ hbr = GetCurrentObject(hdc, OBJ_BRUSH);
@@ -2195,6 +2268,28 @@ namespace GlassCore::Root
             wchar_t cls[256]{};
             if (hWnd)
                 GetClassNameW(hWnd, cls, _countof(cls));
+
+            // Патчевый фоновый хук FillRect: режим задаётся в *.glasspatch.
+            if (hWnd && lprc)
+            {
+                GlassShared::GlassPatchBackgroundMode patchMode{};
+                if (GlassCore::PatchHooks::GetActiveMode(hWnd, OHK_FILLRECT, patchMode))
+                {
+                    if (patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                        return o(hDC, lprc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                    LOGBRUSH plb{};
+                    if (hbr && GetObjectW(hbr, sizeof(plb), &plb) && plb.lbStyle != BS_NULL)
+                    {
+                        HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(plb.lbColor, 255);
+                        if (alphaBrush)
+                        {
+                            const int res = o(hDC, lprc, alphaBrush);
+                            DeleteObject(alphaBrush);
+                            return res;
+                        }
+                    }
+                }
+            }
 
 #if defined(_DEBUG)
             if (lprc && hbr && (StrEqI(cls, L"TStringGrid") || StrEqI(cls, L"TDrawGrid")

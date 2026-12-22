@@ -82,6 +82,9 @@ namespace GlassShared
     struct GlassPatchDocument
     {
         int schema = 1;
+        // Архитектура платформы, для которой предназначен патч: "x64" | "x86".
+        // Патчи x64 и x86 хранятся и загружаются раздельно.
+        std::wstring arch;
         std::wstring id;
         std::wstring name;
         std::wstring description;

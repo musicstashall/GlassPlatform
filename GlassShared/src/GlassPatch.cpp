@@ -729,7 +729,8 @@ namespace GlassShared
         bool FromJsonRule(const J& obj, GlassPatchRule& out, std::wstring* error)
         {
             if (!NoExtra(obj, L"rule",
-                         { L"match", L"classify", L"hooks", L"origin", L"verified" }, error))
+                         { L"match", L"classify", L"hooks", L"origin", L"verified" },
+                         error))
                 return false;
             const J* match = obj.Get(L"match");
             if (!match)
@@ -792,7 +793,7 @@ namespace GlassShared
         bool FromJson(const J& root, GlassPatchDocument& doc, std::wstring* error)
         {
             if (!NoExtra(root, L"root",
-                         { L"schema", L"id", L"name", L"description", L"scope", L"process",
+                         { L"schema", L"arch", L"id", L"name", L"description", L"scope", L"process",
                            L"rules", L"notes" }, error))
                 return false;
             const J* schema = root.Get(L"schema");
@@ -801,6 +802,8 @@ namespace GlassShared
                 Err(error, L"schema must be \"glasspatch/1\"");
                 return false;
             }
+            if (!ReadStr(root, L"arch", L"root", true, false, doc.arch, error))
+                return false;
             if (!ReadStr(root, L"id", L"root", true, false, doc.id, error) ||
                 !ReadStr(root, L"name", L"root", true, false, doc.name, error) ||
                 !ReadStr(root, L"description", L"root", false, true, doc.description, error) ||
@@ -942,18 +945,14 @@ namespace GlassShared
 
     const std::vector<GlassPatchHookSpec>& GlassPatchHookCatalog()
     {
+        // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
         static const std::vector<GlassPatchHookSpec> kCatalog = {
-            { L"uxtheme!DrawThemeBackground", GlassPatchHookRole::Background, true, true },
-            { L"uxtheme!DrawThemeBackgroundEx", GlassPatchHookRole::Background, true, true },
-            { L"uxtheme!DrawThemeParentBackground", GlassPatchHookRole::Background, true, false },
             { L"user32!FillRect", GlassPatchHookRole::Background, true, true },
             { L"gdi32!PatBlt", GlassPatchHookRole::Background, true, false },
-            { L"gdi32!GradientFill", GlassPatchHookRole::Background, false, true },
             { L"user32!DrawTextW", GlassPatchHookRole::Text, false, false },
             { L"user32!DrawTextExW", GlassPatchHookRole::Text, false, false },
             { L"gdi32!TextOutW", GlassPatchHookRole::Text, false, false },
             { L"gdi32!ExtTextOutW", GlassPatchHookRole::Text, false, false },
-            { L"uxtheme!DrawThemeText", GlassPatchHookRole::Text, false, false },
             { L"uxtheme!DrawThemeTextEx", GlassPatchHookRole::Text, false, false },
         };
         return kCatalog;
@@ -983,7 +982,7 @@ namespace GlassShared
             L"WinUiPopupBridge", L"ListviewPopup", L"ViewControl", L"ComboLBox",
             L"InternetExplorer_Server", L"ShellTray", L"ShellNotificationCore",
             L"ShellStartMenuCore", L"NativeTopLevelRoot", L"FileExplorerShellRoot",
-            L"FileExplorerIslandContainer",
+            L"FileExplorerIslandContainer", L"PopupMenu", L"PopupTooltip", L"PopupGeneric",
         };
         return kNames;
     }
@@ -1079,10 +1078,10 @@ namespace GlassShared
         GlassPatchCaller caller;
         caller.module = callerModule;
         std::vector<GlassPatchHook> hooks;
-        hooks.push_back({ L"uxtheme!DrawThemeBackground", GlassPatchHookRole::Background,
+        hooks.push_back({ L"user32!FillRect", GlassPatchHookRole::Background,
                           GlassPatchBackgroundMode::OpaqueBlack, caller });
-        for (const wchar_t* api : { L"uxtheme!DrawThemeTextEx", L"uxtheme!DrawThemeText",
-                                    L"user32!DrawTextExW", L"user32!DrawTextW" })
+        for (const wchar_t* api : { L"gdi32!ExtTextOutW", L"uxtheme!DrawThemeTextEx",
+                                    L"user32!DrawTextExW", L"user32!DrawTextW", L"gdi32!TextOutW" })
         {
             hooks.push_back({ api, GlassPatchHookRole::Text,
                               GlassPatchBackgroundMode::OpaqueBlack, caller });
@@ -1094,14 +1093,23 @@ namespace GlassShared
     //  Каталоги на диске
     // ═════════════════════════════════════════════════════════════════════════
 
+    static const wchar_t* CurrentPatchArch() noexcept
+    {
+#if defined(_WIN64)
+        return L"x64";
+#else
+        return L"x86";
+#endif
+    }
+
     std::wstring GlassPatchEnabledDirectory()
     {
-        return EnsureSubdir(L"Patches\\Enabled");
+        return EnsureSubdir(std::wstring(L"Patches\\Enabled\\") + CurrentPatchArch());
     }
 
     std::wstring GlassPatchLocalDirectory()
     {
-        return EnsureSubdir(L"Patches\\Local");
+        return EnsureSubdir(std::wstring(L"Patches\\Local\\") + CurrentPatchArch());
     }
 
     std::wstring GlassPatchCacheDirectory()
@@ -1118,6 +1126,11 @@ namespace GlassShared
         if (doc.schema != 1)
         {
             Err(error, L"unsupported schema version");
+            return false;
+        }
+        if (!Ci(doc.arch, L"x64") && !Ci(doc.arch, L"x86"))
+        {
+            Err(error, L"arch must be 'x64' or 'x86'");
             return false;
         }
         if (!ValidId(doc.id))
@@ -1146,6 +1159,12 @@ namespace GlassShared
                 !Ci(doc.process.arch, L"x86") && !Ci(doc.process.arch, L"any"))
             {
                 Err(error, L"process.arch must be x64, x86 or any");
+                return false;
+            }
+            if (!doc.process.arch.empty() && !Ci(doc.process.arch, L"any") &&
+                !Ci(doc.process.arch, doc.arch))
+            {
+                Err(error, L"process.arch must match patch arch");
                 return false;
             }
             if (doc.process.product.size() > 256)
@@ -1318,7 +1337,9 @@ namespace GlassShared
     {
         std::string out;
         out.reserve(1024);
-        out += "{\n  \"schema\": \"glasspatch/1\",\n  \"id\": ";
+        out += "{\n  \"schema\": \"glasspatch/1\",\n  \"arch\": ";
+        Quote(out, doc.arch);
+        out += ",\n  \"id\": ";
         Quote(out, doc.id);
         out += ",\n  \"name\": ";
         Quote(out, doc.name);

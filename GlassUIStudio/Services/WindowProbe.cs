@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace GlassUIStudio.Services;
@@ -14,12 +15,10 @@ public sealed class WindowElement
     public NativeMethods.RECT HighlightRect { get; init; }
     public IntPtr RootOwnerHwnd { get; init; }
     public bool IsPopup { get; init; }
-    public bool IsMenu { get; init; }
-    public int MenuItemIndex { get; init; } = -1;
-    public string MenuItemText { get; init; } = "";
-    public string DisplayName => IsMenu && !string.IsNullOrEmpty(MenuItemText)
-        ? $"{ClassName} → {MenuItemText}"
-        : ClassName;
+    // Captured at lock time so the rule can be edited after the popup HWND closes.
+    public uint Style { get; init; }
+    public string ParentClassName { get; init; } = "";
+    public string DisplayName => ClassName;
 }
 
 public sealed class WindowNode
@@ -29,7 +28,6 @@ public sealed class WindowNode
     public string Title { get; init; } = "";
     public string Subtitle { get; init; } = "";
     public bool IsPopup { get; init; }
-    public bool IsMenu { get; init; }
     public WindowNode? Parent { get; init; }
     public List<WindowNode> Children { get; } = [];
 
@@ -42,6 +40,10 @@ public sealed class WindowNode
             return string.IsNullOrEmpty(Subtitle) ? hex : $"{hex} · {Subtitle}";
         }
     }
+
+    // Default TreeView item content is rendered through ToString(); using plain text
+    // here avoids WinUI runtime-binding data-context pitfalls (empty nodes).
+    public override string ToString() => $"{Header}   {Detail}";
 }
 
 public static class WindowProbe
@@ -80,6 +82,9 @@ public static class WindowProbe
         return root == IntPtr.Zero ? hwnd : root;
     }
 
+    public static bool HasChildWindows(IntPtr hwnd) =>
+        hwnd != IntPtr.Zero && NativeMethods.GetWindow(hwnd, NativeMethods.GW_CHILD) != IntPtr.Zero;
+
     public static string ProcessExeOf(uint pid)
     {
         var handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -100,24 +105,59 @@ public static class WindowProbe
         }
     }
 
+    private static readonly ConcurrentDictionary<uint, string> ArchCache = new();
+
     public static string ProcessArchOf(uint pid)
     {
+        if (ArchCache.TryGetValue(pid, out var cached))
+            return cached;
         var fallback = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch;
         var handle = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (handle == IntPtr.Zero)
-            return fallback;
-        try
         {
-            if (!NativeMethods.IsWow64Process2(handle, out var processMachine, out var nativeMachine))
-                return fallback;
-            if (nativeMachine == 0x014C)
-                return "x86";
-            return processMachine == 0 ? "x64" : "x86";
+            arch = fallback;
         }
-        finally
+        else
         {
-            NativeMethods.CloseHandle(handle);
+            try
+            {
+                if (!NativeMethods.IsWow64Process2(handle, out var processMachine, out var nativeMachine))
+                    arch = fallback;
+                else if (nativeMachine == 0x014C)
+                    arch = "x86";
+                else
+                    arch = processMachine == 0 ? "x64" : "x86";
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(handle);
+            }
         }
+        if (ArchCache.Count > 4096)
+            ArchCache.Clear();
+        ArchCache[pid] = arch;
+        return arch;
+    }
+
+    public static bool MatchesStudioArch(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return false;
+        NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+        return pid != 0 && string.Equals(ProcessArchOf(pid), PatchPaths.Arch, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsPopupWindow(IntPtr hwnd, uint style, string className)
+    {
+        if ((style & NativeMethods.WS_CHILD) != 0)
+            return false;
+        if (NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) != IntPtr.Zero)
+            return true;
+        if (className.Equals("#32768", StringComparison.OrdinalIgnoreCase) ||
+            className.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT) != hwnd;
     }
 
     public static NativeMethods.RECT WindowRect(IntPtr hwnd)
@@ -135,44 +175,14 @@ public static class WindowProbe
         return rect;
     }
 
-    public static WindowElement Describe(IntPtr hwnd, NativeMethods.POINT? cursor = null)
+    public static WindowElement Describe(IntPtr hwnd)
     {
         var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);
         NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
         var cls = ClassNameOf(hwnd);
         var rect = WindowRect(hwnd);
-        var highlight = rect;
-        var isMenu = string.Equals(cls, "#32768", StringComparison.OrdinalIgnoreCase);
-        var menuIndex = -1;
-        var menuText = "";
-
-        if (isMenu)
-        {
-            var point = cursor ?? new NativeMethods.POINT
-            {
-                X = (rect.Left + rect.Right) / 2,
-                Y = (rect.Top + rect.Bottom) / 2,
-            };
-            if (NativeMethods.SendMessageTimeoutW(hwnd, NativeMethods.MN_GETHMENU, IntPtr.Zero, IntPtr.Zero,
-                    NativeMethods.SMTO_ABORTIFHUNG, 200, out var hMenu) != IntPtr.Zero && hMenu != IntPtr.Zero)
-            {
-                var item = NativeMethods.MenuItemFromPoint(hwnd, hMenu, point);
-                if (item >= 0)
-                {
-                    menuIndex = item;
-                    if (NativeMethods.GetMenuItemRect(hwnd, hMenu, (uint)item, out var itemRect))
-                        highlight = itemRect;
-                    var text = new StringBuilder(256);
-                    if (NativeMethods.GetMenuStringW(hMenu, (uint)item, text, text.Capacity,
-                            NativeMethods.MF_BYPOSITION) > 0)
-                        menuText = text.ToString().Replace("&", "");
-                }
-            }
-        }
-
         var rootOwner = RootOwnerOf(hwnd);
-        var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
-        var isPopup = (style & NativeMethods.WS_CHILD) == 0 && root != hwnd;
+        var isPopup = IsPopupWindow(hwnd, style, cls);
         return new WindowElement
         {
             Hwnd = hwnd,
@@ -182,12 +192,11 @@ public static class WindowProbe
             ExeName = ProcessExeOf(pid),
             ProcessArch = ProcessArchOf(pid),
             Rect = rect,
-            HighlightRect = highlight,
+            HighlightRect = rect,
             RootOwnerHwnd = rootOwner,
             IsPopup = isPopup,
-            IsMenu = isMenu,
-            MenuItemIndex = menuIndex,
-            MenuItemText = menuText,
+            Style = style,
+            ParentClassName = ClassNameOf(NativeMethods.GetParent(hwnd)),
         };
     }
 
@@ -218,8 +227,7 @@ public static class WindowProbe
             Hwnd = hwnd,
             ClassName = cls,
             Title = TitleOf(hwnd),
-            IsPopup = (style & NativeMethods.WS_CHILD) == 0 && root != hwnd,
-            IsMenu = string.Equals(cls, "#32768", StringComparison.OrdinalIgnoreCase),
+            IsPopup = IsPopupWindow(hwnd, style, cls),
             Parent = parent,
         };
 

@@ -113,6 +113,10 @@ namespace WndCompat
     // для чужого диалога, только PopupOnly: CBN_DROPDOWN → ComboLBox_Attach). Не Root_Attach.
     inline constexpr UINT WM_GLASS_ATTACH_DROPDOWN_NOTIFY = WM_APP + 0x224;
 
+    // PostMessage → GetMsgHookProc (поток-владелец) → ControlReattach: снять прежний
+    // kind по маркеру и повторить synthetic create после смены классификации патчем.
+    inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0x226;
+
     // PostMessage → ControlWndProc: один process-wide OnRootDwmColorizationChanged (coalesce wave).
     inline constexpr UINT WM_GLASS_DWMCOLORIZATION_DISPATCH = WM_APP + 0x218;
 

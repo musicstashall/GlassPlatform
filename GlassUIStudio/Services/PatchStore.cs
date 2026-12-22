@@ -67,6 +67,11 @@ public static class GlassPatchCodec
             error = "schema must be \"glasspatch/1\"";
             return false;
         }
+        if (doc.Arch is not ("x64" or "x86"))
+        {
+            error = "arch must be 'x64' or 'x86'";
+            return false;
+        }
         if (!IdRegex.IsMatch(doc.Id ?? ""))
         {
             error = "id must match [A-Za-z0-9][A-Za-z0-9._-]{0,79}";
@@ -94,6 +99,13 @@ public static class GlassPatchCodec
                 !new[] { "x64", "x86", "any" }.Contains(doc.Process.Arch, StringComparer.OrdinalIgnoreCase))
             {
                 error = "process.arch must be x64, x86 or any";
+                return false;
+            }
+            if (!string.IsNullOrEmpty(doc.Process.Arch) &&
+                !string.Equals(doc.Process.Arch, "any", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(doc.Process.Arch, doc.Arch, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "process.arch must match patch arch";
                 return false;
             }
             if ((doc.Process.Product?.Length ?? 0) > 256)
@@ -289,11 +301,13 @@ public static class GlassPatchCodec
 
 public static class PatchPaths
 {
+    public static string Arch { get; } = Environment.Is64BitProcess ? "x64" : "x86";
+
     public static string Root { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GlassPlatform");
 
-    public static string LocalDir => Ensure(Path.Combine(Root, "Patches", "Local"));
-    public static string EnabledDir => Ensure(Path.Combine(Root, "Patches", "Enabled"));
+    public static string LocalDir => Ensure(Path.Combine(Root, "Patches", "Local", Arch));
+    public static string EnabledDir => Ensure(Path.Combine(Root, "Patches", "Enabled", Arch));
     public static string CacheDir => Ensure(Path.Combine(Root, "Cache", "Resources", "Patches"));
 
     private static string Ensure(string path)
@@ -304,6 +318,7 @@ public static class PatchPaths
 
     public static string LocalPath(string id) => Path.Combine(LocalDir, id + ".glasspatch");
     public static string EnabledPath(string id) => Path.Combine(EnabledDir, id + ".glasspatch");
+    public static string TempPath(string id) => Path.Combine(EnabledDir, "temp." + id + ".glasspatch");
     public static string CachePath(string id) => Path.Combine(CacheDir, id + ".glasspatch");
     public static string CatalogCachePath => Path.Combine(CacheDir, "catalog.json");
 }
@@ -317,7 +332,15 @@ public sealed class PatchStore
         try
         {
             var text = File.ReadAllText(path, Encoding.UTF8);
-            return GlassPatchCodec.Deserialize(text, out doc, out error);
+            if (!GlassPatchCodec.Deserialize(text, out doc, out error))
+                return false;
+            if (doc is not null && !string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"patch arch {doc.Arch} does not match studio arch {PatchPaths.Arch}";
+                doc = null;
+                return false;
+            }
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -331,6 +354,11 @@ public sealed class PatchStore
         error = "";
         if (!GlassPatchCodec.Validate(doc, out error))
             return false;
+        if (!string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"patch arch {doc.Arch} does not match studio/platform arch {PatchPaths.Arch}";
+            return false;
+        }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -379,6 +407,53 @@ public sealed class PatchStore
 
     public static bool IsEnabled(string id) => File.Exists(PatchPaths.EnabledPath(id));
 
+    public static bool HasTemp(string id) => !string.IsNullOrEmpty(id) && File.Exists(PatchPaths.TempPath(id));
+
+    public static bool SaveTemp(GlassPatchDocument doc, out string tempPath, out string error)
+    {
+        tempPath = PatchPaths.TempPath(doc.Id);
+        return SaveFile(tempPath, doc, out error);
+    }
+
+    public static bool AcceptTemp(GlassPatchDocument doc, out string localPath, out string enabledPath, out string error)
+    {
+        localPath = enabledPath = "";
+        if (!SaveLocalAndEnable(doc, out localPath, out enabledPath, out error))
+            return false;
+        TryDeleteFile(PatchPaths.TempPath(doc.Id));
+        return true;
+    }
+
+    public static bool DiscardTemp(string id, out string error)
+    {
+        error = "";
+        var path = PatchPaths.TempPath(id);
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // best effort; refresh will show if temp remains
+        }
+    }
+
     public static GlassPatchDocument CreateForProcess(string exe, string arch)
     {
         var baseName = exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe[..^4] : exe;
@@ -386,10 +461,11 @@ public sealed class PatchStore
                  (Environment.TickCount & 0xFFFFFFFF).ToString("X8");
         return new GlassPatchDocument
         {
+            Arch = PatchPaths.Arch,
             Id = id,
             Name = exe + " — local patch",
             Scope = "process",
-            Process = new GlassPatchProcess { Exe = exe, Arch = arch },
+            Process = new GlassPatchProcess { Exe = exe, Arch = PatchPaths.Arch },
         };
     }
 
@@ -413,17 +489,6 @@ public sealed class PatchStore
         return null;
     }
 
-    public sealed class LocalPatchInfo
-    {
-        public string Id { get; set; } = "";
-        public string Name { get; set; } = "";
-        public string Application { get; set; } = "";
-        public string Scope { get; set; } = "";
-        public bool Enabled { get; set; }
-        public string Path { get; set; } = "";
-        public string StateText => Enabled ? "enabled" : "disabled";
-    }
-
     public static List<LocalPatchInfo> ListLocalPatches()
     {
         var map = new Dictionary<string, LocalPatchInfo>(StringComparer.OrdinalIgnoreCase);
@@ -433,14 +498,31 @@ public sealed class PatchStore
             {
                 if (!LoadFile(file, out var doc, out _) || doc is null)
                     continue;
+                var fileName = System.IO.Path.GetFileName(file);
+                var isTemp = fileName.StartsWith("temp.", StringComparison.OrdinalIgnoreCase);
                 var enabled = isEnabledDir || IsEnabled(doc.Id);
-                var app = doc.Scope == "all" ? "all processes" : (doc.Process?.Exe ?? "?");
+                var app = doc.Scope == "all" ? StudioResources.Get("Scope_AllProcesses") : (doc.Process?.Exe ?? "?");
                 map[doc.Id] = new LocalPatchInfo
                 {
-                    Id = doc.Id, Name = doc.Name, Application = app, Scope = doc.Scope, Enabled = enabled, Path = file,
+                    Id = doc.Id, Name = doc.Name, Application = app, Scope = doc.Scope,
+                    Enabled = enabled, IsTemp = isTemp, Path = file,
                 };
             }
         }
         return map.Values.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 }
+
+    public sealed class LocalPatchInfo
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Application { get; set; } = "";
+        public string Scope { get; set; } = "";
+        public bool Enabled { get; set; }
+        public bool IsTemp { get; set; }
+        public string Path { get; set; } = "";
+        public string StateText => StudioResources.Get(IsTemp
+            ? "PatchState_Temp"
+            : Enabled ? "PatchState_Enabled" : "PatchState_Disabled");
+    }

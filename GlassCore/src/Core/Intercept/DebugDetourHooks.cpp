@@ -1767,7 +1767,7 @@ namespace GlassCore::Hooks::DebugDetourHooks
             const auto id = ++g_streamSequence;
             DWORD words[24]{};
             SIZE_T copied = 0;
-            const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), sizeof(words));
+            const SIZE_T requested = (std::min)(static_cast<SIZE_T>(bytes), static_cast<SIZE_T>(sizeof(words)));
             const BOOL readOk = stream && requested
                 ? ReadProcessMemory(GetCurrentProcess(), stream, words, requested, &copied) : FALSE;
             wchar_t module[64]{};

@@ -221,6 +221,7 @@
     <ClCompile Include="Tracker\WindowClassifier.cpp" />
     <ClCompile Include="Tracker\WindowClassUtils.cpp" />
     <ClCompile Include="Tracker\BackdropPolicyRescan.cpp" />
+    <ClCompile Include="Tracker\ControlReattach.cpp" />
     <ClCompile Include="Tracker\GlassPatchRegistry.cpp" />
     <ClCompile Include="Tracker\WinEventHandler.cpp" />
     <ClCompile Include="Tracker\SubclassDiagPublish.cpp" />
@@ -281,6 +282,7 @@
     <ClInclude Include="Tracker\WindowClassifier.h" />
     <ClInclude Include="Tracker\WindowClassUtils.h" />
     <ClInclude Include="Tracker\BackdropPolicyRescan.h" />
+    <ClInclude Include="Tracker\ControlReattach.h" />
     <ClInclude Include="Tracker\GlassPatchRegistry.h" />
     <ClInclude Include="Tracker\WinEventHandler.h" />
     <ClInclude Include="Tracker\GlassAttachGate.h" />

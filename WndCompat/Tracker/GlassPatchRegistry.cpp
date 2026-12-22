@@ -230,6 +230,9 @@ namespace WndCompat::GlassPatchRegistry
             if (Ci(name, L"NativeTopLevelRoot")) return ControlKind::NativeTopLevelRoot;
             if (Ci(name, L"FileExplorerShellRoot")) return ControlKind::FileExplorerShellRoot;
             if (Ci(name, L"FileExplorerIslandContainer")) return ControlKind::FileExplorerIslandContainer;
+            if (Ci(name, L"PopupMenu")) return ControlKind::PopupMenu;
+            if (Ci(name, L"PopupTooltip")) return ControlKind::PopupTooltip;
+            if (Ci(name, L"PopupGeneric")) return ControlKind::PopupGeneric;
             return ControlKind::Unknown;
         }
 
@@ -409,6 +412,20 @@ namespace WndCompat::GlassPatchRegistry
                 DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
                 return;
             }
+#if defined(_WIN64)
+            const wchar_t* platformArch = L"x64";
+#else
+            const wchar_t* platformArch = L"x86";
+#endif
+            if (!Ci(doc.arch, platformArch))
+            {
+                DebugLog(L"[WndCompat][GlassPatch] skip %s: arch %s != %s",
+                         path.c_str(), doc.arch.c_str(), platformArch);
+                return;
+            }
+            const size_t slash = path.find_last_of(L"\\/");
+            const std::wstring fileName = slash == std::wstring::npos ? path : path.substr(slash + 1);
+            const bool temp = fileName.size() > 5 && _wcsnicmp(fileName.c_str(), L"temp.", 5) == 0;
             const bool global = doc.scope == GlassShared::GlassPatchScope::All;
             for (const auto& rule : doc.rules)
             {
@@ -434,6 +451,8 @@ namespace WndCompat::GlassPatchRegistry
                 e.kind = ToKind(rule.classify.kind);
                 e.patchId = doc.id;
                 e.score = global ? 0 : 1000;
+                if (temp)
+                    e.score += 300;
                 e.score += e.classMatch == GlassShared::GlassPatchClassMatch::Exact ? 100 : 40;
                 if (e.hasParent) e.score += 10;
                 if (e.hasPopup) e.score += 10;
@@ -526,7 +545,18 @@ namespace WndCompat::GlassPatchRegistry
             if (e.hasPopup)
             {
                 const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                const bool isPopup = (style & WS_CHILD) == 0 && GetAncestor(hwnd, GA_ROOT) != hwnd;
+                // Top-level popup (menu/tooltip/dropdown) is itself GA_ROOT; use
+                // owner/class/root mismatch instead of only GA_ROOT != hwnd.
+                bool isPopup = false;
+                if ((style & WS_CHILD) == 0)
+                {
+                    wchar_t cls[128]{};
+                    GetClassNameW(hwnd, cls, _countof(cls));
+                    isPopup = GetWindow(hwnd, GW_OWNER) != nullptr ||
+                              GetAncestor(hwnd, GA_ROOT) != hwnd ||
+                              Ci(cls, L"#32768") ||
+                              Ci(cls, L"tooltips_class32");
+                }
                 if (isPopup != e.popup)
                     return false;
             }

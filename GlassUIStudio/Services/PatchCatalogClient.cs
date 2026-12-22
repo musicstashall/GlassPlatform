@@ -10,6 +10,7 @@ public sealed class PatchCatalogEntry
 {
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
+    public string Arch { get; set; } = "";
     public string? Author { get; set; }
     public string? Description { get; set; }
     public string Scope { get; set; } = "process";
@@ -23,8 +24,12 @@ public sealed class PatchCatalogEntry
     [JsonIgnore] public bool Enabled => PatchStore.IsEnabled(Id);
     [JsonIgnore] public bool Cached => System.IO.File.Exists(PatchPaths.CachePath(Id));
 
-    public string StateText => Enabled ? "enabled" : Cached ? "cached" : "not downloaded";
-    public string ScopeText => Scope == "all" ? "all processes" : (string.IsNullOrWhiteSpace(Application) ? "this process" : Application);
+    public string StateText => Enabled
+        ? StudioResources.Get("PatchState_Enabled")
+        : Cached ? StudioResources.Get("PatchState_Cached") : StudioResources.Get("PatchState_NotDownloaded");
+    public string ScopeText => Scope == "all"
+        ? StudioResources.Get("Scope_AllProcesses")
+        : (string.IsNullOrWhiteSpace(Application) ? StudioResources.Get("Scope_ThisProcess") : Application);
 }
 
 public sealed record CatalogFetchResult(IReadOnlyList<PatchCatalogEntry> Items, bool FromCache, string Error);
@@ -73,7 +78,7 @@ public static class PatchCatalogClient
             if (items is null)
                 throw new InvalidDataException(error);
             WriteAtomic(PatchPaths.CatalogCachePath, bytes);
-            return new CatalogFetchResult(items, false, "");
+            return new CatalogFetchResult(FilterForStudioArch(items), false, "");
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidDataException
                                        or IOException or UnauthorizedAccessException)
@@ -90,7 +95,7 @@ public static class PatchCatalogClient
                 {
                     var items = ParseCatalog(Encoding.UTF8.GetString(bytes), out var parseError);
                     if (items is not null)
-                        return new CatalogFetchResult(items, true, "");
+                        return new CatalogFetchResult(FilterForStudioArch(items), true, "");
                     networkError += "; cache: " + parseError;
                 }
             }
@@ -124,6 +129,7 @@ public static class PatchCatalogClient
         foreach (var item in file.Items)
         {
             if (!IsSafeId(item.Id) || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 160 ||
+                item.Arch is not ("x64" or "x86") ||
                 !IsSafeFile(item.File) || !IsHex64(item.Sha256) || item.Size is <= 0 or > MaxPatchBytes ||
                 item.Scope is not ("all" or "process") || !ids.Add(item.Id))
             {
@@ -133,6 +139,9 @@ public static class PatchCatalogClient
         }
         return file.Items;
     }
+
+    private static List<PatchCatalogEntry> FilterForStudioArch(List<PatchCatalogEntry> items) =>
+        items.Where(i => string.Equals(i.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase)).ToList();
 
     public static async Task<(bool Ok, string Message)> DownloadAndEnableAsync(
         PatchCatalogEntry entry, CancellationToken ct = default)
@@ -196,6 +205,12 @@ public static class PatchCatalogClient
         if (!string.Equals(doc.Scope, entry.Scope, StringComparison.OrdinalIgnoreCase))
         {
             error = "patch scope does not match catalog entry";
+            return false;
+        }
+        if (!string.Equals(doc.Arch, entry.Arch, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(doc.Arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "patch arch does not match catalog entry or studio arch";
             return false;
         }
         return true;

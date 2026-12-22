@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -10,14 +11,28 @@ namespace GlassUIStudio;
 
 public sealed partial class MainWindow : Window
 {
-    private const string None = "(none)";
-
-    public ObservableCollection<PatchStore.LocalPatchInfo> LocalPatches { get; } = [];
+    public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
     public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
+    public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
+
+    private sealed class KindOption
+    {
+        public string Value { get; init; } = "";
+        public string Label { get; init; } = "";
+        public override string ToString() => Label;
+    }
+
+    private sealed class RoleOption
+    {
+        public string Value { get; init; } = "";
+        public string Label { get; init; } = "";
+        public override string ToString() => Label;
+    }
 
     private readonly ProbeService _probe;
-    private readonly List<string> _backgroundChoices = [None];
-    private readonly List<string> _textChoices = [None];
+    private readonly ProbeTraceClient _traceClient = new();
+    private List<KindOption> _kindOptions = [];
+    private List<RoleOption> _roleOptions = [];
 
     private GlassPatchDocument? _doc;
     private WindowElement? _selected;
@@ -25,148 +40,424 @@ public sealed partial class MainWindow : Window
     private WindowNode? _treeRoot;
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
     private bool _loadingInspector;
+    private bool _loadingLanguage;
     private bool _loaded;
-    private bool _probeArmed;
-    private bool _sessionLocked;
+    private ProbeService.ProbeState _probeState = ProbeService.ProbeState.Idle;
+    private WindowElement? _archMismatchInfo;
     private bool _catalogBusy;
     private bool _catalogLoaded;
     private bool _refreshingLists;
+    private readonly Stack<string> _undoSnapshots = new();
+    private readonly Stack<string> _redoSnapshots = new();
 
     public MainWindow()
     {
         InitializeComponent();
         Title = "GlassUI Studio";
-        TrySetBackdropAndSize();
+        InitializeStudioWindow();
 
-        _loadingInspector = true;
-        _backgroundChoices.AddRange(GlassPatchCatalog.BackgroundHooks.Select(h => h.Api));
-        _textChoices.AddRange(GlassPatchCatalog.TextHooks.Select(h => h.Api));
-        RoleCombo.ItemsSource = GlassPatchCatalog.Roles;
-        KindCombo.ItemsSource = GlassPatchCatalog.Kinds;
-        BackgroundApiCombo.ItemsSource = _backgroundChoices;
-        TextApiCombo.ItemsSource = _textChoices;
-        _loadingInspector = false;
+        TraceModeCombo.ItemsSource = new[] { "opaqueBlack", "alphaBrush" };
+        TraceModeCombo.SelectedIndex = 0;
+
+        _loadingLanguage = true;
+        LanguageCombo.ItemsSource = StudioResources.Languages;
+        LanguageCombo.DisplayMemberPath = "DisplayName";
+        SelectLanguageOption(StudioResources.CurrentLanguageTag);
+        _loadingLanguage = false;
 
         _probe = new ProbeService(DispatcherQueue);
-        _probe.ArmedChanged += OnProbeArmedChanged;
+        _probe.StateChanged += OnProbeStateChanged;
         _probe.HoverChanged += OnProbeHoverChanged;
         _probe.Locked += OnProbeLocked;
         _probe.Cancelled += OnProbeCancelled;
         _probe.Faulted += OnProbeFaulted;
+        _probe.ArchMismatchChanged += OnProbeArchMismatch;
         Closed += (_, _) =>
         {
-            SetStudioNoActivate(false);
             _probe.Dispose();
+            _ = _traceClient.DisposeAsync();
         };
 
         _loaded = true;
+        ApplyLanguage(resetStatus: true);
+        StudioLog.Info($"MainWindow initialized (lang={StudioResources.CurrentLanguageTag}, " +
+                       $"resources='{StudioResources.Get("App_Title")}')");
+
         _probe.Start();
         RefreshLocalLibrary();
-        ResetInspector();
-        ProbeStateText.Text = _probe.HotkeyRegistered
-            ? "Probe: ready · HUD or Ctrl+Alt+Shift+P"
-            : "Probe: ready · HUD only (hotkey is busy)";
-        StatusText.Text = "Ready. Press the round HUD grip or Ctrl+Alt+Shift+P, hover a control and click to lock it. Esc cancels.";
+        UpdateProbeStateUi();
+        UpdateTempButtons();
+        // Startup review: open every patch from the library for editing; temp.*
+        // files are opened the same way and wait for Accept/Discard.
+        StudioLog.Info($"startup patch scan: {LocalPatches.Count} item(s) in library");
+        if (LocalList.Items.Count > 0)
+            LocalList.SelectedIndex = 0;
+        if (!_probe.HotkeyRegistered)
+            StudioLog.Warn("global hotkey Ctrl+Alt+Shift+P was not registered; HUD only");
     }
 
-    private void TrySetBackdropAndSize()
+    private static string T(string key) => StudioResources.Get(key);
+    private static string F(string key, params object?[] args) => StudioResources.Format(key, args);
+
+    private void InitializeStudioWindow()
     {
         try
         {
             SystemBackdrop = new MicaBackdrop();
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-            Microsoft.UI.Windowing.AppWindow.GetFromWindowId(id).Resize(new Windows.Graphics.SizeInt32(1480, 940));
         }
-        catch
+        catch (Exception ex)
         {
-            // Backdrop/AppWindow APIs are optional; the window remains usable without them.
+            StudioLog.Warn("Mica backdrop unavailable: " + ex.Message);
+        }
+        try
+        {
+            var (_, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
+            var appWindow = AppWindow;
+            appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+            appWindow.Move(new Windows.Graphics.PointInt32(left, top));
+            if (appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = StudioWindowPlacement.MinWindowW;
+                presenter.PreferredMinimumHeight = StudioWindowPlacement.MinWindowH;
+            }
+            appWindow.Closing += OnAppWindowClosing;
+            StudioLog.Info($"initial window placement: {width}x{height} @ {left},{top}");
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("window placement initialization failed: " + ex.Message);
         }
     }
 
-    // ── Probe events ─────────────────────────────────────────────────────────
-    private void OnProbeArmedChanged(bool armed)
+    private static void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        _probeArmed = armed;
-        if (armed)
-            _sessionLocked = false;
-        ProbeButton.Content = armed || _sessionLocked ? "Cancel probe" : "Probe";
-        ProbeStateText.Text = armed ? "Probe: armed — hover and click to lock" :
-            _sessionLocked ? "Probe: locked — Esc exits" : "Probe: ready";
-        if (armed)
-            StatusText.Text = "Probe armed. Target keeps foreground; click a control to lock, Esc cancels.";
+        try
+        {
+            var pos = sender.Position;
+            var size = sender.Size;
+            StudioWindowPlacement.Save(1, pos.X, pos.Y, size.Width, size.Height);
+        }
+        catch
+        {
+            // saving geometry must never block closing
+        }
+    }
+
+    // ── Localization ─────────────────────────────────────────────────────────
+    private void SelectLanguageOption(string tag)
+    {
+        foreach (var option in StudioResources.Languages)
+        {
+            if (string.Equals(option.Tag, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                LanguageCombo.SelectedItem = option;
+                return;
+            }
+        }
+        LanguageCombo.SelectedIndex = 0;
+    }
+
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingLanguage || LanguageCombo.SelectedItem is not StudioResources.LanguageOption option)
+            return;
+        if (string.Equals(option.Tag, StudioResources.CurrentLanguageTag, StringComparison.OrdinalIgnoreCase))
+            return;
+        StudioResources.SetLanguage(option.Tag, persist: true);
+        StudioLog.Info("language changed to " + StudioResources.CurrentLanguageTag);
+        ApplyLanguage(resetStatus: true);
+    }
+
+    private List<RoleOption> BuildRoleOptions()
+    {
+        var options = new List<RoleOption>();
+        foreach (var role in GlassPatchCatalog.Roles)
+            options.Add(new RoleOption { Value = role, Label = T("Role_" + role) });
+        return options;
+    }
+
+    private List<KindOption> BuildKindOptions()
+    {
+        var options = new List<KindOption>();
+        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string value, string label)
+        {
+            if (!added.Add(value))
+                return;
+            options.Add(new KindOption { Value = value, Label = label });
+        }
+
+        // Containers first so an unclassified WS_CHILD container is easy to find.
+        Add("Unknown", T("Kind_Unknown"));
+        Add("GenericContainer", T("Kind_ContainerGeneric"));
+        Add("DelphiContainer", T("Kind_ContainerDelphi"));
+        Add("WinForms_Window", T("Kind_ContainerWinForms"));
+        Add("PopupMenu", T("Kind_PopupMenu"));
+        Add("PopupTooltip", T("Kind_PopupTooltip"));
+        Add("PopupGeneric", T("Kind_PopupGeneric"));
+        foreach (var kind in GlassPatchCatalog.Kinds)
+            Add(kind, kind);
+        return options;
+    }
+
+    private void PopulateKindTiles()
+    {
+        KindTiles.Children.Clear();
+        var tiles = new (string Role, string Kind)[]
+        {
+            ("Control", "GenericContainer"), ("Control", "Button"), ("Control", "Static"),
+            ("Control", "Edit"), ("Control", "ListBox"), ("Control", "ComboBox"),
+            ("Control", "ListView"), ("Control", "TreeView"), ("Control", "TabControl"),
+            ("Control", "ToolBar"), ("Control", "ProgressBar"),
+            ("Popup", "PopupMenu"), ("Popup", "PopupTooltip"), ("Popup", "PopupGeneric"),
+            ("Ignored", "Unknown"),
+        };
+        foreach (var (role, kind) in tiles)
+        {
+            var option = _kindOptions.FirstOrDefault(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
+            var button = new Button
+            {
+                Content = role == "Ignored" ? T("Role_Ignored") : (option?.Label ?? kind),
+                Tag = (role, kind),
+                Padding = new Thickness(8, 4, 8, 4),
+                FontSize = 12,
+            };
+            button.Click += KindTile_Click;
+            KindTiles.Children.Add(button);
+        }
+    }
+
+    private void KindTile_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: ValueTuple<string, string> target })
+            return;
+        SelectRole(target.Item1);
+        SelectKind(target.Item2);
+        StudioLog.Info($"kind tile selected: role={target.Item1} kind={target.Item2}");
+    }
+
+    private string SelectedRole() => (RoleCombo.SelectedItem as RoleOption)?.Value ?? "";
+
+    private void SelectRole(string? role)
+    {
+        var index = _roleOptions.FindIndex(o => string.Equals(o.Value, role, StringComparison.OrdinalIgnoreCase));
+        RoleCombo.SelectedIndex = index >= 0 ? index : 0;
+    }
+
+    private string SelectedKind() => (KindCombo.SelectedItem as KindOption)?.Value ?? "";
+
+    private void SelectKind(string? kind)
+    {
+        var index = _kindOptions.FindIndex(o => string.Equals(o.Value, kind, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+            index = _kindOptions.FindIndex(o => o.Value == "Unknown");
+        KindCombo.SelectedIndex = index >= 0 ? index : 0;
+    }
+
+    private void ApplyLanguage(bool resetStatus)
+    {
+        _loadingInspector = true;
+        _loadingLanguage = true;
+        try
+        {
+            AppTitleText.Text = T("App_Title");
+            ShortcutHintText.Text = T("Top_ShortcutHint");
+            SaveTopButton.Content = T("Btn_SaveEnable");
+            LibraryTitleText.Text = T("Library_Title");
+            LocalPivotItem.Header = T("Library_Local");
+            CatalogPivotItem.Header = T("Library_Catalog");
+            RefreshLocalButton.Content = T("Btn_Refresh");
+            RefreshCatalogButton.Content = T("Btn_RefreshCatalog");
+            CatalogEnableButton.Content = T("Btn_DownloadEnable");
+            CatalogDisableButton.Content = T("Btn_Disable");
+            CatalogHintText.Text = T("Library_CatalogHint");
+            LocalCountText.Text = F("Library_LocalCountFormat", LocalPatches.Count);
+
+            TreeTitleText.Text = T("Tree_Title");
+            TreeHintText.Text = T("Tree_Hint");
+            CancelProbeButton.Content = T("Btn_CancelProbeEsc");
+            PathText.Text = T("Tree_PathPlaceholder");
+            HoverText.Text = T("Hover_None");
+
+            InspectorTitleText.Text = T("Inspector_Title");
+            RepaintButton.Content = T("Btn_Repaint");
+            HighlightButton.Content = T("Btn_Highlight");
+            ClassificationTitleText.Text = T("Inspector_Classification");
+            RoleCombo.Header = T("Inspector_WindowRole");
+            KindCombo.Header = T("Inspector_ControlKind");
+            ParentClassBox.Header = T("Inspector_ParentClassHeader");
+            ParentClassBox.PlaceholderText = T("Inspector_ParentClassPlaceholder");
+            StyleMaskBox.Header = T("Inspector_StyleMaskHeader");
+            StyleMaskBox.PlaceholderText = T("Inspector_StyleMaskPlaceholder");
+            AllProcessesToggle.Header = T("Inspector_ScopeHeader");
+            AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
+            AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
+            ScopeHintText.Text = T("Inspector_ScopeHint");
+            DrawingHooksTitleText.Text = T("Trace_Title");
+            TraceButton.Content = T("Btn_Trace");
+            TraceModeCombo.Header = T("Trace_Mode");
+            TraceStatusText.Text = T("Trace_StatusInitial");
+            ApplyRuleButton.Content = T("Btn_ApplyRule");
+            AutoPreviewButton.Content = T("Btn_AutoPreview");
+            SaveEnableButton.Content = T("Btn_SaveEnable");
+            TestTempButton.Content = T("Btn_TestTemp");
+            AcceptTempButton.Content = T("Btn_AcceptTemp");
+            DiscardTempButton.Content = T("Btn_DiscardTemp");
+
+            var previousRole = SelectedRole();
+            var previousKind = SelectedKind();
+            _roleOptions = BuildRoleOptions();
+            _kindOptions = BuildKindOptions();
+            RoleCombo.ItemsSource = _roleOptions;
+            KindCombo.ItemsSource = _kindOptions;
+            SelectRole(string.IsNullOrEmpty(previousRole) ? "Control" : previousRole);
+            SelectKind(string.IsNullOrEmpty(previousKind) ? "Unknown" : previousKind);
+            PopulateKindTiles();
+
+            TargetPillText.Text = T("Top_NoTarget");
+            UpdateProbeStateUi();
+        }
+        finally
+        {
+            _loadingInspector = false;
+            _loadingLanguage = false;
+        }
+
+        if (_selected is null)
+        {
+            ResetInspector();
+        }
+        else
+        {
+            UpdateElementCard(_selected);
+            if (DocMatchesInfo(_doc, _selected))
+                LoadInspector(_selected);
+            else
+            {
+                ApplyRuleButton.IsEnabled = false;
+                RepaintButton.IsEnabled = NativeMethods.IsWindow(_selected.Hwnd);
+                HighlightButton.IsEnabled = NativeMethods.IsWindow(_selected.Hwnd);
+            }
+        }
+        RefreshLocalLibrary();
+        RefreshCatalogStates();
+        UpdatePatchSummaryText();
+        UpdateTempButtons();
+        UpdateArchWarning();
+        if (resetStatus)
+            StatusText.Text = T("Status_Ready");
+    }
+
+    // ── Probe events ─────────────────────────────────────────────────────────
+    private void UpdateProbeStateUi()
+    {
+        switch (_probeState)
+        {
+            case ProbeService.ProbeState.Idle:
+                ProbeButton.Content = T("Btn_Probe");
+                ProbeStateText.Text = T(_probe.HotkeyRegistered ? "Probe_ReadyHotkey" : "Probe_ReadyHudOnly");
+                break;
+            case ProbeService.ProbeState.Aim:
+                ProbeButton.Content = T("Btn_InteractMode");
+                ProbeStateText.Text = T("Probe_StateAim");
+                break;
+            case ProbeService.ProbeState.Interact:
+                ProbeButton.Content = T("Btn_AimMode");
+                ProbeStateText.Text = T("Probe_StateInteract");
+                break;
+            case ProbeService.ProbeState.Locked:
+                ProbeButton.Content = T("Btn_CancelProbe");
+                ProbeStateText.Text = T("Probe_StateLocked");
+                break;
+        }
+    }
+
+    private void OnProbeStateChanged(ProbeService.ProbeState state)
+    {
+        _probeState = state;
+        StudioLog.Info("probe state -> " + state);
+        UpdateProbeStateUi();
+        switch (state)
+        {
+            case ProbeService.ProbeState.Aim:
+                StatusText.Text = T("Status_Aim");
+                break;
+            case ProbeService.ProbeState.Interact:
+                StatusText.Text = T("Status_Interact");
+                break;
+        }
     }
 
     private void OnProbeHoverChanged(WindowElement? info)
     {
-        if (!_probeArmed)
+        if (_probeState != ProbeService.ProbeState.Aim)
             return;
         if (info is null)
         {
-            HoverText.Text = "Hover: —";
+            HoverText.Text = T("Hover_None");
             return;
         }
-        HoverText.Text = "Hover: " + info.DisplayName + " · " + info.ExeName + " · " + info.ProcessArch;
+        HoverText.Text = F("Hover_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
         ShowTree(info, selectHovered: true);
         UpdateElementCard(info);
         PathText.Text = BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
-            ? wn : null) + (info.IsMenu && !string.IsNullOrEmpty(info.MenuItemText) ? " → " + info.MenuItemText : "");
+            ? wn : null);
     }
 
     private void OnProbeLocked(WindowElement info)
     {
-        _probeArmed = false;
-        _sessionLocked = true;
-        ProbeButton.Content = "Cancel probe";
-        ProbeStateText.Text = "Probe: locked — Esc exits";
-        SetStudioNoActivate(true);
-        HoverText.Text = "Locked: " + info.DisplayName + " · " + info.ExeName + " · " + info.ProcessArch;
+        HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
-        _doc = PatchStore.FindForProcess(info.ExeName, info.ProcessArch)
-               ?? PatchStore.CreateForProcess(info.ExeName, info.ProcessArch);
+        // Keep the current edited document for this process instead of dropping
+        // unsaved rules when the user locks another element of the same app.
+        if (_doc is null || !DocMatchesInfo(_doc, info) || _doc.Rules.Count == 0)
+        {
+            _doc = PatchStore.FindForProcess(info.ExeName, info.ProcessArch)
+                   ?? PatchStore.CreateForProcess(info.ExeName, info.ProcessArch);
+        }
+        StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
+                       $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
         ShowTree(info, selectHovered: true);
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
-        StatusText.Text = $"Locked {info.DisplayName}. Target menu/popup should stay open; click a tree node to highlight it. Apply rule, then Save & enable.";
+        StatusText.Text = F("Status_LockedFormat", info.DisplayName);
+        StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
     }
 
     private void OnProbeCancelled()
     {
-        _probeArmed = false;
-        _sessionLocked = false;
-        ProbeButton.Content = "Probe";
-        ProbeStateText.Text = _probe.HotkeyRegistered
-            ? "Probe: ready · HUD or Ctrl+Alt+Shift+P"
-            : "Probe: ready · HUD only";
-        SetStudioNoActivate(false);
-        StatusText.Text = "Probe exited. The tree and patch remain; click tree nodes to highlight elements.";
+        StatusText.Text = T("Status_ProbeExited");
+        StudioLog.Info("probe session ended");
     }
 
     private void OnProbeFaulted(string message)
     {
-        StatusText.Text = "Probe error: " + message;
+        StatusText.Text = F("Status_ProbeErrorFormat", message);
+    }
+
+    private void OnProbeArchMismatch(WindowElement? info)
+    {
+        _archMismatchInfo = info;
+        UpdateArchWarning();
+    }
+
+    private void UpdateArchWarning()
+    {
+        if (_archMismatchInfo is null)
+        {
+            ArchWarningBar.IsOpen = false;
+            return;
+        }
+        var info = _archMismatchInfo;
+        ArchWarningBar.Title = T("ArchWarningTitle");
+        ArchWarningBar.Message = F("ArchWarningMessageFormat", info.ExeName, info.ProcessArch, PatchPaths.Arch);
+        ArchWarningBar.IsOpen = true;
     }
 
     private void ProbeButton_Click(object sender, RoutedEventArgs e) => _probe.ToggleProbe();
 
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
-
-    private void SetStudioNoActivate(bool on)
-    {
-        try
-        {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            var ex = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE);
-            var next = on ? ex | NativeMethods.WS_EX_NOACTIVATE : ex & ~NativeMethods.WS_EX_NOACTIVATE;
-            if (next != ex)
-                NativeMethods.SetWindowLong32(hwnd, NativeMethods.GWL_EXSTYLE, unchecked((int)next));
-        }
-        catch
-        {
-            // ignore: no-activate is a best-effort aid for live popups
-        }
-    }
 
     // ── Window tree ──────────────────────────────────────────────────────────
     private void ShowTree(WindowElement info, bool selectHovered)
@@ -190,8 +481,7 @@ public sealed partial class MainWindow : Window
                 // runtime TreeView versions differ; highlighting does not depend on selection
             }
         }
-        TreeHintText.Text = $"One tree · root {root.ClassName} · {CountNodes(root)} node(s). " +
-                            "Click a node to highlight that element in the target.";
+        TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
     }
 
     private static int CountNodes(WindowNode node)
@@ -241,7 +531,7 @@ public sealed partial class MainWindow : Window
     private static string BuildPathText(WindowNode? node)
     {
         if (node is null)
-            return "root › … › element";
+            return T("Tree_PathPlaceholder");
         var parts = new List<string>();
         for (var n = node; n is not null; n = n.Parent)
             parts.Add(n.ClassName);
@@ -257,7 +547,14 @@ public sealed partial class MainWindow : Window
         node ??= WindowTreeView.SelectedNode?.Content as WindowNode;
         if (node is null)
             return;
+        if (!NativeMethods.IsWindow(node.Hwnd))
+        {
+            StatusText.Text = T("Status_SnapshotHwndGone");
+            StudioLog.Info($"clicked destroyed snapshot hwnd=0x{node.Hwnd.ToInt64():X} class={node.ClassName}");
+            return;
+        }
         var info = WindowProbe.Describe(node.Hwnd);
+        StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
         SelectNodeForEditing(info, node, highlight: true);
     }
 
@@ -268,8 +565,7 @@ public sealed partial class MainWindow : Window
         UpdateElementCard(info);
         if (highlight)
             _probe.SetHighlight(info.Hwnd);
-        PathText.Text = BuildPathText(node) +
-                        (info.IsMenu && !string.IsNullOrEmpty(info.MenuItemText) ? " → " + info.MenuItemText : "");
+        PathText.Text = BuildPathText(node);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
 
         if (DocMatchesInfo(_doc, info))
@@ -281,11 +577,20 @@ public sealed partial class MainWindow : Window
         {
             ApplyRuleButton.IsEnabled = false;
             PatchSummaryText.Text = _doc is null
-                ? "Lock a control with Probe to create a patch document."
-                : $"Loaded patch {_doc.Id} is for another process. Probe this application to edit it.";
+                ? T("Inspector_ApplyNeedsLock")
+                : F("Inspector_LoadedOtherProcessFormat", _doc.Id);
         }
         SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
+        UpdateTempButtons();
+    }
+
+    private void UpdateTempButtons()
+    {
+        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id);
+        TestTempButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
+        AcceptTempButton.IsEnabled = hasTemp;
+        DiscardTempButton.IsEnabled = hasTemp;
     }
 
     private static bool DocMatchesInfo(GlassPatchDocument? doc, WindowElement info)
@@ -303,24 +608,38 @@ public sealed partial class MainWindow : Window
     private void UpdateElementCard(WindowElement info)
     {
         ElementClassText.Text = info.DisplayName;
-        ElementMetaText.Text = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}" +
-                               (info.IsPopup ? " · popup" : "") +
-                               (info.IsMenu ? " · classic menu" : "");
+        ElementMetaText.Text = F("Element_MetaFormat", info.ExeName, info.ProcessArch, info.ProcessId) +
+                               (info.IsPopup ? T("Element_PopupSuffix") : "");
         var rect = info.HighlightRect;
-        ElementRectText.Text = $"HWND 0x{info.Hwnd.ToInt64():X} · [{rect.Left},{rect.Top} {rect.Width}×{rect.Height}]";
+        ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
+            rect.Left, rect.Top, rect.Width, rect.Height);
     }
 
     private void ResetInspector()
     {
-        ElementClassText.Text = "No element selected";
-        ElementMetaText.Text = "Lock an element with Probe or click a tree node.";
+        ElementClassText.Text = T("Inspector_NoElement");
+        ElementMetaText.Text = T("Inspector_SelectHint");
         ElementRectText.Text = "";
         ApplyRuleButton.IsEnabled = false;
-        SaveEnableButton.IsEnabled = false;
-        SaveTopButton.IsEnabled = false;
+        SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
+        SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         RepaintButton.IsEnabled = false;
         HighlightButton.IsEnabled = false;
-        PatchSummaryText.Text = "No patch loaded. Probe a control to start.";
+        PatchSummaryText.Text = _doc is null ? T("Inspector_Empty") : "";
+        UpdateTempButtons();
+    }
+
+    private void UpdatePatchSummaryText()
+    {
+        if (_doc is null)
+        {
+            if (_selected is null)
+                PatchSummaryText.Text = T("Inspector_Empty");
+            return;
+        }
+        var scope = _doc.Scope == "all" ? T("Inspector_AllProcesses") : (_doc.Process?.Exe ?? "");
+        var state = _doc.Rules.Any(r => r.Verified) ? T("Inspector_Verified") : T("Inspector_Unverified");
+        PatchSummaryText.Text = F("Inspector_PatchSummaryFormat", _doc.Id, _doc.Rules.Count, scope, state);
     }
 
     // ── Inspector ────────────────────────────────────────────────────────────
@@ -368,54 +687,167 @@ public sealed partial class MainWindow : Window
         _loadingInspector = true;
         try
         {
-            var style = (uint)NativeMethods.GetWindowLong32(info.Hwnd, NativeMethods.GWL_STYLE);
-            var parentClass = _selectedNode?.Parent?.ClassName ?? "";
+            var style = info.Style;
+            var parentClass = !string.IsNullOrEmpty(info.ParentClassName)
+                ? info.ParentClassName
+                : _selectedNode?.Parent?.ClassName ?? "";
             var rule = _doc.Rules.FirstOrDefault(r => RuleMatches(r, info, parentClass, style));
 
             if (rule is not null)
             {
-                SelectText(RoleCombo, rule.Classify.Role);
-                SelectText(KindCombo, rule.Classify.Kind);
+                SelectRole(rule.Classify.Role);
+                SelectKind(rule.Classify.Kind);
                 ParentClassBox.Text = rule.Match.ParentClass ?? "";
                 StyleMaskBox.Text = rule.Match.StyleMask ?? "";
                 AllProcessesToggle.IsOn = _doc.Scope == "all";
-                AutoHooksToggle.IsOn = rule.Origin == "auto";
-
-                var bg = rule.Hooks.Background.FirstOrDefault();
-                var text = rule.Hooks.Text.FirstOrDefault();
-                BackgroundApiCombo.SelectedIndex = bg is null ? 0 : Math.Max(0, _backgroundChoices.FindIndex(a => string.Equals(a, bg.Api, StringComparison.OrdinalIgnoreCase)));
-                PopulateModes(bg?.Mode);
-                BackgroundCallerBox.Text = bg?.Caller.Module ?? info.ExeName;
-                TextApiCombo.SelectedIndex = text is null ? 0 : Math.Max(0, _textChoices.FindIndex(a => string.Equals(a, text.Api, StringComparison.OrdinalIgnoreCase)));
-                TextCallerBox.Text = text?.Caller.Module ?? info.ExeName;
-                if (bg is not null)
-                    BackgroundCallerBox.Text = bg.Caller.Module;
+                SetTraceFromRule(rule);
             }
             else
             {
-                SelectText(RoleCombo, (style & NativeMethods.WS_CHILD) != 0 ? "Control" :
-                    info.IsPopup ? "Popup" : info.Hwnd == info.RootOwnerHwnd ? "Root" : "Control");
-                SelectText(KindCombo, (style & NativeMethods.WS_CHILD) != 0 ? "Button" : "Static");
+                // Align defaults with platform fallback:
+                // WS_CHILD -> Control/Unknown (WinEvent Unknown => Root_Attach),
+                // popup -> Popup/Unknown, top-level -> Root/NativeTopLevelRoot.
+                var isChild = (style & NativeMethods.WS_CHILD) != 0;
+                var isRoot = info.Hwnd == info.RootOwnerHwnd && !info.IsPopup && !isChild;
+                SelectRole(isChild ? "Control" : info.IsPopup ? "Popup" : isRoot ? "Root" : "Control");
+                SelectKind(isRoot ? "NativeTopLevelRoot" : "Unknown");
                 ParentClassBox.Text = "";
                 StyleMaskBox.Text = "";
                 AllProcessesToggle.IsOn = _doc.Scope == "all";
-                AutoHooksToggle.IsOn = true;
-                SelectText(BackgroundApiCombo, "uxtheme!DrawThemeBackground");
-                PopulateModes("opaqueBlack");
-                BackgroundCallerBox.Text = info.ExeName;
-                SelectText(TextApiCombo, "user32!DrawTextExW");
-                TextCallerBox.Text = info.ExeName;
+                TraceEvents.Clear();
+                TraceStatusText.Text = T("Trace_StatusInitial");
             }
         }
         finally
         {
             _loadingInspector = false;
         }
-        UpdateHooksModeUi();
-        UpdateHooksPreview();
+        UpdateTracePreview();
         RepaintButton.IsEnabled = NativeMethods.IsWindow(info.Hwnd);
         HighlightButton.IsEnabled = NativeMethods.IsWindow(info.Hwnd);
         ApplyRuleButton.IsEnabled = true;
+        StudioLog.Info($"inspector: class={info.ClassName} kind={SelectedKind()} role={SelectedRole()} " +
+                       $"traceEvents={TraceEvents.Count} " +
+                       $"children={(NativeMethods.IsWindow(info.Hwnd) ? WindowProbe.HasChildWindows(info.Hwnd) : false)}");
+    }
+
+    private void SetTraceFromRule(GlassPatchRule rule)
+    {
+        TraceEvents.Clear();
+        foreach (var hook in rule.Hooks.Background.Concat(rule.Hooks.Text))
+        {
+            var mode = hook.IsBackground ? (hook.Mode ?? "opaqueBlack") : null;
+            TraceEvents.Add(new TraceEventViewModel
+            {
+                Api = hook.Api,
+                Caller = hook.Caller.Module,
+                Count = 0,
+                Sample = "saved rule",
+                Mode = mode,
+                Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
+                Selected = true,
+            });
+        }
+        TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
+    }
+
+    private List<GlassPatchHook> BuildHooksFromTrace(out string error)
+    {
+        error = "";
+        var hooks = new List<GlassPatchHook>();
+        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+        foreach (var ev in TraceEvents)
+        {
+            if (!ev.Selected)
+                continue;
+            var spec = GlassPatchCatalog.FindHook(ev.Api);
+            if (spec is null)
+            {
+                error = "API is not in the hook catalog: " + ev.Api;
+                return [];
+            }
+            if (!GlassPatchCodec.IsValidModule(ev.Caller))
+            {
+                error = "Caller module is invalid: " + ev.Caller;
+                return [];
+            }
+            hooks.Add(new GlassPatchHook
+            {
+                Api = spec.Api,
+                Mode = spec.Role == "background" ? mode : null,
+                Caller = new GlassPatchCaller { Module = ev.Caller, Match = "direct" },
+            });
+        }
+        return hooks;
+    }
+
+    private void UpdateTracePreview()
+    {
+        if (_loadingInspector)
+            return;
+        var hooks = BuildHooksFromTrace(out var error);
+        if (!string.IsNullOrEmpty(error))
+        {
+            HooksPreviewText.Text = F("Inspector_HooksErrorFormat", error);
+            return;
+        }
+        var selected = TraceEvents.Where(e => e.Selected && e.Supported).ToList();
+        if (selected.Count == 0)
+        {
+            HooksPreviewText.Text = T("Inspector_HooksNone");
+            return;
+        }
+        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+        HooksPreviewText.Text = T("Inspector_HooksPrefixManual") + "\n" + string.Join("\n",
+            hooks.Select(h => h.IsBackground
+                ? $"{h.Api} [{mode}] ← {h.Caller.Module}"
+                : $"{h.Api} ← {h.Caller.Module}"));
+    }
+
+    private async void Trace_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
+        {
+            TraceStatusText.Text = T("Status_NeedLocked");
+            return;
+        }
+        TraceButton.IsEnabled = false;
+        TraceStatusText.Text = T("Trace_StatusRunning");
+        StudioLog.Info($"trace requested pid={_selected.ProcessId} hwnd=0x{_selected.Hwnd.ToInt64():X} class={_selected.ClassName}");
+        try
+        {
+            var result = await _traceClient.TraceAsync(_selected.ProcessId, _selected.ProcessArch, _selected.Hwnd, 900);
+            if (!result.Ok)
+            {
+                TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
+                StudioLog.Warn("trace failed: " + result.Error);
+                return;
+            }
+            var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+            TraceEvents.Clear();
+            foreach (var ev in result.Events)
+            {
+                var spec = GlassPatchCatalog.FindHook(ev.Api);
+                TraceEvents.Add(new TraceEventViewModel
+                {
+                    Api = ev.Api,
+                    Caller = ev.Caller,
+                    Count = ev.Count,
+                    Sample = ev.Sample,
+                    Mode = spec?.Role == "background" ? mode : null,
+                    Supported = spec is not null,
+                    Selected = false,
+                });
+            }
+            TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
+            StudioLog.Info($"trace result: events={TraceEvents.Count} " +
+                           string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
+            UpdateTracePreview();
+        }
+        finally
+        {
+            TraceButton.IsEnabled = true;
+        }
     }
 
     private static bool RuleMatches(GlassPatchRule rule, WindowElement info, string parentClass, uint style)
@@ -433,192 +865,233 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private void PopulateModes(string? preferred)
-    {
-        var spec = GlassPatchCatalog.FindHook(SelectedText(BackgroundApiCombo));
-        var modes = new List<string>();
-        if (spec is not null)
-        {
-            if (spec.OpaqueBlack)
-                modes.Add("opaqueBlack");
-            if (spec.AlphaBrush)
-                modes.Add("alphaBrush");
-        }
-        var wasLoading = _loadingInspector;
-        _loadingInspector = true;
-        try
-        {
-            BackgroundModeCombo.ItemsSource = modes;
-            var index = preferred is null ? -1 : modes.FindIndex(m => string.Equals(m, preferred, StringComparison.OrdinalIgnoreCase));
-            BackgroundModeCombo.SelectedIndex = index >= 0 ? index : modes.Count > 0 ? 0 : -1;
-            BackgroundModeCombo.IsEnabled = modes.Count > 0;
-            BackgroundCallerBox.IsEnabled = spec is not null;
-            BackgroundApiCombo.IsEnabled = !AutoHooksToggle.IsOn;
-        }
-        finally
-        {
-            _loadingInspector = wasLoading;
-        }
-    }
-
-    private void UpdateHooksModeUi()
-    {
-        var auto = AutoHooksToggle.IsOn;
-        ManualHooksPanel.Visibility = auto ? Visibility.Collapsed : Visibility.Visible;
-        AutoHooksHint.Text = auto
-            ? "Auto writes the standard background and text hooks for the selected ControlKind into the patch."
-            : "Manual fixes the selected background/text API, mode and caller module. Calls from other modules pass through.";
-        PopulateModes(SelectedText(BackgroundModeCombo));
-    }
-
-    private bool TryBuildHooks(out List<GlassPatchHook> hooks, out string error)
-    {
-        hooks = [];
-        error = "";
-        var kind = SelectedText(KindCombo) ?? "";
-        var defaultCaller = FirstNonEmpty(BackgroundCallerBox.Text, TextCallerBox.Text, _selected?.ExeName ?? "");
-        if (AutoHooksToggle.IsOn)
-        {
-            if (!GlassPatchCodec.IsValidModule(defaultCaller))
-            {
-                error = "Caller module is invalid (use a module basename such as app.exe).";
-                return false;
-            }
-            hooks = GlassPatchCatalog.DefaultHooks(kind, defaultCaller);
-            if (hooks.Count == 0)
-            {
-                error = $"Auto preset has no standard hooks for {kind}. Switch to Manual and pick hooks.";
-                return false;
-            }
-            return true;
-        }
-
-        var bgApi = SelectedText(BackgroundApiCombo);
-        if (!string.IsNullOrEmpty(bgApi) && bgApi != None)
-        {
-            var spec = GlassPatchCatalog.FindHook(bgApi);
-            if (spec is null || spec.Role != "background")
-            {
-                error = "Background API is not in the hook catalog.";
-                return false;
-            }
-            var mode = SelectedText(BackgroundModeCombo);
-            if (mode is not ("opaqueBlack" or "alphaBrush"))
-            {
-                error = "Select a background mode.";
-                return false;
-            }
-            if (!GlassPatchCodec.IsValidModule(BackgroundCallerBox.Text))
-            {
-                error = "Background caller module is invalid.";
-                return false;
-            }
-            hooks.Add(new GlassPatchHook
-            {
-                Api = spec.Api,
-                Mode = mode,
-                Caller = new GlassPatchCaller { Module = BackgroundCallerBox.Text.Trim(), Match = "direct" },
-            });
-        }
-
-        var textApi = SelectedText(TextApiCombo);
-        if (!string.IsNullOrEmpty(textApi) && textApi != None)
-        {
-            var spec = GlassPatchCatalog.FindHook(textApi);
-            if (spec is null || spec.Role != "text")
-            {
-                error = "Text API is not in the hook catalog.";
-                return false;
-            }
-            if (!GlassPatchCodec.IsValidModule(TextCallerBox.Text))
-            {
-                error = "Text caller module is invalid.";
-                return false;
-            }
-            hooks.Add(new GlassPatchHook
-            {
-                Api = spec.Api,
-                Mode = null,
-                Caller = new GlassPatchCaller { Module = TextCallerBox.Text.Trim(), Match = "direct" },
-            });
-        }
-        return true;
-    }
-
-    private void UpdateHooksPreview()
-    {
-        if (_loadingInspector)
-            return;
-        if (!TryBuildHooks(out var hooks, out var error))
-        {
-            HooksPreviewText.Text = "Hooks: — " + error;
-            return;
-        }
-        if (hooks.Count == 0)
-        {
-            HooksPreviewText.Text = "Hooks: none (classification only)";
-            return;
-        }
-        var lines = hooks.Select(h =>
-            h.IsBackground
-                ? $"{h.Api} [{h.Mode}] ← {h.Caller.Module}"
-                : $"{h.Api} ← {h.Caller.Module}");
-        HooksPreviewText.Text = (AutoHooksToggle.IsOn ? "Auto preset:\n" : "Manual:\n") + string.Join("\n", lines);
-    }
-
-    private static string FirstNonEmpty(params string?[] values) =>
-        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? "";
-
     private void InspectorField_Changed(object sender, RoutedEventArgs e)
     {
-        if (_loadingInspector)
-            return;
-        UpdateHooksPreview();
+        // classification fields only; trace hooks are independent
     }
 
     private void InspectorField_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_loadingInspector)
-            return;
-        UpdateHooksPreview();
+    }
+
+    private void KindCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loadingInspector)
+            StudioLog.Info("kind selected: " + SelectedKind());
     }
 
     private void InspectorText_Changed(object sender, TextChangedEventArgs e)
     {
-        if (_loadingInspector)
-            return;
-        UpdateHooksPreview();
     }
 
-    private void HooksMode_Toggled(object sender, RoutedEventArgs e)
+    private void TraceMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loadingInspector)
             return;
-        UpdateHooksModeUi();
-        UpdateHooksPreview();
+        UpdateTracePreview();
     }
 
-    private void BackgroundApi_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void AutoPreview_Click(object sender, RoutedEventArgs e)
     {
-        if (_loadingInspector)
+        if (_doc is null || _selected is null)
+        {
+            StatusText.Text = T("Status_NeedLocked");
             return;
-        PopulateModes(null);
-        UpdateHooksPreview();
+        }
+        var info = _selected;
+        var role = SelectedRole();
+        var kind = SelectedKind();
+        if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(kind))
+        {
+            StatusText.Text = T("Status_SelectRoleKind");
+            return;
+        }
+        uint styleMask = 0;
+        var styleText = StyleMaskBox.Text;
+        if (!string.IsNullOrWhiteSpace(styleText) && !TryParseMask(styleText, out styleMask, out _))
+        {
+            StatusText.Text = T("Status_InvalidStyleMask");
+            return;
+        }
+        if (AllProcessesToggle.IsOn)
+        {
+            _doc.Scope = "all";
+            _doc.Process = null;
+        }
+        else
+        {
+            _doc.Scope = "process";
+            if (_doc.Process is null ||
+                !string.Equals(_doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase))
+                _doc.Process = new GlassPatchProcess { Exe = info.ExeName, Arch = info.ProcessArch };
+            else if (string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any")
+                _doc.Process.Arch = info.ProcessArch;
+        }
+        var parentClass = ParentClassBox.Text.Trim();
+        var normalizedMask = string.IsNullOrWhiteSpace(styleText) ? "" : "0x" + styleMask.ToString("X8");
+        var existing = _doc.Rules.FindIndex(r =>
+            string.Equals(r.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(r.Match.StyleMask ?? "", normalizedMask, StringComparison.OrdinalIgnoreCase));
+        var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
+        var rule = new GlassPatchRule
+        {
+            Match = new GlassPatchMatch
+            {
+                Class = info.ClassName,
+                Match = previousRule?.Match.Match ?? "exact",
+                ParentClass = parentClass.Length == 0 ? null : parentClass,
+                StyleMask = normalizedMask.Length == 0 ? null : normalizedMask,
+                Popup = previousRule?.Match.Popup,
+            },
+            Classify = new GlassPatchClassification { Role = role, Kind = kind },
+            Hooks = new GlassPatchHooks(),
+            Origin = "auto",
+            Verified = false,
+        };
+        CaptureUndo();
+        if (existing >= 0)
+            _doc.Rules[existing] = rule;
+        else
+            _doc.Rules.Add(rule);
+        if (!GlassPatchCodec.Validate(_doc, out var error))
+        {
+            if (previousRule is not null)
+                _doc.Rules[existing] = previousRule;
+            else
+                _doc.Rules.Remove(rule);
+            _undoSnapshots.Clear();
+            UpdateUndoButtons();
+            StatusText.Text = F("Status_RuleRejectedFormat", error);
+            return;
+        }
+        if (!PatchStore.SaveTemp(_doc, out var tempPath, out error))
+        {
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            return;
+        }
+        if (NativeMethods.IsWindow(info.Hwnd))
+        {
+            WindowProbe.Repaint(info.Hwnd);
+            var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != info.Hwnd)
+                WindowProbe.Repaint(root);
+        }
+        StatusText.Text = F("Status_AutoPreviewAppliedFormat", tempPath);
+        StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, temp={tempPath}");
+        SaveEnableButton.IsEnabled = true;
+        SaveTopButton.IsEnabled = true;
+        UpdateTempButtons();
+        UpdatePatchSummaryText();
+        RefreshLocalLibrary();
+        UpdateTempButtons();
+
+        // Auto verdict aid: collect one repaint trace for the previewed HWND and
+        // show how many observed call groups have IAT patch support.
+        if (NativeMethods.IsWindow(info.Hwnd))
+        {
+            var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
+            if (trace.Ok)
+            {
+                var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+                TraceEvents.Clear();
+                foreach (var ev in trace.Events)
+                {
+                    var spec = GlassPatchCatalog.FindHook(ev.Api);
+                    TraceEvents.Add(new TraceEventViewModel
+                    {
+                        Api = ev.Api,
+                        Caller = ev.Caller,
+                        Count = ev.Count,
+                        Sample = ev.Sample,
+                        Mode = spec?.Role == "background" ? mode : null,
+                        Supported = spec is not null,
+                        Selected = false,
+                    });
+                }
+                var supported = TraceEvents.Count(e => e.Supported);
+                var outside = TraceEvents.Count - supported;
+                var verdictKey = TraceEvents.Count == 0 || supported == 0
+                    ? "AutoVerdict_NotWorked"
+                    : outside > 0 ? "AutoVerdict_Partial" : "AutoVerdict_Worked";
+                var verdict = T(verdictKey);
+                TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
+                StatusText.Text = F("Status_AutoVerdictFormat", verdict, TraceEvents.Count, supported, outside);
+                PatchSummaryText.Text = StatusText.Text;
+                StudioLog.Info($"auto preview trace: groups={TraceEvents.Count} patchable={supported} " +
+                               $"outside={outside} verdict={verdictKey}");
+            }
+            else
+            {
+                StudioLog.Warn("auto preview trace failed: " + trace.Error);
+            }
+        }
+    }
+
+    private void CaptureUndo()
+    {
+        if (_doc is null)
+            return;
+        try
+        {
+            _undoSnapshots.Push(GlassPatchCodec.Serialize(_doc));
+            _redoSnapshots.Clear();
+            UpdateUndoButtons();
+        }
+        catch
+        {
+            // snapshot is best-effort
+        }
+    }
+
+    private void UpdateUndoButtons()
+    {
+        UndoButton.IsEnabled = _undoSnapshots.Count > 0;
+        RedoButton.IsEnabled = _redoSnapshots.Count > 0;
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e) => RestoreSnapshot(undo: true);
+    private void Redo_Click(object sender, RoutedEventArgs e) => RestoreSnapshot(undo: false);
+
+    private void RestoreSnapshot(bool undo)
+    {
+        if (_doc is null)
+            return;
+        var from = undo ? _undoSnapshots : _redoSnapshots;
+        var to = undo ? _redoSnapshots : _undoSnapshots;
+        if (from.Count == 0)
+            return;
+        var current = GlassPatchCodec.Serialize(_doc);
+        var text = from.Pop();
+        if (!GlassPatchCodec.Deserialize(text, out var doc, out var error) || doc is null)
+        {
+            StatusText.Text = F("Status_RuleRejectedFormat", error);
+            return;
+        }
+        to.Push(current);
+        _doc = doc;
+        UpdatePatchSummaryText();
+        UpdateTempButtons();
+        UpdateUndoButtons();
+        if (_selected is not null && DocMatchesInfo(_doc, _selected))
+            LoadInspector(_selected);
+        StatusText.Text = T(undo ? "Inspector_Undo" : "Inspector_Redo");
+        StudioLog.Info((undo ? "undo" : "redo") + $" doc={doc.Id} rules={doc.Rules.Count}");
     }
 
     private void ApplyRule_Click(object sender, RoutedEventArgs e)
     {
         if (_doc is null || _selected is null)
         {
-            StatusText.Text = "Probe and lock a control first.";
+            StatusText.Text = T("Status_NeedLocked");
             return;
         }
         var info = _selected;
-        var role = SelectedText(RoleCombo);
-        var kind = SelectedText(KindCombo);
+        var role = SelectedRole();
+        var kind = SelectedKind();
         if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(kind))
         {
-            StatusText.Text = "Select a Window role and a Control kind.";
+            StatusText.Text = T("Status_SelectRoleKind");
             return;
         }
 
@@ -626,11 +1099,12 @@ public sealed partial class MainWindow : Window
         var styleText = StyleMaskBox.Text;
         if (!string.IsNullOrWhiteSpace(styleText) && !TryParseMask(styleText, out styleMask, out _))
         {
-            StatusText.Text = "Style mask is invalid; use hex such as 0x10000000 or leave it empty.";
+            StatusText.Text = T("Status_InvalidStyleMask");
             return;
         }
 
-        if (!TryBuildHooks(out var hooks, out var error))
+        var hooks = BuildHooksFromTrace(out var error);
+        if (!string.IsNullOrEmpty(error))
         {
             StatusText.Text = error;
             return;
@@ -656,14 +1130,23 @@ public sealed partial class MainWindow : Window
         }
 
         var parentClass = ParentClassBox.Text.Trim();
+        var existing = _doc.Rules.FindIndex(r =>
+            string.Equals(r.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(r.Match.StyleMask ?? "", string.IsNullOrWhiteSpace(styleText) ? "" : "0x" + styleMask.ToString("X8"),
+                StringComparison.OrdinalIgnoreCase));
+        var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
+
         var rule = new GlassPatchRule
         {
             Match = new GlassPatchMatch
             {
                 Class = info.ClassName,
-                Match = "exact",
+                // Preserve non-UI selector fields of an edited rule.
+                Match = previousRule?.Match.Match ?? "exact",
                 ParentClass = parentClass.Length == 0 ? null : parentClass,
                 StyleMask = string.IsNullOrWhiteSpace(styleText) ? null : "0x" + styleMask.ToString("X8"),
+                Popup = previousRule?.Match.Popup,
             },
             Classify = new GlassPatchClassification { Role = role, Kind = kind },
             Hooks = new GlassPatchHooks
@@ -671,15 +1154,10 @@ public sealed partial class MainWindow : Window
                 Background = hooks.Where(h => h.IsBackground).ToList(),
                 Text = hooks.Where(h => !h.IsBackground).ToList(),
             },
-            Origin = AutoHooksToggle.IsOn ? "auto" : "manual",
+            Origin = "manual",
             Verified = false,
         };
 
-        var existing = _doc.Rules.FindIndex(r =>
-            string.Equals(r.Match.Class, rule.Match.Class, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(r.Match.ParentClass ?? "", rule.Match.ParentClass ?? "", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(r.Match.StyleMask ?? "", rule.Match.StyleMask ?? "", StringComparison.OrdinalIgnoreCase));
-        var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
         if (existing >= 0)
             _doc.Rules[existing] = rule;
         else
@@ -691,32 +1169,105 @@ public sealed partial class MainWindow : Window
                 _doc.Rules[existing] = previousRule;
             else
                 _doc.Rules.Remove(rule);
-            StatusText.Text = "Rule rejected: " + error;
+            StatusText.Text = F("Status_RuleRejectedFormat", error);
+            StudioLog.Warn($"rule rejected: {error}");
             return;
         }
         SaveEnableButton.IsEnabled = true;
         SaveTopButton.IsEnabled = true;
-        PatchSummaryText.Text = $"{_doc.Id} · {_doc.Rules.Count} rule(s) · " +
-                                (_doc.Scope == "all" ? "all processes" : _doc.Process?.Exe) +
-                                " · unsaved, not verified";
-        StatusText.Text = $"Rule applied: {info.ClassName} → {role}/{kind}, {hooks.Count} hook(s). Save & enable to activate.";
+        UpdateTempButtons();
+        UpdatePatchSummaryText();
+        StatusText.Text = F("Status_RuleAppliedFormat", info.ClassName, role, kind, hooks.Count);
+        StudioLog.Info($"rule applied: class={info.ClassName} role={role} kind={kind} " +
+                       $"scope={_doc.Scope} origin={rule.Origin} hooks={hooks.Count} " +
+                       $"parent=\"{rule.Match.ParentClass ?? ""}\" mask=\"{rule.Match.StyleMask ?? ""}\"");
     }
 
     private void SaveEnable_Click(object sender, RoutedEventArgs e)
     {
         if (_doc is null || _doc.Rules.Count == 0)
         {
-            StatusText.Text = "No rules to save. Lock a control and apply a rule first.";
+            StatusText.Text = T("Status_NoRulesToSave");
             return;
         }
         if (!PatchStore.SaveLocalAndEnable(_doc, out var localPath, out var enabledPath, out var error))
         {
-            StatusText.Text = "Save failed: " + error;
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            StudioLog.Error($"save failed: {error}");
             return;
         }
-        PatchSummaryText.Text = $"{_doc.Id} · saved · enabled snapshot: {enabledPath}";
-        StatusText.Text = $"Saved and enabled. Local: {localPath}. The platform hot-reloads Enabled snapshots.";
+        PatchSummaryText.Text = F("Inspector_SavedSummaryFormat", _doc.Id, enabledPath);
+        StatusText.Text = F("Status_SaveEnabledFormat", localPath);
+        StudioLog.Info($"saved id={_doc.Id} rules={_doc.Rules.Count} local={localPath} enabled={enabledPath}");
         RefreshLocalLibrary();
+        UpdateTempButtons();
+    }
+
+    private void TestTemp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_doc is null || _doc.Rules.Count == 0)
+        {
+            StatusText.Text = T("Status_NoRulesToSave");
+            return;
+        }
+        if (!PatchStore.SaveTemp(_doc, out var tempPath, out var error))
+        {
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            StudioLog.Error($"temp save failed: {error}");
+            return;
+        }
+        if (_selected is not null && NativeMethods.IsWindow(_selected.Hwnd))
+        {
+            WindowProbe.Repaint(_selected.Hwnd);
+            var root = NativeMethods.GetAncestor(_selected.Hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != _selected.Hwnd)
+                WindowProbe.Repaint(root);
+        }
+        StatusText.Text = F("Status_TempSavedFormat", tempPath);
+        StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
+        RefreshLocalLibrary();
+        UpdateTempButtons();
+    }
+
+    private void AcceptTemp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        {
+            StatusText.Text = T("Status_NoTempPatch");
+            return;
+        }
+        foreach (var autoRule in _doc.Rules.Where(r => r.Origin == "auto"))
+            autoRule.Verified = true;
+        if (!PatchStore.AcceptTemp(_doc, out var localPath, out var enabledPath, out var error))
+        {
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            StudioLog.Error($"temp accept failed: {error}");
+            return;
+        }
+        StatusText.Text = F("Status_TempAcceptedFormat", enabledPath);
+        StudioLog.Info($"temp patch accepted id={_doc.Id} local={localPath} enabled={enabledPath}");
+        UpdatePatchSummaryText();
+        RefreshLocalLibrary();
+        UpdateTempButtons();
+    }
+
+    private void DiscardTemp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        {
+            StatusText.Text = T("Status_NoTempPatch");
+            return;
+        }
+        var path = PatchPaths.TempPath(_doc.Id);
+        if (!PatchStore.DiscardTemp(_doc.Id, out var error))
+        {
+            StatusText.Text = F("Status_SaveFailedFormat", error);
+            return;
+        }
+        StatusText.Text = F("Status_TempDiscardedFormat", path);
+        StudioLog.Info($"temp patch discarded id={_doc.Id} path={path}");
+        RefreshLocalLibrary();
+        UpdateTempButtons();
     }
 
     private void Repaint_Click(object sender, RoutedEventArgs e)
@@ -724,7 +1275,8 @@ public sealed partial class MainWindow : Window
         if (_selected is null)
             return;
         WindowProbe.Repaint(_selected.Hwnd);
-        StatusText.Text = "Repaint requested for " + _selected.DisplayName + ".";
+        StatusText.Text = F("Status_RepaintRequestedFormat", _selected.DisplayName);
+        StudioLog.Info($"repaint requested hwnd=0x{_selected.Hwnd.ToInt64():X}");
     }
 
     private void Highlight_Click(object sender, RoutedEventArgs e)
@@ -744,7 +1296,7 @@ public sealed partial class MainWindow : Window
             LocalPatches.Clear();
             foreach (var item in PatchStore.ListLocalPatches())
                 LocalPatches.Add(item);
-            LocalCountText.Text = LocalPatches.Count + " patch(es)";
+            LocalCountText.Text = F("Library_LocalCountFormat", LocalPatches.Count);
         }
         finally
         {
@@ -754,20 +1306,21 @@ public sealed partial class MainWindow : Window
 
     private void LocalList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_refreshingLists || LocalList.SelectedItem is not PatchStore.LocalPatchInfo item)
+        if (_refreshingLists || LocalList.SelectedItem is not LocalPatchInfo item)
             return;
         if (!PatchStore.LoadFile(item.Path, out var doc, out var error) || doc is null)
         {
-            StatusText.Text = "Cannot load patch: " + error;
+            StatusText.Text = F("Status_CannotLoadPatchFormat", error);
+            StudioLog.Warn($"local patch load failed: {item.Path}: {error}");
             return;
         }
         _doc = doc;
-        PatchSummaryText.Text = $"{_doc.Id} · {_doc.Rules.Count} rule(s) · " +
-                                (_doc.Scope == "all" ? "all processes" : _doc.Process?.Exe) +
-                                (_doc.Rules.Any(r => r.Verified) ? " · verified" : " · not verified");
+        UpdatePatchSummaryText();
         SaveEnableButton.IsEnabled = _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
-        StatusText.Text = $"Loaded local patch {_doc.Id}. Probe a target control to edit its rules.";
+        UpdateTempButtons();
+        StatusText.Text = F("Status_LoadedLocalPatchFormat", _doc.Id);
+        StudioLog.Info($"local patch loaded id={_doc.Id} rules={_doc.Rules.Count} path={item.Path}");
         if (_selected is not null && DocMatchesInfo(_doc, _selected))
         {
             LoadInspector(_selected);
@@ -775,7 +1328,7 @@ public sealed partial class MainWindow : Window
         else
         {
             ApplyRuleButton.IsEnabled = false;
-            PatchSummaryText.Text += " · probe this application to edit rules";
+            PatchSummaryText.Text += T("Inspector_ProbeThisApp");
         }
     }
 
@@ -794,9 +1347,10 @@ public sealed partial class MainWindow : Window
         if (_catalogBusy)
             return;
         _catalogBusy = true;
-        CatalogStatusText.Text = "Loading catalog from GitHub…";
+        CatalogStatusText.Text = T("Catalog_Loading");
         CatalogEnableButton.IsEnabled = false;
         CatalogDisableButton.IsEnabled = false;
+        StudioLog.Info("catalog fetch started");
         try
         {
             var result = await PatchCatalogClient.FetchAsync();
@@ -805,12 +1359,14 @@ public sealed partial class MainWindow : Window
                 CatalogItems.Add(item);
             if (!string.IsNullOrEmpty(result.Error))
             {
-                CatalogStatusText.Text = "Catalog error: " + result.Error;
+                CatalogStatusText.Text = F("Catalog_FetchErrorFormat", result.Error);
+                StudioLog.Warn("catalog fetch failed: " + result.Error);
             }
             else
             {
-                CatalogStatusText.Text = (result.FromCache ? "Offline cache: " : "Catalog: ") +
-                                         CatalogItems.Count + " patch(es). Download is verified by SHA-256; Enable is explicit.";
+                var source = T(result.FromCache ? "Catalog_OfflineCache" : "Catalog_Online");
+                CatalogStatusText.Text = F("Catalog_LoadedFormat", source, CatalogItems.Count);
+                StudioLog.Info($"catalog loaded: items={CatalogItems.Count} fromCache={result.FromCache}");
             }
         }
         finally
@@ -834,7 +1390,7 @@ public sealed partial class MainWindow : Window
     {
         if (CatalogList.SelectedItem is not PatchCatalogEntry entry)
         {
-            CatalogStatusText.Text = "Select a catalog patch first.";
+            CatalogStatusText.Text = T("Catalog_SelectFirst");
             return;
         }
         if (_catalogBusy)
@@ -842,14 +1398,22 @@ public sealed partial class MainWindow : Window
         _catalogBusy = true;
         CatalogEnableButton.IsEnabled = false;
         CatalogDisableButton.IsEnabled = false;
-        CatalogStatusText.Text = "Downloading and verifying " + entry.Title + "…";
+        CatalogStatusText.Text = F("Catalog_DownloadingFormat", entry.Title);
+        StudioLog.Info($"catalog enable requested id={entry.Id} sha256={entry.Sha256}");
         try
         {
             var (ok, message) = await PatchCatalogClient.DownloadAndEnableAsync(entry);
-            CatalogStatusText.Text = ok ? message : "Enable failed: " + message;
+            CatalogStatusText.Text = ok ? message : F("Catalog_EnableFailedFormat", message);
             StatusText.Text = CatalogStatusText.Text;
             if (ok)
+            {
+                StudioLog.Info("catalog patch enabled id=" + entry.Id);
                 RefreshLocalLibrary();
+            }
+            else
+            {
+                StudioLog.Warn($"catalog enable failed id={entry.Id}: {message}");
+            }
             RefreshCatalogStates();
         }
         finally
@@ -864,16 +1428,18 @@ public sealed partial class MainWindow : Window
     {
         if (CatalogList.SelectedItem is not PatchCatalogEntry entry)
         {
-            CatalogStatusText.Text = "Select a catalog patch first.";
+            CatalogStatusText.Text = T("Catalog_SelectFirst");
             return;
         }
         if (!PatchCatalogClient.Disable(entry.Id, out var error))
         {
-            CatalogStatusText.Text = "Disable failed: " + error;
+            CatalogStatusText.Text = F("Catalog_DisableFailedFormat", error);
+            StudioLog.Warn($"catalog disable failed id={entry.Id}: {error}");
             return;
         }
-        CatalogStatusText.Text = "Disabled: " + entry.Title + " (" + entry.Id + ")";
+        CatalogStatusText.Text = F("Catalog_DisabledFormat", entry.Title, entry.Id);
         StatusText.Text = CatalogStatusText.Text;
+        StudioLog.Info("catalog patch disabled id=" + entry.Id);
         RefreshCatalogStates();
         RefreshLocalLibrary();
     }

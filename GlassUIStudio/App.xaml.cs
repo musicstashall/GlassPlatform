@@ -16,9 +16,26 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var commandLine = Environment.GetCommandLineArgs();
+        StudioLog.Info($"startup pid={Environment.ProcessId} args=[{string.Join(" ", commandLine.Skip(1))}]");
+        if (commandLine.Length >= 2 && commandLine[1] == "--l10n-check")
+        {
+            var keys = new[] { "App_Title", "Btn_Probe", "Kind_ContainerGeneric", "Role_Control", "Error_CallerInvalid" };
+            var ok = true;
+            foreach (var tag in new[] { StudioResources.RussianTag, StudioResources.EnglishTag })
+            {
+                StudioResources.SetLanguage(tag, persist: false);
+                ok &= StudioResources.HasLanguageBundle(tag);
+                foreach (var key in keys)
+                    ok &= !StudioResources.Get(key).StartsWith('!');
+            }
+            StudioLog.Info("l10n-check: " + (ok ? "ok" : "failed"));
+            Environment.Exit(ok ? 0 : 2);
+            return;
+        }
         if (commandLine.Length >= 3 && commandLine[1] == "--validate")
         {
-            var ok = PatchStore.LoadFile(commandLine[2], out _, out _);
+            var ok = PatchStore.LoadFile(commandLine[2], out _, out var validateError);
+            StudioLog.Info($"validate {commandLine[2]}: {(ok ? "ok" : validateError)}");
             Environment.Exit(ok ? 0 : 2);
             return;
         }
@@ -27,9 +44,11 @@ public partial class App : Application
         {
             _window = new MainWindow();
             _window.Activate();
+            StudioLog.Info("main window activated");
         }
         catch (Exception ex)
         {
+            StudioLog.Error("startup failed: " + ex);
             LogCrash("OnLaunched", ex);
             throw;
         }
