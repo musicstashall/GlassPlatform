@@ -185,4 +185,42 @@ public static class PlatformLauncher
 
     // Платформа подключена к процессу, если у него есть control-окно WndCompat.
     public static bool HasControlWindow(uint pid) => FindControlWindow(pid) != IntPtr.Zero;
+
+    // GlassCore.dll загружена в целевом процессе (платформа активна даже без
+    // control-окна): Probe туда инжектить НЕЛЬЗЯ — две копии Detours в одном
+    // процессе цепочкой в вызове портят аргументы (дамп 86976). Трасса в этом
+    // случае — только сессионная через PaintTrace.
+    public static bool HasGlassCoreLoaded(uint pid)
+    {
+        if (pid == 0)
+            return false;
+        var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+            NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+        if (snapshot == IntPtr.Zero || snapshot.ToInt64() == -1)
+            return false;
+        try
+        {
+            var me = new NativeMethods.MODULEENTRY32W
+            {
+                dwSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+            };
+            if (!NativeMethods.Module32FirstW(snapshot, ref me))
+                return false;
+            do
+            {
+                if (string.Equals(me.szModule, "GlassCore.dll", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            while (NativeMethods.Module32NextW(snapshot, ref me));
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(snapshot);
+        }
+    }
 }

@@ -1324,7 +1324,10 @@ public sealed partial class MainWindow : Window
             // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
             // Probe поверх неё не ставим: у Probe и GlassCore отдельные копии
             // Detours, и снятие не в обратном порядке восстанавливает чужие байты.
-            if (PlatformLauncher.HasControlWindow(info.ProcessId))
+            // Гейт шире control-окна: GlassCore загружена — Probe инжектить нельзя
+            // (две копии Detours в цепочке портят вызовы, дамп 86976).
+            if (PlatformLauncher.HasControlWindow(info.ProcessId) ||
+                PlatformLauncher.HasGlassCoreLoaded(info.ProcessId))
             {
                 events = await RunSessionTraceAsync(info);
                 if (events is null || events.Count == 0)

@@ -416,8 +416,20 @@ namespace
         return DetourDetach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
     }
 
+    // Причина отказа установки — только для текста ошибки агенту (§ ниже).
+    const char* g_installRefusal = nullptr;
+
     bool InstallHooks()
     {
+        // Две копии Detours в одном процессе (Probe + GlassCore PaintTrace)
+        // цепочкой в одном вызове дают порчу аргументов и AV в оригинале
+        // (дамп 86976: comctl32 -> PaintTrace -> Probe -> uxtheme, options-мусор).
+        // Платформа в процессе — трасса только сессионная; Probe отказывает.
+        if (GetModuleHandleW(L"GlassCore.dll"))
+        {
+            g_installRefusal = "GlassCore present: probe refused (double-detour)";
+            return false;
+        }
         DetourRestoreAfterWith();
         if (DetourTransactionBegin() != NO_ERROR)
             return false;
@@ -702,7 +714,8 @@ namespace
                 g_hooksInstalled = InstallHooks();
                 if (!g_hooksInstalled)
                 {
-                    WriteMessage(pipe, "{\"ok\":false,\"events\":[],\"error\":\"detours install failed\"}");
+                    WriteMessage(pipe, "{\"ok\":false,\"events\":[],\"error\":\"" +
+                                   std::string(g_installRefusal ? g_installRefusal : "detours install failed") + "\"}");
                     CloseHandle(pipe);
                     ShutdownAgent();
                 }

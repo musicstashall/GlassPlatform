@@ -149,6 +149,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
+        // Последняя линия обороны: GlassCore в процессе — Probe не инжектим
+        // (две копии Detours в цепочке портят вызовы; дамп 86976).
+        if (PlatformLauncher.HasGlassCoreLoaded(pid))
+            return new TraceResult(false,
+                "platform present (GlassCore loaded): probe injection refused, use session trace", []);
         await _gate.WaitAsync(ct);
         try
         {

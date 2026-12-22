@@ -402,6 +402,13 @@ assert draw["conditions"]["opaqueFill"] == "highlight"
 ref_catalog = json.loads((root / "Resources/Patches/catalog.json").read_text(encoding="utf-8"))
 assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 
+# Дамп 86976: Probe поверх GlassCore PaintTrace (две копии Detours в цепочке
+# одного вызова) портит аргументы -> AV в оригинале. Взаимное исключение жёсткое.
+_agent_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+assert 'GetModuleHandleW(L"GlassCore.dll")' in _agent_src
+assert "double-detour" in _agent_src
+assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
