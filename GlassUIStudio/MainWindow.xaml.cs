@@ -928,7 +928,7 @@ public sealed partial class MainWindow : Window
         _syncingPlatformToggle = true;
         try
         {
-            PlatformToggleButton.IsOn = running;
+            PlatformToggleButton.IsChecked = running; // IsOn есть только у ToggleSwitch
             PlatformToggleButton.Content = F(running ? "Btn_StopPlatformFormat" : "Btn_StartPlatformFormat", arch);
         }
         finally
@@ -1022,7 +1022,12 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            InspectorScroll.ScrollToElement(TraceCard);
+            // ScrollToElement в WinUI3 нет: позиция карточки в координатах
+            // содержимого ScrollViewer через TransformToVisual + ChangeView.
+            var pos = TraceCard.TransformToVisual(InspectorScroll)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+            if (double.IsFinite(pos.Y))
+                InspectorScroll.ChangeView(null, pos.Y, null);
         }
         catch (Exception ex)
         {
