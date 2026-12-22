@@ -7,6 +7,7 @@
 #include <WndCompat.h>
 #include <GlassControlKind.h>
 #include "Tracker/WindowClassifier.h"
+#include "Tracker/GlassPatchRegistry.h"
 #include "Root/RootSubclass.h"
 #include "Root/RootExplorerSubclassBridge.h"
 #include "Root/Win32ChromeRestore.h"
@@ -269,6 +270,13 @@ namespace
                 WndCompat::HandleOwnerThreadReattach(msg->hwnd);
                 msg->message = WM_NULL;
             }
+            else if (msg && msg->message == WndCompat::WM_GLASS_FORCE_REATTACH && IsWindow(msg->hwnd))
+            {
+                const auto reattachResult = WndCompat::ForceReattach(msg->hwnd);
+                WndCompat::GlassPatchRegistry::ReportPreviewOutcome(
+                    msg->hwnd, static_cast<int>(reattachResult));
+                msg->message = WM_NULL;
+            }
             else if (msg && msg->message == WndCompat::WM_GLASS_ATTACH_IESERVER && IsWindow(msg->hwnd))
             {
                 // InternetExplorer_Server: GlassMark в потоке-владельце HWND.
@@ -467,7 +475,7 @@ namespace WndCompat
                 return;
             s_catchupLastReq[hWnd] = now;
         }
-        auto [role, kind] = WindowClassifier::Classify(hWnd);
+        [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
         (void)kind;
         if (role != WindowRole::Root)
             return;
@@ -527,7 +535,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            const auto [roleFg, kindFg] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleFg, kindFg, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (roleFg == WindowRole::Special
                 && (kindFg == ControlKind::ShellNotificationCore
                     || kindFg == ControlKind::ShellStartMenuCore))
@@ -546,7 +554,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            const auto [roleUc, kindUc] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleUc, kindUc, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (roleUc == WindowRole::Special
                 && (kindUc == ControlKind::ShellNotificationCore
                     || kindUc == ControlKind::ShellStartMenuCore))
@@ -637,7 +645,7 @@ namespace
             }
             else
             {
-                auto [role, kind] = WindowClassifier::Classify(hWnd);
+                [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
                 switch (role)
                 {
                 case WindowRole::Popup:
@@ -709,7 +717,9 @@ namespace
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
                 break;
 
-            auto [role, kind] = WindowClassifier::Classify(hWnd);
+            const auto classifyResult = WindowClassifier::Classify(hWnd);
+            const auto role = classifyResult.role;
+            const auto kind = classifyResult.kind;
             WCHAR className[256] = L"";
             GetClassNameW(hWnd, className, sizeof(className) / sizeof(className[0]));
             DebugLog(DBG_CRITICAL, L"[WndCompat][WinEvent] EVENT_OBJECT_CREATE: hwnd=0x%p role=%d kind=%d class=%ls",
@@ -843,6 +853,9 @@ namespace
             case WindowRole::Control:
             {
                 const bool isFull = (g_mode == Shared::InjectionMode::Full);
+                // Temp-предпросмотр студии подключается и в PopupOnly;
+                // постоянный патч по-прежнему требует Full.
+                const bool allowFullAttach = isFull || classifyResult.fromPreviewPatch;
                 const bool allowGlassForHwnd = WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd);
 
                 switch (kind)
@@ -853,7 +866,7 @@ namespace
                 {
                     HWND parent = GetParent(hWnd);
                     const bool parentIsDropDown = WndCompat::IsWindowClass(parent, L"DropDown");
-                    if (allowGlassForHwnd && (parentIsDropDown || isFull))
+                    if (allowGlassForHwnd && (parentIsDropDown || allowFullAttach))
                         WndCompat::MonthCal_Attach(hWnd, parent, parentIsDropDown);
                     break;
                 }
@@ -864,7 +877,7 @@ namespace
                     // (только ComboLBox/AnimateWindow); иначе чёрная заливка кнопки дропдауна.
                     if (Shared::AddressBarPie::IsInProgressPieComboSubtree(hWnd))
                         break;
-                    if (allowGlassForHwnd && (isFull || WndCompat::IsWindowClass(GetParent(hWnd), L"FloatNotifySink")))
+                    if (allowGlassForHwnd && (allowFullAttach || WndCompat::IsWindowClass(GetParent(hWnd), L"FloatNotifySink")))
                     {
                         DebugLog(L"[WndCompat][WinEvent] ComboBox_Attach: hwnd=0x%p", hWnd);
                         WndCompat::ComboBox_Attach(hWnd);
@@ -893,7 +906,7 @@ namespace
                 case ControlKind::WinForms_ComboBox:
                     if (Shared::AddressBarPie::IsInProgressPieComboSubtree(hWnd))
                         break;
-                    if (allowGlassForHwnd && (isFull || WndCompat::IsWindowClass(GetParent(hWnd), L"FloatNotifySink")))
+                    if (allowGlassForHwnd && (allowFullAttach || WndCompat::IsWindowClass(GetParent(hWnd), L"FloatNotifySink")))
                     {
                         DebugLog(L"[WndCompat][WinEvent] ComboBox_Attach (WinForms): hwnd=0x%p", hWnd);
                         WndCompat::ComboBox_Attach(hWnd, GlassShared::GlassControlKind::WinForms_ComboBox);
@@ -901,7 +914,7 @@ namespace
                     break;
 
                 case ControlKind::ListBox:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] ListBox_Attach (native): hwnd=0x%p", hWnd);
                         WndCompat::ListBox_Attach(hWnd, GlassShared::GlassControlKind::ListBox);
@@ -909,7 +922,7 @@ namespace
                     break;
 
                 case ControlKind::WinForms_ListBox:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] ListBox_Attach (WinForms): hwnd=0x%p", hWnd);
                         WndCompat::ListBox_Attach(hWnd, GlassShared::GlassControlKind::WinForms_ListBox);
@@ -917,7 +930,7 @@ namespace
                     break;
 
                 case ControlKind::StatusBar:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] StatusBar_Attach: hwnd=0x%p", hWnd);
                         WndCompat::StatusBar_Attach(hWnd);
@@ -925,7 +938,7 @@ namespace
                     break;
 
                 case ControlKind::ProgressBar:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] ProgressBar_Attach: hwnd=0x%p", hWnd);
                         WndCompat::ProgressBar_Attach(hWnd);
@@ -933,7 +946,7 @@ namespace
                     break;
 
                 case ControlKind::DateTimePicker:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] DateTimePicker_Attach: hwnd=0x%p kind=%d", hWnd,
                             static_cast<int>(kind));
@@ -942,7 +955,7 @@ namespace
                     break;
 
                 case ControlKind::WinForms_DateTimePicker:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] DateTimePicker_Attach (WinForms): hwnd=0x%p", hWnd);
                         WndCompat::DateTimePicker_Attach(hWnd, GlassShared::GlassControlKind::WinForms_DateTimePicker);
@@ -988,7 +1001,7 @@ namespace
                 case ControlKind::CoolBar:
                 {
                     // Delphi TCoolBar (классы TCoolBar / CoolBar): свой путь отрисовки.
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] CoolBar_Attach: hwnd=0x%p", hWnd);
                         WndCompat::CoolBar_Attach(hWnd);
@@ -1009,7 +1022,7 @@ namespace
                         break;
                     }
                     if (allowGlassForHwnd &&
-                        (isFull || WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass") /*&& !(WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass"))*/))
+                        (allowFullAttach || WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass") /*&& !(WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass"))*/))
                     {
                         DebugLog(L"[WndCompat][WinEvent] ToolBar_Attach: hwnd=0x%p kind=%d", hWnd, static_cast<int>(kind));
                         WndCompat::ToolBar_Attach(hWnd);
@@ -1019,7 +1032,7 @@ namespace
                 case ControlKind::TrackBar:
                     // Full: везде; PopupOnly: только внутри ViewControlClass
                     if (allowGlassForHwnd
-                        && (isFull || WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass")))
+                        && (allowFullAttach || WndCompat::IsWindowClass(GetParent(hWnd), L"ViewControlClass")))
                     {
                         DebugLog(L"[WndCompat][WinEvent] TrackBar_Attach: hwnd=0x%p", hWnd);
 
@@ -1029,7 +1042,7 @@ namespace
                     break;
 
                 case ControlKind::UpDown:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] UpDown_Attach: hwnd=0x%p", hWnd);
                         WndCompat::UpDown_Attach(hWnd);
@@ -1037,7 +1050,7 @@ namespace
                     break;
 
                 case ControlKind::ScrollBar:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] ScrollBar_Attach: hwnd=0x%p", hWnd);
                         WndCompat::ScrollBar_Attach(hWnd);
@@ -1055,7 +1068,7 @@ namespace
                     }
                     // Full: сессия GlassCore для темы Combobox — но не для «пирога» адресной строки
                     // (ComboBoxEx32 внутри msctls_progress32 в комдиалогах / старом проводнике).
-                    if (isFull && allowGlassForHwnd && !WndCompat::IsWindowClass(GetParent(hWnd), L"msctls_progress32"))
+                    if (allowFullAttach && allowGlassForHwnd && !WndCompat::IsWindowClass(GetParent(hWnd), L"msctls_progress32"))
                     {
                         DebugLog(L"[WndCompat][WinEvent] ComboBox_Attach (ComboBoxEx32): hwnd=0x%p", hWnd);
                         WndCompat::ComboBox_Attach(hWnd);
@@ -1066,7 +1079,7 @@ namespace
                 case ControlKind::GenericContainer:
                     // Full: Root_Attach для WM_CTLCOLOR*. PopupOnly: не аттачить —
                     // AutoIt/#32770 и т.п. иначе получают subclass + hooks cache на load.
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         LogWinEventRootAttach(L"GenericContainer", hWnd);
                         DispatchRootAttachToOwnerThread(hWnd);
@@ -1076,7 +1089,7 @@ namespace
                 // ── Только Full mode ───────────────────────────────────────────
 
                 case ControlKind::DirectUI:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] DirectUI_Attach: hwnd=0x%p", hWnd);
                         WndCompat::DirectUI_Attach(hWnd);
@@ -1084,7 +1097,7 @@ namespace
                     break;
 
                 case ControlKind::NetUI:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] NetUI_Attach: hwnd=0x%p", hWnd);
                         WndCompat::NetUI_Attach(hWnd);
@@ -1092,12 +1105,14 @@ namespace
                     break;
 
                 case ControlKind::Button:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         // Кнопки с иконкой/битмапом пропускаем — они рисуют изображение,
-                        // стеклянный фон не нужен (BWM pattern).
-                        const LONG style = GetWindowLongW(hWnd, GWL_STYLE);
-                        if (!(style & (BS_BITMAP | BS_ICON)))
+                        // стеклянный фон не нужен (BWM pattern). Для kind из патча
+                        // проверку пропускаем: у чужого класса биты BS_BITMAP|BS_ICON
+                        // значат другое, и правило обязано сработать.
+                        if (classifyResult.fromPatch ||
+                            !(GetWindowLongW(hWnd, GWL_STYLE) & (BS_BITMAP | BS_ICON)))
                         {
                             DebugLog(L"[WndCompat][WinEvent] Button_Attach (native): hwnd=0x%p", hWnd);
                             WndCompat::Button_Attach(hWnd, GlassShared::GlassControlKind::Button);
@@ -1106,7 +1121,7 @@ namespace
                     break;
 
                 case ControlKind::WinForms_Button:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] Button_Attach (WinForms): hwnd=0x%p", hWnd);
                         WndCompat::Button_Attach(hWnd, GlassShared::GlassControlKind::WinForms_Button);
@@ -1114,7 +1129,7 @@ namespace
                     break;
 
                 case ControlKind::WinForms_Window:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         // WinForms Form/Panel — снимаем WS_EX_CLIENTEDGE для корректной рамки
                         {
@@ -1143,7 +1158,7 @@ namespace
                 // ── Новые кейсы из BWM (только Full) ──────────────────────────
 
                 case ControlKind::TreeView:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] TreeView_Attach: hwnd=0x%p", hWnd);
                         WndCompat::TreeView_Attach(hWnd);
@@ -1156,7 +1171,7 @@ namespace
                     // получающий патчи список (например, SysListView32 вида). Иначе неприаттаченные
                     // диалоги (файловые и пр.) не трогаем.
                     if (allowGlassForHwnd
-                        && (isFull
+                        && (allowFullAttach
                             || WindowClassifier::IsUnderDropDownAncestor(hWnd)))
                     {
                         DebugLog(L"[WndCompat][WinEvent] ListView_Attach: hwnd=0x%p", hWnd);
@@ -1165,7 +1180,7 @@ namespace
                     break;
 
                 case ControlKind::Header:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] Header_Attach: hwnd=0x%p", hWnd);
                         WndCompat::Header_Attach(hWnd);
@@ -1175,7 +1190,7 @@ namespace
                 case ControlKind::Edit:
                 case ControlKind::WinForms_Edit:
                 case ControlKind::Atl_Edit:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] Edit_Attach: hwnd=0x%p kind=%d", hWnd, static_cast<int>(kind));
                         WndCompat::Edit_Attach(hWnd);
@@ -1196,7 +1211,7 @@ namespace
 
                 case ControlKind::RichEdit20W:
                 case ControlKind::WinForms_RichEdit20W:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         auto glassKind = (kind == ControlKind::WinForms_RichEdit20W)
                             ? GlassShared::GlassControlKind::WinForms_RichEdit20W
@@ -1208,7 +1223,7 @@ namespace
 
                 case ControlKind::RichEdit50W:
                 case ControlKind::WinForms_RichEdit50W:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         auto glassKind = (kind == ControlKind::WinForms_RichEdit50W)
                             ? GlassShared::GlassControlKind::WinForms_RichEdit50W
@@ -1219,7 +1234,7 @@ namespace
                     break;
 
                 case ControlKind::Static:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] Static_Attach: hwnd=0x%p", hWnd);
                         WndCompat::Static_Attach(hWnd, GlassShared::GlassControlKind::Static);
@@ -1230,7 +1245,7 @@ namespace
                     break;
 
                 case ControlKind::WinForms_Static:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] Static_Attach (WinForms): hwnd=0x%p", hWnd);
                         WndCompat::Static_Attach(hWnd, GlassShared::GlassControlKind::WinForms_Static);
@@ -1241,7 +1256,7 @@ namespace
 
                 case ControlKind::TabControl:
                 case ControlKind::WinForms_TabControl:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] TabControl_Attach: hwnd=0x%p", hWnd);
                         WndCompat::TabControl_Attach(hWnd);
@@ -1249,7 +1264,7 @@ namespace
                     break;
 
                 case ControlKind::AMCCustomTab:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         DebugLog(L"[WndCompat][WinEvent] CustomTab_Attach: hwnd=0x%p", hWnd);
                         WndCompat::CustomTab_Attach(hWnd);
@@ -1257,7 +1272,7 @@ namespace
                     break;
 
                 case ControlKind::InternetExplorer_Server:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         const DWORD curTid = GetCurrentThreadId();
                         DWORD       wndPid = 0;
@@ -1282,7 +1297,7 @@ namespace
                     break;
 
 				case ControlKind::Unknown:
-                    if (isFull && allowGlassForHwnd)
+                    if (allowFullAttach && allowGlassForHwnd)
                     {
                         LogWinEventRootAttach(L"Unknown", hWnd);
                         DispatchRootAttachToOwnerThread(hWnd);
@@ -1290,6 +1305,15 @@ namespace
                     break;
                 default:
                     break;
+                }
+
+                // Патчевый paint-runtime сохранённых правил (этап 3): для
+                // контролов без root-кеша IAT-слоты включения требуют явного
+                // Apply после *_Attach; до этого работал только предпросмотр.
+                if (GlassShared::GlassGetWindowKind(hWnd) != GlassShared::GlassControlKind::None ||
+                    WndCompat::HasRecordedAttachment(hWnd))
+                {
+                    WndCompat::GlassPatchRegistry::ApplyPaintRuntime(hWnd);
                 }
 
                 break; // предотвращает fall-through в case WindowRole::Root
@@ -1306,7 +1330,7 @@ namespace
 
                 // ── Root (top-level): две дорожки к сабклассу — только здесь, без смешивания в Root_Attach.
             case WindowRole::Root:
-                if (g_mode == Shared::InjectionMode::Full)
+                if (g_mode == Shared::InjectionMode::Full || classifyResult.fromPreviewPatch)
                 {
                     if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                         break;
@@ -1352,37 +1376,17 @@ namespace
 
             Shared::GlassHostRegistry::Remove(hWnd);
 
-            auto [role, kind] = WindowClassifier::Classify(hWnd);
+            // Гарантированный detach по фактической записи подключения
+            // (маркер → таблица Detach; root-реестр; popup-подклассы):
+            // покрывает Static/Edit/ListView/TreeView/TabControl и все kind
+            // из ControlReattach без повторной классификации умирающего окна.
+            WndCompat::DetachRecordedAttachmentForDestroy(hWnd);
+
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (g_mode == Shared::InjectionMode::Full && role == WindowRole::Tray)
             {
                 WndCompat::DispatchTrayDetachToOwnerThread(hWnd);
             }
-            // Только оболочка ленты Office — не путать с системным #32768 (IsPopupMenu): для меню — Menu_Detach ниже.
-            if (kind == ControlKind::NetUiToolWindow)
-            {
-                WndCompat::NetUiToolWindow_Detach(hWnd);
-                DebugLog(L"[WndCompat][WinEvent] NetUiToolWindow_Detach: hwnd=0x%p", hWnd);
-            }
-            if (role == WindowRole::Popup)
-            {
-                // Safety net: основная очистка уже выполнена в WM_NCDESTROY.
-                WndCompat::Menu_Detach(hWnd);
-                DebugLog(L"[WndCompat][WinEvent] Menu_Detach (safety): hwnd=0x%p", hWnd);
-                if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
-                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
-                    WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip") ||
-                    WndCompat::IsWindowClass(hWnd, L"THintWindow"))
-                    WndCompat::Tooltip_Detach(hWnd);
-                if (WndCompat::IsWindowClass(hWnd, L"KbxLabelClass"))
-                    WndCompat::KbxLabel_Detach(hWnd);
-            }
-            if (kind == ControlKind::DirectUI)
-                WndCompat::DirectUI_Detach(hWnd);
-            // Субкласс WinForms-кнопки убран — снимаем маркер и запись в списке при уничтожении окна.
-            if (kind == ControlKind::Button || kind == ControlKind::WinForms_Button)
-                WndCompat::Button_Detach(hWnd);
-            if (kind == ControlKind::InternetExplorer_Server)
-                WndCompat::IeServer_Detach(hWnd);
             if (kind == ControlKind::WinUiContentBridge)
                 WndCompat::WinUiContentBridge_Detach(hWnd);
             if (kind == ControlKind::WinUiDesktopBridge)
@@ -1395,29 +1399,13 @@ namespace
                 || (Shared::RootBackdropPolicy::IsShellNotificationHostProcess()
                     && WndCompat::IsWindowClass(hWnd, L"ControlCenterWindow")))
                 WndCompat::CoreWindowHost_Detach(hWnd);
-            if (kind == ControlKind::TrackBar)
-                WndCompat::TrackBar_Detach(hWnd);
-            if (kind == ControlKind::UpDown)
-                WndCompat::UpDown_Detach(hWnd);
-            if (kind == ControlKind::ScrollBar)
-                WndCompat::ScrollBar_Detach(hWnd);
-            if (kind == ControlKind::ListBox || kind == ControlKind::WinForms_ListBox)
-                WndCompat::ListBox_Detach(hWnd);
-            if (kind == ControlKind::StatusBar)
-                WndCompat::StatusBar_Detach(hWnd);
-            if (kind == ControlKind::ProgressBar)
-                WndCompat::ProgressBar_Detach(hWnd);
-            if (kind == ControlKind::DateTimePicker || kind == ControlKind::WinForms_DateTimePicker)
-                WndCompat::DateTimePicker_Detach(hWnd);
-            if (kind == ControlKind::ComboBox || kind == ControlKind::WinForms_ComboBox)
-                WndCompat::ComboBox_Detach(hWnd);
             break;
         }
         case EVENT_OBJECT_HIDE:
         {
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
                 break;
-            auto [role, kind] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             break;
         }
 
@@ -2005,7 +1993,9 @@ namespace
     [[nodiscard]] GlassShared::GlassControlKind TryResolveGlassMarkKind(
         HWND hWnd,
         WindowRole role,
-        ControlKind kind) noexcept
+        ControlKind kind,
+        bool fromPreviewPatch,
+        bool fromPatch) noexcept
     {
         using namespace GlassShared;
         using GK = GlassControlKind;
@@ -2023,7 +2013,7 @@ namespace
         if (role != WindowRole::Control)
             return GK::None;
 
-        const bool isFull = (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full);
+        const bool isFull = (WndCompat::WinEventHook_GetMode() == Shared::InjectionMode::Full) || fromPreviewPatch;
         const bool allowGlassForHwnd = WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd);
         if (!allowGlassForHwnd)
             return GK::None;
@@ -2135,8 +2125,9 @@ namespace
         case ControlKind::Button:
             if (isFull)
             {
-                const LONG style = GetWindowLongW(hWnd, GWL_STYLE);
-                if (!(style & (BS_BITMAP | BS_ICON)))
+                // kind из патча: проверку изображения пропускаем (см. CREATE).
+                if (fromPatch ||
+                    !(GetWindowLongW(hWnd, GWL_STYLE) & (BS_BITMAP | BS_ICON)))
                     return GK::Button;
             }
             break;
@@ -2248,8 +2239,11 @@ void WINAPI WndCompat_EnsureWinFormsWindowMarked(HWND hWnd) noexcept
     if (GlassShared::GlassGetWindowKind(hWnd) != GlassShared::GlassControlKind::None)
         return;
 
-    const auto [role, kind] = WindowClassifier::Classify(hWnd);
-    const GlassShared::GlassControlKind gk = TryResolveGlassMarkKind(hWnd, role, kind);
+    const auto classifyResult = WindowClassifier::Classify(hWnd);
+    const auto role = classifyResult.role;
+    const auto kind = classifyResult.kind;
+    const GlassShared::GlassControlKind gk =
+        TryResolveGlassMarkKind(hWnd, role, kind, classifyResult.fromPreviewPatch, classifyResult.fromPatch);
     if (gk == GlassShared::GlassControlKind::None)
         return;
 

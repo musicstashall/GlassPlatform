@@ -1,0 +1,127 @@
+#pragma once
+#include <windows.h>
+#include <cstdint>
+
+// PatchSession — канал предпросмотра студии в целевом процессе (этап 2).
+// Студия создаёт секцию Local\GlassPlatform.PatchSession.<pid целевого процесса>
+// (DACL: текущий пользователь + AppContainer), пишет JSON патча и команду,
+// постит WM_GLASS_PATCH_SESSION в control-окно WndCompat; WndCompat выполняет
+// команду на GUI-потоке и пишет status обратно. GlassCore PaintTrace читает ту же
+// секцию по своему pid: traceEnabled включает запись трассы в кольцо.
+// Раскладка фиксирована и одинакова в C++ и C# (проверяется контрактным тестом).
+// Потоки приложения студию не ждут: команды применяются пост-сообщениями,
+// heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
+namespace GlassShared
+{
+    inline constexpr DWORD kGlassPatchSessionVersion = 2; // v2: rect/color/theme/caller в записи трассы
+    inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 512;
+    inline constexpr ULONGLONG kGlassPatchSessionHeartbeatTimeoutMs = 3000;
+    inline constexpr const wchar_t* kGlassPatchSessionSectionPrefix =
+        L"Local\\GlassPlatform.PatchSession.";
+
+    enum GlassPatchSessionCommand : DWORD
+    {
+        GlassPatchSessionCmdNone = 0,
+        GlassPatchSessionCmdApplyPreview = 1, // временная классификация HWND по JSON из секции
+        GlassPatchSessionCmdClearPreview = 2, // снять предпросмотр (откат по записи)
+        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо уже сброшено студией)
+        GlassPatchSessionCmdStopTrace = 4,    // traceEnabled = 0
+    };
+
+    enum GlassPatchSessionStatus : DWORD
+    {
+        GlassPatchSessionStatusIdle = 0,  // команда ещё не выполнена/не принята
+        GlassPatchSessionStatusOk = 1,
+        GlassPatchSessionStatusError = 2,
+        // Команда принята; финальный исход напишет обработчик переподключения
+        // на потоке-владельце (ReportPreviewOutcome). Студия ждёт терминальный.
+        GlassPatchSessionStatusPending = 3,
+    };
+
+    // Коды исхода при status=Error (поле errorCode):
+    inline constexpr DWORD kGlassPatchSessionErrRequiresRestart = 1; // прежний kind без полного detach
+    inline constexpr DWORD kGlassPatchSessionErrNotAttached = 2;     // платформа окно не подключила
+
+    // Идентификаторы API трассы (кольцо). Порядок стабилен между процессами.
+    enum GlassPatchTraceApi : DWORD
+    {
+        GlassPatchTraceApiNone = 0,
+        GlassPatchTraceBeginPaint,
+        GlassPatchTraceEndPaint,
+        GlassPatchTraceGetDC,
+        GlassPatchTraceReleaseDC,
+        GlassPatchTraceExtTextOutW,
+        GlassPatchTraceDrawTextW,
+        GlassPatchTraceDrawTextExW,
+        GlassPatchTraceTextOutW,
+        GlassPatchTraceFillRect,
+        GlassPatchTracePatBlt,
+        GlassPatchTraceDrawThemeTextEx,
+        GlassPatchTraceSetBkColor,
+        GlassPatchTraceBitBlt,
+        GlassPatchTraceStretchBlt,
+        GlassPatchTraceAlphaBlend,
+        GlassPatchTraceTransparentBlt,
+        GlassPatchTraceStretchDIBits,
+        GlassPatchTraceDrawFrameControl,
+        GlassPatchTraceDrawEdge,
+        GlassPatchTraceDrawIconEx,
+        GlassPatchTraceGradientFill,
+        GlassPatchTraceDrawThemeBackground,
+        GlassPatchTraceDrawThemeBackgroundEx,
+    };
+
+    // Одна запись трассы (v2, этап 3): 72 байта при любой разрядности.
+    // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
+    // процесса-наблюдателя (строкой в кольце не хранится).
+    struct GlassPatchSessionTraceEntry
+    {
+        DWORD apiId = 0;
+        DWORD threadId = 0;
+        UINT64 hwnd = 0;
+        UINT64 tick64 = 0;
+        LONG rectLeft = 0;
+        LONG rectTop = 0;
+        LONG rectRight = 0;
+        LONG rectBottom = 0;
+        DWORD color = 0;   // COLORREF по API (кисть/текст/фон), 0 — не применимо
+        LONG themePart = 0; // для text-out API — флаги вызова (fuOptions / uFormat)
+        LONG themeState = 0;
+        UINT64 callerModuleBase = 0;
+        DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)
+        DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint); bits 4..31: номер paint-сессии
+    };
+
+    // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):
+    // студия сбрасывает перед стартом, PaintTrace инкрементит по причинам.
+    inline constexpr DWORD kGlassPatchTraceDbgRecorded = 0;     // записано в кольцо
+    inline constexpr DWORD kGlassPatchTraceDbgDisabled = 1;     // пропуск: нет вида/не включено
+    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd != targetHwnd
+    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: поток не владелец окна
+    inline constexpr DWORD kGlassPatchTraceDbgNoDcOwner = 4;    // пропуск: DC не из стека сессии
+    inline constexpr DWORD kGlassPatchTraceDbgReentry = 5;      // пропуск: реентерабельность Record
+    inline constexpr DWORD kGlassPatchTraceDbgBeginPaint = 6;   // paint-сессий (BeginPaint при записи)
+    inline constexpr DWORD kGlassPatchTraceDbgGetDc = 7;        // GetDC при записи
+    inline constexpr DWORD kGlassPatchTraceDbgCapacity = 8;
+
+    struct GlassPatchSession
+    {
+        DWORD version = kGlassPatchSessionVersion;   // in: версия раскладки
+        DWORD command = 0;                           // in: GlassPatchSessionCommand
+        DWORD status = 0;                            // out: GlassPatchSessionStatus
+        DWORD errorCode = 0;                         // out: код ошибки платформы
+        DWORD targetPid = 0;                         // in: процесс-владелец секции
+        DWORD previewKind = 0;                       // out: GlassControlKind подключённого превью-окна (0 — нет/неизвестно)
+        UINT64 targetHwnd = 0;                       // in: HWND предпросмотра/трассы
+        UINT64 heartbeatTick64 = 0;                  // in: GetTickCount64 студии (обновлять >= 1/с)
+        DWORD patchJsonBytes = 0;                    // in: байтов JSON в patchJsonUtf8
+        DWORD traceEnabled = 0;                      // platform: 1 — PaintTrace пишет кольцо
+        DWORD traceHead = 0;                         // platform: следующая запись кольца
+        DWORD traceCount = 0;                        // platform: всего записано (монотонно)
+        wchar_t errorText[128] = {};                 // out: текст ошибки платформы
+        char patchJsonUtf8[kGlassPatchSessionJsonBufferBytes] = {}; // in: JSON патча (UTF-8)
+        GlassPatchSessionTraceEntry trace[kGlassPatchSessionTraceCapacity] = {};
+        DWORD traceDbg[kGlassPatchTraceDbgCapacity] = {}; // этап 1: счётчики причин (хвост)
+    };
+}

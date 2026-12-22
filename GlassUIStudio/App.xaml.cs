@@ -45,6 +45,7 @@ public partial class App : Application
             _window = new MainWindow();
             _window.Activate();
             StudioLog.Info("main window activated");
+            StudioLog.Info("build stamp: probe-guards eb08333");
         }
         catch (Exception ex)
         {
@@ -54,11 +55,17 @@ public partial class App : Application
         }
     }
 
-    private static void LogCrash(string source, Exception? ex)
+    internal static void LogCrash(string source, Exception? ex)
     {
         try
         {
-            var path = Path.Combine(Path.GetTempPath(), "GlassUIStudio-crash.log");
+            // Журнал падений — рядом с отчётами платформы (%LOCALAPPDATA%\GlassPlatform),
+            // а не в %TEMP%, где его никто не найдёт и чистка ОС может стереть.
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GlassPlatform", "Crashes");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "GlassUIStudio-crash.log");
             File.WriteAllText(path, $"{DateTime.Now:O} {source}\n{ex}\n");
         }
         catch

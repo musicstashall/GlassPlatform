@@ -17,6 +17,9 @@ namespace WndCompat
     // Снять сабкласс
     void Menu_Detach(HWND hWnd);
 
+    // Фактическая запись подключения: сабкласс меню реально стоит на HWND.
+    bool Menu_IsAttached(HWND hWnd) noexcept;
+
     /// После uncloak flyout-анимации: TraverseLog — immersive NC; остальные типы — no-op (рамка из GlassCore FlyoutFrame).
     void Menu_FlyoutBorderRefresh(HWND hWnd) noexcept;
 }

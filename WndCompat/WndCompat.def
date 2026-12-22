@@ -6,6 +6,7 @@ EXPORTS
     WndCompat_BeginShutdown
     WndCompat_BeginHostExitShutdown
     WndCompat_HandleWinEvent
+    WndCompat_TryGetAcceptedPreview
     WndCompat_EarlyExplorerRootAttach
     WndCompat_FlushPendingDesktopBridges
     WndCompat_RescanTaskbarDesktopWindowContentBridges

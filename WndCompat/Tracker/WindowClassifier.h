@@ -122,6 +122,14 @@ struct ClassifyResult
 {
     WindowRole  role{ WindowRole::Ignored };
     ControlKind kind{ ControlKind::Unknown };
+    // Победившее правило — temp-предпросмотр студии (Enabled\<arch>\temp.<id>.glasspatch).
+    // Такой HWND подключается и в PopupOnly: постоянный патч требует Full, превью — нет.
+    bool fromPreviewPatch{ false };
+    // Победившее правило — любой патч (постоянный Enabled/Local или temp):
+    // kind принудительно задан правилом, встроенные эвристики изображения
+    // кнопки (BS_BITMAP|BS_ICON) к такому окну применять нельзя — у чужого
+    // класса эти биты стиля значат другое.
+    bool fromPatch{ false };
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -148,13 +156,16 @@ public:
     // как в Full-режиме (в отличие от чужих #32770-диалогов).
     [[nodiscard]] static bool IsUnderDropDownAncestor(HWND hwnd) noexcept;
 
+    // Жёсткий блок-лист классов (всегда Ignored). Публичный запрос для
+    // GlassPatchRegistry::FillProcessState («почему не действует» в студии).
+    [[nodiscard]] static bool IsHardBlockedClass(const std::wstring& cls);
+
     // Отображение нормализованного имени класса → ControlKind.
     // Принимает вывод NormalizeWindowClass (может быть ".Button" или "Button").
     // Точка сохраняется как признак WinForms — сравнения строгие (без strip).
     static ControlKind GetControlKind(const std::wstring& cls);
 
 private:
-    static bool IsHardBlockedClass(const std::wstring& cls);
     static bool IsSoftBlockedClass(const std::wstring& cls);
     static bool IsTrayWindow(const std::wstring& cls);
     static bool IsPopupWindow(HWND hwnd, const std::wstring& cls);

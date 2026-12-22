@@ -276,6 +276,14 @@ namespace WndCompat
         DropDown_Attach(hWnd);
     }
 
+    bool DropDown_IsAttached(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return false;
+        DWORD_PTR ref{};
+        return ::GetWindowSubclass(hWnd, DropDownSubclassProc, 1, &ref) != FALSE;
+    }
+
     void DropDown_Detach(HWND hWnd)
     {
         WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);

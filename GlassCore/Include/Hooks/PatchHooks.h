@@ -22,6 +22,14 @@ namespace GlassCore::PatchHooks
         GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
         GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
         std::wstring api;
+        bool alphaText = false;
+        GlassShared::GlassPatchHookConditions conditions;
+    };
+
+    struct HookRuntimeInfo
+    {
+        bool alphaText = false;
+        GlassShared::GlassPatchHookConditions conditions;
     };
 
     [[nodiscard]] bool ResolveHooks(HWND hwnd, std::vector<ResolvedHook>& out) noexcept;
@@ -34,4 +42,6 @@ namespace GlassCore::PatchHooks
         HWND hwnd, size_t ohk, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
     [[nodiscard]] bool GetActiveBackgroundMode(
         HWND hwnd, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
+    // Дешёвый гейт фазы 6: один shared-lock + поиск по ohk; аллокаций нет.
+    [[nodiscard]] bool GetActiveHookInfo(HWND hwnd, size_t ohk, HookRuntimeInfo& out) noexcept;
 }

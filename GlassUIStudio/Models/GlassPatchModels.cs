@@ -4,18 +4,22 @@ namespace GlassUIStudio.Models;
 
 public static class GlassPatchCatalog
 {
-    public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush);
+    public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush, bool AlphaText = false);
 
     // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
     public static readonly IReadOnlyList<HookSpec> Hooks =
     [
         new("user32!FillRect", "background", true, true),
         new("gdi32!PatBlt", "background", true, false),
-        new("user32!DrawTextW", "text", false, false),
-        new("user32!DrawTextExW", "text", false, false),
-        new("gdi32!TextOutW", "text", false, false),
-        new("gdi32!ExtTextOutW", "text", false, false),
-        new("uxtheme!DrawThemeTextEx", "text", false, false),
+        new("uxtheme!DrawThemeBackground", "background", true, true),
+        new("user32!DrawTextW", "text", false, false, true),
+        new("user32!DrawTextExW", "text", false, false, true),
+        new("gdi32!ExtTextOutW", "text", false, false, true),
+        new("uxtheme!DrawThemeTextEx", "text", false, false, true),
+        // gdi32!TextOutW и msimg32!GradientFill убраны из каталога (этап 3):
+        // их Root-тела работают только для rarext.dll; честного патчевого
+        // поведения для произвольного окна нет, а молчаливый no-op вводит
+        // в заблуждение. Трасса покажет эти API как неподдерживаемые.
     ];
 
     public static readonly IReadOnlyList<string> Roles =
@@ -36,17 +40,48 @@ public static class GlassPatchCatalog
         "InternetExplorer_Server", "ShellTray", "ShellNotificationCore", "ShellStartMenuCore",
         "NativeTopLevelRoot", "FileExplorerShellRoot", "FileExplorerIslandContainer",
         "PopupMenu", "PopupTooltip", "PopupGeneric",
+        "Wtl_PropertyGrid", "Wtl_InplacePropertyEdit", "Wtl_InplacePropertyList",
+        "Wtl_SplitterWindow",
     ];
 
-    private static readonly HashSet<string> PresetKinds = new(StringComparer.OrdinalIgnoreCase)
+    // Имена флагов text-out API: инструменты условий студии (forbid/require)
+    // выбирают флаги по имени, а не по hex; записанные трассой флаги
+    // разворачиваются этими же именами в строке.
+    private static readonly (string Name, uint Value)[] EtoFlags =
+    [
+        ("ETO_OPAQUE", 0x0001), ("ETO_CLIPPED", 0x0002), ("ETO_GLYPH_INDEX", 0x0010),
+        ("ETO_RTLREADING", 0x0080), ("ETO_NUMERICSLATIN", 0x0800),
+        ("ETO_IGNORELANGUAGE", 0x1000), ("ETO_PDY", 0x2000),
+    ];
+
+    private static readonly (string Name, uint Value)[] DtFlags =
+    [
+        ("DT_CENTER", 0x0001), ("DT_RIGHT", 0x0002), ("DT_VCENTER", 0x0004),
+        ("DT_BOTTOM", 0x0008), ("DT_WORDBREAK", 0x0010), ("DT_SINGLELINE", 0x0020),
+        ("DT_EXPANDTABS", 0x0040), ("DT_TABSTOP", 0x0080), ("DT_NOCLIP", 0x0100),
+        ("DT_EXTERNALLEADING", 0x0200), ("DT_CALCRECT", 0x0400), ("DT_NOPREFIX", 0x0800),
+        ("DT_INTERNAL", 0x1000), ("DT_EDITCONTROL", 0x2000), ("DT_PATH_ELLIPSIS", 0x4000),
+        ("DT_END_ELLIPSIS", 0x8000), ("DT_MODIFYSTRING", 0x10000), ("DT_RTLREADING", 0x20000),
+        ("DT_WORD_ELLIPSIS", 0x40000), ("DT_HIDEPREFIX", 0x100000), ("DT_PREFIXONLY", 0x200000),
+    ];
+
+    public static IReadOnlyList<(string Name, uint Value)> FlagsFor(string? api) => api switch
     {
-        "Button", "Static", "Edit", "RichEdit20W", "RichEdit50W", "ListBox", "ComboBox",
-        "ComboBoxEx32", "ListView", "TreeView", "TabControl", "ProgressBar", "StatusBar",
-        "TrackBar", "UpDown", "Header", "Animate", "ScrollBar", "DateTimePicker", "MonthCal",
-        "ReBar", "ToolBar", "ComboLBox", "WinForms_Button", "WinForms_Static", "WinForms_Edit",
-        "WinForms_ListBox", "WinForms_ListView", "WinForms_TabControl",
-        "WinForms_DateTimePicker", "WinForms_ComboBox", "Atl_Edit", "Atl_ListBox",
+        "gdi32!ExtTextOutW" => EtoFlags,
+        "user32!DrawTextW" or "user32!DrawTextExW" or "uxtheme!DrawThemeTextEx" => DtFlags,
+        _ => [],
     };
+
+    // Записанные флаги -> "ETO_CLIPPED|ETO_IGNORELANGUAGE" ("" если пусто).
+    public static string DecodeFlags(string? api, uint flags)
+    {
+        if (flags == 0)
+            return "";
+        var names = FlagsFor(api)
+            .Where(f => f.Value != 0 && (flags & f.Value) == f.Value)
+            .Select(f => f.Name);
+        return string.Join("|", names);
+    }
 
     public static HookSpec? FindHook(string? api) =>
         api is null ? null : Hooks.FirstOrDefault(h => string.Equals(h.Api, api, StringComparison.OrdinalIgnoreCase));
@@ -57,33 +92,6 @@ public static class GlassPatchCatalog
     public static IReadOnlyList<HookSpec> TextHooks =>
         Hooks.Where(h => h.Role == "text").ToList();
 
-    public static List<GlassPatchHook> DefaultHooks(string kind, string caller)
-    {
-        var result = new List<GlassPatchHook>();
-        if (string.IsNullOrWhiteSpace(caller) || !PresetKinds.Contains(kind))
-            return result;
-
-        result.Add(new GlassPatchHook
-        {
-            Api = "user32!FillRect",
-            Mode = "opaqueBlack",
-            Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
-        });
-        foreach (var api in new[]
-                 {
-                     "gdi32!ExtTextOutW", "uxtheme!DrawThemeTextEx", "user32!DrawTextExW",
-                     "user32!DrawTextW", "gdi32!TextOutW",
-                 })
-        {
-            result.Add(new GlassPatchHook
-            {
-                Api = api,
-                Mode = null,
-                Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
-            });
-        }
-        return result;
-    }
 }
 
 public sealed class GlassPatchDocument
@@ -149,9 +157,22 @@ public sealed class GlassPatchHook
     public string Api { get; set; } = "";
     public string? Mode { get; set; }
     public GlassPatchCaller Caller { get; set; } = new();
+    public GlassPatchHookConditions? Conditions { get; set; }
 
     [JsonIgnore]
-    public bool IsBackground => Mode is not null;
+    public bool IsBackground => Mode is "opaqueBlack" or "alphaBrush";
+}
+
+// Условия перехвата хука (схема+1): числовые флаги Win32 API этого вызова.
+public sealed class GlassPatchHookConditions
+{
+    public int? RequireFlag { get; set; }
+    public int? ForbidFlag { get; set; }
+    public int? ThemePart { get; set; }
+    public int? ThemeState { get; set; }
+    public string? OpaqueFill { get; set; }
+    public int[]? ClipOffset { get; set; }
+    public bool? GlyphIndexUseWindowText { get; set; }
 }
 
 public sealed class GlassPatchCaller

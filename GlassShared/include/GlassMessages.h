@@ -8,6 +8,8 @@
 //   0x700..0x7FF — WndCompat: внутренние shutdown-сообщения
 //   0x800..0x8FF — ExplorerCompat (зарезервировано)
 //   0x900..0x9FF — TaskbarCompat (зарезервировано)
+//   0xE00..0xEFF — WndCompat + студия: patch-сессия и переклассификация
+//                  (control-окно, GetMsgHookProc); номера обязаны быть уникальны
 //
 // LogViewer (WM_APP+1, WM_APP+2, WM_APP+100) — отдельный процесс,
 // коллизий с WndCompat нет, объявления остаются в LogViewer.
@@ -20,7 +22,8 @@ namespace WndCompat
 
     // PostMessage → ComboLBoxSubclassProc → RedrawWindow(RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN)
     // (отложенная после uncloak перерисовка клиента списка — см. ScrollbarRendering.md §14).
-    inline constexpr UINT WM_GLASS_FLYOUT_CLIENT_REFRESH = WM_APP + 0x225;
+    // 0x228 (ранее ошибочно 0x225 — совпадал с WM_GLASS_DETACH_COOLBAR).
+    inline constexpr UINT WM_GLASS_FLYOUT_CLIENT_REFRESH = WM_APP + 0x228;
 
     // PostMessage → GetMsgHookProc (поток-владелец) → Root_Attach
     inline constexpr UINT WM_GLASS_ATTACH_ROOT      = WM_APP + 0x201;
@@ -111,11 +114,28 @@ namespace WndCompat
 
     // PostMessage → GetMsgHookProc (поток-владелец) → Root_AttachDropDownNotify (узкий WM_COMMAND sink
     // для чужого диалога, только PopupOnly: CBN_DROPDOWN → ComboLBox_Attach). Не Root_Attach.
-    inline constexpr UINT WM_GLASS_ATTACH_DROPDOWN_NOTIFY = WM_APP + 0x224;
+    inline constexpr UINT WM_GLASS_ATTACH_DROPDOWN_NOTIFY = WM_APP + 0x229;
 
     // PostMessage → GetMsgHookProc (поток-владелец) → ControlReattach: снять прежний
     // kind по маркеру и повторить synthetic create после смены классификации патчем.
-    inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0x226;
+    // 0xE13 (ранее ошибочно 0x226 — совпадал с WM_GLASS_SWCA_TINT_ANIM).
+    inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0xE13;
+
+    // PostMessage → ControlWndProc → GlassPatchRegistry::HandleReloadMessage:
+    // каталог Enabled изменился (watcher), перечитать патчи и пересканировать процессы.
+    inline constexpr UINT WM_GLASS_PATCH_RELOAD = WM_APP + 0xE10;
+
+    // PostMessage → ControlWndProc → GlassPatchRegistry::HandleSessionCommand:
+    // студия записала команду в GlassPatchSession-секцию целевого процесса
+    // (предпросмотр по HWND / трасса), выполнить её на GUI-потоке.
+    inline constexpr UINT WM_GLASS_PATCH_SESSION = WM_APP + 0xE11;
+
+    // PostMessage → GetMsgHookProc (поток-владелец) → ControlReattach::ForceReattach:
+    // принудительный откат по фактической записи + CREATE (смена hooks предпросмотра).
+    inline constexpr UINT WM_GLASS_FORCE_REATTACH = WM_APP + 0xE12;
+
+    // Timer control-окна WndCompat: проверка heartbeat PatchSession (студия молчит > 3 с — откат).
+    inline constexpr UINT_PTR kGlassPatchSessionTimerId = 0x4751;
 
     // PostMessage → ControlWndProc: один process-wide OnRootDwmColorizationChanged (coalesce wave).
     inline constexpr UINT WM_GLASS_DWMCOLORIZATION_DISPATCH = WM_APP + 0x218;

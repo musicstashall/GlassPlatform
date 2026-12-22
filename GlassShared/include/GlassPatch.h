@@ -16,6 +16,9 @@ namespace GlassShared
     enum class GlassPatchClassMatch { Exact, Prefix };
     enum class GlassPatchCallerMatch { Direct, Stack };
     enum class GlassPatchBackgroundMode { OpaqueBlack, AlphaBrush };
+    // Заливка фона перед alpha-текстом (BWM): BLACKNESS по clip-ректу либо
+    // кисть COLOR_HIGHLIGHT при OPAQUE-режиме DC.
+    enum class GlassPatchOpaqueFill { None, Blackness, Highlight };
     enum class GlassPatchHookRole { Background, Text };
 
     struct GlassPatchHookSpec
@@ -24,6 +27,22 @@ namespace GlassShared
         GlassPatchHookRole role = GlassPatchHookRole::Background;
         bool supportsOpaqueBlack = false;
         bool supportsAlphaBrush = false;
+        bool supportsAlphaText = false;
+    };
+
+    // Условия перехвата одного хука (схема+1, аддитивно): флаги вызываемого
+    // API (формат/options/пропуски), тема (part/state), заливка и сдвиг clip.
+    // Числовые флаги — биты Win32-констант этого API (DT_*, ETO_*).
+    struct GlassPatchHookConditions
+    {
+        UINT requireFlag = 0;   // все биты обязаны присутствовать (0 — без требования)
+        UINT forbidFlag = 0;    // ни одного бита не должно быть (пропуск вызова)
+        int themePart = -1;     // -1 — любой
+        int themeState = -1;    // -1 — любой
+        GlassPatchOpaqueFill opaqueFill = GlassPatchOpaqueFill::None;
+        int clipDx = 0;
+        int clipDy = 0;
+        bool glyphIndexUseWindowText = false; // ExtTextOut ETO_GLYPH_INDEX: текст окна
     };
 
     [[nodiscard]] const std::vector<GlassPatchHookSpec>& GlassPatchHookCatalog();
@@ -51,6 +70,8 @@ namespace GlassShared
         GlassPatchHookRole role = GlassPatchHookRole::Background;
         GlassPatchBackgroundMode mode = GlassPatchBackgroundMode::OpaqueBlack;
         GlassPatchCaller caller;
+        bool alphaText = false; // текстовый хук: режим alphaText (BWM-семантика)
+        GlassPatchHookConditions conditions;
     };
 
     struct GlassPatchMatch
@@ -107,10 +128,6 @@ namespace GlassShared
     [[nodiscard]] bool IsValidGlassPatchBackgroundMode(std::wstring_view name);
     [[nodiscard]] bool IsValidGlassPatchCallerMatch(std::wstring_view name);
     [[nodiscard]] bool ParseGlassPatchStyleMask(std::wstring_view text, UINT& outMask);
-
-    // Стандартный набор хуков для авто-режима; пусто — пресета для типа нет.
-    [[nodiscard]] std::vector<GlassPatchHook> DefaultGlassPatchHooks(
-        std::wstring_view kind, const std::wstring& callerModule);
 
     // Каталоги на диске.
     [[nodiscard]] std::wstring GlassPatchEnabledDirectory(); // читает платформа

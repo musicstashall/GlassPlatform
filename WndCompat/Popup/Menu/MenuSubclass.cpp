@@ -954,6 +954,14 @@ namespace WndCompat
         Menu_Attach(hWnd);
     }
 
+    bool Menu_IsAttached(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return false;
+        DWORD_PTR ref{};
+        return ::GetWindowSubclass(hWnd, MenuSubclassProc, 1, &ref) != FALSE;
+    }
+
     void Menu_Detach(HWND hWnd)
     {
         RemovePropW(hWnd, kSizeWindowOnceProp);

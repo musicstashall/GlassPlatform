@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace GlassUIStudio;
 
@@ -31,6 +32,10 @@ public sealed partial class MainWindow : Window
 
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
+    private PatchSessionClient? _sessionPreview;
+    private bool _previewSucceeded;
+    private string _treeFilter = "";
+    private bool _inspectorShownNarrow;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -49,6 +54,15 @@ public sealed partial class MainWindow : Window
     private bool _refreshingLists;
     private readonly Stack<string> _undoSnapshots = new();
     private readonly Stack<string> _redoSnapshots = new();
+    private ProcessStateInfo? _processState;
+    private int _whyQuerySerial;
+    private string _whyAction = "";
+    private string _whyExe = "";
+    private DispatcherTimer? _platformTimer;
+    private bool _syncingPlatformToggle;
+    private bool _platformBusy;
+    private bool _platformRunningShown;
+    private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
     public MainWindow()
     {
@@ -65,6 +79,9 @@ public sealed partial class MainWindow : Window
         SelectLanguageOption(StudioResources.CurrentLanguageTag);
         _loadingLanguage = false;
 
+        // Reply-окно для WM_COPYDATA-ответов WndCompat должно жить на UI-потоке.
+        ProcessStateQuery.EnsureReplyWindow();
+
         _probe = new ProbeService(DispatcherQueue);
         _probe.StateChanged += OnProbeStateChanged;
         _probe.HoverChanged += OnProbeHoverChanged;
@@ -74,6 +91,12 @@ public sealed partial class MainWindow : Window
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
         Closed += (_, _) =>
         {
+            // Temp предпросмотра не должен переживать студию: иначе платформа
+            // применит его при рескане в следующий запуск цели молча.
+            if (_doc is not null && PatchStore.HasTemp(_doc.Id))
+                PatchStore.DiscardTemp(_doc.Id, out _);
+            _sessionPreview?.Dispose();
+            _sessionPreview = null;
             _probe.Dispose();
             _ = _traceClient.DisposeAsync();
         };
@@ -87,6 +110,23 @@ public sealed partial class MainWindow : Window
         RefreshLocalLibrary();
         UpdateProbeStateUi();
         UpdateTempButtons();
+        // Шапка: ToggleButton платформы актуален без перезапуска студии —
+        // внешняя остановка (Планировщик/LogViewer) видна в течение 2 с.
+        _platformTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _platformTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                RefreshPlatformToggle();
+            }
+            catch (Exception ex)
+            {
+                App.LogCrash("MainWindow.PlatformTimer", ex);
+                StudioLog.Error("platform toggle refresh failed: " + ex);
+            }
+        };
+        _platformTimer.Start();
+        RefreshPlatformToggle();
         // Startup review: open every patch from the library for editing; temp.*
         // files are opened the same way and wait for Accept/Discard.
         StudioLog.Info($"startup patch scan: {LocalPatches.Count} item(s) in library");
@@ -111,14 +151,21 @@ public sealed partial class MainWindow : Window
         }
         try
         {
-            var (_, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
+            var (showCmd, left, top, width, height) = StudioWindowPlacement.LoadOrDefault();
             var appWindow = AppWindow;
             appWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
             appWindow.Move(new Windows.Graphics.PointInt32(left, top));
+            _normalRect = (left, top, width, height);
+            _normalRectReady = true;
+            appWindow.Changed += OnAppWindowChanged;
             if (appWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.PreferredMinimumWidth = StudioWindowPlacement.MinWindowW;
                 presenter.PreferredMinimumHeight = StudioWindowPlacement.MinWindowH;
+                // Развёрнутое состояние восстанавливаем как состояние, а не
+                // как гигантский «обычный» rect во весь монитор.
+                if (showCmd == 3)
+                    presenter.Maximize();
             }
             appWindow.Closing += OnAppWindowClosing;
             StudioLog.Info($"initial window placement: {width}x{height} @ {left},{top}");
@@ -129,10 +176,40 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    // Обычный (восстановленный) rect окна: при максимизации/сворачивании
+    // Position/Size отдают служебный rect, а не пользовательский.
+    private (int X, int Y, int Width, int Height) _normalRect;
+    private bool _normalRectReady;
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+        {
+            var pos = sender.Position;
+            var size = sender.Size;
+            if (size.Width > 0 && size.Height > 0)
+            {
+                _normalRect = (pos.X, pos.Y, size.Width, size.Height);
+                _normalRectReady = true;
+            }
+        }
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         try
         {
+            var presenter = sender.Presenter as OverlappedPresenter;
+            if (presenter?.State == OverlappedPresenterState.Maximized && _normalRectReady)
+            {
+                StudioWindowPlacement.Save(3, _normalRect.X, _normalRect.Y, _normalRect.Width, _normalRect.Height);
+                return;
+            }
+            if (presenter?.State == OverlappedPresenterState.Minimized && _normalRectReady)
+            {
+                StudioWindowPlacement.Save(1, _normalRect.X, _normalRect.Y, _normalRect.Width, _normalRect.Height);
+                return;
+            }
             var pos = sender.Position;
             var size = sender.Size;
             StudioWindowPlacement.Save(1, pos.X, pos.Y, size.Width, size.Height);
@@ -292,9 +369,19 @@ public sealed partial class MainWindow : Window
             AllProcessesToggle.Header = T("Inspector_ScopeHeader");
             AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
             AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
-            ScopeHintText.Text = T("Inspector_ScopeHint");
+            PatchMenuButton.Content = T("Btn_PatchMenu");
+            TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
+            InspectorToggleButton.Content = T("Btn_InspectorToggle");
+            UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
+            TraceFilterLabel.Text = T("Trace_FilterByApi");
+            TraceRoleAllRadio.Content = T("Trace_RoleAll");
+            TraceRoleTextRadio.Content = T("Trace_RoleText");
+            TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
+            TraceSessionAllRadio.Content = T("Trace_SessionAll");
+            TraceSessionBeginPaintRadio.Content = T("Trace_SessionBeginPaint");
+            TraceSessionGetDcRadio.Content = T("Trace_SessionGetDc");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -316,6 +403,7 @@ public sealed partial class MainWindow : Window
 
             TargetPillText.Text = T("Top_NoTarget");
             UpdateProbeStateUi();
+            RefreshPlatformToggle();
         }
         finally
         {
@@ -399,13 +487,31 @@ public sealed partial class MainWindow : Window
         }
         HoverText.Text = F("Hover_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
-        ShowTree(info, selectHovered: true);
+        // Этап 4: при ведении — только цепочка предков (подъём по GetParent);
+        // полное дерево строится один раз после захвата и в фоне.
+        ShowAncestorChain(info);
         UpdateElementCard(info);
         PathText.Text = BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
             ? wn : null);
     }
 
-    private void OnProbeLocked(WindowElement info)
+    private async void OnProbeLocked(WindowElement info)
+    {
+        // async void: исключение после первого await не возвращается в
+        // guard PostToUi, а улетает в UnhandledException студии. Поэтому
+        // тело — в Core, а здесь ловим и пишем в crash log.
+        try
+        {
+            await OnProbeLockedCore(info);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.OnProbeLocked", ex);
+            StudioLog.Error("probe lock handling failed: " + ex);
+        }
+    }
+
+    private async Task OnProbeLockedCore(WindowElement info)
     {
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
@@ -419,10 +525,30 @@ public sealed partial class MainWindow : Window
         }
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
-        ShowTree(info, selectHovered: true);
+        // Этап 4: полное дерево — один раз после захвата и в фоне (HWND-вызовы
+        // BuildTree не обязаны идти на UI-потоке); при ведении выше — только цепочка.
+        var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
+        var selected = info.Hwnd;
+        WindowNode? root = null;
+        try
+        {
+            root = await Task.Run(() => WindowProbe.BuildTree(rootOwner, selected));
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("background tree build failed: " + ex.Message);
+        }
+        if (root is not null)
+        {
+            _treeRoot = root;
+            ComputeNodeGlyphs(root);
+            ApplyTree(root, selected);
+        }
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
+        _previewSucceeded = false;
+        _ = RunTraceAsync();
     }
 
     private void OnProbeCancelled()
@@ -457,20 +583,44 @@ public sealed partial class MainWindow : Window
 
     private void ProbeButton_Click(object sender, RoutedEventArgs e) => _probe.ToggleProbe();
 
+    // Этап 3: окно уже 1000px — инспектор сворачивается в выдвижную панель.
+    private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        ApplyInspectorWidth(e.NewSize.Width);
+
+    private void InspectorToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _inspectorShownNarrow = !_inspectorShownNarrow;
+        ApplyInspectorWidth(RootGrid.ActualWidth);
+    }
+
+    private void ApplyInspectorWidth(double width)
+    {
+        var narrow = width > 0 && width < 1000;
+        InspectorToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceGrid.ColumnDefinitions[1].Width =
+            new GridLength(narrow && !_inspectorShownNarrow ? 0 : 400);
+    }
+
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
 
     // ── Window tree ──────────────────────────────────────────────────────────
-    private void ShowTree(WindowElement info, bool selectHovered)
+    // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
+    private void ShowAncestorChain(WindowElement info)
     {
-        var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
-        var root = WindowProbe.BuildTree(rootOwner, selectHovered ? info.Hwnd : IntPtr.Zero);
-        _treeRoot = root;
+        var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
+        _treeRoot = chainRoot;
+        ComputeNodeGlyphs(chainRoot);
+        ApplyTree(chainRoot, info.Hwnd);
+    }
+
+    private void ApplyTree(WindowNode root, IntPtr selectedHwnd)
+    {
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
 
-        var selectedWindowNode = FindNode(root, selectHovered ? info.Hwnd : IntPtr.Zero);
+        var selectedWindowNode = FindNode(root, selectedHwnd);
         AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0);
-        if (selectedWindowNode is not null && _treeNodes.TryGetValue(info.Hwnd, out var selectedTreeNode))
+        if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
         {
             try
             {
@@ -494,15 +644,126 @@ public sealed partial class MainWindow : Window
 
     private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth)
     {
+        if (!NodeVisibleInFilter(node))
+            return;
         var treeNode = new TreeViewNode
         {
             Content = node,
-            IsExpanded = depth == 0 || IsOnPath(node, selected),
+            IsExpanded = depth == 0 || IsOnPath(node, selected) || _treeFilter.Length > 0,
         };
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
             AddTreeNodes(treeNode.Children, child, selected, depth + 1);
+    }
+
+    // Фильтр дерева (этап 3): узел виден, если сам совпал или совпал потомок.
+    private bool NodeVisibleInFilter(WindowNode node)
+    {
+        if (_treeFilter.Length == 0)
+            return true;
+        if (NodeMatchesFilter(node))
+            return true;
+        foreach (var child in node.Children)
+        {
+            if (NodeVisibleInFilter(child))
+                return true;
+        }
+        return false;
+    }
+
+    private bool NodeMatchesFilter(WindowNode node) =>
+        node.ClassName.Contains(_treeFilter, StringComparison.OrdinalIgnoreCase) ||
+        node.Title.Contains(_treeFilter, StringComparison.OrdinalIgnoreCase);
+
+    private void TreeFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _treeFilter = TreeFilterBox.Text.Trim();
+        if (_treeRoot is not null)
+            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero);
+    }
+
+    // ── Значки состояния узлов (этап 3) ──────────────────────────────────────
+    // ⛔ заблокирован (зеркало RootBackdropPolicy::IsNormalizedClassBackdropExempt,
+    // паритет — контрактный тест) > 🧩 патч (правило текущего документа) >
+    // 🟦 платформа (известный платформенный класс) > ○ неклассифицирован.
+    private static readonly HashSet<string> HardBlockedClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "IME", "DcppUserAdapterWindowClass", "SystemUserAdapterWindowClass",
+        "Shell Preview Extension Host Foreground Msg", "URL Moniker Notification Window",
+        "Chrome_WidgetWin_0", "Chrome_WidgetWin_1", "Chrome_MessageWindow",
+        "CLIPBRDWNDCLASS", "OleMainThreadWndClass", "Base_PowerMessageWindow",
+        "CicMarshalWndClass", "MITMessageOnlyWindowClass", "MSCTFIME UI", "WorkerW",
+        "Progman", "SCENIC_DROPSHADOW_WINDOW_CLASS", "SysShadow", "Xaml_WindowedPopupClass",
+        "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "ControlCenterWindow",
+        "Windows.UI.Input.InputSite.WindowClass", "WinUI_urlmonMessageWindow",
+        "crashpad_SessionEndWatcher", "ApplicationFrameInputSinkWindow", "ANIMATION_TIMER_HWND",
+        "Message", "WndCompat.ControlWindow", "BlackWindowManagerWorkerW",
+        "GlassWin10TrayBorderOverlay", "RainmeterMeterWindow", "RainmeterSystem",
+        "DummyRainWClass", "GDI+ Hook Window Class", "Event Viewer Snapin Synch",
+        "UIAInvokeHelperWndClass", "XCPTimerClass", "Shell_InputSwitchTopLevelWindow",
+        "Shell_InputSwitchDismissOverlay", "Shell_LightDismissMessageWindow",
+        "Shell_LightDismissOverlay", "TopLevelWindowForOverflowXamlIsland",
+        "WinUIDesktopWin32WindowClass",
+    };
+
+    private static readonly HashSet<string> PlatformClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Button", "Static", "Edit", "ListBox", "ComboBox", "ComboLBox", "#32768", "#57610",
+        "SysListView32", "SysTreeView32", "SysTabControl32", "SysHeader32", "ToolbarWindow32",
+        "ReBarWindow32", "tooltips_class32", "msctls_progress32", "msctls_trackbar32",
+        "msctls_updown32", "msctls_slider32", "HTreeView", "SysMonthCal32", "SysDateTimePick32",
+    };
+
+    private void ComputeNodeGlyphs(WindowNode root)
+    {
+        var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var prefixes = new List<string>();
+        if (_doc is not null)
+        {
+            foreach (var rule in _doc.Rules)
+            {
+                var cls = rule.Match.Class ?? "";
+                if (cls.Length == 0)
+                    continue;
+                if (string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase))
+                    prefixes.Add(cls);
+                else
+                    exact.Add(cls);
+            }
+        }
+        ApplyGlyphs(root, exact, prefixes);
+    }
+
+    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
+    {
+        node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
+        node.IsHidden = _probe.IsElementHidden(node.Hwnd);
+        foreach (var child in node.Children)
+            ApplyGlyphs(child, patchExact, patchPrefixes);
+    }
+
+    private static string GlyphFor(string className, HashSet<string> patchExact, List<string> patchPrefixes)
+    {
+        // Нормализация как у классификатора грубо: хвост после последнего ':' —
+        // класс без префикса приложения (Afx:.../ATL:...).
+        var tail = className;
+        var colon = className.LastIndexOf(':');
+        if (colon >= 0 && colon + 1 < className.Length)
+            tail = className[(colon + 1)..];
+        if (HardBlockedClasses.Contains(className) || HardBlockedClasses.Contains(tail) ||
+            className.StartsWith("WPF_HwndWrapper", StringComparison.OrdinalIgnoreCase))
+            return "blocked";
+        foreach (var prefix in patchPrefixes)
+        {
+            if (className.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return "patch";
+        }
+        if (patchExact.Contains(className) || patchExact.Contains(tail))
+            return "patch";
+        if (PlatformClasses.Contains(className) || PlatformClasses.Contains(tail))
+            return "platform";
+        return "";
     }
 
     private static bool IsOnPath(WindowNode candidate, WindowNode? selected)
@@ -537,6 +798,17 @@ public sealed partial class MainWindow : Window
             parts.Add(n.ClassName);
         parts.Reverse();
         return string.Join(" › ", parts);
+    }
+
+    // Глаз узла дерева: скрыть элемент из подбора, чтобы проба достала
+    // то, что под ним (перекрывающий элемент может блокировать фон/текст).
+    private void TreeEye_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: WindowNode node })
+        {
+            node.IsHidden = !node.IsHidden;
+            _probe.SetElementHidden(node.Hwnd, node.IsHidden);
+        }
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
@@ -587,7 +859,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTempButtons()
     {
-        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id);
+        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id) || _sessionPreview is not null;
         TestTempButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         AcceptTempButton.IsEnabled = hasTemp;
         DiscardTempButton.IsEnabled = hasTemp;
@@ -613,6 +885,296 @@ public sealed partial class MainWindow : Window
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
+        RefreshPlatformToggle();
+        RefreshWhyNot(info);
+    }
+
+    // ── «Почему не действует» ────────────────────────────────────────────────
+    // Причина определяется снимком состояния процесса (ProcessStateQuery):
+    // не подключён / не Full / повышен / класс заблокирован / конфликт правил.
+    // Показываем одну строку и одну кнопку действия под конкретную причину.
+
+    private void RefreshWhyNot(WindowElement info)
+    {
+        var serial = ++_whyQuerySerial;
+        _processState = null;
+        _whyAction = "";
+        WhyText.Visibility = Visibility.Collapsed;
+        WhyActionButton.Visibility = Visibility.Collapsed;
+        _ = Task.Run(() =>
+        {
+            ProcessStateInfo? state = null;
+            try
+            {
+                state = ProcessStateQuery.Query(info);
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Info($"WhyNot query failed for {info.ExeName}: {ex.Message}");
+            }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try
+                {
+                    ApplyWhyNot(info, serial, state);
+                }
+                catch (Exception ex)
+                {
+                    App.LogCrash("MainWindow.ApplyWhyNot", ex);
+                    StudioLog.Error("ApplyWhyNot failed: " + ex);
+                }
+            });
+        });
+    }
+
+    private void ApplyWhyNot(WindowElement info, int serial, ProcessStateInfo? state)
+    {
+        if (serial != _whyQuerySerial || _selected is null || _selected.Hwnd != info.Hwnd)
+            return;
+        _processState = state;
+        TargetPillText.Text = state is null
+            ? info.ExeName + " · " + info.ProcessArch
+            : info.ExeName + " · " + info.ProcessArch + " · " + WhyModeName(state.Mode);
+
+        string? text = null;
+        string? button = null;
+        var action = "";
+        if (state is null)
+        {
+            if (!WindowProbe.MatchesStudioArch(info.Hwnd))
+            {
+                text = T("Why_ArchMismatch");
+            }
+            else
+            {
+                text = F("Why_NotAttachedFormat", info.ExeName);
+                button = T("Why_BtnEnableFull");
+                action = "enableFull";
+            }
+        }
+        else if (state.Has(ProcessStateInfo.FlagInBlockList))
+        {
+            // Платформа отказывает во внедрении этому exe (BlockList) —
+            // ни постоянный патч, ни предпросмотр не применятся.
+            text = F("Why_InBlockListFormat", info.ExeName);
+        }
+                else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
+        {
+            // Жёстко заблокированный класс: только отчёт, действия нет.
+            text = F("Why_HardBlockedFormat", info.ClassName);
+        }
+        else if (state.Has(ProcessStateInfo.FlagRuleConflict))
+        {
+            text = F("Why_ConflictFormat", state.ConflictPatchId, info.ClassName);
+            button = T("Why_BtnShowConflict");
+            action = "showConflict";
+        }
+        else if (state.Has(ProcessStateInfo.FlagTargetElevated) && !StudioElevated)
+        {
+            text = F("Why_ElevatedFormat", info.ExeName);
+        }
+        else if (state.Mode != 2)
+        {
+            // Постоянный патч требует Full; temp-предпросмотр работает и в PopupOnly.
+            text = state.Has(ProcessStateInfo.FlagFromPreviewPatch)
+                ? F("Why_PreviewPopupOnlyFormat", info.ExeName)
+                : F("Why_NotFullFormat", info.ExeName, WhyModeName(state.Mode));
+            button = T("Why_BtnEnableFull");
+            action = "enableFull";
+        }
+
+        _whyAction = action;
+        _whyExe = info.ExeName;
+        if (text is null)
+        {
+            WhyText.Visibility = Visibility.Collapsed;
+            WhyActionButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        WhyText.Text = text;
+        WhyText.Visibility = Visibility.Visible;
+        WhyActionButton.Content = button;
+        WhyActionButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string WhyModeName(uint mode) => mode switch
+    {
+        0u => T("Why_ModeForbidden"),
+        1u => T("Why_ModePopupOnly"),
+        2u => T("Why_ModeFull"),
+        _ => mode.ToString(CultureInfo.InvariantCulture),
+    };
+
+    // ── Платформа: ToggleButton в шапке ─────────────────────────────────────
+    // Состояние — Instance-мьютекс хоста битности выбранной цели (без цели —
+    // битности самой студии); текст кнопки следует за состоянием, а не
+    // остаётся «Запустить» при уже запущенной платформе. Опрос таймером
+    // (2 с) ловит и внешние start/stop (Планировщик, LogViewer).
+
+    private string PlatformArchForToggle() =>
+        _selected?.ProcessArch ?? (Environment.Is64BitProcess ? "x64" : "x86");
+
+    private void RefreshPlatformToggle()
+    {
+        if (_platformBusy)
+            return;
+        var arch = PlatformArchForToggle();
+        // Единственный признак — Instance-мьютекс хоста (критерий самой
+        // платформы). Control-окно цели здесь НЕ запасной вариант: в
+        // зависшей/невыгрузившейся цели оно остаётся после остановки и
+        // даёт ложное «запущена».
+        var running = PlatformLauncher.IsPlatformRunning(arch);
+        if (running != _platformRunningShown)
+        {
+            _platformRunningShown = running;
+            StudioLog.Info($"platform toggle state arch={arch} running={running}");
+        }
+        _syncingPlatformToggle = true;
+        try
+        {
+            PlatformToggleButton.IsChecked = running; // IsOn есть только у ToggleSwitch
+            PlatformToggleButton.Content = F(running ? "Btn_StopPlatformFormat" : "Btn_StartPlatformFormat", arch);
+        }
+        finally
+        {
+            _syncingPlatformToggle = false;
+        }
+    }
+
+    private void PlatformToggle_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingPlatformToggle)
+            return;
+        // Надпись меняется сразу по клику, не дожидаясь подтверждения
+        // состоянием; финальный RefreshPlatformToggle сверит с фактом.
+        PlatformToggleButton.Content = F("Btn_StopPlatformFormat", PlatformArchForToggle());
+        _ = SetPlatformAsync(start: true);
+    }
+
+    private void PlatformToggle_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingPlatformToggle)
+            return;
+        PlatformToggleButton.Content = F("Btn_StartPlatformFormat", PlatformArchForToggle());
+        _ = SetPlatformAsync(start: false);
+    }
+
+    private async Task SetPlatformAsync(bool start)
+    {
+        var arch = PlatformArchForToggle();
+        var info = _selected;
+        _platformBusy = true;
+        PlatformToggleButton.IsEnabled = false;
+        try
+        {
+            if (start)
+            {
+                StatusText.Text = F("Platform_StartingFormat", arch);
+                StudioLog.Info($"platform toggle ON arch={arch} pid={info?.ProcessId}");
+                var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(arch, out _));
+                if (!started)
+                {
+                    StatusText.Text = T("Platform_StartFailed");
+                    return;
+                }
+                var connected = false;
+                if (info is not null)
+                {
+                    for (var i = 0; i < 40 && !connected; i++)
+                    {
+                        await Task.Delay(250);
+                        connected = PlatformLauncher.HasControlWindow(info.ProcessId);
+                    }
+                    StudioLog.Info($"platform launch arch={arch} connected={connected}");
+                    StatusText.Text = connected
+                        ? F("Platform_ConnectedFormat", info.ExeName)
+                        : F("Platform_StartedNotConnectedFormat", info.ExeName);
+                    if (connected)
+                        RefreshWhyNot(info);
+                    if (connected)
+                        _ = RunTraceAsync();
+                }
+                else
+                {
+                    StatusText.Text = F("Platform_StartingFormat", arch);
+                }
+            }
+            else
+            {
+                StatusText.Text = F("Platform_StoppingFormat", arch);
+                StudioLog.Info($"platform toggle OFF arch={arch} pid={info?.ProcessId}");
+                var requested = await Task.Run(() => PlatformLauncher.TryStopPlatform(arch, out _));
+                if (!requested)
+                {
+                    StatusText.Text = T("Platform_StopFailed");
+                    return;
+                }
+                for (var i = 0; i < 40 && PlatformLauncher.IsPlatformRunning(arch); i++)
+                    await Task.Delay(250);
+                StatusText.Text = T("Platform_Stopped");
+                StudioLog.Info($"platform stop arch={arch} running={PlatformLauncher.IsPlatformRunning(arch)}");
+                if (info is not null)
+                    RefreshWhyNot(info);
+            }
+        }
+        finally
+        {
+            _platformBusy = false;
+            PlatformToggleButton.IsEnabled = true;
+            RefreshPlatformToggle();
+        }
+    }
+
+    // После захвата карточка трассы — сразу под карточкой элемента и список
+    // прокручивается в видимую область: результат захвата должен быть виден
+    // без ручного поиска по инспектору.
+    private void ScrollToTraceCard()
+    {
+        try
+        {
+            // ScrollToElement в WinUI3 нет: позиция карточки в координатах
+            // содержимого ScrollViewer через TransformToVisual + ChangeView.
+            var pos = TraceCard.TransformToVisual(InspectorScroll)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+            if (double.IsFinite(pos.Y))
+                InspectorScroll.ChangeView(null, pos.Y, null);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("scroll to trace card failed: " + ex.Message);
+        }
+    }
+
+    private void WhyAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_whyAction == "enableFull")
+        {
+            if (ProcessStateQuery.TryEnableFullForExe(_whyExe, out var error))
+            {
+                var message = F("Why_EnabledFullRestartFormat", _whyExe);
+                StatusText.Text = message;
+                WhyText.Text = message;
+                _whyAction = "";
+                WhyActionButton.Visibility = Visibility.Collapsed;
+                StudioLog.Info($"WhyNot: AttachList Full enabled for {_whyExe} (restart app required)");
+            }
+            else
+            {
+                StatusText.Text = F("Why_EnableFullFailedFormat", _whyExe, error);
+                StudioLog.Info($"WhyNot: AttachList write failed for {_whyExe}: {error}");
+            }
+        }
+        else if (_whyAction == "showConflict")
+        {
+            var patchId = _processState?.ConflictPatchId ?? "";
+            LibraryPivot.SelectedIndex = 0;
+            var local = LocalPatches.FirstOrDefault(p =>
+                string.Equals(p.Id, patchId, StringComparison.OrdinalIgnoreCase));
+            if (local is not null)
+                LocalList.SelectedItem = local;
+            StatusText.Text = F("Why_ConflictShownFormat", patchId);
+            StudioLog.Info($"WhyNot: show conflicting patch '{patchId}'");
+        }
     }
 
     private void ResetInspector()
@@ -625,6 +1187,11 @@ public sealed partial class MainWindow : Window
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         RepaintButton.IsEnabled = false;
         HighlightButton.IsEnabled = false;
+        _whyQuerySerial++;
+        _processState = null;
+        _whyAction = "";
+        WhyText.Visibility = Visibility.Collapsed;
+        WhyActionButton.Visibility = Visibility.Collapsed;
         PatchSummaryText.Text = _doc is null ? T("Inspector_Empty") : "";
         UpdateTempButtons();
     }
@@ -640,6 +1207,29 @@ public sealed partial class MainWindow : Window
         var scope = _doc.Scope == "all" ? T("Inspector_AllProcesses") : (_doc.Process?.Exe ?? "");
         var state = _doc.Rules.Any(r => r.Verified) ? T("Inspector_Verified") : T("Inspector_Unverified");
         PatchSummaryText.Text = F("Inspector_PatchSummaryFormat", _doc.Id, _doc.Rules.Count, scope, state);
+        UpdateScopeWords();
+    }
+
+    // Объяснение области действия словами (этап 3): документ, иначе тоггл.
+    private void UpdateScopeWords()
+    {
+        if (_doc is not null && _doc.Scope == "all")
+        {
+            ScopeHintText.Text = T("Scope_AllWords");
+        }
+        else if (_doc is not null && _doc.Process is not null && !string.IsNullOrEmpty(_doc.Process.Exe))
+        {
+            var arch = string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any"
+                ? PatchPaths.Arch
+                : _doc.Process.Arch;
+            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, arch);
+        }
+        else
+        {
+            ScopeHintText.Text = AllProcessesToggle.IsOn
+                ? T("Scope_AllWords")
+                : T("Inspector_ScopeHint");
+        }
     }
 
     // ── Inspector ────────────────────────────────────────────────────────────
@@ -737,16 +1327,20 @@ public sealed partial class MainWindow : Window
         foreach (var hook in rule.Hooks.Background.Concat(rule.Hooks.Text))
         {
             var mode = hook.IsBackground ? (hook.Mode ?? "opaqueBlack") : null;
-            TraceEvents.Add(new TraceEventViewModel
+            var vm = new TraceEventViewModel
             {
                 Api = hook.Api,
                 Caller = hook.Caller.Module,
                 Count = 0,
                 Sample = "saved rule",
                 Mode = mode,
+                AlphaText = hook.Mode == "alphaText",
                 Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
                 Selected = true,
-            });
+            };
+            vm.LoadConditions(hook.Conditions);
+            vm.Edited = UpdateTracePreview;
+            TraceEvents.Add(vm);
         }
         TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
     }
@@ -758,7 +1352,12 @@ public sealed partial class MainWindow : Window
         var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
         foreach (var ev in TraceEvents)
         {
-            if (!ev.Selected)
+            if (ev.IsSessionHeader)
+                continue;
+            // Без настоящего вызывателя в правило строке делать нечего
+            // (v2: модуль не разрезолвился — Caller пуст/«?»); чекбокс и так
+            // отключён, это страховочный барьер.
+            if (!ev.Selected || !ev.CanSelect || string.IsNullOrEmpty(ev.Caller) || ev.Caller == "?")
                 continue;
             var spec = GlassPatchCatalog.FindHook(ev.Api);
             if (spec is null)
@@ -771,10 +1370,25 @@ public sealed partial class MainWindow : Window
                 error = "Caller module is invalid: " + ev.Caller;
                 return [];
             }
+            var isBackground = spec.Role == "background";
+            var hookMode = isBackground ? (ev.Mode ?? mode) : (ev.AlphaText ? "alphaText" : null);
+            var conditions = !isBackground && ev.AlphaText ? ev.BuildConditions() : null;
+            // Группы по сессиям могут повторять API+caller — правило одно.
+            var existing = hooks.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
+            if (existing is not null)
+            {
+                if (!isBackground && ev.AlphaText && existing.Mode != "alphaText")
+                {
+                    existing.Mode = "alphaText";
+                    existing.Conditions = conditions;
+                }
+                continue;
+            }
             hooks.Add(new GlassPatchHook
             {
                 Api = spec.Api,
-                Mode = spec.Role == "background" ? mode : null,
+                Mode = hookMode,
+                Conditions = conditions,
                 Caller = new GlassPatchCaller { Module = ev.Caller, Match = "direct" },
             });
         }
@@ -797,52 +1411,82 @@ public sealed partial class MainWindow : Window
             HooksPreviewText.Text = T("Inspector_HooksNone");
             return;
         }
-        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
         HooksPreviewText.Text = T("Inspector_HooksPrefixManual") + "\n" + string.Join("\n",
-            hooks.Select(h => h.IsBackground
-                ? $"{h.Api} [{mode}] ← {h.Caller.Module}"
-                : $"{h.Api} ← {h.Caller.Module}"));
+            hooks.Select(h => h.Mode is null
+                ? $"{h.Api} ← {h.Caller.Module}"
+                : $"{h.Api} [{h.Mode}] ← {h.Caller.Module}"));
     }
 
-    private async void Trace_Click(object sender, RoutedEventArgs e)
+    private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
+
+    // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
+    private async Task RunTraceAsync()
     {
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
             TraceStatusText.Text = T("Status_NeedLocked");
             return;
         }
+        var info = _selected;
         TraceButton.IsEnabled = false;
         TraceStatusText.Text = T("Trace_StatusRunning");
-        StudioLog.Info($"trace requested pid={_selected.ProcessId} hwnd=0x{_selected.Hwnd.ToInt64():X} class={_selected.ClassName}");
+        StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
         try
         {
-            var result = await _traceClient.TraceAsync(_selected.ProcessId, _selected.ProcessArch, _selected.Hwnd, 900);
-            if (!result.Ok)
+            IReadOnlyList<TraceEventInfo>? events;
+            // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
+            // Probe поверх неё не ставим: у Probe и GlassCore отдельные копии
+            // Detours, и снятие не в обратном порядке восстанавливает чужие байты.
+            // Гейт шире control-окна: GlassCore загружена — Probe инжектить нельзя
+            // (две копии Detours в цепочке портят вызовы, дамп 86976).
+            var platformPresent = PlatformLauncher.HasControlWindow(info.ProcessId) ||
+                                  PlatformLauncher.HasGlassCoreLoaded(info.ProcessId);
+            StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
+            if (platformPresent)
             {
-                TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
-                StudioLog.Warn("trace failed: " + result.Error);
-                return;
+                events = await RunSessionTraceAsync(info);
+                if (events is null || events.Count == 0)
+                {
+                    TraceStatusText.Text = FormatTraceEmptyReason();
+                    StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
+                    return;
+                }
+            }
+            else
+            {
+                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900);
+                if (!result.Ok)
+                {
+                    TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
+                    StudioLog.Warn("trace failed: " + result.Error);
+                    return;
+                }
+                events = result.Events;
+                _lastTraceRaw = Array.Empty<TraceRawEntry>();
             }
             var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
-            TraceEvents.Clear();
-            foreach (var ev in result.Events)
-            {
-                var spec = GlassPatchCatalog.FindHook(ev.Api);
-                TraceEvents.Add(new TraceEventViewModel
-                {
-                    Api = ev.Api,
-                    Caller = ev.Caller,
-                    Count = ev.Count,
-                    Sample = ev.Sample,
-                    Mode = spec?.Role == "background" ? mode : null,
-                    Supported = spec is not null,
-                    Selected = false,
-                });
-            }
-            TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-            StudioLog.Info($"trace result: events={TraceEvents.Count} " +
-                           string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
+            _allTraceEvents = BuildTraceList(events, mode);
+            RefreshTraceApiFilter();
+            _traceRoleFilter = null;
+            _traceSessionFilter = null;
+            if (TraceRoleAllRadio is not null)
+                TraceRoleAllRadio.IsChecked = true;
+            if (TraceSessionAllRadio is not null)
+                TraceSessionAllRadio.IsChecked = true;
+            RebuildTraceView();
+            var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
+            TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
+            StudioLog.Info($"trace result: events={rowCount} " +
+                           string.Join("; ", TraceEvents.Where(x => !x.IsSessionHeader)
+                               .Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             UpdateTracePreview();
+            ScrollToTraceCard();
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.RunTraceAsync", ex);
+            StudioLog.Warn("trace failed: " + ex);
+            TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
         }
         finally
         {
@@ -850,12 +1494,356 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private List<TraceEventViewModel> _allTraceEvents = [];
+    private string? _traceApiFilter;
+    private int[]? _lastTraceDbg;
+    private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
+
+    private string? _traceRoleFilter; // "text" | "background" | null
+    private string? _traceSessionFilter; // "begin" | "getdc" | null
+
+    // Список трассы — зеркало стадий платформы: заголовок paint-сессии
+    // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
+    // (включённые хуки), каждая строка — обработчик с ролью (текст/фон),
+    // вызывающим модулем и образцом первого вызова (rect/цвет/part/state).
+    private List<TraceEventViewModel> BuildTraceList(IReadOnlyList<TraceEventInfo> events, string mode)
+    {
+        var list = new List<TraceEventViewModel>();
+        if (_lastTraceRaw.Count > 0)
+        {
+            foreach (var session in _lastTraceRaw
+                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc))
+                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc))
+            {
+                list.Add(new TraceEventViewModel
+                {
+                    IsSessionHeader = true,
+                    Supported = false,
+                    CanSelect = false,
+                    HasSessionSource = true,
+                    SessionFromGetDc = session.Key.SessionFromGetDc,
+                    HeaderText = F("Trace_SessionHeaderFormat", session.Key.SessionId,
+                        T(session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
+                        session.Count()),
+                });
+                foreach (var apiGroup in session.GroupBy(r => r.Api))
+                {
+                    var first = apiGroup.First();
+                    var spec = GlassPatchCatalog.FindHook(first.Api);
+                    list.Add(new TraceEventViewModel
+                    {
+                        Api = first.Api,
+                        Caller = first.Caller,
+                        Count = apiGroup.Count(),
+                        Sample = FormatRawSample(first),
+                        ColorValue = first.Color,
+                        FlagsValue = IsTextOutApi(first.Api) ? unchecked((uint)first.Part) : 0,
+                        Mode = spec?.Role == "background" ? mode : null,
+                        Supported = spec is not null,
+                        HandledByPlatform = apiGroup.Any(r => r.HandledByPlatform),
+                        IsService = IsServiceApi(first.Api),
+                        CanSelect = !string.IsNullOrEmpty(first.Caller),
+                        RectLeft = first.Left,
+                        RectTop = first.Top,
+                        RectRight = first.Right,
+                        RectBottom = first.Bottom,
+                    });
+                }
+            }
+            foreach (var row in list)
+                row.Edited = UpdateTracePreview;
+            return list;
+        }
+        // Probe-трасса и фолбэк: сессий нет — одна группа.
+        list.Add(new TraceEventViewModel
+        {
+            IsSessionHeader = true,
+            Supported = false,
+            CanSelect = false,
+            HeaderText = T("Trace_ProbeHeader"),
+        });
+        foreach (var ev in events)
+        {
+            var spec = GlassPatchCatalog.FindHook(ev.Api);
+            list.Add(new TraceEventViewModel
+            {
+                Api = ev.Api,
+                Caller = ev.Caller,
+                Count = ev.Count,
+                Sample = ev.Sample,
+                ColorValue = ParseSampleColor(ev.Sample),
+                FlagsValue = ParseSampleFlags(ev.Sample),
+                Mode = spec?.Role == "background" ? mode : null,
+                Supported = spec is not null,
+                HandledByPlatform = ev.HandledByPlatform,
+                IsService = IsServiceApi(ev.Api),
+                CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
+            });
+        }
+        foreach (var row in list)
+            row.Edited = UpdateTracePreview;
+        return list;
+    }
+
+    private static bool IsTextOutApi(string api) =>
+        string.Equals(api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(api, "user32!DrawTextW", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(api, "user32!DrawTextExW", StringComparison.OrdinalIgnoreCase);
+
+    // Probe-образец: "opt=0x%X" (ExtTextOutW) / "fmt=0x%X" (DrawText*) —
+    // флаги первого вызова для строки и редактора условий.
+    private static uint ParseSampleFlags(string sample)
+    {
+        foreach (var tag in new[] { "opt=0x", "fmt=0x" })
+        {
+            var i = sample.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            if (i < 0)
+                continue;
+            var value = 0u;
+            var any = false;
+            foreach (var ch in sample.AsSpan(i + tag.Length))
+            {
+                var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
+                if (d < 0)
+                    break;
+                value = (value << 4) | (uint)d;
+                any = true;
+            }
+            if (any)
+                return value;
+        }
+        return 0;
+    }
+
+    // Образец из сырой записи — паритет с FormatSample клиента сессии.
+    private static string FormatRawSample(TraceRawEntry r)
+    {
+        var text = "";
+        if (r.Right != r.Left || r.Bottom != r.Top)
+            text = $"rect=[{r.Left},{r.Top},{r.Right},{r.Bottom}]";
+        if (r.Color != 0)
+            text += (text.Length > 0 ? " " : "") + $"color=0x{r.Color:X6}";
+        if (!IsTextOutApi(r.Api) && (r.Part != 0 || r.State != 0))
+            text += (text.Length > 0 ? " " : "") + $"part={r.Part} state={r.State}";
+        return text;
+    }
+
+    // Probe-образец вида "color=0x%08X ..." — цвет для свотча строки.
+    private static uint ParseSampleColor(string sample)
+    {
+        var i = sample.IndexOf("color=0x", StringComparison.OrdinalIgnoreCase);
+        if (i < 0)
+            return 0;
+        var hex = sample.AsSpan(i + 8);
+        var value = 0u;
+        var any = false;
+        foreach (var ch in hex)
+        {
+            var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
+            if (d < 0)
+                break;
+            value = (value << 4) | (uint)d;
+            any = true;
+        }
+        return any ? value & 0xFFFFFFu : 0;
+    }
+
+    private void RefreshTraceApiFilter()
+    {
+        var apis = _allTraceEvents.Where(v => !v.IsSessionHeader).Select(v => v.Api).Distinct().ToList();
+        TraceApiFilterCombo.Items.Clear();
+        TraceApiFilterCombo.Items.Add(T("Trace_FilterAllApis"));
+        foreach (var api in apis)
+            TraceApiFilterCombo.Items.Add(api);
+        TraceApiFilterCombo.SelectedIndex = 0;
+        _traceApiFilter = null;
+    }
+
+    // Видимая проекция _allTraceEvents по фильтрам API и роли; заголовок
+    // сессии показывается только если под ним есть видимые строки.
+    private void RebuildTraceView()
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        TraceEvents.Clear();
+        TraceEventViewModel? pendingHeader = null;
+        var headerShown = false;
+        var groupVisible = true;
+        foreach (var vm in _allTraceEvents)
+        {
+            if (vm.IsSessionHeader)
+            {
+                pendingHeader = vm;
+                headerShown = false;
+                groupVisible = _traceSessionFilter is null || !vm.HasSessionSource ||
+                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc");
+                continue;
+            }
+            var role = vm.IsBackground ? "background" : "text";
+            var visible = groupVisible &&
+                          (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
+                          (_traceRoleFilter is null || role == _traceRoleFilter);
+            if (!visible)
+                continue;
+            if (pendingHeader is not null && !headerShown)
+            {
+                TraceEvents.Add(pendingHeader);
+                headerShown = true;
+            }
+            TraceEvents.Add(vm);
+        }
+        UpdateTracePreview();
+    }
+
+    private void TraceApiFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        var selected = TraceApiFilterCombo.SelectedItem as string;
+        _traceApiFilter = selected is null || selected == T("Trace_FilterAllApis") ? null : selected;
+        RebuildTraceView();
+    }
+
+    // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
+    // Фильтр сессий по источнику: BeginPaint/EndPaint или GetDC/ReleaseDC.
+    private void TraceSessionFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        _traceSessionFilter = TraceSessionBeginPaintRadio.IsChecked == true ? "begin"
+            : TraceSessionGetDcRadio.IsChecked == true ? "getdc" : null;
+        RebuildTraceView();
+    }
+
+    private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        _traceRoleFilter = TraceRoleTextRadio.IsChecked == true ? "text"
+            : TraceRoleBackgroundRadio.IsChecked == true ? "background" : null;
+        RebuildTraceView();
+    }
+
+
+    // Клик по строке: подсветка rect первого вызова группы (этап 3).
+    private void TraceRect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TraceEventViewModel vm } || !vm.HasRect || _selected is null)
+            return;
+        var hwnd = _selected.Hwnd;
+        var tl = new NativeMethods.POINT { X = vm.RectLeft!.Value, Y = vm.RectTop!.Value };
+        var br = new NativeMethods.POINT { X = vm.RectRight!.Value, Y = vm.RectBottom!.Value };
+        if (!NativeMethods.ClientToScreen(hwnd, ref tl) || !NativeMethods.ClientToScreen(hwnd, ref br))
+            return;
+        _probe.SetRectHighlight(new NativeMethods.RECT
+        {
+            Left = tl.X, Top = tl.Y, Right = br.X, Bottom = br.Y,
+        });
+    }
+
+    // Объяснение пустой трассы по счётчикам причин (этап 1): главный
+    // отбрасывающий счётчик важнее общего текста; при записанных событиях
+    // и нуле BeginPaint окно просто не перерисовалось за время ожидания.
+    private string FormatTraceEmptyReason()
+    {
+        var dbg = _lastTraceDbg ?? _sessionPreview?.TraceDbgValues;
+        if (dbg is null || dbg.Length < 9)
+            return T("Trace_StatusSessionEmpty");
+        var reasons = new (int Index, string Key)[]
+        {
+            (1, "Trace_ReasonDisabled"), (2, "Trace_ReasonHwnd"), (3, "Trace_ReasonThread"),
+            (4, "Trace_ReasonDcOwner"), (5, "Trace_ReasonReentry"),
+        };
+        var best = "";
+        var bestCount = 0;
+        foreach (var (index, key) in reasons)
+        {
+            if (dbg[index] > bestCount)
+            {
+                bestCount = dbg[index];
+                best = T(key);
+            }
+        }
+        if (bestCount > 0)
+            return T("Trace_StatusSessionEmpty") + " " + best;
+        if (dbg[0] == 0 && dbg[6] == 0 && dbg[7] == 0)
+            return T("Trace_StatusSessionEmpty") + " " + T("Trace_ReasonNoRepaint");
+        return T("Trace_StatusSessionEmpty");
+    }
+
+    // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
+    // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
+    private async Task<IReadOnlyList<TraceEventInfo>?> RunSessionTraceAsync(WindowElement info)
+    {
+        PatchSessionClient? session = null;
+        var ownSession = false;
+        if (_sessionPreview is not null && _sessionPreview.TargetPid == info.ProcessId)
+        {
+            session = _sessionPreview;
+        }
+        else
+        {
+            try
+            {
+                session = new PatchSessionClient(info.ProcessId);
+                ownSession = true;
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Warn("session trace: client failed: " + ex.Message);
+                return null;
+            }
+        }
+        try
+        {
+            session.SetTraceTarget(info.Hwnd);
+            session.ResetTraceDbg();
+            StudioLog.Info($"session trace: client ready pid={info.ProcessId}, starting");
+            var (traceStarted, traceError) = await session.StartTraceAsync();
+            StudioLog.Info($"session trace: start returned ok={traceStarted} error=\"{traceError}\"");
+            if (!traceStarted)
+            {
+                StudioLog.Warn("session trace start failed: " + traceError);
+                return null;
+            }
+            WindowProbe.Repaint(info.Hwnd);
+            var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != info.Hwnd)
+                WindowProbe.Repaint(root);
+            // Фиксированная пауза пропускала медленный paint: ждём первую
+            // запись кольца (до 2.5 с), затем короткий хвост на докраску.
+            for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
+                await Task.Delay(50);
+            await Task.Delay(300);
+            StudioLog.Info("session trace: stopping");
+            await session.StopTraceAsync();
+            StudioLog.Info("session trace: stopped, reading ring");
+            var events = session.ReadTrace();
+            _lastTraceDbg = session.TraceDbgValues;
+            _lastTraceRaw = session.ReadTraceRaw();
+            return events;
+        }
+        finally
+        {
+            if (ownSession)
+                session?.Dispose();
+        }
+    }
+
+    // Зеркало GlassShared::GlassPatchWindowMatches (этап 3): класс exact/prefix,
+    // родитель, popup (info.IsPopup считается тем же правилом, что нативно),
+    // styleMask. Нормализация класса остаётся платформенной (её в студии нет).
     private static bool RuleMatches(GlassPatchRule rule, WindowElement info, string parentClass, uint style)
     {
-        if (!string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase))
+        var classOk = string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase)
+            ? info.ClassName.StartsWith(rule.Match.Class, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
+        if (!classOk)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.ParentClass) &&
             !string.Equals(rule.Match.ParentClass, parentClass, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (rule.Match.Popup is { } popup && popup != info.IsPopup)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.StyleMask))
         {
@@ -867,7 +1855,9 @@ public sealed partial class MainWindow : Window
 
     private void InspectorField_Changed(object sender, RoutedEventArgs e)
     {
-        // classification fields only; trace hooks are independent
+        // classification fields only; trace hooks are independent.
+        // Тоггл области действия сразу перерисовывает объяснение словами.
+        UpdateScopeWords();
     }
 
     private void InspectorField_Changed(object sender, SelectionChangedEventArgs e)
@@ -891,8 +1881,43 @@ public sealed partial class MainWindow : Window
         UpdateTracePreview();
     }
 
+    // Служебные вызовы paint-цикла: ничего не рисуют, в вердикт «Авто» не входят.
+    private static bool IsServiceApi(string api) => api switch
+    {
+        "user32!BeginPaint" or "user32!EndPaint" or "user32!GetDC" or
+        "user32!ReleaseDC" or "gdi32!SetBkColor" => true,
+        _ => false,
+    };
+
+    // Блиты готового bitmap: признак рисования в буфер мимо темы.
+    private static bool IsBlitApi(string api) => api switch
+    {
+        "gdi32!BitBlt" or "gdi32!StretchBlt" or "gdi32!StretchDIBits" or
+        "gdi32!TransparentBlt" or "msimg32!AlphaBlend" => true,
+        _ => false,
+    };
+
+    // Имя GlassControlKind для статус-текстов исхода предпросмотра
+    // (значения — GlassShared/include/GlassControlKind.h).
+    private static string PreviewKindName(int kind) => kind switch
+    {
+        1 => "Button", 2 => "WinForms_Button", 3 => "Static", 4 => "ComboLBox",
+        5 => "ComboBox", 6 => "Toolbar", 7 => "MonthCal", 8 => "DirectUI",
+        9 => "TreeView", 10 => "ListView", 11 => "Rebar", 12 => "TabControl",
+        13 => "Header", 14 => "WinForms_ListView", 15 => "WinForms_Window",
+        16 => "NetUI", 17 => "NetUiToolWindow", 18 => "InternetExplorer_Server",
+        19 => "Edit", 20 => "WinForms_Edit", 21 => "RichEdit20W",
+        22 => "WinForms_RichEdit20W", 23 => "RichEdit50W", 24 => "WinForms_RichEdit50W",
+        25 => "ScrollBar", 26 => "ListBox", 27 => "WinForms_ListBox",
+        28 => "StatusBar", 29 => "ProgressBar", 30 => "DateTimePicker",
+        32 => "TrackBar", 33 => "WinForms_Static", 34 => "WinForms_ComboBox",
+        35 => "WinForms_DateTimePicker", 36 => "UpDown", 37 => "Root",
+        _ => "#" + kind,
+    };
+
     private async void AutoPreview_Click(object sender, RoutedEventArgs e)
     {
+        StudioLog.Info("auto preview clicked");
         if (_doc is null || _selected is null)
         {
             StatusText.Text = T("Status_NeedLocked");
@@ -904,6 +1929,14 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrEmpty(role) || string.IsNullOrEmpty(kind))
         {
             StatusText.Text = T("Status_SelectRoleKind");
+            return;
+        }
+        if (kind != "Unknown")
+        {
+            // «Авто» — только для неклассифицированных элементов: платформа
+            // сама классифицирует окно по временному правилу. Известному типу
+            // нужно ручное правило с хуками (иначе Auto затёр бы его пустыми).
+            StatusText.Text = T("Auto_HintManualKind");
             return;
         }
         uint styleMask = 0;
@@ -934,6 +1967,23 @@ public sealed partial class MainWindow : Window
             string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(r.Match.StyleMask ?? "", normalizedMask, StringComparison.OrdinalIgnoreCase));
         var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
+        if (previousRule is not null &&
+            (previousRule.Hooks.Background.Count > 0 || previousRule.Hooks.Text.Count > 0))
+        {
+            var confirm = new ContentDialog
+            {
+                Title = T("Auto_ConfirmReplaceTitle"),
+                Content = T("Auto_ConfirmReplaceText"),
+                PrimaryButtonText = T("Auto_ConfirmReplacePrimary"),
+                CloseButtonText = T("Dlg_Cancel"),
+                XamlRoot = Content.XamlRoot,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                StatusText.Text = T("Status_AutoManualKept");
+                return;
+            }
+        }
         var rule = new GlassPatchRule
         {
             Match = new GlassPatchMatch
@@ -965,10 +2015,48 @@ public sealed partial class MainWindow : Window
             StatusText.Text = F("Status_RuleRejectedFormat", error);
             return;
         }
-        if (!PatchStore.SaveTemp(_doc, out var tempPath, out error))
+        // Этап 2: сначала PatchSession (секция студии в целевом процессе, временная
+        // классификация по HWND); temp-файл — fallback, если сессии нет.
+        PatchSessionClient? session = null;
+        var sessionApplied = false;
+        var sessionError = "";
+        PatchSessionClient.PreviewOutcome? outcome = null;
+        try
+        {
+            var candidate = new PatchSessionClient(info.ProcessId);
+            outcome = await candidate.ApplyPreviewAsync(info.Hwnd, _doc);
+            var oc = outcome.Value;
+            if (oc.Connected)
+            {
+                session = candidate;
+                sessionApplied = true;
+            }
+            else
+            {
+                sessionError = oc.RequiresRestart
+                    ? T("Status_PreviewRequiresRestart")
+                    : string.IsNullOrEmpty(oc.Error) ? T("Status_PreviewNotAttached") : oc.Error;
+                candidate.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            sessionError = ex.Message;
+        }
+        if (!sessionApplied)
+            StudioLog.Warn("PatchSession preview unavailable, temp file fallback: " + sessionError);
+
+        var tempPath = "";
+        if (!sessionApplied && !PatchStore.SaveTemp(_doc, out tempPath, out error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             return;
+        }
+        if (sessionApplied && session is not null)
+        {
+            var previous = _sessionPreview;
+            _sessionPreview = session;
+            previous?.Dispose();
         }
         if (NativeMethods.IsWindow(info.Hwnd))
         {
@@ -977,8 +2065,12 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != info.Hwnd)
                 WindowProbe.Repaint(root);
         }
-        StatusText.Text = F("Status_AutoPreviewAppliedFormat", tempPath);
-        StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, temp={tempPath}");
+        StatusText.Text = sessionApplied && outcome is not null
+            ? outcome.Value.PreviewKind != 0
+                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)outcome.Value.PreviewKind))
+                : T("Status_PreviewConnected")
+            : F("Status_AutoPreviewTempOnlyFormat", sessionError, tempPath);
+        StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, session={sessionApplied}, temp={tempPath}");
         SaveEnableButton.IsEnabled = true;
         SaveTopButton.IsEnabled = true;
         UpdateTempButtons();
@@ -988,14 +2080,49 @@ public sealed partial class MainWindow : Window
 
         // Auto verdict aid: collect one repaint trace for the previewed HWND and
         // show how many observed call groups have IAT patch support.
+        // Трасса вердикта: PaintTrace из PatchSession; Probe — только без платформы.
         if (NativeMethods.IsWindow(info.Hwnd))
         {
-            var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
-            if (trace.Ok)
+            IReadOnlyList<TraceEventInfo>? events = null;
+            if (sessionApplied && _sessionPreview is not null)
+            {
+                var (traceStarted, traceError) = await _sessionPreview.StartTraceAsync();
+                if (traceStarted)
+                {
+                    WindowProbe.Repaint(info.Hwnd);
+                    var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+                    if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
+                        WindowProbe.Repaint(traceRoot);
+                    await Task.Delay(700);
+                    await _sessionPreview.StopTraceAsync();
+                    events = _sessionPreview.ReadTrace();
+                }
+                else
+                {
+                    StudioLog.Warn("session trace failed: " + traceError);
+                }
+            }
+            if ((events is null || events.Count == 0) &&
+                !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
+            {
+                // Probe-трасса разрешена только без платформы в процессе:
+                // поверх PaintTrace её ставить нельзя (две копии Detours).
+                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
+                if (trace.Ok)
+                    events = trace.Events;
+                else
+                    StudioLog.Warn("auto preview trace failed: " + trace.Error);
+            }
+            else if (events is null || events.Count == 0)
+            {
+                StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
+                TraceStatusText.Text = T("Trace_StatusSessionEmpty");
+            }
+            if (events is not null && events.Count > 0)
             {
                 var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
                 TraceEvents.Clear();
-                foreach (var ev in trace.Events)
+                foreach (var ev in events)
                 {
                     var spec = GlassPatchCatalog.FindHook(ev.Api);
                     TraceEvents.Add(new TraceEventViewModel
@@ -1006,26 +2133,47 @@ public sealed partial class MainWindow : Window
                         Sample = ev.Sample,
                         Mode = spec?.Role == "background" ? mode : null,
                         Supported = spec is not null,
+                        HandledByPlatform = ev.HandledByPlatform,
+                        IsService = IsServiceApi(ev.Api),
+                        CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
                         Selected = false,
                     });
                 }
-                var supported = TraceEvents.Count(e => e.Supported);
-                var outside = TraceEvents.Count - supported;
-                var verdictKey = TraceEvents.Count == 0 || supported == 0
+                // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
+                // ничего не рисуют и не должны делать «Сработал» недостижимым.
+                // Handled — штатный путь платформы обработал окно (маркер);
+                // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
+                var drawing = TraceEvents.Where(e => !e.IsService).ToList();
+                var supported = drawing.Count(e => e.Supported);
+                var outside = drawing.Count - supported;
+                var handledAny = drawing.Any(e => e.HandledByPlatform);
+                var bufferedOnly = drawing.Count > 0 && !handledAny &&
+                                   drawing.All(e => IsBlitApi(e.Api));
+                var verdictKey = drawing.Count == 0
                     ? "AutoVerdict_NotWorked"
-                    : outside > 0 ? "AutoVerdict_Partial" : "AutoVerdict_Worked";
+                    : bufferedOnly ? "AutoVerdict_Buffered"
+                    : outside == 0 ? "AutoVerdict_Worked"
+                    : handledAny || supported > 0 ? "AutoVerdict_Partial"
+                    : "AutoVerdict_NotWorked";
                 var verdict = T(verdictKey);
                 TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-                StatusText.Text = F("Status_AutoVerdictFormat", verdict, TraceEvents.Count, supported, outside);
+                ScrollToTraceCard();
+                StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
                 PatchSummaryText.Text = StatusText.Text;
-                StudioLog.Info($"auto preview trace: groups={TraceEvents.Count} patchable={supported} " +
-                               $"outside={outside} verdict={verdictKey}");
+                StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
+                               $"outside={outside} handled={handledAny} verdict={verdictKey}");
             }
             else
             {
-                StudioLog.Warn("auto preview trace failed: " + trace.Error);
+                // Трассы нет (цель недоступна) — прежний список не затираем.
+                StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
             }
         }
+        // Успех предпросмотра — только подтверждённое платформой подключение;
+        // падение цели на перерисовке или отказ переподключения успехом не считаются.
+        _previewSucceeded = sessionApplied
+            ? outcome?.Connected == true
+            : NativeMethods.IsWindow(info.Hwnd);
     }
 
     private void CaptureUndo()
@@ -1070,6 +2218,7 @@ public sealed partial class MainWindow : Window
         }
         to.Push(current);
         _doc = doc;
+        _previewSucceeded = false;
         UpdatePatchSummaryText();
         UpdateTempButtons();
         UpdateUndoButtons();
@@ -1203,18 +2352,57 @@ public sealed partial class MainWindow : Window
         UpdateTempButtons();
     }
 
-    private void TestTemp_Click(object sender, RoutedEventArgs e)
+    private async void TestTemp_Click(object sender, RoutedEventArgs e)
     {
         if (_doc is null || _doc.Rules.Count == 0)
         {
             StatusText.Text = T("Status_NoRulesToSave");
             return;
         }
-        if (!PatchStore.SaveTemp(_doc, out var tempPath, out var error))
+        // Этап 3: ручное правило — тоже через PatchSession (как «Авто»):
+        // хуки выбранных строк трассы доходят до платформы, статус честный.
+        // Temp-файл — fallback, когда сессии нет; сам по себе он ничего не
+        // доказывает (платформа могла окно не подключить).
+        PatchSessionClient? session = null;
+        PatchSessionClient.PreviewOutcome oc = default;
+        var connected = false;
+        var sessionError = "";
+        if (_selected is not null)
+        {
+            try
+            {
+                var candidate = new PatchSessionClient(_selected.ProcessId);
+                oc = await candidate.ApplyPreviewAsync(_selected.Hwnd, _doc);
+                if (oc.Connected)
+                {
+                    session = candidate;
+                    connected = true;
+                }
+                else
+                {
+                    sessionError = oc.RequiresRestart
+                        ? T("Status_PreviewRequiresRestart")
+                        : string.IsNullOrEmpty(oc.Error) ? T("Status_PreviewNotAttached") : oc.Error;
+                    candidate.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                sessionError = ex.Message;
+            }
+        }
+        var tempPath = "";
+        if (!connected && !PatchStore.SaveTemp(_doc, out tempPath, out var error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             StudioLog.Error($"temp save failed: {error}");
             return;
+        }
+        if (session is not null)
+        {
+            var previous = _sessionPreview;
+            _sessionPreview = session;
+            previous?.Dispose();
         }
         if (_selected is not null && NativeMethods.IsWindow(_selected.Hwnd))
         {
@@ -1223,27 +2411,74 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != _selected.Hwnd)
                 WindowProbe.Repaint(root);
         }
-        StatusText.Text = F("Status_TempSavedFormat", tempPath);
-        StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
+        StatusText.Text = connected
+            ? oc.PreviewKind != 0
+                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)oc.PreviewKind))
+                : T("Status_PreviewConnected")
+            : F("Status_TempSavedFormat", tempPath);
+        StudioLog.Info($"manual preview: id={_doc.Id} connected={connected} kind={oc.PreviewKind} " +
+                       $"temp={tempPath} sessionError={sessionError}");
         RefreshLocalLibrary();
         UpdateTempButtons();
+        // Успех — только подтверждённое платформой подключение (этап 2/3):
+        // temp-файл или живое окно успехом не считаются.
+        _previewSucceeded = connected;
     }
 
-    private void AcceptTemp_Click(object sender, RoutedEventArgs e)
+    private async void AcceptTemp_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        // Один путь для сессионного предпросмотра и temp-файла: принять можно
+        // любой из них (прежде требовался именно temp, и сессионный preview
+        // принять было нельзя).
+        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id);
+        if (_doc is null || (!hasTemp && _sessionPreview is null))
         {
             StatusText.Text = T("Status_NoTempPatch");
             return;
         }
-        foreach (var autoRule in _doc.Rules.Where(r => r.Origin == "auto"))
-            autoRule.Verified = true;
+        // Этап 4: verified — только после явного подтверждения успешности preview.
+        var markVerified = false;
+        if (_doc.Rules.Any(r => !r.Verified))
+        {
+            var dialog = new ContentDialog
+            {
+                Title = T("Verify_Title"),
+                Content = _previewSucceeded ? T("Verify_AskAfterPreview") : T("Verify_AskNoPreview"),
+                PrimaryButtonText = T("Verify_Confirm"),
+                SecondaryButtonText = T("Verify_AcceptUnverified"),
+                CloseButtonText = T("Dlg_Cancel"),
+                IsPrimaryButtonEnabled = _previewSucceeded,
+                XamlRoot = Content.XamlRoot,
+            };
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.None)
+                return;
+            markVerified = result == ContentDialogResult.Primary;
+        }
+        // verified пишется ДО файла: иначе на диске останется Verified=false,
+        // а в памяти — true, и следующее открытие прочитает ложь.
+        var previousVerified = _doc.Rules.Select(r => r.Verified).ToList();
+        if (markVerified)
+        {
+            foreach (var rule in _doc.Rules)
+                rule.Verified = true;
+        }
         if (!PatchStore.AcceptTemp(_doc, out var localPath, out var enabledPath, out var error))
         {
+            for (var i = 0; i < _doc.Rules.Count; i++)
+                _doc.Rules[i].Verified = previousVerified[i];
             StatusText.Text = F("Status_SaveFailedFormat", error);
             StudioLog.Error($"temp accept failed: {error}");
             return;
         }
+        // Постоянный патч записан — временное сессионное состояние больше не нужно.
+        if (_sessionPreview is not null)
+        {
+            await _sessionPreview.ClearPreviewAsync();
+            _sessionPreview.Dispose();
+            _sessionPreview = null;
+        }
+        _previewSucceeded = false;
         StatusText.Text = F("Status_TempAcceptedFormat", enabledPath);
         StudioLog.Info($"temp patch accepted id={_doc.Id} local={localPath} enabled={enabledPath}");
         UpdatePatchSummaryText();
@@ -1251,21 +2486,38 @@ public sealed partial class MainWindow : Window
         UpdateTempButtons();
     }
 
-    private void DiscardTemp_Click(object sender, RoutedEventArgs e)
+    private async void DiscardTemp_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null || !PatchStore.HasTemp(_doc.Id))
+        // Один путь отмены для temp-файла и PatchSession: раньше при наличии
+        // temp сессия не снималась, и предпросмотр оставался висеть в секции.
+        if (_doc is null)
+        {
+            StatusText.Text = T("Status_NoTempPatch");
+            return;
+        }
+        var hasTemp = PatchStore.HasTemp(_doc.Id);
+        if (!hasTemp && _sessionPreview is null)
         {
             StatusText.Text = T("Status_NoTempPatch");
             return;
         }
         var path = PatchPaths.TempPath(_doc.Id);
-        if (!PatchStore.DiscardTemp(_doc.Id, out var error))
+        if (hasTemp && !PatchStore.DiscardTemp(_doc.Id, out var error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             return;
         }
-        StatusText.Text = F("Status_TempDiscardedFormat", path);
-        StudioLog.Info($"temp patch discarded id={_doc.Id} path={path}");
+        if (_sessionPreview is not null)
+        {
+            await _sessionPreview.ClearPreviewAsync();
+            _sessionPreview.Dispose();
+            _sessionPreview = null;
+        }
+        _previewSucceeded = false;
+        StatusText.Text = hasTemp
+            ? F("Status_TempDiscardedFormat", path)
+            : T("Status_SessionPreviewCleared");
+        StudioLog.Info($"temp discarded id={_doc.Id} file={hasTemp} sessionCleared=true");
         RefreshLocalLibrary();
         UpdateTempButtons();
     }
@@ -1315,12 +2567,14 @@ public sealed partial class MainWindow : Window
             return;
         }
         _doc = doc;
+        _previewSucceeded = false;
         UpdatePatchSummaryText();
         SaveEnableButton.IsEnabled = _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         UpdateTempButtons();
         StatusText.Text = F("Status_LoadedLocalPatchFormat", _doc.Id);
         StudioLog.Info($"local patch loaded id={_doc.Id} rules={_doc.Rules.Count} path={item.Path}");
+        PatchFlyout.Hide();
         if (_selected is not null && DocMatchesInfo(_doc, _selected))
         {
             LoadInspector(_selected);

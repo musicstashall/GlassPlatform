@@ -13,6 +13,8 @@
 #include <Hooks/delphi/TPanelDraw.h>
 #include <Hooks/delphi/THintWindowDraw.h>
 #include <Hooks/Static.h>
+#include <Hooks/PaintTrace.h>
+#include <Hooks/PatchPaintRuntime.h>
 #include <Hooks/Rebar.h>
 #include <Hooks/delphi/TCoolBarDraw.h>
 #include <GlassCoreProviders.h>
@@ -43,6 +45,34 @@ extern "C" __declspec(dllexport)
 void WINAPI GlassCore_Shutdown()
 {
     GlassCore::Engine::Shutdown();
+}
+
+// PaintTrace (этап 2): WndCompat вызывает при команде студии StartTrace —
+// открыть PatchSession своего процесса и установить Detours-хуки трассы.
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassPaintTraceEnsureSession()
+{
+    return GlassCore::PaintTrace::EnsureSession() ? TRUE : FALSE;
+}
+
+extern "C" __declspec(dllexport)
+void WINAPI GlassPaintTraceDetachAll()
+{
+    GlassCore::PaintTrace::DetachAll();
+}
+
+// PatchPaintRuntime (этап 4): WndCompat вызывает при PatchSession preview —
+// применимые хуки патча включаются по caller-модулям через HookDispatcher.
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassPatchPaintRuntimeApplyForHwnd(HWND hwnd)
+{
+    return GlassCore::PatchPaintRuntime::ApplyForHwnd(hwnd) ? TRUE : FALSE;
+}
+
+extern "C" __declspec(dllexport)
+void WINAPI GlassPatchPaintRuntimeReleaseForHwnd(HWND hwnd)
+{
+    GlassCore::PatchPaintRuntime::ReleaseForHwnd(hwnd);
 }
 
 extern "C" __declspec(dllexport)

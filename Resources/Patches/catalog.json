@@ -1,4 +1,17 @@
 {
   "schema": "glasspatch-catalog/1",
-  "items": []
+  "items": [
+    {
+      "id": "windows-style-builder-wtl-propertygrid",
+      "title": "Windows Style Builder — WTL_PropertyGrid (BWM parity)",
+      "arch": "x86",
+      "author": "GlassPlatform",
+      "description": "BWM-equivalent WTL_PropertyGrid rendering via alphaText hooks and per-API conditions.",
+      "scope": "process",
+      "application": "Windows Style Builder.exe",
+      "file": "Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json",
+      "sha256": "1ff45a47c237d2cc4a73e379821aac55e153347e4f3da077ea0248f9c5879ca4",
+      "size": 1919
+    }
+  ]
 }

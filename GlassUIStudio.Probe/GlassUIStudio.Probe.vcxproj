@@ -39,7 +39,8 @@
     <ProbeArchDir Condition="'$(Platform)'!='Win32'">x64</ProbeArchDir>
     <OutDir>$(MSBuildThisFileDirectory)..\Build\$(ProbeArchDir)\$(Configuration)\GlassUIStudioUnpackaged\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)..\Cache\GlassUIStudio.Probe\$(ProbeArchDir)\$(Configuration)\</IntDir>
-    <TargetName>GlassUIStudio.Probe.$(ProbeArchDir)</TargetName>
+    <!-- Один продукт на разрядность в своём каталоге Build\<arch>: суффикс разрядности в имени не нужен. -->
+    <TargetName>GlassUIStudio.Probe</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

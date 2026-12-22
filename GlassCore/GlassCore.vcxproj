@@ -257,7 +257,9 @@
     <ClCompile Include="src\Subsystems\RootEvents.cpp" />
     <ClCompile Include="src\Hooks\RootWindowHooks.cpp" />
     <ClCompile Include="src\Hooks\RootGdiHooks.cpp" />
+    <ClCompile Include="src\Hooks\PatchPaintRuntime.cpp" />
     <ClCompile Include="src\Hooks\PatchHooks.cpp" />
+    <ClCompile Include="src\Hooks\PaintTrace.cpp" />
     <ClCompile Include="src\Subsystems\GdiHookUtils.cpp" />
     <ClCompile Include="src\Subsystems\OpaqueBitmapSource.cpp" />
     <ClCompile Include="src\Hooks\UiRibbonHooks.cpp" />
@@ -294,7 +296,9 @@
     <ClInclude Include="Include\Hooks\forms\DateTimePickerFormsNiDtbAccess.h" />
     <ClInclude Include="Include\Hooks\RootWindowHooks.h" />
     <ClInclude Include="Include\Hooks\RootGdiHooks.h" />
+    <ClInclude Include="Include\Hooks\PatchPaintRuntime.h" />
     <ClInclude Include="Include\Hooks\PatchHooks.h" />
+    <ClInclude Include="Include\Hooks\PaintTrace.h" />
     <ClInclude Include="Include\Hooks\TaskbarHooks.h" />
     <ClInclude Include="Include\Subsystems\GdiHookUtils.h" />
     <ClInclude Include="Include\Subsystems\OpaqueBitmapSource.h" />

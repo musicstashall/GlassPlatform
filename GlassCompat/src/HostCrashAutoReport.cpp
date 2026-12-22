@@ -169,16 +169,16 @@ namespace
         return out;
     }
 
-    [[nodiscard]] std::wstring ResolveGlassSettingsExePath()
+    [[nodiscard]] std::wstring ResolveInstalledGlassPath(const wchar_t* nestedRel, const wchar_t* flatName)
     {
-        auto tryRoot = [](const std::wstring& root) -> std::wstring {
+        auto tryRoot = [&](const std::wstring& root) -> std::wstring {
             const std::wstring clean = TrimTrailingSlashes(root);
             if (clean.empty())
                 return {};
-            const std::wstring nested = clean + L"\\GlassSettings\\GlassSettings.exe";
+            const std::wstring nested = clean + L"\\" + nestedRel;
             if (IsExistingFile(nested))
                 return nested;
-            const std::wstring flat = clean + L"\\GlassSettings.exe";
+            const std::wstring flat = clean + L"\\" + flatName;
             if (IsExistingFile(flat))
                 return flat;
             return {};
@@ -188,7 +188,7 @@ namespace
         HMODULE selfMod = nullptr;
         if (GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                reinterpret_cast<LPCWSTR>(&ResolveGlassSettingsExePath),
+                reinterpret_cast<LPCWSTR>(&ResolveInstalledGlassPath),
                 &selfMod) && selfMod)
         {
             wchar_t dllPath[MAX_PATH * 4]{};
@@ -229,6 +229,16 @@ namespace
         }
 
         return {};
+    }
+
+    [[nodiscard]] std::wstring ResolveGlassSettingsExePath()
+    {
+        return ResolveInstalledGlassPath(L"GlassSettings\\GlassSettings.exe", L"GlassSettings.exe");
+    }
+
+    [[nodiscard]] std::wstring ResolveGlassSettingsNativeDllPath()
+    {
+        return ResolveInstalledGlassPath(L"GlassSettings\\GlassSettings.Native.dll", L"GlassSettings.Native.dll");
     }
 
     [[nodiscard]] std::wstring ExpandEnvString(const std::wstring& raw)
@@ -539,6 +549,91 @@ namespace
         }
     }
 
+    // Сбор отчёта о падении выполняет GlassSettings.Native (бесэкранный вход
+    // через rundll32), а НЕ GlassSettings.exe: exe — UI-приложение, его запуск
+    // на каждый дамп давал всплывающие окна. Параметры — только через окружение
+    // дочернего процесса: командная строка rundll32 идёт в ANSI и Unicode-пути
+    // в ней теряются.
+    bool LaunchNativeAutoReportDetached(const std::wstring& nativeDllPath,
+        const std::wstring& dumpPath, const std::wstring& reportPath, DWORD flags) noexcept
+    {
+        if (nativeDllPath.empty() || dumpPath.empty() || reportPath.empty())
+            return false;
+
+        try
+        {
+            wchar_t sysDir[MAX_PATH]{};
+            const DWORD n = GetSystemDirectoryW(sysDir, MAX_PATH);
+            if (n == 0 || n >= MAX_PATH)
+                return false;
+            const std::wstring rundll = std::wstring(sysDir, n) + L"\\rundll32.exe";
+            if (!IsExistingFile(rundll))
+                return false;
+
+            std::vector<wchar_t> envBlock;
+            const wchar_t* srcEnv = GetEnvironmentStringsW();
+            if (srcEnv)
+            {
+                size_t len = 0;
+                while (!(srcEnv[len] == L'\0' && srcEnv[len + 1] == L'\0'))
+                    ++len;
+                len += 2;
+                envBlock.assign(srcEnv, srcEnv + (len - 1));
+            }
+            auto appendVar = [&](const std::wstring& kv) {
+                envBlock.insert(envBlock.end(), kv.begin(), kv.end());
+                envBlock.push_back(L'\0');
+            };
+            appendVar(L"GLASS_AUTOREPORT_DUMP=" + dumpPath);
+            appendVar(L"GLASS_AUTOREPORT_REPORT=" + reportPath);
+            appendVar(L"GLASS_AUTOREPORT_FLAGS=" + std::to_wstring(flags));
+            envBlock.push_back(L'\0');
+
+            std::wstring cmdLine = L"\"" + rundll + L"\" \"" + nativeDllPath +
+                L",GlassSettings_GenerateCrashReportFileRundll\"";
+            std::vector<wchar_t> mutableCmd(cmdLine.begin(), cmdLine.end());
+            mutableCmd.push_back(L'\0');
+
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_HIDE;
+
+            PROCESS_INFORMATION pi{};
+            const std::wstring workDir = ParentDirectory(nativeDllPath);
+            const BOOL ok = CreateProcessW(
+                rundll.c_str(),
+                mutableCmd.data(),
+                nullptr,
+                nullptr,
+                FALSE,
+                CREATE_NO_WINDOW | DETACHED_PROCESS,
+                envBlock.empty() ? nullptr : envBlock.data(),
+                workDir.empty() ? nullptr : workDir.c_str(),
+                &si,
+                &pi);
+            const DWORD createErr = ok ? ERROR_SUCCESS : GetLastError();
+            if (srcEnv)
+                FreeEnvironmentStringsW(const_cast<wchar_t*>(srcEnv));
+#if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
+            DebugLog(DBG_IMPORTANT,
+                     L"[GlassCompat][Host] AutoReport CreateProcess ok=%d gle=%lu rundll=%s dll=%s cmdline=%s",
+                     ok ? 1 : 0, static_cast<unsigned long>(createErr),
+                     rundll.c_str(), nativeDllPath.c_str(), mutableCmd.data());
+#endif
+            if (!ok)
+                return false;
+
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     void ScanDumpFolders(ULONGLONG nowTickMs, bool immediateFlush)
     {
         DWORD enabled = 0;
@@ -596,15 +691,15 @@ namespace
                 return;
         }
 
-        std::wstring gsExe;
-        bool gsExeChecked = false;
-        auto getGsExe = [&]() -> const std::wstring& {
-            if (!gsExeChecked)
+        std::wstring nativeDll;
+        bool nativeDllChecked = false;
+        auto getNativeDll = [&]() -> const std::wstring& {
+            if (!nativeDllChecked)
             {
-                gsExeChecked = true;
-                gsExe = ResolveGlassSettingsExePath();
+                nativeDllChecked = true;
+                nativeDll = ResolveGlassSettingsNativeDllPath();
             }
-            return gsExe;
+            return nativeDll;
         };
 
         for (const auto& folder : folders)
@@ -671,14 +766,23 @@ namespace
                 g_seenDumps.insert(key);
                 g_pendingDumps.erase(key);
 
-                const std::wstring& exe = getGsExe();
-                if (!exe.empty())
+                const std::wstring& nativeDllPath = getNativeDll();
+                if (!nativeDllPath.empty())
                 {
-                    const bool launched = LaunchGlassSettingsDetached(exe, L"--auto-report \"" + full + L"\"");
+                    // Дефолты флагов — как managed ReadCrashReportOptions при включённом Enabled.
+                    DWORD allowSym = 1, v = 0;
+                    if (ReadHkcuDword(L"CrashReportAllowSymbolDownload", v))
+                        allowSym = v;
+                    DWORD redact = 1;
+                    if (ReadHkcuDword(L"CrashReportRedactUserPaths", v))
+                        redact = v;
+                    const DWORD arFlags = (allowSym ? 1u : 0u) | (redact ? 2u : 0u);
+                    const bool launched = LaunchNativeAutoReportDetached(
+                        nativeDllPath, full, DefaultReportPathForDump(full), arFlags);
 #if defined(GLASS_ENABLE_LOGGING) && !defined(GLASS_LOG_SERVER)
                     DebugLog(
                         DBG_IMPORTANT,
-                        L"[GlassCompat][Host] Auto-report launch=%d dump=%s",
+                        L"[GlassCompat][Host] Auto-report via GlassSettings.Native launch=%d dump=%s",
                         launched ? 1 : 0,
                         full.c_str());
 #else

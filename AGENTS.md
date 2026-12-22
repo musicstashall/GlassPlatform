@@ -80,6 +80,7 @@ Cosmetic → NoticeSync.
 | GlassSettings | [GlassSettings/README.md](GlassSettings/README.md) | [WinUI](GlassSettings/docs/GlassSettings-WinUI.md), [page-pipeline](GlassSettings/docs/GlassSettings-page-pipeline.md) |
 | GlassSetup | [GlassSetup/README.md](GlassSetup/README.md) | [publishing](GlassSetup/docs/release-publish.md), [docs](GlassSetup/docs/) |
 | GlassShared | [GlassShared/README.md](GlassShared/README.md) | [gdi-alpha](GlassShared/docs/gdi-alpha.md) |
+| GlassUIStudio | [GlassUIStudio/README.md](GlassUIStudio/README.md) | — |
 | LogViewer | [LogViewer/README.md](LogViewer/README.md) | — |
 | GlassShellExt | [GlassShellExt/README.md](GlassShellExt/README.md) | — |
 

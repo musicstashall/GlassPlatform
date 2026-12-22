@@ -53,7 +53,7 @@ namespace
             g_tooltipWindows.end());
     }
 
-    [[nodiscard]] bool Tooltip_IsTracked(HWND hWnd)
+    [[nodiscard]] bool Tooltip_IsTrackedInternal(HWND hWnd)
     {
         std::lock_guard lock(g_tooltipMutex);
         return std::find(g_tooltipWindows.begin(), g_tooltipWindows.end(), hWnd) != g_tooltipWindows.end();
@@ -301,9 +301,14 @@ namespace WndCompat
             p->OnTooltipSubclassAttached(hWnd);
     }
 
+    bool Tooltip_IsTracked(HWND hWnd)
+    {
+        return Tooltip_IsTrackedInternal(hWnd);
+    }
+
     void Tooltip_Detach(HWND hWnd)
     {
-        if (!IsWindow(hWnd) || !Tooltip_IsTracked(hWnd))
+        if (!IsWindow(hWnd) || !Tooltip_IsTrackedInternal(hWnd))
             return;
 
         DWORD_PTR result = 0;

@@ -49,7 +49,6 @@ namespace WndCompat
     }
 
     static const wchar_t* kControlClassName = L"WndCompat.ControlWindow";
-    constexpr UINT kGlassPatchReloadMessage = WM_APP + 0xE10;
 
     // ============================================
     // Вперёд объявление
@@ -67,9 +66,48 @@ namespace WndCompat
 
     static LRESULT CALLBACK ControlWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
-        if (msg == kGlassPatchReloadMessage)
+        if (msg == WM_COPYDATA)
+        {
+            // Запрос состояния процесса студии («почему не действует»): вход —
+            // копия GlassProcessStateQuery в lpData, ответ — обратным WM_COPYDATA
+            // на reply-окно студии (wParam исходного сообщения). Чужие буферы
+            // через границу процесса обратно не копируются, поэтому только так.
+            const auto* copyData = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (copyData && copyData->dwData == GlassShared::kGlassCopyDataProcessState &&
+                copyData->cbData == sizeof(GlassShared::GlassProcessStateQuery) && copyData->lpData)
+            {
+                auto query = *reinterpret_cast<const GlassShared::GlassProcessStateQuery*>(copyData->lpData);
+                if (query.version == GlassShared::kGlassProcessStateVersion &&
+                    query.pid == GetCurrentProcessId())
+                {
+                    GlassPatchRegistry::FillProcessState(query);
+                    COPYDATASTRUCT reply{
+                        GlassShared::kGlassCopyDataProcessState, sizeof(query), &query };
+                    const HWND replyHwnd = reinterpret_cast<HWND>(wParam);
+                    DWORD_PTR result = 0;
+                    SendMessageTimeoutW(replyHwnd, WM_COPYDATA,
+                        reinterpret_cast<WPARAM>(hWnd), reinterpret_cast<LPARAM>(&reply),
+                        SMTO_ABORTIFHUNG, 1000, &result);
+                }
+            }
+            return TRUE;
+        }
+
+        if (msg == WM_GLASS_PATCH_RELOAD)
         {
             GlassPatchRegistry::HandleReloadMessage();
+            return 0;
+        }
+
+        if (msg == WM_GLASS_PATCH_SESSION)
+        {
+            GlassPatchRegistry::HandleSessionMessage();
+            return 0;
+        }
+
+        if (msg == WM_TIMER && wParam == kGlassPatchSessionTimerId)
+        {
+            GlassPatchRegistry::ProcessSessionHeartbeat();
             return 0;
         }
 
@@ -181,6 +219,9 @@ namespace WndCompat
             {
                 DebugLog(L"[WndCompat][Core] Control window created: 0x%p",
                     g_controlWindow);
+                // Heartbeat PatchSession запускается НЕ здесь, а при открытии
+                // сессии студии (GlassPatchRegistry::OpenSessionView): иначе
+                // таймер на 500 мс тикает в КАЖДОМ процессе платформы вечно.
             }
         }
     }
@@ -411,15 +452,19 @@ namespace WndCompat
 
         InstallGuiMessageHook(tid);
 
+        // Control-окно и снапшот патчей — ДО первого скана окон в
+        // WinEventHook_Initialize: иначе уже открытые окна классифицируются
+        // без загруженных патчей, а watcher постит WM_GLASS_PATCH_RELOAD
+        // в несуществующее окно.
+        Internal::EnsureControlWindow();
+        GlassPatchRegistry::Initialize();
+
         // mode передаётся в WinEventHook — там определяет поведение WinEventProc.
         // Всегда: иначе HandleWinEvent навешивает субклассы, а Shutdown early-return без Detach.
         if (!WinEventHook_Initialize(mode))
         {
             DebugLog(L"[WndCompat][ERROR] WinEventHook_Initialize failed");
         }
-
-        Internal::EnsureControlWindow();
-        GlassPatchRegistry::Initialize();
 
         DebugLog(L"[WndCompat][Core] Initialize: END");
     }

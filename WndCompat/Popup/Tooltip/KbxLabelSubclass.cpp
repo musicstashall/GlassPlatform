@@ -28,7 +28,7 @@ namespace
             g_kbxWindows.end());
     }
 
-    [[nodiscard]] bool KbxLabel_IsTracked(HWND hWnd)
+    [[nodiscard]] bool KbxLabel_IsTrackedInternal(HWND hWnd)
     {
         std::lock_guard lock(g_kbxMutex);
         return std::find(g_kbxWindows.begin(), g_kbxWindows.end(), hWnd) != g_kbxWindows.end();
@@ -156,9 +156,14 @@ namespace WndCompat
             p->OnKbxLabelSubclassAttached(hWnd);
     }
 
+    bool KbxLabel_IsTracked(HWND hWnd)
+    {
+        return KbxLabel_IsTrackedInternal(hWnd);
+    }
+
     void KbxLabel_Detach(HWND hWnd)
     {
-        if (!IsWindow(hWnd) || !KbxLabel_IsTracked(hWnd))
+        if (!IsWindow(hWnd) || !KbxLabel_IsTrackedInternal(hWnd))
             return;
 
         DWORD_PTR result = 0;

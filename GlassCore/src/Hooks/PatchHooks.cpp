@@ -3,9 +3,11 @@
 #include <Hooks/PatchHooks.h>
 
 #include <GlassPatch.h>
+#include <GlassPatchMatch.h>
 #include <DebugLog.h>
 #include <Module/ModuleHandler.h>
 #include <Hooks/RootGdiHooks.h>
+#include <Hooks/PaintTrace.h>
 
 #include <algorithm>
 #include <array>
@@ -74,6 +76,8 @@ namespace GlassCore::PatchHooks
             size_t ohk = 0;
             GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
             GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
+            bool alphaText = false;
+            GlassShared::GlassPatchHookConditions conditions;
         };
 
         std::mutex g_snapshotMutex;
@@ -330,17 +334,10 @@ namespace GlassCore::PatchHooks
             e.hooks = rule.hooks;
             e.patchId = doc.id;
             e.ruleIndex = ruleIndex;
-            e.score = global ? 0 : 1000;
-            if (temp)
-                e.score += 300;
-            e.score += e.prefix ? 40 : 100;
-            if (!e.parentLower.empty()) e.score += 10;
-            if (e.hasPopup) e.score += 10;
-            if (e.hasMask) e.score += 5;
-            if (!e.arch.empty()) e.score += 2;
-            if (!e.productLower.empty()) e.score += 2;
-            if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
-            if (!e.shaLower.empty()) e.score += 4;
+            e.score = GlassShared::GlassPatchRuleScore(
+                global, temp, e.prefix, !e.parentLower.empty(), e.hasPopup, e.hasMask,
+                !e.arch.empty(), !e.productLower.empty(),
+                e.versionMin.valid || e.versionMax.valid, !e.shaLower.empty());
         }
 
         void LoadFile(const std::wstring& path, bool temp, Snapshot& snapshot)
@@ -438,40 +435,28 @@ namespace GlassCore::PatchHooks
                 if (!e.shaLower.empty() && !Ci(e.shaLower, info.sha256Lower))
                     return false;
             }
-            if (rawClass.size() < e.clsLower.size())
-                return false;
-            if (e.prefix)
-            {
-                if (_wcsnicmp(rawClass.c_str(), e.clsLower.c_str(), e.clsLower.size()) != 0)
-                    return false;
-            }
-            else if (!Ci(rawClass, e.clsLower))
-            {
-                return false;
-            }
+            // Единая семантика правило↔окно — GlassShared (этап 3); popup
+            // теперь считается как в WndCompat (владелец/GA_ROOT/#32768).
+            GlassShared::GlassPatchMatchFacts facts;
+            facts.rawClassLower = rawClass;
+            wchar_t parentBuf[128]{};
+            std::wstring parentLower;
             if (!e.parentLower.empty())
             {
                 HWND parent = GetParent(hwnd);
-                if (!parent)
-                    return false;
-                wchar_t pcls[128]{};
-                if (!GetClassNameW(parent, pcls, 128) || !Ci(e.parentLower, Lower(pcls)))
-                    return false;
+                if (parent && GetClassNameW(parent, parentBuf, 128))
+                {
+                    facts.hasParent = true;
+                    parentLower = Lower(parentBuf);
+                    facts.parentClassLower = parentLower;
+                }
             }
-            if (e.hasPopup)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                const bool popup = (style & WS_CHILD) == 0 && GetAncestor(hwnd, GA_ROOT) != hwnd;
-                if (popup != e.popup)
-                    return false;
-            }
-            if (e.hasMask)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                if ((style & e.mask) != e.mask)
-                    return false;
-            }
-            return true;
+            facts.style = e.hasMask ? static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE)) : 0;
+            facts.isPopup = e.hasPopup && GlassShared::GlassPatchIsPopupWindow(hwnd);
+            return GlassShared::GlassPatchWindowMatches(
+                e.prefix ? GlassShared::GlassPatchClassMatch::Prefix : GlassShared::GlassPatchClassMatch::Exact,
+                e.clsLower, e.parentLower,
+                e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
         bool MapApi(std::wstring_view api, size_t& ohk, GlassShared::GlassPatchHookRole& role,
@@ -515,10 +500,26 @@ namespace GlassCore::PatchHooks
                 role = GlassShared::GlassPatchHookRole::Text;
                 return true;
             }
+            // GradientFill живёт в msimg32; патчи могут ссылаться и как gdi32! —
+            // оба имени ведут в один слот (этап 4: gdi32=msimg32).
+            if (Ci(api, L"msimg32!GradientFill") || Ci(api, L"gdi32!GradientFill"))
+            {
+                ohk = GlassCore::Root::OHK_GRADIENTFILL;
+                role = GlassShared::GlassPatchHookRole::Background;
+                return true;
+            }
             if (Ci(api, L"uxtheme!DrawThemeTextEx"))
             {
                 ohk = GlassCore::Root::OHK_DELPHI_DRAWTHEMETEXTEX;
                 role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            if (Ci(api, L"uxtheme!DrawThemeBackground"))
+            {
+                // Слот общий с DelphiGridTheme (Root_MyDelphiGridTheme):
+                // патчевая ветка там обрабатывает режимы opaqueBlack/alphaBrush.
+                ohk = GlassCore::Root::OHK_DELPHI_GRID_THEME;
+                role = GlassShared::GlassPatchHookRole::Background;
                 return true;
             }
             return false;
@@ -526,7 +527,10 @@ namespace GlassCore::PatchHooks
 
         void* ResolveCallerModule(const GlassShared::GlassPatchCaller& caller)
         {
-            if (caller.match != GlassShared::GlassPatchCallerMatch::Direct)
+            // direct и stack на этапе разрешения дают одинаковый IAT-скоуп по модулю;
+            // проверка глубины стека в момент вызова — будущая работа тел хуков.
+            if (caller.match != GlassShared::GlassPatchCallerMatch::Direct &&
+                caller.match != GlassShared::GlassPatchCallerMatch::Stack)
                 return nullptr;
             if (Ci(caller.module, EntryExeLower()))
                 return GlassCore::ModuleHandler::g_entryPointModule;
@@ -537,6 +541,206 @@ namespace GlassCore::PatchHooks
         }
     }
 
+        // Preview-entry из документа сессии: зеркало AddRule, но правило с пустыми
+        // hooks (Auto) тоже entry — оно должно выигрывать у файловых правил.
+        void BuildPreviewEntry(const GlassShared::GlassPatchDocument& doc, size_t ruleIndex, RuleEntry& e)
+        {
+            const auto& rule = doc.rules[ruleIndex];
+            const bool global = doc.scope == GlassShared::GlassPatchScope::All;
+            e.global = global;
+            e.temp = true;
+            e.exeLower = global ? L"" : Lower(doc.process.exe);
+            e.arch = Lower(doc.process.arch);
+            if (e.arch == L"any")
+                e.arch.clear();
+            e.productLower = Lower(doc.process.product);
+            e.versionMin = ParseVersion(doc.process.versionMin);
+            e.versionMax = ParseVersion(doc.process.versionMax);
+            e.shaLower = Lower(doc.process.sha256);
+            e.clsLower = Lower(rule.match.cls);
+            e.prefix = rule.match.classMatch == GlassShared::GlassPatchClassMatch::Prefix;
+            e.parentLower = Lower(rule.match.parentClass);
+            e.hasPopup = rule.match.hasPopup;
+            e.popup = rule.match.popup;
+            e.hasMask = rule.match.hasStyleMask;
+            e.mask = rule.match.styleMask;
+            e.hooks = rule.hooks;
+            e.patchId = doc.id;
+            e.ruleIndex = ruleIndex;
+            e.score = GlassShared::GlassPatchRuleScore(
+                global, true, e.prefix, !e.parentLower.empty(), e.hasPopup, e.hasMask,
+                !e.arch.empty(), !e.productLower.empty(),
+                e.versionMin.valid || e.versionMax.valid, !e.shaLower.empty());
+        }
+
+        // Преобразование hooks выбранного правила в ResolvedHook (общий путь
+        // файлового снапшота и PatchSession preview).
+        bool BuildResolvedHooks(const RuleEntry& best, HWND hwnd, std::vector<ResolvedHook>& out)
+        {
+            bool anyUsed = false;
+            for (const auto& hook : best.hooks)
+            {
+                size_t ohk = 0;
+                GlassShared::GlassPatchHookRole role{};
+                bool paint = true, dc = true;
+                if (!MapApi(hook.api, ohk, role, paint, dc))
+                    continue;
+                if (role != hook.role)
+                    continue;
+                void* mod = ResolveCallerModule(hook.caller);
+                if (!mod)
+                {
+                    DebugLog(DBG_WARNING,
+                             L"[GlassCore][Patch][Hooks] caller module \"%s\" not loaded for api %s hwnd=0x%p",
+                             hook.caller.module.c_str(), hook.api.c_str(), hwnd);
+                    continue;
+                }
+                ResolvedHook rh;
+                rh.module = mod;
+                rh.ohk = ohk;
+                rh.paint = paint;
+                rh.dc = dc;
+                rh.role = role;
+                rh.mode = hook.mode;
+                rh.api = hook.api;
+                rh.alphaText = hook.alphaText;
+                rh.conditions = hook.conditions;
+                bool duplicate = false;
+                for (const auto& existing : out)
+                {
+                    if (existing.module == rh.module && existing.ohk == rh.ohk && existing.role == rh.role)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate)
+                {
+                    out.push_back(std::move(rh));
+                    anyUsed = true;
+                }
+            }
+            return anyUsed;
+        }
+
+        // PatchSession preview (этап 2): документ из секции студии. Кэш по содержимому:
+        // перепарсивание только при изменении JSON. Возвращает true, если preview
+        // применим к окну (matchedSrc) — тогда он выигрывает у файловых правил,
+        // даже если hooks пусты (Auto: работает только классификация платформы).
+        bool ResolvePreviewHooks(HWND hwnd, std::vector<ResolvedHook>& out, bool& matched)
+        {
+            matched = false;
+            // Источник предпросмотра — принятое WndCompat состояние
+            // (WndCompat_TryGetAcceptedPreview), НЕ секция студии: секция —
+            // только транспорт команды; после отката/таймаута принятое
+            // состояние очищено реестром, и GlassCore не применит старое.
+            using PfnGetAcceptedPreview = BOOL(WINAPI*)(HWND, char*, DWORD, DWORD*);
+            static HMODULE s_compat = GetModuleHandleW(L"WndCompat.dll");
+            static PfnGetAcceptedPreview s_getAccepted = s_compat
+                ? reinterpret_cast<PfnGetAcceptedPreview>(
+                      GetProcAddress(s_compat, "WndCompat_TryGetAcceptedPreview"))
+                : nullptr;
+            if (!s_getAccepted)
+                return false;
+
+            thread_local std::string s_jsonBuffer;
+            DWORD required = 0;
+            (void)s_getAccepted(hwnd, nullptr, 0, &required); // FALSE + required (размер)
+            if (required == 0)
+                return false; // принятого превью для окна нет
+            s_jsonBuffer.resize(required);
+            if (!s_getAccepted(hwnd, s_jsonBuffer.data(),
+                               static_cast<DWORD>(s_jsonBuffer.size()), &required))
+                return false;
+            if (s_jsonBuffer.empty())
+                return false;
+
+            static std::mutex s_previewMutex;
+            static std::string s_previewJson;
+            static GlassShared::GlassPatchDocument s_previewDoc;
+            static bool s_previewValid = false;
+            static ULONGLONG s_previewTick = 0;
+
+            std::string json = s_jsonBuffer;
+            GlassShared::GlassPatchDocument doc;
+            {
+                std::lock_guard lock(s_previewMutex);
+                if (s_previewValid && s_previewJson == json)
+                {
+                    doc = s_previewDoc;
+                }
+                else
+                {
+                    std::wstring error;
+                    if (!GlassShared::ParseGlassPatchJson(json, doc, &error))
+                    {
+                        // Битый JSON preview — файловые правила не блокируем.
+                        s_previewJson = json;
+                        s_previewValid = false;
+                        return false;
+                    }
+                    s_previewJson = json;
+                    s_previewDoc = doc;
+                    s_previewValid = true;
+                    s_previewTick = GetTickCount64();
+                }
+            }
+
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (!pid)
+                return false;
+            wchar_t clsBuf[256]{};
+            if (!GetClassNameW(hwnd, clsBuf, 256))
+                return false;
+            const std::wstring rawClass = Lower(clsBuf);
+            const ProcessInfo info = LookupInfo(pid, /*needSha*/ true);
+            const wchar_t* arch = ThisArch();
+
+            std::vector<RuleEntry> entries;
+            entries.reserve(doc.rules.size());
+            for (size_t i = 0; i < doc.rules.size(); ++i)
+            {
+                RuleEntry e;
+                BuildPreviewEntry(doc, i, e);
+                entries.push_back(std::move(e));
+            }
+
+            int bestScore = -1;
+            bool ambiguous = false;
+            size_t bestIndex = 0;
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                if (!Matches(entries[i], info, arch, rawClass, hwnd))
+                    continue;
+                if (entries[i].score > bestScore)
+                {
+                    bestScore = entries[i].score;
+                    bestIndex = i;
+                    ambiguous = false;
+                }
+                else if (entries[i].score == bestScore)
+                {
+                    ambiguous = true;
+                }
+            }
+            if (bestScore < 0)
+                return false;
+
+            matched = true;
+            if (ambiguous)
+                return false;
+            const bool used = BuildResolvedHooks(entries[bestIndex], hwnd, out);
+            if (used)
+            {
+                DebugLog(DBG_IMPORTANT,
+                         L"[GlassCore][Patch][Hooks] session preview id=%s rule=%zu hooks=%zu hwnd=0x%p class=%s",
+                         entries[bestIndex].patchId.c_str(), entries[bestIndex].ruleIndex,
+                         out.size(), hwnd, clsBuf);
+            }
+            return used;
+        }
+
     bool ResolveHooks(HWND hwnd, std::vector<ResolvedHook>& out) noexcept
     {
         out.clear();
@@ -544,6 +748,13 @@ namespace GlassCore::PatchHooks
             return false;
         try
         {
+            // PatchSession preview студии — высший приоритет (выше файлового снапшота).
+            {
+                bool previewMatched = false;
+                if (ResolvePreviewHooks(hwnd, out, previewMatched) || previewMatched)
+                    return !out.empty();
+            }
+
             RefreshSnapshotIfNeeded();
             Snapshot snapshot;
             {
@@ -588,47 +799,7 @@ namespace GlassCore::PatchHooks
                 return false;
 
             const RuleEntry& best = snapshot.rules[bestIndex];
-            bool anyUsed = false;
-            for (const auto& hook : best.hooks)
-            {
-                size_t ohk = 0;
-                GlassShared::GlassPatchHookRole role{};
-                bool paint = true, dc = true;
-                if (!MapApi(hook.api, ohk, role, paint, dc))
-                    continue;
-                if (role != hook.role)
-                    continue;
-                void* mod = ResolveCallerModule(hook.caller);
-                if (!mod)
-                {
-                    DebugLog(DBG_WARNING,
-                             L"[GlassCore][Patch][Hooks] caller module \"%s\" not loaded for api %s hwnd=0x%p",
-                             hook.caller.module.c_str(), hook.api.c_str(), hwnd);
-                    continue;
-                }
-                ResolvedHook rh;
-                rh.module = mod;
-                rh.ohk = ohk;
-                rh.paint = paint;
-                rh.dc = dc;
-                rh.role = role;
-                rh.mode = hook.mode;
-                rh.api = hook.api;
-                bool duplicate = false;
-                for (const auto& existing : out)
-                {
-                    if (existing.module == rh.module && existing.ohk == rh.ohk && existing.role == rh.role)
-                    {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate)
-                {
-                    out.push_back(std::move(rh));
-                    anyUsed = true;
-                }
-            }
+            const bool anyUsed = BuildResolvedHooks(best, hwnd, out);
             if (anyUsed)
             {
                 DebugLog(DBG_IMPORTANT,
@@ -651,7 +822,7 @@ namespace GlassCore::PatchHooks
         std::vector<ActiveHook> active;
         active.reserve(hooks.size());
         for (const auto& h : hooks)
-            active.push_back({ h.ohk, h.role, h.mode });
+            active.push_back({ h.ohk, h.role, h.mode, h.alphaText, h.conditions });
         AcquireSRWLockExclusive(&g_activeLock);
         g_active[hwnd] = std::move(active);
         ReleaseSRWLockExclusive(&g_activeLock);
@@ -702,6 +873,30 @@ namespace GlassCore::PatchHooks
                 if (h.ohk == ohk)
                 {
                     mode = h.mode;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&g_activeLock);
+        return found;
+    }
+
+    bool GetActiveHookInfo(HWND hwnd, size_t ohk, HookRuntimeInfo& out) noexcept
+    {
+        if (!hwnd)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&g_activeLock);
+        const auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            for (const auto& h : it->second)
+            {
+                if (h.ohk == ohk)
+                {
+                    out.alphaText = h.alphaText;
+                    out.conditions = h.conditions;
                     found = true;
                     break;
                 }

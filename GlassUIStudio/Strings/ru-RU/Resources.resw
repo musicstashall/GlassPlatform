@@ -8,6 +8,17 @@
   <data name="Language_Label" xml:space="preserve"><value>Язык</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>Цель не выбрана</value></data>
   <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Наведение/Взаимодействие · Esc — отмена</value></data>
+  <data name="Verify_Title" xml:space="preserve"><value>Подтверждение проверки</value></data>
+  <data name="Verify_AskAfterPreview" xml:space="preserve"><value>Предпросмотр был применён к цели. Подтверждаете, что результат соответствует ожидаемому? Тогда патч будет помечен как verified.</value></data>
+  <data name="Verify_AskNoPreview" xml:space="preserve"><value>Успешного предпросмотра для этого документа ещё не было. Запустите Auto preview или Test (temp) перед принятием — либо примите патч без отметки verified.</value></data>
+  <data name="Verify_Confirm" xml:space="preserve"><value>Подтвердить: работает</value></data>
+  <data name="Verify_AcceptUnverified" xml:space="preserve"><value>Принять без verified</value></data>
+  <data name="Dlg_Cancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Btn_PatchMenu" xml:space="preserve"><value>Патч ▾</value></data>
+  <data name="Btn_InspectorToggle" xml:space="preserve"><value>Инспектор</value></data>
+  <data name="Tree_FilterHint" xml:space="preserve"><value>Фильтр дерева: класс или заголовок</value></data>
+  <data name="Scope_AllWords" xml:space="preserve"><value>Область действия: все приложения. Патч применится к любому процессу, где совпал класс окна.</value></data>
+  <data name="Scope_ProcessWordsFormat" xml:space="preserve"><value>Область действия: только {0} ({1}). В других приложениях патч не действует.</value></data>
   <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
   <data name="Btn_CancelProbe" xml:space="preserve"><value>Отменить Probe</value></data>
   <data name="Btn_InteractMode" xml:space="preserve"><value>Взаимодействие</value></data>
@@ -18,7 +29,22 @@
   <data name="Inspector_Undo" xml:space="preserve"><value>Отменено</value></data>
   <data name="Inspector_Redo" xml:space="preserve"><value>Повторено</value></data>
   <data name="Status_AutoPreviewAppliedFormat" xml:space="preserve"><value>Авто-предпросмотр применён через {0}. Для этого HWND активен штатный путь; оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_AutoPreviewTempOnlyFormat" xml:space="preserve">
+    <value>Сессия недоступна ({0}); записан только temp-файл {1}. Если платформа ещё подключается к процессу — подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
+  </data>
+  <data name="Status_AutoSessionPreviewFormat" xml:space="preserve"><value>Авто-предпросмотр применён через PatchSession (pid {0}): временная классификация только для этого HWND, трасса пишется в кольцо сессии. Оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_PreviewConnectedFormat" xml:space="preserve"><value>Предпросмотр подключён: платформа применила к окну kind {0}.</value></data>
+  <data name="Status_PreviewConnected" xml:space="preserve"><value>Предпросмотр подключён (kind не помечен маркером, но запись подключения есть).</value></data>
+  <data name="Status_PreviewRequiresRestart" xml:space="preserve"><value>Предпросмотр НЕ применён: у прежнего вида этого окна нет полного detach — перезапустите приложение.</value></data>
+  <data name="Status_PreviewNotAttached" xml:space="preserve"><value>Предпросмотр НЕ применён: платформа не подключила это окно (см. «Почему не действует»).</value></data>
+  <data name="Status_AutoManualKept" xml:space="preserve"><value>Ручное правило сохранено: Auto-превью отменено.</value></data>
+  <data name="Status_SessionPreviewCleared" xml:space="preserve"><value>Session-предпросмотр снят: окно возвращено к обычной классификации.</value></data>
   <data name="AutoVerdict_Worked" xml:space="preserve"><value>сработал (эвристика: все группы вызовов поддерживаются)</value></data>
+  <data name="AutoVerdict_Buffered" xml:space="preserve"><value>вероятно GDI+/Direct2D/буфер: тематизированного рисования нет, только блиты готового bitmap</value></data>
+  <data name="Auto_HintManualKind" xml:space="preserve"><value>Тип элемента уже классифицирован — используй «Вручную»: выбери хуки в трассе и нажми «Применить правило».</value></data>
+  <data name="Auto_ConfirmReplaceTitle" xml:space="preserve"><value>Заменить ручное правило?</value></data>
+  <data name="Auto_ConfirmReplaceText" xml:space="preserve"><value>Найдено ручное правило с хуками под этот элемент. Auto-превью заменит его пустыми hooks. Продолжить?</value></data>
+  <data name="Auto_ConfirmReplacePrimary" xml:space="preserve"><value>Заменить</value></data>
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>частично (часть вызовов вне каталога патча)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>нет патчуемых вызовов (вероятно GDI+/Direct2D/буфер)</value></data>
   <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Вердикт авто: {0} — групп вызовов {1}, патчуемых {2}, вне каталога {3}.</value></data>
@@ -44,10 +70,39 @@
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0}. Отметь хуки, которые нужно включить в патч.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
+  <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Сессионная трасса платформы пуста: окно не перерисовалось или цель недоступна. Список трасс не изменён.</value></data>
+  <data name="Trace_ReasonDisabled" xml:space="preserve"><value>Трасса включена, но цель не задана.</value></data>
+  <data name="Trace_ReasonHwnd" xml:space="preserve"><value>Вызовы принадлежат другим окнам (целевой HWND не совпадает).</value></data>
+  <data name="Trace_ReasonThread" xml:space="preserve"><value>Отрисовка идёт в другом потоке.</value></data>
+  <data name="Trace_ReasonDcOwner" xml:space="preserve"><value>DC не связаны с paint-сессией цели.</value></data>
+  <data name="Trace_ReasonReentry" xml:space="preserve"><value>Запись трассы отклонена как реентерабельная.</value></data>
+  <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
+  <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
+  <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
+  <data name="Trace_SessionAll" xml:space="preserve"><value>Все сессии</value></data>
+  <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
+  <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
+  <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
+  <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
+  <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>
+  <data name="Trace_CondFill" xml:space="preserve"><value>Заливка:</value></data>
+  <data name="Trace_CondClip" xml:space="preserve"><value>Сдвиг clip:</value></data>
+  <data name="Trace_CondGlyph" xml:space="preserve"><value>Glyph: текст окна</value></data>
+  <data name="Trace_CondPart" xml:space="preserve"><value>Part:</value></data>
+  <data name="Trace_CondState" xml:space="preserve"><value>State:</value></data>
+  <data name="Trace_RoleText" xml:space="preserve"><value>Текст</value></data>
+  <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
+  <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
+  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} ({1}) · вызовов: {2}</value></data>
+  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe-трасса (без paint-сессий)</value></data>
+  <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>
   <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Цель {0} имеет разрядность {1}, а эта студия — {2}. Анализировать можно только {2}-приложения; курсор Probe показывает знак запрета.</value></data>
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · только трасса, IAT-хука пока нет</value></data>
+  <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
+  <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
+  <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
   <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или Ctrl+Alt+Shift+P</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>
@@ -173,4 +228,47 @@
   <data name="Inspector_ProfileHint" xml:space="preserve"><value>Профиль заменяет классовые Root-хуки отрисовки для совпавшего HWND в GlassCore. Пусто — встроенный путь; API-хуки ниже используются только без профиля.</value></data>
   <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Профиль:</value></data>
   <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Правило применено: {0} → {1}/{2}, профиль {3}. Сохрани и включи для активации.</value></data>
+  <data name="Why_NotAttachedFormat" xml:space="preserve"><value>Платформа не подключена к процессу {0}: патч не применяется. Включите Full для процесса и перезапустите приложение.</value></data>
+  <data name="Why_InBlockListFormat" xml:space="preserve"><value>Процесс {0} в BlockList платформы: внедрение запрещено, патч не применяется.</value></data>
+  <data name="Why_HardBlockedFormat" xml:space="preserve"><value>Класс {0} жёстко заблокирован классификатором — патч примениться не может (только отчёт).</value></data>
+  <data name="Why_ConflictFormat" xml:space="preserve"><value>Конфликт правил для класса {1}: патч «{0}» даёт то же совпадение с другим результатом. Покажите правило и устраните дубль.</value></data>
+  <data name="Why_ElevatedFormat" xml:space="preserve"><value>Процесс {0} повышен, а студия — нет: платформа не может управлять им отсюда. Перезапустите студию от администратора.</value></data>
+  <data name="Why_NotFullFormat" xml:space="preserve"><value>Процесс {0} работает в режиме {1}, а не Full: постоянные контролы патчем не подключаются. Включите Full и перезапустите приложение.</value></data>
+  <data name="Why_PreviewPopupOnlyFormat" xml:space="preserve"><value>Предпросмотр (temp) для {0} работает и в PopupOnly; постоянный патч требует Full — включите Full для процесса.</value></data>
+  <data name="Why_ArchMismatch" xml:space="preserve"><value>Разрядность студии не совпадает с процессом: выберите окно студией той же разрядности.</value></data>
+  <data name="Why_ModeForbidden" xml:space="preserve"><value>Forbidden</value></data>
+  <data name="Why_ModePopupOnly" xml:space="preserve"><value>PopupOnly</value></data>
+  <data name="Why_ModeFull" xml:space="preserve"><value>Full</value></data>
+  <data name="Why_BtnEnableFull" xml:space="preserve"><value>Включить Full для процесса</value></data>
+  <data name="Why_BtnShowConflict" xml:space="preserve"><value>Показать конфликтное правило</value></data>
+  <data name="Why_EnabledFullRestartFormat" xml:space="preserve"><value>Full включён для {0} в AttachList. Перезапустите приложение, чтобы платформа подключилась в Full.</value></data>
+  <data name="Why_EnableFullFailedFormat" xml:space="preserve"><value>Не удалось записать AttachList для {0}: {1}</value></data>
+  <data name="Why_ConflictShownFormat" xml:space="preserve"><value>Конфликтующий патч: {0} (выбран в библиотеке, если есть локально).</value></data>
+  <data name="Btn_StartPlatformFormat" xml:space="preserve">
+    <value>Запустить платформу ({0})</value>
+  </data>
+  <data name="Btn_StopPlatformFormat" xml:space="preserve">
+    <value>Остановить платформу ({0})</value>
+  </data>
+  <data name="Platform_StartingFormat" xml:space="preserve">
+    <value>Запуск платформы ({0})…</value>
+  </data>
+  <data name="Platform_StoppingFormat" xml:space="preserve">
+    <value>Остановка платформы ({0})…</value>
+  </data>
+  <data name="Platform_StopFailed" xml:space="preserve">
+    <value>Не удалось остановить платформу</value>
+  </data>
+  <data name="Platform_Stopped" xml:space="preserve">
+    <value>Платформа остановлена</value>
+  </data>
+  <data name="Platform_StartFailed" xml:space="preserve">
+    <value>Не удалось запустить платформу: GlassCompat.dll не найден рядом со студией или в установленной платформе.</value>
+  </data>
+  <data name="Platform_ConnectedFormat" xml:space="preserve">
+    <value>Платформа запущена и подключена к процессу {0}. Нажмите «Авто-предпросмотр».</value>
+  </data>
+  <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
+    <value>Платформа запущена, но к процессу {0} пока не подключилась. Подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
+  </data>
 </root>

@@ -13,6 +13,7 @@
 #include <GlassBackdropMark.h>
 #include <CoolBarEventProvider.h>
 #include <WndCompat.h>
+#include <Tracker/GlassPatchRegistry.h>
 #include <wil.h>
 
 namespace
@@ -114,7 +115,9 @@ namespace WndCompat
 
     void CoolBar_Attach(HWND hWnd)
     {
-        if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
+        // Temp-предпросмотр студии разрешён и в PopupOnly (как в CREATE-диспетчере).
+        if (WinEventHook_GetMode() != Shared::InjectionMode::Full &&
+            !GlassPatchRegistry::IsTempPreviewFor(hWnd))
             return;
         if (!IsWindow(hWnd))
             return;
