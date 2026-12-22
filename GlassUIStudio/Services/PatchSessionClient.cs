@@ -117,6 +117,18 @@ public sealed class PatchSessionClient : IDisposable
             throw new InvalidOperationException(
                 $"MapViewOfFile(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
         }
+        try
+        {
+            var vq = NativeMethods.VirtualQuery(_view, out var mbi,
+                (UIntPtr)Marshal.SizeOf<NativeMethods.MEMORY_BASIC_INFORMATION>());
+            Breadcrumb($"ctor vq ret={vq} base=0x{mbi.BaseAddress.ToInt64():X} " +
+                       $"alloc=0x{mbi.AllocationBase.ToInt64():X} region={mbi.RegionSize} " +
+                       $"state=0x{mbi.State:X} protect=0x{mbi.Protect:X} type=0x{mbi.Type:X}");
+        }
+        catch (Exception ex)
+        {
+            Breadcrumb("ctor vq failed: " + ex.Message);
+        }
         WriteInt32(OffVersion, (int)Version);
         Breadcrumb("ctor wrote version");
         WriteInt32(OffTargetPid, (int)targetPid);
@@ -395,17 +407,30 @@ public sealed class PatchSessionClient : IDisposable
         }
     }
 
-    // Чтение/запись секции — через Marshal.Copy, а не Marshal.WriteInt32/64:
-    // первые оказались недоступны/падающие на x86 Auto preview (AV в CoreLib на
-    // первом вызове из конструктора), тогда как Marshal.Copy в этом же процессе
-    // успешно работает в захвате BMP. Раскладка little-endian (Windows x86/x64).
+    // Запись в секцию — через RtlMoveMemory (pinned-буфер): и Marshal.WriteInt32/64,
+    // и Marshal.Copy(byte[] -> IntPtr) падают AV на первой записи конструктора сессии
+    // на x86 (крошки обрываются между "ctor view" и "ctor wrote version"), хотя
+    // MapViewOfFile возвращает ненулевой адрес. Чтение (IntPtr -> byte[]) при этом
+    // работает (захват BMP). Раскладка little-endian (Windows x86/x64).
     private int ReadInt32(int offset) => ReadInt32At(IntPtr.Add(_view, offset));
 
-    private void WriteInt32(int offset, int value) =>
-        Marshal.Copy(BitConverter.GetBytes(value), 0, IntPtr.Add(_view, offset), 4);
+    private void WriteInt32(int offset, int value) => WriteBytes(offset, BitConverter.GetBytes(value));
 
-    private void WriteInt64(int offset, long value) =>
-        Marshal.Copy(BitConverter.GetBytes(value), 0, IntPtr.Add(_view, offset), 8);
+    private void WriteInt64(int offset, long value) => WriteBytes(offset, BitConverter.GetBytes(value));
+
+    private void WriteBytes(int offset, byte[] bytes)
+    {
+        var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        try
+        {
+            NativeMethods.CopyMemory(IntPtr.Add(_view, offset), pin.AddrOfPinnedObject(),
+                (UIntPtr)bytes.Length);
+        }
+        finally
+        {
+            pin.Free();
+        }
+    }
 
     private static int ReadInt32At(IntPtr addr)
     {
