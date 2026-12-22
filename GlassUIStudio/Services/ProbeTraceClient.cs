@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
+using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
 
@@ -17,17 +18,82 @@ public sealed record TraceRawEntry(
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
-    uint SessionId, bool HandledByPlatform);
+    uint SessionId, bool HandledByPlatform, string Caller = "");
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
     private bool _selected;
+    private bool _alphaText;
+    private string? _mode;
 
     public string Api { get; set; } = "";
     public string Caller { get; set; } = "";
     public int Count { get; set; }
     public string Sample { get; set; } = "";
-    public string? Mode { get; set; }
+
+    // Режимы фона (BWM): заливать чёрным / тем же цветом с альфой.
+    public static IReadOnlyList<string> BackgroundModes { get; } = ["opaqueBlack", "alphaBrush"];
+
+    public string? Mode
+    {
+        get => _mode;
+        set
+        {
+            if (_mode == value)
+                return;
+            _mode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Detail));
+        }
+    }
+
+    // Заголовок paint-сессии в списке (не строка вызова): группировка зеркалит
+    // платформенный PaintDispatcher (сессия BeginPaint/GetDC -> хуки -> тела).
+    public bool IsSessionHeader { get; set; }
+    public string HeaderText { get; set; } = "";
+
+    // Цвет первого вызова группы (сессионная трасса, поле color записи):
+    // для фоновых API — цвет заливаемого квадрата/фигуры.
+    public uint ColorValue { get; set; }
+    public bool HasColor => ColorValue != 0;
+    public Brush? SwatchBrush => HasColor
+        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255,
+            (byte)ColorValue, (byte)(ColorValue >> 8), (byte)(ColorValue >> 16)))
+        : null;
+
+    public string RoleText => IsSessionHeader
+        ? ""
+        : StudioResources.Get(IsBackground ? "Trace_RoleBackground" : "Trace_RoleText");
+
+    public bool SupportsAlphaText => GlassPatchCatalog.FindHook(Api)?.AlphaText == true;
+    public bool ShowAlphaToggle => !IsSessionHeader && Supported && !IsBackground && SupportsAlphaText;
+
+    public bool AlphaText
+    {
+        get => _alphaText;
+        set
+        {
+            if (_alphaText == value)
+                return;
+            _alphaText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Detail));
+        }
+    }
+
+    // Условия перехвата (BWM-пресет по API), действуют при AlphaText.
+    private GlassPatchHookConditions? _conditions;
+    public GlassPatchHookConditions? Conditions
+    {
+        get => _conditions;
+        set
+        {
+            if (ReferenceEquals(_conditions, value))
+                return;
+            _conditions = value;
+            OnPropertyChanged(nameof(Detail));
+        }
+    }
     public bool Supported { get; set; } = true;
     public bool HandledByPlatform { get; set; }
     public bool IsService { get; set; }
@@ -64,9 +130,31 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     {
         get
         {
+            if (IsSessionHeader)
+                return HeaderText;
             var text = IsBackground
                 ? $"{Caller} ×{Count} [{Mode ?? "opaqueBlack"}] · {Sample}"
                 : $"{Caller} ×{Count} · {Sample}";
+            if (!IsBackground && AlphaText)
+            {
+                text += " [alphaText]";
+                if (Conditions is { } c)
+                {
+                    var parts = new List<string>();
+                    if (c.ForbidFlag is { } ff && ff != 0)
+                        parts.Add($"forbid=0x{ff:X}");
+                    if (c.RequireFlag is { } rf && rf != 0)
+                        parts.Add($"require=0x{rf:X}");
+                    if (!string.IsNullOrWhiteSpace(c.OpaqueFill))
+                        parts.Add($"fill={c.OpaqueFill}");
+                    if (c.ClipOffset is { Length: 2 } o)
+                        parts.Add($"clip=[{o[0]},{o[1]}]");
+                    if (c.GlyphIndexUseWindowText == true)
+                        parts.Add("glyph=windowText");
+                    if (parts.Count > 0)
+                        text += " " + string.Join(" ", parts);
+                }
+            }
             if (HandledByPlatform)
                 text += StudioResources.Get("Trace_HandledSuffix");
             if (!CanSelect)

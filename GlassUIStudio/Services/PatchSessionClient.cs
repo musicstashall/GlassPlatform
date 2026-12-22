@@ -297,6 +297,7 @@ public sealed class PatchSessionClient : IDisposable
         var total = ReadInt32(OffTraceCount);
         if (total <= 0) return Array.Empty<TraceRawEntry>();
         var start = total > TraceCapacity ? total - TraceCapacity : 0;
+        var modules = ResolveModuleNames(_pid);
         var result = new List<TraceRawEntry>();
         for (int i = start; i < total; i++)
         {
@@ -304,15 +305,17 @@ public sealed class PatchSessionClient : IDisposable
             var apiId = (uint)ReadInt32At(entry);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
             var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
+            var callerBase = ReadInt64At(IntPtr.Add(entry, 56));
+            var callerName = callerBase != 0 && modules.TryGetValue(callerBase, out var cn) ? cn : "";
             result.Add(new TraceRawEntry(
                 TraceApiNames[apiId],
                 ReadInt32At(IntPtr.Add(entry, 24)), ReadInt32At(IntPtr.Add(entry, 28)),
                 ReadInt32At(IntPtr.Add(entry, 32)), ReadInt32At(IntPtr.Add(entry, 36)),
                 (uint)ReadInt32At(IntPtr.Add(entry, 40)),
                 ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
-                ReadInt64At(IntPtr.Add(entry, 56)),
+                callerBase,
                 (uint)ReadInt32At(IntPtr.Add(entry, 60)),
-                reserved1 >> 4, (reserved1 & 1) != 0));
+                reserved1 >> 4, (reserved1 & 1) != 0, callerName));
         }
         return result;
     }

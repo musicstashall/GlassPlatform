@@ -79,6 +79,12 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
+  <data name="Trace_RoleText" xml:space="preserve"><value>Text</value></data>
+  <data name="Trace_RoleBackground" xml:space="preserve"><value>Background</value></data>
+  <data name="Trace_RoleAll" xml:space="preserve"><value>All roles</value></data>
+  <data name="Trace_PresetBwmButton" xml:space="preserve"><value>BWM PropertyGrid preset: alphaText + alphaBrush</value></data>
+  <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint session S{0} · {1} call(s)</value></data>
+  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe trace (no paint sessions)</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>

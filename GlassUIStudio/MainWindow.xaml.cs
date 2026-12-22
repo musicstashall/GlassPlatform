@@ -328,6 +328,10 @@ public sealed partial class MainWindow : Window
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
             TraceFilterLabel.Text = T("Trace_FilterByApi");
+            TraceRoleAllRadio.Content = T("Trace_RoleAll");
+            TraceRoleTextRadio.Content = T("Trace_RoleText");
+            TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
+            TracePresetBwmButton.Content = T("Trace_PresetBwmButton");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -1241,6 +1245,8 @@ public sealed partial class MainWindow : Window
                 Count = 0,
                 Sample = "saved rule",
                 Mode = mode,
+                AlphaText = hook.Mode == "alphaText",
+                Conditions = hook.Conditions,
                 Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
                 Selected = true,
             });
@@ -1255,6 +1261,8 @@ public sealed partial class MainWindow : Window
         var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
         foreach (var ev in TraceEvents)
         {
+            if (ev.IsSessionHeader)
+                continue;
             // Без настоящего вызывателя в правило строке делать нечего
             // (v2: модуль не разрезолвился — Caller пуст/«?»); чекбокс и так
             // отключён, это страховочный барьер.
@@ -1271,10 +1279,25 @@ public sealed partial class MainWindow : Window
                 error = "Caller module is invalid: " + ev.Caller;
                 return [];
             }
+            var isBackground = spec.Role == "background";
+            var hookMode = isBackground ? (ev.Mode ?? mode) : (ev.AlphaText ? "alphaText" : null);
+            var conditions = !isBackground && ev.AlphaText ? ev.Conditions : null;
+            // Группы по сессиям могут повторять API+caller — правило одно.
+            var existing = hooks.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
+            if (existing is not null)
+            {
+                if (!isBackground && ev.AlphaText && existing.Mode != "alphaText")
+                {
+                    existing.Mode = "alphaText";
+                    existing.Conditions = conditions;
+                }
+                continue;
+            }
             hooks.Add(new GlassPatchHook
             {
                 Api = spec.Api,
-                Mode = spec.Role == "background" ? mode : null,
+                Mode = hookMode,
+                Conditions = conditions,
                 Caller = new GlassPatchCaller { Module = ev.Caller, Match = "direct" },
             });
         }
@@ -1297,11 +1320,10 @@ public sealed partial class MainWindow : Window
             HooksPreviewText.Text = T("Inspector_HooksNone");
             return;
         }
-        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
         HooksPreviewText.Text = T("Inspector_HooksPrefixManual") + "\n" + string.Join("\n",
-            hooks.Select(h => h.IsBackground
-                ? $"{h.Api} [{mode}] ← {h.Caller.Module}"
-                : $"{h.Api} ← {h.Caller.Module}"));
+            hooks.Select(h => h.Mode is null
+                ? $"{h.Api} ← {h.Caller.Module}"
+                : $"{h.Api} [{h.Mode}] ← {h.Caller.Module}"));
     }
 
     private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
@@ -1347,33 +1369,20 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 events = result.Events;
+                _lastTraceRaw = Array.Empty<TraceRawEntry>();
             }
             var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
-            TraceEvents.Clear();
-            foreach (var ev in events)
-            {
-                var spec = GlassPatchCatalog.FindHook(ev.Api);
-                TraceEvents.Add(new TraceEventViewModel
-                {
-                    Api = ev.Api,
-                    Caller = ev.Caller,
-                    Count = ev.Count,
-                    Sample = ev.Sample,
-                    Mode = spec?.Role == "background" ? mode : null,
-                    Supported = spec is not null,
-                    HandledByPlatform = ev.HandledByPlatform,
-                    IsService = IsServiceApi(ev.Api),
-                    CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
-                    Selected = false,
-                });
-            }
-            AttachTraceRawRects();
-            _allTraceEvents = [.. TraceEvents];
+            _allTraceEvents = BuildTraceList(events, mode);
             RefreshTraceApiFilter();
-            UpdateTraceSessionsSummary();
-            TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-            StudioLog.Info($"trace result: events={TraceEvents.Count} " +
-                           string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
+            _traceRoleFilter = null;
+            if (TraceRoleAllRadio is not null)
+                TraceRoleAllRadio.IsChecked = true;
+            RebuildTraceView();
+            var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
+            TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
+            StudioLog.Info($"trace result: events={rowCount} " +
+                           string.Join("; ", TraceEvents.Where(x => !x.IsSessionHeader)
+                               .Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             UpdateTracePreview();
             ScrollToTraceCard();
         }
@@ -1393,52 +1402,115 @@ public sealed partial class MainWindow : Window
     private int[]? _lastTraceDbg;
     private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
 
-    // Первый rect каждой API-группы из сырой сессии (этап 3).
-    private void AttachTraceRawRects()
+    private string? _traceRoleFilter; // "text" | "background" | null
+
+    // Список трассы — зеркало стадий платформы: заголовок paint-сессии
+    // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
+    // (включённые хуки), каждая строка — обработчик с ролью (текст/фон),
+    // вызывающим модулем и образцом первого вызова (rect/цвет/part/state).
+    private List<TraceEventViewModel> BuildTraceList(IReadOnlyList<TraceEventInfo> events, string mode)
     {
-        if (_lastTraceRaw.Count == 0)
-            return;
-        var firstByApi = new Dictionary<string, TraceRawEntry>();
-        foreach (var raw in _lastTraceRaw)
+        var list = new List<TraceEventViewModel>();
+        if (_lastTraceRaw.Count > 0)
         {
-            if (!firstByApi.ContainsKey(raw.Api))
-                firstByApi[raw.Api] = raw;
-        }
-        foreach (var vm in TraceEvents)
-        {
-            if (firstByApi.TryGetValue(vm.Api, out var raw))
+            foreach (var session in _lastTraceRaw.GroupBy(r => r.SessionId).OrderBy(g => g.Key))
             {
-                vm.RectLeft = raw.Left;
-                vm.RectTop = raw.Top;
-                vm.RectRight = raw.Right;
-                vm.RectBottom = raw.Bottom;
+                list.Add(new TraceEventViewModel
+                {
+                    IsSessionHeader = true,
+                    Supported = false,
+                    CanSelect = false,
+                    HeaderText = F("Trace_SessionHeaderFormat", session.Key, session.Count()),
+                });
+                foreach (var apiGroup in session.GroupBy(r => r.Api))
+                {
+                    var first = apiGroup.First();
+                    var spec = GlassPatchCatalog.FindHook(first.Api);
+                    list.Add(new TraceEventViewModel
+                    {
+                        Api = first.Api,
+                        Caller = first.Caller,
+                        Count = apiGroup.Count(),
+                        Sample = FormatRawSample(first),
+                        ColorValue = first.Color,
+                        Mode = spec?.Role == "background" ? mode : null,
+                        Supported = spec is not null,
+                        HandledByPlatform = apiGroup.Any(r => r.HandledByPlatform),
+                        IsService = IsServiceApi(first.Api),
+                        CanSelect = !string.IsNullOrEmpty(first.Caller),
+                        RectLeft = first.Left,
+                        RectTop = first.Top,
+                        RectRight = first.Right,
+                        RectBottom = first.Bottom,
+                    });
+                }
             }
+            return list;
         }
+        // Probe-трасса и фолбэк: сессий нет — одна группа.
+        list.Add(new TraceEventViewModel
+        {
+            IsSessionHeader = true,
+            Supported = false,
+            CanSelect = false,
+            HeaderText = T("Trace_ProbeHeader"),
+        });
+        foreach (var ev in events)
+        {
+            var spec = GlassPatchCatalog.FindHook(ev.Api);
+            list.Add(new TraceEventViewModel
+            {
+                Api = ev.Api,
+                Caller = ev.Caller,
+                Count = ev.Count,
+                Sample = ev.Sample,
+                ColorValue = ParseSampleColor(ev.Sample),
+                Mode = spec?.Role == "background" ? mode : null,
+                Supported = spec is not null,
+                HandledByPlatform = ev.HandledByPlatform,
+                IsService = IsServiceApi(ev.Api),
+                CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
+            });
+        }
+        return list;
     }
 
-    // Группировка по paint-сессиям (этап 3): S<id>: Api×n, …
-    private void UpdateTraceSessionsSummary()
+    // Образец из сырой записи — паритет с FormatSample клиента сессии.
+    private static string FormatRawSample(TraceRawEntry r)
     {
-        if (_lastTraceRaw.Count == 0)
+        var text = "";
+        if (r.Right != r.Left || r.Bottom != r.Top)
+            text = $"rect=[{r.Left},{r.Top},{r.Right},{r.Bottom}]";
+        if (r.Color != 0)
+            text += (text.Length > 0 ? " " : "") + $"color=0x{r.Color:X6}";
+        if (r.Part != 0 || r.State != 0)
+            text += (text.Length > 0 ? " " : "") + $"part={r.Part} state={r.State}";
+        return text;
+    }
+
+    // Probe-образец вида "color=0x%08X ..." — цвет для свотча строки.
+    private static uint ParseSampleColor(string sample)
+    {
+        var i = sample.IndexOf("color=0x", StringComparison.OrdinalIgnoreCase);
+        if (i < 0)
+            return 0;
+        var hex = sample.AsSpan(i + 8);
+        var value = 0u;
+        var any = false;
+        foreach (var ch in hex)
         {
-            TraceSessionsText.Visibility = Visibility.Collapsed;
-            TraceSessionsText.Text = "";
-            return;
+            var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
+            if (d < 0)
+                break;
+            value = (value << 4) | (uint)d;
+            any = true;
         }
-        var parts = new List<string>();
-        foreach (var group in _lastTraceRaw.GroupBy(r => r.SessionId).OrderBy(g => g.Key))
-        {
-            var calls = group.GroupBy(r => r.Api)
-                .Select(g => $"{g.Key}×{g.Count()}");
-            parts.Add($"S{group.Key}: {string.Join(", ", calls)}");
-        }
-        TraceSessionsText.Text = F("Trace_HeaderSessionsFormat", string.Join("  |  ", parts));
-        TraceSessionsText.Visibility = Visibility.Visible;
+        return any ? value & 0xFFFFFFu : 0;
     }
 
     private void RefreshTraceApiFilter()
     {
-        var apis = _allTraceEvents.Select(v => v.Api).Distinct().ToList();
+        var apis = _allTraceEvents.Where(v => !v.IsSessionHeader).Select(v => v.Api).Distinct().ToList();
         TraceApiFilterCombo.Items.Clear();
         TraceApiFilterCombo.Items.Add(T("Trace_FilterAllApis"));
         foreach (var api in apis)
@@ -1447,17 +1519,86 @@ public sealed partial class MainWindow : Window
         _traceApiFilter = null;
     }
 
+    // Видимая проекция _allTraceEvents по фильтрам API и роли; заголовок
+    // сессии показывается только если под ним есть видимые строки.
+    private void RebuildTraceView()
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        TraceEvents.Clear();
+        TraceEventViewModel? pendingHeader = null;
+        var headerShown = false;
+        foreach (var vm in _allTraceEvents)
+        {
+            if (vm.IsSessionHeader)
+            {
+                pendingHeader = vm;
+                headerShown = false;
+                continue;
+            }
+            var role = vm.IsBackground ? "background" : "text";
+            var visible = (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
+                          (_traceRoleFilter is null || role == _traceRoleFilter);
+            if (!visible)
+                continue;
+            if (pendingHeader is not null && !headerShown)
+            {
+                TraceEvents.Add(pendingHeader);
+                headerShown = true;
+            }
+            TraceEvents.Add(vm);
+        }
+        UpdateTracePreview();
+    }
+
     private void TraceApiFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_allTraceEvents.Count == 0)
             return;
         var selected = TraceApiFilterCombo.SelectedItem as string;
         _traceApiFilter = selected is null || selected == T("Trace_FilterAllApis") ? null : selected;
-        TraceEvents.Clear();
+        RebuildTraceView();
+    }
+
+    // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
+    private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        _traceRoleFilter = TraceRoleTextRadio.IsChecked == true ? "text"
+            : TraceRoleBackgroundRadio.IsChecked == true ? "background" : null;
+        RebuildTraceView();
+    }
+
+    private void TraceRowSelect_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
+
+    private void TraceRowMode_Changed(object sender, SelectionChangedEventArgs e) => UpdateTracePreview();
+
+    private void TraceRowAlpha_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox { Tag: TraceEventViewModel vm } && vm.AlphaText)
+            vm.Conditions ??= GlassPatchCatalog.BwmPresetConditions(vm.Api);
+        UpdateTracePreview();
+    }
+
+    // Пакет BWM для WTL_PropertyGrid одним нажатием: фон — alphaBrush
+    // (тот же цвет с альфой), текст — alphaText с условиями по API.
+    private void TracePresetBwm_Click(object sender, RoutedEventArgs e)
+    {
         foreach (var vm in _allTraceEvents)
         {
-            if (_traceApiFilter is null || vm.Api == _traceApiFilter)
-                TraceEvents.Add(vm);
+            if (vm.IsSessionHeader || !vm.Supported)
+                continue;
+            if (vm.IsBackground)
+            {
+                vm.Mode = "alphaBrush";
+            }
+            else if (vm.SupportsAlphaText)
+            {
+                vm.Conditions = GlassPatchCatalog.BwmPresetConditions(vm.Api);
+                vm.AlphaText = true;
+            }
+            vm.Selected = true;
         }
         UpdateTracePreview();
     }

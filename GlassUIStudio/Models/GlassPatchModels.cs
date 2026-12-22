@@ -55,6 +55,27 @@ public static class GlassPatchCatalog
         "Wtl_PropertyGrid",
     };
 
+    // BWM-пресет условий alphaText по API (зеркало DefaultGlassPatchHooks
+    // нативной стороны): ExtTextOutW — skip ETO_IGNORELANGUAGE, BLACKNESS по
+    // clip, сдвиг clip +2/+1, glyph-index через текст окна; DrawText* —
+    // skip DT_CALCRECT, OPAQUE-заливка highlight.
+    public static GlassPatchHookConditions? BwmPresetConditions(string api) => api switch
+    {
+        "gdi32!ExtTextOutW" => new GlassPatchHookConditions
+        {
+            ForbidFlag = 0x1000, // ETO_IGNORELANGUAGE
+            OpaqueFill = "blackness",
+            ClipOffset = [2, 1],
+            GlyphIndexUseWindowText = true,
+        },
+        "user32!DrawTextW" or "user32!DrawTextExW" => new GlassPatchHookConditions
+        {
+            ForbidFlag = 0x400, // DT_CALCRECT
+            OpaqueFill = "highlight",
+        },
+        _ => null,
+    };
+
     public static HookSpec? FindHook(string? api) =>
         api is null ? null : Hooks.FirstOrDefault(h => string.Equals(h.Api, api, StringComparison.OrdinalIgnoreCase));
 
@@ -86,20 +107,9 @@ public static class GlassPatchCatalog
                 Conditions = conditions,
                 Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
             };
-            result.Add(TextHook("gdi32!ExtTextOutW", new GlassPatchHookConditions
-            {
-                ForbidFlag = 0x1000, // ETO_IGNORELANGUAGE
-                OpaqueFill = "blackness",
-                ClipOffset = [2, 1],
-                GlyphIndexUseWindowText = true,
-            }));
-            var drawConditions = new GlassPatchHookConditions
-            {
-                ForbidFlag = 0x400, // DT_CALCRECT
-                OpaqueFill = "highlight",
-            };
-            result.Add(TextHook("user32!DrawTextW", drawConditions));
-            result.Add(TextHook("user32!DrawTextExW", drawConditions));
+            result.Add(TextHook("gdi32!ExtTextOutW", BwmPresetConditions("gdi32!ExtTextOutW")));
+            result.Add(TextHook("user32!DrawTextW", BwmPresetConditions("user32!DrawTextW")));
+            result.Add(TextHook("user32!DrawTextExW", BwmPresetConditions("user32!DrawTextExW")));
             result.Add(TextHook("uxtheme!DrawThemeTextEx", null));
             return result;
         }

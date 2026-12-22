@@ -6,6 +6,8 @@
     xmlns:services="using:GlassUIStudio.Services">
     <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="RootGrid_SizeChanged">
         <Grid.Resources>
+            <services:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <services:InverseBoolToVisibilityConverter x:Key="InverseBoolToVisibilityConverter" />
             <Style x:Key="CardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -239,30 +241,71 @@
                                               SelectionChanged="TraceMode_SelectionChanged" />
                                 </StackPanel>
                                 <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
-                                <TextBlock x:Name="TraceSessionsText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
                                     <ComboBox x:Name="TraceApiFilterCombo" Width="190" SelectionChanged="TraceApiFilter_SelectionChanged" />
                                 </StackPanel>
+                                <!-- Зеркало стадий платформы: фильтр по роли вызова (текст/фон) -->
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <RadioButton x:Name="TraceRoleAllRadio" GroupName="TraceRoleFilter" IsChecked="True" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
+                                    <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
+                                    <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
+                                </StackPanel>
+                                <Button x:Name="TracePresetBwmButton" HorizontalAlignment="Left" Click="TracePresetBwm_Click" />
                                 <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
                                           ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="services:TraceEventViewModel">
-                                            <Grid ColumnSpacing="8" Padding="0,3">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
-                                                          IsEnabled="{x:Bind Selectable}"
-                                                          MinWidth="0" VerticalAlignment="Top" />
-                                                <StackPanel Grid.Column="1" Spacing="1">
-                                                    <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
-                                                    <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
-                                                </StackPanel>
-                                                <Button Grid.Column="2" Content="◎" Click="TraceRect_Click"
-                                                        Tag="{x:Bind}" />
+                                            <Grid Padding="0,3">
+                                                <!-- Заголовок paint-сессии: граница BeginPaint..EndPaint/GetDC..ReleaseDC -->
+                                                <Border Visibility="{x:Bind IsSessionHeader, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                        BorderThickness="0,0,0,1" Padding="2,4">
+                                                    <TextBlock Text="{x:Bind HeaderText}" FontWeight="SemiBold" FontSize="12" />
+                                                </Border>
+                                                <Grid Visibility="{x:Bind IsSessionHeader, Converter={StaticResource InverseBoolToVisibilityConverter}}"
+                                                      ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
+                                                              IsEnabled="{x:Bind Selectable}"
+                                                              Click="TraceRowSelect_Click"
+                                                              MinWidth="0" VerticalAlignment="Top" />
+                                                    <StackPanel Grid.Column="1" Spacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <!-- Цвет первого вызова: для фона — оттенок квадрата/фигуры -->
+                                                            <Border Width="12" Height="12" CornerRadius="2" BorderThickness="1"
+                                                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                    Background="{x:Bind SwatchBrush}"
+                                                                    Visibility="{x:Bind HasColor, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                    VerticalAlignment="Center" />
+                                                            <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
+                                                            <TextBlock Text="{x:Bind RoleText}" Style="{StaticResource HintStyle}" FontSize="10" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <!-- Фон: чёрным или тем же цветом с альфой (alphaBrush) -->
+                                                            <ComboBox ItemsSource="{x:Bind BackgroundModes}"
+                                                                      SelectedItem="{x:Bind Mode, Mode=TwoWay}"
+                                                                      SelectionChanged="TraceRowMode_Changed"
+                                                                      Visibility="{x:Bind IsBackground, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                      Width="140" MinHeight="0" Padding="4,0" FontSize="11" />
+                                                            <!-- Текст: режим alphaText с BWM-условиями по API -->
+                                                            <CheckBox Content="alphaText"
+                                                                      IsChecked="{x:Bind AlphaText, Mode=TwoWay}"
+                                                                      Click="TraceRowAlpha_Click"
+                                                                      Tag="{x:Bind}"
+                                                                      Visibility="{x:Bind ShowAlphaToggle, Converter={StaticResource BoolToVisibilityConverter}}"
+                                                                      MinHeight="0" Padding="4,0" FontSize="11" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Content="◎" Click="TraceRect_Click"
+                                                            Tag="{x:Bind}" />
+                                                </Grid>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>

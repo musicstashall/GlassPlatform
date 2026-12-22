@@ -93,11 +93,6 @@ namespace
             CloseHandle(g_updThreadHandles[i]);
         g_updThreadCount = 0;
     }
-    // Диагностика пустой трассы (дамп/лог 80740): входы в тела хуков,
-    // прошедшие фильтр Record и отфильтрованные по владельцу DC.
-    volatile LONG g_cntHookBodies = 0;
-    volatile LONG g_cntRecordPass = 0;
-    volatile LONG g_cntRecordFiltered = 0;
     // Shutdown: после установки хуки идут транзитом и не считаются —
     // дренаж перед detach-транзакцией видит только уже вошедших (лог 80740:
     // зависание было на снятии, потоки оставались подвешенными).
@@ -108,7 +103,6 @@ namespace
         bool counted = false;
         HookScope() noexcept
         {
-            InterlockedIncrement(&g_cntHookBodies);
             if (!g_detaching)
             {
                 InterlockedIncrement(&g_inHook);
@@ -119,35 +113,6 @@ namespace
         HookScope(const HookScope&) = delete;
         HookScope& operator=(const HookScope&) = delete;
     };
-
-    // Диагностический журнал вех агента (%TEMP%\GlassUIStudio.Probe.<pid>.log):
-    // вызывается ТОЛЬКО из потока агента/DllMain, никогда из тел хуков.
-    // Локализует зависание цели при активации: dllmain -> pipe -> install -> trace.
-    void AgentLog(const char* stage, const wchar_t* extra = nullptr)
-    {
-        wchar_t dir[MAX_PATH]{};
-        if (!GetTempPathW(_countof(dir), dir))
-            return;
-        wchar_t path[MAX_PATH]{};
-        swprintf_s(path, L"%sGlassUIStudio.Probe.%lu.log", dir, GetCurrentProcessId());
-        HANDLE h = CreateFileW(path, FILE_APPEND_DATA,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE)
-            return;
-        char buf[768]{};
-        const int n = std::snprintf(buf, sizeof(buf),
-                                    "tick=%lu pid=%lu tid=%lu %s %ls\n",
-                                    static_cast<unsigned long>(GetTickCount64() % 100000000),
-                                    GetCurrentProcessId(), GetCurrentThreadId(), stage,
-                                    extra ? extra : L"");
-        if (n > 0)
-        {
-            DWORD written = 0;
-            WriteFile(h, buf, static_cast<DWORD>(n), &written, nullptr);
-        }
-        CloseHandle(h);
-    }
 
     std::wstring ModuleBase(HMODULE mod)
     {
@@ -209,11 +174,7 @@ namespace
             return;
         const HWND owner = hdc ? HwndForHdc(hdc) : (t_depth > 0 ? t_stack[t_depth - 1].hwnd : nullptr);
         if (owner != target)
-        {
-            InterlockedIncrement(&g_cntRecordFiltered);
             return;
-        }
-        InterlockedIncrement(&g_cntRecordPass);
         const std::wstring caller = CallerModuleName(returnAddress);
         const std::pair<std::wstring, std::wstring> key{ api, caller };
         std::lock_guard lock(g_mutex);
@@ -425,13 +386,7 @@ namespace
         target = reinterpret_cast<T>(GetProcAddress(mod, name));
         if (!target)
             return true; // optional export absent
-        const bool okAttach = DetourAttach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
-        AgentLog("attach", [name, okAttach] {
-            wchar_t b[128]{};
-            swprintf_s(b, L"%hs %s", name, okAttach ? L"ok" : L"FAIL");
-            return std::wstring(b);
-        }().c_str());
-        return okAttach;
+        return DetourAttach(reinterpret_cast<PVOID*>(&target), reinterpret_cast<PVOID>(detour)) == NO_ERROR;
     }
 
     // Внутри транзакции Detours обновить все потоки процесса: UI-поток цели в
@@ -467,7 +422,6 @@ namespace
             CloseHandle(snap);
         }
 
-        AgentLog("update threads: suspending");
         bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
         for (DWORD i = 0; i < count; ++i)
         {
@@ -480,7 +434,6 @@ namespace
             if (DetourUpdateThread(thread) != NO_ERROR)
                 ok = false;
         }
-        AgentLog("update threads: suspended");
         return ok;
     }
 
@@ -497,7 +450,6 @@ namespace
 
     bool InstallHooks()
     {
-        AgentLog("install begin");
         // Две копии Detours в одном процессе (Probe + GlassCore PaintTrace)
         // цепочкой в одном вызове дают порчу аргументов и AV в оригинале
         // (дамп 86976: comctl32 -> PaintTrace -> Probe -> uxtheme, options-мусор).
@@ -505,7 +457,6 @@ namespace
         if (GetModuleHandleW(L"GlassCore.dll"))
         {
             g_installRefusal = "GlassCore present: probe refused (double-detour)";
-            AgentLog("install refused: GlassCore present");
             return false;
         }
         DetourRestoreAfterWith();
@@ -546,32 +497,26 @@ namespace
         }
         if (DetourTransactionCommit() != NO_ERROR)
         {
-            AgentLog("install commit FAIL");
             DetourTransactionAbort();
             CloseUpdatedThreadHandles();
             return false;
         }
         CloseUpdatedThreadHandles();
-        AgentLog("install ok");
         return true;
     }
 
     bool UninstallHooks()
     {
-        AgentLog("uninstall begin");
         if (DetourTransactionBegin() != NO_ERROR)
         {
-            AgentLog("uninstall: transaction begin FAIL");
             return false;
         }
         if (!UpdateAllThreads())
         {
-            AgentLog("uninstall: update threads FAIL");
             DetourTransactionAbort();
             CloseUpdatedThreadHandles();
             return false;
         }
-        AgentLog("uninstall: threads suspended, detaching");
         bool ok = true;
         ok &= DetachOne(g_beginPaint, &HookBeginPaint);
         ok &= DetachOne(g_endPaint, &HookEndPaint);
@@ -590,21 +535,17 @@ namespace
         ok &= DetachOne(g_createSolidBrush, &HookCreateSolidBrush);
         if (!ok)
         {
-            AgentLog("uninstall: detach FAIL, aborting");
             DetourTransactionAbort();
             CloseUpdatedThreadHandles();
             return false;
         }
-        AgentLog("uninstall: commit begin");
         if (DetourTransactionCommit() != NO_ERROR)
         {
-            AgentLog("uninstall: commit FAIL, aborting");
             DetourTransactionAbort();
             CloseUpdatedThreadHandles();
             return false;
         }
         CloseUpdatedThreadHandles();
-        AgentLog("uninstall: commit ok");
         return true;
     }
 
@@ -742,41 +683,18 @@ namespace
             g_events.clear();
         }
         g_target = hwnd;
-        InterlockedExchange(&g_cntHookBodies, 0);
-        InterlockedExchange(&g_cntRecordPass, 0);
-        InterlockedExchange(&g_cntRecordFiltered, 0);
-        AgentLog("trace begin");
         InterlockedExchange(&g_traceActive, 1);
         // Без UPDATENOW (этап 4 фикс зависания): синхронная перерисовка
         // блокировала бы поток агента до конца paint'а цели; асинхронный
         // invalidate цель выполнит сама, Sleep(duration) ниже это покрывает.
-        const BOOL rdw1 = RedrawWindow(hwnd, nullptr, nullptr,
-                                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
+        RedrawWindow(hwnd, nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
         const HWND root = GetAncestor(hwnd, GA_ROOT);
-        BOOL rdw2 = TRUE;
         if (root && root != hwnd)
-            rdw2 = RedrawWindow(root, nullptr, nullptr,
-                                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
-        {
-            wchar_t b[160]{};
-            swprintf_s(b, L"hwnd=0x%p root=0x%p rdw=%d/%d visible=%d",
-                       reinterpret_cast<void*>(hwnd), reinterpret_cast<void*>(root),
-                       static_cast<int>(rdw1), static_cast<int>(rdw2),
-                       static_cast<int>(IsWindowVisible(hwnd)));
-            AgentLog("trace redraw calls", b);
-        }
-        AgentLog("trace redraw done, sleeping");
+            RedrawWindow(root, nullptr, nullptr,
+                         RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
         Sleep(duration);
         InterlockedExchange(&g_traceActive, 0);
-        {
-            wchar_t b[160]{};
-            swprintf_s(b, L"bodies=%ld pass=%ld filtered=%ld",
-                       InterlockedCompareExchange(&g_cntHookBodies, 0, 0),
-                       InterlockedCompareExchange(&g_cntRecordPass, 0, 0),
-                       InterlockedCompareExchange(&g_cntRecordFiltered, 0, 0));
-            AgentLog("trace counters", b);
-        }
-        AgentLog("trace sleep done");
 
         std::vector<Event> events;
         {
@@ -809,7 +727,6 @@ namespace
     // не вызовет DllMain (модуль уже загружен) и агент не подключится снова.
     [[noreturn]] void ShutdownAgent()
     {
-        AgentLog("shutdown agent");
         InterlockedExchange(&g_traceActive, 0);
         InterlockedExchange(&g_detaching, 1);
         // Дренаж ДО detach (лог 80740: зависание на снятии при потоках,
@@ -818,9 +735,6 @@ namespace
             const ULONGLONG deadline = GetTickCount64() + 5000;
             while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
                 Sleep(1);
-            wchar_t b[64]{};
-            swprintf_s(b, L"pre-detach drain inHook=%ld", InterlockedCompareExchange(&g_inHook, 0, 0));
-            AgentLog("shutdown", b);
         }
         const bool detached = UninstallHooks();
         g_hooksInstalled = false;
@@ -828,18 +742,13 @@ namespace
         {
             // Хуки живы: выгружать модуль НЕЛЬЗЯ (точки входа укажут в пустоту).
             // Остаёмся загруженными транзитными заглушками до конца процесса.
-            AgentLog("shutdown: detach failed, module stays loaded (pass-through hooks)");
             ExitThread(0);
         }
         {
             const ULONGLONG deadline = GetTickCount64() + 2000;
             while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
                 Sleep(1);
-            wchar_t b[64]{};
-            swprintf_s(b, L"post-detach drain inHook=%ld", InterlockedCompareExchange(&g_inHook, 0, 0));
-            AgentLog("shutdown", b);
         }
-        AgentLog("shutdown: free library + exit thread");
         if (g_module)
             FreeLibraryAndExitThread(g_module, 0);
         ExitThread(0);
@@ -847,7 +756,6 @@ namespace
 
     DWORD WINAPI AgentThread(LPVOID)
     {
-        AgentLog("agent thread start");
         wchar_t pipeName[128]{};
         swprintf_s(pipeName, L"\\\\.\\pipe\\GlassUIStudio.Probe.%lu", GetCurrentProcessId());
         for (;;)
@@ -859,7 +767,6 @@ namespace
                 if (pipe == INVALID_HANDLE_VALUE)
                     Sleep(50);
             }
-            AgentLog(pipe == INVALID_HANDLE_VALUE ? "pipe connect FAIL" : "pipe connected");
             if (pipe == INVALID_HANDLE_VALUE)
                 ShutdownAgent(); // студия не появилась за ~10 с — выгружаемся с хуками
             if (!g_hooksInstalled)
@@ -906,7 +813,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
-        AgentLog("dllmain attach");
         g_module = module;
         DisableThreadLibraryCalls(module);
         HANDLE thread = CreateThread(nullptr, 0, &AgentThread, nullptr, 0, nullptr);

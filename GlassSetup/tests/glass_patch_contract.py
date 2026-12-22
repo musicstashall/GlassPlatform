@@ -407,13 +407,15 @@ assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 _agent_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 assert 'GetModuleHandleW(L"GlassCore.dll")' in _agent_src
 assert "double-detour" in _agent_src
-assert "AgentLog(\"install begin\")" in _agent_src and "AgentLog(\"trace begin\")" in _agent_src
+# Файловый журнал агента отменён владельцем: диагностики в файлах нет.
+assert "AgentLog" not in _agent_src
 assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # Лог 80740: агент вис на detach при quit (потоки подвешены в транзакции) и
 # трасса вернулась пустой. Дренаж до detach + счётчики тел/фильтра в агенте.
-assert "g_detaching" in _agent_src and "pre-detach drain" in _agent_src
-assert "g_cntRecordFiltered" in _agent_src and "trace counters" in _agent_src
+assert "g_detaching" in _agent_src and "ДО detach" in _agent_src
+# Счётчики тел/записи удалены вместе с файловым журналом агента.
+assert "g_cntHookBodies" not in _agent_src and "g_cntRecordPass" not in _agent_src
 assert "GlassUIStudio.Probe.dll" in _paint_trace_src and "attach refused (double-detour)" in _paint_trace_src
 
 # Лог 87180 (bodies=0, CPU 0%): Detours 4.0.1 хранит HANDLE из
@@ -627,6 +629,26 @@ assert shutdown_body.index("PatchPaintRuntime::ReleaseAll") < shutdown_body.inde
 assert "ApplyPaintRuntime" in registry and "ReleasePaintRuntime" in registry
 assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
 assert "Verify_Title" in main_cs
+
+# --- Студийное зеркало стадий платформы (карточка трассы) -------------------
+# Файловый журнал агента отменён: Probe не пишет .log никуда.
+probe_cpp = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+assert "AgentLog" not in probe_cpp and ".log" not in probe_cpp
+# Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
+assert "IsSessionHeader" in main_cs and "BuildTraceList" in main_cs
+assert "TraceRoleFilter" in main_cs and "TracePresetBwm" in main_cs
+assert "BwmPresetConditions" in main_cs
+trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
+xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
+assert "TraceRoleTextRadio" in xaml and "TracePresetBwmButton" in xaml
+assert "BoolToVisibilityConverter" in xaml
+assert (root / "GlassUIStudio/Services/Converters.cs").exists()
+for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
+             "GlassUIStudio/Strings/ru-RU/Resources.resw"):
+    text = (root / resw).read_text(encoding="utf-8")
+    for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat"):
+        assert f'name="{key}"' in text, (resw, key)
 
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
