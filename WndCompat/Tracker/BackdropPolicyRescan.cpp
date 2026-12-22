@@ -78,7 +78,7 @@ namespace
 
     [[nodiscard]] UINT SyntheticCreateMessageForHwnd(HWND hWnd) noexcept
     {
-        const auto [role, kind] = WindowClassifier::Classify(hWnd);
+        [[maybe_unused]] const auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
         (void)kind;
         if (role == WindowRole::Root || role == WindowRole::Tray)
             return WndCompat::WM_GLASS_ATTACH_ROOT;
@@ -278,7 +278,7 @@ namespace
                 if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hTop))
                     return TRUE;
 
-                const auto [role, kind] = WindowClassifier::Classify(hTop);
+                [[maybe_unused]] const auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hTop);
                 if (role != WindowRole::Root)
                     return TRUE;
 
@@ -409,7 +409,7 @@ namespace WndCompat::BackdropPolicyRescan
                 }
                 else
                 {
-                    const auto [role, kind] = WindowClassifier::Classify(hWnd);
+                    [[maybe_unused]] const auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
                     // H32: CoreWindow Special не постить на scan — только SHOW (иначе poke dormant).
                     const bool coreWindowSpecial =
                         kind == ControlKind::ShellNotificationCore

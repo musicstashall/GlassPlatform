@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Security.Principal;
+using System.Security.Principal.Windows;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
 using Microsoft.UI.Windowing;

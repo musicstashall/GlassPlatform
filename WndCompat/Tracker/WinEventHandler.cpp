@@ -467,7 +467,7 @@ namespace WndCompat
                 return;
             s_catchupLastReq[hWnd] = now;
         }
-        auto [role, kind] = WindowClassifier::Classify(hWnd);
+        [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
         (void)kind;
         if (role != WindowRole::Root)
             return;
@@ -527,7 +527,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            const auto [roleFg, kindFg] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleFg, kindFg, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
             if (roleFg == WindowRole::Special
                 && (kindFg == ControlKind::ShellNotificationCore
                     || kindFg == ControlKind::ShellStartMenuCore))
@@ -546,7 +546,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            const auto [roleUc, kindUc] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleUc, kindUc, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
             if (roleUc == WindowRole::Special
                 && (kindUc == ControlKind::ShellNotificationCore
                     || kindUc == ControlKind::ShellStartMenuCore))
@@ -637,7 +637,7 @@ namespace
             }
             else
             {
-                auto [role, kind] = WindowClassifier::Classify(hWnd);
+                [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
                 switch (role)
                 {
                 case WindowRole::Popup:
@@ -1363,7 +1363,7 @@ namespace
             // из ControlReattach без повторной классификации умирающего окна.
             WndCompat::DetachRecordedAttachmentForDestroy(hWnd);
 
-            auto [role, kind] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
             if (g_mode == Shared::InjectionMode::Full && role == WindowRole::Tray)
             {
                 WndCompat::DispatchTrayDetachToOwnerThread(hWnd);
@@ -1386,7 +1386,7 @@ namespace
         {
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
                 break;
-            auto [role, kind] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
             break;
         }
 
