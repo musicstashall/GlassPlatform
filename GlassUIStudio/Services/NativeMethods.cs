@@ -38,6 +38,10 @@ public static class NativeMethods
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_NCHITTEST = 0x0084;
     public const uint WM_HOTKEY = 0x0312;
+    public const uint WM_COPYDATA = 0x004A;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public static readonly IntPtr HKEY_CURRENT_USER = new(unchecked((int)0x80000001));
+    public const uint REG_DWORD = 4;
     public const uint WM_TIMER = 0x0113;
     public const int MA_NOACTIVATE = 3;
     public const int HTTRANSPARENT = -1;
@@ -190,6 +194,14 @@ public static class NativeMethods
         public IntPtr dwExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct COPYDATASTRUCT
+    {
+        public UIntPtr dwData;
+        public uint cbData;
+        public IntPtr lpData;
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     public delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -271,6 +283,14 @@ public static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam,
+        uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern int RegSetKeyValueW(IntPtr hKey, string subKey, string name,
+        uint type, byte[] data, uint dataSize);
 
     [DllImport("user32.dll")]
     public static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint elapse, IntPtr timerProc);

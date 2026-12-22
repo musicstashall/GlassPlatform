@@ -214,6 +214,9 @@
                                     <Button x:Name="RepaintButton" Click="Repaint_Click" />
                                     <Button x:Name="HighlightButton" Click="Highlight_Click" />
                                 </StackPanel>
+                                <!-- «Почему не действует»: строка причины + одно действие -->
+                                <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
+                                <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
 

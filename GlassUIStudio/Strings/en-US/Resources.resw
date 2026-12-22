@@ -173,4 +173,19 @@
   <data name="Inspector_ProfileHint" xml:space="preserve"><value>Profile replaces class-derived Root drawing hooks for the matched HWND in GlassCore. Leave it empty to keep the built-in path; API hooks below are used only without a profile.</value></data>
   <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Profile:</value></data>
   <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Rule applied: {0} → {1}/{2}, profile {3}. Save &amp; enable to activate.</value></data>
+  <data name="Why_NotAttachedFormat" xml:space="preserve"><value>The platform is not attached to {0}: the patch has no effect. Enable Full for the process and restart the application.</value></data>
+  <data name="Why_HardBlockedFormat" xml:space="preserve"><value>Class {0} is hard-blocked by the classifier — no patch can apply (report only).</value></data>
+  <data name="Why_ConflictFormat" xml:space="preserve"><value>Rule conflict for class {1}: patch &quot;{0}&quot; ties with another result. Show the rule and remove the duplicate.</value></data>
+  <data name="Why_ElevatedFormat" xml:space="preserve"><value>{0} is elevated but the studio is not: the platform cannot manage it from here. Restart the studio as administrator.</value></data>
+  <data name="Why_NotFullFormat" xml:space="preserve"><value>{0} runs in {1} mode, not Full: permanent controls are not attached by patches. Enable Full and restart the application.</value></data>
+  <data name="Why_PreviewPopupOnlyFormat" xml:space="preserve"><value>The temp preview for {0} works in PopupOnly; a permanent patch requires Full — enable Full for the process.</value></data>
+  <data name="Why_ArchMismatch" xml:space="preserve"><value>Studio architecture does not match the process: pick the window with a studio of the same architecture.</value></data>
+  <data name="Why_ModeForbidden" xml:space="preserve"><value>Forbidden</value></data>
+  <data name="Why_ModePopupOnly" xml:space="preserve"><value>PopupOnly</value></data>
+  <data name="Why_ModeFull" xml:space="preserve"><value>Full</value></data>
+  <data name="Why_BtnEnableFull" xml:space="preserve"><value>Enable Full for the process</value></data>
+  <data name="Why_BtnShowConflict" xml:space="preserve"><value>Show the conflicting rule</value></data>
+  <data name="Why_EnabledFullRestartFormat" xml:space="preserve"><value>Full enabled for {0} in AttachList. Restart the application so the platform attaches in Full.</value></data>
+  <data name="Why_EnableFullFailedFormat" xml:space="preserve"><value>Failed to write AttachList for {0}: {1}</value></data>
+  <data name="Why_ConflictShownFormat" xml:space="preserve"><value>Conflicting patch: {0} (selected in the library if available locally).</value></data>
 </root>

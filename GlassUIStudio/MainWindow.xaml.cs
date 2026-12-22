@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Security.Principal;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
 using Microsoft.UI.Windowing;
@@ -49,6 +50,13 @@ public sealed partial class MainWindow : Window
     private bool _refreshingLists;
     private readonly Stack<string> _undoSnapshots = new();
     private readonly Stack<string> _redoSnapshots = new();
+    private ProcessStateInfo? _processState;
+    private int _whyQuerySerial;
+    private string _whyAction = "";
+    private string _whyExe = "";
+    private static readonly bool StudioElevated =
+        new WindowsPrincipal(WindowsIdentity.GetCurrent())
+            .IsInRole(WindowsBuiltInAccountType.Administrator);
 
     public MainWindow()
     {
@@ -64,6 +72,9 @@ public sealed partial class MainWindow : Window
         LanguageCombo.DisplayMemberPath = "DisplayName";
         SelectLanguageOption(StudioResources.CurrentLanguageTag);
         _loadingLanguage = false;
+
+        // Reply-окно для WM_COPYDATA-ответов WndCompat должно жить на UI-потоке.
+        ProcessStateQuery.EnsureReplyWindow();
 
         _probe = new ProbeService(DispatcherQueue);
         _probe.StateChanged += OnProbeStateChanged;
@@ -613,6 +624,135 @@ public sealed partial class MainWindow : Window
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
+        RefreshWhyNot(info);
+    }
+
+    // ── «Почему не действует» ────────────────────────────────────────────────
+    // Причина определяется снимком состояния процесса (ProcessStateQuery):
+    // не подключён / не Full / повышен / класс заблокирован / конфликт правил.
+    // Показываем одну строку и одну кнопку действия под конкретную причину.
+
+    private void RefreshWhyNot(WindowElement info)
+    {
+        var serial = ++_whyQuerySerial;
+        _processState = null;
+        _whyAction = "";
+        WhyText.Visibility = Visibility.Collapsed;
+        WhyActionButton.Visibility = Visibility.Collapsed;
+        _ = Task.Run(() =>
+        {
+            ProcessStateInfo? state = null;
+            try
+            {
+                state = ProcessStateQuery.Query(info);
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Info($"WhyNot query failed for {info.ExeName}: {ex.Message}");
+            }
+            DispatcherQueue.TryEnqueue(() => ApplyWhyNot(info, serial, state));
+        });
+    }
+
+    private void ApplyWhyNot(WindowElement info, int serial, ProcessStateInfo? state)
+    {
+        if (serial != _whyQuerySerial || _selected is null || _selected.Hwnd != info.Hwnd)
+            return;
+        _processState = state;
+
+        string? text = null;
+        string? button = null;
+        var action = "";
+        if (state is null)
+        {
+            if (!WindowProbe.MatchesStudioArch(info.Hwnd))
+            {
+                text = T("Why_ArchMismatch");
+            }
+            else
+            {
+                text = F("Why_NotAttachedFormat", info.ExeName);
+                button = T("Why_BtnEnableFull");
+                action = "enableFull";
+            }
+        }
+        else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
+        {
+            // Жёстко заблокированный класс: только отчёт, действия нет.
+            text = F("Why_HardBlockedFormat", info.ClassName);
+        }
+        else if (state.Has(ProcessStateInfo.FlagRuleConflict))
+        {
+            text = F("Why_ConflictFormat", state.ConflictPatchId, info.ClassName);
+            button = T("Why_BtnShowConflict");
+            action = "showConflict";
+        }
+        else if (state.Has(ProcessStateInfo.FlagTargetElevated) && !StudioElevated)
+        {
+            text = F("Why_ElevatedFormat", info.ExeName);
+        }
+        else if (state.Mode != 2)
+        {
+            // Постоянный патч требует Full; temp-предпросмотр работает и в PopupOnly.
+            text = state.Has(ProcessStateInfo.FlagFromPreviewPatch)
+                ? F("Why_PreviewPopupOnlyFormat", info.ExeName)
+                : F("Why_NotFullFormat", info.ExeName, WhyModeName(state.Mode));
+            button = T("Why_BtnEnableFull");
+            action = "enableFull";
+        }
+
+        _whyAction = action;
+        _whyExe = info.ExeName;
+        if (text is null)
+        {
+            WhyText.Visibility = Visibility.Collapsed;
+            WhyActionButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        WhyText.Text = text;
+        WhyText.Visibility = Visibility.Visible;
+        WhyActionButton.Content = button;
+        WhyActionButton.Visibility = button is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string WhyModeName(uint mode) => mode switch
+    {
+        0u => T("Why_ModeForbidden"),
+        1u => T("Why_ModePopupOnly"),
+        2u => T("Why_ModeFull"),
+        _ => mode.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private void WhyAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_whyAction == "enableFull")
+        {
+            if (ProcessStateQuery.TryEnableFullForExe(_whyExe, out var error))
+            {
+                var message = F("Why_EnabledFullRestartFormat", _whyExe);
+                StatusText.Text = message;
+                WhyText.Text = message;
+                _whyAction = "";
+                WhyActionButton.Visibility = Visibility.Collapsed;
+                StudioLog.Info($"WhyNot: AttachList Full enabled for {_whyExe} (restart app required)");
+            }
+            else
+            {
+                StatusText.Text = F("Why_EnableFullFailedFormat", _whyExe, error);
+                StudioLog.Info($"WhyNot: AttachList write failed for {_whyExe}: {error}");
+            }
+        }
+        else if (_whyAction == "showConflict")
+        {
+            var patchId = _processState?.ConflictPatchId ?? "";
+            LibraryPivot.SelectedIndex = 0;
+            var local = LocalPatches.FirstOrDefault(p =>
+                string.Equals(p.Id, patchId, StringComparison.OrdinalIgnoreCase));
+            if (local is not null)
+                LocalList.SelectedItem = local;
+            StatusText.Text = F("Why_ConflictShownFormat", patchId);
+            StudioLog.Info($"WhyNot: show conflicting patch '{patchId}'");
+        }
     }
 
     private void ResetInspector()
@@ -625,6 +765,11 @@ public sealed partial class MainWindow : Window
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         RepaintButton.IsEnabled = false;
         HighlightButton.IsEnabled = false;
+        _whyQuerySerial++;
+        _processState = null;
+        _whyAction = "";
+        WhyText.Visibility = Visibility.Collapsed;
+        WhyActionButton.Visibility = Visibility.Collapsed;
         PatchSummaryText.Text = _doc is null ? T("Inspector_Empty") : "";
         UpdateTempButtons();
     }

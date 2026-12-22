@@ -173,4 +173,19 @@
   <data name="Inspector_ProfileHint" xml:space="preserve"><value>Профиль заменяет классовые Root-хуки отрисовки для совпавшего HWND в GlassCore. Пусто — встроенный путь; API-хуки ниже используются только без профиля.</value></data>
   <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Профиль:</value></data>
   <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Правило применено: {0} → {1}/{2}, профиль {3}. Сохрани и включи для активации.</value></data>
+  <data name="Why_NotAttachedFormat" xml:space="preserve"><value>Платформа не подключена к процессу {0}: патч не применяется. Включите Full для процесса и перезапустите приложение.</value></data>
+  <data name="Why_HardBlockedFormat" xml:space="preserve"><value>Класс {0} жёстко заблокирован классификатором — патч примениться не может (только отчёт).</value></data>
+  <data name="Why_ConflictFormat" xml:space="preserve"><value>Конфликт правил для класса {1}: патч «{0}» даёт то же совпадение с другим результатом. Покажите правило и устраните дубль.</value></data>
+  <data name="Why_ElevatedFormat" xml:space="preserve"><value>Процесс {0} повышен, а студия — нет: платформа не может управлять им отсюда. Перезапустите студию от администратора.</value></data>
+  <data name="Why_NotFullFormat" xml:space="preserve"><value>Процесс {0} работает в режиме {1}, а не Full: постоянные контролы патчем не подключаются. Включите Full и перезапустите приложение.</value></data>
+  <data name="Why_PreviewPopupOnlyFormat" xml:space="preserve"><value>Предпросмотр (temp) для {0} работает и в PopupOnly; постоянный патч требует Full — включите Full для процесса.</value></data>
+  <data name="Why_ArchMismatch" xml:space="preserve"><value>Разрядность студии не совпадает с процессом: выберите окно студией той же разрядности.</value></data>
+  <data name="Why_ModeForbidden" xml:space="preserve"><value>Forbidden</value></data>
+  <data name="Why_ModePopupOnly" xml:space="preserve"><value>PopupOnly</value></data>
+  <data name="Why_ModeFull" xml:space="preserve"><value>Full</value></data>
+  <data name="Why_BtnEnableFull" xml:space="preserve"><value>Включить Full для процесса</value></data>
+  <data name="Why_BtnShowConflict" xml:space="preserve"><value>Показать конфликтное правило</value></data>
+  <data name="Why_EnabledFullRestartFormat" xml:space="preserve"><value>Full включён для {0} в AttachList. Перезапустите приложение, чтобы платформа подключилась в Full.</value></data>
+  <data name="Why_EnableFullFailedFormat" xml:space="preserve"><value>Не удалось записать AttachList для {0}: {1}</value></data>
+  <data name="Why_ConflictShownFormat" xml:space="preserve"><value>Конфликтующий патч: {0} (выбран в библиотеке, если есть локально).</value></data>
 </root>

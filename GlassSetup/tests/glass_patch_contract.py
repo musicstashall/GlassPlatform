@@ -38,6 +38,7 @@ patch_hooks = (root / "GlassCore/src/Hooks/PatchHooks.cpp").read_text(encoding="
 root_hooks = (root / "GlassCore/src/Hooks/RootWindowHooks.cpp").read_text(encoding="utf-8")
 root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert "GlassPatchProfile" not in impl and "GlassPatchProfile" not in header
+assert "GlassPatchProfile" not in models and "GlassPatchProfile" not in codec
 assert 'Patches\\\\Enabled\\\\' in impl and 'CurrentPatchArch' in impl
 assert 'string.Equals(doc.arch, platformArch' in registry or 'doc.arch' in registry
 assert 'doc.arch' in patch_hooks
@@ -90,6 +91,121 @@ assert not missing_en and not missing_ru, (missing_en, missing_ru)
 log_src = (root / "GlassUIStudio/Services/StudioLog.cs").read_text(encoding="utf-8")
 assert "GlassPlatform.Log" in log_src and "MessageType::LogLine" in log_src or "LogLine" in log_src
 assert "StudioLog.Info" in main_cs and "StudioLog.Info" in probe
+
+# Stage 1.1: ControlReattach covers every kind with a Detach host; DESTROY is
+# guaranteed by recorded attachment; kinds without full detach report RequiresRestart.
+reattach_h = (root / "WndCompat/Tracker/ControlReattach.h").read_text(encoding="utf-8")
+reattach = (root / "WndCompat/Tracker/ControlReattach.cpp").read_text(encoding="utf-8")
+win_event = (root / "WndCompat/Tracker/WinEventHandler.cpp").read_text(encoding="utf-8")
+detach_window = reattach[reattach.index("bool DetachRecordedKind"):reattach.index("bool HasRecordedAttachment")]
+for marker in [
+    "RichEdit20W", "WinForms_RichEdit20W", "RichEdit50W", "WinForms_RichEdit50W",
+    "DateTimePicker", "WinForms_DateTimePicker", "MonthCal", "Header", "StatusBar",
+    "ProgressBar", "TrackBar", "UpDown", "Toolbar", "Rebar", "CoolBar", "ScrollBar",
+    "AMCCustomTab", "DirectUI", "NetUI", "NetUiToolWindow", "Root", "ComboLBox",
+    "InternetExplorer_Server",
+]:
+    assert f"GK::{marker}" in detach_window, marker
+for fn in [
+    "RichEdit_Detach", "DateTimePicker_Detach", "MonthCal_Detach", "Header_Detach",
+    "StatusBar_Detach", "ProgressBar_Detach", "TrackBar_Detach", "UpDown_Detach",
+    "ToolBar_Detach", "Rebar_Detach", "CoolBar_Detach", "ScrollBar_Detach",
+    "CustomTab_Detach", "DirectUI_Detach", "NetUI_Detach", "NetUiToolWindow_Detach",
+    "Static_Detach", "Edit_Detach", "ListView_Detach", "TreeView_Detach", "TabControl_Detach",
+    "Root_Detach", "ComboLBox_Detach",
+]:
+    assert fn in detach_window, fn
+# Popup detaches live in the recorded-popup helper, not the marker table.
+for fn in ["Menu_Detach", "Tooltip_Detach", "KbxLabel_Detach", "DropDown_Detach",
+           "ListviewPopup_Detach", "ViewControl_Detach"]:
+    assert fn in reattach, fn
+assert "RequiresRestart" in reattach_h and "RequiresRestart" in reattach
+assert "DetachRecordedAttachmentForDestroy" in win_event
+destroy_region = win_event[win_event.index("case EVENT_OBJECT_DESTROY:"):win_event.index("case EVENT_OBJECT_HIDE:")]
+assert "DetachRecordedAttachmentForDestroy" in destroy_region
+
+# Stage 1.1/1.3: popup kinds exist across classifier, registry, CREATE dispatch, detach records.
+classifier_h = (root / "WndCompat/Tracker/WindowClassifier.h").read_text(encoding="utf-8")
+for kind in ["PopupMenu", "PopupTooltip", "PopupGeneric"]:
+    assert kind in classifier_h and kind in registry and kind in win_event, kind
+assert "Menu_IsAttached" in reattach and "Tooltip_IsTracked" in reattach
+assert "Root_IsAttached" in reattach and "ComboLBox_IsAttached" in reattach
+
+# Stage 1.2: temp preview attaches in PopupOnly (permanent patches still require Full).
+assert "fromPreviewPatch" in classifier_h and "fromPreviewPatch" in registry
+assert "allowFullAttach" in win_event
+assert "IsTempPreviewFor" in registry
+assert "IsTempPreviewFor" in (root / "WndCompat/Controls/RebarSubclass.cpp").read_text(encoding="utf-8")
+assert "IsTempPreviewFor" in (root / "WndCompat/Controls/TCoolBarSubclass.cpp").read_text(encoding="utf-8")
+
+# Arch contract: platform dirs and validation know exactly x64/x86.
+assert '"x64"' in impl and '"x86"' in impl and "CurrentPatchArch" in impl
+
+# Stage 1.2: process-state query layout matches between C++ and C#.
+state_h = (root / "GlassShared/include/GlassProcessState.h").read_text(encoding="utf-8")
+state_cs = (root / "GlassUIStudio/Services/ProcessStateQuery.cs").read_text(encoding="utf-8")
+wndcompat_cpp = (root / "WndCompat/WndCompat.cpp").read_text(encoding="utf-8")
+
+def cpp_state_fields(text: str) -> list[tuple[str, int, int]]:
+    body = text[text.index("struct GlassProcessStateQuery"):]
+    body = body[:body.index("\n    };")]
+    fields = []
+    for line in body.splitlines():
+        m = re.search(r"\bwchar_t\s+(\w+)\[(\d+)\]", line)
+        if m:
+            fields.append((m.group(1), int(m.group(2)) * 2, 2))
+            continue
+        m = re.search(r"\bUINT64\s+(\w+)", line)
+        if m:
+            fields.append((m.group(1), 8, 8))
+            continue
+        m = re.search(r"\bDWORD\s+(\w+)", line)
+        if m:
+            fields.append((m.group(1), 4, 4))
+    return fields
+
+def cs_state_fields(text: str) -> list[tuple[str, int, int]]:
+    start = text.index("struct GlassProcessStateQuery")
+    body = text[start:text.index("    }", start)]
+    fields = []
+    pending_chars = 0
+    for line in body.splitlines():
+        size_match = re.search(r"SizeConst = (\d+)", line)
+        if size_match:
+            pending_chars = int(size_match.group(1))
+            continue
+        m = re.search(r"public (uint|ulong|string) (\w+);", line)
+        if not m:
+            continue
+        type_name, name = m.group(1), m.group(2)
+        if type_name == "ulong":
+            fields.append((name, 8, 8))
+        elif type_name == "string":
+            fields.append((name, pending_chars * 2, 2))
+            pending_chars = 0
+        else:
+            fields.append((name, 4, 4))
+    return fields
+
+def layout(fields: list[tuple[str, int, int]]) -> tuple[list[int], int]:
+    offsets, offset = [], 0
+    for _, bytes_, align in fields:
+        offset = (offset + align - 1) // align * align
+        offsets.append(offset)
+        offset += bytes_
+    return offsets, (offset + 7) // 8 * 8
+
+cpp_fields = cpp_state_fields(state_h)
+cs_fields = cs_state_fields(state_cs)
+assert [f[0] for f in cpp_fields] == [f[0] for f in cs_fields], (cpp_fields, cs_fields)
+assert layout(cpp_fields) == layout(cs_fields), (layout(cpp_fields), layout(cs_fields))
+assert "0x47505331" in state_h and "0x47505331" in state_cs
+assert "WndCompat.ControlWindow" in state_cs and "WM_COPYDATA" in state_cs
+assert "RegSetKeyValueW" in state_cs and "AttachList" in state_cs
+assert "WM_COPYDATA" in wndcompat_cpp and "FillProcessState" in wndcompat_cpp
+assert "FillProcessState" in registry
+assert "TryEnableFullForExe" in state_cs
+assert "WhyAction_Click" in main_cs
 
 VALID = {
     "schema": "glasspatch/1",

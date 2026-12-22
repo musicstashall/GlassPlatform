@@ -107,6 +107,30 @@ hooks with the caller module.
   runs above the ATL/WTL noise filter, so classes such as `WTL_PropertyGrid`
   become patchable. Changes in the Enabled directory are hot-reloaded and
   matching processes are rescanned.
+- **Live reclassification** — `WndCompat/Tracker/ControlReattach.cpp` tracks the
+  recorded attachment (marker prop, root registry, real popup subclasses) and,
+  when a patch changes a window's classification, detaches the *recorded* kind
+  and re-runs synthetic CREATE on the owner thread. The detach table covers every
+  kind with a `*_Detach` host (RichEdit, DateTimePicker, MonthCal, Header,
+  ToolBar/ReBar/CoolBar, ScrollBar, CustomTab, DirectUI, NetUI, …), plus
+  Root_Attach/GenericContainer/Unknown and popup attachments
+  (`Menu_Detach`, `Tooltip_Detach`, `Root_Detach`, …) by their factual record.
+  `EVENT_OBJECT_DESTROY` always detaches by the same record, so Static, Edit,
+  ListView, TreeView and TabControl have a guaranteed cleanup.
+  `AMCCustomTab` and `WinForms_Window` have no complete per-window detach
+  (class brush/theme or stripped `WS_EX_CLIENTEDGE` are not restored): they
+  keep their attachment and report "application restart required" instead of
+  leaving a half-detached window.
+- **Why-not-working line** — selecting a window queries the target process via
+  `WM_COPYDATA` to its `WndCompat.ControlWindow`
+  (`GlassShared/include/GlassProcessState.h`, answered by
+  `GlassPatchRegistry::FillProcessState`): injection mode, `AttachList` /
+  `BlockList` membership, target elevation, hard-blocked class, rule conflicts
+  and temp-preview activity. The inspector shows one reason line with one
+  action: enable Full in `HKCU\…\AttachList` and restart the app, restart the
+  studio as administrator, or select the conflicting patch. Hard-blocked
+  classes are report-only. Temp previews attach even in `PopupOnly` mode;
+  permanent patches still require `Full`.
 - **Probe agent (Detours)** — `GlassUIStudio.Probe/ProbeAgent.cpp` builds
   `GlassUIStudio.Probe.x64.dll`; Studio injects it via `LoadLibraryW` remote
   thread and talks over a per-PID named pipe. The agent installs Detours on
@@ -183,6 +207,12 @@ opening the UI.
 - Probe focus behavior, the reticle cursor replacement, frame z-order and
   multi-monitor DPI need a live Windows desktop acceptance run; the contract test
   only validates the patch model and source structure.
+- TestTarget acceptance scenarios (subclassed Button, fully custom-drawn button,
+  `Afx:*` class, own popup, controls on two UI threads, GDI+ painting; live
+  kind change / patch disable / studio close / control destroy / no double
+  painting) are a manual Windows checklist: the contract test covers the source
+  level (detach coverage, popup kinds, arch, no `profile`, process-state
+  layout), a dedicated test-target binary is tracked separately.
 
 ## How to test a trace-built patch
 
