@@ -239,6 +239,11 @@
                                               SelectionChanged="TraceMode_SelectionChanged" />
                                 </StackPanel>
                                 <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
+                                <TextBlock x:Name="TraceSessionsText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
+                                    <ComboBox x:Name="TraceApiFilterCombo" Width="190" SelectionChanged="TraceApiFilter_SelectionChanged" />
+                                </StackPanel>
                                 <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
                                           ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
                                     <ListView.ItemTemplate>
@@ -247,6 +252,7 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
                                                           IsEnabled="{x:Bind Selectable}"
@@ -255,6 +261,8 @@
                                                     <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />
                                                     <TextBlock Text="{x:Bind Detail}" Style="{StaticResource HintStyle}" FontSize="11" />
                                                 </StackPanel>
+                                                <Button Grid.Column="2" Content="◎" Click="TraceRect_Click"
+                                                        Tag="{x:Bind}" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>

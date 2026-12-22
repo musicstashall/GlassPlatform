@@ -354,6 +354,54 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 
+# Этапы 1+2 нового промпта: диагностика причин пустой трассы + caller offset/session.
+session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+for token in [
+    "kGlassPatchTraceDbgRecorded", "kGlassPatchTraceDbgDisabled", "kGlassPatchTraceDbgHwndMismatch",
+    "kGlassPatchTraceDbgThreadMismatch", "kGlassPatchTraceDbgNoDcOwner", "kGlassPatchTraceDbgReentry",
+    "kGlassPatchTraceDbgBeginPaint", "kGlassPatchTraceDbgGetDc", "traceDbg",
+]:
+    assert token in session_h, token
+assert "DbgInc(kGlassPatchTraceDbgRecorded)" in _paint_trace_src
+assert "DbgInc(kGlassPatchTraceDbgHwndMismatch)" in _paint_trace_src
+assert "DbgInc(kGlassPatchTraceDbgThreadMismatch)" in _paint_trace_src
+assert "DbgInc(kGlassPatchTraceDbgNoDcOwner)" in _paint_trace_src
+assert "TraceDbgOffset" in session_cs and "ResetTraceDbg" in session_cs and "TraceDbgValues" in session_cs
+assert "Trace_ReasonHwnd" in main_cs and "Trace_ReasonNoRepaint" in main_cs
+assert "TraceApiFilterCombo" in main_cs and "TraceRect_Click" in main_cs
+assert "SetRectHighlight" in probe and "WM_PROBE_SET_RECT" in probe
+
+# Этапы 4+5: формат схема+1 (alphaText/conditions) и BWM-эквивалент PropertyGrid.
+patch_h = (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
+patch_cpp = (root / "GlassShared/src/GlassPatch.cpp").read_text(encoding="utf-8")
+for token in ["GlassPatchHookConditions", "alphaText", "glyphIndexUseWindowText", "opaqueFill"]:
+    assert token in patch_h, token
+for token in ['L"alphaText"', "FromJsonConditions", "EmitConditions", "supportsAlphaText",
+              "Wtl_PropertyGrid"]:
+    assert token in patch_cpp, token
+patch_hooks_h = (root / "GlassCore/Include/Hooks/PatchHooks.h").read_text(encoding="utf-8")
+assert "GetActiveHookInfo" in patch_hooks_h
+root_src = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
+assert root_src.count("patchInfo.alphaText") >= 3
+assert "glyphIndexUseWindowText" in root_src and "themeConditionsOk" in root_src
+assert "Wtl_PropertyGrid" in models and "alphaText" in models
+
+# Референсный патч BWM-эквивалента: валидный JSON, условия на месте.
+ref_patch = json.loads((root / "Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json").read_text(encoding="utf-8"))
+assert ref_patch["schema"] == "glasspatch/1" and ref_patch["arch"] in ("x86", "x64")
+ref_hooks = ref_patch["rules"][0]["hooks"]["text"]
+ext = next(h for h in ref_hooks if h["api"] == "gdi32!ExtTextOutW")
+assert ext["mode"] == "alphaText"
+assert ext["conditions"]["forbidFlag"] == 0x1000
+assert ext["conditions"]["opaqueFill"] == "blackness"
+assert ext["conditions"]["clipOffset"] == [2, 1]
+assert ext["conditions"]["glyphIndexUseWindowText"] is True
+draw = next(h for h in ref_hooks if h["api"] == "user32!DrawTextW")
+assert draw["conditions"]["forbidFlag"] == 0x400
+assert draw["conditions"]["opaqueFill"] == "highlight"
+ref_catalog = json.loads((root / "Resources/Patches/catalog.json").read_text(encoding="utf-8"))
+assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
+
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")

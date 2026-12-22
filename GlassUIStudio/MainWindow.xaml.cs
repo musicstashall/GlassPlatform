@@ -327,6 +327,7 @@ public sealed partial class MainWindow : Window
             UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
+            TraceFilterLabel.Text = T("Trace_FilterByApi");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -1328,7 +1329,7 @@ public sealed partial class MainWindow : Window
                 events = await RunSessionTraceAsync(info);
                 if (events is null || events.Count == 0)
                 {
-                    TraceStatusText.Text = T("Trace_StatusSessionEmpty");
+                    TraceStatusText.Text = FormatTraceEmptyReason();
                     StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
                     return;
                 }
@@ -1363,6 +1364,10 @@ public sealed partial class MainWindow : Window
                     Selected = false,
                 });
             }
+            AttachTraceRawRects();
+            _allTraceEvents = [.. TraceEvents];
+            RefreshTraceApiFilter();
+            UpdateTraceSessionsSummary();
             TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
             StudioLog.Info($"trace result: events={TraceEvents.Count} " +
                            string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
@@ -1378,6 +1383,126 @@ public sealed partial class MainWindow : Window
         {
             TraceButton.IsEnabled = true;
         }
+    }
+
+    private List<TraceEventViewModel> _allTraceEvents = [];
+    private string? _traceApiFilter;
+    private int[]? _lastTraceDbg;
+    private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
+
+    // Первый rect каждой API-группы из сырой сессии (этап 3).
+    private void AttachTraceRawRects()
+    {
+        if (_lastTraceRaw.Count == 0)
+            return;
+        var firstByApi = new Dictionary<string, TraceRawEntry>();
+        foreach (var raw in _lastTraceRaw)
+        {
+            if (!firstByApi.ContainsKey(raw.Api))
+                firstByApi[raw.Api] = raw;
+        }
+        foreach (var vm in TraceEvents)
+        {
+            if (firstByApi.TryGetValue(vm.Api, out var raw))
+            {
+                vm.RectLeft = raw.Left;
+                vm.RectTop = raw.Top;
+                vm.RectRight = raw.Right;
+                vm.RectBottom = raw.Bottom;
+            }
+        }
+    }
+
+    // Группировка по paint-сессиям (этап 3): S<id>: Api×n, …
+    private void UpdateTraceSessionsSummary()
+    {
+        if (_lastTraceRaw.Count == 0)
+        {
+            TraceSessionsText.Visibility = Visibility.Collapsed;
+            TraceSessionsText.Text = "";
+            return;
+        }
+        var parts = new List<string>();
+        foreach (var group in _lastTraceRaw.GroupBy(r => r.SessionId).OrderBy(g => g.Key))
+        {
+            var calls = group.GroupBy(r => r.Api)
+                .Select(g => $"{g.Key}×{g.Count()}");
+            parts.Add($"S{group.Key}: {string.Join(", ", calls)}");
+        }
+        TraceSessionsText.Text = F("Trace_HeaderSessionsFormat", string.Join("  |  ", parts));
+        TraceSessionsText.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshTraceApiFilter()
+    {
+        var apis = _allTraceEvents.Select(v => v.Api).Distinct().ToList();
+        TraceApiFilterCombo.Items.Clear();
+        TraceApiFilterCombo.Items.Add(T("Trace_FilterAllApis"));
+        foreach (var api in apis)
+            TraceApiFilterCombo.Items.Add(api);
+        TraceApiFilterCombo.SelectedIndex = 0;
+        _traceApiFilter = null;
+    }
+
+    private void TraceApiFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_allTraceEvents.Count == 0)
+            return;
+        var selected = TraceApiFilterCombo.SelectedItem as string;
+        _traceApiFilter = selected is null || selected == T("Trace_FilterAllApis") ? null : selected;
+        TraceEvents.Clear();
+        foreach (var vm in _allTraceEvents)
+        {
+            if (_traceApiFilter is null || vm.Api == _traceApiFilter)
+                TraceEvents.Add(vm);
+        }
+        UpdateTracePreview();
+    }
+
+    // Клик по строке: подсветка rect первого вызова группы (этап 3).
+    private void TraceRect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TraceEventViewModel vm } || !vm.HasRect || _selected is null)
+            return;
+        var hwnd = _selected.Hwnd;
+        var tl = new NativeMethods.POINT { X = vm.RectLeft!.Value, Y = vm.RectTop!.Value };
+        var br = new NativeMethods.POINT { X = vm.RectRight!.Value, Y = vm.RectBottom!.Value };
+        if (!NativeMethods.ClientToScreen(hwnd, ref tl) || !NativeMethods.ClientToScreen(hwnd, ref br))
+            return;
+        _probe.SetRectHighlight(new NativeMethods.RECT
+        {
+            Left = tl.X, Top = tl.Y, Right = br.X, Bottom = br.Y,
+        });
+    }
+
+    // Объяснение пустой трассы по счётчикам причин (этап 1): главный
+    // отбрасывающий счётчик важнее общего текста; при записанных событиях
+    // и нуле BeginPaint окно просто не перерисовалось за время ожидания.
+    private string FormatTraceEmptyReason()
+    {
+        var dbg = _lastTraceDbg ?? _sessionPreview?.TraceDbgValues;
+        if (dbg is null || dbg.Length < 9)
+            return T("Trace_StatusSessionEmpty");
+        var reasons = new (int Index, string Key)[]
+        {
+            (1, "Trace_ReasonDisabled"), (2, "Trace_ReasonHwnd"), (3, "Trace_ReasonThread"),
+            (4, "Trace_ReasonDcOwner"), (5, "Trace_ReasonReentry"),
+        };
+        var best = "";
+        var bestCount = 0;
+        foreach (var (index, key) in reasons)
+        {
+            if (dbg[index] > bestCount)
+            {
+                bestCount = dbg[index];
+                best = T(key);
+            }
+        }
+        if (bestCount > 0)
+            return T("Trace_StatusSessionEmpty") + " " + best;
+        if (dbg[0] == 0 && dbg[6] == 0 && dbg[7] == 0)
+            return T("Trace_StatusSessionEmpty") + " " + T("Trace_ReasonNoRepaint");
+        return T("Trace_StatusSessionEmpty");
     }
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
@@ -1406,6 +1531,7 @@ public sealed partial class MainWindow : Window
         try
         {
             session.SetTraceTarget(info.Hwnd);
+            session.ResetTraceDbg();
             var (traceStarted, traceError) = await session.StartTraceAsync();
             if (!traceStarted)
             {
@@ -1422,7 +1548,10 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(50);
             await Task.Delay(300);
             await session.StopTraceAsync();
-            return session.ReadTrace();
+            var events = session.ReadTrace();
+            _lastTraceDbg = session.TraceDbgValues;
+            _lastTraceRaw = session.ReadTraceRaw();
+            return events;
         }
         finally
         {

@@ -59,6 +59,17 @@ namespace GlassCore::PaintTrace
         }
 
         thread_local bool g_inRecord = false;
+        thread_local DWORD g_sessionSeq = 0;
+        volatile LONG g_paintSessionSeq = 0;
+
+        void DbgInc(DWORD index) noexcept
+        {
+            if (g_view && index < kGlassPatchTraceDbgCapacity)
+            {
+                (void)InterlockedIncrement(
+                    reinterpret_cast<volatile LONG*>(&g_view->traceDbg[index]));
+            }
+        }
 
         struct DcEntry
         {
@@ -134,15 +145,34 @@ namespace GlassCore::PaintTrace
 
         void Record(DWORD apiId, HWND hwnd, const TraceDetails& d = {}) noexcept
         {
-            if (g_inRecord || !hwnd || !RecordingNow())
+            if (g_inRecord)
+            {
+                DbgInc(kGlassPatchTraceDbgReentry);
                 return;
+            }
+            if (!hwnd)
+                return;
+            if (!RecordingNow())
+            {
+                // Счётчик — только аномалия «трасса включена, но цель не задана»;
+                // обычный выключенный режим горячий путь не трогаем.
+                if (g_view && g_view->traceEnabled && !g_view->targetHwnd)
+                    DbgInc(kGlassPatchTraceDbgDisabled);
+                return;
+            }
             GlassPatchSession* view = g_view;
             if (reinterpret_cast<UINT_PTR>(hwnd) != static_cast<UINT_PTR>(view->targetHwnd))
+            {
+                DbgInc(kGlassPatchTraceDbgHwndMismatch);
                 return;
+            }
             DWORD ownerThread = 0;
             GetWindowThreadProcessId(hwnd, &ownerThread);
             if (ownerThread != GetCurrentThreadId())
+            {
+                DbgInc(kGlassPatchTraceDbgThreadMismatch);
                 return;
+            }
 
             g_inRecord = true;
             const DWORD index = static_cast<DWORD>(InterlockedExchangeAdd(
@@ -164,22 +194,29 @@ namespace GlassCore::PaintTrace
             entry.themePart = d.themePart;
             entry.themeState = d.themeState;
             entry.callerModuleBase = 0;
+            entry.reserved0 = 0; // caller offset (этап 2-lite)
             if (d.returnAddress)
             {
                 HMODULE mod = nullptr;
                 if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                        reinterpret_cast<LPCWSTR>(d.returnAddress), &mod))
+                {
                     entry.callerModuleBase = reinterpret_cast<UINT64>(mod);
+                    const auto offset = static_cast<DWORD>(
+                        reinterpret_cast<UINT_PTR>(d.returnAddress) - reinterpret_cast<UINT_PTR>(mod));
+                    entry.reserved0 = offset;
+                }
             }
-            entry.reserved0 = 0;
             // bit0: окно распознано/подключено штатным путём платформы
             // (маркер GlassControlKind) — вердикт студии отличает его от
             // «рисования мимо платформы» (GDI+/Direct2D/буферы).
-            entry.reserved1 = GlassShared::GlassGetWindowKind(hwnd) != GlassShared::GlassControlKind::None
-                                  ? 1u
-                                  : 0u;
+            entry.reserved1 = (GlassShared::GlassGetWindowKind(hwnd) != GlassShared::GlassControlKind::None
+                                   ? 1u
+                                   : 0u) |
+                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
+            DbgInc(kGlassPatchTraceDbgRecorded);
             g_inRecord = false;
             // Никакого DebugLog из детура: лог-клиент берёт свои блокировки,
             // а поток внутри хука в момент транзакции Detours может быть
@@ -193,6 +230,8 @@ namespace GlassCore::PaintTrace
                 return;
             if (HWND hwnd = HwndForDc(hdc))
                 Record(apiId, hwnd, d);
+            else
+                DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
 
         // ── Типы и оригиналы ──────────────────────────────────────────────────
@@ -270,6 +309,12 @@ namespace GlassCore::PaintTrace
             HDC hdc = g_origBeginPaint(hwnd, ps);
             if (hdc)
             {
+                if (RecordingNow())
+                {
+                    g_sessionSeq = static_cast<DWORD>(
+                        InterlockedIncrement(&g_paintSessionSeq));
+                    DbgInc(kGlassPatchTraceDbgBeginPaint);
+                }
                 PushDc(hdc, hwnd);
                 Record(GlassPatchTraceBeginPaint, hwnd, { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() });
             }
@@ -291,6 +336,8 @@ namespace GlassCore::PaintTrace
             HDC hdc = g_origGetDC(hwnd);
             if (hdc && hwnd)
             {
+                if (RecordingNow())
+                    DbgInc(kGlassPatchTraceDbgGetDc);
                 PushDc(hdc, hwnd);
                 Record(GlassPatchTraceGetDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() });
             }

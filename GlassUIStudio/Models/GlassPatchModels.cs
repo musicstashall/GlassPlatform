@@ -4,7 +4,7 @@ namespace GlassUIStudio.Models;
 
 public static class GlassPatchCatalog
 {
-    public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush);
+    public sealed record HookSpec(string Api, string Role, bool OpaqueBlack, bool AlphaBrush, bool AlphaText = false);
 
     // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
     public static readonly IReadOnlyList<HookSpec> Hooks =
@@ -12,10 +12,10 @@ public static class GlassPatchCatalog
         new("user32!FillRect", "background", true, true),
         new("gdi32!PatBlt", "background", true, false),
         new("uxtheme!DrawThemeBackground", "background", true, true),
-        new("user32!DrawTextW", "text", false, false),
-        new("user32!DrawTextExW", "text", false, false),
-        new("gdi32!ExtTextOutW", "text", false, false),
-        new("uxtheme!DrawThemeTextEx", "text", false, false),
+        new("user32!DrawTextW", "text", false, false, true),
+        new("user32!DrawTextExW", "text", false, false, true),
+        new("gdi32!ExtTextOutW", "text", false, false, true),
+        new("uxtheme!DrawThemeTextEx", "text", false, false, true),
         // gdi32!TextOutW и msimg32!GradientFill убраны из каталога (этап 3):
         // их Root-тела работают только для rarext.dll; честного патчевого
         // поведения для произвольного окна нет, а молчаливый no-op вводит
@@ -40,6 +40,8 @@ public static class GlassPatchCatalog
         "InternetExplorer_Server", "ShellTray", "ShellNotificationCore", "ShellStartMenuCore",
         "NativeTopLevelRoot", "FileExplorerShellRoot", "FileExplorerIslandContainer",
         "PopupMenu", "PopupTooltip", "PopupGeneric",
+        "Wtl_PropertyGrid", "Wtl_InplacePropertyEdit", "Wtl_InplacePropertyList",
+        "Wtl_SplitterWindow",
     ];
 
     private static readonly HashSet<string> PresetKinds = new(StringComparer.OrdinalIgnoreCase)
@@ -50,6 +52,7 @@ public static class GlassPatchCatalog
         "ReBar", "ToolBar", "ComboLBox", "WinForms_Button", "WinForms_Static", "WinForms_Edit",
         "WinForms_ListBox", "WinForms_ListView", "WinForms_TabControl",
         "WinForms_DateTimePicker", "WinForms_ComboBox", "Atl_Edit", "Atl_ListBox",
+        "Wtl_PropertyGrid",
     };
 
     public static HookSpec? FindHook(string? api) =>
@@ -73,6 +76,33 @@ public static class GlassPatchCatalog
             Mode = "opaqueBlack",
             Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
         });
+        if (string.Equals(kind, "Wtl_PropertyGrid", StringComparison.OrdinalIgnoreCase))
+        {
+            // BWM-эквивалент: alphaText + условия (этап 5 зеркалится нативом).
+            GlassPatchHook TextHook(string api, GlassPatchHookConditions? conditions) => new()
+            {
+                Api = api,
+                Mode = "alphaText",
+                Conditions = conditions,
+                Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
+            };
+            result.Add(TextHook("gdi32!ExtTextOutW", new GlassPatchHookConditions
+            {
+                ForbidFlag = 0x1000, // ETO_IGNORELANGUAGE
+                OpaqueFill = "blackness",
+                ClipOffset = [2, 1],
+                GlyphIndexUseWindowText = true,
+            }));
+            var drawConditions = new GlassPatchHookConditions
+            {
+                ForbidFlag = 0x400, // DT_CALCRECT
+                OpaqueFill = "highlight",
+            };
+            result.Add(TextHook("user32!DrawTextW", drawConditions));
+            result.Add(TextHook("user32!DrawTextExW", drawConditions));
+            result.Add(TextHook("uxtheme!DrawThemeTextEx", null));
+            return result;
+        }
         foreach (var api in new[]
                  {
                      "gdi32!ExtTextOutW", "uxtheme!DrawThemeTextEx", "user32!DrawTextExW",
@@ -153,9 +183,22 @@ public sealed class GlassPatchHook
     public string Api { get; set; } = "";
     public string? Mode { get; set; }
     public GlassPatchCaller Caller { get; set; } = new();
+    public GlassPatchHookConditions? Conditions { get; set; }
 
     [JsonIgnore]
-    public bool IsBackground => Mode is not null;
+    public bool IsBackground => Mode is "opaqueBlack" or "alphaBrush";
+}
+
+// Условия перехвата хука (схема+1): числовые флаги Win32 API этого вызова.
+public sealed class GlassPatchHookConditions
+{
+    public int? RequireFlag { get; set; }
+    public int? ForbidFlag { get; set; }
+    public int? ThemePart { get; set; }
+    public int? ThemeState { get; set; }
+    public string? OpaqueFill { get; set; }
+    public int[]? ClipOffset { get; set; }
+    public bool? GlyphIndexUseWindowText { get; set; }
 }
 
 public sealed class GlassPatchCaller

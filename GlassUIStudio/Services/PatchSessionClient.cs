@@ -34,7 +34,9 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
     private const int TraceEntrySize = 72; // v2: rect/color/theme/callerModuleBase (GlassPatchSession.h)
     private const int TraceCapacity = 512;
-    private const int SectionSize = OffTrace + TraceCapacity * TraceEntrySize;
+    private const int TraceDbgCapacityCount = 9;
+    private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
+    private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
     private const uint Version = 2; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
@@ -253,6 +255,68 @@ public sealed class PatchSessionClient : IDisposable
     // Сырой счётчик кольца (диагностика/ожидание первых записей).
     public int TraceCountRaw => ReadInt32(OffTraceCount);
 
+    // Счётчики причин отброса записи трассы (этап 1): индексы — зеркало
+    // kGlassPatchTraceDbg* в GlassPatchSession.h. Заполняется при каждом
+    // ReadTrace(); студия сбрасывает их на старте трассы (ResetTraceDbg).
+    public int[] TraceDbgValues { get; private set; } = Array.Empty<int>();
+
+    public void ResetTraceDbg()
+    {
+        TraceDbgValues = Array.Empty<int>();
+        if (_view == IntPtr.Zero) return;
+        try
+        {
+            for (int i = 0; i < TraceDbgCapacityCount; i++)
+                WriteInt32(TraceDbgOffset + i * 4, 0);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("session trace dbg reset failed: " + ex.Message);
+        }
+    }
+
+    private int[] ReadTraceDbgBlock()
+    {
+        var values = new int[TraceDbgCapacityCount];
+        if (_view == IntPtr.Zero) return values;
+        try
+        {
+            for (int i = 0; i < TraceDbgCapacityCount; i++)
+                values[i] = ReadInt32(TraceDbgOffset + i * 4);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("session trace dbg read failed: " + ex.Message);
+        }
+        return values;
+    }
+
+    // Сырые записи трассы (этап 2): окна/сессии для группировки в студии.
+    public IReadOnlyList<TraceRawEntry> ReadTraceRaw()
+    {
+        var total = ReadInt32(OffTraceCount);
+        if (total <= 0) return Array.Empty<TraceRawEntry>();
+        var start = total > TraceCapacity ? total - TraceCapacity : 0;
+        var result = new List<TraceRawEntry>();
+        for (int i = start; i < total; i++)
+        {
+            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
+            var apiId = (uint)ReadInt32At(entry);
+            if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
+            var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
+            result.Add(new TraceRawEntry(
+                TraceApiNames[apiId],
+                ReadInt32At(IntPtr.Add(entry, 24)), ReadInt32At(IntPtr.Add(entry, 28)),
+                ReadInt32At(IntPtr.Add(entry, 32)), ReadInt32At(IntPtr.Add(entry, 36)),
+                (uint)ReadInt32At(IntPtr.Add(entry, 40)),
+                ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
+                ReadInt64At(IntPtr.Add(entry, 56)),
+                (uint)ReadInt32At(IntPtr.Add(entry, 60)),
+                reserved1 >> 4, (reserved1 & 1) != 0));
+        }
+        return result;
+    }
+
     public IReadOnlyList<TraceEventInfo> ReadTrace()
     {
         var total = ReadInt32(OffTraceCount);
@@ -262,6 +326,7 @@ public sealed class PatchSessionClient : IDisposable
                            $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X}");
             return Array.Empty<TraceEventInfo>();
         }
+        TraceDbgValues = ReadTraceDbgBlock();
         var modules = ResolveModuleNames(_pid);
         var start = total > TraceCapacity ? total - TraceCapacity : 0;
         var order = new List<uint>();

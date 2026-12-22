@@ -11,6 +11,14 @@ namespace GlassUIStudio.Services;
 
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
+// Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
+public sealed record TraceRawEntry(
+    string Api,
+    int Left, int Top, int Right, int Bottom,
+    uint Color, int Part, int State,
+    long CallerModuleBase, uint CallerOffset,
+    uint SessionId, bool HandledByPlatform);
+
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
     private bool _selected;
@@ -23,6 +31,13 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public bool Supported { get; set; } = true;
     public bool HandledByPlatform { get; set; }
     public bool IsService { get; set; }
+
+    // Первый rect вызова (этап 3, сессионная трасса): клиентские координаты цели.
+    public int? RectLeft { get; set; }
+    public int? RectTop { get; set; }
+    public int? RectRight { get; set; }
+    public int? RectBottom { get; set; }
+    public bool HasRect => RectLeft is not null && RectRight is not null;
 
     // Строку можно выбрать в ручное правило только с настоящим вызывателем:
     // пустой Caller (модуль не разрезолвился) в правило попадать не должен.

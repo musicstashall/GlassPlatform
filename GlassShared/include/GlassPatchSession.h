@@ -89,9 +89,21 @@ namespace GlassShared
         LONG themePart = 0;
         LONG themeState = 0;
         UINT64 callerModuleBase = 0;
-        DWORD reserved0 = 0;
-        DWORD reserved1 = 0; // bit0: вызов обработан штатным путём платформы (PaintTrace, этап 2)
+        DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)
+        DWORD reserved1 = 0; // bit0: handled платформой; bits 4..31: номер paint-сессии (BeginPaint)
     };
+
+    // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):
+    // студия сбрасывает перед стартом, PaintTrace инкрементит по причинам.
+    inline constexpr DWORD kGlassPatchTraceDbgRecorded = 0;     // записано в кольцо
+    inline constexpr DWORD kGlassPatchTraceDbgDisabled = 1;     // пропуск: нет вида/не включено
+    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd != targetHwnd
+    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: поток не владелец окна
+    inline constexpr DWORD kGlassPatchTraceDbgNoDcOwner = 4;    // пропуск: DC не из стека сессии
+    inline constexpr DWORD kGlassPatchTraceDbgReentry = 5;      // пропуск: реентерабельность Record
+    inline constexpr DWORD kGlassPatchTraceDbgBeginPaint = 6;   // paint-сессий (BeginPaint при записи)
+    inline constexpr DWORD kGlassPatchTraceDbgGetDc = 7;        // GetDC при записи
+    inline constexpr DWORD kGlassPatchTraceDbgCapacity = 8;
 
     struct GlassPatchSession
     {
@@ -110,5 +122,6 @@ namespace GlassShared
         wchar_t errorText[128] = {};                 // out: текст ошибки платформы
         char patchJsonUtf8[kGlassPatchSessionJsonBufferBytes] = {}; // in: JSON патча (UTF-8)
         GlassPatchSessionTraceEntry trace[kGlassPatchSessionTraceCapacity] = {};
+        DWORD traceDbg[kGlassPatchTraceDbgCapacity] = {}; // этап 1: счётчики причин (хвост)
     };
 }

@@ -19,6 +19,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_CANCEL = 0x8000 + 3;
     private const uint WM_PROBE_QUIT = 0x8000 + 4;
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
+    private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -53,6 +54,10 @@ public sealed class ProbeService : IDisposable
     private WindowElement? _locked;
     private IntPtr _lastHoverHwnd;
     private IntPtr _staticHwnd;
+    private NativeMethods.RECT _pendingRect;
+    private NativeMethods.RECT _staticRect;
+    private bool _hasStaticRect;
+    private long _staticRectUntil;
     private IntPtr _frameTarget;
     private NativeMethods.RECT _frameRect;
     private FrameKind _frameKind = FrameKind.Hover;
@@ -106,6 +111,15 @@ public sealed class ProbeService : IDisposable
     {
         if (_hidden != IntPtr.Zero)
             NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_HIGHLIGHT, hwnd, IntPtr.Zero);
+    }
+
+    // Подсветка произвольного экранного rect (этап 3: rect из записи трассы).
+    public void SetRectHighlight(NativeMethods.RECT rect)
+    {
+        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top || _hidden == IntPtr.Zero)
+            return;
+        _pendingRect = rect;
+        NativeMethods.PostMessageW(_hidden, WM_PROBE_SET_RECT, IntPtr.Zero, IntPtr.Zero);
     }
 
     public void Dispose()
@@ -243,6 +257,9 @@ public sealed class ProbeService : IDisposable
                 return IntPtr.Zero;
             case WM_PROBE_TOGGLE:
                 AdvanceState();
+                return IntPtr.Zero;
+            case WM_PROBE_SET_RECT:
+                HandleSetRect();
                 return IntPtr.Zero;
             case WM_PROBE_SET_HIGHLIGHT:
                 HandleSetHighlight(wParam);
@@ -447,6 +464,20 @@ public sealed class ProbeService : IDisposable
         }
     }
 
+    private void HandleSetRect()
+    {
+        if (_state == ProbeState.Aim || _state == ProbeState.Interact)
+            return;
+        var rect = _pendingRect;
+        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            return;
+        _staticRect = rect;
+        _hasStaticRect = true;
+        _staticRectUntil = Environment.TickCount64 + 3000;
+        RenderFrame(rect, FrameKind.Selected, IntPtr.Zero);
+        NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
+    }
+
     private void HandleSetHighlight(IntPtr hwnd)
     {
         if (_state == ProbeState.Aim || _state == ProbeState.Interact)
@@ -541,6 +572,23 @@ public sealed class ProbeService : IDisposable
 
     private void TrackFrame()
     {
+        if (_hasStaticRect)
+        {
+            if (Environment.TickCount64 >= _staticRectUntil)
+            {
+                _hasStaticRect = false;
+                if (_state == ProbeState.Idle)
+                {
+                    HideFrame();
+                    NativeMethods.KillTimer(_hidden, PollTimerId);
+                }
+                // Locked: обычный путь ниже перерисует рамку окна.
+            }
+            else
+            {
+                return;
+            }
+        }
         if (_state == ProbeState.Aim)
             return;
         if (_state == ProbeState.Locked)

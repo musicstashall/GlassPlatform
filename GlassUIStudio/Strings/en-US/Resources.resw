@@ -71,6 +71,15 @@
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s). Tick the hooks to include in the patch.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Platform session trace is empty: the window did not repaint or the target is unavailable. Trace list unchanged.</value></data>
+  <data name="Trace_ReasonDisabled" xml:space="preserve"><value>Trace is enabled but no target is set.</value></data>
+  <data name="Trace_ReasonHwnd" xml:space="preserve"><value>Draw calls belong to other windows (target HWND mismatch).</value></data>
+  <data name="Trace_ReasonThread" xml:space="preserve"><value>Paint runs on a different thread than the locks.</value></data>
+  <data name="Trace_ReasonDcOwner" xml:space="preserve"><value>DCs are not associated with the target paint session.</value></data>
+  <data name="Trace_ReasonReentry" xml:space="preserve"><value>Trace recording was rejected as reentrant.</value></data>
+  <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
+  <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
+  <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
+  <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>
   <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Target {0} is {1}, but this Studio is {2}. Only {2} applications can be analyzed; the Probe cursor shows a prohibition sign.</value></data>

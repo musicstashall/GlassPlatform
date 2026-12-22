@@ -76,6 +76,8 @@ namespace GlassCore::PatchHooks
             size_t ohk = 0;
             GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
             GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
+            bool alphaText = false;
+            GlassShared::GlassPatchHookConditions conditions;
         };
 
         std::mutex g_snapshotMutex;
@@ -601,6 +603,8 @@ namespace GlassCore::PatchHooks
                 rh.role = role;
                 rh.mode = hook.mode;
                 rh.api = hook.api;
+                rh.alphaText = hook.alphaText;
+                rh.conditions = hook.conditions;
                 bool duplicate = false;
                 for (const auto& existing : out)
                 {
@@ -818,7 +822,7 @@ namespace GlassCore::PatchHooks
         std::vector<ActiveHook> active;
         active.reserve(hooks.size());
         for (const auto& h : hooks)
-            active.push_back({ h.ohk, h.role, h.mode });
+            active.push_back({ h.ohk, h.role, h.mode, h.alphaText, h.conditions });
         AcquireSRWLockExclusive(&g_activeLock);
         g_active[hwnd] = std::move(active);
         ReleaseSRWLockExclusive(&g_activeLock);
@@ -869,6 +873,30 @@ namespace GlassCore::PatchHooks
                 if (h.ohk == ohk)
                 {
                     mode = h.mode;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&g_activeLock);
+        return found;
+    }
+
+    bool GetActiveHookInfo(HWND hwnd, size_t ohk, HookRuntimeInfo& out) noexcept
+    {
+        if (!hwnd)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&g_activeLock);
+        const auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            for (const auto& h : it->second)
+            {
+                if (h.ohk == ohk)
+                {
+                    out.alphaText = h.alphaText;
+                    out.conditions = h.conditions;
                     found = true;
                     break;
                 }

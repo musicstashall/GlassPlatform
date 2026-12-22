@@ -254,12 +254,42 @@ opening the UI.
 - Probe focus behavior, the reticle cursor replacement, frame z-order and
   multi-monitor DPI need a live Windows desktop acceptance run; the contract test
   only validates the patch model and source structure.
-- TestTarget acceptance scenarios (subclassed Button, fully custom-drawn button,
-  `Afx:*` class, own popup, controls on two UI threads, GDI+ painting; live
-  kind change / patch disable / studio close / control destroy / no double
-  painting) are a manual Windows checklist: the contract test covers the source
-  level (detach coverage, popup kinds, arch, no `profile`, process-state
-  layout), a dedicated test-target binary is tracked separately.
+- TestTarget acceptance scenarios now ship as `GlassUIStudio/TestTarget`
+  (x86 and x64): subclassed Button, fully custom-drawn owner-draw control,
+  `Afx:*` class, own popup, controls on two UI threads, GDI+ painting and a
+  `WTL_PropertyGrid` emulator whose rows go through the traced APIs
+  (including `ETO_IGNORELANGUAGE` / `ETO_GLYPH_INDEX` rows). Run
+  `GlassUIStudio.TestTarget.exe --self-test` for a window-creation smoke test;
+  interactive Probe/PaintTrace acceptance stays a manual Windows checklist.
+
+## Session trace diagnostics and alphaText conditions
+
+- **Empty-trace reasons (stage 1)** — the session ring tail carries drop-reason
+  counters (`traceDbg` in `GlassPatchSession.h`): recorded, disabled/no-target,
+  HWND mismatch, thread mismatch, DC without session owner, reentry, BeginPaint
+  and GetDC counts. Studio resets them on trace start and, when the ring is
+  empty, reports the dominant reason (or "the window produced no paint in the
+  wait window") instead of a generic failure.
+- **Trace v3-lite (stage 2)** — each ring entry also carries the caller-module
+  offset from `_ReturnAddress` and the paint-session id (incremented on
+  `BeginPaint` while recording). The trace card groups calls by paint session,
+  filters by API, and the ◎ button highlights the first call's rect (client
+  coordinates mapped to screen) in the target.
+- **Hook conditions + `alphaText` (stages 4–5)** — a hook may carry
+  `conditions` (`requireFlag`, `forbidFlag`, `themePart`, `themeState`,
+  `opaqueFill`: `blackness`/`highlight`, `clipOffset`: `[dx, dy]`,
+  `glyphIndexUseWindowText`) and text hooks may use `"mode": "alphaText"`,
+  which applies the BWM property-grid semantics inside the existing root hook
+  bodies: flag skips, opaque pre-fill, clip offset and glyph-index window text
+  before `DrawTextWithAlpha`. The reference patch
+  `Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json`
+  (catalogued in `Resources/Patches/catalog.json`) mirrors `Wtl_PropertyGrid`
+  defaults on both sides; pixel acceptance against BWM is a live Windows run.
+- **Performance gate (stage 6)** — detours stay permanently attached; the hot
+  path performs the existing paint-session checks only, and hook-info lookup
+  (including conditions) happens solely when a matching patch is already
+  active for the window. No Detours transactions, allocations, locks beyond
+  the existing shared gate, or logging run per paint in the default path.
 
 ## How to test a trace-built patch
 

@@ -145,6 +145,8 @@ namespace GlassShared
                 L"WinForms_ListBox", L"WinForms_ListView", L"WinForms_TabControl",
                 L"WinForms_DateTimePicker", L"WinForms_ComboBox",
                 L"Atl_Edit", L"Atl_ListBox",
+                L"Wtl_PropertyGrid", L"Wtl_InplacePropertyEdit",
+                L"Wtl_InplacePropertyList", L"Wtl_SplitterWindow",
             };
             for (const auto* name : kKinds)
             {
@@ -584,15 +586,75 @@ namespace GlassShared
             return true;
         }
 
+        bool FromJsonConditions(const J& obj, GlassPatchHookConditions& out,
+                                std::wstring* error)
+        {
+            if (!NoExtra(obj, L"hook.conditions",
+                         { L"requireFlag", L"forbidFlag", L"themePart", L"themeState",
+                           L"opaqueFill", L"clipOffset", L"glyphIndexUseWindowText" }, error))
+                return false;
+            bool present = false;
+            int value = 0;
+            if (!ReadInt(obj, L"requireFlag", L"hook.conditions", 0, 0x7FFFFFFF, present, value, error))
+                return false;
+            if (present)
+                out.requireFlag = static_cast<UINT>(value);
+            if (!ReadInt(obj, L"forbidFlag", L"hook.conditions", 0, 0x7FFFFFFF, present, value, error))
+                return false;
+            if (present)
+                out.forbidFlag = static_cast<UINT>(value);
+            if (!ReadInt(obj, L"themePart", L"hook.conditions", -1, 0xFFFF, present, value, error))
+                return false;
+            if (present)
+                out.themePart = value;
+            if (!ReadInt(obj, L"themeState", L"hook.conditions", -1, 0xFFFF, present, value, error))
+                return false;
+            if (present)
+                out.themeState = value;
+            std::wstring fill;
+            if (!ReadStr(obj, L"opaqueFill", L"hook.conditions", false, true, fill, error))
+                return false;
+            if (Ci(fill, L"blackness"))
+                out.opaqueFill = GlassPatchOpaqueFill::Blackness;
+            else if (Ci(fill, L"highlight"))
+                out.opaqueFill = GlassPatchOpaqueFill::Highlight;
+            else if (!fill.empty())
+            {
+                Err(error, L"hook.conditions.opaqueFill must be 'blackness' or 'highlight'");
+                return false;
+            }
+            const J* clip = obj.Get(L"clipOffset");
+            if (clip)
+            {
+                if (clip->k != J::K::Arr || clip->a.size() != 2)
+                {
+                    Err(error, L"hook.conditions.clipOffset must be [dx, dy]");
+                    return false;
+                }
+                for (size_t i = 0; i < 2; ++i)
+                {
+                    const J& item = clip->a[i];
+                    if (item.k != J::K::Num || item.n != std::floor(item.n) || item.n < -64 || item.n > 64)
+                    {
+                        Err(error, L"hook.conditions.clipOffset components must be integers -64..64");
+                        return false;
+                    }
+                    (i == 0 ? out.clipDx : out.clipDy) = static_cast<int>(item.n);
+                }
+            }
+            return ReadBool(obj, L"glyphIndexUseWindowText", L"hook.conditions",
+                            out.glyphIndexUseWindowText, error);
+        }
+
         bool FromJsonHook(const J& obj, GlassPatchHookRole role, GlassPatchHook& out,
                           std::wstring* error)
         {
             if (role == GlassPatchHookRole::Background)
             {
-                if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller" }, error))
+                if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
                     return false;
             }
-            else if (!NoExtra(obj, L"hook", { L"api", L"caller" }, error))
+            else if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
             {
                 return false;
             }
@@ -633,6 +695,34 @@ namespace GlassShared
                     Err(error, L"hook api does not support opaqueBlack: " + out.api);
                     return false;
                 }
+            }
+            if (role == GlassPatchHookRole::Text)
+            {
+                std::wstring mode;
+                const J* modeNode = obj.Get(L"mode");
+                if (modeNode)
+                {
+                    if (!ReadStr(obj, L"mode", L"hook", true, false, mode, error))
+                        return false;
+                    if (!Ci(mode, L"alphaText"))
+                    {
+                        Err(error, L"text hook.mode must be 'alphaText'");
+                        return false;
+                    }
+                    if (!spec->supportsAlphaText)
+                    {
+                        Err(error, L"hook api does not support alphaText: " + out.api);
+                        return false;
+                    }
+                    out.alphaText = true;
+                }
+            }
+            const J* conditions = obj.Get(L"conditions");
+            if (conditions)
+            {
+                if (conditions->k != J::K::Obj ||
+                    !FromJsonConditions(*conditions, out.conditions, error))
+                    return false;
             }
             const J* caller = obj.Get(L"caller");
             if (!caller)
@@ -906,6 +996,44 @@ namespace GlassShared
             out += " }";
         }
 
+        bool ConditionsDefault(const GlassPatchHookConditions& c)
+        {
+            return c.requireFlag == 0 && c.forbidFlag == 0 && c.themePart < 0 &&
+                   c.themeState < 0 && c.opaqueFill == GlassPatchOpaqueFill::None &&
+                   c.clipDx == 0 && c.clipDy == 0 && !c.glyphIndexUseWindowText;
+        }
+
+        void EmitConditions(std::string& out, const GlassPatchHookConditions& c)
+        {
+            if (ConditionsDefault(c))
+                return;
+            out += ", \"conditions\": {";
+            bool first = true;
+            auto add = [&](const std::string& piece) {
+                out += first ? " " : ", ";
+                first = false;
+                out += piece;
+            };
+            if (c.requireFlag)
+                add("\"requireFlag\": " + std::to_string(c.requireFlag));
+            if (c.forbidFlag)
+                add("\"forbidFlag\": " + std::to_string(c.forbidFlag));
+            if (c.themePart >= 0)
+                add("\"themePart\": " + std::to_string(c.themePart));
+            if (c.themeState >= 0)
+                add("\"themeState\": " + std::to_string(c.themeState));
+            if (c.opaqueFill == GlassPatchOpaqueFill::Blackness)
+                add("\"opaqueFill\": \"blackness\"");
+            else if (c.opaqueFill == GlassPatchOpaqueFill::Highlight)
+                add("\"opaqueFill\": \"highlight\"");
+            if (c.clipDx != 0 || c.clipDy != 0)
+                add("\"clipOffset\": [" + std::to_string(c.clipDx) + ", " +
+                    std::to_string(c.clipDy) + "]");
+            if (c.glyphIndexUseWindowText)
+                add("\"glyphIndexUseWindowText\": true");
+            out += " }";
+        }
+
         std::wstring RootDir()
         {
             wchar_t base[MAX_PATH]{};
@@ -947,13 +1075,13 @@ namespace GlassShared
     {
         // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
         static const std::vector<GlassPatchHookSpec> kCatalog = {
-            { L"user32!FillRect", GlassPatchHookRole::Background, true, true },
-            { L"gdi32!PatBlt", GlassPatchHookRole::Background, true, false },
-            { L"user32!DrawTextW", GlassPatchHookRole::Text, false, false },
-            { L"user32!DrawTextExW", GlassPatchHookRole::Text, false, false },
-            { L"gdi32!TextOutW", GlassPatchHookRole::Text, false, false },
-            { L"gdi32!ExtTextOutW", GlassPatchHookRole::Text, false, false },
-            { L"uxtheme!DrawThemeTextEx", GlassPatchHookRole::Text, false, false },
+            { L"user32!FillRect", GlassPatchHookRole::Background, true, true, false },
+            { L"gdi32!PatBlt", GlassPatchHookRole::Background, true, false, false },
+            { L"user32!DrawTextW", GlassPatchHookRole::Text, false, false, true },
+            { L"user32!DrawTextExW", GlassPatchHookRole::Text, false, false, true },
+            { L"gdi32!TextOutW", GlassPatchHookRole::Text, false, false, true },
+            { L"gdi32!ExtTextOutW", GlassPatchHookRole::Text, false, false, true },
+            { L"uxtheme!DrawThemeTextEx", GlassPatchHookRole::Text, false, false, true },
         };
         return kCatalog;
     }
@@ -983,6 +1111,8 @@ namespace GlassShared
             L"InternetExplorer_Server", L"ShellTray", L"ShellNotificationCore",
             L"ShellStartMenuCore", L"NativeTopLevelRoot", L"FileExplorerShellRoot",
             L"FileExplorerIslandContainer", L"PopupMenu", L"PopupTooltip", L"PopupGeneric",
+            L"Wtl_PropertyGrid", L"Wtl_InplacePropertyEdit",
+            L"Wtl_InplacePropertyList", L"Wtl_SplitterWindow",
         };
         return kNames;
     }
@@ -1080,6 +1210,33 @@ namespace GlassShared
         std::vector<GlassPatchHook> hooks;
         hooks.push_back({ L"user32!FillRect", GlassPatchHookRole::Background,
                           GlassPatchBackgroundMode::OpaqueBlack, caller });
+        if (Ci(kind, L"Wtl_PropertyGrid"))
+        {
+            // BWM-эквивалент PropertyGrid: alphaText + условия по API.
+            GlassPatchHookConditions ext;
+            ext.forbidFlag = ETO_IGNORELANGUAGE;
+            ext.opaqueFill = GlassPatchOpaqueFill::Blackness;
+            ext.clipDx = 2;
+            ext.clipDy = 1;
+            ext.glyphIndexUseWindowText = true;
+            GlassPatchHookConditions draw;
+            draw.forbidFlag = DT_CALCRECT;
+            draw.opaqueFill = GlassPatchOpaqueFill::Highlight;
+            auto textHook = [&](const wchar_t* api, const GlassPatchHookConditions& c) {
+                GlassPatchHook h;
+                h.api = api;
+                h.role = GlassPatchHookRole::Text;
+                h.caller = caller;
+                h.alphaText = true;
+                h.conditions = c;
+                hooks.push_back(std::move(h));
+            };
+            textHook(L"gdi32!ExtTextOutW", ext);
+            textHook(L"user32!DrawTextW", draw);
+            textHook(L"user32!DrawTextExW", draw);
+            textHook(L"uxtheme!DrawThemeTextEx", {});
+            return hooks;
+        }
         for (const wchar_t* api : { L"gdi32!ExtTextOutW", L"uxtheme!DrawThemeTextEx",
                                     L"user32!DrawTextExW", L"user32!DrawTextW", L"gdi32!TextOutW" })
         {
@@ -1271,6 +1428,24 @@ namespace GlassShared
                     Err(error, L"too many text hooks");
                     return false;
                 }
+                if (hook.role == GlassPatchHookRole::Text && hook.alphaText &&
+                    !spec->supportsAlphaText)
+                {
+                    Err(error, L"hook api does not support alphaText: " + hook.api);
+                    return false;
+                }
+                if (hook.conditions.themePart < -1 || hook.conditions.themePart > 0xFFFF ||
+                    hook.conditions.themeState < -1 || hook.conditions.themeState > 0xFFFF)
+                {
+                    Err(error, L"hook.conditions themePart/themeState out of range");
+                    return false;
+                }
+                if (hook.conditions.clipDx < -64 || hook.conditions.clipDx > 64 ||
+                    hook.conditions.clipDy < -64 || hook.conditions.clipDy > 64)
+                {
+                    Err(error, L"hook.conditions.clipOffset out of range");
+                    return false;
+                }
                 if (!ValidModule(hook.caller.module))
                 {
                     Err(error, L"caller.module must be a module basename (no path)");
@@ -1432,6 +1607,7 @@ namespace GlassShared
                 Quote(out, GlassPatchBackgroundModeName(hook.mode));
                 out += ", \"caller\": ";
                 EmitCaller(out, hook.caller);
+                EmitConditions(out, hook.conditions);
                 out += " }";
             }
             out += firstBg ? "]" : "\n        ]";
@@ -1446,8 +1622,11 @@ namespace GlassShared
                 firstText = false;
                 out += "          { \"api\": ";
                 Quote(out, hook.api);
+                if (hook.alphaText)
+                    out += ", \"mode\": \"alphaText\"";
                 out += ", \"caller\": ";
                 EmitCaller(out, hook.caller);
+                EmitConditions(out, hook.conditions);
                 out += " }";
             }
             out += firstText ? "]" : "\n        ]";
