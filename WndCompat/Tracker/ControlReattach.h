@@ -54,4 +54,10 @@ namespace WndCompat
     // повторный synthetic EVENT_OBJECT_CREATE. Attach-гейты хостов (маркер/
     // tracked-список) после отката сняты, двойных подклассов не остаётся.
     ReattachResult HandleOwnerThreadReattach(HWND hWnd) noexcept;
+
+    // Принудительная перепривязка на потоке-владельце (PatchSession preview):
+    // всегда откат по фактической записи (даже при том же kind — могли смениться
+    // хуки/правило предпросмотра), затем synthetic EVENT_OBJECT_CREATE.
+    // Вызывать только из GetMsgHook-обработчика WM_GLASS_FORCE_REATTACH.
+    ReattachResult ForceReattach(HWND hWnd) noexcept;
 }

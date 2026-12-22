@@ -18,6 +18,8 @@
   <data name="Inspector_Undo" xml:space="preserve"><value>Undo applied</value></data>
   <data name="Inspector_Redo" xml:space="preserve"><value>Redo applied</value></data>
   <data name="Status_AutoPreviewAppliedFormat" xml:space="preserve"><value>Auto preview applied via {0}. Standard path is active for this HWND; evaluate the target, then Accept temp or Discard temp.</value></data>
+  <data name="Status_AutoSessionPreviewFormat" xml:space="preserve"><value>Auto preview applied via PatchSession (pid {0}): temporary classification for this HWND only, trace goes to the session ring. Evaluate the target, then Accept temp or Discard temp.</value></data>
+  <data name="Status_SessionPreviewCleared" xml:space="preserve"><value>Session preview cleared: window is back to normal classification.</value></data>
   <data name="AutoVerdict_Worked" xml:space="preserve"><value>worked (heuristic: all traced groups are patchable)</value></data>
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>partially (some calls are outside the patch catalog)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>no patchable calls (likely GDI+/Direct2D/bitmap buffer)</value></data>

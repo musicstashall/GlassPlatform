@@ -117,6 +117,22 @@ namespace WndCompat
     // kind по маркеру и повторить synthetic create после смены классификации патчем.
     inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0x226;
 
+    // PostMessage → ControlWndProc → GlassPatchRegistry::HandleReloadMessage:
+    // каталог Enabled изменился (watcher), перечитать патчи и пересканировать процессы.
+    inline constexpr UINT WM_GLASS_PATCH_RELOAD = WM_APP + 0xE10;
+
+    // PostMessage → ControlWndProc → GlassPatchRegistry::HandleSessionCommand:
+    // студия записала команду в GlassPatchSession-секцию целевого процесса
+    // (предпросмотр по HWND / трасса), выполнить её на GUI-потоке.
+    inline constexpr UINT WM_GLASS_PATCH_SESSION = WM_APP + 0xE11;
+
+    // PostMessage → GetMsgHookProc (поток-владелец) → ControlReattach::ForceReattach:
+    // принудительный откат по фактической записи + CREATE (смена hooks предпросмотра).
+    inline constexpr UINT WM_GLASS_FORCE_REATTACH = WM_APP + 0xE12;
+
+    // Timer control-окна WndCompat: проверка heartbeat PatchSession (студия молчит > 3 с — откат).
+    inline constexpr UINT_PTR kGlassPatchSessionTimerId = 0x4751;
+
     // PostMessage → ControlWndProc: один process-wide OnRootDwmColorizationChanged (coalesce wave).
     inline constexpr UINT WM_GLASS_DWMCOLORIZATION_DISPATCH = WM_APP + 0x218;
 

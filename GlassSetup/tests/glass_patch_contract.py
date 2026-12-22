@@ -290,6 +290,74 @@ INVALID = {
          "caller": {"module": "a.exe", "match": "direct"}}], "text": []}}]},
 }
 
+# --- Этап 2: PatchSession / временная классификация / PaintTrace ---
+session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
+for token in [
+    "kGlassPatchSessionVersion = 1", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionTraceCapacity = 512",
+    "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
+    "Local\\GlassPlatform.PatchSession.",
+    "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
+    "GlassPatchSessionCmdStartTrace", "GlassPatchSessionCmdStopTrace",
+    "GlassPatchSessionTraceEntry", "patchJsonUtf8", "traceEnabled",
+]:
+    assert token in session_h, token
+# Порядок полей секции стабилен (офсеты C# ниже сверяются с ним).
+session_region = session_h[session_h.index("struct GlassPatchSession\n"):]
+session_fields = ["DWORD version", "DWORD command", "DWORD status", "DWORD errorCode",
+                  "DWORD targetPid", "DWORD reserved0", "UINT64 targetHwnd",
+                  "UINT64 heartbeatTick64", "DWORD patchJsonBytes", "DWORD traceEnabled",
+                  "DWORD traceHead", "DWORD traceCount", "errorText[128]",
+                  "patchJsonUtf8[", "trace[kGlassPatchSessionTraceCapacity]"]
+positions = [session_region.index(f) for f in session_fields]
+assert positions == sorted(positions), "GlassPatchSession field order changed"
+
+messages = (root / "GlassShared/include/GlassMessages.h").read_text(encoding="utf-8")
+for token in ["WM_GLASS_PATCH_SESSION", "WM_GLASS_FORCE_REATTACH",
+              "kGlassPatchSessionTimerId", "WM_GLASS_PATCH_RELOAD"]:
+    assert token in messages, token
+
+session_cs = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
+for token in [
+    "OffVersion = 0", "OffCommand = 4", "OffStatus = 8", "OffTargetPid = 16",
+    "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
+    "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
+    "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
+    "TraceEntrySize = 32", "TraceCapacity = 512",
+    "CreateFileMappingW", "FindWindowExW", "WndCompat.ControlWindow",
+    "WM_GLASS_PATCH_SESSION = 0x8000 + 0xE11", "A;;GA;;;EU",  # placeholder replaced below
+]:
+    if token == "A;;GA;;;EU":
+        continue
+    assert token in session_cs, token
+assert "(A;;GA;;;AU)" in session_cs  # DACL: пользователь + AppContainer
+
+assert "HandleSessionMessage" in registry and "ProcessSessionHeartbeat" in registry
+assert "g_previewHwnd == hwnd" in registry  # preview привязан к конкретному HWND
+assert "GlassPaintTraceEnsureSession" in registry  # новый экспорт GlassCore через GetProcAddress
+assert "WM_GLASS_FORCE_REATTACH" in registry
+control_reattach = (root / "WndCompat/Tracker/ControlReattach.cpp").read_text(encoding="utf-8")
+assert "ForceReattach" in control_reattach
+win_event = (root / "WndCompat/Tracker/WinEventHandler.cpp").read_text(encoding="utf-8")
+assert "WM_GLASS_FORCE_REATTACH" in win_event and "ForceReattach" in win_event
+wnd_compat = (root / "WndCompat/WndCompat.cpp").read_text(encoding="utf-8")
+assert "WM_GLASS_PATCH_SESSION" in wnd_compat and "kGlassPatchSessionTimerId" in wnd_compat
+
+paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
+for token in ["DetourAttach", "MyBeginPaint", "MyGetDC", "MyExtTextOutW", "MyBitBlt",
+              "GlassPatchTraceDrawThemeTextEx", "traceHead", "g_inRecord"]:
+    assert token in paint_trace, token
+exports_cpp = (root / "GlassCore/src/Core/Exports.cpp").read_text(encoding="utf-8")
+glass_def = (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
+assert "GlassPaintTraceEnsureSession" in exports_cpp and "GlassPaintTraceEnsureSession" in glass_def
+assert "ResolvePreviewHooks" in patch_hooks and "SessionTargetHwnd" in patch_hooks
+
+main_cs = (root / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
+auto_click = main_cs[main_cs.index("AutoPreview_Click"):]
+assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.SaveTemp"), \
+    "session preview must be tried before temp file"
+assert "_sessionPreview.ClearPreview()" in main_cs  # Discard temp снимает сессию
+
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
     root / "Build/x86/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

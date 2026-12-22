@@ -464,4 +464,27 @@ namespace WndCompat
                                  GetCurrentThreadId(), 0);
         return ReattachResult::Reattached;
     }
+
+    ReattachResult ForceReattach(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd) || IsShuttingDown())
+            return ReattachResult::NotAttached;
+
+        bool requiresRestart = false;
+        const bool hadAttachment = DetachRecordedAttachment(hWnd, requiresRestart);
+        if (!hadAttachment)
+        {
+            if (requiresRestart)
+                return ReattachResult::RequiresRestart;
+            // Записи не было — просто CREATE (классификатор применит preview).
+        }
+        else
+        {
+            GlassShared::GlassUnmarkWindow(hWnd);
+        }
+
+        WndCompat_HandleWinEvent(EVENT_OBJECT_CREATE, hWnd, OBJID_WINDOW, CHILDID_SELF,
+                                 GetCurrentThreadId(), 0);
+        return hadAttachment ? ReattachResult::Reattached : ReattachResult::NotAttached;
+    }
 }

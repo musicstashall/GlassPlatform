@@ -1,0 +1,94 @@
+#pragma once
+#include <windows.h>
+#include <cstdint>
+
+// PatchSession — канал предпросмотра студии в целевом процессе (этап 2).
+// Студия создаёт секцию Local\GlassPlatform.PatchSession.<pid целевого процесса>
+// (DACL: текущий пользователь + AppContainer), пишет JSON патча и команду,
+// постит WM_GLASS_PATCH_SESSION в control-окно WndCompat; WndCompat выполняет
+// команду на GUI-потоке и пишет status обратно. GlassCore PaintTrace читает ту же
+// секцию по своему pid: traceEnabled включает запись трассы в кольцо.
+// Раскладка фиксирована и одинакова в C++ и C# (проверяется контрактным тестом).
+// Потоки приложения студию не ждут: команды применяются пост-сообщениями,
+// heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
+namespace GlassShared
+{
+    inline constexpr DWORD kGlassPatchSessionVersion = 1;
+    inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 512;
+    inline constexpr ULONGLONG kGlassPatchSessionHeartbeatTimeoutMs = 3000;
+    inline constexpr const wchar_t* kGlassPatchSessionSectionPrefix =
+        L"Local\\GlassPlatform.PatchSession.";
+
+    enum GlassPatchSessionCommand : DWORD
+    {
+        GlassPatchSessionCmdNone = 0,
+        GlassPatchSessionCmdApplyPreview = 1, // временная классификация HWND по JSON из секции
+        GlassPatchSessionCmdClearPreview = 2, // снять предпросмотр (откат по записи)
+        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо уже сброшено студией)
+        GlassPatchSessionCmdStopTrace = 4,    // traceEnabled = 0
+    };
+
+    enum GlassPatchSessionStatus : DWORD
+    {
+        GlassPatchSessionStatusIdle = 0,  // команда ещё не выполнена/не принята
+        GlassPatchSessionStatusOk = 1,
+        GlassPatchSessionStatusError = 2,
+    };
+
+    // Идентификаторы API трассы (кольцо). Порядок стабилен между процессами.
+    enum GlassPatchTraceApi : DWORD
+    {
+        GlassPatchTraceApiNone = 0,
+        GlassPatchTraceBeginPaint,
+        GlassPatchTraceEndPaint,
+        GlassPatchTraceGetDC,
+        GlassPatchTraceReleaseDC,
+        GlassPatchTraceExtTextOutW,
+        GlassPatchTraceDrawTextW,
+        GlassPatchTraceDrawTextExW,
+        GlassPatchTraceTextOutW,
+        GlassPatchTraceFillRect,
+        GlassPatchTracePatBlt,
+        GlassPatchTraceDrawThemeTextEx,
+        GlassPatchTraceSetBkColor,
+        GlassPatchTraceBitBlt,
+        GlassPatchTraceStretchBlt,
+        GlassPatchTraceAlphaBlend,
+        GlassPatchTraceTransparentBlt,
+        GlassPatchTraceStretchDIBits,
+        GlassPatchTraceDrawFrameControl,
+        GlassPatchTraceDrawEdge,
+        GlassPatchTraceDrawIconEx,
+    };
+
+    // Одна запись трассы: ровно 32 байта при любой разрядности.
+    struct GlassPatchSessionTraceEntry
+    {
+        DWORD apiId = 0;
+        DWORD threadId = 0;
+        UINT64 hwnd = 0;
+        UINT64 tick64 = 0;
+        DWORD reserved0 = 0;
+        DWORD reserved1 = 0;
+    };
+
+    struct GlassPatchSession
+    {
+        DWORD version = kGlassPatchSessionVersion;   // in: версия раскладки
+        DWORD command = 0;                           // in: GlassPatchSessionCommand
+        DWORD status = 0;                            // out: GlassPatchSessionStatus
+        DWORD errorCode = 0;                         // out: код ошибки платформы
+        DWORD targetPid = 0;                         // in: процесс-владелец секции
+        DWORD reserved0 = 0;
+        UINT64 targetHwnd = 0;                       // in: HWND предпросмотра/трассы
+        UINT64 heartbeatTick64 = 0;                  // in: GetTickCount64 студии (обновлять >= 1/с)
+        DWORD patchJsonBytes = 0;                    // in: байтов JSON в patchJsonUtf8
+        DWORD traceEnabled = 0;                      // platform: 1 — PaintTrace пишет кольцо
+        DWORD traceHead = 0;                         // platform: следующая запись кольца
+        DWORD traceCount = 0;                        // platform: всего записано (монотонно)
+        wchar_t errorText[128] = {};                 // out: текст ошибки платформы
+        char patchJsonUtf8[kGlassPatchSessionJsonBufferBytes] = {}; // in: JSON патча (UTF-8)
+        GlassPatchSessionTraceEntry trace[kGlassPatchSessionTraceCapacity] = {};
+    };
+}

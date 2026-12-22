@@ -67,3 +67,5 @@ EXPORTS
     GlassCore_UnregisterTextGlowClient
     GlassCore_UnregisterTextInkClient
     GlassCore_UnregisterThemedChromeClient
+    GlassPaintTraceDetachAll
+    GlassPaintTraceEnsureSession

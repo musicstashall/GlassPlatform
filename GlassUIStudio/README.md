@@ -92,6 +92,19 @@ hooks with the caller module.
   `Enabled\<arch>\temp.<id>.glasspatch`, requests a target repaint and leaves
   the decision to `Accept temp` (save to Local+Enabled, delete temp) or
   `Discard temp` (delete temp only). Temp files outrank normal rules.
+- **PatchSession preview (stage 2)** — Auto preview first tries the session
+  channel: the studio creates `Local\GlassPlatform.PatchSession.<pid>` (DACL:
+  current user + AppContainer), writes the patch JSON and posts
+  `WM_GLASS_PATCH_SESSION` to the target's WndCompat control window. The
+  platform applies a temporary HWND-bound classification (highest priority in
+  `GlassPatchRegistry` and in GlassCore `PatchHooks`) and force-reattaches the
+  window on its owner thread. If the session is unavailable, Auto falls back to
+  the temp file above. `GlassCore::PaintTrace` (Detours chained over the root
+  hooks, installed on demand via the `GlassPaintTraceEnsureSession` export)
+  records the paint call ring into the same section for the Auto verdict;
+  Probe trace remains the fallback and the source for manual trace rows.
+  The studio heartbeats every 500 ms; > 3 s of silence makes the platform roll
+  the preview back automatically. App threads never wait for the studio.
 - **Local library** — lists local, enabled and `temp.*` patches of the studio's
   architecture; on startup the studio scans the library and opens the first
   available patch for editing, including temp files awaiting Accept/Discard.
@@ -191,7 +204,9 @@ opening the UI.
 
 ## Not implemented yet
 
-- Trace collects only six IAT-backed APIs and immediate caller modules; there is
+- Probe trace collects only six IAT-backed APIs and immediate caller modules
+  (PaintTrace covers the wider stage-2 API list for verdicts, without caller
+  modules); there is
   no stack capture, no per-call timeline, and APIs without a Root IAT slot
   (for example `uxtheme!DrawThemeTextEx`) are not observed or selectable yet.
 - The manual API hook editor was removed; hooks come only from trace rows.

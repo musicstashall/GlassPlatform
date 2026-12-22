@@ -301,6 +301,45 @@ public static class NativeMethods
         public uint TokenIsElevated;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SECURITY_ATTRIBUTES
+    {
+        public uint nLength;
+        public IntPtr lpSecurityDescriptor;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool bInheritHandle;
+    }
+
+    public const uint PAGE_READWRITE = 0x04;
+    public const uint FILE_MAP_ALL_ACCESS = 0x001F0000;
+    public const int TokenUser = 1;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFileMappingW(IntPtr hFile, IntPtr lpAttributes,
+        uint flProtect, uint dwMaximumSizeHigh, uint dwMaximumSizeLow, string lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess,
+        uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr LocalFree(IntPtr hMem);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor, uint stringRevision, out IntPtr securityDescriptor,
+        out uint securityDescriptorLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    public static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindowExW(IntPtr hwndParent, IntPtr hwndChildAfter,
+        string? lpszClass, string? lpszWindow);
+
     [DllImport("kernel32.dll")]
     public static extern IntPtr GetCurrentProcess();
 

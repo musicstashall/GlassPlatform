@@ -18,6 +18,8 @@
   <data name="Inspector_Undo" xml:space="preserve"><value>Отменено</value></data>
   <data name="Inspector_Redo" xml:space="preserve"><value>Повторено</value></data>
   <data name="Status_AutoPreviewAppliedFormat" xml:space="preserve"><value>Авто-предпросмотр применён через {0}. Для этого HWND активен штатный путь; оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_AutoSessionPreviewFormat" xml:space="preserve"><value>Авто-предпросмотр применён через PatchSession (pid {0}): временная классификация только для этого HWND, трасса пишется в кольцо сессии. Оцени результат, затем «Принять temp» или «Удалить temp».</value></data>
+  <data name="Status_SessionPreviewCleared" xml:space="preserve"><value>Session-предпросмотр снят: окно возвращено к обычной классификации.</value></data>
   <data name="AutoVerdict_Worked" xml:space="preserve"><value>сработал (эвристика: все группы вызовов поддерживаются)</value></data>
   <data name="AutoVerdict_Partial" xml:space="preserve"><value>частично (часть вызовов вне каталога патча)</value></data>
   <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>нет патчуемых вызовов (вероятно GDI+/Direct2D/буфер)</value></data>

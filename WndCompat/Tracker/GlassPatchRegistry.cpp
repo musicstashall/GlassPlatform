@@ -5,6 +5,7 @@
 #include <GlassPatch.h>
 #include <GlassMessages.h>
 #include <GlassProcessState.h>
+#include <GlassPatchSession.h>
 #include <DefaultProcessLists.h>
 #include <ProcessBlockList.h>
 #include "BackdropPolicyRescan.h"
@@ -33,7 +34,6 @@ namespace WndCompat::GlassPatchRegistry
 {
     namespace
     {
-        constexpr UINT kPatchReloadMessage = WM_APP + 0xE10;
 
         struct Version
         {
@@ -85,6 +85,14 @@ namespace WndCompat::GlassPatchRegistry
 
         std::mutex g_snapshotMutex;
         std::shared_ptr<const Snapshot> g_snapshot;
+
+        // Предпросмотр студии по HWND (PatchSession): высший приоритет классификации.
+        std::mutex g_previewMutex;
+        std::shared_ptr<const Snapshot> g_previewSnapshot;
+        HWND g_previewHwnd = nullptr;
+        std::string g_previewJsonUtf8;
+        HANDLE g_sessionMapping = nullptr;
+        GlassShared::GlassPatchSession* g_sessionView = nullptr;
 
         std::mutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
@@ -404,6 +412,104 @@ namespace WndCompat::GlassPatchRegistry
             return result;
         }
 
+        // ── PatchSession (этап 2) ──────────────────────────────────────────────
+        void BuildPreviewSnapshot(const GlassShared::GlassPatchDocument& doc,
+                                  std::shared_ptr<const Snapshot>& out);
+
+        bool OpenSessionView()
+        {
+            if (g_sessionView)
+                return g_sessionView->version == GlassShared::kGlassPatchSessionVersion;
+            wchar_t name[96]{};
+            wsprintfW(name, L"%s%u", GlassShared::kGlassPatchSessionSectionPrefix, GetCurrentProcessId());
+            HANDLE mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+            if (!mapping)
+                return false;
+            auto* view = static_cast<GlassShared::GlassPatchSession*>(
+                MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(GlassShared::GlassPatchSession)));
+            if (!view)
+            {
+                CloseHandle(mapping);
+                return false;
+            }
+            g_sessionMapping = mapping;
+            g_sessionView = view;
+            return view->version == GlassShared::kGlassPatchSessionVersion;
+        }
+
+        void SessionSetStatus(DWORD status, DWORD errorCode, const wchar_t* text)
+        {
+            auto* view = g_sessionView;
+            if (!view)
+                return;
+            view->errorCode = errorCode;
+            if (text && *text)
+                CopyToFixed(view->errorText, _countof(view->errorText), std::wstring(text));
+            view->status = status;
+        }
+
+        bool ApplyPreviewFromSession(GlassShared::GlassPatchSession* session)
+        {
+            const DWORD bytes = session->patchJsonBytes;
+            if (bytes == 0 || bytes > GlassShared::kGlassPatchSessionJsonBufferBytes)
+                return false;
+            const std::string json(session->patchJsonUtf8, session->patchJsonUtf8 + bytes);
+            GlassShared::GlassPatchDocument doc;
+            std::wstring error;
+            if (!GlassShared::ParseGlassPatchJson(json, doc, &error))
+                return false;
+            const HWND hwnd = reinterpret_cast<HWND>(static_cast<UINT_PTR>(session->targetHwnd));
+            if (!hwnd || !IsWindow(hwnd))
+                return false;
+
+            std::shared_ptr<const Snapshot> preview;
+            BuildPreviewSnapshot(doc, preview);
+            {
+                std::lock_guard lock(g_previewMutex);
+                g_previewSnapshot = preview;
+                g_previewHwnd = hwnd;
+                g_previewJsonUtf8 = json;
+            }
+            // Поток-владелец окна: откат по записи + CREATE с preview-классификацией.
+            PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
+            return true;
+        }
+
+        // GlassCore PaintTrace: новый экспорт через GetProcAddress (этап 2).
+        // StartTrace возможен только при открытой студией секции своего процесса.
+        bool EnablePaintTrace()
+        {
+            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
+            if (!hCore)
+                return false;
+            using PfnEnsure = BOOL(WINAPI*)();
+            auto pfn = reinterpret_cast<PfnEnsure>(GetProcAddress(hCore, "GlassPaintTraceEnsureSession"));
+            if (!pfn)
+                return false;
+            __try
+            {
+                return pfn() != FALSE;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                return false;
+            }
+        }
+
+        void ClearPreview()
+        {
+            HWND hwnd = nullptr;
+            {
+                std::lock_guard lock(g_previewMutex);
+                hwnd = g_previewHwnd;
+                g_previewSnapshot.reset();
+                g_previewHwnd = nullptr;
+                g_previewJsonUtf8.clear();
+            }
+            if (hwnd && IsWindow(hwnd))
+                PostMessageW(hwnd, WM_GLASS_FORCE_REATTACH, 0, 0);
+        }
+
         ProcessInfo LookupInfo(DWORD pid, bool needSha)
         {
             {
@@ -444,29 +550,8 @@ namespace WndCompat::GlassPatchRegistry
             return slot;
         }
 
-        void LoadFile(const std::wstring& path, Snapshot& snapshot)
+        void AppendDocEntries(const GlassShared::GlassPatchDocument& doc, bool temp, Snapshot& snapshot)
         {
-            GlassShared::GlassPatchDocument doc;
-            std::wstring error;
-            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
-            {
-                DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
-                return;
-            }
-#if defined(_WIN64)
-            const wchar_t* platformArch = L"x64";
-#else
-            const wchar_t* platformArch = L"x86";
-#endif
-            if (!Ci(doc.arch, platformArch))
-            {
-                DebugLog(L"[WndCompat][GlassPatch] skip %s: arch %s != %s",
-                         path.c_str(), doc.arch.c_str(), platformArch);
-                return;
-            }
-            const size_t slash = path.find_last_of(L"\\/");
-            const std::wstring fileName = slash == std::wstring::npos ? path : path.substr(slash + 1);
-            const bool temp = fileName.size() > 5 && _wcsnicmp(fileName.c_str(), L"temp.", 5) == 0;
             const bool global = doc.scope == GlassShared::GlassPatchScope::All;
             for (const auto& rule : doc.rules)
             {
@@ -509,8 +594,34 @@ namespace WndCompat::GlassPatchRegistry
                     snapshot.hasGlobal = true;
                 snapshot.entries.push_back(std::move(e));
             }
+        }
+
+        void LoadFile(const std::wstring& path, Snapshot& snapshot)
+        {
+            GlassShared::GlassPatchDocument doc;
+            std::wstring error;
+            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
+            {
+                DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
+                return;
+            }
+#if defined(_WIN64)
+            const wchar_t* platformArch = L"x64";
+#else
+            const wchar_t* platformArch = L"x86";
+#endif
+            if (!Ci(doc.arch, platformArch))
+            {
+                DebugLog(L"[WndCompat][GlassPatch] skip %s: arch %s != %s",
+                         path.c_str(), doc.arch.c_str(), platformArch);
+                return;
+            }
+            const size_t slash = path.find_last_of(L"\\/");
+            const std::wstring fileName = slash == std::wstring::npos ? path : path.substr(slash + 1);
+            const bool temp = fileName.size() > 5 && _wcsnicmp(fileName.c_str(), L"temp.", 5) == 0;
+            AppendDocEntries(doc, temp, snapshot);
             DebugLog(L"[WndCompat][GlassPatch] loaded %s (%s, rules=%u)",
-                     doc.id.c_str(), global ? L"all" : doc.process.exe.c_str(),
+                     doc.id.c_str(), doc.scope == GlassShared::GlassPatchScope::All ? L"all" : doc.process.exe.c_str(),
                      static_cast<unsigned>(doc.rules.size()));
         }
 
@@ -541,6 +652,20 @@ namespace WndCompat::GlassPatchRegistry
                 }
             }
             Publish(std::move(snapshot));
+        }
+
+        // Preview-entries для сессии: все правила JSON студии как temp (приоритет выше
+        // любых файловых, включая temp.*.glasspatch). HWND проверяется совпадением
+        // targetHwnd до Evaluate, поэтому совпадение класса внутри preview-entries
+        // даёт temp+40/+100 поверх per-exe 1000.
+        void BuildPreviewSnapshot(const GlassShared::GlassPatchDocument& doc, std::shared_ptr<const Snapshot>& out)
+        {
+            auto preview = std::make_shared<Snapshot>();
+            AppendDocEntries(doc, /*temp*/ true, *preview);
+            ++preview->generation;
+            for (auto& e : preview->entries)
+                e.score += 100000;
+            out = std::move(preview);
         }
 
         bool Matches(const Entry& e, const ProcessInfo& info, const wchar_t* arch,
@@ -727,7 +852,7 @@ namespace WndCompat::GlassPatchRegistry
                 if (relevant && !g_reloadQueued.exchange(true))
                 {
                     HWND control = WndCompat::GetControlWindow();
-                    if (!control || !PostMessageW(control, kPatchReloadMessage, 0, 0))
+                    if (!control || !PostMessageW(control, WM_GLASS_PATCH_RELOAD, 0, 0))
                         g_reloadQueued.store(false);
                 }
             }
@@ -775,6 +900,99 @@ namespace WndCompat::GlassPatchRegistry
         ReloadFromDisk();
     }
 
+    void HandleSessionMessage()
+    {
+        if (WndCompat::IsShuttingDown())
+            return;
+        if (!OpenSessionView())
+            return;
+        auto* session = g_sessionView;
+        const DWORD command = session->command;
+        bool ok = false;
+        DWORD errorCode = ERROR_INVALID_DATA;
+        switch (command)
+        {
+        case GlassShared::GlassPatchSessionCmdApplyPreview:
+            ok = ApplyPreviewFromSession(session);
+            break;
+        case GlassShared::GlassPatchSessionCmdClearPreview:
+            ClearPreview();
+            ok = true;
+            break;
+        case GlassShared::GlassPatchSessionCmdStartTrace:
+            ok = EnablePaintTrace();
+            if (ok)
+                session->traceEnabled = 1;
+            break;
+        case GlassShared::GlassPatchSessionCmdStopTrace:
+            session->traceEnabled = 0;
+            ok = true;
+            break;
+        default:
+            break;
+        }
+        session->command = GlassShared::GlassPatchSessionCmdNone;
+        if (ok)
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusOk, 0, L"");
+        else
+            SessionSetStatus(GlassShared::GlassPatchSessionStatusError, errorCode,
+                             L"PatchSession command rejected");
+    }
+
+    void ProcessSessionHeartbeat()
+    {
+        auto* session = g_sessionView;
+        if (!session)
+            return;
+        HWND previewHwnd = nullptr;
+        {
+            std::lock_guard lock(g_previewMutex);
+            previewHwnd = g_previewHwnd;
+        }
+        if (session->traceEnabled == 0 && !previewHwnd)
+            return;
+        const ULONGLONG heartbeat = session->heartbeatTick64;
+        if (heartbeat == 0)
+            return;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= heartbeat &&
+            now - heartbeat > GlassShared::kGlassPatchSessionHeartbeatTimeoutMs)
+        {
+            // Студия молчит дольше таймаута: автооткат preview и трассы.
+            ClearPreview();
+            session->traceEnabled = 0;
+        }
+    }
+
+    void* EnsureSessionView() noexcept
+    {
+        __try
+        {
+            if (OpenSessionView())
+                return g_sessionView;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+        }
+        return nullptr;
+    }
+
+    bool TryGetPreviewJsonFor(HWND hwnd, std::string& outJson) noexcept
+    {
+        try
+        {
+            std::lock_guard lock(g_previewMutex);
+            if (!hwnd || g_previewHwnd != hwnd || g_previewJsonUtf8.empty())
+                return false;
+            outJson = g_previewJsonUtf8;
+            return true;
+        }
+        catch (...)
+        {
+            return false;
+        }
+    }
+
     namespace
     {
         struct MatchEvaluation
@@ -798,7 +1016,13 @@ namespace WndCompat::GlassPatchRegistry
                 std::lock_guard lock(g_snapshotMutex);
                 return g_snapshot;
             }();
-            if (!snapshot || snapshot->entries.empty())
+            const bool hasFileSnapshot = snapshot && !snapshot->entries.empty();
+            bool hasPreview = false;
+            {
+                std::lock_guard lock(g_previewMutex);
+                hasPreview = g_previewSnapshot != nullptr;
+            }
+            if (!hasFileSnapshot && !hasPreview)
                 return result;
 
             DWORD pid = 0;
@@ -811,9 +1035,32 @@ namespace WndCompat::GlassPatchRegistry
             const std::wstring raw = Lower(rawBuf);
             const std::wstring norm = Lower(normalizedClass);
             const wchar_t* arch = ThisArch();
-            const ProcessInfo info = LookupInfo(pid, snapshot->needsSha);
+            const ProcessInfo info = LookupInfo(pid, snapshot && snapshot->needsSha);
+
+            // PatchSession preview: самый высокий приоритет (выше файлового снапшота).
+            // Привязан к конкретному HWND: другие окна preview не видят.
+            {
+                std::lock_guard lock(g_previewMutex);
+                if (g_previewHwnd == hwnd && g_previewSnapshot)
+                {
+                    for (const auto& e : g_previewSnapshot->entries)
+                    {
+                        if (Matches(e, info, arch, raw, norm, hwnd))
+                        {
+                            result.found = true;
+                            result.temp = true;
+                            result.role = e.role;
+                            result.kind = e.kind;
+                            result.patchId = e.patchId;
+                            result.cls = e.clsLower;
+                            return result;
+                        }
+                    }
+                }
+            }
 
             int bestScore = -1;
+            if (snapshot)
             for (const auto& e : snapshot->entries)
             {
                 if (!Matches(e, info, arch, raw, norm, hwnd))

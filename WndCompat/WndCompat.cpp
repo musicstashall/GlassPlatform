@@ -49,7 +49,6 @@ namespace WndCompat
     }
 
     static const wchar_t* kControlClassName = L"WndCompat.ControlWindow";
-    constexpr UINT kGlassPatchReloadMessage = WM_APP + 0xE10;
 
     // ============================================
     // Вперёд объявление
@@ -94,9 +93,21 @@ namespace WndCompat
             return TRUE;
         }
 
-        if (msg == kGlassPatchReloadMessage)
+        if (msg == WM_GLASS_PATCH_RELOAD)
         {
             GlassPatchRegistry::HandleReloadMessage();
+            return 0;
+        }
+
+        if (msg == WM_GLASS_PATCH_SESSION)
+        {
+            GlassPatchRegistry::HandleSessionMessage();
+            return 0;
+        }
+
+        if (msg == WM_TIMER && wParam == kGlassPatchSessionTimerId)
+        {
+            GlassPatchRegistry::ProcessSessionHeartbeat();
             return 0;
         }
 
@@ -208,6 +219,8 @@ namespace WndCompat
             {
                 DebugLog(L"[WndCompat][Core] Control window created: 0x%p",
                     g_controlWindow);
+                // Heartbeat PatchSession: автооткат студийного preview при тишине > 3 с.
+                SetTimer(g_controlWindow, kGlassPatchSessionTimerId, 500, nullptr);
             }
         }
     }

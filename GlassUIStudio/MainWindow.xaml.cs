@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
 
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
+    private PatchSessionClient? _sessionPreview;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -82,6 +83,8 @@ public sealed partial class MainWindow : Window
         _probe.ArchMismatchChanged += OnProbeArchMismatch;
         Closed += (_, _) =>
         {
+            _sessionPreview?.Dispose();
+            _sessionPreview = null;
             _probe.Dispose();
             _ = _traceClient.DisposeAsync();
         };
@@ -595,7 +598,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTempButtons()
     {
-        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id);
+        var hasTemp = _doc is not null && PatchStore.HasTemp(_doc.Id) || _sessionPreview is not null;
         TestTempButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         AcceptTempButton.IsEnabled = hasTemp;
         DiscardTempButton.IsEnabled = hasTemp;
@@ -1107,10 +1110,42 @@ public sealed partial class MainWindow : Window
             StatusText.Text = F("Status_RuleRejectedFormat", error);
             return;
         }
-        if (!PatchStore.SaveTemp(_doc, out var tempPath, out error))
+        // Этап 2: сначала PatchSession (секция студии в целевом процессе, временная
+        // классификация по HWND); temp-файл — fallback, если сессии нет.
+        PatchSessionClient? session = null;
+        var sessionApplied = false;
+        var sessionError = "";
+        try
+        {
+            var candidate = new PatchSessionClient(info.ProcessId);
+            if (candidate.TryApplyPreview(info.Hwnd, _doc, out sessionError))
+            {
+                session = candidate;
+                sessionApplied = true;
+            }
+            else
+            {
+                candidate.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            sessionError = ex.Message;
+        }
+        if (!sessionApplied)
+            StudioLog.Warn("PatchSession preview unavailable, temp file fallback: " + sessionError);
+
+        var tempPath = "";
+        if (!sessionApplied && !PatchStore.SaveTemp(_doc, out tempPath, out error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             return;
+        }
+        if (sessionApplied && session is not null)
+        {
+            var previous = _sessionPreview;
+            _sessionPreview = session;
+            previous?.Dispose();
         }
         if (NativeMethods.IsWindow(info.Hwnd))
         {
@@ -1119,8 +1154,10 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != info.Hwnd)
                 WindowProbe.Repaint(root);
         }
-        StatusText.Text = F("Status_AutoPreviewAppliedFormat", tempPath);
-        StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, temp={tempPath}");
+        StatusText.Text = sessionApplied
+            ? F("Status_AutoSessionPreviewFormat", info.ProcessId)
+            : F("Status_AutoPreviewAppliedFormat", tempPath);
+        StudioLog.Info($"auto preview: class={info.ClassName} -> {role}/{kind}, hooks=empty, session={sessionApplied}, temp={tempPath}");
         SaveEnableButton.IsEnabled = true;
         SaveTopButton.IsEnabled = true;
         UpdateTempButtons();
@@ -1130,14 +1167,40 @@ public sealed partial class MainWindow : Window
 
         // Auto verdict aid: collect one repaint trace for the previewed HWND and
         // show how many observed call groups have IAT patch support.
+        // Этап 2: сначала PaintTrace из PatchSession, Probe-трасса — fallback.
         if (NativeMethods.IsWindow(info.Hwnd))
         {
-            var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
-            if (trace.Ok)
+            IReadOnlyList<TraceEventInfo>? events = null;
+            if (sessionApplied && _sessionPreview is not null)
+            {
+                if (_sessionPreview.TryStartTrace(out var traceError))
+                {
+                    WindowProbe.Repaint(info.Hwnd);
+                    var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+                    if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
+                        WindowProbe.Repaint(traceRoot);
+                    await Task.Delay(700);
+                    _sessionPreview.StopTrace();
+                    events = _sessionPreview.ReadTrace();
+                }
+                else
+                {
+                    StudioLog.Warn("session trace failed, Probe fallback: " + traceError);
+                }
+            }
+            if (events is null)
+            {
+                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
+                if (trace.Ok)
+                    events = trace.Events;
+                else
+                    StudioLog.Warn("auto preview trace failed: " + trace.Error);
+            }
+            if (events is not null)
             {
                 var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
                 TraceEvents.Clear();
-                foreach (var ev in trace.Events)
+                foreach (var ev in events)
                 {
                     var spec = GlassPatchCatalog.FindHook(ev.Api);
                     TraceEvents.Add(new TraceEventViewModel
@@ -1162,10 +1225,6 @@ public sealed partial class MainWindow : Window
                 PatchSummaryText.Text = StatusText.Text;
                 StudioLog.Info($"auto preview trace: groups={TraceEvents.Count} patchable={supported} " +
                                $"outside={outside} verdict={verdictKey}");
-            }
-            else
-            {
-                StudioLog.Warn("auto preview trace failed: " + trace.Error);
             }
         }
     }
@@ -1397,6 +1456,17 @@ public sealed partial class MainWindow : Window
     {
         if (_doc is null || !PatchStore.HasTemp(_doc.Id))
         {
+            // Этап 2: сессионного temp-файла нет — снимать PatchSession preview.
+            if (_sessionPreview is not null)
+            {
+                _sessionPreview.ClearPreview();
+                _sessionPreview.Dispose();
+                _sessionPreview = null;
+                StatusText.Text = T("Status_SessionPreviewCleared");
+                StudioLog.Info("session preview cleared via Discard temp");
+                UpdateTempButtons();
+                return;
+            }
             StatusText.Text = T("Status_NoTempPatch");
             return;
         }

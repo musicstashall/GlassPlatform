@@ -269,6 +269,11 @@ namespace
                 WndCompat::HandleOwnerThreadReattach(msg->hwnd);
                 msg->message = WM_NULL;
             }
+            else if (msg && msg->message == WndCompat::WM_GLASS_FORCE_REATTACH && IsWindow(msg->hwnd))
+            {
+                WndCompat::ForceReattach(msg->hwnd);
+                msg->message = WM_NULL;
+            }
             else if (msg && msg->message == WndCompat::WM_GLASS_ATTACH_IESERVER && IsWindow(msg->hwnd))
             {
                 // InternetExplorer_Server: GlassMark в потоке-владельце HWND.

@@ -17,6 +17,19 @@ namespace WndCompat::GlassPatchRegistry
     void ReloadFromDisk();
     void HandleReloadMessage();
 
+    // PatchSession (этап 2): команда студии из секции процесса (control-поток).
+    void HandleSessionMessage();
+
+    // Проверка heartbeat PatchSession (таймер control-окна): студия молчит
+    // дольше 3 с при активном preview/трассе — автооткат на обычную классификацию.
+    void ProcessSessionHeartbeat();
+
+    // Представление PatchSession для GlassCore PaintTrace (nullptr — сессии нет).
+    [[nodiscard]] void* EnsureSessionView() noexcept;
+
+    // JSON временного preview для HWND (temp-правило для GlassCore PatchHooks).
+    bool TryGetPreviewJsonFor(HWND hwnd, std::string& outJson) noexcept;
+
     // Возвращает true, если активно rule из включённого патча.
     // При temp-предпросмотре out.fromPreviewPatch = true.
     bool TryClassify(HWND hwnd, const std::wstring& normalizedClass, ClassifyResult& out);

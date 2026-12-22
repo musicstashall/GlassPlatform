@@ -1,0 +1,384 @@
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Text;
+using GlassUIStudio.Models;
+
+namespace GlassUIStudio.Services;
+
+// Клиент PatchSession (этап 2): секция Local\GlassPlatform.PatchSession.<pid>
+// целевого процесса. Раскладка фиксирована (GlassShared/include/GlassPatchSession.h,
+// паритет офсетов проверяется контрактным тестом). Studio пишет JSON патча и
+// команду, постит WM_GLASS_PATCH_SESSION в control-окно WndCompat целевого
+// процесса и ждёт status; потоки приложения студию никогда не ждут. Heartbeat:
+// фоновый цикл обновляет heartbeatTick64 каждые 500 мс, пока клиент жив;
+// молчание студии дольше 3 с платформа трактует как автооткат предпросмотра.
+public sealed class PatchSessionClient : IDisposable
+{
+    private const int OffVersion = 0;
+    private const int OffCommand = 4;
+    private const int OffStatus = 8;
+    private const int OffErrorCode = 12;
+    private const int OffTargetPid = 16;
+    private const int OffTargetHwnd = 24;
+    private const int OffHeartbeat = 32;
+    private const int OffPatchJsonBytes = 40;
+    private const int OffTraceEnabled = 44;
+    private const int OffTraceHead = 48;
+    private const int OffTraceCount = 52;
+    private const int OffErrorText = 56;
+    private const int OffPatchJson = 312; // 56 + 128 wchar
+    private const int JsonBufferBytes = 16384;
+    private const int OffTrace = OffPatchJson + JsonBufferBytes;
+    private const int TraceEntrySize = 32;
+    private const int TraceCapacity = 512;
+    private const int SectionSize = OffTrace + TraceCapacity * TraceEntrySize;
+
+    private const uint Version = 1;
+    private const uint CmdNone = 0;
+    private const uint CmdApplyPreview = 1;
+    private const uint CmdClearPreview = 2;
+    private const uint CmdStartTrace = 3;
+    private const uint CmdStopTrace = 4;
+    private const uint StatusIdle = 0;
+    private const uint StatusOk = 1;
+    private const uint StatusError = 2;
+
+    private const uint WM_GLASS_PATCH_SESSION = 0x8000 + 0xE11;
+    private const string ControlClassName = "WndCompat.ControlWindow";
+    private static readonly IntPtr HWND_MESSAGE = new(-3);
+
+    private static readonly string[] TraceApiNames =
+    {
+        "", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "ExtTextOutW", "DrawTextW",
+        "DrawTextExW", "TextOutW", "FillRect", "PatBlt", "DrawThemeTextEx", "SetBkColor",
+        "BitBlt", "StretchBlt", "AlphaBlend", "TransparentBlt", "StretchDIBits",
+        "DrawFrameControl", "DrawEdge", "DrawIconEx",
+    };
+
+    private readonly uint _pid;
+    private readonly IntPtr _mapping;
+    private readonly IntPtr _view;
+    private CancellationTokenSource? _heartbeatCts;
+    private ManualResetEventSlim? _heartbeatDone;
+    private bool _disposed;
+
+    public PatchSessionClient(uint targetPid)
+    {
+        _pid = targetPid;
+        var name = $"Local\\GlassPlatform.PatchSession.{targetPid}";
+        var (attributes, descriptor) = BuildSecurityAttributes();
+        try
+        {
+            _mapping = NativeMethods.CreateFileMappingW(
+                IntPtr.Zero, attributes, NativeMethods.PAGE_READWRITE, 0, SectionSize, name);
+        }
+        finally
+        {
+            if (descriptor != IntPtr.Zero)
+                NativeMethods.LocalFree(descriptor);
+            if (attributes != IntPtr.Zero)
+                Marshal.FreeHGlobal(attributes);
+        }
+        if (_mapping == IntPtr.Zero)
+            throw new InvalidOperationException(
+                $"CreateFileMapping(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
+        _view = NativeMethods.MapViewOfFile(_mapping, NativeMethods.FILE_MAP_ALL_ACCESS, 0, 0,
+            (UIntPtr)SectionSize);
+        if (_view == IntPtr.Zero)
+        {
+            NativeMethods.CloseHandle(_mapping);
+            throw new InvalidOperationException(
+                $"MapViewOfFile(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
+        }
+        WriteInt32(OffVersion, (int)Version);
+        WriteInt32(OffTargetPid, (int)targetPid);
+        WriteInt32(OffCommand, (int)CmdNone);
+        WriteInt32(OffStatus, (int)StatusIdle);
+        TouchHeartbeat();
+    }
+
+    // DACL: текущий пользователь + AppContainer (AU в SDDL). При неудаче — IntPtr.Zero
+    // (дефолтная DACL секции, т.е. только владелец). Возвращает unmanaged
+    // SECURITY_ATTRIBUTES (вызывающий освобождает) и descriptor (LocalFree).
+    private static (IntPtr attributes, IntPtr descriptor) BuildSecurityAttributes()
+    {
+        IntPtr descriptor = IntPtr.Zero;
+        try
+        {
+            if (!NativeMethods.OpenProcessToken(NativeMethods.GetCurrentProcess(),
+                    NativeMethods.TOKEN_QUERY, out var token))
+                return (IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                _ = GetTokenUser(token, IntPtr.Zero, 0, out var length); // ложь + размер — норма
+                if (length == 0)
+                    return (IntPtr.Zero, IntPtr.Zero);
+                var buffer = Marshal.AllocHGlobal((int)length);
+                try
+                {
+                    if (!GetTokenUser(token, buffer, length, out _))
+                        return (IntPtr.Zero, IntPtr.Zero);
+                    var sid = Marshal.ReadIntPtr(buffer);
+                    if (sid == IntPtr.Zero ||
+                        !NativeMethods.ConvertSidToStringSidW(sid, out var sidString))
+                        return (IntPtr.Zero, IntPtr.Zero);
+                    try
+                    {
+                        var sidText = Marshal.PtrToStringUni(sidString);
+                        if (string.IsNullOrEmpty(sidText))
+                            return (IntPtr.Zero, IntPtr.Zero);
+                        var sddl = $"D:P(A;;GA;;;{sidText})(A;;GA;;;AU)";
+                        if (!NativeMethods.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                                sddl, 1, out descriptor, out _))
+                            return (IntPtr.Zero, descriptor);
+                    }
+                    finally
+                    {
+                        NativeMethods.LocalFree(sidString);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(token);
+            }
+
+            var attrs = new NativeMethods.SECURITY_ATTRIBUTES
+            {
+                nLength = (uint)Marshal.SizeOf<NativeMethods.SECURITY_ATTRIBUTES>(),
+                lpSecurityDescriptor = descriptor,
+                bInheritHandle = false,
+            };
+            var ptr = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.SECURITY_ATTRIBUTES>());
+            Marshal.StructureToPtr(attrs, ptr, false);
+            return (ptr, descriptor);
+        }
+        catch
+        {
+            return (IntPtr.Zero, descriptor);
+        }
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenUser(IntPtr tokenHandle, IntPtr tokenInformation,
+        uint tokenInformationLength, out uint returnLength);
+
+    public bool TryApplyPreview(IntPtr hwnd, GlassPatchDocument doc, out string error)
+    {
+        error = "";
+        var control = FindControlWindow(_pid);
+        if (control == IntPtr.Zero)
+        {
+            error = "WndCompat control window not found (platform not injected or PopupOnly without it)";
+            return false;
+        }
+        var json = Encoding.UTF8.GetBytes(GlassPatchCodec.Serialize(doc));
+        if (json.Length == 0 || json.Length > JsonBufferBytes)
+        {
+            error = $"patch JSON is {json.Length} bytes (buffer {JsonBufferBytes})";
+            return false;
+        }
+        Marshal.Copy(json, 0, IntPtr.Add(_view, OffPatchJson), json.Length);
+        WriteInt64(OffTargetHwnd, hwnd.ToInt64());
+        WriteInt32(OffPatchJsonBytes, json.Length);
+        WriteInt32(OffTraceEnabled, 0);
+        return SendCommand(control, CmdApplyPreview, out error);
+    }
+
+    public bool TryStartTrace(out string error)
+    {
+        error = "";
+        var control = FindControlWindow(_pid);
+        if (control == IntPtr.Zero)
+        {
+            error = "WndCompat control window not found";
+            return false;
+        }
+        // Сброс кольца до старта: детуры ещё выключены (traceEnabled=0).
+        WriteInt32(OffTraceHead, 0);
+        WriteInt32(OffTraceCount, 0);
+        return SendCommand(control, CmdStartTrace, out error);
+    }
+
+    public void StopTrace()
+    {
+        var control = FindControlWindow(_pid);
+        if (control == IntPtr.Zero)
+            return;
+        SendCommand(control, CmdStopTrace, out _);
+    }
+
+    public void ClearPreview()
+    {
+        var control = FindControlWindow(_pid);
+        if (control == IntPtr.Zero)
+            return;
+        SendCommand(control, CmdClearPreview, out _);
+    }
+
+    // Группы по API в порядке первого появления (как ProbeTrace: Api/Count/Sample).
+    // Caller кольцом не записывается (этап 2), помечается "session".
+    public IReadOnlyList<TraceEventInfo> ReadTrace()
+    {
+        var total = ReadInt32(OffTraceCount);
+        if (total <= 0)
+            return Array.Empty<TraceEventInfo>();
+        var start = total > TraceCapacity ? total - TraceCapacity : 0;
+        var order = new List<uint>();
+        var counts = new Dictionary<uint, int>();
+        var samples = new Dictionary<uint, string>();
+        for (var i = start; i < total; i++)
+        {
+            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
+            var apiId = (uint)Marshal.ReadInt32(entry, 0);
+            if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
+                continue;
+            if (!counts.ContainsKey(apiId))
+            {
+                order.Add(apiId);
+                var threadId = Marshal.ReadInt32(entry, 4);
+                var tick = Marshal.ReadInt64(entry, 16);
+                samples[apiId] = $"tid={threadId} tick={tick}";
+            }
+            counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
+        }
+        var result = new List<TraceEventInfo>(order.Count);
+        foreach (var apiId in order)
+        {
+            result.Add(new TraceEventInfo(TraceApiNames[apiId], "session",
+                counts[apiId], samples[apiId]));
+        }
+        return result;
+    }
+
+    private bool SendCommand(IntPtr control, uint command, out string error)
+    {
+        error = "";
+        TouchHeartbeat();
+        WriteInt32(OffStatus, (int)StatusIdle);
+        WriteInt32(OffErrorCode, 0);
+        WriteInt32(OffCommand, (int)command);
+        if (!NativeMethods.PostMessageW(control, WM_GLASS_PATCH_SESSION, IntPtr.Zero, IntPtr.Zero))
+        {
+            error = $"PostMessage(WM_GLASS_PATCH_SESSION) failed: {Marshal.GetLastWin32Error()}";
+            return false;
+        }
+        EnsureHeartbeatLoop();
+        for (var waited = 0; waited < 2000; waited += 20)
+        {
+            var status = (uint)ReadInt32(OffStatus);
+            if (status == StatusOk)
+                return true;
+            if (status == StatusError)
+            {
+                var code = ReadInt32(OffErrorCode);
+                var text = ReadErrorText();
+                error = string.IsNullOrEmpty(text)
+                    ? $"platform rejected command {command} (error {code})"
+                    : text;
+                return false;
+            }
+            System.Threading.Thread.Sleep(20);
+        }
+        error = $"no response from platform for command {command} within 2s";
+        return false;
+    }
+
+    private string ReadErrorText()
+    {
+        var end = OffErrorText;
+        var limit = OffErrorText + 128 * 2;
+        while (end + 1 < limit && Marshal.ReadInt16(_view, end) != 0)
+            end += 2;
+        return Marshal.PtrToStringUni(IntPtr.Add(_view, OffErrorText), (end - OffErrorText) / 2) ?? "";
+    }
+
+    private void EnsureHeartbeatLoop()
+    {
+        if (_heartbeatCts is not null)
+            return;
+        var cts = new CancellationTokenSource();
+        _heartbeatCts = cts;
+        var done = new ManualResetEventSlim(false);
+        _heartbeatDone = done;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    TouchHeartbeat();
+                    try
+                    {
+                        await Task.Delay(500, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                done.Set();
+            }
+        });
+    }
+
+    private void TouchHeartbeat()
+    {
+        WriteInt64(OffHeartbeat, Environment.TickCount64);
+    }
+
+    private static IntPtr FindControlWindow(uint pid)
+    {
+        var child = IntPtr.Zero;
+        while (true)
+        {
+            child = NativeMethods.FindWindowExW(HWND_MESSAGE, child, ControlClassName, null);
+            if (child == IntPtr.Zero)
+                return IntPtr.Zero;
+            NativeMethods.GetWindowThreadProcessId(child, out var ownerPid);
+            if (ownerPid == pid)
+                return child;
+        }
+    }
+
+    private int ReadInt32(int offset) => Marshal.ReadInt32(_view, offset);
+
+    private void WriteInt32(int offset, int value) => Marshal.WriteInt32(_view, offset, value);
+
+    private void WriteInt64(int offset, long value) => Marshal.WriteInt64(_view, offset, value);
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        try
+        {
+            _heartbeatCts?.Cancel();
+        }
+        catch
+        {
+            // best effort
+        }
+        // Не анмапить представление, пока фоновый цикл может в него писать.
+        _heartbeatDone?.Wait(700);
+        _heartbeatDone?.Dispose();
+        _heartbeatDone = null;
+        _heartbeatCts?.Dispose();
+        _heartbeatCts = null;
+        if (_view != IntPtr.Zero)
+        {
+            NativeMethods.UnmapViewOfFile(_view);
+            NativeMethods.CloseHandle(_mapping);
+        }
+    }
+}
