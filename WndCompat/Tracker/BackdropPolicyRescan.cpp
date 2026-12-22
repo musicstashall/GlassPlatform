@@ -162,9 +162,8 @@ namespace
 
         if (const GK markedKind = GlassShared::GlassGetWindowKind(hChild); markedKind != GK::None)
         {
-            const auto [role, newKind] = WindowClassifier::Classify(hChild);
-            (void)role;
-            if (!WndCompat::MarkerMatchesKind(markedKind, newKind))
+            const auto classify = WindowClassifier::Classify(hChild);
+            if (!WndCompat::MarkerMatchesKind(markedKind, classify.role, classify.kind))
             {
                 // Классификация изменилась (патч включён/выключен/сменён тип):
                 // отцепляем старый kind и повторяем CREATE на потоке-владельце.
@@ -179,6 +178,26 @@ namespace
             }
             TryCatchUpMarkedControlAttach(hChild);
             return;
+        }
+
+        // Без маркера запись подключения тоже может существовать: Root_Attach
+        // (GenericContainer/Unknown/DelphiConnector) и popup-подклассы маркер
+        // не ставят. Если новая классификация запись больше не ожидает
+        // (патч выключен/сменён) — откат по фактической записи, как у маркерных.
+        if (WndCompat::HasRecordedAttachment(hChild))
+        {
+            const auto classify = WindowClassifier::Classify(hChild);
+            if (!WndCompat::RecordedAttachmentMatches(hChild, classify))
+            {
+                WndCompat::EnsureGetMsgHookForHwnd(hChild);
+                if (!PostMessageW(hChild, WndCompat::WM_GLASS_REATTACH, 0, 0))
+                {
+                    DebugLog(DBG_WARNING,
+                        L"[WndCompat][Reattach] PostMessage (no-marker) failed hwnd=0x%p GLE=%u",
+                        hChild, GetLastError());
+                }
+                return;
+            }
         }
 
         if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hChild))

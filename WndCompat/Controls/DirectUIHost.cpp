@@ -9,6 +9,7 @@
 #include <Root/RootExplorerSubclassBridge.h>
 #include <RootPolicyQuery.h>
 #include <GlassBackdropMark.h>
+#include <GlassControlKind.h>
 #include "Tracker/WinEventHandler.h"
 
 namespace
@@ -58,6 +59,9 @@ namespace WndCompat
             return;
 
         g_directuiWindows.push_back(hWnd);
+        // Маркер — фактическая запись подключения для ControlReattach/DESTROY:
+        // раньше DirectUI attach не помечался, и откат по записи был невозможен.
+        GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::DirectUI);
         WndCompat::RegisterTextGlowPopupClientWithGlassCore(hWnd, 2);
         WndCompat::Root::ExplorerBridge::ApplyRootClassBlackBrush(hWnd);
         if (const auto* p = WndCompat::DirectUI::GetDirectUIEventProvider())
@@ -86,6 +90,7 @@ namespace WndCompat
         }
 
         WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
+        GlassShared::GlassUnmarkWindow(hWnd);
 
         g_directuiWindows.erase(it);
 
@@ -114,6 +119,8 @@ namespace WndCompat
                 if (hp->OnRootHooksDetach)
                     hp->OnRootHooksDetach(hWnd);
             }
+
+            GlassShared::GlassUnmarkWindow(hWnd);
 
             const DWORD wndTid = GetWindowThreadProcessId(hWnd, nullptr);
             const DWORD curTid = GetCurrentThreadId();

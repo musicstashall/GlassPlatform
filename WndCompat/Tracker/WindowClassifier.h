@@ -122,6 +122,9 @@ struct ClassifyResult
 {
     WindowRole  role{ WindowRole::Ignored };
     ControlKind kind{ ControlKind::Unknown };
+    // Победившее правило — temp-предпросмотр студии (Enabled\<arch>\temp.<id>.glasspatch).
+    // Такой HWND подключается и в PopupOnly: постоянный патч требует Full, превью — нет.
+    bool fromPreviewPatch{ false };
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

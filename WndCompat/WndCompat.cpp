@@ -67,6 +67,33 @@ namespace WndCompat
 
     static LRESULT CALLBACK ControlWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
+        if (msg == WM_COPYDATA)
+        {
+            // Запрос состояния процесса студии («почему не действует»): вход —
+            // копия GlassProcessStateQuery в lpData, ответ — обратным WM_COPYDATA
+            // на reply-окно студии (wParam исходного сообщения). Чужие буферы
+            // через границу процесса обратно не копируются, поэтому только так.
+            const auto* copyData = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (copyData && copyData->dwData == GlassShared::kGlassCopyDataProcessState &&
+                copyData->cbData == sizeof(GlassShared::GlassProcessStateQuery) && copyData->lpData)
+            {
+                auto query = *reinterpret_cast<const GlassShared::GlassProcessStateQuery*>(copyData->lpData);
+                if (query.version == GlassShared::kGlassProcessStateVersion &&
+                    query.pid == GetCurrentProcessId())
+                {
+                    GlassPatchRegistry::FillProcessState(query);
+                    COPYDATASTRUCT reply{
+                        GlassShared::kGlassCopyDataProcessState, sizeof(query), &query };
+                    const HWND replyHwnd = reinterpret_cast<HWND>(wParam);
+                    DWORD_PTR result = 0;
+                    SendMessageTimeoutW(replyHwnd, WM_COPYDATA,
+                        reinterpret_cast<WPARAM>(hWnd), reinterpret_cast<LPARAM>(&reply),
+                        SMTO_ABORTIFHUNG, 1000, &result);
+                }
+            }
+            return TRUE;
+        }
+
         if (msg == kGlassPatchReloadMessage)
         {
             GlassPatchRegistry::HandleReloadMessage();

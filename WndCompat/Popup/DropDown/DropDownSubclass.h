@@ -11,4 +11,7 @@ namespace WndCompat
 
     // Снять сабкласс
     void DropDown_Detach(HWND hWnd);
+
+    // Фактическая запись подключения: сабкласс DropDown реально стоит на HWND.
+    bool DropDown_IsAttached(HWND hWnd) noexcept;
 }

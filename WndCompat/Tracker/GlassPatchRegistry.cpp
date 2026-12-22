@@ -4,7 +4,11 @@
 
 #include <GlassPatch.h>
 #include <GlassMessages.h>
+#include <GlassProcessState.h>
+#include <DefaultProcessLists.h>
+#include <ProcessBlockList.h>
 #include "BackdropPolicyRescan.h"
+#include "WindowClassUtils.h"
 #include "WinEventHandler.h"
 #include "WndCompat.h"
 
@@ -23,6 +27,7 @@
 #include <winver.h>
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "advapi32.lib")
 
 namespace WndCompat::GlassPatchRegistry
 {
@@ -67,6 +72,7 @@ namespace WndCompat::GlassPatchRegistry
             WindowRole role = WindowRole::Ignored;
             ControlKind kind = ControlKind::Unknown;
             int score = 0;
+            bool temp = false; // файл Enabled\<arch>\temp.<id>.glasspatch (предпросмотр студии)
             std::wstring patchId;
         };
 
@@ -266,6 +272,41 @@ namespace WndCompat::GlassPatchRegistry
             return !out.empty();
         }
 
+        // Значение реестра существует (любой тип): BlockList/AttachList — REG_DWORD,
+        // но для флага «в списке» достаточно самого факта наличия значения.
+        bool RegistryValueExists(const wchar_t* subkey, const std::wstring& valueName) noexcept
+        {
+            DWORD type = 0;
+            BYTE buffer[64]{};
+            DWORD bytes = sizeof(buffer);
+            return RegGetValueW(HKEY_CURRENT_USER, subkey, valueName.c_str(), RRF_RT_ANY,
+                                &type, buffer, &bytes) == ERROR_SUCCESS;
+        }
+
+        // Текущий процесс повышен (свой токен): для строки «почему не действует» студии.
+        bool IsCurrentProcessElevated() noexcept
+        {
+            HANDLE token = nullptr;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+                return false;
+            TOKEN_ELEVATION elevation{};
+            DWORD bytes = 0;
+            const bool ok = GetTokenInformation(token, TokenElevation, &elevation,
+                                                sizeof(elevation), &bytes) != FALSE;
+            CloseHandle(token);
+            return ok && elevation.TokenIsElevated != 0;
+        }
+
+        void CopyToFixed(wchar_t* dst, size_t dstCount, const std::wstring& src) noexcept
+        {
+            if (!dst || dstCount == 0)
+                return;
+            const size_t copy = (std::min)(src.size(), dstCount - 1);
+            for (size_t i = 0; i < copy; ++i)
+                dst[i] = src[i];
+            dst[copy] = L'\0';
+        }
+
         void ReadVersion(const std::wstring& path, ProcessInfo& info)
         {
             DWORD dummy = 0;
@@ -451,6 +492,7 @@ namespace WndCompat::GlassPatchRegistry
                 e.kind = ToKind(rule.classify.kind);
                 e.patchId = doc.id;
                 e.score = global ? 0 : 1000;
+                e.temp = temp;
                 if (temp)
                     e.score += 300;
                 e.score += e.classMatch == GlassShared::GlassPatchClassMatch::Exact ? 100 : 40;
@@ -733,56 +775,152 @@ namespace WndCompat::GlassPatchRegistry
         ReloadFromDisk();
     }
 
+    namespace
+    {
+        struct MatchEvaluation
+        {
+            bool found = false;
+            bool ambiguous = false; // ничья на высшем score при разных role/kind
+            bool temp = false;      // победитель — temp-предпросмотр
+            WindowRole role = WindowRole::Ignored;
+            ControlKind kind = ControlKind::Unknown;
+            std::wstring patchId;   // патч победителя (при ничьей — первого из равных)
+            std::wstring cls;       // класс победителя (lowercase, как в правиле)
+        };
+
+        MatchEvaluation Evaluate(HWND hwnd, const std::wstring& normalizedClass)
+        {
+            MatchEvaluation result;
+            if (!hwnd || !IsWindow(hwnd))
+                return result;
+            auto snapshot = [&]()
+            {
+                std::lock_guard lock(g_snapshotMutex);
+                return g_snapshot;
+            }();
+            if (!snapshot || snapshot->entries.empty())
+                return result;
+
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (!pid)
+                return result;
+            wchar_t rawBuf[256]{};
+            if (!GetClassNameW(hwnd, rawBuf, 256))
+                return result;
+            const std::wstring raw = Lower(rawBuf);
+            const std::wstring norm = Lower(normalizedClass);
+            const wchar_t* arch = ThisArch();
+            const ProcessInfo info = LookupInfo(pid, snapshot->needsSha);
+
+            int bestScore = -1;
+            for (const auto& e : snapshot->entries)
+            {
+                if (!Matches(e, info, arch, raw, norm, hwnd))
+                    continue;
+                if (e.score > bestScore)
+                {
+                    bestScore = e.score;
+                    result.role = e.role;
+                    result.kind = e.kind;
+                    result.temp = e.temp;
+                    result.patchId = e.patchId;
+                    result.cls = e.clsLower;
+                    result.found = true;
+                    result.ambiguous = false;
+                }
+                else if (e.score == bestScore && (e.role != result.role || e.kind != result.kind))
+                {
+                    result.ambiguous = true;
+                }
+            }
+            return result;
+        }
+    }
+
     bool TryClassify(HWND hwnd, const std::wstring& normalizedClass, ClassifyResult& out)
+    {
+        const MatchEvaluation evaluated = Evaluate(hwnd, normalizedClass);
+        if (!evaluated.found || evaluated.ambiguous)
+            return false;
+        out.role = evaluated.role;
+        out.kind = evaluated.kind;
+        out.fromPreviewPatch = evaluated.temp;
+        return true;
+    }
+
+    bool IsTempPreviewFor(HWND hwnd) noexcept
     {
         if (!hwnd || !IsWindow(hwnd))
             return false;
-        auto snapshot = [&]()
+        try
         {
-            std::lock_guard lock(g_snapshotMutex);
-            return g_snapshot;
-        }();
-        if (!snapshot || snapshot->entries.empty())
-            return false;
-
-        DWORD pid = 0;
-        GetWindowThreadProcessId(hwnd, &pid);
-        if (!pid)
-            return false;
-        wchar_t rawBuf[256]{};
-        if (!GetClassNameW(hwnd, rawBuf, 256))
-            return false;
-        const std::wstring raw = Lower(rawBuf);
-        const std::wstring norm = Lower(normalizedClass);
-        const wchar_t* arch = ThisArch();
-        const ProcessInfo info = LookupInfo(pid, snapshot->needsSha);
-
-        int bestScore = -1;
-        bool found = false;
-        bool ambiguous = false;
-        WindowRole bestRole = WindowRole::Ignored;
-        ControlKind bestKind = ControlKind::Unknown;
-        for (const auto& e : snapshot->entries)
+            const MatchEvaluation evaluated = Evaluate(hwnd, WndCompat::NormalizeWindowClass(hwnd));
+            return evaluated.found && !evaluated.ambiguous && evaluated.temp;
+        }
+        catch (...)
         {
-            if (!Matches(e, info, arch, raw, norm, hwnd))
-                continue;
-            if (e.score > bestScore)
+            return false;
+        }
+    }
+
+    void FillProcessState(GlassShared::GlassProcessStateQuery& query) noexcept
+    {
+        try
+        {
+            query.mode = static_cast<DWORD>(WinEventHook_GetMode());
+            query.flags = GlassShared::GlassProcessStateAttached;
+
+            wchar_t modulePath[32768]{};
+            const DWORD moduleLen = GetModuleFileNameW(nullptr, modulePath, _countof(modulePath));
+            const std::wstring exeLower =
+                BaseLower(std::wstring(modulePath, moduleLen));
+
+            if (!exeLower.empty() &&
+                (ProcessBlockList::IsBuiltIn(exeLower) ||
+                 RegistryValueExists(GlassShared::DefaultProcessLists::kBlockListSubkey, exeLower)))
             {
-                bestScore = e.score;
-                bestRole = e.role;
-                bestKind = e.kind;
-                found = true;
-                ambiguous = false;
+                query.flags |= GlassShared::GlassProcessStateInBlockList;
             }
-            else if (e.score == bestScore && (e.role != bestRole || e.kind != bestKind))
+            if (!exeLower.empty())
             {
-                ambiguous = true;
+                DWORD value = 0;
+                DWORD bytes = sizeof(value);
+                if (RegGetValueW(HKEY_CURRENT_USER, GlassShared::DefaultProcessLists::kAttachListSubkey, exeLower.c_str(),
+                                 RRF_RT_REG_DWORD, nullptr, &value, &bytes) == ERROR_SUCCESS &&
+                    bytes == sizeof(value))
+                {
+                    query.attachListMode = value;
+                }
+            }
+            if (IsCurrentProcessElevated())
+                query.flags |= GlassShared::GlassProcessStateTargetElevated;
+
+            const HWND hwnd = reinterpret_cast<HWND>(static_cast<UINT_PTR>(query.hwnd));
+            if (hwnd && IsWindow(hwnd))
+            {
+                const std::wstring norm = WndCompat::NormalizeWindowClass(hwnd);
+                if (WindowClassifier::IsHardBlockedClass(norm))
+                    query.flags |= GlassShared::GlassProcessStateClassHardBlocked;
+
+                const MatchEvaluation evaluated = Evaluate(hwnd, norm);
+                if (evaluated.found && evaluated.ambiguous)
+                {
+                    query.flags |= GlassShared::GlassProcessStateRuleConflict;
+                    CopyToFixed(query.conflictPatchId, _countof(query.conflictPatchId),
+                                evaluated.patchId);
+                    CopyToFixed(query.conflictClass, _countof(query.conflictClass),
+                                evaluated.cls);
+                }
+                else if (evaluated.found && evaluated.temp)
+                {
+                    query.flags |= GlassShared::GlassProcessStateFromPreviewPatch;
+                }
             }
         }
-        if (!found || ambiguous)
-            return false;
-        out.role = bestRole;
-        out.kind = bestKind;
-        return true;
+        catch (...)
+        {
+            // Диагностика студии не должна ронять целевой процесс.
+        }
     }
 }

@@ -121,6 +121,14 @@ namespace WndCompat
         ListviewPopup_Attach(hWnd);
     }
 
+    bool ListviewPopup_IsAttached(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return false;
+        DWORD_PTR ref{};
+        return ::GetWindowSubclass(hWnd, ListviewPopupSubclassProc, 1, &ref) != FALSE;
+    }
+
     void ListviewPopup_Detach(HWND hWnd)
     {
         WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);

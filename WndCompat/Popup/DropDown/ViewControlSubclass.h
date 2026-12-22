@@ -11,4 +11,7 @@ namespace WndCompat
 
     // Снять сабкласс
     void ViewControl_Detach(HWND hWnd);
+
+    // Фактическая запись подключения: сабкласс ViewControl реально стоит на HWND.
+    bool ViewControl_IsAttached(HWND hWnd) noexcept;
 }

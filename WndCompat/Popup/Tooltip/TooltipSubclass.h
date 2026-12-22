@@ -11,6 +11,9 @@ namespace WndCompat
     // THintWindow: без проверки темы/баллуна.
     void Tooltip_AttachHintWindow(HWND hWnd);
 
+    // Фактическая запись подключения: окно в реестре Tooltip-хоста.
+    [[nodiscard]] bool Tooltip_IsTracked(HWND hWnd);
+
     void Tooltip_Detach(HWND hWnd);
     void Tooltip_DetachAll();
     bool Tooltip_ForceDetachSubclass(HWND hWnd) noexcept;

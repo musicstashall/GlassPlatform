@@ -10,6 +10,7 @@
 #include <RootPolicyQuery.h>
 #include <RootEventProvider.h>
 #include <Tracker/WindowClassUtils.h>
+#include <Tracker/GlassPatchRegistry.h>
 #include <string>
 #include <cwchar>
 
@@ -151,7 +152,9 @@ namespace WndCompat
 {
     void Rebar_Attach(HWND hWnd)
     {
-        if (WinEventHook_GetMode() != Shared::InjectionMode::Full)
+        // Temp-предпросмотр студии разрешён и в PopupOnly (как в CREATE-диспетчере).
+        if (WinEventHook_GetMode() != Shared::InjectionMode::Full &&
+            !GlassPatchRegistry::IsTempPreviewFor(hWnd))
         {
             DebugLog(DBG_NORMAL, L"[WndCompat][Rebar] Rebar_Attach: skip (mode!=Full) hwnd=0x%p", hWnd);
             return;

@@ -11,4 +11,7 @@ namespace WndCompat
 
     // Снять сабкласс
     void ListviewPopup_Detach(HWND hWnd);
+
+    // Фактическая запись подключения: сабкласс ListviewPopup реально стоит на HWND.
+    bool ListviewPopup_IsAttached(HWND hWnd) noexcept;
 }

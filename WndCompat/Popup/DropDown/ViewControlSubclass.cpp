@@ -325,6 +325,14 @@ namespace WndCompat
         ViewControl_Attach(hWnd);
     }
 
+    bool ViewControl_IsAttached(HWND hWnd) noexcept
+    {
+        if (!hWnd || !IsWindow(hWnd))
+            return false;
+        DWORD_PTR ref{};
+        return ::GetWindowSubclass(hWnd, ViewControlSubclassProc, 1, &ref) != FALSE;
+    }
+
     void ViewControl_Detach(HWND hWnd)
     {
         WndCompat::UnregisterTextGlowClientWithGlassCore(hWnd);
