@@ -77,6 +77,7 @@
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · trace only, no IAT patch hook yet</value></data>
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · service call</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · handled by platform</value></data>
+  <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · caller unknown — row cannot be used in a rule</value></data>
   <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or Ctrl+Alt+Shift+P</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: ready · HUD only</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Aim — LMB locks, RMB opens a menu</value></data>

@@ -83,9 +83,11 @@ namespace
         return base ? base + 1 : path;
     }
 
-    std::wstring CallerModuleName()
+    // Адрес возврата обязан брать САМ хук: _ReturnAddress() внутри этого
+    // хелпера указывал бы на Probe (в Debug — всегда GlassUIStudio.Probe.dll).
+    std::wstring CallerModuleName(void* returnAddress)
     {
-        HMODULE mod = DetourGetContainingModule(_ReturnAddress());
+        HMODULE mod = DetourGetContainingModule(returnAddress);
         return ModuleBase(mod);
     }
 
@@ -123,7 +125,7 @@ namespace
         }
     }
 
-    void Record(const wchar_t* api, HDC hdc, const std::wstring& sample)
+    void Record(const wchar_t* api, void* returnAddress, HDC hdc, const std::wstring& sample)
     {
         if (!g_traceActive)
             return;
@@ -133,7 +135,7 @@ namespace
         const HWND owner = hdc ? HwndForHdc(hdc) : (t_depth > 0 ? t_stack[t_depth - 1].hwnd : nullptr);
         if (owner != target)
             return;
-        const std::wstring caller = CallerModuleName();
+        const std::wstring caller = CallerModuleName(returnAddress);
         const std::pair<std::wstring, std::wstring> key{ api, caller };
         std::lock_guard lock(g_mutex);
         auto& e = g_events[key];
@@ -200,7 +202,7 @@ namespace
         {
             wchar_t head[128]{};
             swprintf_s(head, L"x=%d y=%d opt=0x%X ", x, y, options);
-            Record(L"gdi32!ExtTextOutW", hdc,
+            Record(L"gdi32!ExtTextOutW", _ReturnAddress(), hdc,
                    std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, static_cast<int>(count)) + L"\"");
         }
         return g_extTextOutW(hdc, x, y, options, rc, text, count, dx);
@@ -212,7 +214,7 @@ namespace
         {
             wchar_t head[96]{};
             swprintf_s(head, L"fmt=0x%X ", format);
-            Record(L"user32!DrawTextW", hdc,
+            Record(L"user32!DrawTextW", _ReturnAddress(), hdc,
                    std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, count) + L"\"");
         }
         return g_drawTextW(hdc, text, count, rc, format);
@@ -224,7 +226,7 @@ namespace
         {
             wchar_t head[96]{};
             swprintf_s(head, L"fmt=0x%X ", format);
-            Record(L"user32!DrawTextExW", hdc,
+            Record(L"user32!DrawTextExW", _ReturnAddress(), hdc,
                    std::wstring(head) + RectText(rc) + L" text=\"" + TextExcerpt(text, count) + L"\"");
         }
         return g_drawTextExW(hdc, text, count, rc, format, params);
@@ -236,7 +238,7 @@ namespace
         {
             wchar_t head[64]{};
             swprintf_s(head, L"x=%d y=%d ", x, y);
-            Record(L"gdi32!TextOutW", hdc,
+            Record(L"gdi32!TextOutW", _ReturnAddress(), hdc,
                    std::wstring(head) + L"text=\"" + TextExcerpt(text, count) + L"\"");
         }
         return g_textOutW(hdc, x, y, text, count);
@@ -250,7 +252,7 @@ namespace
             GetObjectW(brush, sizeof(lb), &lb);
             wchar_t head[96]{};
             swprintf_s(head, L"color=0x%08X style=%u ", static_cast<unsigned>(lb.lbColor), lb.lbStyle);
-            Record(L"user32!FillRect", hdc, std::wstring(head) + RectText(rc));
+            Record(L"user32!FillRect", _ReturnAddress(), hdc, std::wstring(head) + RectText(rc));
         }
         return g_fillRect(hdc, rc, brush);
     }
@@ -261,7 +263,7 @@ namespace
         {
             wchar_t head[128]{};
             swprintf_s(head, L"x=%d y=%d w=%d h=%d rop=0x%X", x, y, cx, cy, rop);
-            Record(L"gdi32!PatBlt", hdc, head);
+            Record(L"gdi32!PatBlt", _ReturnAddress(), hdc, head);
         }
         return g_patBlt(hdc, x, y, cx, cy, rop);
     }
@@ -273,7 +275,7 @@ namespace
         {
             wchar_t head[96]{};
             swprintf_s(head, L"part=%d state=%d ", part, state);
-            Record(L"uxtheme!DrawThemeBackground", hdc, std::wstring(head) + RectText(rect));
+            Record(L"uxtheme!DrawThemeBackground", _ReturnAddress(), hdc, std::wstring(head) + RectText(rect));
         }
         return g_drawThemeBackground(theme, hdc, part, state, rect, clip);
     }
@@ -286,7 +288,7 @@ namespace
             wchar_t head[128]{};
             swprintf_s(head, L"part=%d state=%d flags=0x%X opts=0x%X ", part, state, flags,
                        (options && options->dwSize >= sizeof(DTTOPTS)) ? options->dwFlags : 0u);
-            Record(L"uxtheme!DrawThemeTextEx", hdc,
+            Record(L"uxtheme!DrawThemeTextEx", _ReturnAddress(), hdc,
                    std::wstring(head) + RectText(rect) + L" text=\"" + TextExcerpt(text, count) + L"\"");
         }
         return g_drawThemeTextEx(theme, hdc, part, state, text, count, flags, rect, options);
@@ -298,7 +300,7 @@ namespace
         {
             wchar_t head[64]{};
             swprintf_s(head, L"color=0x%06X", static_cast<unsigned>(color));
-            Record(L"gdi32!SetBkColor", hdc, head);
+            Record(L"gdi32!SetBkColor", _ReturnAddress(), hdc, head);
         }
         return g_setBkColor(hdc, color);
     }
@@ -306,7 +308,7 @@ namespace
     HBRUSH WINAPI HookGetSysColorBrush(int index)
     {
         if (g_traceActive)
-            Record(L"user32!GetSysColorBrush", nullptr, L"index=" + std::to_wstring(index));
+            Record(L"user32!GetSysColorBrush", _ReturnAddress(), nullptr, L"index=" + std::to_wstring(index));
         return g_getSysColorBrush(index);
     }
 
@@ -316,7 +318,7 @@ namespace
         {
             wchar_t head[64]{};
             swprintf_s(head, L"color=0x%06X", static_cast<unsigned>(color));
-            Record(L"gdi32!CreateSolidBrush", nullptr, head);
+            Record(L"gdi32!CreateSolidBrush", _ReturnAddress(), nullptr, head);
         }
         return g_createSolidBrush(color);
     }

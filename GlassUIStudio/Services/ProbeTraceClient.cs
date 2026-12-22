@@ -24,6 +24,12 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public bool HandledByPlatform { get; set; }
     public bool IsService { get; set; }
 
+    // Строку можно выбрать в ручное правило только с настоящим вызывателем:
+    // пустой Caller (модуль не разрезолвился) в правило попадать не должен.
+    public bool CanSelect { get; set; } = true;
+
+    public bool Selectable => Supported && CanSelect;
+
     public bool Selected
     {
         get => _selected;
@@ -48,6 +54,8 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
                 : $"{Caller} ×{Count} · {Sample}";
             if (HandledByPlatform)
                 text += StudioResources.Get("Trace_HandledSuffix");
+            if (!CanSelect)
+                text += StudioResources.Get("Trace_NoCallerSuffix");
             if (!Supported)
                 text += StudioResources.Get("Trace_UnsupportedSuffix");
             else if (IsService)

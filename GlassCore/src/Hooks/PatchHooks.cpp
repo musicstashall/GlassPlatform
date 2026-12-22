@@ -3,6 +3,7 @@
 #include <Hooks/PatchHooks.h>
 
 #include <GlassPatch.h>
+#include <GlassPatchMatch.h>
 #include <DebugLog.h>
 #include <Module/ModuleHandler.h>
 #include <Hooks/RootGdiHooks.h>
@@ -331,17 +332,10 @@ namespace GlassCore::PatchHooks
             e.hooks = rule.hooks;
             e.patchId = doc.id;
             e.ruleIndex = ruleIndex;
-            e.score = global ? 0 : 1000;
-            if (temp)
-                e.score += 300;
-            e.score += e.prefix ? 40 : 100;
-            if (!e.parentLower.empty()) e.score += 10;
-            if (e.hasPopup) e.score += 10;
-            if (e.hasMask) e.score += 5;
-            if (!e.arch.empty()) e.score += 2;
-            if (!e.productLower.empty()) e.score += 2;
-            if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
-            if (!e.shaLower.empty()) e.score += 4;
+            e.score = GlassShared::GlassPatchRuleScore(
+                global, temp, e.prefix, !e.parentLower.empty(), e.hasPopup, e.hasMask,
+                !e.arch.empty(), !e.productLower.empty(),
+                e.versionMin.valid || e.versionMax.valid, !e.shaLower.empty());
         }
 
         void LoadFile(const std::wstring& path, bool temp, Snapshot& snapshot)
@@ -439,40 +433,28 @@ namespace GlassCore::PatchHooks
                 if (!e.shaLower.empty() && !Ci(e.shaLower, info.sha256Lower))
                     return false;
             }
-            if (rawClass.size() < e.clsLower.size())
-                return false;
-            if (e.prefix)
-            {
-                if (_wcsnicmp(rawClass.c_str(), e.clsLower.c_str(), e.clsLower.size()) != 0)
-                    return false;
-            }
-            else if (!Ci(rawClass, e.clsLower))
-            {
-                return false;
-            }
+            // Единая семантика правило↔окно — GlassShared (этап 3); popup
+            // теперь считается как в WndCompat (владелец/GA_ROOT/#32768).
+            GlassShared::GlassPatchMatchFacts facts;
+            facts.rawClassLower = rawClass;
+            wchar_t parentBuf[128]{};
+            std::wstring parentLower;
             if (!e.parentLower.empty())
             {
                 HWND parent = GetParent(hwnd);
-                if (!parent)
-                    return false;
-                wchar_t pcls[128]{};
-                if (!GetClassNameW(parent, pcls, 128) || !Ci(e.parentLower, Lower(pcls)))
-                    return false;
+                if (parent && GetClassNameW(parent, parentBuf, 128))
+                {
+                    facts.hasParent = true;
+                    parentLower = Lower(parentBuf);
+                    facts.parentClassLower = parentLower;
+                }
             }
-            if (e.hasPopup)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                const bool popup = (style & WS_CHILD) == 0 && GetAncestor(hwnd, GA_ROOT) != hwnd;
-                if (popup != e.popup)
-                    return false;
-            }
-            if (e.hasMask)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                if ((style & e.mask) != e.mask)
-                    return false;
-            }
-            return true;
+            facts.style = e.hasMask ? static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE)) : 0;
+            facts.isPopup = e.hasPopup && GlassShared::GlassPatchIsPopupWindow(hwnd);
+            return GlassShared::GlassPatchWindowMatches(
+                e.prefix ? GlassShared::GlassPatchClassMatch::Prefix : GlassShared::GlassPatchClassMatch::Exact,
+                e.clsLower, e.parentLower,
+                e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
         bool MapApi(std::wstring_view api, size_t& ohk, GlassShared::GlassPatchHookRole& role,
@@ -583,16 +565,10 @@ namespace GlassCore::PatchHooks
             e.hooks = rule.hooks;
             e.patchId = doc.id;
             e.ruleIndex = ruleIndex;
-            e.score = global ? 0 : 1000;
-            e.score += 300;
-            e.score += e.prefix ? 40 : 100;
-            if (!e.parentLower.empty()) e.score += 10;
-            if (e.hasPopup) e.score += 10;
-            if (e.hasMask) e.score += 5;
-            if (!e.arch.empty()) e.score += 2;
-            if (!e.productLower.empty()) e.score += 2;
-            if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
-            if (!e.shaLower.empty()) e.score += 4;
+            e.score = GlassShared::GlassPatchRuleScore(
+                global, true, e.prefix, !e.parentLower.empty(), e.hasPopup, e.hasMask,
+                !e.arch.empty(), !e.productLower.empty(),
+                e.versionMin.valid || e.versionMax.valid, !e.shaLower.empty());
         }
 
         // Преобразование hooks выбранного правила в ResolvedHook (общий путь

@@ -1116,7 +1116,10 @@ public sealed partial class MainWindow : Window
         var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
         foreach (var ev in TraceEvents)
         {
-            if (!ev.Selected)
+            // Без настоящего вызывателя в правило строке делать нечего
+            // (v2: модуль не разрезолвился — Caller пуст/«?»); чекбокс и так
+            // отключён, это страховочный барьер.
+            if (!ev.Selected || !ev.CanSelect || string.IsNullOrEmpty(ev.Caller) || ev.Caller == "?")
                 continue;
             var spec = GlassPatchCatalog.FindHook(ev.Api);
             if (spec is null)
@@ -1218,6 +1221,7 @@ public sealed partial class MainWindow : Window
                     Supported = spec is not null,
                     HandledByPlatform = ev.HandledByPlatform,
                     IsService = IsServiceApi(ev.Api),
+                    CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
                     Selected = false,
                 });
             }
@@ -1284,12 +1288,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Зеркало GlassShared::GlassPatchWindowMatches (этап 3): класс exact/prefix,
+    // родитель, popup (info.IsPopup считается тем же правилом, что нативно),
+    // styleMask. Нормализация класса остаётся платформенной (её в студии нет).
     private static bool RuleMatches(GlassPatchRule rule, WindowElement info, string parentClass, uint style)
     {
-        if (!string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase))
+        var classOk = string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase)
+            ? info.ClassName.StartsWith(rule.Match.Class, StringComparison.OrdinalIgnoreCase)
+            : string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
+        if (!classOk)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.ParentClass) &&
             !string.Equals(rule.Match.ParentClass, parentClass, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (rule.Match.Popup is { } popup && popup != info.IsPopup)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.StyleMask))
         {
@@ -1581,6 +1593,7 @@ public sealed partial class MainWindow : Window
                         Supported = spec is not null,
                         HandledByPlatform = ev.HandledByPlatform,
                         IsService = IsServiceApi(ev.Api),
+                        CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
                         Selected = false,
                     });
                 }

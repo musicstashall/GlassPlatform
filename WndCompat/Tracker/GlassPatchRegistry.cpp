@@ -6,6 +6,7 @@
 #include <GlassMessages.h>
 #include <GlassProcessState.h>
 #include <GlassPatchSession.h>
+#include <GlassPatchMatch.h>
 #include <DefaultProcessLists.h>
 #include <ProcessBlockList.h>
 #include "BackdropPolicyRescan.h"
@@ -714,18 +715,12 @@ namespace WndCompat::GlassPatchRegistry
                 e.role = ToRole(rule.classify.role);
                 e.kind = ToKind(rule.classify.kind);
                 e.patchId = doc.id;
-                e.score = global ? 0 : 1000;
                 e.temp = temp;
-                if (temp)
-                    e.score += 300;
-                e.score += e.classMatch == GlassShared::GlassPatchClassMatch::Exact ? 100 : 40;
-                if (e.hasParent) e.score += 10;
-                if (e.hasPopup) e.score += 10;
-                if (e.hasMask) e.score += 5;
-                if (!e.arch.empty()) e.score += 2;
-                if (!e.productLower.empty()) e.score += 2;
-                if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
-                if (!e.sha256Lower.empty()) e.score += 4;
+                e.score = GlassShared::GlassPatchRuleScore(
+                    global, temp, e.classMatch != GlassShared::GlassPatchClassMatch::Exact,
+                    e.hasParent, e.hasPopup, e.hasMask,
+                    !e.arch.empty(), !e.productLower.empty(),
+                    e.versionMin.valid || e.versionMax.valid, !e.sha256Lower.empty());
                 if (!global && !e.sha256Lower.empty())
                     snapshot.needsSha = true;
                 if (global)
@@ -826,51 +821,27 @@ namespace WndCompat::GlassPatchRegistry
                     return false;
             }
 
-            auto classOk = [&](std::wstring_view value) noexcept
-            {
-                if (value.size() < e.clsLower.size())
-                    return false;
-                return e.classMatch == GlassShared::GlassPatchClassMatch::Exact
-                           ? Ci(value, e.clsLower)
-                           : _wcsnicmp(e.clsLower.c_str(), value.data(), e.clsLower.size()) == 0;
-            };
-            if (!classOk(normalizedClass) && !classOk(rawClass))
-                return false;
-
+            // Единая семантика правило↔окно — GlassShared (этап 3).
+            GlassShared::GlassPatchMatchFacts facts;
+            facts.rawClassLower = rawClass;
+            facts.normalizedClassLower = normalizedClass;
+            wchar_t parentBuf[128]{};
+            std::wstring parentLower;
             if (e.hasParent)
             {
                 HWND parent = GetParent(hwnd);
-                if (!parent)
-                    return false;
-                wchar_t buf[128]{};
-                if (!GetClassNameW(parent, buf, 128) || !Ci(e.parentLower, Lower(buf)))
-                    return false;
-            }
-            if (e.hasPopup)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                // Top-level popup (menu/tooltip/dropdown) is itself GA_ROOT; use
-                // owner/class/root mismatch instead of only GA_ROOT != hwnd.
-                bool isPopup = false;
-                if ((style & WS_CHILD) == 0)
+                if (parent && GetClassNameW(parent, parentBuf, 128))
                 {
-                    wchar_t cls[128]{};
-                    GetClassNameW(hwnd, cls, _countof(cls));
-                    isPopup = GetWindow(hwnd, GW_OWNER) != nullptr ||
-                              GetAncestor(hwnd, GA_ROOT) != hwnd ||
-                              Ci(cls, L"#32768") ||
-                              Ci(cls, L"tooltips_class32");
+                    facts.hasParent = true;
+                    parentLower = Lower(parentBuf);
+                    facts.parentClassLower = parentLower;
                 }
-                if (isPopup != e.popup)
-                    return false;
             }
-            if (e.hasMask)
-            {
-                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
-                if ((style & e.mask) != e.mask)
-                    return false;
-            }
-            return true;
+            facts.style = e.hasMask ? static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE)) : 0;
+            facts.isPopup = e.hasPopup && GlassShared::GlassPatchIsPopupWindow(hwnd);
+            return GlassShared::GlassPatchWindowMatches(
+                e.classMatch, e.clsLower, e.parentLower,
+                e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
         // Пересканировать нужно только СОБСТВЕННЫЙ процесс: реестр загружен в

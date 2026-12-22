@@ -77,6 +77,7 @@
   <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · только трасса, IAT-хука пока нет</value></data>
   <data name="Trace_ServiceSuffix" xml:space="preserve"><value> · служебный вызов</value></data>
   <data name="Trace_HandledSuffix" xml:space="preserve"><value> · обработан платформой</value></data>
+  <data name="Trace_NoCallerSuffix" xml:space="preserve"><value> · вызыватель не определён — строку нельзя выбрать в правило</value></data>
   <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: готов · HUD или Ctrl+Alt+Shift+P</value></data>
   <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: готов · только HUD</value></data>
   <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Наведение — ЛКМ фиксирует, ПКМ открывает меню</value></data>

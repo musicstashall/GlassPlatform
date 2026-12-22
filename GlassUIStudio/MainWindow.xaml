@@ -292,7 +292,7 @@
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
                                                 <CheckBox IsChecked="{x:Bind Selected, Mode=TwoWay}"
-                                                          IsEnabled="{x:Bind Supported}"
+                                                          IsEnabled="{x:Bind Selectable}"
                                                           MinWidth="0" VerticalAlignment="Top" />
                                                 <StackPanel Grid.Column="1" Spacing="1">
                                                     <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" />

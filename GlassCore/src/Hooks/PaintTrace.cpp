@@ -6,6 +6,7 @@
 #include <GlassControlKind.h>
 
 #include <detours.h>
+#include <intrin.h> // _ReturnAddress в детурах (адрес вызывателя v2)
 #include <tlhelp32.h>
 
 #include <DebugLog.h>
@@ -103,7 +104,35 @@ namespace GlassCore::PaintTrace
             return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
         }
 
-        void Record(DWORD apiId, HWND hwnd) noexcept
+        // Детали вызова для записи трассы (этап 3, v2): прямоугольник,
+        // цвет, часть/состояние темы, адрес возврата вызывателя (берёт сам
+        // детур: _ReturnAddress() в хелпере указал бы на GlassCore).
+        struct TraceDetails
+        {
+            const RECT* rect = nullptr;
+            DWORD color = 0;
+            LONG themePart = 0;
+            LONG themeState = 0;
+            void* returnAddress = nullptr;
+        };
+
+        [[nodiscard]] DWORD TextColorOf(HDC hdc) noexcept
+        {
+            if (!hdc)
+                return 0;
+            const DWORD c = static_cast<DWORD>(GetTextColor(hdc));
+            return c == static_cast<DWORD>(CLR_INVALID) ? 0 : c;
+        }
+
+        [[nodiscard]] DWORD SolidBrushColor(HBRUSH brush) noexcept
+        {
+            LOGBRUSH lb{};
+            return brush && GetObjectW(brush, sizeof(lb), &lb) && lb.lbStyle == BS_SOLID
+                       ? static_cast<DWORD>(lb.lbColor)
+                       : 0;
+        }
+
+        void Record(DWORD apiId, HWND hwnd, const TraceDetails& d = {}) noexcept
         {
             if (g_inRecord || !hwnd || !RecordingNow())
                 return;
@@ -124,6 +153,25 @@ namespace GlassCore::PaintTrace
             entry.threadId = GetCurrentThreadId();
             entry.hwnd = reinterpret_cast<UINT64>(hwnd);
             entry.tick64 = GetTickCount64();
+            if (d.rect)
+            {
+                entry.rectLeft = d.rect->left;
+                entry.rectTop = d.rect->top;
+                entry.rectRight = d.rect->right;
+                entry.rectBottom = d.rect->bottom;
+            }
+            entry.color = d.color;
+            entry.themePart = d.themePart;
+            entry.themeState = d.themeState;
+            entry.callerModuleBase = 0;
+            if (d.returnAddress)
+            {
+                HMODULE mod = nullptr;
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<LPCWSTR>(d.returnAddress), &mod))
+                    entry.callerModuleBase = reinterpret_cast<UINT64>(mod);
+            }
             entry.reserved0 = 0;
             // bit0: окно распознано/подключено штатным путём платформы
             // (маркер GlassControlKind) — вердикт студии отличает его от
@@ -144,12 +192,12 @@ namespace GlassCore::PaintTrace
             }
         }
 
-        void RecordForDc(DWORD apiId, HDC hdc) noexcept
+        void RecordForDc(DWORD apiId, HDC hdc, const TraceDetails& d = {}) noexcept
         {
             if (!RecordingNow())
                 return;
             if (HWND hwnd = HwndForDc(hdc))
-                Record(apiId, hwnd);
+                Record(apiId, hwnd, d);
         }
 
         // ── Типы и оригиналы ──────────────────────────────────────────────────
@@ -228,7 +276,7 @@ namespace GlassCore::PaintTrace
             if (hdc)
             {
                 PushDc(hdc, hwnd);
-                Record(GlassPatchTraceBeginPaint, hwnd);
+                Record(GlassPatchTraceBeginPaint, hwnd, { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() });
             }
             return hdc;
         }
@@ -236,7 +284,7 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyEndPaint(HWND hwnd, const PAINTSTRUCT* ps)
         {
             HookScope hookScope;
-            Record(GlassPatchTraceEndPaint, hwnd);
+            Record(GlassPatchTraceEndPaint, hwnd, { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() });
             if (ps)
                 PopDc(ps->hdc);
             return g_origEndPaint(hwnd, ps);
@@ -249,7 +297,7 @@ namespace GlassCore::PaintTrace
             if (hdc && hwnd)
             {
                 PushDc(hdc, hwnd);
-                Record(GlassPatchTraceGetDC, hwnd);
+                Record(GlassPatchTraceGetDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() });
             }
             return hdc;
         }
@@ -257,7 +305,7 @@ namespace GlassCore::PaintTrace
         int WINAPI MyReleaseDC(HWND hwnd, HDC hdc)
         {
             HookScope hookScope;
-            Record(GlassPatchTraceReleaseDC, hwnd);
+            Record(GlassPatchTraceReleaseDC, hwnd, { nullptr, 0, 0, 0, _ReturnAddress() });
             PopDc(hdc);
             return g_origReleaseDC(hwnd, hdc);
         }
@@ -266,14 +314,14 @@ namespace GlassCore::PaintTrace
                                   LPCWSTR s, UINT c, const INT* dx)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceExtTextOutW, hdc);
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), 0, 0, _ReturnAddress() });
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
         int WINAPI MyDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rect, UINT format)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawTextW, hdc);
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), 0, 0, _ReturnAddress() });
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
 
@@ -281,28 +329,31 @@ namespace GlassCore::PaintTrace
                                  DRAWTEXTPARAMS* params)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawTextExW, hdc);
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), 0, 0, _ReturnAddress() });
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
 
         BOOL WINAPI MyTextOutW(HDC hdc, int x, int y, LPCWSTR text, int count)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceTextOutW, hdc);
+            const RECT pt{x, y, x, y};
+            RecordForDc(GlassPatchTraceTextOutW, hdc, { &pt, TextColorOf(hdc), 0, 0, _ReturnAddress() });
             return g_origTextOutW(hdc, x, y, text, count);
         }
 
         int WINAPI MyFillRect(HDC hdc, const RECT* rect, HBRUSH brush)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceFillRect, hdc);
+            RecordForDc(GlassPatchTraceFillRect, hdc, { rect, SolidBrushColor(brush), 0, 0, _ReturnAddress() });
             return g_origFillRect(hdc, rect, brush);
         }
 
         BOOL WINAPI MyPatBlt(HDC hdc, int x, int y, int w, int h, DWORD rop)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTracePatBlt, hdc);
+            const RECT pr{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTracePatBlt, hdc,
+                { &pr, SolidBrushColor(static_cast<HBRUSH>(GetCurrentObject(hdc, OBJ_BRUSH))), 0, 0, _ReturnAddress() });
             return g_origPatBlt(hdc, x, y, w, h, rop);
         }
 
@@ -311,21 +362,22 @@ namespace GlassCore::PaintTrace
                                          LPRECT rect, const DTTOPTS* options)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc);
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress() });
             return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 
         COLORREF WINAPI MySetBkColor(HDC hdc, COLORREF color)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceSetBkColor, hdc);
+            RecordForDc(GlassPatchTraceSetBkColor, hdc, { nullptr, static_cast<DWORD>(color), 0, 0, _ReturnAddress() });
             return g_origSetBkColor(hdc, color);
         }
 
         BOOL WINAPI MyBitBlt(HDC hdc, int x, int y, int w, int h, HDC src, int sx, int sy, DWORD rop)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceBitBlt, hdc);
+            const RECT br{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTraceBitBlt, hdc, { &br, 0, 0, 0, _ReturnAddress() });
             return g_origBitBlt(hdc, x, y, w, h, src, sx, sy, rop);
         }
 
@@ -333,7 +385,8 @@ namespace GlassCore::PaintTrace
                                  HDC src, int sx, int sy, int sw, int sh, DWORD rop)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceStretchBlt, hdc);
+            const RECT sr{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTraceStretchBlt, hdc, { &sr, 0, 0, 0, _ReturnAddress() });
             return g_origStretchBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, rop);
         }
 
@@ -341,7 +394,8 @@ namespace GlassCore::PaintTrace
                                  HDC src, int sx, int sy, int sw, int sh, BLENDFUNCTION blend)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceAlphaBlend, hdc);
+            const RECT ar{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTraceAlphaBlend, hdc, { &ar, 0, 0, 0, _ReturnAddress() });
             return g_origAlphaBlend(hdc, x, y, w, h, src, sx, sy, sw, sh, blend);
         }
 
@@ -349,7 +403,8 @@ namespace GlassCore::PaintTrace
                                      HDC src, int sx, int sy, int sw, int sh, UINT colorKey)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceTransparentBlt, hdc);
+            const RECT tr{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTraceTransparentBlt, hdc, { &tr, 0, 0, 0, _ReturnAddress() });
             return g_origTransparentBlt(hdc, x, y, w, h, src, sx, sy, sw, sh, colorKey);
         }
 
@@ -358,7 +413,8 @@ namespace GlassCore::PaintTrace
                                    const VOID* bits, const BITMAPINFO* info, UINT usage, DWORD rop)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceStretchDIBits, hdc);
+            const RECT dr{xDest, yDest, xDest + wDest, yDest + hDest};
+            RecordForDc(GlassPatchTraceStretchDIBits, hdc, { &dr, 0, 0, 0, _ReturnAddress() });
             return g_origStretchDIBits(hdc, xDest, yDest, wDest, hDest,
                                        xSrc, ySrc, wSrc, hSrc, bits, info, usage, rop);
         }
@@ -366,14 +422,15 @@ namespace GlassCore::PaintTrace
         BOOL WINAPI MyDrawFrameControl(HDC hdc, LPRECT rect, UINT type, UINT state)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawFrameControl, hdc);
+            RecordForDc(GlassPatchTraceDrawFrameControl, hdc,
+                { rect, 0, 0, static_cast<LONG>(state), _ReturnAddress() });
             return g_origDrawFrameControl(hdc, rect, type, state);
         }
 
         BOOL WINAPI MyDrawEdge(HDC hdc, LPRECT rect, UINT edge, UINT flags)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawEdge, hdc);
+            RecordForDc(GlassPatchTraceDrawEdge, hdc, { rect, 0, 0, 0, _ReturnAddress() });
             return g_origDrawEdge(hdc, rect, edge, flags);
         }
 
@@ -381,7 +438,8 @@ namespace GlassCore::PaintTrace
                                  UINT step, HBRUSH brush, UINT flags)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawIconEx, hdc);
+            const RECT ir{x, y, x + w, y + h};
+            RecordForDc(GlassPatchTraceDrawIconEx, hdc, { &ir, 0, 0, 0, _ReturnAddress() });
             return g_origDrawIconEx(hdc, x, y, icon, w, h, step, brush, flags);
         }
 
@@ -389,7 +447,20 @@ namespace GlassCore::PaintTrace
                                   PVOID mesh, ULONG meshCount, ULONG mode)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceGradientFill, hdc);
+            RECT gr{0, 0, 0, 0};
+            if (vertices && count)
+            {
+                const ULONG n = count < 64 ? count : 64;
+                gr = { vertices[0].x, vertices[0].y, vertices[0].x, vertices[0].y };
+                for (ULONG vi = 1; vi < n; ++vi)
+                {
+                    if (vertices[vi].x < gr.left) gr.left = vertices[vi].x;
+                    if (vertices[vi].y < gr.top) gr.top = vertices[vi].y;
+                    if (vertices[vi].x > gr.right) gr.right = vertices[vi].x;
+                    if (vertices[vi].y > gr.bottom) gr.bottom = vertices[vi].y;
+                }
+            }
+            RecordForDc(GlassPatchTraceGradientFill, hdc, { &gr, 0, 0, 0, _ReturnAddress() });
             return g_origGradientFill(hdc, vertices, count, mesh, meshCount, mode);
         }
 
@@ -397,7 +468,7 @@ namespace GlassCore::PaintTrace
                                              const RECT* rect, const RECT* clipRect)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc);
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, { rect, 0, partId, stateId, _ReturnAddress() });
             return g_origDrawThemeBackground(theme, hdc, partId, stateId, rect, clipRect);
         }
 
@@ -405,7 +476,7 @@ namespace GlassCore::PaintTrace
                                                 const RECT* rect, const DTBGOPTS* options)
         {
             HookScope hookScope;
-            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc);
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, { rect, 0, partId, stateId, _ReturnAddress() });
             return g_origDrawThemeBackgroundEx(theme, hdc, partId, stateId, rect, options);
         }
 

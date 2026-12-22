@@ -13,7 +13,7 @@
 // heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
 namespace GlassShared
 {
-    inline constexpr DWORD kGlassPatchSessionVersion = 1;
+    inline constexpr DWORD kGlassPatchSessionVersion = 2; // v2: rect/color/theme/caller в записи трассы
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
     inline constexpr DWORD kGlassPatchSessionTraceCapacity = 512;
     inline constexpr ULONGLONG kGlassPatchSessionHeartbeatTimeoutMs = 3000;
@@ -72,13 +72,23 @@ namespace GlassShared
         GlassPatchTraceDrawThemeBackgroundEx,
     };
 
-    // Одна запись трассы: ровно 32 байта при любой разрядности.
+    // Одна запись трассы (v2, этап 3): 72 байта при любой разрядности.
+    // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
+    // процесса-наблюдателя (строкой в кольце не хранится).
     struct GlassPatchSessionTraceEntry
     {
         DWORD apiId = 0;
         DWORD threadId = 0;
         UINT64 hwnd = 0;
         UINT64 tick64 = 0;
+        LONG rectLeft = 0;
+        LONG rectTop = 0;
+        LONG rectRight = 0;
+        LONG rectBottom = 0;
+        DWORD color = 0;   // COLORREF по API (кисть/текст/фон), 0 — не применимо
+        LONG themePart = 0;
+        LONG themeState = 0;
+        UINT64 callerModuleBase = 0;
         DWORD reserved0 = 0;
         DWORD reserved1 = 0; // bit0: вызов обработан штатным путём платформы (PaintTrace, этап 2)
     };

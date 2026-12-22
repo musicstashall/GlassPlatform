@@ -310,7 +310,7 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 1", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionVersion = 2", "kGlassPatchSessionJsonBufferBytes = 16384",
     "kGlassPatchSessionTraceCapacity = 512",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
@@ -343,7 +343,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 32", "TraceCapacity = 512",
+    "TraceEntrySize = 72", "TraceCapacity = 512",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -435,6 +435,28 @@ assert "_sessionPreview.ClearPreviewAsync()" in main_cs  # Discard temp сним
 # Stage 2: «Авто» — только для Unknown; ручное правило с хуками не затирается молча.
 assert 'kind != "Unknown"' in main_cs
 assert "Auto_ConfirmReplaceTitle" in main_cs
+
+# Stage 3: Manual preview via session; runtime after attach; scoped text hooks.
+assert "ApplyPreviewAsync" in main_cs  # TestTemp: ручное правило через сессию
+assert "GlassPatchRegistry::ApplyPaintRuntime(hWnd)" in win_event  # после *_Attach (Control CREATE)
+control_reattach = (root / "WndCompat/Tracker/ControlReattach.cpp").read_text(encoding="utf-8")
+assert "GlassPatchRegistry::ReleasePaintRuntime(hWnd)" in control_reattach
+root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
+assert "(rop == PATCOPY || rop == WHITENESS)" in root_gdi  # PatBlt opaqueBlack только для заливок
+assert root_gdi.count("PatchHooks::IsActive(hostHwnd, OHK_") >= 3  # текстовые хуки в скоупе
+assert "OHK_DELPHI_GRID_THEME, patchMode" in root_gdi  # DrawThemeBackground патчевая ветка
+assert "uxtheme!DrawThemeBackground" in patch_hooks  # MapApi
+catalog_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
+assert 'new("uxtheme!DrawThemeBackground", "background", true, true)' in catalog_cs
+assert 'new("gdi32!TextOutW"' not in catalog_cs and 'new("msimg32!GradientFill"' not in catalog_cs
+assert "callerModuleBase" in session_h and "callerModuleBase" in paint_trace
+assert "CanSelect" in main_cs  # без настоящего вызывателя строку в правило нельзя
+probe = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+assert "CallerModuleName(returnAddress)" in probe
+assert probe.count(", _ReturnAddress()") >= 11  # адрес берёт каждый хук
+# Общий матчер GlassShared принят обоими модулями.
+assert "GlassPatchWindowMatches" in registry and "GlassPatchWindowMatches" in patch_hooks
+assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hooks
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.

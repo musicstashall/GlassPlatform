@@ -32,11 +32,11 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 32;
+    private const int TraceEntrySize = 72; // v2: rect/color/theme/callerModuleBase (GlassPatchSession.h)
     private const int TraceCapacity = 512;
     private const int SectionSize = OffTrace + TraceCapacity * TraceEntrySize;
 
-    private const uint Version = 1;
+    private const uint Version = 2; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;
@@ -243,17 +243,21 @@ public sealed class PatchSessionClient : IDisposable
     public void ClearPreview() => SendCommand(CmdClearPreview, out _);
 
     // Группы по API в порядке первого появления (как ProbeTrace: Api/Count/Sample).
-    // Caller кольцом не записывается (этап 2), помечается "session".
+    // Вызыватель (v2): базовый адрес модуля из записи резолвится по TOOLHELP-
+    // снимку целевого процесса; не разрезолвился — Caller пуст, и строку
+    // нельзя выбрать в ручное правило (MainWindow: CanSelect=false).
     public IReadOnlyList<TraceEventInfo> ReadTrace()
     {
         var total = ReadInt32(OffTraceCount);
         if (total <= 0)
             return Array.Empty<TraceEventInfo>();
+        var modules = ResolveModuleNames(_pid);
         var start = total > TraceCapacity ? total - TraceCapacity : 0;
         var order = new List<uint>();
         var counts = new Dictionary<uint, int>();
         var samples = new Dictionary<uint, string>();
         var handled = new Dictionary<uint, bool>();
+        var callers = new Dictionary<uint, string>();
         for (var i = start; i < total; i++)
         {
             var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
@@ -263,21 +267,77 @@ public sealed class PatchSessionClient : IDisposable
             if (!counts.ContainsKey(apiId))
             {
                 order.Add(apiId);
-                var threadId = ReadInt32At(IntPtr.Add(entry, 4));
-                var tick = ReadInt64At(IntPtr.Add(entry, 16));
-                samples[apiId] = $"tid={threadId} tick={tick}";
+                samples[apiId] = FormatSample(entry);
             }
             counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
-            if ((ReadInt32At(IntPtr.Add(entry, 28)) & 1) != 0)
+            if ((ReadInt32At(IntPtr.Add(entry, 68)) & 1) != 0)
                 handled[apiId] = true;
+            if (!callers.ContainsKey(apiId))
+            {
+                var baseAddr = ReadInt64At(IntPtr.Add(entry, 56));
+                if (baseAddr != 0 && modules.TryGetValue(baseAddr, out var name))
+                    callers[apiId] = name;
+            }
         }
         var result = new List<TraceEventInfo>(order.Count);
         foreach (var apiId in order)
         {
-            result.Add(new TraceEventInfo(TraceApiNames[apiId], "session",
+            result.Add(new TraceEventInfo(TraceApiNames[apiId],
+                callers.GetValueOrDefault(apiId, ""),
                 counts[apiId], samples[apiId], handled.GetValueOrDefault(apiId)));
         }
         return result;
+    }
+
+    // Образец вызова из первой записи группы: rect/color/part/state (v2).
+    private static string FormatSample(IntPtr entry)
+    {
+        var left = ReadInt32At(IntPtr.Add(entry, 24));
+        var top = ReadInt32At(IntPtr.Add(entry, 28));
+        var right = ReadInt32At(IntPtr.Add(entry, 32));
+        var bottom = ReadInt32At(IntPtr.Add(entry, 36));
+        var color = (uint)ReadInt32At(IntPtr.Add(entry, 40));
+        var part = ReadInt32At(IntPtr.Add(entry, 44));
+        var state = ReadInt32At(IntPtr.Add(entry, 48));
+        var text = "";
+        if (right != left || bottom != top)
+            text = $"rect=[{left},{top},{right},{bottom}]";
+        if (color != 0)
+            text += (text.Length > 0 ? " " : "") + $"color=0x{color:X6}";
+        if (part != 0 || state != 0)
+            text += (text.Length > 0 ? " " : "") + $"part={part} state={state}";
+        return text;
+    }
+
+    // Базовый адрес -> имя файла модуля целевого процесса (TOOLHELP-снимок).
+    private static Dictionary<long, string> ResolveModuleNames(uint pid)
+    {
+        var map = new Dictionary<long, string>();
+        var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+            NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+        if (snapshot == IntPtr.Zero || snapshot.ToInt64() == -1)
+            return map;
+        try
+        {
+            var me = new NativeMethods.MODULEENTRY32W
+            {
+                dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+            };
+            if (!NativeMethods.Module32FirstW(snapshot, ref me))
+                return map;
+            do
+            {
+                if (me.modBaseAddr != IntPtr.Zero && !string.IsNullOrEmpty(me.szModule))
+                    map[me.modBaseAddr.ToInt64()] = me.szModule;
+                me.dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>();
+            }
+            while (NativeMethods.Module32NextW(snapshot, ref me));
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(snapshot);
+        }
+        return map;
     }
 
     // Синхронное ядро отправки: пишет команду, постит в control-окно, ждёт
