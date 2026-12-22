@@ -133,29 +133,6 @@ namespace GlassShared
             return nullptr;
         }
 
-        bool IsPresetKind(std::wstring_view kind)
-        {
-            static const wchar_t* kKinds[] = {
-                L"Button", L"Static", L"Edit", L"RichEdit20W", L"RichEdit50W",
-                L"ListBox", L"ComboBox", L"ComboBoxEx32", L"ListView", L"TreeView",
-                L"TabControl", L"ProgressBar", L"StatusBar", L"TrackBar", L"UpDown",
-                L"Header", L"Animate", L"ScrollBar", L"DateTimePicker", L"MonthCal",
-                L"ReBar", L"ToolBar", L"ComboLBox",
-                L"WinForms_Button", L"WinForms_Static", L"WinForms_Edit",
-                L"WinForms_ListBox", L"WinForms_ListView", L"WinForms_TabControl",
-                L"WinForms_DateTimePicker", L"WinForms_ComboBox",
-                L"Atl_Edit", L"Atl_ListBox",
-                L"Wtl_PropertyGrid", L"Wtl_InplacePropertyEdit",
-                L"Wtl_InplacePropertyList", L"Wtl_SplitterWindow",
-            };
-            for (const auto* name : kKinds)
-            {
-                if (Ci(kind, name))
-                    return true;
-            }
-            return false;
-        }
-
         // ── JSON DOM (строгий, case-sensitive) ───────────────────────────────
         struct J
         {
@@ -1198,52 +1175,6 @@ namespace GlassShared
             return false;
         outMask = static_cast<UINT>(value);
         return true;
-    }
-
-    std::vector<GlassPatchHook> DefaultGlassPatchHooks(
-        std::wstring_view kind, const std::wstring& callerModule)
-    {
-        if (!ValidModule(callerModule) || !IsPresetKind(kind))
-            return {};
-        GlassPatchCaller caller;
-        caller.module = callerModule;
-        std::vector<GlassPatchHook> hooks;
-        hooks.push_back({ L"user32!FillRect", GlassPatchHookRole::Background,
-                          GlassPatchBackgroundMode::OpaqueBlack, caller });
-        if (Ci(kind, L"Wtl_PropertyGrid"))
-        {
-            // BWM-эквивалент PropertyGrid: alphaText + условия по API.
-            GlassPatchHookConditions ext;
-            ext.forbidFlag = ETO_IGNORELANGUAGE;
-            ext.opaqueFill = GlassPatchOpaqueFill::Blackness;
-            ext.clipDx = 2;
-            ext.clipDy = 1;
-            ext.glyphIndexUseWindowText = true;
-            GlassPatchHookConditions draw;
-            draw.forbidFlag = DT_CALCRECT;
-            draw.opaqueFill = GlassPatchOpaqueFill::Highlight;
-            auto textHook = [&](const wchar_t* api, const GlassPatchHookConditions& c) {
-                GlassPatchHook h;
-                h.api = api;
-                h.role = GlassPatchHookRole::Text;
-                h.caller = caller;
-                h.alphaText = true;
-                h.conditions = c;
-                hooks.push_back(std::move(h));
-            };
-            textHook(L"gdi32!ExtTextOutW", ext);
-            textHook(L"user32!DrawTextW", draw);
-            textHook(L"user32!DrawTextExW", draw);
-            textHook(L"uxtheme!DrawThemeTextEx", {});
-            return hooks;
-        }
-        for (const wchar_t* api : { L"gdi32!ExtTextOutW", L"uxtheme!DrawThemeTextEx",
-                                    L"user32!DrawTextExW", L"user32!DrawTextW", L"gdi32!TextOutW" })
-        {
-            hooks.push_back({ api, GlassPatchHookRole::Text,
-                              GlassPatchBackgroundMode::OpaqueBlack, caller });
-        }
-        return hooks;
     }
 
     // ═════════════════════════════════════════════════════════════════════════

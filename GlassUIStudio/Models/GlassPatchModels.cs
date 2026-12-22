@@ -44,38 +44,6 @@ public static class GlassPatchCatalog
         "Wtl_SplitterWindow",
     ];
 
-    private static readonly HashSet<string> PresetKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Button", "Static", "Edit", "RichEdit20W", "RichEdit50W", "ListBox", "ComboBox",
-        "ComboBoxEx32", "ListView", "TreeView", "TabControl", "ProgressBar", "StatusBar",
-        "TrackBar", "UpDown", "Header", "Animate", "ScrollBar", "DateTimePicker", "MonthCal",
-        "ReBar", "ToolBar", "ComboLBox", "WinForms_Button", "WinForms_Static", "WinForms_Edit",
-        "WinForms_ListBox", "WinForms_ListView", "WinForms_TabControl",
-        "WinForms_DateTimePicker", "WinForms_ComboBox", "Atl_Edit", "Atl_ListBox",
-        "Wtl_PropertyGrid",
-    };
-
-    // BWM-пресет условий alphaText по API (зеркало DefaultGlassPatchHooks
-    // нативной стороны): ExtTextOutW — skip ETO_IGNORELANGUAGE, BLACKNESS по
-    // clip, сдвиг clip +2/+1, glyph-index через текст окна; DrawText* —
-    // skip DT_CALCRECT, OPAQUE-заливка highlight.
-    public static GlassPatchHookConditions? BwmPresetConditions(string api) => api switch
-    {
-        "gdi32!ExtTextOutW" => new GlassPatchHookConditions
-        {
-            ForbidFlag = 0x1000, // ETO_IGNORELANGUAGE
-            OpaqueFill = "blackness",
-            ClipOffset = [2, 1],
-            GlyphIndexUseWindowText = true,
-        },
-        "user32!DrawTextW" or "user32!DrawTextExW" => new GlassPatchHookConditions
-        {
-            ForbidFlag = 0x400, // DT_CALCRECT
-            OpaqueFill = "highlight",
-        },
-        _ => null,
-    };
-
     // Имена флагов text-out API: инструменты условий студии (forbid/require)
     // выбирают флаги по имени, а не по hex; записанные трассой флаги
     // разворачиваются этими же именами в строке.
@@ -124,49 +92,6 @@ public static class GlassPatchCatalog
     public static IReadOnlyList<HookSpec> TextHooks =>
         Hooks.Where(h => h.Role == "text").ToList();
 
-    public static List<GlassPatchHook> DefaultHooks(string kind, string caller)
-    {
-        var result = new List<GlassPatchHook>();
-        if (string.IsNullOrWhiteSpace(caller) || !PresetKinds.Contains(kind))
-            return result;
-
-        result.Add(new GlassPatchHook
-        {
-            Api = "user32!FillRect",
-            Mode = "opaqueBlack",
-            Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
-        });
-        if (string.Equals(kind, "Wtl_PropertyGrid", StringComparison.OrdinalIgnoreCase))
-        {
-            // BWM-эквивалент: alphaText + условия (этап 5 зеркалится нативом).
-            GlassPatchHook TextHook(string api, GlassPatchHookConditions? conditions) => new()
-            {
-                Api = api,
-                Mode = "alphaText",
-                Conditions = conditions,
-                Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
-            };
-            result.Add(TextHook("gdi32!ExtTextOutW", BwmPresetConditions("gdi32!ExtTextOutW")));
-            result.Add(TextHook("user32!DrawTextW", BwmPresetConditions("user32!DrawTextW")));
-            result.Add(TextHook("user32!DrawTextExW", BwmPresetConditions("user32!DrawTextExW")));
-            result.Add(TextHook("uxtheme!DrawThemeTextEx", null));
-            return result;
-        }
-        foreach (var api in new[]
-                 {
-                     "gdi32!ExtTextOutW", "uxtheme!DrawThemeTextEx", "user32!DrawTextExW",
-                     "user32!DrawTextW",
-                 })
-        {
-            result.Add(new GlassPatchHook
-            {
-                Api = api,
-                Mode = null,
-                Caller = new GlassPatchCaller { Module = caller, Match = "direct" },
-            });
-        }
-        return result;
-    }
 }
 
 public sealed class GlassPatchDocument

@@ -85,7 +85,12 @@ for banned in ["MenuItemFromPoint", "MN_GETHMENU", "MenuItemText", "IsMenu"]:
     assert banned not in probe and banned not in window_probe, banned
 main_cs = (root / "GlassUIStudio/MainWindow.xaml.cs").read_text(encoding="utf-8")
 assert "SetStudioNoActivate" not in main_cs
-assert "DefaultHooks" in models and "glasspatch-catalog/1" not in models
+assert "glasspatch-catalog/1" not in models
+# Шаблон хуков по kind удалён (мёртвый код, вызовов не было ни в студии,
+# ни в платформе): патч собирается только из трассы инструментами студии.
+assert "DefaultHooks" not in models and "BwmPresetConditions" not in models
+assert "DefaultGlassPatchHooks" not in impl and "IsPresetKind" not in impl
+assert "DefaultGlassPatchHooks" not in (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
 
 # Localization: identical key sets in both .resw files and all literal T/F/Get keys present.
 def load_resw(path: Path) -> dict[str, str]:
@@ -384,7 +389,7 @@ assert "GetActiveHookInfo" in patch_hooks_h
 root_src = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert root_src.count("patchInfo.alphaText") >= 3
 assert "glyphIndexUseWindowText" in root_src and "themeConditionsOk" in root_src
-assert "Wtl_PropertyGrid" in models and "alphaText" in models
+assert "Wtl_PropertyGrid" in models and "alphaText" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # Референсный патч BWM-эквивалента: валидный JSON, условия на месте.
 ref_patch = json.loads((root / "Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json").read_text(encoding="utf-8"))

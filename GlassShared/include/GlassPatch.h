@@ -129,10 +129,6 @@ namespace GlassShared
     [[nodiscard]] bool IsValidGlassPatchCallerMatch(std::wstring_view name);
     [[nodiscard]] bool ParseGlassPatchStyleMask(std::wstring_view text, UINT& outMask);
 
-    // Стандартный набор хуков для авто-режима; пусто — пресета для типа нет.
-    [[nodiscard]] std::vector<GlassPatchHook> DefaultGlassPatchHooks(
-        std::wstring_view kind, const std::wstring& callerModule);
-
     // Каталоги на диске.
     [[nodiscard]] std::wstring GlassPatchEnabledDirectory(); // читает платформа
     [[nodiscard]] std::wstring GlassPatchLocalDirectory();   // исходники пользователя
