@@ -1018,6 +1018,7 @@ namespace WndCompat::GlassPatchRegistry
         bool ok = false;
         bool pending = false; // терминальный статус напишет ReportPreviewOutcome
         DWORD errorCode = ERROR_INVALID_DATA;
+        const wchar_t* rejectText = L"PatchSession command rejected";
         switch (command)
         {
         case GlassShared::GlassPatchSessionCmdApplyPreview:
@@ -1042,6 +1043,8 @@ namespace WndCompat::GlassPatchRegistry
             ok = EnablePaintTrace();
             if (ok)
                 session->traceEnabled = 1;
+            else
+                rejectText = L"PaintTrace attach failed";
             break;
         case GlassShared::GlassPatchSessionCmdStopTrace:
             // Только флаг: детуры НЕ снимаем. Снятие — транзакция Detours с
@@ -1064,7 +1067,7 @@ namespace WndCompat::GlassPatchRegistry
             SessionSetStatus(GlassShared::GlassPatchSessionStatusOk, 0, L"");
         else
             SessionSetStatus(GlassShared::GlassPatchSessionStatusError, errorCode,
-                             L"PatchSession command rejected");
+                             rejectText);
     }
 
     // Исход переподключения предпросмотра (вызывается из GetMsgHook-обработчика

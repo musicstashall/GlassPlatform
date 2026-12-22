@@ -1416,7 +1416,11 @@ public sealed partial class MainWindow : Window
             var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
             if (root != IntPtr.Zero && root != info.Hwnd)
                 WindowProbe.Repaint(root);
-            await Task.Delay(700);
+            // Фиксированная пауза пропускала медленный paint: ждём первую
+            // запись кольца (до 2.5 с), затем короткий хвост на докраску.
+            for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
+                await Task.Delay(50);
+            await Task.Delay(300);
             await session.StopTraceAsync();
             return session.ReadTrace();
         }

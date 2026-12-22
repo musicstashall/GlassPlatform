@@ -546,19 +546,45 @@ namespace GlassCore::PaintTrace
             }
 
             bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
+            bool loggedFailure = false;
             for (DWORD i = 0; i < count; ++i)
             {
                 HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
                 if (!thread)
                     continue; // поток уже завершился — обновлять некого
-                if (DetourUpdateThread(thread) != NO_ERROR)
+                const LONG err = DetourUpdateThread(thread);
+                if (err != NO_ERROR)
+                {
                     ok = false;
+                    if (!loggedFailure)
+                    {
+                        loggedFailure = true;
+                        DebugLog(DBG_WARNING,
+                            L"[GlassCore][PaintTrace] DetourUpdateThread tid=%u failed gle=%ld",
+                            threadIds[i], err);
+                    }
+                }
                 CloseHandle(thread);
             }
             return ok;
         }
 
+        // Транзакция установки: до 3 попыток. Сбой одной транзакции
+        // (поток в transient-состоянии / параллельная транзакция GlassCore)
+        // раньше откатывал все 23 детура и трасса молча оставалась пустой.
         void AttachAll() noexcept
+        {
+            for (int attempt = 1; attempt <= 3; ++attempt)
+            {
+                if (AttachAttempt())
+                    return;
+                DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] attach attempt %d failed", attempt);
+                Sleep(50);
+            }
+            InterlockedExchange(&g_installed, 0);
+        }
+
+        bool AttachAttempt() noexcept
         {
             HookScope hookScope;
             HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -595,15 +621,13 @@ namespace GlassCore::PaintTrace
             if (DetourTransactionBegin() != NO_ERROR)
             {
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionBegin failed");
-                InterlockedExchange(&g_installed, 0);
-                return;
+                return false;
             }
             if (!UpdateAllThreads())
             {
                 DetourTransactionAbort();
-                InterlockedExchange(&g_installed, 0);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourUpdateThread(all) failed, transaction aborted");
-                return;
+                return false;
             }
 
             int index = 0;
@@ -645,18 +669,16 @@ namespace GlassCore::PaintTrace
                 DetourTransactionAbort();
                 for (bool& bit : g_attachedBits)
                     bit = false;
-                InterlockedExchange(&g_installed, 0);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] attach failed, transaction aborted");
-                return;
+                return false;
             }
             if (DetourTransactionCommit() != NO_ERROR)
             {
                 DetourTransactionAbort();
                 for (bool& bit : g_attachedBits)
                     bit = false;
-                InterlockedExchange(&g_installed, 0);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionCommit failed");
-                return;
+                return false;
             }
             {
                 int attachedCount = 0;
@@ -665,6 +687,7 @@ namespace GlassCore::PaintTrace
                         ++attachedCount;
                 DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/23", attachedCount);
             }
+            return true;
         }
 
         void DetachAttached() noexcept
@@ -759,7 +782,9 @@ namespace GlassCore::PaintTrace
                 if (InterlockedCompareExchange(&g_installed, 1, 0) == 0)
                     AttachAll();
             }
-            return true;
+            // Attach не встал (все попытки отказали) — честный отказ:
+            // traceEnabled=1 без детуров давал студии пустую трассу без причины.
+            return InterlockedCompareExchange(&g_installed, 0, 0) != 0;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {

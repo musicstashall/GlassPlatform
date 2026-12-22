@@ -250,11 +250,18 @@ public sealed class PatchSessionClient : IDisposable
     // Вызыватель (v2): базовый адрес модуля из записи резолвится по TOOLHELP-
     // снимку целевого процесса; не разрезолвился — Caller пуст, и строку
     // нельзя выбрать в ручное правило (MainWindow: CanSelect=false).
+    // Сырой счётчик кольца (диагностика/ожидание первых записей).
+    public int TraceCountRaw => ReadInt32(OffTraceCount);
+
     public IReadOnlyList<TraceEventInfo> ReadTrace()
     {
         var total = ReadInt32(OffTraceCount);
         if (total <= 0)
+        {
+            StudioLog.Warn($"session trace read empty: count={total} head={ReadInt32(OffTraceHead)} " +
+                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64(OffTargetHwnd):X}");
             return Array.Empty<TraceEventInfo>();
+        }
         var modules = ResolveModuleNames(_pid);
         var start = total > TraceCapacity ? total - TraceCapacity : 0;
         var order = new List<uint>();

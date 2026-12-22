@@ -489,6 +489,12 @@ assert ",Main /stop" in launcher_cs
 # Трасса: карточка на виду в инспекторе и прокрутка к ней после захвата
 assert 'x:Name="TraceCard"' in main_xaml and 'x:Name="InspectorScroll"' in main_xaml
 assert "ScrollToTraceCard" in main_cs
+# Трасса не врёт успехом: attach отказал — EnsureSession возвращает false,
+# студия получает конкретный текст, а не пустую трассу.
+assert "PaintTrace attach failed" in registry
+assert "return InterlockedCompareExchange(&g_installed, 0, 0) != 0" in paint_trace
+assert "AttachAttempt" in paint_trace and "attach attempt %d failed" in paint_trace
+assert "TraceCountRaw" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
 assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
