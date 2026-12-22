@@ -421,13 +421,15 @@ public sealed partial class MainWindow : Window
         }
         HoverText.Text = F("Hover_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
-        ShowTree(info, selectHovered: true);
+        // Этап 4: при ведении — только цепочка предков (подъём по GetParent);
+        // полное дерево строится один раз после захвата и в фоне.
+        ShowAncestorChain(info);
         UpdateElementCard(info);
         PathText.Text = BuildPathText(_treeNodes.TryGetValue(info.Hwnd, out var node) && node.Content is WindowNode wn
             ? wn : null);
     }
 
-    private void OnProbeLocked(WindowElement info)
+    private async void OnProbeLocked(WindowElement info)
     {
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
@@ -441,7 +443,25 @@ public sealed partial class MainWindow : Window
         }
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
-        ShowTree(info, selectHovered: true);
+        // Этап 4: полное дерево — один раз после захвата и в фоне (HWND-вызовы
+        // BuildTree не обязаны идти на UI-потоке); при ведении выше — только цепочка.
+        var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
+        var selected = info.Hwnd;
+        WindowNode? root = null;
+        try
+        {
+            root = await Task.Run(() => WindowProbe.BuildTree(rootOwner, selected));
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("background tree build failed: " + ex.Message);
+        }
+        if (root is not null)
+        {
+            _treeRoot = root;
+            ComputeNodeGlyphs(root);
+            ApplyTree(root, selected);
+        }
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
@@ -502,13 +522,13 @@ public sealed partial class MainWindow : Window
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
 
     // ── Window tree ──────────────────────────────────────────────────────────
-    private void ShowTree(WindowElement info, bool selectHovered)
+    // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
+    private void ShowAncestorChain(WindowElement info)
     {
-        var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
-        var root = WindowProbe.BuildTree(rootOwner, selectHovered ? info.Hwnd : IntPtr.Zero);
-        _treeRoot = root;
-        ComputeNodeGlyphs(root);
-        ApplyTree(root, selectHovered ? info.Hwnd : IntPtr.Zero);
+        var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
+        _treeRoot = chainRoot;
+        ComputeNodeGlyphs(chainRoot);
+        ApplyTree(chainRoot, info.Hwnd);
     }
 
     private void ApplyTree(WindowNode root, IntPtr selectedHwnd)

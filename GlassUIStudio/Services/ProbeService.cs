@@ -59,6 +59,7 @@ public sealed class ProbeService : IDisposable
     private bool _frameShown;
     private bool _suppressLeftUp;
     private bool _dragging;
+    private bool _hudDragging; // нажата кнопка HUD и удерживается: отпускание = захват под курсором
     private bool _disposed;
 
     public event Action<ProbeState>? StateChanged;
@@ -213,6 +214,10 @@ public sealed class ProbeService : IDisposable
                     Arm();
                 else if (_state == ProbeState.Interact)
                     ResumeAimFromInteract();
+                // Этап 4: «нажал на HUD → ведёшь → отпустил = захват»: жест
+                // продолжается глобальным хуком (см. MouseHookCallback).
+                if (_state == ProbeState.Aim)
+                    _hudDragging = true;
                 return IntPtr.Zero;
             }
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -262,6 +267,7 @@ public sealed class ProbeService : IDisposable
                 if (_state == ProbeState.Aim)
                 {
                     _dragging = false;
+                    _hudDragging = false;
                     LockAt(new NativeMethods.POINT { X = wParam.ToInt32(), Y = lParam.ToInt32() });
                 }
                 return IntPtr.Zero;
@@ -316,6 +322,7 @@ public sealed class ProbeService : IDisposable
         _mismatchHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
+        _hudDragging = false;
         _staticHwnd = IntPtr.Zero;
         StudioLog.Info("state Idle -> Aim");
         HideFrame();
@@ -340,6 +347,7 @@ public sealed class ProbeService : IDisposable
         _lastHoverHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
+        _hudDragging = false;
         ClearMismatch();
         RestoreProbeCursor();
         UninstallMouseHook();
@@ -370,6 +378,7 @@ public sealed class ProbeService : IDisposable
         _lastHoverHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
+        _hudDragging = false;
         if (_hud != IntPtr.Zero)
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
@@ -416,6 +425,7 @@ public sealed class ProbeService : IDisposable
         _staticHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
+        _hudDragging = false;
         ClearMismatch();
         if (_hidden != IntPtr.Zero)
             NativeMethods.KillTimer(_hidden, PollTimerId);
@@ -590,18 +600,19 @@ public sealed class ProbeService : IDisposable
         var hwnd = NativeMethods.WindowFromPoint(pt);
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
-        // Этап 3: WindowFromPoint даёт верхнеуровневое окно; спускаемся перебором детей
-        // к самому вложенному окну под точкой (ChildWindowFromPointEx в клиентских
-        // координатах родителя, поэтому ScreenToClient на каждом уровне).
-        var point = pt;
+        // Этап 4: каждый уровень считаем от ИСХОДНОЙ экранной точки (прежний
+        // код первый ChildWindowFromPointEx получал экранные координаты, а
+        // ScreenToClient ниже преобразовывал уже преобразованную точку).
+        // Невидимых детей пропускаем (CWP_SKIPINVISIBLE), отключённые — нет.
         for (var i = 0; i < 64; i++)
         {
-            var child = NativeMethods.ChildWindowFromPointEx(hwnd, point, 0);
+            var point = pt;
+            if (!NativeMethods.ScreenToClient(hwnd, ref point))
+                break;
+            var child = NativeMethods.ChildWindowFromPointEx(hwnd, point, NativeMethods.CWP_SKIPINVISIBLE);
             if (child == IntPtr.Zero || child == hwnd)
                 break;
             hwnd = child;
-            if (!NativeMethods.ScreenToClient(hwnd, ref point))
-                break;
         }
         if (WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
@@ -614,15 +625,9 @@ public sealed class ProbeService : IDisposable
     private static IntPtr HitTestTarget(NativeMethods.POINT pt)
     {
         var hwnd = HitTestCandidate(pt);
-        // Этап 3: всплывающее меню (#32768) адресуем его владельцу (hwndMenuOwner через
-        // GW_OWNER): меню живёт недолго, корень дерева и трасса нужны владельцу.
-        if (hwnd != IntPtr.Zero && WindowProbe.ClassNameOf(hwnd).Equals("#32768", StringComparison.OrdinalIgnoreCase))
-        {
-            var owner = NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER);
-            if (owner != IntPtr.Zero && !WindowProbe.IsOwnWindow(owner) &&
-                NativeMethods.IsWindowVisible(owner))
-                hwnd = owner;
-        }
+        // Этап 4: меню (#32768) остаётся целью захвата (раньше подменялось
+        // владельцем; владелец нужен только дереву — Describe/RootOwnerOf
+        // резолвит его через GetGUIThreadInfo().hwndMenuOwner).
         // Bitness guard: x64 Studio works only with x64 targets, x86 only with x86.
         if (hwnd != IntPtr.Zero && !WindowProbe.MatchesStudioArch(hwnd))
             return IntPtr.Zero;
@@ -677,6 +682,16 @@ public sealed class ProbeService : IDisposable
         if (msg == NativeMethods.WM_MOUSEMOVE)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+        if (_hudDragging && msg == NativeMethods.WM_LBUTTONUP)
+        {
+            // Отпускание после нажатия на HUD — захват в точке отпускания
+            // (в т.ч. прямо на HUD: HitTestTarget вернёт ноль, LockAt молчит,
+            // остаёмся в Aim — обычный клик-режим не сломан).
+            _hudDragging = false;
+            _suppressLeftUp = false;
+            NativeMethods.PostMessageW(_hidden, WM_PROBE_LOCK_AT, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
+            return new IntPtr(1);
+        }
         if (msg == NativeMethods.WM_LBUTTONDOWN)
         {
             if (_dragging || HitTestTarget(info.pt) == IntPtr.Zero)
@@ -692,6 +707,7 @@ public sealed class ProbeService : IDisposable
             if (msg == NativeMethods.WM_LBUTTONUP)
             {
                 _dragging = false;
+        _hudDragging = false;
                 _suppressLeftUp = false;
                 NativeMethods.PostMessageW(_hidden, WM_PROBE_LOCK_AT, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
                 return new IntPtr(1);

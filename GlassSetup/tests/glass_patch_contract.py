@@ -457,6 +457,24 @@ assert probe.count(", _ReturnAddress()") >= 11  # адрес берёт кажд
 # Общий матчер GlassShared принят обоими модулями.
 assert "GlassPatchWindowMatches" in registry and "GlassPatchWindowMatches" in patch_hooks
 assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hooks
+
+# Stage 4: прицел — координаты от экранной точки, меню как цель, HUD-drag,
+# цепочка предков на ховере, Probe переподключение, Repaint с ERASE.
+probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
+assert "CWP_SKIPINVISIBLE" in probe_service
+_hit = probe_service[probe_service.index("private static IntPtr HitTestCandidate"):probe_service.index("private static IntPtr HitTestTarget")]
+assert "ScreenToClient(hwnd, ref point)" in _hit  # каждый уровень от экранной точки
+_hitt = probe_service[probe_service.index("private static IntPtr HitTestTarget"):]
+_hitt = _hitt[:_hitt.index("// ── hooks")]
+assert "GW_OWNER" not in _hitt and "hwnd = owner" not in _hitt  # меню не подменяем владельцем
+assert "_hudDragging" in probe_service  # нажал HUD -> ведёшь -> отпустил = захват
+assert "BuildAncestorChain" in main_cs and "Task.Run(() => WindowProbe.BuildTree" in main_cs
+window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
+assert "MenuOwnerOf" in window_probe and "hwndMenuOwner" in window_probe
+assert "RDW_ERASE" in window_probe and "RDW_NOERASE" not in window_probe
+assert "RDW_ERASE | RDW_FRAME" in probe and "RDW_NOERASE" not in probe
+assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
+assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.
@@ -473,7 +491,7 @@ for token in ["PatchFlyout", "PatchMenuButton", "WorkspaceGrid", "TreeFilterBox"
 probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
 for token in ["_dragging", "ChildWindowFromPointEx", "ScreenToClient"]:
     assert token in probe_service, token
-assert '"#32768"' in probe_service and "GW_OWNER" in probe_service  # меню -> владелец
+# (меню->владелец переехало в WindowProbe.MenuOwnerOf на этапе 4 — ассерты там)
 assert "WM_MOUSEWHEEL" in probe_service  # подавление мыши во время drag-жеста
 native_cs = (root / "GlassUIStudio/Services/NativeMethods.cs").read_text(encoding="utf-8")
 assert "ChildWindowFromPointEx" in native_cs

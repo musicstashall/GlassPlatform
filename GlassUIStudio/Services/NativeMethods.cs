@@ -74,6 +74,10 @@ public static class NativeMethods
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_ALLCHILDREN = 0x0080;
     public const uint RDW_NOERASE = 0x0020;
+    public const uint RDW_ERASE = 0x0004;
+    public const uint RDW_FRAME = 0x0400;
+    public const uint CWP_SKIPINVISIBLE = 0x0001;
+    public const uint CWP_SKIPTRANSPARENT = 0x0004;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const uint SPI_SETCURSORS = 0x0057;
@@ -103,6 +107,23 @@ public static class NativeMethods
         public int X;
         public int Y;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public uint cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgti);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT

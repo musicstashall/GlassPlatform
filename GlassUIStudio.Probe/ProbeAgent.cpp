@@ -74,6 +74,20 @@ namespace
     HWND g_target = nullptr;
     bool g_hooksInstalled = false;
 
+    // Число активных вызовов хуков: ShutdownAgent ждёт нуля перед
+    // FreeLibraryAndExitThread, чтобы код детуров не выгрузился под ногами
+    // исполняющегося потока (этап 4).
+    volatile LONG g_inHook = 0;
+    HMODULE g_module = nullptr;
+
+    struct HookScope
+    {
+        HookScope() noexcept { InterlockedIncrement(&g_inHook); }
+        ~HookScope() noexcept { InterlockedDecrement(&g_inHook); }
+        HookScope(const HookScope&) = delete;
+        HookScope& operator=(const HookScope&) = delete;
+    };
+
     std::wstring ModuleBase(HMODULE mod)
     {
         wchar_t path[MAX_PATH * 2]{};
@@ -170,6 +184,7 @@ namespace
 
     HDC WINAPI HookBeginPaint(HWND hwnd, LPPAINTSTRUCT ps)
     {
+        HookScope hookScope;
         const HDC hdc = g_beginPaint(hwnd, ps);
         PushFrame(hwnd, hdc);
         return hdc;
@@ -177,12 +192,14 @@ namespace
 
     BOOL WINAPI HookEndPaint(HWND hwnd, const PAINTSTRUCT* ps)
     {
+        HookScope hookScope;
         PopFrame(hwnd, ps ? ps->hdc : nullptr);
         return g_endPaint(hwnd, ps);
     }
 
     HDC WINAPI HookGetDC(HWND hwnd)
     {
+        HookScope hookScope;
         const HDC hdc = g_getDC(hwnd);
         if (hwnd)
             PushFrame(hwnd, hdc);
@@ -191,6 +208,7 @@ namespace
 
     int WINAPI HookReleaseDC(HWND hwnd, HDC hdc)
     {
+        HookScope hookScope;
         PopFrame(hwnd, hdc);
         return g_releaseDC(hwnd, hdc);
     }
@@ -198,6 +216,7 @@ namespace
     BOOL WINAPI HookExtTextOutW(HDC hdc, int x, int y, UINT options, const RECT* rc,
                                 LPCWSTR text, UINT count, const INT* dx)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[128]{};
@@ -210,6 +229,7 @@ namespace
 
     int WINAPI HookDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rc, UINT format)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[96]{};
@@ -222,6 +242,7 @@ namespace
 
     int WINAPI HookDrawTextExW(HDC hdc, LPWSTR text, int count, LPRECT rc, UINT format, LPDRAWTEXTPARAMS params)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[96]{};
@@ -234,6 +255,7 @@ namespace
 
     BOOL WINAPI HookTextOutW(HDC hdc, int x, int y, LPCWSTR text, int count)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[64]{};
@@ -246,6 +268,7 @@ namespace
 
     int WINAPI HookFillRect(HDC hdc, const RECT* rc, HBRUSH brush)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             LOGBRUSH lb{};
@@ -259,6 +282,7 @@ namespace
 
     BOOL WINAPI HookPatBlt(HDC hdc, int x, int y, int cx, int cy, DWORD rop)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[128]{};
@@ -271,6 +295,7 @@ namespace
     HRESULT WINAPI HookDrawThemeBackground(HTHEME theme, HDC hdc, int part, int state,
                                            const RECT* rect, const RECT* clip)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[96]{};
@@ -283,6 +308,7 @@ namespace
     HRESULT WINAPI HookDrawThemeTextEx(HTHEME theme, HDC hdc, int part, int state, LPCWSTR text,
                                        int count, DWORD flags, LPRECT rect, const DTTOPTS* options)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[128]{};
@@ -296,6 +322,7 @@ namespace
 
     COLORREF WINAPI HookSetBkColor(HDC hdc, COLORREF color)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[64]{};
@@ -307,6 +334,7 @@ namespace
 
     HBRUSH WINAPI HookGetSysColorBrush(int index)
     {
+        HookScope hookScope;
         if (g_traceActive)
             Record(L"user32!GetSysColorBrush", _ReturnAddress(), nullptr, L"index=" + std::to_wstring(index));
         return g_getSysColorBrush(index);
@@ -314,6 +342,7 @@ namespace
 
     HBRUSH WINAPI HookCreateSolidBrush(COLORREF color)
     {
+        HookScope hookScope;
         if (g_traceActive)
         {
             wchar_t head[64]{};
@@ -601,11 +630,11 @@ namespace
         g_target = hwnd;
         InterlockedExchange(&g_traceActive, 1);
         RedrawWindow(hwnd, nullptr, nullptr,
-                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_NOERASE);
+                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_ERASE | RDW_FRAME);
         const HWND root = GetAncestor(hwnd, GA_ROOT);
         if (root && root != hwnd)
             RedrawWindow(root, nullptr, nullptr,
-                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+                         RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE | RDW_FRAME);
         Sleep(duration);
         InterlockedExchange(&g_traceActive, 0);
 
@@ -635,6 +664,21 @@ namespace
         WriteMessage(pipe, body);
     }
 
+    // Завершение агента (этап 4): снять хуки, дождаться выхода активных
+    // вызовов и выгрузить DLL из потока агента. Иначе повторный LoadLibraryW
+    // не вызовет DllMain (модуль уже загружен) и агент не подключится снова.
+    [[noreturn]] void ShutdownAgent()
+    {
+        UninstallHooks();
+        g_hooksInstalled = false;
+        const ULONGLONG deadline = GetTickCount64() + 5000;
+        while (InterlockedCompareExchange(&g_inHook, 0, 0) != 0 && GetTickCount64() < deadline)
+            Sleep(1);
+        if (g_module)
+            FreeLibraryAndExitThread(g_module, 0);
+        ExitThread(0);
+    }
+
     DWORD WINAPI AgentThread(LPVOID)
     {
         wchar_t pipeName[128]{};
@@ -649,7 +693,7 @@ namespace
                     Sleep(50);
             }
             if (pipe == INVALID_HANDLE_VALUE)
-                return 0;
+                ShutdownAgent(); // студия не появилась за ~10 с — выгружаемся с хуками
             if (!g_hooksInstalled)
             {
                 g_hooksInstalled = InstallHooks();
@@ -657,7 +701,7 @@ namespace
                 {
                     WriteMessage(pipe, "{\"ok\":false,\"events\":[],\"error\":\"detours install failed\"}");
                     CloseHandle(pipe);
-                    return 0;
+                    ShutdownAgent();
                 }
             }
             bool quit = false;
@@ -683,11 +727,7 @@ namespace
             }
             CloseHandle(pipe);
             if (quit)
-            {
-                UninstallHooks();
-                g_hooksInstalled = false;
-                return 0;
-            }
+                ShutdownAgent();
             Sleep(100);
         }
     }
@@ -697,6 +737,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
+        g_module = module;
         DisableThreadLibraryCalls(module);
         HANDLE thread = CreateThread(nullptr, 0, &AgentThread, nullptr, 0, nullptr);
         if (thread)

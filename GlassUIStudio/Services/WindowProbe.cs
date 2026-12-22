@@ -80,12 +80,73 @@ public static class WindowProbe
         return pid == (uint)Environment.ProcessId;
     }
 
+    // Владелец всплывающего меню — по GUI-потоку окна (hwndMenuOwner):
+    // GA_ROOTOWNER для #32768 ненадёжен. Целью захвата меню остаётся само
+    // меню; владелец нужен только дереву (этап 4).
+    public static IntPtr MenuOwnerOf(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return IntPtr.Zero;
+        NativeMethods.GetWindowThreadProcessId(hwnd, out var tid);
+        if (tid != 0)
+        {
+            var info = new NativeMethods.GUITHREADINFO
+            {
+                cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.GUITHREADINFO>(),
+            };
+            if (NativeMethods.GetGUIThreadInfo(tid, ref info) && info.hwndMenuOwner != IntPtr.Zero)
+                return info.hwndMenuOwner;
+        }
+        return NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER);
+    }
+
     public static IntPtr RootOwnerOf(IntPtr hwnd)
     {
+        if (hwnd != IntPtr.Zero &&
+            ClassNameOf(hwnd).Equals("#32768", StringComparison.OrdinalIgnoreCase))
+        {
+            var owner = MenuOwnerOf(hwnd);
+            if (owner != IntPtr.Zero)
+                return owner;
+        }
         var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOTOWNER);
         if (root == IntPtr.Zero)
             root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
         return root == IntPtr.Zero ? hwnd : root;
+    }
+
+    // Цепочка предков окна для живого ховера прицела (этап 4): только подъём
+    // по GetParent, без перечисления детей. Полное дерево строится после
+    // захвата в фоне (MainWindow.OnProbeLocked).
+    public static WindowNode BuildAncestorChain(IntPtr hwnd)
+    {
+        var chain = new List<IntPtr>();
+        for (var cur = hwnd; cur != IntPtr.Zero && chain.Count < 64; cur = NativeMethods.GetParent(cur))
+        {
+            chain.Add(cur);
+            if (NativeMethods.GetParent(cur) == IntPtr.Zero)
+                break;
+        }
+        chain.Reverse();
+        WindowNode? root = null;
+        WindowNode? prev = null;
+        foreach (var h in chain)
+        {
+            var style = (uint)NativeMethods.GetWindowLong32(h, NativeMethods.GWL_STYLE);
+            var node = new WindowNode
+            {
+                Hwnd = h,
+                ClassName = ClassNameOf(h),
+                Title = TitleOf(h),
+                IsPopup = IsPopupWindow(h, style, ClassNameOf(h)),
+                Parent = prev,
+            };
+            if (prev is not null)
+                prev.Children.Add(node);
+            root ??= node;
+            prev = node;
+        }
+        return root ?? new WindowNode { Hwnd = hwnd, ClassName = ClassNameOf(hwnd) };
     }
 
     public static bool HasChildWindows(IntPtr hwnd) =>
@@ -299,7 +360,8 @@ public static class WindowProbe
         if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
             return;
         NativeMethods.RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero,
+            // Этап 4: трасса должна видеть WM_ERASEBKGND — без подавления стирания фона.
             NativeMethods.RDW_INVALIDATE | NativeMethods.RDW_UPDATENOW |
-            NativeMethods.RDW_ALLCHILDREN | NativeMethods.RDW_NOERASE);
+            NativeMethods.RDW_ALLCHILDREN | NativeMethods.RDW_ERASE | NativeMethods.RDW_FRAME);
     }
 }
