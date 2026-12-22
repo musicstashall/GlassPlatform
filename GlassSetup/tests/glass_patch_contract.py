@@ -358,6 +358,32 @@ assert auto_click.index("PatchSessionClient") < auto_click.index("PatchStore.Sav
     "session preview must be tried before temp file"
 assert "_sessionPreview.ClearPreview()" in main_cs  # Discard temp снимает сессию
 
+# --- Этап 3: окно студии (2 колонки, библиотека в меню) + Probe drag ---
+xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
+assert 'Width="310"' not in xaml  # третьей колонки библиотеки больше нет
+for token in ["PatchFlyout", "PatchMenuButton", "WorkspaceGrid", "TreeFilterBox",
+              "BeforeImage", "AfterImage", "InspectorToggleButton", "RootGrid_SizeChanged"]:
+    assert token in xaml, token
+probe_service = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
+for token in ["_dragging", "ChildWindowFromPointEx", "ScreenToClient"]:
+    assert token in probe_service, token
+assert '"#32768"' in probe_service and "GW_OWNER" in probe_service  # меню -> владелец
+assert "WM_MOUSEWHEEL" in probe_service  # подавление мыши во время drag-жеста
+native_cs = (root / "GlassUIStudio/Services/NativeMethods.cs").read_text(encoding="utf-8")
+assert "PrintWindow" in native_cs and "ChildWindowFromPointEx" in native_cs
+assert "CaptureWindowBmp" in window_probe
+assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
+assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
+# Паритет хардблок-списка студии с платформенным (RootBackdropPolicy kHardList).
+policy_cpp = (root / "GlassShared/src/RootBackdropPolicy.cpp").read_text(encoding="utf-8", errors="ignore")
+cpp_m = re.search(r"kHardList\{(.*?)\};", policy_cpp, re.S)
+assert cpp_m, "kHardList not found"
+cpp_hard = re.findall(r'L"([^"]+)"', cpp_m.group(1))
+cs_m = re.search(r"HardBlockedClasses = new[^;]*?\{(.*?)\};", main_cs, re.S)
+assert cs_m, "HardBlockedClasses not found"
+cs_hard = re.findall(r'"([^"]+)"', cs_m.group(1))
+assert cpp_hard == cs_hard, (len(cpp_hard), len(cs_hard), set(cpp_hard) ^ set(cs_hard))
+
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
     root / "Build/x86/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

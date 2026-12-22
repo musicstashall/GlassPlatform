@@ -92,6 +92,23 @@ hooks with the caller module.
   `Enabled\<arch>\temp.<id>.glasspatch`, requests a target repaint and leaves
   the decision to `Accept temp` (save to Local+Enabled, delete temp) or
   `Discard temp` (delete temp only). Temp files outrank normal rules.
+- **Studio window layout (stage 3)** — two columns (window tree + inspector);
+  the library (local + catalog pivot) lives in the **Patch ▾** flyout in the
+  command bar. The top pill shows `exe · arch · mode` (Full/PopupOnly/Forbidden
+  from the process-state query). Tree nodes carry state glyphs: ⛔ hard-blocked
+  (mirror of the platform `kHardList`, parity-checked by the contract test),
+  🧩 matched by the current document's rules, 🟦 known platform class,
+  ○ unclassified. A tree filter box narrows by class/title. The scope is
+  explained in words under the scope toggle. A **Before/After** card captures
+  `PrintWindow` BMP thumbnails of the selected window before the preview and
+  after Auto/Test/Discard. Below 1000 px the inspector collapses behind an
+  **Inspector** toggle (slide-out panel behaviour).
+- **Probe drag capture (stage 3)** — press, drag the reticle, release to lock
+  and auto-trace. During the drag the target receives no clicks/wheel
+  (focus-sensitive suppression in the mouse hook). Hit-testing descends child
+  windows (`ChildWindowFromPointEx`) instead of stopping at `WindowFromPoint`,
+  and popup menus (`#32768`) resolve to their owner via `GW_OWNER`.
+  Ctrl+Alt+Shift+P arms/aims as before.
 - **PatchSession preview (stage 2)** — Auto preview first tries the session
   channel: the studio creates `Local\GlassPlatform.PatchSession.<pid>` (DACL:
   current user + AppContainer), writes the patch JSON and posts

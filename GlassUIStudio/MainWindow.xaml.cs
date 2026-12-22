@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace GlassUIStudio;
 
@@ -32,6 +33,8 @@ public sealed partial class MainWindow : Window
     private readonly ProbeService _probe;
     private readonly ProbeTraceClient _traceClient = new();
     private PatchSessionClient? _sessionPreview;
+    private string _treeFilter = "";
+    private bool _inspectorShownNarrow;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -303,7 +306,13 @@ public sealed partial class MainWindow : Window
             AllProcessesToggle.Header = T("Inspector_ScopeHeader");
             AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
             AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
-            ScopeHintText.Text = T("Inspector_ScopeHint");
+            PatchMenuButton.Content = T("Btn_PatchMenu");
+            TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
+            InspectorToggleButton.Content = T("Btn_InspectorToggle");
+            BeforeAfterTitleText.Text = T("BeforeAfter_Title");
+            BeforeLabelText.Text = T("BeforeAfter_Before");
+            AfterLabelText.Text = T("BeforeAfter_After");
+            UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
             TraceModeCombo.Header = T("Trace_Mode");
@@ -434,6 +443,7 @@ public sealed partial class MainWindow : Window
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
+        _ = RunTraceAsync();
     }
 
     private void OnProbeCancelled()
@@ -468,6 +478,24 @@ public sealed partial class MainWindow : Window
 
     private void ProbeButton_Click(object sender, RoutedEventArgs e) => _probe.ToggleProbe();
 
+    // Этап 3: окно уже 1000px — инспектор сворачивается в выдвижную панель.
+    private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        ApplyInspectorWidth(e.NewSize.Width);
+
+    private void InspectorToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _inspectorShownNarrow = !_inspectorShownNarrow;
+        ApplyInspectorWidth(RootGrid.ActualWidth);
+    }
+
+    private void ApplyInspectorWidth(double width)
+    {
+        var narrow = width > 0 && width < 1000;
+        InspectorToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceGrid.ColumnDefinitions[1].Width =
+            new GridLength(narrow && !_inspectorShownNarrow ? 0 : 400);
+    }
+
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
 
     // ── Window tree ──────────────────────────────────────────────────────────
@@ -476,12 +504,18 @@ public sealed partial class MainWindow : Window
         var rootOwner = info.RootOwnerHwnd != IntPtr.Zero ? info.RootOwnerHwnd : info.Hwnd;
         var root = WindowProbe.BuildTree(rootOwner, selectHovered ? info.Hwnd : IntPtr.Zero);
         _treeRoot = root;
+        ComputeNodeGlyphs(root);
+        ApplyTree(root, selectHovered ? info.Hwnd : IntPtr.Zero);
+    }
+
+    private void ApplyTree(WindowNode root, IntPtr selectedHwnd)
+    {
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
 
-        var selectedWindowNode = FindNode(root, selectHovered ? info.Hwnd : IntPtr.Zero);
+        var selectedWindowNode = FindNode(root, selectedHwnd);
         AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0);
-        if (selectedWindowNode is not null && _treeNodes.TryGetValue(info.Hwnd, out var selectedTreeNode))
+        if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
         {
             try
             {
@@ -505,15 +539,125 @@ public sealed partial class MainWindow : Window
 
     private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth)
     {
+        if (!NodeVisibleInFilter(node))
+            return;
         var treeNode = new TreeViewNode
         {
             Content = node,
-            IsExpanded = depth == 0 || IsOnPath(node, selected),
+            IsExpanded = depth == 0 || IsOnPath(node, selected) || _treeFilter.Length > 0,
         };
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
             AddTreeNodes(treeNode.Children, child, selected, depth + 1);
+    }
+
+    // Фильтр дерева (этап 3): узел виден, если сам совпал или совпал потомок.
+    private bool NodeVisibleInFilter(WindowNode node)
+    {
+        if (_treeFilter.Length == 0)
+            return true;
+        if (NodeMatchesFilter(node))
+            return true;
+        foreach (var child in node.Children)
+        {
+            if (NodeVisibleInFilter(child))
+                return true;
+        }
+        return false;
+    }
+
+    private bool NodeMatchesFilter(WindowNode node) =>
+        node.ClassName.Contains(_treeFilter, StringComparison.OrdinalIgnoreCase) ||
+        node.Title.Contains(_treeFilter, StringComparison.OrdinalIgnoreCase);
+
+    private void TreeFilter_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _treeFilter = TreeFilterBox.Text.Trim();
+        if (_treeRoot is not null)
+            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero);
+    }
+
+    // ── Значки состояния узлов (этап 3) ──────────────────────────────────────
+    // ⛔ заблокирован (зеркало RootBackdropPolicy::IsNormalizedClassBackdropExempt,
+    // паритет — контрактный тест) > 🧩 патч (правило текущего документа) >
+    // 🟦 платформа (известный платформенный класс) > ○ неклассифицирован.
+    private static readonly HashSet<string> HardBlockedClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "IME", "DcppUserAdapterWindowClass", "SystemUserAdapterWindowClass",
+        "Shell Preview Extension Host Foreground Msg", "URL Moniker Notification Window",
+        "Chrome_WidgetWin_0", "Chrome_WidgetWin_1", "Chrome_MessageWindow",
+        "CLIPBRDWNDCLASS", "OleMainThreadWndClass", "Base_PowerMessageWindow",
+        "CicMarshalWndClass", "MITMessageOnlyWindowClass", "MSCTFIME UI", "WorkerW",
+        "Progman", "SCENIC_DROPSHADOW_WINDOW_CLASS", "SysShadow", "Xaml_WindowedPopupClass",
+        "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "ControlCenterWindow",
+        "Windows.UI.Input.InputSite.WindowClass", "WinUI_urlmonMessageWindow",
+        "crashpad_SessionEndWatcher", "ApplicationFrameInputSinkWindow", "ANIMATION_TIMER_HWND",
+        "Message", "WndCompat.ControlWindow", "BlackWindowManagerWorkerW",
+        "GlassWin10TrayBorderOverlay", "RainmeterMeterWindow", "RainmeterSystem",
+        "DummyRainWClass", "GDI+ Hook Window Class", "Event Viewer Snapin Synch",
+        "UIAInvokeHelperWndClass", "XCPTimerClass", "Shell_InputSwitchTopLevelWindow",
+        "Shell_InputSwitchDismissOverlay", "Shell_LightDismissMessageWindow",
+        "Shell_LightDismissOverlay", "TopLevelWindowForOverflowXamlIsland",
+        "WinUIDesktopWin32WindowClass",
+    };
+
+    private static readonly HashSet<string> PlatformClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Button", "Static", "Edit", "ListBox", "ComboBox", "ComboLBox", "#32768", "#57610",
+        "SysListView32", "SysTreeView32", "SysTabControl32", "SysHeader32", "ToolbarWindow32",
+        "ReBarWindow32", "tooltips_class32", "msctls_progress32", "msctls_trackbar32",
+        "msctls_updown32", "msctls_slider32", "HTreeView", "SysMonthCal32", "SysDateTimePick32",
+    };
+
+    private void ComputeNodeGlyphs(WindowNode root)
+    {
+        var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var prefixes = new List<string>();
+        if (_doc is not null)
+        {
+            foreach (var rule in _doc.Rules)
+            {
+                var cls = rule.Match.Class ?? "";
+                if (cls.Length == 0)
+                    continue;
+                if (string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase))
+                    prefixes.Add(cls);
+                else
+                    exact.Add(cls);
+            }
+        }
+        ApplyGlyphs(root, exact, prefixes);
+    }
+
+    private static void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
+    {
+        node.StateGlyph = GlyphFor(node.ClassName, patchExact, patchPrefixes);
+        foreach (var child in node.Children)
+            ApplyGlyphs(child, patchExact, patchPrefixes);
+    }
+
+    private static string GlyphFor(string className, HashSet<string> patchExact, List<string> patchPrefixes)
+    {
+        // Нормализация как у классификатора грубо: хвост после последнего ':' —
+        // класс без префикса приложения (Afx:.../ATL:...).
+        var tail = className;
+        var colon = className.LastIndexOf(':');
+        if (colon >= 0 && colon + 1 < className.Length)
+            tail = className[(colon + 1)..];
+        if (HardBlockedClasses.Contains(className) || HardBlockedClasses.Contains(tail) ||
+            className.StartsWith("WPF_HwndWrapper", StringComparison.OrdinalIgnoreCase))
+            return "\u26D4";
+        foreach (var prefix in patchPrefixes)
+        {
+            if (className.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return "\uD83E\uDDE9";
+        }
+        if (patchExact.Contains(className) || patchExact.Contains(tail))
+            return "\uD83E\uDDE9";
+        if (PlatformClasses.Contains(className) || PlatformClasses.Contains(tail))
+            return "\uD83D\uDFE6";
+        return "\u25CB";
     }
 
     private static bool IsOnPath(WindowNode candidate, WindowNode? selected)
@@ -594,6 +738,30 @@ public sealed partial class MainWindow : Window
         SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         UpdateTempButtons();
+        CaptureThumbAsync(before: true);
+    }
+
+    // Снимок окна для блока «До/После» в фоне; UI обновляется постфактум.
+    private void CaptureThumbAsync(bool before)
+    {
+        var info = _selected;
+        if (info is null)
+            return;
+        var hwnd = info.Hwnd;
+        var path = Path.Combine(Path.GetTempPath(), "GlassUIStudio", before ? "before.bmp" : "after.bmp");
+        _ = Task.Run(() =>
+        {
+            if (!WindowProbe.CaptureWindowBmp(hwnd, path))
+                return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                var image = before ? BeforeImage : AfterImage;
+                image.Source = new BitmapImage
+                {
+                    UriSource = new Uri(path + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                };
+            });
+        });
     }
 
     private void UpdateTempButtons()
@@ -659,6 +827,9 @@ public sealed partial class MainWindow : Window
         if (serial != _whyQuerySerial || _selected is null || _selected.Hwnd != info.Hwnd)
             return;
         _processState = state;
+        TargetPillText.Text = state is null
+            ? info.ExeName + " · " + info.ProcessArch
+            : info.ExeName + " · " + info.ProcessArch + " · " + WhyModeName(state.Mode);
 
         string? text = null;
         string? button = null;
@@ -785,6 +956,29 @@ public sealed partial class MainWindow : Window
         var scope = _doc.Scope == "all" ? T("Inspector_AllProcesses") : (_doc.Process?.Exe ?? "");
         var state = _doc.Rules.Any(r => r.Verified) ? T("Inspector_Verified") : T("Inspector_Unverified");
         PatchSummaryText.Text = F("Inspector_PatchSummaryFormat", _doc.Id, _doc.Rules.Count, scope, state);
+        UpdateScopeWords();
+    }
+
+    // Объяснение области действия словами (этап 3): документ, иначе тоггл.
+    private void UpdateScopeWords()
+    {
+        if (_doc is not null && _doc.Scope == "all")
+        {
+            ScopeHintText.Text = T("Scope_AllWords");
+        }
+        else if (_doc is not null && _doc.Process is not null && !string.IsNullOrEmpty(_doc.Process.Exe))
+        {
+            var arch = string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any"
+                ? PatchPaths.Arch
+                : _doc.Process.Arch;
+            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, arch);
+        }
+        else
+        {
+            ScopeHintText.Text = AllProcessesToggle.IsOn
+                ? T("Scope_AllWords")
+                : T("Inspector_ScopeHint");
+        }
     }
 
     // ── Inspector ────────────────────────────────────────────────────────────
@@ -949,7 +1143,10 @@ public sealed partial class MainWindow : Window
                 : $"{h.Api} ← {h.Caller.Module}"));
     }
 
-    private async void Trace_Click(object sender, RoutedEventArgs e)
+    private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
+
+    // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
+    private async Task RunTraceAsync()
     {
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
@@ -989,6 +1186,11 @@ public sealed partial class MainWindow : Window
                            string.Join("; ", TraceEvents.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
             UpdateTracePreview();
         }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("trace failed: " + ex.Message);
+            TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
+        }
         finally
         {
             TraceButton.IsEnabled = true;
@@ -1012,7 +1214,9 @@ public sealed partial class MainWindow : Window
 
     private void InspectorField_Changed(object sender, RoutedEventArgs e)
     {
-        // classification fields only; trace hooks are independent
+        // classification fields only; trace hooks are independent.
+        // Тоггл области действия сразу перерисовывает объяснение словами.
+        UpdateScopeWords();
     }
 
     private void InspectorField_Changed(object sender, SelectionChangedEventArgs e)
@@ -1227,6 +1431,7 @@ public sealed partial class MainWindow : Window
                                $"outside={outside} verdict={verdictKey}");
             }
         }
+        CaptureThumbAsync(before: false);
     }
 
     private void CaptureUndo()
@@ -1428,6 +1633,7 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
         RefreshLocalLibrary();
         UpdateTempButtons();
+        CaptureThumbAsync(before: false);
     }
 
     private void AcceptTemp_Click(object sender, RoutedEventArgs e)
@@ -1465,6 +1671,7 @@ public sealed partial class MainWindow : Window
                 StatusText.Text = T("Status_SessionPreviewCleared");
                 StudioLog.Info("session preview cleared via Discard temp");
                 UpdateTempButtons();
+                CaptureThumbAsync(before: false);
                 return;
             }
             StatusText.Text = T("Status_NoTempPatch");
@@ -1480,6 +1687,7 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp patch discarded id={_doc.Id} path={path}");
         RefreshLocalLibrary();
         UpdateTempButtons();
+        CaptureThumbAsync(before: false);
     }
 
     private void Repaint_Click(object sender, RoutedEventArgs e)
@@ -1533,6 +1741,7 @@ public sealed partial class MainWindow : Window
         UpdateTempButtons();
         StatusText.Text = F("Status_LoadedLocalPatchFormat", _doc.Id);
         StudioLog.Info($"local patch loaded id={_doc.Id} rules={_doc.Rules.Count} path={item.Path}");
+        PatchFlyout.Hide();
         if (_selected is not null && DocMatchesInfo(_doc, _selected))
         {
             LoadInspector(_selected);

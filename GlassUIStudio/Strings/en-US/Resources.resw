@@ -8,6 +8,14 @@
   <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
   <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
   <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</value></data>
+  <data name="Btn_PatchMenu" xml:space="preserve"><value>Patch ▾</value></data>
+  <data name="Btn_InspectorToggle" xml:space="preserve"><value>Inspector</value></data>
+  <data name="Tree_FilterHint" xml:space="preserve"><value>Tree filter: class or title</value></data>
+  <data name="BeforeAfter_Title" xml:space="preserve"><value>Before / After</value></data>
+  <data name="BeforeAfter_Before" xml:space="preserve"><value>Before</value></data>
+  <data name="BeforeAfter_After" xml:space="preserve"><value>After</value></data>
+  <data name="Scope_AllWords" xml:space="preserve"><value>Scope: all applications. The patch applies wherever the window class matches.</value></data>
+  <data name="Scope_ProcessWordsFormat" xml:space="preserve"><value>Scope: {0} ({1}) only. The patch does not apply in other applications.</value></data>
   <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
   <data name="Btn_CancelProbe" xml:space="preserve"><value>Cancel probe</value></data>
   <data name="Btn_InteractMode" xml:space="preserve"><value>Interact mode</value></data>

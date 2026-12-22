@@ -31,6 +31,10 @@ public sealed class WindowNode
     public WindowNode? Parent { get; init; }
     public List<WindowNode> Children { get; } = [];
 
+    // Глиф состояния (этап 3): платформа / патч / неклассифицирован / заблокирован.
+    // Выставляется студией при построении дерева; пусто — без значка.
+    public string StateGlyph { get; set; } = "";
+
     public string Header => string.IsNullOrWhiteSpace(Title) ? ClassName : $"{ClassName} — {Title}";
     public string Detail
     {
@@ -43,7 +47,9 @@ public sealed class WindowNode
 
     // Default TreeView item content is rendered through ToString(); using plain text
     // here avoids WinUI runtime-binding data-context pitfalls (empty nodes).
-    public override string ToString() => $"{Header}   {Detail}";
+    public override string ToString() => string.IsNullOrEmpty(StateGlyph)
+        ? $"{Header}   {Detail}"
+        : $"{StateGlyph} {Header}   {Detail}";
 }
 
 public static class WindowProbe
@@ -286,6 +292,92 @@ public static class WindowProbe
             return true;
         }, IntPtr.Zero);
         return map;
+    }
+
+    // Снимок окна в BMP-файл (блок «До/После», этап 3): PrintWindow в DIBSection,
+    // пиксели BGRA сверху вниз. Возвращает false при неудаче (окно закрыто,
+    // слишком большое, PrintWindow не поддержал).
+    public static bool CaptureWindowBmp(IntPtr hwnd, string path)
+    {
+        IntPtr memDc = IntPtr.Zero;
+        IntPtr bmp = IntPtr.Zero;
+        IntPtr oldObj = IntPtr.Zero;
+        try
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd))
+                return false;
+            if (!NativeMethods.GetWindowRect(hwnd, out var rect))
+                return false;
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width <= 0 || height <= 0 || (long)width * height > 16_000_000)
+                return false;
+
+            memDc = NativeMethods.CreateCompatibleDC(IntPtr.Zero);
+            if (memDc == IntPtr.Zero)
+                return false;
+            var info = new NativeMethods.BITMAPINFO
+            {
+                bmiHeader = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = 40,
+                    biWidth = width,
+                    biHeight = -height, // top-down: строки в буфере сверху вниз
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = 0,
+                    biSizeImage = (uint)(width * height * 4),
+                },
+            };
+            bmp = NativeMethods.CreateDIBSection(memDc, ref info, 0, out var bits, IntPtr.Zero, 0);
+            if (bmp == IntPtr.Zero || bits == IntPtr.Zero)
+                return false;
+            oldObj = NativeMethods.SelectObject(memDc, bmp);
+            if (!NativeMethods.PrintWindow(hwnd, memDc, NativeMethods.PW_RENDERFULLCONTENT))
+                return false;
+
+            var pixels = new byte[width * height * 4];
+            System.Runtime.InteropServices.Marshal.Copy(bits, pixels, 0, pixels.Length);
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
+            using (var writer = new BinaryWriter(fs))
+            {
+                var pixelBytes = (uint)(width * height * 4);
+                writer.Write((byte)'B');
+                writer.Write((byte)'M');
+                writer.Write(14u + 40u + pixelBytes);
+                writer.Write(0u);
+                writer.Write(54u);
+                writer.Write(40u);
+                writer.Write(width);
+                writer.Write(-height);
+                writer.Write((ushort)1);
+                writer.Write((ushort)32);
+                writer.Write(0u);
+                writer.Write(pixelBytes);
+                writer.Write(0);
+                writer.Write(0);
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(pixels);
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (memDc != IntPtr.Zero && oldObj != IntPtr.Zero)
+                NativeMethods.SelectObject(memDc, oldObj);
+            if (bmp != IntPtr.Zero)
+                NativeMethods.DeleteObject(bmp);
+            if (memDc != IntPtr.Zero)
+                NativeMethods.DeleteDC(memDc);
+        }
     }
 
     public static void Repaint(IntPtr hwnd)
