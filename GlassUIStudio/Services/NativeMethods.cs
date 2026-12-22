@@ -319,7 +319,7 @@ public static class NativeMethods
     }
 
     public const uint PAGE_READWRITE = 0x04;
-    public const uint FILE_MAP_ALL_ACCESS = 0x001F0000;
+    public const uint FILE_MAP_ALL_ACCESS = 0x000F001F; // STANDARD_RIGHTS_REQUIRED | SECTION_ALL_ACCESS
     public const int TokenUser = 1;
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -329,26 +329,6 @@ public static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess,
         uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MEMORY_BASIC_INFORMATION
-    {
-        public IntPtr BaseAddress;
-        public IntPtr AllocationBase;
-        public uint AllocationProtect;
-        public UIntPtr RegionSize;
-        public uint State;
-        public uint Protect;
-        public uint Type;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern UIntPtr VirtualQuery(IntPtr lpAddress, out MEMORY_BASIC_INFORMATION buffer,
-        UIntPtr length);
-
-    // Запись в секцию в обход Marshal.Copy/Write (диагностика падения Auto preview).
-    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
-    public static extern void CopyMemory(IntPtr destination, IntPtr source, UIntPtr length);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);

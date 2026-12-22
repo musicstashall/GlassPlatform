@@ -371,6 +371,7 @@ assert '"#32768"' in probe_service and "GW_OWNER" in probe_service  # меню -
 assert "WM_MOUSEWHEEL" in probe_service  # подавление мыши во время drag-жеста
 native_cs = (root / "GlassUIStudio/Services/NativeMethods.cs").read_text(encoding="utf-8")
 assert "PrintWindow" in native_cs and "ChildWindowFromPointEx" in native_cs
+assert "FILE_MAP_ALL_ACCESS = 0x000F001F" in native_cs  # биты SECTION_MAP_* не обнулять!
 assert "CaptureWindowBmp" in window_probe
 assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
 assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
