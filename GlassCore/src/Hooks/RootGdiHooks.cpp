@@ -1174,6 +1174,40 @@ namespace GlassCore::Root
         {
             auto orig = GetRootOrg<OHK_DELPHI_GRID_THEME, decltype(&DrawThemeBackground)>(GetCallerModule(_ReturnAddress()));
             if (!orig) return DrawThemeBackground(theme, dc, part, state, rect, clip);
+            // Патчевый фоновый хук DrawThemeBackground (правило студии):
+            // opaqueBlack — чёрная заливка области темы, alphaBrush — текущий
+            // цвет кисти DC альфой (как у FillRect alphaBrush).
+            if (!g_shutdown.load(std::memory_order_acquire) && dc && rect && !IsRectEmpty(rect))
+            {
+                HWND host = WindowFromDC(dc);
+                if (!host)
+                    host = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd();
+                GlassShared::GlassPatchBackgroundMode patchMode{};
+                if (host && GlassCore::PatchHooks::GetActiveMode(host, OHK_DELPHI_GRID_THEME, patchMode))
+                {
+                    RECT area = *rect;
+                    if (clip && !IntersectRect(&area, &area, clip))
+                        return S_OK;
+                    if (patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                    {
+                        PatBlt(dc, area.left, area.top, area.right - area.left,
+                               area.bottom - area.top, BLACKNESS);
+                        return S_OK;
+                    }
+                    LOGBRUSH lb{};
+                    HGDIOBJ hbr = GetCurrentObject(dc, OBJ_BRUSH);
+                    if (hbr && GetObjectW(hbr, sizeof(lb), &lb) && lb.lbStyle != BS_NULL)
+                    {
+                        HBRUSH alphaBrush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(lb.lbColor, 255);
+                        if (alphaBrush)
+                        {
+                            FillRect(dc, &area, alphaBrush);
+                            DeleteObject(alphaBrush);
+                            return S_OK;
+                        }
+                    }
+                }
+            }
             wchar_t cls[MAX_PATH + 1]{};
 #if defined(_DEBUG)
             // Диагностика: какие элементы темы рисуются в DC таблицы. Фон
@@ -1281,6 +1315,16 @@ namespace GlassCore::Root
                 return o(hdc, t, c, rc, fmt);
             if ((fmt & DT_CALCRECT) != 0)
                 return o(hdc, t, c, rc, fmt);
+            // Скоуп (этап 3): вне paint-сессии и без активного патча на окно
+            // хоста — оригинал. Слот мог включить постоянный runtime ради
+            // другого окна того же модуля; текст ему не принадлежит.
+            {
+                const HWND hostHwnd = HwndFromDcOrMmcSession(hdc, caller);
+                const bool patchActive = hostHwnd && GlassCore::PatchHooks::IsActive(hostHwnd, OHK_DRAWTEXT);
+                const bool inSession = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd() != nullptr;
+                if (!patchActive && !inSession)
+                    return o(hdc, t, c, rc, fmt);
+            }
             int r = 0;
             const HRESULT hr = GlassCore::Text::DrawTextWithAlpha(hdc, t, c, rc, fmt, r);
             if (!FAILED(hr))
@@ -1291,13 +1335,22 @@ namespace GlassCore::Root
         int WINAPI Root_MyDrawTextExW(
             HDC hdc, LPWSTR t, int c, LPRECT rc, UINT fmt, LPDRAWTEXTPARAMS dtp)
         {
-            auto o = GetRootOrg<OHK_DRAWTEXTEX, decltype(&DrawTextExW)>(GetCallerModule(_ReturnAddress()));
+            const HMODULE caller = GetCallerModule(_ReturnAddress());
+            auto o = GetRootOrg<OHK_DRAWTEXTEX, decltype(&DrawTextExW)>(caller);
             if (!o)
                 return DrawTextExW(hdc, t, c, rc, fmt, dtp);
             if (g_shutdown.load(std::memory_order_acquire))
                 return o(hdc, t, c, rc, fmt, dtp);
             if ((fmt & DT_CALCRECT) != 0)
                 return o(hdc, t, c, rc, fmt, dtp);
+            // Скоуп (этап 3): как DrawTextW — вне сессии/без патча оригинал.
+            {
+                const HWND hostHwnd = HwndFromDcOrMmcSession(hdc, caller);
+                const bool patchActive = hostHwnd && GlassCore::PatchHooks::IsActive(hostHwnd, OHK_DRAWTEXTEX);
+                const bool inSession = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd() != nullptr;
+                if (!patchActive && !inSession)
+                    return o(hdc, t, c, rc, fmt, dtp);
+            }
             int r = 0;
             if (!FAILED(GlassCore::Text::DrawTextWithAlpha(hdc, t, c, rc, fmt, r)))
                 return r;
@@ -1439,11 +1492,20 @@ namespace GlassCore::Root
             HDC hdc, int x, int y, UINT opt, const RECT* lpr,
             LPCWSTR s, UINT c, const INT* dx)
         {
-            auto o = GetRootOrg<OHK_EXTTEXTOUT, decltype(&ExtTextOutW)>(GetCallerModule(_ReturnAddress()));
+            const HMODULE caller = GetCallerModule(_ReturnAddress());
+            auto o = GetRootOrg<OHK_EXTTEXTOUT, decltype(&ExtTextOutW)>(caller);
             if (!o)
                 return ExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
             if (g_shutdown.load(std::memory_order_acquire))
                 return o(hdc, x, y, opt, lpr, s, c, dx);
+            // Скоуп (этап 3): как DrawTextW — вне сессии/без патча оригинал.
+            {
+                const HWND hostHwnd = HwndFromDcOrMmcSession(hdc, caller);
+                const bool patchActive = hostHwnd && GlassCore::PatchHooks::IsActive(hostHwnd, OHK_EXTTEXTOUT);
+                const bool inSession = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd() != nullptr;
+                if (!patchActive && !inSession)
+                    return o(hdc, x, y, opt, lpr, s, c, dx);
+            }
             // Плитки комбобоксов diskmgmt (BWM WorkExtTextOutW): полный паритет фона
             // и текста, общий путь ниже их не покрывает (там только sysmon-классы).
             {
@@ -1855,8 +1917,10 @@ namespace GlassCore::Root
             if (g_shutdown.load(std::memory_order_acquire))
                 return o(hdc, x, y, cx, cy, rop);
 
-            // Патчевый фоновый хук PatBlt: opaqueBlack очищает чёрным.
-            if (hWnd)
+            // Патчевый фоновый хук PatBlt: opaqueBlack очищает чёрным, но
+            // ТОЛЬКО для заливок (PATCOPY/WHITENESS): замена rop у DSTINVERT/
+            // PATINVERT ломала бы смысл вызова.
+            if (hWnd && (rop == PATCOPY || rop == WHITENESS))
             {
                 GlassShared::GlassPatchBackgroundMode patchMode{};
                 if (GlassCore::PatchHooks::GetActiveMode(hWnd, OHK_PATBLT, patchMode) &&

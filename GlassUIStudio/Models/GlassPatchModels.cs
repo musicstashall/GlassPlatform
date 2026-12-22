@@ -11,13 +11,15 @@ public static class GlassPatchCatalog
     [
         new("user32!FillRect", "background", true, true),
         new("gdi32!PatBlt", "background", true, false),
+        new("uxtheme!DrawThemeBackground", "background", true, true),
         new("user32!DrawTextW", "text", false, false),
         new("user32!DrawTextExW", "text", false, false),
-        new("gdi32!TextOutW", "text", false, false),
         new("gdi32!ExtTextOutW", "text", false, false),
         new("uxtheme!DrawThemeTextEx", "text", false, false),
-        // msimg32 (gdi32!GradientFill — алиас того же слота в PatchHooks::MapApi).
-        new("msimg32!GradientFill", "background", false, false),
+        // gdi32!TextOutW и msimg32!GradientFill убраны из каталога (этап 3):
+        // их Root-тела работают только для rarext.dll; честного патчевого
+        // поведения для произвольного окна нет, а молчаливый no-op вводит
+        // в заблуждение. Трасса покажет эти API как неподдерживаемые.
     ];
 
     public static readonly IReadOnlyList<string> Roles =
@@ -74,7 +76,7 @@ public static class GlassPatchCatalog
         foreach (var api in new[]
                  {
                      "gdi32!ExtTextOutW", "uxtheme!DrawThemeTextEx", "user32!DrawTextExW",
-                     "user32!DrawTextW", "gdi32!TextOutW",
+                     "user32!DrawTextW",
                  })
         {
             result.Add(new GlassPatchHook

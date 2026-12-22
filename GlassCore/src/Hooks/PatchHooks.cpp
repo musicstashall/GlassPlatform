@@ -530,6 +530,14 @@ namespace GlassCore::PatchHooks
                 role = GlassShared::GlassPatchHookRole::Text;
                 return true;
             }
+            if (Ci(api, L"uxtheme!DrawThemeBackground"))
+            {
+                // Слот общий с DelphiGridTheme (Root_MyDelphiGridTheme):
+                // патчевая ветка там обрабатывает режимы opaqueBlack/alphaBrush.
+                ohk = GlassCore::Root::OHK_DELPHI_GRID_THEME;
+                role = GlassShared::GlassPatchHookRole::Background;
+                return true;
+            }
             return false;
         }
 

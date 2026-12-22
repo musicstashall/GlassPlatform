@@ -29,6 +29,12 @@ namespace WndCompat::GlassPatchRegistry
     // reattachResult — ControlReattach::ReattachResult как int.
     void ReportPreviewOutcome(HWND hwnd, int reattachResult) noexcept;
 
+    // Paint-runtime патчевых IAT-хуков GlassCore поверх назначенного kind:
+    // вызывается после *_Attach контрола и перед detach (этап 3). Без вызовов
+    // слоты сохранённого патча для обычных контролов не включались никогда.
+    bool ApplyPaintRuntime(HWND hwnd);
+    void ReleasePaintRuntime(HWND hwnd);
+
     // Представление PatchSession для GlassCore PaintTrace (nullptr — сессии нет).
     [[nodiscard]] void* EnsureSessionView() noexcept;
 

@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "Tracker/ControlReattach.h"
+#include "Tracker/GlassPatchRegistry.h"
 
 #include "Controls/ButtonHost.h"
 #include "Controls/CustomTabHost.h"
@@ -234,6 +235,9 @@ namespace WndCompat
     {
         if (!hWnd)
             return false;
+        // Патчевый runtime снимаем первым (этап 3): тела IAT-хуков после
+        // detach вида не должны продолжать патчевое поведение.
+        GlassPatchRegistry::ReleasePaintRuntime(hWnd);
         switch (kind)
         {
         case GK::Button:

@@ -1796,18 +1796,57 @@ public sealed partial class MainWindow : Window
         UpdateTempButtons();
     }
 
-    private void TestTemp_Click(object sender, RoutedEventArgs e)
+    private async void TestTemp_Click(object sender, RoutedEventArgs e)
     {
         if (_doc is null || _doc.Rules.Count == 0)
         {
             StatusText.Text = T("Status_NoRulesToSave");
             return;
         }
-        if (!PatchStore.SaveTemp(_doc, out var tempPath, out var error))
+        // Этап 3: ручное правило — тоже через PatchSession (как «Авто»):
+        // хуки выбранных строк трассы доходят до платформы, статус честный.
+        // Temp-файл — fallback, когда сессии нет; сам по себе он ничего не
+        // доказывает (платформа могла окно не подключить).
+        PatchSessionClient? session = null;
+        PatchSessionClient.PreviewOutcome oc = default;
+        var connected = false;
+        var sessionError = "";
+        if (_selected is not null)
+        {
+            try
+            {
+                var candidate = new PatchSessionClient(_selected.ProcessId);
+                oc = await candidate.ApplyPreviewAsync(_selected.Hwnd, _doc);
+                if (oc.Connected)
+                {
+                    session = candidate;
+                    connected = true;
+                }
+                else
+                {
+                    sessionError = oc.RequiresRestart
+                        ? T("Status_PreviewRequiresRestart")
+                        : string.IsNullOrEmpty(oc.Error) ? T("Status_PreviewNotAttached") : oc.Error;
+                    candidate.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                sessionError = ex.Message;
+            }
+        }
+        var tempPath = "";
+        if (!connected && !PatchStore.SaveTemp(_doc, out tempPath, out var error))
         {
             StatusText.Text = F("Status_SaveFailedFormat", error);
             StudioLog.Error($"temp save failed: {error}");
             return;
+        }
+        if (session is not null)
+        {
+            var previous = _sessionPreview;
+            _sessionPreview = session;
+            previous?.Dispose();
         }
         if (_selected is not null && NativeMethods.IsWindow(_selected.Hwnd))
         {
@@ -1816,13 +1855,18 @@ public sealed partial class MainWindow : Window
             if (root != IntPtr.Zero && root != _selected.Hwnd)
                 WindowProbe.Repaint(root);
         }
-        StatusText.Text = F("Status_TempSavedFormat", tempPath);
-        StudioLog.Info($"temp patch saved id={_doc.Id} path={tempPath} repaint={(string.IsNullOrEmpty(_selected?.ClassName) ? "none" : _selected!.ClassName)}");
+        StatusText.Text = connected
+            ? oc.PreviewKind != 0
+                ? F("Status_PreviewConnectedFormat", PreviewKindName((int)oc.PreviewKind))
+                : T("Status_PreviewConnected")
+            : F("Status_TempSavedFormat", tempPath);
+        StudioLog.Info($"manual preview: id={_doc.Id} connected={connected} kind={oc.PreviewKind} " +
+                       $"temp={tempPath} sessionError={sessionError}");
         RefreshLocalLibrary();
         UpdateTempButtons();
-        // Сам temp-файл ничего не доказывает: платформа могла не подключить
-        // окно. Успешным preview считается только Connected из PatchSession.
-        _previewSucceeded = false;
+        // Успех — только подтверждённое платформой подключение (этап 2/3):
+        // temp-файл или живое окно успехом не считаются.
+        _previewSucceeded = connected;
     }
 
     private async void AcceptTemp_Click(object sender, RoutedEventArgs e)

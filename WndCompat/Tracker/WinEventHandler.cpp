@@ -1307,6 +1307,15 @@ namespace
                     break;
                 }
 
+                // Патчевый paint-runtime сохранённых правил (этап 3): для
+                // контролов без root-кеша IAT-слоты включения требуют явного
+                // Apply после *_Attach; до этого работал только предпросмотр.
+                if (GlassShared::GlassGetWindowKind(hWnd) != GlassShared::GlassControlKind::None ||
+                    WndCompat::HasRecordedAttachment(hWnd))
+                {
+                    WndCompat::GlassPatchRegistry::ApplyPaintRuntime(hWnd);
+                }
+
                 break; // предотвращает fall-through в case WindowRole::Root
             }
 
