@@ -45,18 +45,6 @@ public partial class App : Application
             return;
         }
 
-        if (CrashDumpReportService.TryParseAutoReportArgs(cmdArgs, out var autoDumpPath) &&
-            !string.IsNullOrWhiteSpace(autoDumpPath))
-        {
-            UiLanguageService.ApplyAtStartup();
-            _ = Task.Run(() =>
-            {
-                var code = CrashDumpReportService.ExecuteAutoReportRequest(autoDumpPath);
-                Environment.Exit(code);
-            });
-            return;
-        }
-
         if (CrashDumpReportService.IsSilentUpdateCheckCommandLine(cmdArgs))
         {
             UiLanguageService.ApplyAtStartup();

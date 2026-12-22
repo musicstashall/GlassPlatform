@@ -2006,4 +2006,367 @@ extern "C"
 
         return S_OK;
     }
+
+    // ── Авто-отчёт: сбор отчёта о падении — обязанность GlassSettings.Native ──
+    // Платформенный хост (GlassCompat) НЕ запускает GlassSettings.exe: он стартует
+    // rundll32 с входом GlassSettings_GenerateCrashReportFileRundll этой DLL.
+    // Флаги: bit0 — загружать символы с сервера Microsoft (srv*), без него только
+    // локальный кэш; bit1 — маскировать пути профиля пользователя в отчёте.
+    __declspec(dllexport) HRESULT WINAPI GlassSettings_GenerateCrashReportFileV1(
+        const wchar_t* dumpPath,
+        const wchar_t* reportPath,
+        DWORD flags) noexcept
+    {
+        if (!dumpPath || !dumpPath[0] || !reportPath || !reportPath[0])
+            return E_INVALIDARG;
+        const bool allowRemote = (flags & 1u) != 0;
+        const bool redact = (flags & 2u) != 0;
+
+        struct MutexGuard
+        {
+            HANDLE handle = nullptr;
+            ~MutexGuard()
+            {
+                if (handle)
+                {
+                    ReleaseMutex(handle);
+                    CloseHandle(handle);
+                }
+            }
+        };
+        MutexGuard mutexGuard;
+        mutexGuard.handle = CreateMutexW(nullptr, FALSE, L"Local\\GlassPlatform.AutoReport.Lock");
+        if (!mutexGuard.handle)
+            return HRESULT_FROM_WIN32(GetLastError());
+        const DWORD waitResult = WaitForSingleObject(mutexGuard.handle, 240000);
+        if (waitResult != WAIT_OBJECT_0 && waitResult != WAIT_ABANDONED)
+            return E_FAIL;
+
+        if (GetFileAttributesW(reportPath) != INVALID_FILE_ATTRIBUTES)
+            return S_FALSE;
+
+        // Дождаться стабильности дампа (аналог managed WaitForDumpFileStable).
+        {
+            long long previous = -1;
+            bool stable = false;
+            for (int i = 0; i < 12 && !stable; ++i)
+            {
+                HANDLE h = CreateFileW(dumpPath, GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                long long len = -1;
+                if (h != INVALID_HANDLE_VALUE)
+                {
+                    LARGE_INTEGER sz{};
+                    if (GetFileSizeEx(h, &sz))
+                        len = sz.QuadPart;
+                    CloseHandle(h);
+                }
+                if (len >= 64 && len == previous)
+                    stable = true;
+                previous = len;
+                if (!stable)
+                    Sleep(500);
+            }
+            if (!stable && previous < 64)
+                return S_FALSE;
+        }
+
+        // Символ-путь как SymbolCacheService.BuildSymbolPath: кэш %SystemDrive%\Symbols.
+        std::wstring symbolPath;
+        {
+            wchar_t sysDir[MAX_PATH]{};
+            const DWORD n = GetSystemDirectoryW(sysDir, MAX_PATH);
+            std::wstring driveRoot = L"C:\\";
+            if (n > 0 && n < MAX_PATH)
+            {
+                const std::wstring full(sysDir, n);
+                if (full.size() >= 2 && full[1] == L':')
+                    driveRoot = full.substr(0, 2) + L"\\";
+            }
+            const std::wstring cache = driveRoot + L"Symbols";
+            if (allowRemote)
+            {
+                CreateDirectoryW(cache.c_str(), nullptr);
+                symbolPath = L"srv*" + cache + L"*https://msdl.microsoft.com/download/symbols";
+            }
+            else if (GetFileAttributesW(cache.c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                symbolPath = L"cache*" + cache;
+            }
+        }
+
+        char* jsonPtr = nullptr;
+        DWORD jsonLen = 0;
+        HRESULT hr = E_FAIL;
+        {
+            std::lock_guard<std::mutex> lock(g_dbgHelpMutex);
+            hr = AnalyzeDumpSehGuarded(dumpPath, symbolPath.c_str(),
+                allowRemote ? TRUE : FALSE, {}, &jsonPtr, &jsonLen);
+        }
+        if (FAILED(hr) || !jsonPtr)
+        {
+            if (jsonPtr)
+                std::free(jsonPtr);
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+        std::string json(jsonPtr, jsonLen);
+        std::free(jsonPtr);
+
+        auto trimCopy = [](std::string s) -> std::string
+        {
+            const size_t b = s.find_first_not_of(" \t\r\n");
+            if (b == std::string::npos)
+                return {};
+            const size_t e = s.find_last_not_of(" \t\r\n");
+            return s.substr(b, e - b + 1);
+        };
+        auto fieldRaw = [&](const char* key) -> std::string
+        {
+            const std::string pat = std::string("\"") + key + "\":";
+            size_t pos = json.find(pat);
+            if (pos == std::string::npos)
+                return {};
+            pos += pat.size();
+            if (pos < json.size() && json[pos] == '"')
+            {
+                std::string v;
+                for (size_t i = pos + 1; i < json.size(); ++i)
+                {
+                    const char c = json[i];
+                    if (c == '\\' && i + 1 < json.size())
+                    {
+                        v += json[i + 1];
+                        ++i;
+                        continue;
+                    }
+                    if (c == '"')
+                        break;
+                    v += c;
+                }
+                return v;
+            }
+            size_t e = pos;
+            while (e < json.size() && json[e] != ',' && json[e] != '}')
+                ++e;
+            return pos <= e ? trimCopy(json.substr(pos, e - pos)) : std::string{};
+        };
+        auto exceptionName = [](unsigned long code) -> std::string
+        {
+            switch (code)
+            {
+            case 0xC0000005UL: return "STATUS_ACCESS_VIOLATION";
+            case 0xC0000374UL: return "STATUS_HEAP_CORRUPTION";
+            case 0xC00000FDUL: return "STATUS_STACK_OVERFLOW";
+            case 0xC000001DUL: return "STATUS_ILLEGAL_INSTRUCTION";
+            case 0xC0000094UL: return "STATUS_INTEGER_DIVIDE_BY_ZERO";
+            case 0xC0000095UL: return "STATUS_INTEGER_OVERFLOW";
+            case 0xC0000409UL: return "STATUS_STACK_BUFFER_OVERRUN";
+            case 0x80000003UL: return "STATUS_BREAKPOINT";
+            case 0x80000004UL: return "STATUS_SINGLE_STEP";
+            case 0xE06D7363UL: return "CPP_EXCEPTION";
+            default: return "STATUS_UNKNOWN";
+            }
+        };
+
+        const std::string excRaw = fieldRaw("exceptionCode");
+        unsigned long excCode = 0;
+        try { excCode = std::stoul(excRaw, nullptr, 16); } catch (...) { excCode = 0; }
+
+        std::wstring procWide(dumpPath);
+        {
+            const size_t sep = procWide.find_last_of(L"\\/");
+            if (sep != std::wstring::npos)
+                procWide = procWide.substr(sep + 1);
+            if (procWide.size() > 4 &&
+                _wcsicmp(procWide.c_str() + procWide.size() - 4, L".dmp") == 0)
+                procWide.resize(procWide.size() - 4);
+        }
+        std::string pidText;
+        {
+            const size_t dot = procWide.find_last_of(L'.');
+            if (dot != std::wstring::npos && dot + 1 < procWide.size())
+            {
+                bool digits = true;
+                for (size_t i = dot + 1; i < procWide.size(); ++i)
+                    if (procWide[i] < L'0' || procWide[i] > L'9')
+                        digits = false;
+                if (digits)
+                {
+                    pidText = WideToUtf8(procWide.substr(dot + 1));
+                    procWide.resize(dot);
+                }
+            }
+        }
+
+        std::string generatedUtc;
+        {
+            SYSTEMTIME st{};
+            GetSystemTime(&st);
+            wchar_t buf[64]{};
+            swprintf_s(buf, L"%04u-%02d-%02dT%02d:%02d:%02dZ",
+                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+            generatedUtc = WideToUtf8(buf);
+        }
+
+        std::string paramsRaw;
+        {
+            const std::string pat = "\"exceptionParams\":";
+            const size_t pos = json.find(pat);
+            if (pos != std::string::npos)
+            {
+                const size_t b = json.find('[', pos + pat.size());
+                const size_t e = b == std::string::npos ? b : json.find(']', b);
+                if (b != std::string::npos && e != std::string::npos)
+                    paramsRaw = json.substr(b, e - b + 1);
+            }
+        }
+
+        std::string text;
+        text += "GLASS PLATFORM CRASH REPORT (v1)\r\n";
+        text += "Collector: GlassSettings.Native (GlassSettings_GenerateCrashReportFileV1)\r\n";
+        text += "Engine: Built-in DbgHelp StackWalkEx\r\n";
+        text += "Process: " + WideToUtf8(procWide) + " (pid " +
+            (pidText.empty() ? std::string("?") : pidText) + ", arch " + fieldRaw("arch") + ")\r\n";
+        text += "DumpFile: " + WideToUtf8(dumpPath) + "\r\n";
+        text += "Exception: " + (excRaw.empty() ? std::string("0x00000000") : excRaw) +
+            " (" + exceptionName(excCode) + ")\r\n";
+        text += "ExceptionAddress: " + fieldRaw("exceptionAddress") + "\r\n";
+        text += "FaultingThreadId: " + fieldRaw("faultingTid") + "\r\n";
+        text += "ThreadCount: " + fieldRaw("threadCount") + "\r\n";
+        text += "Arch: " + fieldRaw("arch") + "\r\n";
+        text += "SymbolMode: " +
+            (symbolPath.empty() ? std::string("none") : WideToUtf8(symbolPath)) + "\r\n";
+        text += "GeneratedUtc: " + generatedUtc + "\r\n";
+        text += "\r\n[EXCEPTION_AND_REGISTERS]\r\n";
+        text += "ExceptionCode: " + excRaw + "\r\n";
+        text += "ExceptionFlags: " + fieldRaw("exceptionFlags") + "\r\n";
+        text += "ExceptionAddress: " + fieldRaw("exceptionAddress") + "\r\n";
+        if (!paramsRaw.empty())
+            text += "ExceptionParameters: " + paramsRaw + "\r\n";
+        text += "\r\n[NATIVE_ANALYSIS_JSON]\r\n";
+        text += json;
+        text += "\r\n";
+
+        if (redact)
+        {
+            auto lowerAscii = [](const std::string& s) -> std::string
+            {
+                std::string r = s;
+                for (char& c : r)
+                    if (c >= 'A' && c <= 'Z')
+                        c = static_cast<char>(c - 'A' + 'a');
+                return r;
+            };
+            auto replaceAllCI = [&](std::string& haystack, const std::string& needle,
+                                    const std::string& repl)
+            {
+                if (needle.empty())
+                    return;
+                const std::string lowerNeedle = lowerAscii(needle);
+                std::string lowerText = lowerAscii(haystack);
+                size_t pos = 0;
+                while (true)
+                {
+                    const size_t f = lowerText.find(lowerNeedle, pos);
+                    if (f == std::string::npos)
+                        break;
+                    haystack.replace(f, needle.size(), repl);
+                    lowerText.replace(f, needle.size(), lowerAscii(repl));
+                    pos = f + repl.size();
+                }
+            };
+            struct RedactItem { const wchar_t* envName; const char* token; };
+            const RedactItem items[] = {
+                { L"USERPROFILE", "%USERPROFILE%" },
+                { L"LOCALAPPDATA", "%LOCALAPPDATA%" },
+                { L"APPDATA", "%APPDATA%" },
+            };
+            for (const auto& it : items)
+            {
+                wchar_t buf[MAX_PATH * 4]{};
+                const DWORD n = GetEnvironmentVariableW(it.envName, buf, MAX_PATH * 4);
+                if (n == 0 || n >= MAX_PATH * 4)
+                    continue;
+                const std::string raw = WideToUtf8(std::wstring_view(buf, n));
+                replaceAllCI(text, raw, it.token);
+                std::string escaped;
+                for (char c : raw)
+                {
+                    if (c == '\\')
+                        escaped += "\\\\";
+                    else
+                        escaped += c;
+                }
+                replaceAllCI(text, escaped, it.token);
+            }
+        }
+
+        {
+            std::wstring p(reportPath);
+            size_t pos = 0;
+            while ((pos = p.find(L'\\', pos)) != std::wstring::npos)
+            {
+                if (pos > 0)
+                    CreateDirectoryW(p.substr(0, pos).c_str(), nullptr);
+                ++pos;
+            }
+        }
+        const std::wstring tempPath = std::wstring(reportPath) + L".tmp." +
+            std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64());
+        HANDLE hFile = CreateFileW(tempPath.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE)
+            return HRESULT_FROM_WIN32(GetLastError());
+        bool ok = true;
+        size_t written = 0;
+        while (written < text.size())
+        {
+            DWORD did = 0;
+            const DWORD chunk = static_cast<DWORD>(
+                std::min<size_t>(text.size() - written, 1u << 20));
+            if (!WriteFile(hFile, text.data() + written, chunk, &did, nullptr) || did == 0)
+            {
+                ok = false;
+                break;
+            }
+            written += did;
+        }
+        if (ok)
+            FlushFileBuffers(hFile);
+        const DWORD writeError = ok ? ERROR_SUCCESS : GetLastError();
+        CloseHandle(hFile);
+        if (!ok)
+        {
+            DeleteFileW(tempPath.c_str());
+            return HRESULT_FROM_WIN32(writeError);
+        }
+        if (!MoveFileExW(tempPath.c_str(), reportPath,
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            const DWORD err = GetLastError();
+            DeleteFileW(tempPath.c_str());
+            return HRESULT_FROM_WIN32(err);
+        }
+        return S_OK;
+    }
+
+    // Вход для rundll32: параметры приходят ТОЛЬКО через окружение дочернего
+    // процесса (GLASS_AUTOREPORT_DUMP / GLASS_AUTOREPORT_REPORT / GLASS_AUTOREPORT_FLAGS),
+    // потому что rundll32 отдаёт командную строку входу в ANSI и пути с Unicode
+    // в ней теряются.
+    __declspec(dllexport) void WINAPI GlassSettings_GenerateCrashReportFileRundll(
+        HWND, HINSTANCE, LPSTR, int) noexcept
+    {
+        wchar_t dumpPath[MAX_PATH * 4]{};
+        wchar_t reportPath[MAX_PATH * 4]{};
+        const DWORD d = GetEnvironmentVariableW(L"GLASS_AUTOREPORT_DUMP", dumpPath, MAX_PATH * 4);
+        const DWORD r = GetEnvironmentVariableW(L"GLASS_AUTOREPORT_REPORT", reportPath, MAX_PATH * 4);
+        if (d == 0 || r == 0 || d >= MAX_PATH * 4 || r >= MAX_PATH * 4)
+            return;
+        wchar_t flagsBuf[32]{};
+        const DWORD f = GetEnvironmentVariableW(L"GLASS_AUTOREPORT_FLAGS", flagsBuf, 32);
+        const DWORD flags = f > 0 ? static_cast<DWORD>(_wtol(flagsBuf)) : 0;
+        (void)GlassSettings_GenerateCrashReportFileV1(dumpPath, reportPath, flags);
+    }
 }
