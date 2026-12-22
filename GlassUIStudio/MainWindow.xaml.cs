@@ -1249,6 +1249,7 @@ public sealed partial class MainWindow : Window
                 Selected = true,
             };
             vm.LoadConditions(hook.Conditions);
+            vm.Edited = UpdateTracePreview;
             TraceEvents.Add(vm);
         }
         TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
@@ -1446,6 +1447,8 @@ public sealed partial class MainWindow : Window
                     });
                 }
             }
+            foreach (var row in list)
+                row.Edited = UpdateTracePreview;
             return list;
         }
         // Probe-трасса и фолбэк: сессий нет — одна группа.
@@ -1474,6 +1477,8 @@ public sealed partial class MainWindow : Window
                 CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
             });
         }
+        foreach (var row in list)
+            row.Edited = UpdateTracePreview;
         return list;
     }
 
@@ -1602,18 +1607,6 @@ public sealed partial class MainWindow : Window
         RebuildTraceView();
     }
 
-    private void TraceRowSelect_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
-
-    private void TraceRowMode_Changed(object sender, SelectionChangedEventArgs e) => UpdateTracePreview();
-
-    private void TraceRowAlpha_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
-
-    // Инструменты условий: любое изменение полей редактора — в превью документа.
-    private void TraceRowCond_Changed(object sender, SelectionChangedEventArgs e) => UpdateTracePreview();
-
-    private void TraceRowCond_TextChanged(object sender, TextChangedEventArgs e) => UpdateTracePreview();
-
-    private void TraceRowCond_Click(object sender, RoutedEventArgs e) => UpdateTracePreview();
 
     // Клик по строке: подсветка rect первого вызова группы (этап 3).
     private void TraceRect_Click(object sender, RoutedEventArgs e)

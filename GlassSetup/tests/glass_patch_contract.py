@@ -646,6 +646,7 @@ assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
 # инструментами (флаги по именам, заливка, clip, part/state).
 assert "TracePresetBwm" not in main_cs
 assert "BuildConditions" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "NotifyEdited" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert "FlagsValue" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 models_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
 assert "FlagsFor" in models_cs and "DecodeFlags" in models_cs
@@ -655,7 +656,7 @@ trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(e
 assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "TraceRoleTextRadio" in xaml and "ShowConditionsEditor" in xaml
-assert "TraceRowCond_Changed" in xaml and "TracePresetBwm" not in xaml
+assert "TracePresetBwm" not in xaml and "TraceRowCond" not in xaml and "TraceRowSelect_Click" not in xaml
 assert "BoolToVisibilityConverter" in xaml
 assert (root / "GlassUIStudio/Services/Converters.cs").exists()
 for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",

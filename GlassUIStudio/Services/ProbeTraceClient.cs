@@ -32,7 +32,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public string Sample { get; set; } = "";
 
     // Режимы фона (BWM): заливать чёрным / тем же цветом с альфой.
-    public static IReadOnlyList<string> BackgroundModes { get; } = ["opaqueBlack", "alphaBrush"];
+    public IReadOnlyList<string> BackgroundModes { get; } = ["opaqueBlack", "alphaBrush"];
 
     public string? Mode
     {
@@ -44,6 +44,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             _mode = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(Detail));
+            NotifyEdited();
         }
     }
 
@@ -79,6 +80,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(Detail));
             OnPropertyChanged(nameof(ShowConditionsEditor));
+            NotifyEdited();
         }
     }
 
@@ -97,6 +99,12 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     // Флаги первого вызова группы (opt у ExtTextOutW, fmt у DrawText*).
     public uint FlagsValue { get; set; }
 
+    // Колбэк студии: любое редактирование строки обновляет превью документа.
+    // (Классические события контролов внутри DataTemplate не используем.)
+    public Action? Edited { get; set; }
+
+    private void NotifyEdited() => Edited?.Invoke();
+
     private bool SetScalar<T>(ref T field, T value, string name)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
@@ -104,6 +112,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         field = value;
         OnPropertyChanged(name);
         OnPropertyChanged(nameof(Detail));
+        NotifyEdited();
         return true;
     }
 
@@ -223,6 +232,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
                 return;
             _selected = value;
             OnPropertyChanged();
+            NotifyEdited();
         }
     }
 
