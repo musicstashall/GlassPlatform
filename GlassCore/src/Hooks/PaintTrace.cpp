@@ -569,6 +569,8 @@ namespace GlassCore::PaintTrace
             return ok;
         }
 
+        bool AttachAttempt() noexcept;
+
         // Транзакция установки: до 3 попыток. Сбой одной транзакции
         // (поток в transient-состоянии / параллельная транзакция GlassCore)
         // раньше откатывал все 23 детура и трасса молча оставалась пустой.

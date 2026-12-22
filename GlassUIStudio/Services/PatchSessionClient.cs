@@ -259,7 +259,7 @@ public sealed class PatchSessionClient : IDisposable
         if (total <= 0)
         {
             StudioLog.Warn($"session trace read empty: count={total} head={ReadInt32(OffTraceHead)} " +
-                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64(OffTargetHwnd):X}");
+                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X}");
             return Array.Empty<TraceEventInfo>();
         }
         var modules = ResolveModuleNames(_pid);
