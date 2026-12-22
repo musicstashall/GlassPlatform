@@ -472,7 +472,7 @@ namespace WndCompat
                 return;
             s_catchupLastReq[hWnd] = now;
         }
-        [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+        [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
         (void)kind;
         if (role != WindowRole::Root)
             return;
@@ -532,7 +532,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            [[maybe_unused]] const auto [roleFg, kindFg, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleFg, kindFg, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (roleFg == WindowRole::Special
                 && (kindFg == ControlKind::ShellNotificationCore
                     || kindFg == ControlKind::ShellStartMenuCore))
@@ -551,7 +551,7 @@ namespace
                 break;
             if (!WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
                 break;
-            [[maybe_unused]] const auto [roleUc, kindUc, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] const auto [roleUc, kindUc, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (roleUc == WindowRole::Special
                 && (kindUc == ControlKind::ShellNotificationCore
                     || kindUc == ControlKind::ShellStartMenuCore))
@@ -642,7 +642,7 @@ namespace
             }
             else
             {
-                [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+                [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
                 switch (role)
                 {
                 case WindowRole::Popup:
@@ -1105,9 +1105,11 @@ namespace
                     if (allowFullAttach && allowGlassForHwnd)
                     {
                         // Кнопки с иконкой/битмапом пропускаем — они рисуют изображение,
-                        // стеклянный фон не нужен (BWM pattern).
-                        const LONG style = GetWindowLongW(hWnd, GWL_STYLE);
-                        if (!(style & (BS_BITMAP | BS_ICON)))
+                        // стеклянный фон не нужен (BWM pattern). Для kind из патча
+                        // проверку пропускаем: у чужого класса биты BS_BITMAP|BS_ICON
+                        // значат другое, и правило обязано сработать.
+                        if (classifyResult.fromPatch ||
+                            !(GetWindowLongW(hWnd, GWL_STYLE) & (BS_BITMAP | BS_ICON)))
                         {
                             DebugLog(L"[WndCompat][WinEvent] Button_Attach (native): hwnd=0x%p", hWnd);
                             WndCompat::Button_Attach(hWnd, GlassShared::GlassControlKind::Button);
@@ -1368,7 +1370,7 @@ namespace
             // из ControlReattach без повторной классификации умирающего окна.
             WndCompat::DetachRecordedAttachmentForDestroy(hWnd);
 
-            [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             if (g_mode == Shared::InjectionMode::Full && role == WindowRole::Tray)
             {
                 WndCompat::DispatchTrayDetachToOwnerThread(hWnd);
@@ -1391,7 +1393,7 @@ namespace
         {
             if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)
                 break;
-            [[maybe_unused]] auto [role, kind, fromPreviewPatch] = WindowClassifier::Classify(hWnd);
+            [[maybe_unused]] auto [role, kind, fromPreviewPatch, fromPatch] = WindowClassifier::Classify(hWnd);
             break;
         }
 
@@ -1980,7 +1982,8 @@ namespace
         HWND hWnd,
         WindowRole role,
         ControlKind kind,
-        bool fromPreviewPatch) noexcept
+        bool fromPreviewPatch,
+        bool fromPatch) noexcept
     {
         using namespace GlassShared;
         using GK = GlassControlKind;
@@ -2110,8 +2113,9 @@ namespace
         case ControlKind::Button:
             if (isFull)
             {
-                const LONG style = GetWindowLongW(hWnd, GWL_STYLE);
-                if (!(style & (BS_BITMAP | BS_ICON)))
+                // kind из патча: проверку изображения пропускаем (см. CREATE).
+                if (fromPatch ||
+                    !(GetWindowLongW(hWnd, GWL_STYLE) & (BS_BITMAP | BS_ICON)))
                     return GK::Button;
             }
             break;
@@ -2227,7 +2231,7 @@ void WINAPI WndCompat_EnsureWinFormsWindowMarked(HWND hWnd) noexcept
     const auto role = classifyResult.role;
     const auto kind = classifyResult.kind;
     const GlassShared::GlassControlKind gk =
-        TryResolveGlassMarkKind(hWnd, role, kind, classifyResult.fromPreviewPatch);
+        TryResolveGlassMarkKind(hWnd, role, kind, classifyResult.fromPreviewPatch, classifyResult.fromPatch);
     if (gk == GlassShared::GlassControlKind::None)
         return;
 

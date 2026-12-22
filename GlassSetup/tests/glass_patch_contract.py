@@ -360,6 +360,40 @@ assert "WM_GLASS_FORCE_REATTACH" in win_event and "ForceReattach" in win_event
 wnd_compat = (root / "WndCompat/WndCompat.cpp").read_text(encoding="utf-8")
 assert "WM_GLASS_PATCH_SESSION" in wnd_compat and "kGlassPatchSessionTimerId" in wnd_compat
 
+# Stage 1: WM_APP message numbers must be unique (0x224/0x225/0x226 collisions
+# routed tint animation into reattach and vice versa).
+_msgs = (root / "GlassShared/include/GlassMessages.h").read_text(encoding="utf-8")
+_msg_defs = re.findall(r"inline constexpr (?:UINT|UINT_PTR) (\w+)\s+=\s*WM_APP \+ (0x[0-9A-Fa-f]+);", _msgs)
+_offsets = [int(o, 16) for _, o in _msg_defs]
+assert len(_offsets) == len(set(_offsets)), "duplicate WM_APP offsets in GlassMessages.h"
+assert ("WM_GLASS_REATTACH", "0xE13") in _msg_defs
+assert "0xE00..0xEFF" in _msgs
+
+# Stage 1: session heartbeat timer runs only while a studio session is open.
+assert "SetTimer(g_controlWindow" not in wnd_compat
+assert "EnsureSessionTimer" in registry and "CloseSessionView();" in registry
+assert "KillTimer(control, kGlassPatchSessionTimerId)" in registry
+
+# Stage 1: patches load before the first window scan; control window first.
+assert wnd_compat.index("Internal::EnsureControlWindow();") < wnd_compat.index("WinEventHook_Initialize(mode)")
+assert wnd_compat.index("GlassPatchRegistry::Initialize();") < wnd_compat.index("WinEventHook_Initialize(mode)")
+
+# Stage 1: rescan covers only this process and compares pre/post snapshots.
+_rescan = registry[registry.index("void RescanMatchingProcesses"):]
+_rescan = _rescan[:_rescan.index("void WatcherMain")]
+assert "GetCurrentProcessId" in _rescan and "EnumWindows" not in _rescan
+assert "matches(previous, exe)" in _rescan
+
+# Stage 1: watcher drains its pending stack-buffered read; overflow reloads.
+assert "CancelIoEx(directory, &ov)" in registry
+assert "transferred == 0" in registry
+
+# Stage 1: patch-forced Button kind skips the bitmap/icon style heuristic.
+_classifier_h = (root / "WndCompat/Tracker/WindowClassifier.h").read_text(encoding="utf-8")
+assert "bool fromPatch" in _classifier_h and "out.fromPatch = true" in registry
+assert win_event.count("BS_BITMAP | BS_ICON") == 2
+assert "classifyResult.fromPatch ||" in win_event and "fromPatch ||" in win_event
+
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 for token in ["DetourAttach", "MyBeginPaint", "MyGetDC", "MyExtTextOutW", "MyBitBlt",
               "GlassPatchTraceDrawThemeTextEx", "traceHead", "g_inRecord"]:

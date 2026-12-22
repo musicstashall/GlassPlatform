@@ -93,6 +93,8 @@ namespace WndCompat::GlassPatchRegistry
         std::string g_previewJsonUtf8;
         HANDLE g_sessionMapping = nullptr;
         GlassShared::GlassPatchSession* g_sessionView = nullptr;
+        ULONGLONG g_sessionOpenedTick = 0;
+        bool g_sessionTimerRunning = false;
 
         std::mutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
@@ -415,6 +417,33 @@ namespace WndCompat::GlassPatchRegistry
         // ── PatchSession (этап 2) ──────────────────────────────────────────────
         void BuildPreviewSnapshot(const GlassShared::GlassPatchDocument& doc,
                                   std::shared_ptr<const Snapshot>& out);
+        void EnsureSessionTimer();
+        void CloseSessionView();
+
+        // Таймер heartbeat PatchSession работает только при открытой сессии:
+        // стартует при первом открытии вида (или при оживлении командой
+        // студии), останавливается при закрытии сессии. Представление НЕ
+        // отменяем: горячий путь классификации может держать указатель.
+        void EnsureSessionTimer()
+        {
+            if (g_sessionTimerRunning)
+                return;
+            if (HWND control = WndCompat::GetControlWindow())
+            {
+                SetTimer(control, kGlassPatchSessionTimerId, 500, nullptr);
+                g_sessionTimerRunning = true;
+            }
+        }
+
+        void CloseSessionView()
+        {
+            g_sessionOpenedTick = 0;
+            if (!g_sessionTimerRunning)
+                return;
+            if (HWND control = WndCompat::GetControlWindow())
+                KillTimer(control, kGlassPatchSessionTimerId);
+            g_sessionTimerRunning = false;
+        }
 
         bool OpenSessionView()
         {
@@ -434,6 +463,8 @@ namespace WndCompat::GlassPatchRegistry
             }
             g_sessionMapping = mapping;
             g_sessionView = view;
+            g_sessionOpenedTick = GetTickCount64();
+            EnsureSessionTimer();
             return view->version == GlassShared::kGlassPatchSessionVersion;
         }
 
@@ -783,64 +814,47 @@ namespace WndCompat::GlassPatchRegistry
             return true;
         }
 
-        struct PidList
+        // Пересканировать нужно только СОБСТВЕННЫЙ процесс: реестр загружен в
+        // каждый процесс платформы, и watcher в каждом следит за каталогом
+        // Enabled — чужие процессы перезагрузятся и пересканируются сами.
+        // Сопоставление — по объединению снимков ДО и ПОСЛЕ загрузки: после
+        // удаления последнего патча exe не находится в новом снимке, но окна
+        // всё равно нужно пересканировать, чтобы снять старую классификацию.
+        void RescanMatchingProcesses(const Snapshot* previous)
         {
-            std::vector<DWORD> pids;
-            std::unordered_set<DWORD> seen;
-        };
+            const DWORD selfPid = GetCurrentProcessId();
+            std::wstring exe;
+            if (!ExeBaseLower(selfPid, exe))
+                return;
 
-        void RescanMatchingProcesses()
-        {
-            PidList list;
-            EnumWindows(
-                [](HWND hwnd, LPARAM lp) -> BOOL
+            auto matches = [](const Snapshot* snap, const std::wstring& exeLower) {
+                if (!snap)
+                    return false;
+                for (const auto& e : snap->entries)
                 {
-                    auto* out = reinterpret_cast<PidList*>(lp);
-                    DWORD pid = 0;
-                    GetWindowThreadProcessId(hwnd, &pid);
-                    if (!pid || out->seen.contains(pid))
-                        return TRUE;
-                    std::wstring exe;
-                    if (!ExeBaseLower(pid, exe))
-                        return TRUE;
+                    if (e.global || Ci(e.exeLower, exeLower))
+                        return true;
+                }
+                return false;
+            };
 
-                    auto snapshot = [&]()
-                    {
-                        std::lock_guard lock(g_snapshotMutex);
-                        return g_snapshot;
-                    }();
-                    if (!snapshot)
-                        return TRUE;
-                    bool match = false;
-                    for (const auto& e : snapshot->entries)
-                    {
-                        if (e.global || Ci(e.exeLower, exe))
-                        {
-                            match = true;
-                            break;
-                        }
-                    }
-                    if (match)
-                    {
-                        out->seen.insert(pid);
-                        out->pids.push_back(pid);
-                    }
-                    return TRUE;
-                },
-                reinterpret_cast<LPARAM>(&list));
-
-            for (const DWORD pid : list.pids)
+            std::shared_ptr<const Snapshot> current;
             {
-                BackdropPolicyRescan::WindowScanContext scan;
-                scan.pid = pid;
-                scan.scanTid = GetCurrentThreadId();
-                scan.mode = WinEventHook_GetMode();
-                scan.phase = L"glasspatch-reload";
-                BackdropPolicyRescan::RunProcessWindowScan(scan);
-                DebugLog(L"[WndCompat][GlassPatch] rescan pid=%u top=%u/%u child=%u/%u",
-                         pid, scan.stats.topDirect, scan.stats.topPosted,
-                         scan.stats.childDirect, scan.stats.childPosted);
+                std::lock_guard lock(g_snapshotMutex);
+                current = g_snapshot;
             }
+            if (!matches(previous, exe) && !matches(current.get(), exe))
+                return;
+
+            BackdropPolicyRescan::WindowScanContext scan;
+            scan.pid = selfPid;
+            scan.scanTid = GetCurrentThreadId();
+            scan.mode = WinEventHook_GetMode();
+            scan.phase = L"glasspatch-reload";
+            BackdropPolicyRescan::RunProcessWindowScan(scan);
+            DebugLog(L"[WndCompat][GlassPatch] rescan pid=%u top=%u/%u child=%u/%u",
+                     selfPid, scan.stats.topDirect, scan.stats.topPosted,
+                     scan.stats.childDirect, scan.stats.childPosted);
         }
 
         void WatcherMain()
@@ -885,7 +899,9 @@ namespace WndCompat::GlassPatchRegistry
                 }
                 ResetEvent(event);
 
-                bool relevant = false;
+                // transferred == 0 при успешном чтении — буфер уведомлений
+                // переполнился, часть изменений потеряна: перезагружаем всё.
+                bool relevant = transferred == 0;
                 for (DWORD offset = 0; offset < transferred;)
                 {
                     const auto* fni = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer + offset);
@@ -903,6 +919,11 @@ namespace WndCompat::GlassPatchRegistry
                         g_reloadQueued.store(false);
                 }
             }
+            // Буфер и ov лежат на стеке watcher-потока: дождаться завершения
+            // уже выданного чтения, иначе ядро запишет в освобождённый стек.
+            CancelIoEx(directory, &ov);
+            DWORD ignoredTransferred = 0;
+            (void)GetOverlappedResult(directory, &ov, &ignoredTransferred, TRUE);
             CloseHandle(event);
             CloseHandle(directory);
         }
@@ -935,8 +956,13 @@ namespace WndCompat::GlassPatchRegistry
 
     void ReloadFromDisk()
     {
+        std::shared_ptr<const Snapshot> previous;
+        {
+            std::lock_guard lock(g_snapshotMutex);
+            previous = g_snapshot;
+        }
         LoadNow();
-        RescanMatchingProcesses();
+        RescanMatchingProcesses(previous.get());
     }
 
     void HandleReloadMessage()
@@ -953,6 +979,7 @@ namespace WndCompat::GlassPatchRegistry
             return;
         if (!OpenSessionView())
             return;
+        EnsureSessionTimer(); // оживление сессии после таймаута heartbeat
         auto* session = g_sessionView;
         const DWORD command = session->command;
         bool ok = false;
@@ -991,24 +1018,20 @@ namespace WndCompat::GlassPatchRegistry
         auto* session = g_sessionView;
         if (!session)
             return;
-        HWND previewHwnd = nullptr;
-        {
-            std::lock_guard lock(g_previewMutex);
-            previewHwnd = g_previewHwnd;
-        }
-        if (session->traceEnabled == 0 && !previewHwnd)
-            return;
         const ULONGLONG heartbeat = session->heartbeatTick64;
-        if (heartbeat == 0)
+        const ULONGLONG lastSeen = heartbeat != 0 ? heartbeat : g_sessionOpenedTick;
+        if (lastSeen == 0)
             return;
         const ULONGLONG now = GetTickCount64();
-        if (now >= heartbeat &&
-            now - heartbeat > GlassShared::kGlassPatchSessionHeartbeatTimeoutMs)
-        {
-            // Студия молчит дольше таймаута: автооткат preview и трассы.
-            ClearPreview();
-            session->traceEnabled = 0;
-        }
+        if (now < lastSeen ||
+            now - lastSeen <= GlassShared::kGlassPatchSessionHeartbeatTimeoutMs)
+            return;
+        // Студия молчит дольше таймаута: откат preview/трассы и закрытие
+        // сессии (таймер останавливается; оживление — следующей командой
+        // студии через HandleSessionMessage).
+        ClearPreview();
+        session->traceEnabled = 0;
+        CloseSessionView();
     }
 
     void* EnsureSessionView() noexcept
@@ -1140,6 +1163,7 @@ namespace WndCompat::GlassPatchRegistry
         out.role = evaluated.role;
         out.kind = evaluated.kind;
         out.fromPreviewPatch = evaluated.temp;
+        out.fromPatch = true; // kind задан правилом патча (любым, не только temp)
         return true;
     }
 

@@ -219,8 +219,9 @@ namespace WndCompat
             {
                 DebugLog(L"[WndCompat][Core] Control window created: 0x%p",
                     g_controlWindow);
-                // Heartbeat PatchSession: автооткат студийного preview при тишине > 3 с.
-                SetTimer(g_controlWindow, kGlassPatchSessionTimerId, 500, nullptr);
+                // Heartbeat PatchSession запускается НЕ здесь, а при открытии
+                // сессии студии (GlassPatchRegistry::OpenSessionView): иначе
+                // таймер на 500 мс тикает в КАЖДОМ процессе платформы вечно.
             }
         }
     }
@@ -451,15 +452,19 @@ namespace WndCompat
 
         InstallGuiMessageHook(tid);
 
+        // Control-окно и снапшот патчей — ДО первого скана окон в
+        // WinEventHook_Initialize: иначе уже открытые окна классифицируются
+        // без загруженных патчей, а watcher постит WM_GLASS_PATCH_RELOAD
+        // в несуществующее окно.
+        Internal::EnsureControlWindow();
+        GlassPatchRegistry::Initialize();
+
         // mode передаётся в WinEventHook — там определяет поведение WinEventProc.
         // Всегда: иначе HandleWinEvent навешивает субклассы, а Shutdown early-return без Detach.
         if (!WinEventHook_Initialize(mode))
         {
             DebugLog(L"[WndCompat][ERROR] WinEventHook_Initialize failed");
         }
-
-        Internal::EnsureControlWindow();
-        GlassPatchRegistry::Initialize();
 
         DebugLog(L"[WndCompat][Core] Initialize: END");
     }
