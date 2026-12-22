@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "Tracker/BackdropPolicyRescan.h"
+#include "Tracker/ControlReattach.h"
 
 #include "Tracker/WindowClassifier.h"
 #include "Tracker/WindowClassUtils.h"
@@ -64,21 +65,14 @@ namespace
     void SendSyntheticCreateCrossThread(HWND hWnd, UINT msg) noexcept
     {
         WndCompat::EnsureGetMsgHookForHwnd(hWnd);
-        DWORD_PTR sendResult = 0;
-        const BOOL sent = SendMessageTimeoutW(
-            hWnd,
-            msg,
-            0,
-            0,
-            SMTO_ABORTIFHUNG,
-            1000,
-            &sendResult);
-        if (!sent)
+        // WH_GETMESSAGE sees only posted messages; SendMessageTimeoutW bypassed it.
+        if (!PostMessageW(hWnd, msg, 0, 0))
         {
             DebugLog(DBG_WARNING,
-                L"[WndCompat][Rescan] SendMessage synthetic create timeout/fail hwnd=0x%p msg=0x%X",
+                L"[WndCompat][Rescan] PostMessage synthetic create failed hwnd=0x%p msg=0x%X GLE=%u",
                 hWnd,
-                msg);
+                msg,
+                GetLastError());
         }
     }
 
@@ -166,8 +160,23 @@ namespace
             }
         }
 
-        if (GlassShared::GlassGetWindowKind(hChild) != GK::None)
+        if (const GK markedKind = GlassShared::GlassGetWindowKind(hChild); markedKind != GK::None)
         {
+            const auto [role, newKind] = WindowClassifier::Classify(hChild);
+            (void)role;
+            if (!WndCompat::MarkerMatchesKind(markedKind, newKind))
+            {
+                // Классификация изменилась (патч включён/выключен/сменён тип):
+                // отцепляем старый kind и повторяем CREATE на потоке-владельце.
+                WndCompat::EnsureGetMsgHookForHwnd(hChild);
+                if (!PostMessageW(hChild, WndCompat::WM_GLASS_REATTACH, 0, 0))
+                {
+                    DebugLog(DBG_WARNING,
+                        L"[WndCompat][Reattach] PostMessage failed hwnd=0x%p GLE=%u",
+                        hChild, GetLastError());
+                }
+                return;
+            }
             TryCatchUpMarkedControlAttach(hChild);
             return;
         }

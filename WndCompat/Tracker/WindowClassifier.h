@@ -108,6 +108,11 @@ enum class ControlKind
     /// Top-level проводник (GA_ROOT): CabinetWClass / ExploreWClass — отдельный root-субкласс.
     FileExplorerShellRoot,
     FileExplorerIslandContainer,    // SHELLDLL_DefView, ShellTabWindowClass — общая ветка для GDI-подготовки
+
+    // Принудительные виды popup из патча (role == Popup).
+    PopupMenu,                      // меню (#32768 и совместимые) → Menu_Attach
+    PopupTooltip,                   // подсказка → Tooltip_AttachIfNeeded
+    PopupGeneric,                   // прочий popup → Root_Attach (generic glass path)
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

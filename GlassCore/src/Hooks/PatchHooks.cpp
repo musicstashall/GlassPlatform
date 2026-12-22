@@ -1,0 +1,736 @@
+﻿#include "CorePch.h"
+
+#include <Hooks/PatchHooks.h>
+
+#include <GlassPatch.h>
+#include <DebugLog.h>
+#include <Module/ModuleHandler.h>
+#include <Hooks/RootGdiHooks.h>
+
+#include <algorithm>
+#include <array>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <bcrypt.h>
+#include <winver.h>
+#pragma comment(lib, "version.lib")
+#pragma comment(lib, "bcrypt.lib")
+
+namespace GlassCore::PatchHooks
+{
+    namespace
+    {
+        struct Version
+        {
+            std::array<DWORD, 4> p{ 0, 0, 0, 0 };
+            bool valid = false;
+        };
+
+        struct ProcessInfo
+        {
+            std::wstring exeLower;
+            std::wstring productLower;
+            Version version;
+            std::wstring sha256Lower;
+            bool shaAttempted = false;
+        };
+
+        struct RuleEntry
+        {
+            bool global = false;
+            bool temp = false;
+            std::wstring exeLower;
+            std::wstring arch;
+            std::wstring productLower;
+            Version versionMin;
+            Version versionMax;
+            std::wstring shaLower;
+
+            std::wstring clsLower;
+            bool prefix = false;
+            std::wstring parentLower;
+            bool hasPopup = false;
+            bool popup = false;
+            bool hasMask = false;
+            UINT mask = 0;
+
+            std::vector<GlassShared::GlassPatchHook> hooks;
+            std::wstring patchId;
+            size_t ruleIndex = 0;
+            int score = 0;
+        };
+
+        struct Snapshot
+        {
+            std::vector<RuleEntry> rules;
+            bool needsSha = false;
+        };
+
+        struct ActiveHook
+        {
+            size_t ohk = 0;
+            GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
+            GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
+        };
+
+        std::mutex g_snapshotMutex;
+        Snapshot g_snapshot;
+        bool g_loaded = false;
+        FILETIME g_dirWrite{};
+        ULONGLONG g_lastCheckTick = 0;
+
+        std::mutex g_infoMutex;
+        std::unordered_map<DWORD, ProcessInfo> g_info;
+
+        SRWLOCK g_activeLock = SRWLOCK_INIT;
+        std::unordered_map<HWND, std::vector<ActiveHook>> g_active; // под g_activeLock
+
+        bool Ci(std::wstring_view a, std::wstring_view b) noexcept
+        {
+            return a.size() == b.size() &&
+                   (a.empty() || _wcsnicmp(a.data(), b.data(), a.size()) == 0);
+        }
+
+        std::wstring Lower(std::wstring s)
+        {
+            for (auto& c : s)
+                c = static_cast<wchar_t>(towlower(c));
+            return s;
+        }
+
+        std::wstring Trim(std::wstring s)
+        {
+            while (!s.empty() && iswspace(s.front()))
+                s.erase(s.begin());
+            while (!s.empty() && iswspace(s.back()))
+                s.pop_back();
+            return s;
+        }
+
+        const wchar_t* ThisArch() noexcept
+        {
+#if defined(_WIN64)
+            return L"x64";
+#else
+            return L"x86";
+#endif
+        }
+
+        Version ParseVersion(const std::wstring& text)
+        {
+            Version out;
+            size_t start = 0;
+            for (size_t i = 0; i < 4 && start <= text.size(); ++i)
+            {
+                const size_t dot = text.find(L'.', start);
+                const std::wstring part =
+                    dot == std::wstring::npos ? text.substr(start) : text.substr(start, dot - start);
+                if (part.empty())
+                    return {};
+                wchar_t* end = nullptr;
+                const unsigned long value = wcstoul(part.c_str(), &end, 10);
+                if (!end || *end != L'\0' || value > 65535)
+                    return {};
+                out.p[i] = value;
+                out.valid = true;
+                if (dot == std::wstring::npos)
+                    break;
+                start = dot + 1;
+            }
+            return out;
+        }
+
+        int CompareVersion(const Version& a, const Version& b) noexcept
+        {
+            for (size_t i = 0; i < a.p.size(); ++i)
+            {
+                if (a.p[i] != b.p[i])
+                    return a.p[i] < b.p[i] ? -1 : 1;
+            }
+            return 0;
+        }
+
+        bool ProcessPath(DWORD pid, std::wstring& path)
+        {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!process)
+                return false;
+            wchar_t buffer[32768]{};
+            DWORD size = static_cast<DWORD>(std::size(buffer));
+            const BOOL ok = QueryFullProcessImageNameW(process, 0, buffer, &size);
+            CloseHandle(process);
+            if (!ok)
+                return false;
+            path.assign(buffer, size);
+            return !path.empty();
+        }
+
+        std::wstring BaseNameLower(const std::wstring& path)
+        {
+            const size_t slash = path.find_last_of(L"\\/");
+            return Lower(slash == std::wstring::npos ? path : path.substr(slash + 1));
+        }
+
+        std::wstring EntryExeLower()
+        {
+            wchar_t path[MAX_PATH * 4]{};
+            const DWORD n = GetModuleFileNameW(nullptr, path, _countof(path));
+            return n ? BaseNameLower(std::wstring(path, n)) : std::wstring();
+        }
+
+        void ReadVersion(const std::wstring& path, ProcessInfo& info)
+        {
+            DWORD dummy = 0;
+            const DWORD size = GetFileVersionInfoSizeW(path.c_str(), &dummy);
+            if (!size)
+                return;
+            std::vector<BYTE> data(size);
+            if (!GetFileVersionInfoW(path.c_str(), 0, size, data.data()))
+                return;
+            VS_FIXEDFILEINFO* ffi = nullptr;
+            UINT ffiSize = 0;
+            if (VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&ffi), &ffiSize) &&
+                ffi && ffiSize >= sizeof(VS_FIXEDFILEINFO))
+            {
+                info.version.p = {
+                    HIWORD(ffi->dwFileVersionMS), LOWORD(ffi->dwFileVersionMS),
+                    HIWORD(ffi->dwFileVersionLS), LOWORD(ffi->dwFileVersionLS),
+                };
+                info.version.valid = true;
+            }
+            struct Translation { WORD language; WORD codePage; };
+            Translation* tr = nullptr;
+            UINT trSize = 0;
+            if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation",
+                                reinterpret_cast<void**>(&tr), &trSize) ||
+                !tr || trSize < sizeof(Translation))
+                return;
+            wchar_t query[128]{};
+            swprintf_s(query, L"\\StringFileInfo\\%04x%04x\\ProductName", tr[0].language, tr[0].codePage);
+            wchar_t* product = nullptr;
+            UINT productSize = 0;
+            if (VerQueryValueW(data.data(), query, reinterpret_cast<void**>(&product), &productSize) &&
+                product && productSize > 0)
+                info.productLower = Lower(Trim(std::wstring(product)));
+        }
+
+        std::wstring FileSha256(const std::wstring& path)
+        {
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (file == INVALID_HANDLE_VALUE)
+                return {};
+            BCRYPT_ALG_HANDLE alg = nullptr;
+            BCRYPT_HASH_HANDLE hash = nullptr;
+            DWORD objectLen = 0, hashLen = 0, cb = 0;
+            bool ok = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+                      BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectLen),
+                                        sizeof(objectLen), &cb, 0) >= 0 &&
+                      BCryptGetProperty(alg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLen),
+                                        sizeof(hashLen), &cb, 0) >= 0 &&
+                      objectLen > 0 && hashLen == 32;
+            std::vector<BYTE> object(objectLen);
+            if (ok)
+                ok = BCryptCreateHash(alg, &hash, object.data(), objectLen, nullptr, 0, 0) >= 0;
+            std::vector<BYTE> buffer(64 * 1024);
+            while (ok)
+            {
+                DWORD read = 0;
+                if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) || read == 0)
+                    break;
+                ok = BCryptHashData(hash, buffer.data(), read, 0) >= 0;
+            }
+            BYTE digest[32]{};
+            if (ok)
+                ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0;
+            if (hash)
+                BCryptDestroyHash(hash);
+            if (alg)
+                BCryptCloseAlgorithmProvider(alg, 0);
+            CloseHandle(file);
+            if (!ok)
+                return {};
+            static constexpr wchar_t kHex[] = L"0123456789abcdef";
+            std::wstring result;
+            result.reserve(64);
+            for (const BYTE b : digest)
+            {
+                result.push_back(kHex[b >> 4]);
+                result.push_back(kHex[b & 0x0F]);
+            }
+            return result;
+        }
+
+        ProcessInfo LookupInfo(DWORD pid, bool needSha)
+        {
+            {
+                std::lock_guard lock(g_infoMutex);
+                const auto it = g_info.find(pid);
+                if (it != g_info.end() && (!needSha || it->second.shaAttempted))
+                    return it->second;
+            }
+            ProcessInfo info;
+            std::wstring path;
+            if (ProcessPath(pid, path))
+            {
+                info.exeLower = BaseNameLower(path);
+                ReadVersion(path, info);
+                if (needSha)
+                {
+                    info.sha256Lower = FileSha256(path);
+                    info.shaAttempted = true;
+                }
+            }
+            else if (needSha)
+            {
+                info.shaAttempted = true;
+            }
+            std::lock_guard lock(g_infoMutex);
+            if (g_info.size() > 2048)
+                g_info.clear();
+            auto& slot = g_info[pid];
+            if (slot.exeLower.empty() && !info.exeLower.empty())
+                slot = info;
+            else if (needSha && !slot.shaAttempted)
+            {
+                slot.sha256Lower = info.sha256Lower;
+                slot.shaAttempted = true;
+            }
+            return slot;
+        }
+
+        void AddRule(const GlassShared::GlassPatchDocument& doc, size_t ruleIndex, bool temp,
+                     RuleEntry& e)
+        {
+            const auto& rule = doc.rules[ruleIndex];
+            if (rule.hooks.empty())
+                return;
+            const bool global = doc.scope == GlassShared::GlassPatchScope::All;
+            e.global = global;
+            e.temp = temp;
+            e.exeLower = global ? L"" : Lower(doc.process.exe);
+            e.arch = Lower(doc.process.arch);
+            if (e.arch == L"any")
+                e.arch.clear();
+            e.productLower = Lower(doc.process.product);
+            e.versionMin = ParseVersion(doc.process.versionMin);
+            e.versionMax = ParseVersion(doc.process.versionMax);
+            e.shaLower = Lower(doc.process.sha256);
+            e.clsLower = Lower(rule.match.cls);
+            e.prefix = rule.match.classMatch == GlassShared::GlassPatchClassMatch::Prefix;
+            e.parentLower = Lower(rule.match.parentClass);
+            e.hasPopup = rule.match.hasPopup;
+            e.popup = rule.match.popup;
+            e.hasMask = rule.match.hasStyleMask;
+            e.mask = rule.match.styleMask;
+            e.hooks = rule.hooks;
+            e.patchId = doc.id;
+            e.ruleIndex = ruleIndex;
+            e.score = global ? 0 : 1000;
+            if (temp)
+                e.score += 300;
+            e.score += e.prefix ? 40 : 100;
+            if (!e.parentLower.empty()) e.score += 10;
+            if (e.hasPopup) e.score += 10;
+            if (e.hasMask) e.score += 5;
+            if (!e.arch.empty()) e.score += 2;
+            if (!e.productLower.empty()) e.score += 2;
+            if (e.versionMin.valid || e.versionMax.valid) e.score += 2;
+            if (!e.shaLower.empty()) e.score += 4;
+        }
+
+        void LoadFile(const std::wstring& path, bool temp, Snapshot& snapshot)
+        {
+            GlassShared::GlassPatchDocument doc;
+            std::wstring error;
+            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
+                return;
+#if defined(_WIN64)
+            const wchar_t* platformArch = L"x64";
+#else
+            const wchar_t* platformArch = L"x86";
+#endif
+            if (!Ci(doc.arch, platformArch))
+                return;
+            for (size_t i = 0; i < doc.rules.size(); ++i)
+            {
+                RuleEntry e;
+                AddRule(doc, i, temp, e);
+                if (e.hooks.empty())
+                    continue;
+                if (!e.global && !e.shaLower.empty())
+                    snapshot.needsSha = true;
+                snapshot.rules.push_back(std::move(e));
+            }
+        }
+
+        void RefreshSnapshotIfNeeded()
+        {
+            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
+            if (dir.empty())
+                return;
+            const ULONGLONG now = GetTickCount64();
+            if (g_loaded && now - g_lastCheckTick < 500)
+                return;
+            g_lastCheckTick = now;
+
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            FILETIME writeTime{};
+            if (GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &fad))
+                writeTime = fad.ftLastWriteTime;
+
+            const bool changed = !g_loaded ||
+                                 writeTime.dwLowDateTime != g_dirWrite.dwLowDateTime ||
+                                 writeTime.dwHighDateTime != g_dirWrite.dwHighDateTime;
+            if (!changed)
+                return;
+
+            Snapshot snapshot;
+            WIN32_FIND_DATAW fd{};
+            HANDLE find = FindFirstFileW((dir + L"\\*.glasspatch").c_str(), &fd);
+            if (find != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                        continue;
+                    const std::wstring name(fd.cFileName);
+                    const bool temp = name.size() > 5 && _wcsnicmp(name.c_str(), L"temp.", 5) == 0;
+                    LoadFile(dir + L"\\" + name, temp, snapshot);
+                } while (FindNextFileW(find, &fd));
+                FindClose(find);
+            }
+            {
+                std::lock_guard lock(g_snapshotMutex);
+                g_snapshot = std::move(snapshot);
+                g_dirWrite = writeTime;
+            }
+            {
+                std::lock_guard lock(g_infoMutex);
+                g_info.clear();
+            }
+            g_loaded = true;
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Patch][Hooks] loaded rules with hooks: %u (dir=%s)",
+                     static_cast<unsigned>(g_snapshot.rules.size()), dir.c_str());
+        }
+
+        bool Matches(const RuleEntry& e, const ProcessInfo& info, const wchar_t* arch,
+                     const std::wstring& rawClass, HWND hwnd)
+        {
+            if (!e.global)
+            {
+                if (!Ci(e.exeLower, info.exeLower))
+                    return false;
+                if (!e.arch.empty() && !Ci(e.arch, arch))
+                    return false;
+                if (!e.productLower.empty() && !Ci(e.productLower, info.productLower))
+                    return false;
+                if (e.versionMin.valid &&
+                    (!info.version.valid || CompareVersion(info.version, e.versionMin) < 0))
+                    return false;
+                if (e.versionMax.valid &&
+                    (!info.version.valid || CompareVersion(info.version, e.versionMax) > 0))
+                    return false;
+                if (!e.shaLower.empty() && !Ci(e.shaLower, info.sha256Lower))
+                    return false;
+            }
+            if (rawClass.size() < e.clsLower.size())
+                return false;
+            if (e.prefix)
+            {
+                if (_wcsnicmp(rawClass.c_str(), e.clsLower.c_str(), e.clsLower.size()) != 0)
+                    return false;
+            }
+            else if (!Ci(rawClass, e.clsLower))
+            {
+                return false;
+            }
+            if (!e.parentLower.empty())
+            {
+                HWND parent = GetParent(hwnd);
+                if (!parent)
+                    return false;
+                wchar_t pcls[128]{};
+                if (!GetClassNameW(parent, pcls, 128) || !Ci(e.parentLower, Lower(pcls)))
+                    return false;
+            }
+            if (e.hasPopup)
+            {
+                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                const bool popup = (style & WS_CHILD) == 0 && GetAncestor(hwnd, GA_ROOT) != hwnd;
+                if (popup != e.popup)
+                    return false;
+            }
+            if (e.hasMask)
+            {
+                const auto style = static_cast<UINT>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+                if ((style & e.mask) != e.mask)
+                    return false;
+            }
+            return true;
+        }
+
+        bool MapApi(std::wstring_view api, size_t& ohk, GlassShared::GlassPatchHookRole& role,
+                    bool& paint, bool& dc)
+        {
+            paint = true;
+            dc = true;
+            if (Ci(api, L"user32!FillRect"))
+            {
+                ohk = GlassCore::Root::OHK_FILLRECT;
+                role = GlassShared::GlassPatchHookRole::Background;
+                return true;
+            }
+            if (Ci(api, L"gdi32!PatBlt"))
+            {
+                ohk = GlassCore::Root::OHK_PATBLT;
+                role = GlassShared::GlassPatchHookRole::Background;
+                return true;
+            }
+            if (Ci(api, L"gdi32!ExtTextOutW"))
+            {
+                ohk = GlassCore::Root::OHK_EXTTEXTOUT;
+                role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            if (Ci(api, L"user32!DrawTextW"))
+            {
+                ohk = GlassCore::Root::OHK_DRAWTEXT;
+                role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            if (Ci(api, L"user32!DrawTextExW"))
+            {
+                ohk = GlassCore::Root::OHK_DRAWTEXTEX;
+                role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            if (Ci(api, L"gdi32!TextOutW"))
+            {
+                ohk = GlassCore::Root::OHK_TEXTOUT;
+                role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            if (Ci(api, L"uxtheme!DrawThemeTextEx"))
+            {
+                ohk = GlassCore::Root::OHK_DELPHI_DRAWTHEMETEXTEX;
+                role = GlassShared::GlassPatchHookRole::Text;
+                return true;
+            }
+            return false;
+        }
+
+        void* ResolveCallerModule(const GlassShared::GlassPatchCaller& caller)
+        {
+            if (caller.match != GlassShared::GlassPatchCallerMatch::Direct)
+                return nullptr;
+            if (Ci(caller.module, EntryExeLower()))
+                return GlassCore::ModuleHandler::g_entryPointModule;
+            HMODULE m = GetModuleHandleW(caller.module.c_str());
+            if (!m)
+                m = GetModuleHandleW((caller.module + L".dll").c_str());
+            return m;
+        }
+    }
+
+    bool ResolveHooks(HWND hwnd, std::vector<ResolvedHook>& out) noexcept
+    {
+        out.clear();
+        if (!hwnd || !IsWindow(hwnd))
+            return false;
+        try
+        {
+            RefreshSnapshotIfNeeded();
+            Snapshot snapshot;
+            {
+                std::lock_guard lock(g_snapshotMutex);
+                if (g_snapshot.rules.empty())
+                    return false;
+                snapshot = g_snapshot;
+            }
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (!pid)
+                return false;
+            wchar_t clsBuf[256]{};
+            if (!GetClassNameW(hwnd, clsBuf, 256))
+                return false;
+            const std::wstring rawClass = Lower(clsBuf);
+            const ProcessInfo info = LookupInfo(pid, snapshot.needsSha);
+            const wchar_t* arch = ThisArch();
+
+            int bestScore = -1;
+            bool ambiguous = false;
+            size_t bestIndex = 0;
+            for (size_t i = 0; i < snapshot.rules.size(); ++i)
+            {
+                const auto& e = snapshot.rules[i];
+                if (!Matches(e, info, arch, rawClass, hwnd))
+                    continue;
+                if (e.score > bestScore)
+                {
+                    bestScore = e.score;
+                    bestIndex = i;
+                    ambiguous = false;
+                }
+                else if (e.score == bestScore)
+                {
+                    const auto& b = snapshot.rules[bestIndex];
+                    if (!Ci(e.patchId, b.patchId) || e.ruleIndex != b.ruleIndex)
+                        ambiguous = true;
+                }
+            }
+            if (bestIndex >= snapshot.rules.size() || bestScore < 0 || ambiguous)
+                return false;
+
+            const RuleEntry& best = snapshot.rules[bestIndex];
+            bool anyUsed = false;
+            for (const auto& hook : best.hooks)
+            {
+                size_t ohk = 0;
+                GlassShared::GlassPatchHookRole role{};
+                bool paint = true, dc = true;
+                if (!MapApi(hook.api, ohk, role, paint, dc))
+                    continue;
+                if (role != hook.role)
+                    continue;
+                void* mod = ResolveCallerModule(hook.caller);
+                if (!mod)
+                {
+                    DebugLog(DBG_WARNING,
+                             L"[GlassCore][Patch][Hooks] caller module \"%s\" not loaded for api %s hwnd=0x%p",
+                             hook.caller.module.c_str(), hook.api.c_str(), hwnd);
+                    continue;
+                }
+                ResolvedHook rh;
+                rh.module = mod;
+                rh.ohk = ohk;
+                rh.paint = paint;
+                rh.dc = dc;
+                rh.role = role;
+                rh.mode = hook.mode;
+                rh.api = hook.api;
+                bool duplicate = false;
+                for (const auto& existing : out)
+                {
+                    if (existing.module == rh.module && existing.ohk == rh.ohk && existing.role == rh.role)
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate)
+                {
+                    out.push_back(std::move(rh));
+                    anyUsed = true;
+                }
+            }
+            if (anyUsed)
+            {
+                DebugLog(DBG_IMPORTANT,
+                         L"[GlassCore][Patch][Hooks] matched id=%s rule=%zu temp=%d hooks=%zu hwnd=0x%p class=%s",
+                         best.patchId.c_str(), best.ruleIndex, best.temp ? 1 : 0, out.size(), hwnd, clsBuf);
+            }
+            return anyUsed;
+        }
+        catch (...)
+        {
+            out.clear();
+            return false;
+        }
+    }
+
+    void RegisterActive(HWND hwnd, const std::vector<ResolvedHook>& hooks) noexcept
+    {
+        if (!hwnd)
+            return;
+        std::vector<ActiveHook> active;
+        active.reserve(hooks.size());
+        for (const auto& h : hooks)
+            active.push_back({ h.ohk, h.role, h.mode });
+        AcquireSRWLockExclusive(&g_activeLock);
+        g_active[hwnd] = std::move(active);
+        ReleaseSRWLockExclusive(&g_activeLock);
+    }
+
+    void UnregisterActive(HWND hwnd) noexcept
+    {
+        if (!hwnd)
+            return;
+        AcquireSRWLockExclusive(&g_activeLock);
+        g_active.erase(hwnd);
+        ReleaseSRWLockExclusive(&g_activeLock);
+    }
+
+    bool IsActive(HWND hwnd, size_t ohk) noexcept
+    {
+        if (!hwnd)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&g_activeLock);
+        const auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            for (const auto& h : it->second)
+            {
+                if (h.ohk == ohk)
+                {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&g_activeLock);
+        return found;
+    }
+
+    bool GetActiveMode(HWND hwnd, size_t ohk, GlassShared::GlassPatchBackgroundMode& mode) noexcept
+    {
+        if (!hwnd)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&g_activeLock);
+        const auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            for (const auto& h : it->second)
+            {
+                if (h.ohk == ohk)
+                {
+                    mode = h.mode;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&g_activeLock);
+        return found;
+    }
+
+    bool GetActiveBackgroundMode(HWND hwnd, GlassShared::GlassPatchBackgroundMode& mode) noexcept
+    {
+        if (!hwnd)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&g_activeLock);
+        const auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            for (const auto& h : it->second)
+            {
+                if (h.role == GlassShared::GlassPatchHookRole::Background)
+                {
+                    mode = h.mode;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&g_activeLock);
+        return found;
+    }
+}

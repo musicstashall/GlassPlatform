@@ -5,82 +5,128 @@
 #include <string_view>
 #include <vector>
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  GlassPatch — формат файлов патчей GlassUIStudio (*.glasspatch).
-//
-//  Декларативные данные для оверлея классификатора платформы: классификация
-//  нестандартных классов окон и записи о путях отрисовки. Исполняемого кода
-//  в патче нет; валидация значений выполняется по каталогам ниже.
-//
-//  Единый источник имён ControlKind/WindowRole для валидации: Studio пишет,
-//  WndCompat читает. При добавлении нового ControlKind в WindowClassifier.h
-//  добавить имя и сюда, и в маппинг PatchOverlay (WndCompat).
-// ─────────────────────────────────────────────────────────────────────────────
+// GlassPatch — декларативный формат *.glasspatch (glasspatch/1).
+// Патч содержит область действия (процесс или все процессы), классификацию
+// оконных классов и список поддерживаемых хуков отрисовки с вызывающим
+// модулем. Исполняемого кода, адресов и RVA в файле нет: допустимые API и
+// режимы задаёт каталог GlassPatchHookCatalog().
 namespace GlassShared
 {
-    // ── Условие совпадения (все присутствующие поля обязаны совпасть) ────────
+    enum class GlassPatchScope { Process, All };
+    enum class GlassPatchClassMatch { Exact, Prefix };
+    enum class GlassPatchCallerMatch { Direct, Stack };
+    enum class GlassPatchBackgroundMode { OpaqueBlack, AlphaBrush };
+    enum class GlassPatchHookRole { Background, Text };
+
+    struct GlassPatchHookSpec
+    {
+        std::wstring api;
+        GlassPatchHookRole role = GlassPatchHookRole::Background;
+        bool supportsOpaqueBlack = false;
+        bool supportsAlphaBrush = false;
+    };
+
+    [[nodiscard]] const std::vector<GlassPatchHookSpec>& GlassPatchHookCatalog();
+
+    struct GlassPatchProcess
+    {
+        std::wstring exe;
+        std::wstring arch;       // x64 | x86 | any
+        std::wstring product;
+        std::wstring versionMin; // 1..4 numeric components
+        std::wstring versionMax;
+        std::wstring sha256;     // optional 64 hex
+    };
+
+    struct GlassPatchCaller
+    {
+        std::wstring module;     // basename only, never a path
+        GlassPatchCallerMatch match = GlassPatchCallerMatch::Direct;
+        int maxDepth = 8;        // 1..32 for Stack
+    };
+
+    struct GlassPatchHook
+    {
+        std::wstring api;
+        GlassPatchHookRole role = GlassPatchHookRole::Background;
+        GlassPatchBackgroundMode mode = GlassPatchBackgroundMode::OpaqueBlack;
+        GlassPatchCaller caller;
+    };
+
     struct GlassPatchMatch
     {
-        // Имя класса непосредственного предка; пусто = без условия.
-        // Сравнение без учёта регистра (GetClassName родителя).
+        std::wstring cls;
+        GlassPatchClassMatch classMatch = GlassPatchClassMatch::Exact;
         std::wstring parentClass;
-
-        // (GetWindowLongPtr(GWL_STYLE) & styleMask) == styleMask; иначе условие выключено.
+        bool hasPopup = false;
+        bool popup = false;
         bool hasStyleMask = false;
         UINT styleMask = 0;
     };
 
     struct GlassPatchClassification
     {
-        std::wstring cls;   // Имя класса окна; сравнение без учёта регистра
-                            // (для WinForms допускается и сырое, и нормализованное «.Button»).
-        std::wstring role;  // WindowRole: Root|Popup|Control|Tray|Special|Ignored
-        std::wstring kind;  // ControlKind, см. GlassPatchKindNames()
-        GlassPatchMatch match;
+        std::wstring role;
+        std::wstring kind;
     };
 
-    struct GlassPatchDrawPath
+    struct GlassPatchRule
     {
-        std::wstring cls;      // Класс элемента
-        std::wstring kind;     // ControlKind (ссылка на classification)
-        std::wstring channel;  // Paint | DC | CompatDC
-        std::wstring profile;  // Именованный профиль каталога платформы
+        GlassPatchMatch match;
+        GlassPatchClassification classify;
+        std::vector<GlassPatchHook> hooks;
+        std::wstring origin = L"manual"; // auto | manual
+        bool verified = false;
     };
 
     struct GlassPatchDocument
     {
         int schema = 1;
-        std::wstring exe;   // Имя exe без пути; сравнение без учёта регистра
-        bool enabled = true;
-        std::vector<GlassPatchClassification> classification;
-        std::vector<GlassPatchDrawPath> drawPaths;
+        // Архитектура платформы, для которой предназначен патч: "x64" | "x86".
+        // Патчи x64 и x86 хранятся и загружаются раздельно.
+        std::wstring arch;
+        std::wstring id;
+        std::wstring name;
+        std::wstring description;
+        GlassPatchScope scope = GlassPatchScope::Process;
+        GlassPatchProcess process;
+        std::vector<GlassPatchRule> rules;
         std::wstring notes;
     };
 
-    // ── Каталоги значений ────────────────────────────────────────────────────
-    // Имена ControlKind (паритет WindowClassifier.h) и WindowRole.
-    [[nodiscard]] const std::vector<std::wstring>& GlassPatchKindNames();
+    // Справочники значений, совпадающие с WindowRole/ControlKind платформы.
     [[nodiscard]] const std::vector<std::wstring>& GlassPatchRoleNames();
-    [[nodiscard]] bool IsValidGlassPatchKind(std::wstring_view name);
+    [[nodiscard]] const std::vector<std::wstring>& GlassPatchKindNames();
     [[nodiscard]] bool IsValidGlassPatchRole(std::wstring_view name);
+    [[nodiscard]] bool IsValidGlassPatchKind(std::wstring_view name);
 
-    // Имена каналов отрисовки (паритет PaintDispatcher).
-    [[nodiscard]] bool IsValidGlassPatchChannel(std::wstring_view name);
-
-    // Разбор styleMask: «WS_CHILD», «0x40000000», «1073741824» (окна windows.h).
+    [[nodiscard]] const wchar_t* GlassPatchBackgroundModeName(GlassPatchBackgroundMode mode) noexcept;
+    [[nodiscard]] const wchar_t* GlassPatchCallerMatchName(GlassPatchCallerMatch match) noexcept;
+    [[nodiscard]] const wchar_t* GlassPatchScopeName(GlassPatchScope scope) noexcept;
+    [[nodiscard]] const wchar_t* GlassPatchClassMatchName(GlassPatchClassMatch match) noexcept;
+    [[nodiscard]] bool IsValidGlassPatchBackgroundMode(std::wstring_view name);
+    [[nodiscard]] bool IsValidGlassPatchCallerMatch(std::wstring_view name);
     [[nodiscard]] bool ParseGlassPatchStyleMask(std::wstring_view text, UINT& outMask);
 
-    // ── Каталог патчей ───────────────────────────────────────────────────────
-    // %LOCALAPPDATA%\GlassPlatform\Patches (создаёт каталог при отсутствии);
-    // пустая строка, если переменная окружения недоступна.
-    [[nodiscard]] std::wstring GlassPatchDirectory();
+    // Стандартный набор хуков для авто-режима; пусто — пресета для типа нет.
+    [[nodiscard]] std::vector<GlassPatchHook> DefaultGlassPatchHooks(
+        std::wstring_view kind, const std::wstring& callerModule);
 
-    // ── JSON (схема 1) ───────────────────────────────────────────────────────
-    // Минимальный парсер/сериализатор без сторонних зависимостей и исключений.
-    // Ошибка разбора → false + текст в error (может быть nullptr).
-    bool ParseGlassPatchJson(std::string_view utf8, GlassPatchDocument& out, std::wstring* error);
+    // Каталоги на диске.
+    [[nodiscard]] std::wstring GlassPatchEnabledDirectory(); // читает платформа
+    [[nodiscard]] std::wstring GlassPatchLocalDirectory();   // исходники пользователя
+    [[nodiscard]] std::wstring GlassPatchCacheDirectory();   // кэш GitHub-каталога
+
+    [[nodiscard]] bool ValidateGlassPatchDocument(
+        const GlassPatchDocument& doc, std::wstring* error = nullptr);
+    [[nodiscard]] bool ParseGlassPatchJson(
+        std::string_view utf8, GlassPatchDocument& out, std::wstring* error = nullptr);
     [[nodiscard]] std::string SerializeGlassPatchJson(const GlassPatchDocument& doc);
+    [[nodiscard]] bool LoadGlassPatchFile(
+        const wchar_t* path, GlassPatchDocument& out, std::wstring* error = nullptr);
+    [[nodiscard]] bool SaveGlassPatchFile(
+        const wchar_t* path, const GlassPatchDocument& doc, std::wstring* error = nullptr);
 
-    bool LoadGlassPatchFile(const wchar_t* path, GlassPatchDocument& out, std::wstring* error);
-    bool SaveGlassPatchFile(const wchar_t* path, const GlassPatchDocument& doc, std::wstring* error);
+    [[nodiscard]] bool GlassPatchMatchesProcessIdentity(
+        const GlassPatchDocument& doc, const std::wstring& exeBase, const std::wstring& arch);
 }

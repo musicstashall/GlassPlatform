@@ -87,10 +87,6 @@ namespace WndCompat
     // акрилового заголовка Win11 (caption NONE / blur / extend) после NCACTIVATE.
     inline constexpr UINT WM_GLASS_SWCA_TITLEBAR_REASSERT = WM_APP + 0x227;
 
-    // PostMessage → WndCompat ControlWndProc → PatchOverlay::HandleReloadMessage:
-    // перечитать *.glasspatch (GlassUIStudio) и rescan затронутых процессов.
-    inline constexpr UINT WM_GLASS_PATCH_RELOAD = WM_APP + 0x228;
-
     // PostMessage → RootSubclassProc → GlassCore SoftInvalidateTree (InvalidateRect chrome вне nested NCACTIVATE).
     inline constexpr UINT WM_GLASS_DEFER_THEMED_CHROME_INVALIDATE = WM_APP + 0x21D;
 
@@ -116,6 +112,10 @@ namespace WndCompat
     // PostMessage → GetMsgHookProc (поток-владелец) → Root_AttachDropDownNotify (узкий WM_COMMAND sink
     // для чужого диалога, только PopupOnly: CBN_DROPDOWN → ComboLBox_Attach). Не Root_Attach.
     inline constexpr UINT WM_GLASS_ATTACH_DROPDOWN_NOTIFY = WM_APP + 0x224;
+
+    // PostMessage → GetMsgHookProc (поток-владелец) → ControlReattach: снять прежний
+    // kind по маркеру и повторить synthetic create после смены классификации патчем.
+    inline constexpr UINT WM_GLASS_REATTACH = WM_APP + 0x226;
 
     // PostMessage → ControlWndProc: один process-wide OnRootDwmColorizationChanged (coalesce wave).
     inline constexpr UINT WM_GLASS_DWMCOLORIZATION_DISPATCH = WM_APP + 0x218;

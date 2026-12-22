@@ -1,60 +1,224 @@
 # Glass UI Studio
 
-Glass UI Studio is a standalone desktop utility for designing, inspecting, and
-saving `*.glasspatch` classification patches for the GlassPlatform compositor —
-a Windhawk-style workflow for windows that the classification stack does not
-handle.
+WinUI 3 desktop constructor for `*.glasspatch` files — declarative GlassPlatform
+patches that classify custom window classes and name drawing hooks. Patches are
+data, not code: a file stores a process scope, classification rules and supported
+hooks with the caller module.
 
-> Design overview: [docs/glass-ui-studio.md](../docs/glass-ui-studio.md).
+## Implemented
 
-## What it does
+- **WinUI 3 shell** (`GlassUIStudio.csproj`, .NET 9, Windows App SDK 2.1.3,
+  self-contained unpackaged output): patch library, one HWND tree and inspector.
+  Tree/list items use compiled `x:Bind` or plain `ToString()` content, not
+  WinUI runtime `{Binding}` templates.
+- **Window placement and registry settings** — Studio settings live in
+  `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio`: `UiLanguage` and
+  `MainWindowPlacement` (44-byte binary, same layout as GlassSettings).
+  First launch uses a compact 1180×720 window centered in the primary work
+  area; closing saves size/position (off-screen rectangles are ignored), and
+  the next launch restores it. Minimum window size is 1000×620.
+- **Localization** — MRT Core resources in `Strings/en-US/Resources.resw` and
+  `Strings/ru-RU/Resources.resw`, `StudioResources` with a language selector in
+  the top bar, persisted in
+  `HKCU\Software\StanislavKa\GlassPlatform\GlassUIStudio\UiLanguage`. Static UI,
+  kind/role labels, list states and Probe/status messages are localized;
+  `--l10n-check` verifies both bundles load.
+- **LogViewer logging** — `Services/StudioLog.cs` writes `[GlassUIStudio] ...`
+  records to `\\.\pipe\GlassPlatform.Log` using LogViewer's `LogLine` framing
+  (UTF-16, levels N/I/W/E/C). Startup, language changes, Probe state/lock, tree
+  builds, inspector choices, rule application, save, local/catalog operations
+  and errors are logged. Without LogViewer, records are dropped with a 2 s
+  reconnect backoff.
+- **Probe overlay** owned by a dedicated message thread:
+  - round non-activating HUD grip in the top-right corner; it never takes
+    foreground. Clicking it arms Probe, or returns from Interact to Aim;
+  - two modes. **Aim**: the cursor is replaced by the embedded reticle cursor,
+    the frame follows the HWND under the cursor, right-click passes through to
+    open the target's context menu, left-click locks the HWND and is suppressed,
+    `Esc` exits Probe. **Interact**: the normal cursor returns and all mouse
+    input goes to the target, so a ComboBox arrow, list, menu or tab can be
+    opened by the application's own input path. The HUD grip or
+    `Ctrl+Alt+Shift+P` switches back to Aim without changing foreground; the
+    opened popup stays open and can then be hovered and locked;
+  - the reticle cursor is an embedded `.cur` resource
+    (`Assets/probe-reticle.cur`) with a classic crosshair shape (centre gap,
+    precise dot, dark outline), materialized under the platform cache and
+    loaded with `LoadCursorFromFileW`. While Aim is active it replaces the
+    standard system cursors via `SetSystemCursor`; entering Interact, locking,
+    cancelling or disposing restores them with `SPI_SETCURSORS`. A hard kill
+    during Aim can leave the reticle cursor until the cursor scheme is reset;
+  - layered 32-bpp highlight frame with rounded border, glow and z-order
+    relative to the target root (topmost for topmost/popup/tooltip roots);
+  - low-level mouse hook exists only in Aim and suppresses only the lock click;
+    the keyboard hook intercepts `Esc` for the whole session and is removed on
+    exit. `WS_EX_NOACTIVATE` is not applied to the WinUI main window.
+- **HWND-only analysis** — the tree, hover, highlight and snapshot contain only
+  Win32 HWNDs. Classic menus are highlighted as the whole `#32768` window, with
+  no menu-item rectangles or virtual item nodes; XAML islands/other non-HWND
+  elements are not decomposed.
+- **One tree, no accumulation** — each target root replaces the tree; owned
+  popups are attached under their owner. Hovering expands the path. At lock time
+  the tree and element data (class, style, parent class, process, rect) are
+  captured as a snapshot, so a popup that closes when the user switches to the
+  studio can still be classified. Clicking a live HWND node highlights it;
+  clicking a destroyed snapshot HWND reports that it no longer exists.
+- **Inspector** — `WindowRole`/`ControlKind`, scope **this process / all
+  processes**, optional `parentClass` and `styleMask`. For a new element the
+  defaults match the platform fallback: `WS_CHILD` → `Control/Unknown`
+  (`WinEvent Unknown → Root_Attach`), popup → `Popup/Unknown`, top-level →
+  `Root/NativeTopLevelRoot`. The kind list puts localized container kinds first
+  (`GenericContainer`, `DelphiContainer`, `WinForms_Window`) but does not alias
+  every unclassified child to a container: `Unknown` remains a valid
+  container-like fallback. Hooks are selected only from a collected API trace:
+  each row is a `(API, caller module)` group with call count and a sample of
+  arguments; the user ticks the needed rows, chooses the background mode
+  (`opaqueBlack`/`alphaBrush`) and applies the rule. The hook catalog is limited
+  to APIs with a real IAT Root slot (`FillRect`, `PatBlt`, `ExtTextOutW`,
+  `DrawTextW`, `DrawTextExW`, `TextOutW`).
+- **Bitness isolation** — Studio x64 works only with x64 target processes and
+  injects only `GlassUIStudio.Probe.x64.dll`; Studio x86 works only with x86
+  targets and injects only `GlassUIStudio.Probe.x86.dll`. Probe hit-testing
+  rejects targets of the other architecture, and `ProbeTraceClient` refuses a
+  mismatched trace request. When the Aim cursor enters a window of the other
+  bitness, Studio shows a warning `InfoBar` in the main window, clears any
+  highlight, and replaces the cursor with the prohibition sign (`IDC_NO`);
+  the normal crosshair returns when the cursor leaves that target.
+- **Per-architecture patch storage and temp flow** — x64 and x86 patches are
+  stored/loaded separately: `Patches\Local\x64`, `Patches\Enabled\x64` and
+  `Patches\Local\x86`, `Patches\Enabled\x86`. Platform x64 scans only the x64
+  enabled folder, platform x86 only the x86 folder; loaders also re-check the
+  patch `arch` field. `Test (temp)` writes
+  `Enabled\<arch>\temp.<id>.glasspatch`, requests a target repaint and leaves
+  the decision to `Accept temp` (save to Local+Enabled, delete temp) or
+  `Discard temp` (delete temp only). Temp files outrank normal rules.
+- **Local library** — lists local, enabled and `temp.*` patches of the studio's
+  architecture; on startup the studio scans the library and opens the first
+  available patch for editing, including temp files awaiting Accept/Discard.
+- **GitHub catalog** — fetches `Resources/Patches/catalog.json` from the platform
+  repository, falls back to an offline cache, verifies downloaded files by size
+  and SHA-256, validates patch id/scope/arch, filters the catalog to the studio's
+  architecture, caches them and enables only on an explicit button press. The
+  platform never uses the network; the catalog in this repository is
+  intentionally empty until patches are published.
+- **Platform classifier** — `WndCompat/Tracker/GlassPatchRegistry.cpp` loads
+  enabled snapshots, matches process scope/arch/product/version/SHA-256 and
+  class/`parentClass`/`popup`/`styleMask`, resolves conflicts by specificity and
+  applies the classification in `WindowClassifier::Classify`. Patch application
+  runs above the ATL/WTL noise filter, so classes such as `WTL_PropertyGrid`
+  become patchable. Changes in the Enabled directory are hot-reloaded and
+  matching processes are rescanned.
+- **Probe agent (Detours)** — `GlassUIStudio.Probe/ProbeAgent.cpp` builds
+  `GlassUIStudio.Probe.x64.dll`; Studio injects it via `LoadLibraryW` remote
+  thread and talks over a per-PID named pipe. The agent installs Detours on
+  `BeginPaint/EndPaint/GetDC/ReleaseDC` (HDC→HWND context) and the six catalog
+  APIs, forces `RedrawWindow` for the target HWND, aggregates calls by API +
+  immediate caller module with count and sample arguments, then returns JSON.
+  Hooks stay installed but inactive outside a trace request; the agent
+  reconnects if Studio is reopened.
+- **GlassCore generic IAT patch hooks** — `GlassCore/src/Hooks/PatchHooks.cpp`
+  reads enabled patches including `temp.*` (temp has higher priority), matches
+  rules with non-empty `hooks` by HWND/process/class, resolves each selected API
+  to an existing Root `OHK_*` IAT slot and the caller module, and replaces the
+  class-derived `RootHookCache` for that HWND. `RootGdiHooks` uses the active
+  patch modes: `FillRect` supports `opaqueBlack` and `alphaBrush`, `PatBlt`
+  supports `opaqueBlack`; `ExtTextOutW`/`DrawTextW`/`DrawTextExW`/`TextOutW`
+  use the existing alpha-text path, and `ExtTextOutW` with `ETO_OPAQUE` applies
+  the active background mode after black clear. Rules with empty `hooks` leave
+  the built-in Root path untouched.
 
-- **Pick a target process** — a picker overlay selects any visible window and
-  loads its top-level window tree.
-- **Window tree with classification badges** — lazy expand per process, filter
-  box, amber (unclassified) / blue (patched) / grey (root container) badges.
-- **Details panel** — class, title, PID, parent class, style, bounds, and the
-  current patch verdict for the selected window.
-- **Highlight frame** — a click-transparent layered overlay around the selected
-  element in the target application (32-bpp DIB, GDI only, no GDI+), with an
-  amber/blue state color and an always-on-top option for occluded elements.
-- **Crosshair live pick** — Ctrl+Alt+P arms the crosshair; dragging the handle
-  shows the deepest element under the cursor, releasing selects the root window
-  in the tree without stealing focus from the target application.
-- **Classify dialog** — record role/kind plus optional `parentClass` and
-  `styleMask` conditions for the selected window.
-- **Patch document** — save the current classification set to
-  `%LOCALAPPDATA%\GlassPlatform\Patches\<app>.glasspatch`. The running platform
-  picks the file up through its directory watcher and rescans the affected
-  application automatically.
+## Patch model
 
-## Building
+```json
+{
+  "schema": "glasspatch/1",
+  "arch": "x64",
+  "id": "local.example.custom-button",
+  "name": "Example App — CustomButton",
+  "scope": "process",
+  "process": { "exe": "ExampleApp.exe", "arch": "x64" },
+  "rules": [{
+    "match": { "class": "XyzCustomButton", "match": "exact" },
+    "classify": { "role": "Control", "kind": "Button" },
+    "hooks": {
+      "background": [
+        { "api": "uxtheme!DrawThemeBackground", "mode": "opaqueBlack",
+          "caller": { "module": "ExampleApp.exe", "match": "direct" } }
+      ],
+      "text": [
+        { "api": "user32!DrawTextExW",
+          "caller": { "module": "ExampleApp.exe", "match": "direct" } }
+      ]
+    },
+    "origin": "manual",
+    "verified": false
+  }]
+}
+```
 
-Open `GlassProject.sln` in Visual Studio 2022 and build `GlassUIStudio`
-(x86 or x64). Dependencies: `GlassShared` (project reference) and
-`Microsoft.Windows.ImplementationLibrary` (NuGet, restored from
-`packages.config`).
+`arch` (`x64` or `x86`) is required; `process.arch`, if present, must match it.
+`scope: "all"` uses `"process": null`. Patches of the other architecture are
+ignored even if copied into the wrong folder. Only APIs, modes and fields from
+the built-in hook catalog are accepted (`GlassShared/include/GlassPatch.h` and
+`GlassUIStudio/Models/GlassPatchModels.cs`). Addresses, RVA, paths, scripts and
+unknown fields are rejected. `--validate <file.glasspatch>` validates without
+opening the UI.
 
-## Hotkeys
+## Not implemented yet
 
-| Key | Action |
-| --- | --- |
-| `Ctrl+Alt+T` | Pick target: floating crosshair widget (never steals focus) |
-| `Ctrl+Alt+P` | Arm the crosshair (live pick): click to select |
-| `Ctrl+Alt+D` | Classify the selected window |
-| `Esc` | Exit the current pick mode without dropping (registered while armed) |
-| `Ctrl+Alt+Esc` | Same as `Esc`, always registered |
-| `F1` | Help |
+- Trace collects only six IAT-backed APIs and immediate caller modules; there is
+  no stack capture, no per-call timeline, and APIs without a Root IAT slot
+  (for example `uxtheme!DrawThemeTextEx`) are not observed or selectable yet.
+- The manual API hook editor was removed; hooks come only from trace rows.
+  `verified` remains false until a manual acceptance flow is added.
+- The live trace/injection cycle, cursor replacement on a real desktop and the
+  architecture-warning flow still need interactive acceptance on Windows.
+- Probe agents are built for both x64 and x86 and placed next to the matching
+  Studio build. Injection into elevated targets requires an elevated Studio;
+  anti-cheat/protected processes will refuse it.
+- Trace only forces `RedrawWindow` of the selected HWND/root; a control that
+  paints only its children or needs a specific popup interaction may require
+  repeating the trace while that element is visible.
+- The GlassSetup product entry, MSI and `.glasspatch` file association are not
+  implemented. Patches themselves are never installed by MSI.
+- Probe focus behavior, the reticle cursor replacement, frame z-order and
+  multi-monitor DPI need a live Windows desktop acceptance run; the contract test
+  only validates the patch model and source structure.
 
-## Workflow
+## How to test a trace-built patch
 
-1. **Pick target…** — choose the application window to analyze.
-2. Select a window in the tree (or drop the crosshair on it).
-3. **Classify…** — record role/kind and optional match conditions.
-4. **Save patch** — write the `*.glasspatch` file.
-5. **Repaint…** — force a repaint of the target application (same
-   `WM_NCPAINT` force as the overlay auto-reload path).
+1. Use the Studio matching the target process bitness: x64 Studio for x64 apps,
+   x86 Studio for x86 apps. Build all x64 components and start GlassPlatform in
+   Full mode; start LogViewer.
+2. Start Studio, arm Probe (round HUD grip or `Ctrl+Alt+Shift+P`), hover the
+   target control and left-click to lock it. Right-click in Aim opens a target
+   context menu; for a ComboBox/list use `Ctrl+Alt+Shift+P` to enter Interact,
+   open the popup, then click the HUD grip or press the hotkey to return to Aim.
+   A wrong-bitness target shows the warning InfoBar and the prohibition cursor.
+3. In the inspector open **API trace (probe agent)**, press **Collect API trace**.
+   Studio injects `GlassUIStudio.Probe.<arch>.dll`, the agent forces a repaint
+   of the locked HWND and returns grouped calls (`API`, caller module, count,
+   sample arguments).
+4. Tick the needed rows (for example `gdi32!ExtTextOutW`, `user32!DrawTextW`,
+   `user32!FillRect`), choose `opaqueBlack` or `alphaBrush` for background
+   hooks, and press **Apply rule**.
+5. Press **Test (temp)**. Studio writes `Enabled\<arch>\temp.<id>.glasspatch`
+   and requests a repaint. Expected LogViewer lines:
+   `[GlassUIStudio] trace requested`, `probe trace response`,
+   `[WndCompat][GlassPatch] loaded ...`, `rescan ...`,
+   `[GlassCore][Patch][Hooks] loaded rules with hooks`,
+   `matched id=... temp=1`, `applied hwnd=... hooks=...`.
+6. If the result is wrong, change the ticked rows/mode, press **Apply rule** and
+   **Test (temp)** again. For a clean comparison restart the target app (hook
+   slots already added to a live window are not removed by a temp-file update).
+7. **Accept temp** saves Local+Enabled `<id>.glasspatch` and deletes the temp
+   file. **Discard temp** deletes only the temp file. Accepted snapshots can be
+   disabled by deleting `Enabled\<arch>\<id>.glasspatch`.
 
-The platform hot-reloads the patch: classification rules apply to subsequent
-window creation and rescans, unclassified windows receive standard glass
-through the normal attach/repaint pipeline.
+## Build and tests
+
+```powershell
+msbuild GlassUIStudio\GlassUIStudio.csproj /p:Configuration=Debug /p:Platform=x64 /restore
+python GlassSetup\tests\glass_patch_contract.py
+```
+
+Output: `Build\<Platform>\<Configuration>\GlassUIStudioUnpackaged\`.

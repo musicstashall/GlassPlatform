@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="App_Title" xml:space="preserve"><value>GlassUI Studio</value></data>
+  <data name="Language_Label" xml:space="preserve"><value>Language</value></data>
+  <data name="Top_NoTarget" xml:space="preserve"><value>No target</value></data>
+  <data name="Top_ShortcutHint" xml:space="preserve"><value>Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</value></data>
+  <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
+  <data name="Btn_CancelProbe" xml:space="preserve"><value>Cancel probe</value></data>
+  <data name="Btn_InteractMode" xml:space="preserve"><value>Interact mode</value></data>
+  <data name="Btn_AimMode" xml:space="preserve"><value>Aim mode</value></data>
+  <data name="Btn_SaveEnable" xml:space="preserve"><value>Save &amp; enable</value></data>
+  <data name="Btn_ApplyRule" xml:space="preserve"><value>Apply rule</value></data>
+  <data name="Btn_AutoPreview" xml:space="preserve"><value>Auto preview (standard path, temp)</value></data>
+  <data name="Inspector_Undo" xml:space="preserve"><value>Undo applied</value></data>
+  <data name="Inspector_Redo" xml:space="preserve"><value>Redo applied</value></data>
+  <data name="Status_AutoPreviewAppliedFormat" xml:space="preserve"><value>Auto preview applied via {0}. Standard path is active for this HWND; evaluate the target, then Accept temp or Discard temp.</value></data>
+  <data name="AutoVerdict_Worked" xml:space="preserve"><value>worked (heuristic: all traced groups are patchable)</value></data>
+  <data name="AutoVerdict_Partial" xml:space="preserve"><value>partially (some calls are outside the patch catalog)</value></data>
+  <data name="AutoVerdict_NotWorked" xml:space="preserve"><value>no patchable calls (likely GDI+/Direct2D/bitmap buffer)</value></data>
+  <data name="Status_AutoVerdictFormat" xml:space="preserve"><value>Auto verdict: {0} — trace groups {1}, patchable {2}, outside {3}.</value></data>
+  <data name="Btn_Repaint" xml:space="preserve"><value>Repaint target</value></data>
+  <data name="Btn_Highlight" xml:space="preserve"><value>Highlight in target</value></data>
+  <data name="Btn_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Refresh catalog</value></data>
+  <data name="Btn_DownloadEnable" xml:space="preserve"><value>Download &amp; enable</value></data>
+  <data name="Btn_Disable" xml:space="preserve"><value>Disable</value></data>
+  <data name="Btn_CancelProbeEsc" xml:space="preserve"><value>Cancel probe (Esc)</value></data>
+  <data name="Btn_TestTemp" xml:space="preserve"><value>Test (temp)</value></data>
+  <data name="Btn_AcceptTemp" xml:space="preserve"><value>Accept temp</value></data>
+  <data name="Btn_DiscardTemp" xml:space="preserve"><value>Discard temp</value></data>
+  <data name="PatchState_Temp" xml:space="preserve"><value>temp</value></data>
+  <data name="Status_TempSavedFormat" xml:space="preserve"><value>Temp patch saved: {0}. Target repaint requested; choose Accept temp or Discard temp.</value></data>
+  <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Temp patch accepted: saved to Local and Enabled, temp file removed ({0}).</value></data>
+  <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Temp patch discarded: {0} deleted.</value></data>
+  <data name="Status_NoTempPatch" xml:space="preserve"><value>No temp patch to accept or discard.</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>API trace (probe agent)</value></data>
+  <data name="Btn_Trace" xml:space="preserve"><value>Collect API trace</value></data>
+  <data name="Trace_Mode" xml:space="preserve"><value>Background mode</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND and press Collect API trace: the probe agent forces a repaint and records API calls with caller module and arguments.</value></data>
+  <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
+  <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s). Tick the hooks to include in the patch.</value></data>
+  <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>
+  <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
+  <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>
+  <data name="ArchWarningMessageFormat" xml:space="preserve"><value>Target {0} is {1}, but this Studio is {2}. Only {2} applications can be analyzed; the Probe cursor shows a prohibition sign.</value></data>
+  <data name="Trace_UnsupportedSuffix" xml:space="preserve"><value> · trace only, no IAT patch hook yet</value></data>
+  <data name="Probe_ReadyHotkey" xml:space="preserve"><value>Probe: ready · HUD or Ctrl+Alt+Shift+P</value></data>
+  <data name="Probe_ReadyHudOnly" xml:space="preserve"><value>Probe: ready · HUD only</value></data>
+  <data name="Probe_StateAim" xml:space="preserve"><value>Probe: Aim — LMB locks, RMB opens a menu</value></data>
+  <data name="Probe_StateInteract" xml:space="preserve"><value>Probe: Interact — normal cursor, clicks go to target</value></data>
+  <data name="Probe_StateLocked" xml:space="preserve"><value>Probe: locked — Esc exits</value></data>
+  <data name="Status_Ready" xml:space="preserve"><value>Ready. Arm Probe (HUD or Ctrl+Alt+Shift+P): the cursor becomes the reticle. Right-click opens a target menu, move over a control, left-click locks it, Esc cancels.</value></data>
+  <data name="Status_Aim" xml:space="preserve"><value>Aim: reticle cursor. Right-click opens the target menu; hover a control and left-click to lock. Ctrl+Alt+Shift+P switches to Interact (normal cursor, clicks go to target). Esc cancels.</value></data>
+  <data name="Status_Interact" xml:space="preserve"><value>Interact: normal cursor, clicks go to the target. Open a ComboBox/list/menu, then click the round HUD grip or press Ctrl+Alt+Shift+P to return to Aim. Esc cancels Probe.</value></data>
+  <data name="Status_LockedFormat" xml:space="preserve"><value>Locked {0}. The tree shows HWNDs only. Apply rule, then Save &amp; enable. Esc exits Probe.</value></data>
+  <data name="Status_ProbeExited" xml:space="preserve"><value>Probe exited. The tree and patch remain as a snapshot; click a live HWND node to highlight it.</value></data>
+  <data name="Status_ProbeErrorFormat" xml:space="preserve"><value>Probe error: {0}</value></data>
+  <data name="Status_NoRulesToSave" xml:space="preserve"><value>No rules to save. Lock a control and apply a rule first.</value></data>
+  <data name="Status_SaveFailedFormat" xml:space="preserve"><value>Save failed: {0}</value></data>
+  <data name="Status_SaveEnabledFormat" xml:space="preserve"><value>Saved and enabled. Local: {0}. The platform hot-reloads Enabled snapshots.</value></data>
+  <data name="Status_CannotLoadPatchFormat" xml:space="preserve"><value>Cannot load patch: {0}</value></data>
+  <data name="Status_LoadedLocalPatchFormat" xml:space="preserve"><value>Loaded local patch {0}. Probe a target control to edit its rules.</value></data>
+  <data name="Status_RuleAppliedFormat" xml:space="preserve"><value>Rule applied: {0} → {1}/{2}, {3} hook(s). Save &amp; enable to activate.</value></data>
+  <data name="Status_RuleRejectedFormat" xml:space="preserve"><value>Rule rejected: {0}</value></data>
+  <data name="Status_NeedLocked" xml:space="preserve"><value>Probe and lock a control first.</value></data>
+  <data name="Status_SelectRoleKind" xml:space="preserve"><value>Select a Window role and a Control kind.</value></data>
+  <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Style mask is invalid; use hex such as 0x10000000 or leave it empty.</value></data>
+  <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Repaint requested for {0}.</value></data>
+  <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
+  <data name="Tree_Title" xml:space="preserve"><value>Window tree</value></data>
+  <data name="Tree_Hint" xml:space="preserve"><value>HWND-only tree. Arm Probe, open menus/lists in Interact if needed, return to Aim and hover a control; one root replaces the previous tree.</value></data>
+  <data name="Tree_SummaryFormat" xml:space="preserve"><value>One tree · root {0} · {1} node(s). Click a node to highlight that element in the target.</value></data>
+  <data name="Tree_PathPlaceholder" xml:space="preserve"><value>root › … › element</value></data>
+  <data name="Hover_None" xml:space="preserve"><value>Hover: —</value></data>
+  <data name="Hover_Format" xml:space="preserve"><value>Hover: {0} · {1} · {2}</value></data>
+  <data name="Locked_Format" xml:space="preserve"><value>Locked: {0} · {1} · {2}</value></data>
+  <data name="Library_Title" xml:space="preserve"><value>Library</value></data>
+  <data name="Library_Local" xml:space="preserve"><value>Local</value></data>
+  <data name="Library_Catalog" xml:space="preserve"><value>Catalog</value></data>
+  <data name="Library_LocalCountFormat" xml:space="preserve"><value>{0} patch(es)</value></data>
+  <data name="Library_CatalogHint" xml:space="preserve"><value>Patches are published as .glasspatch files in Resources/Patches on GitHub. Download is verified by SHA-256; nothing is enabled until you press Enable.</value></data>
+  <data name="Catalog_Loading" xml:space="preserve"><value>Loading catalog from GitHub…</value></data>
+  <data name="Catalog_FetchErrorFormat" xml:space="preserve"><value>Catalog error: {0}</value></data>
+  <data name="Catalog_LoadedFormat" xml:space="preserve"><value>{0}: {1} patch(es). Download is verified by SHA-256; Enable is explicit.</value></data>
+  <data name="Catalog_Online" xml:space="preserve"><value>Catalog</value></data>
+  <data name="Catalog_OfflineCache" xml:space="preserve"><value>Offline cache</value></data>
+  <data name="Catalog_SelectFirst" xml:space="preserve"><value>Select a catalog patch first.</value></data>
+  <data name="Catalog_DownloadingFormat" xml:space="preserve"><value>Downloading and verifying {0}…</value></data>
+  <data name="Catalog_EnableFailedFormat" xml:space="preserve"><value>Enable failed: {0}</value></data>
+  <data name="Catalog_DisabledFormat" xml:space="preserve"><value>Disabled: {0} ({1})</value></data>
+  <data name="Catalog_DisableFailedFormat" xml:space="preserve"><value>Disable failed: {0}</value></data>
+  <data name="Catalog_Closed" xml:space="preserve"><value>Catalog closed. Enabled snapshots are picked up by the platform watcher.</value></data>
+  <data name="Inspector_Title" xml:space="preserve"><value>Inspector</value></data>
+  <data name="Inspector_NoElement" xml:space="preserve"><value>No element selected</value></data>
+  <data name="Inspector_SelectHint" xml:space="preserve"><value>Lock an element with Probe or click a tree node.</value></data>
+  <data name="Inspector_Classification" xml:space="preserve"><value>Classification</value></data>
+  <data name="Inspector_WindowRole" xml:space="preserve"><value>Window role</value></data>
+  <data name="Inspector_ControlKind" xml:space="preserve"><value>Control kind</value></data>
+  <data name="Inspector_ParentClassHeader" xml:space="preserve"><value>Parent class (optional match)</value></data>
+  <data name="Inspector_ParentClassPlaceholder" xml:space="preserve"><value>e.g. AfxWnd42u</value></data>
+  <data name="Inspector_StyleMaskHeader" xml:space="preserve"><value>Style mask (optional)</value></data>
+  <data name="Inspector_StyleMaskPlaceholder" xml:space="preserve"><value>0x10000000</value></data>
+  <data name="Inspector_ScopeHeader" xml:space="preserve"><value>Scope</value></data>
+  <data name="Inspector_ScopeAll" xml:space="preserve"><value>All processes</value></data>
+  <data name="Inspector_ScopeProcess" xml:space="preserve"><value>This process</value></data>
+  <data name="Inspector_ScopeHint" xml:space="preserve"><value>Global scope matches the class in every non-excluded process; the caller module in each hook is the main discriminator.</value></data>
+  <data name="Inspector_DrawingHooks" xml:space="preserve"><value>Drawing hooks</value></data>
+  <data name="Inspector_HookSetHeader" xml:space="preserve"><value>Hook set</value></data>
+  <data name="Inspector_HookSetAuto" xml:space="preserve"><value>Auto (standard preset)</value></data>
+  <data name="Inspector_HookSetManual" xml:space="preserve"><value>Manual</value></data>
+  <data name="Inspector_AutoHint" xml:space="preserve"><value>Auto writes the standard background and text hooks for the selected ControlKind into the patch. Kinds without a preset are saved as classification only.</value></data>
+  <data name="Inspector_ManualHint" xml:space="preserve"><value>Manual fixes the selected background/text API, mode and caller module. Calls from other modules pass through.</value></data>
+  <data name="Inspector_BackgroundHook" xml:space="preserve"><value>Background hook</value></data>
+  <data name="Inspector_TextHook" xml:space="preserve"><value>Text hook</value></data>
+  <data name="Inspector_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Inspector_Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="Inspector_CallerModule" xml:space="preserve"><value>Caller module</value></data>
+  <data name="Inspector_CallerPlaceholder" xml:space="preserve"><value>app.exe</value></data>
+  <data name="Inspector_BackgroundModeHint" xml:space="preserve"><value>opaqueBlack — opaque black base; alphaBrush — alpha brush for coloured elements. Caller is the module name whose call is intercepted.</value></data>
+  <data name="Inspector_Empty" xml:space="preserve"><value>No patch loaded. Probe a control to start.</value></data>
+  <data name="Inspector_ApplyNeedsLock" xml:space="preserve"><value>Lock a control with Probe to create a patch document.</value></data>
+  <data name="Inspector_LoadedOtherProcessFormat" xml:space="preserve"><value>Loaded patch {0} is for another process. Probe this application to edit it.</value></data>
+  <data name="Inspector_HooksNone" xml:space="preserve"><value>Hooks: none (classification only)</value></data>
+  <data name="Inspector_HooksPrefixAuto" xml:space="preserve"><value>Auto preset:</value></data>
+  <data name="Inspector_HooksPrefixManual" xml:space="preserve"><value>Manual:</value></data>
+  <data name="Inspector_HooksErrorFormat" xml:space="preserve"><value>Hooks: — {0}</value></data>
+  <data name="Inspector_PatchSummaryFormat" xml:space="preserve"><value>{0} · {1} rule(s) · {2} · {3}</value></data>
+  <data name="Inspector_SavedSummaryFormat" xml:space="preserve"><value>{0} · saved · enabled snapshot: {1}</value></data>
+  <data name="Inspector_AllProcesses" xml:space="preserve"><value>all processes</value></data>
+  <data name="Inspector_ProbeThisApp" xml:space="preserve"><value> · probe this application to edit rules</value></data>
+  <data name="Inspector_Unverified" xml:space="preserve"><value>unsaved, not verified</value></data>
+  <data name="Inspector_Verified" xml:space="preserve"><value>verified</value></data>
+  <data name="Inspector_NotVerified" xml:space="preserve"><value>not verified</value></data>
+  <data name="Element_MetaFormat" xml:space="preserve"><value>{0} · {1} · PID {2}</value></data>
+  <data name="Element_PopupSuffix" xml:space="preserve"><value> · popup</value></data>
+  <data name="Element_RectFormat" xml:space="preserve"><value>HWND {0} · [{1},{2} {3}×{4}]</value></data>
+  <data name="Error_CallerInvalid" xml:space="preserve"><value>Caller module is invalid (use a module basename such as app.exe).</value></data>
+  <data name="Error_AutoNoPresetFormat" xml:space="preserve"><value>Auto preset has no standard hooks for {0}. Switch to Manual and pick hooks.</value></data>
+  <data name="Error_BackgroundApiNotInCatalog" xml:space="preserve"><value>Background API is not in the hook catalog.</value></data>
+  <data name="Error_SelectBackgroundMode" xml:space="preserve"><value>Select a background mode.</value></data>
+  <data name="Error_BackgroundCallerInvalid" xml:space="preserve"><value>Background caller module is invalid.</value></data>
+  <data name="Error_TextApiNotInCatalog" xml:space="preserve"><value>Text API is not in the hook catalog.</value></data>
+  <data name="Error_TextCallerInvalid" xml:space="preserve"><value>Text caller module is invalid.</value></data>
+  <data name="PatchState_Enabled" xml:space="preserve"><value>enabled</value></data>
+  <data name="PatchState_Disabled" xml:space="preserve"><value>disabled</value></data>
+  <data name="PatchState_Cached" xml:space="preserve"><value>cached</value></data>
+  <data name="PatchState_NotDownloaded" xml:space="preserve"><value>not downloaded</value></data>
+  <data name="Scope_AllProcesses" xml:space="preserve"><value>all processes</value></data>
+  <data name="Scope_ThisProcess" xml:space="preserve"><value>this process</value></data>
+  <data name="Probe_FaultCreate" xml:space="preserve"><value>failed to create probe overlay windows</value></data>
+  <data name="Probe_FaultThreadFormat" xml:space="preserve"><value>probe thread failed: {0}</value></data>
+  <data name="Kind_ContainerGeneric" xml:space="preserve"><value>Container (generic) — GenericContainer</value></data>
+  <data name="Kind_ContainerDelphi" xml:space="preserve"><value>Container (Delphi/VCL) — DelphiContainer</value></data>
+  <data name="Kind_ContainerWinForms" xml:space="preserve"><value>Container (WinForms Form/Panel) — WinForms_Window</value></data>
+  <data name="Kind_Unknown" xml:space="preserve"><value>Unclassified — Unknown</value></data>
+  <data name="Kind_PopupMenu" xml:space="preserve"><value>Menu / popup — PopupMenu</value></data>
+  <data name="Kind_PopupTooltip" xml:space="preserve"><value>Tooltip — PopupTooltip</value></data>
+  <data name="Kind_PopupGeneric" xml:space="preserve"><value>Generic popup — PopupGeneric</value></data>
+  <data name="Role_Root" xml:space="preserve"><value>Root — top-level window</value></data>
+  <data name="Role_Popup" xml:space="preserve"><value>Popup — owned popup</value></data>
+  <data name="Role_Control" xml:space="preserve"><value>Control — child window</value></data>
+  <data name="Role_Tray" xml:space="preserve"><value>Tray — taskbar</value></data>
+  <data name="Role_Special" xml:space="preserve"><value>Special — dropdown popup</value></data>
+  <data name="Role_Ignored" xml:space="preserve"><value>Ignored — skip</value></data>
+  <data name="Profile_Label" xml:space="preserve"><value>Hook profile (GlassCore)</value></data>
+  <data name="Profile_None" xml:space="preserve"><value>— (built-in path / classification only)</value></data>
+  <data name="Profile_ContainerGdiEntry" xml:space="preserve"><value>Container GDI, entry module — container.gdi.entry</value></data>
+  <data name="Profile_ContainerGdiWindow" xml:space="preserve"><value>Container GDI, window module — container.gdi.window</value></data>
+  <data name="Inspector_ProfileHint" xml:space="preserve"><value>Profile replaces class-derived Root drawing hooks for the matched HWND in GlassCore. Leave it empty to keep the built-in path; API hooks below are used only without a profile.</value></data>
+  <data name="Inspector_HooksPrefixProfile" xml:space="preserve"><value>Profile:</value></data>
+  <data name="Status_RuleAppliedProfileFormat" xml:space="preserve"><value>Rule applied: {0} → {1}/{2}, profile {3}. Save &amp; enable to activate.</value></data>
+</root>

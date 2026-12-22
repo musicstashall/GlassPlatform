@@ -130,9 +130,16 @@ namespace GlassCore::ComboBoxControl
         // Только эти точные классы допускаются к открытию сессии из IAT EXE.
         [[nodiscard]] static bool IsNativeComboBoxClass(HWND hWnd) noexcept
         {
+            if (!hWnd)
+                return false;
+            // Patch-assigned kind is authoritative for custom class names.
+            const auto kind = GlassShared::GlassGetWindowKind(hWnd);
+            if (kind == GlassShared::GlassControlKind::ComboBox ||
+                kind == GlassShared::GlassControlKind::WinForms_ComboBox)
+                return true;
             wchar_t cls[64]{};
-            return hWnd && GetClassNameW(hWnd, cls, _countof(cls))
-                && (StrEq(cls, L"ComboBox") || StrEq(cls, L"ATL:COMBOBOX"));
+            return GetClassNameW(hWnd, cls, _countof(cls)) &&
+                (StrEq(cls, L"ComboBox") || StrEq(cls, L"ATL:COMBOBOX"));
         }
 
         // Имя caller-модуля без пути — узкая проверка своих сценариев (паритет ListView/ComboLBox).

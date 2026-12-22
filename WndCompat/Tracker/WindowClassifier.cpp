@@ -1,6 +1,6 @@
 #include "WndPch.h"
 #include "Tracker/WindowClassifier.h"
-#include "Tracker/PatchOverlay.h"
+#include "Tracker/GlassPatchRegistry.h"
 #include "Tracker/WindowClassUtils.h"
 #include <Controls/TCoolBarSubclass.h>
 #include <GlassDelphiPanel.h>
@@ -674,25 +674,26 @@ ClassifyResult WindowClassifier::Classify(HWND hwnd)
         && !Shared::ExplorerCompatHostPolicy::ShouldWndCompatHandleHostWindow(cls))
         return {};
 
+    // 1e. Включённые *.glasspatch: классификация нестандартных классов.
+    //     Стоит ВЫШЕ фильтра ATL/WTL-шума, чтобы патч мог классифицировать
+    //     WTL_PropertyGrid, Afx:* и ATL:* (hard-blocked и shell-исключения выше
+    //     не переопределяются).
+    {
+        ClassifyResult patched;
+        if (WndCompat::GlassPatchRegistry::TryClassify(hwnd, cls, patched))
+            return patched;
+    }
+
+    // 1f. ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
+    if (IsAtlWtlNoiseOrUnknown(cls))
+        return {};
+
     // 2. Tray
     if (IsTrayWindow(cls))
         return { WindowRole::Tray, ControlKind::ShellTray };
 
     // 2a. Поддерево Progman / Shell_TrayWnd (в т.ч. ListView рабочего стола)
     if (IsUnderShellDesktopOrTrayRoot(hwnd))
-        return {};
-
-    // 2b. Оверлей патчей GlassUIStudio (*.glasspatch): явная классификация
-    //     поверх эвристик. Только после всех safety-проверок (hard block,
-    //     DropDown/WinUI-host, Tray, поддерево рабочего стола).
-    {
-        ClassifyResult patched{};
-        if (WndCompat::PatchOverlay::TryClassify(hwnd, cls, patched))
-            return patched;
-    }
-
-    // 1b (перенесён после оверлея). ATL/WTL: нестабильные и неизвестные имена — Ignored (до 5.5 и без Root)
-    if (IsAtlWtlNoiseOrUnknown(cls))
         return {};
 
     // 3. Popup (меню, тултипы)

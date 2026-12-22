@@ -1,5 +1,6 @@
 #include "WndPch.h"
 #include "WinEventHandler.h"
+#include "ControlReattach.h"
 #include "Tracker/BackdropPolicyRescan.h"
 #include "Tracker/SubclassDiagPublish.h"
 
@@ -261,6 +262,11 @@ namespace
             {
                 WndHandler(nullptr, EVENT_OBJECT_CREATE, msg->hwnd,
                     OBJID_WINDOW, CHILDID_SELF, 0, 0);
+                msg->message = WM_NULL; // поглощаем — до WndProc не дойдёт
+            }
+            else if (msg && msg->message == WndCompat::WM_GLASS_REATTACH && IsWindow(msg->hwnd))
+            {
+                WndCompat::HandleOwnerThreadReattach(msg->hwnd);
                 msg->message = WM_NULL;
             }
             else if (msg && msg->message == WndCompat::WM_GLASS_ATTACH_IESERVER && IsWindow(msg->hwnd))
@@ -712,22 +718,35 @@ namespace
             {
                 // ── Popup (меню, тултипы) ─────────────────────────────────────
             case WindowRole::Popup:
-                if (Shared::MenuUtils::IsPopupMenu(hWnd))
+                // Принудительный вид из патча имеет приоритет над классом.
+                if (kind == ControlKind::PopupMenu ||
+                    (kind == ControlKind::Unknown && Shared::MenuUtils::IsPopupMenu(hWnd)))
                 {
-                    DebugLog(L"[WndCompat][WinEvent] Menu_Attach: hwnd=0x%p", hWnd);
+                    DebugLog(L"[WndCompat][WinEvent] Menu_Attach: hwnd=0x%p kind=%d", hWnd, static_cast<int>(kind));
                     WndCompat::Menu_Attach(hWnd);
+                }
+                else if (kind == ControlKind::PopupTooltip ||
+                         (kind == ControlKind::Unknown &&
+                          (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
+                           WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
+                           WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))))
+                {
+                    DebugLog(L"[WndCompat][WinEvent] Tooltip_AttachIfNeeded (forced/tooltip class): hwnd=0x%p kind=%d",
+                        hWnd, static_cast<int>(kind));
+                    WndCompat::Tooltip_AttachIfNeeded(hWnd);
+                }
+                else if (kind == ControlKind::PopupGeneric)
+                {
+                    if (WndCompat::GlassAttachGate::ShouldAttachGlassToHwnd(hWnd))
+                    {
+                        DebugLog(L"[WndCompat][WinEvent] PopupGeneric -> Root_Attach: hwnd=0x%p", hWnd);
+                        DispatchRootAttachToOwnerThread(hWnd);
+                    }
                 }
                 else if (WndCompat::IsWindowClass(hWnd, L"KbxLabelClass"))
                 {
                     DebugLog(L"[WndCompat][WinEvent] KbxLabel_Attach: hwnd=0x%p", hWnd);
                     WndCompat::KbxLabel_Attach(hWnd);
-                }
-                else if (WndCompat::IsWindowClass(hWnd, TOOLTIPS_CLASSW) ||
-                    WndCompat::IsWindowClass(hWnd, L"ATL:tooltips_class32") ||
-                    WndCompat::IsWindowClass(hWnd, L"MicrosoftWindowsTooltip"))
-                {
-                    DebugLog(L"[WndCompat][WinEvent] Tooltip_AttachIfNeeded (tooltips_class32 / MicrosoftWindowsTooltip): hwnd=0x%p", hWnd);
-                    WndCompat::Tooltip_AttachIfNeeded(hWnd);
                 }
                 else if (WndCompat::IsWindowClass(hWnd, L"THintWindow"))
                 {
