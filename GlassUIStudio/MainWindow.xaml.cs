@@ -831,6 +831,7 @@ public sealed partial class MainWindow : Window
         _whyAction = "";
         WhyText.Visibility = Visibility.Collapsed;
         WhyActionButton.Visibility = Visibility.Collapsed;
+        StartPlatformButton.Visibility = Visibility.Collapsed;
         _ = Task.Run(() =>
         {
             ProcessStateInfo? state = null;
@@ -870,6 +871,10 @@ public sealed partial class MainWindow : Window
                 button = T("Why_BtnEnableFull");
                 action = "enableFull";
             }
+            // Платформа могла быть просто не запущена: кнопка запуска её
+            // битности целевого процесса (механика LogViewer).
+            StartPlatformButton.Content = F("Btn_StartPlatformFormat", info.ProcessArch);
+            StartPlatformButton.Visibility = Visibility.Visible;
         }
         else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
         {
@@ -902,6 +907,7 @@ public sealed partial class MainWindow : Window
         {
             WhyText.Visibility = Visibility.Collapsed;
             WhyActionButton.Visibility = Visibility.Collapsed;
+            StartPlatformButton.Visibility = Visibility.Collapsed;
             return;
         }
         WhyText.Text = text;
@@ -917,6 +923,38 @@ public sealed partial class MainWindow : Window
         2u => T("Why_ModeFull"),
         _ => mode.ToString(CultureInfo.InvariantCulture),
     };
+
+    // Запуск платформы битности целевого процесса (rundll32, как в LogViewer),
+    // затем ожидание подключения к процессу и обновление «Почему не действует».
+    private async void StartPlatform_Click(object sender, RoutedEventArgs e)
+    {
+        var info = _selected;
+        if (info is null)
+            return;
+        StartPlatformButton.IsEnabled = false;
+        StatusText.Text = F("Platform_StartingFormat", info.ProcessArch);
+        StudioLog.Info($"platform launch requested arch={info.ProcessArch} pid={info.ProcessId}");
+        var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(info.ProcessArch, out _));
+        if (!started)
+        {
+            StatusText.Text = T("Platform_StartFailed");
+            StartPlatformButton.IsEnabled = true;
+            return;
+        }
+        var connected = false;
+        for (var i = 0; i < 40 && !connected; i++)
+        {
+            await Task.Delay(250);
+            connected = PlatformLauncher.HasControlWindow(info.ProcessId);
+        }
+        StudioLog.Info($"platform launch arch={info.ProcessArch} connected={connected}");
+        StatusText.Text = connected
+            ? F("Platform_ConnectedFormat", info.ExeName)
+            : F("Platform_StartedNotConnectedFormat", info.ExeName);
+        StartPlatformButton.IsEnabled = true;
+        if (connected)
+            RefreshWhyNot(info);
+    }
 
     private void WhyAction_Click(object sender, RoutedEventArgs e)
     {

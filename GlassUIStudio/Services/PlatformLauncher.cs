@@ -1,0 +1,131 @@
+using System.Diagnostics;
+using Microsoft.Win32;
+
+namespace GlassUIStudio.Services;
+
+// Запуск платформы GlassPlatform битности целевого процесса.
+// Механика — как в LogViewer (UiMainWindow_ImplPlatform.StartPlatform):
+// rundll32 "<GlassCompat.dll>",Main /start; остановка — сигналом задачи
+// (GlassShared::GlassPlatformTask::SignalPlatformStop), студии не нужна.
+public static class PlatformLauncher
+{
+    private static readonly IntPtr HWND_MESSAGE = new(-3);
+    private const string ControlClassName = "WndCompat.ControlWindow";
+    private const string InstallKeyPath = @"Software\GlassPlatform";
+
+    // GlassCompat.dll битности arch: рядом со студией (dev-выкладка
+    // Build\<arch>\Debug\GlassUIStudioUnpackaged\ -> родительский каталог)
+    // или в установленной платформе (InstallPathX64/InstallPathX86 — корни
+    // по битностям, GlassCompat.dll лежит прямо в корне битности).
+    public static string? ResolveCompatDll(string arch)
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new List<string>
+        {
+            Path.Combine(baseDir, "GlassCompat.dll"),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "GlassCompat.dll")),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "GlassCompat.dll")),
+        };
+        foreach (var rootDir in InstallRoots(arch))
+            candidates.Add(Path.Combine(rootDir, "GlassCompat.dll"));
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    private static List<string> InstallRoots(string arch)
+    {
+        var roots = new List<string>();
+        var values = arch == "x86"
+            ? new[] { "InstallPathX86", "InstallPath" }
+            : new[] { "InstallPathX64", "InstallPath" };
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        {
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+                using var key = baseKey.OpenSubKey(InstallKeyPath);
+                if (key is null)
+                    continue;
+                foreach (var name in values)
+                {
+                    if (key.GetValue(name) is string path && !string.IsNullOrWhiteSpace(path))
+                        roots.Add(path);
+                }
+            }
+        }
+        return roots;
+    }
+
+    // rundll32 битности arch: x86 целям нужен SysWOW64\rundll32.exe,
+    // даже если студия сама x64 (и наоборот — System32).
+    public static string? ResolveRundll32(string arch)
+    {
+        var windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (string.IsNullOrEmpty(windowsDir))
+            return null;
+        var candidates = arch == "x86"
+            ? new[]
+            {
+                Path.Combine(windowsDir, "SysWOW64", "rundll32.exe"),
+                Path.Combine(windowsDir, "System32", "rundll32.exe"),
+            }
+            : new[] { Path.Combine(windowsDir, "System32", "rundll32.exe") };
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    public static bool TryStartPlatform(string arch, out string? error)
+    {
+        error = null;
+        var dll = ResolveCompatDll(arch);
+        var rundll = ResolveRundll32(arch);
+        if (dll is null || rundll is null)
+        {
+            error = $"compat={(dll is null ? "missing" : dll)} rundll={(rundll is null ? "missing" : rundll)}";
+            StudioLog.Warn("platform launch unresolved: " + error);
+            return false;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = rundll,
+                Arguments = $"\"{dll}\",Main /start",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = Process.Start(psi);
+            StudioLog.Info($"platform launch arch={arch} rundll={rundll} dll={dll} started={proc is not null}");
+            return proc is not null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            StudioLog.Warn("platform launch failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    // Платформа подключена к процессу, если у него есть control-окно WndCompat.
+    public static bool HasControlWindow(uint pid)
+    {
+        var child = IntPtr.Zero;
+        while (true)
+        {
+            child = NativeMethods.FindWindowExW(HWND_MESSAGE, child, ControlClassName, null);
+            if (child == IntPtr.Zero)
+                return false;
+            NativeMethods.GetWindowThreadProcessId(child, out var ownerPid);
+            if (ownerPid == pid)
+                return true;
+        }
+    }
+}

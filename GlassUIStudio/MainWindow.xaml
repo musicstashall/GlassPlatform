@@ -225,6 +225,7 @@
                                 <!-- «Почему не действует»: строка причины + одно действие -->
                                 <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
                                 <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
+                                <Button x:Name="StartPlatformButton" HorizontalAlignment="Left" Click="StartPlatform_Click" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
 

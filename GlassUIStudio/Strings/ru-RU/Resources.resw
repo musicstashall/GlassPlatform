@@ -207,4 +207,19 @@
   <data name="Why_EnabledFullRestartFormat" xml:space="preserve"><value>Full включён для {0} в AttachList. Перезапустите приложение, чтобы платформа подключилась в Full.</value></data>
   <data name="Why_EnableFullFailedFormat" xml:space="preserve"><value>Не удалось записать AttachList для {0}: {1}</value></data>
   <data name="Why_ConflictShownFormat" xml:space="preserve"><value>Конфликтующий патч: {0} (выбран в библиотеке, если есть локально).</value></data>
+  <data name="Btn_StartPlatformFormat" xml:space="preserve">
+    <value>Запустить платформу ({0})</value>
+  </data>
+  <data name="Platform_StartingFormat" xml:space="preserve">
+    <value>Запуск платформы ({0})…</value>
+  </data>
+  <data name="Platform_StartFailed" xml:space="preserve">
+    <value>Не удалось запустить платформу: GlassCompat.dll не найден рядом со студией или в установленной платформе.</value>
+  </data>
+  <data name="Platform_ConnectedFormat" xml:space="preserve">
+    <value>Платформа запущена и подключена к процессу {0}. Нажмите «Авто-предпросмотр».</value>
+  </data>
+  <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
+    <value>Платформа запущена, но к процессу {0} пока не подключилась. Подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
+  </data>
 </root>

@@ -374,6 +374,9 @@ assert "PrintWindow" in native_cs and "ChildWindowFromPointEx" in native_cs
 assert "FILE_MAP_ALL_ACCESS = 0x000F001F" in native_cs  # биты SECTION_MAP_* не обнулять!
 assert "CaptureWindowBmp" in window_probe
 assert "ApplyInspectorWidth" in main_cs and "width < 1000" in main_cs
+launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")
+assert "GlassCompat.dll" in launcher_cs and "Main /start" in launcher_cs  # запуск платформы как в LogViewer
+assert "StartPlatformButton" in xaml and "HasControlWindow" in launcher_cs
 assert "ComputeNodeGlyphs" in main_cs and "RunTraceAsync" in main_cs
 # Паритет хардблок-списка студии с платформенным (RootBackdropPolicy kHardList).
 policy_cpp = (root / "GlassShared/src/RootBackdropPolicy.cpp").read_text(encoding="utf-8", errors="ignore")

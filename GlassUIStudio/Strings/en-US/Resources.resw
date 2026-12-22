@@ -207,4 +207,19 @@
   <data name="Why_EnabledFullRestartFormat" xml:space="preserve"><value>Full enabled for {0} in AttachList. Restart the application so the platform attaches in Full.</value></data>
   <data name="Why_EnableFullFailedFormat" xml:space="preserve"><value>Failed to write AttachList for {0}: {1}</value></data>
   <data name="Why_ConflictShownFormat" xml:space="preserve"><value>Conflicting patch: {0} (selected in the library if available locally).</value></data>
+  <data name="Btn_StartPlatformFormat" xml:space="preserve">
+    <value>Start platform ({0})</value>
+  </data>
+  <data name="Platform_StartingFormat" xml:space="preserve">
+    <value>Starting platform ({0})…</value>
+  </data>
+  <data name="Platform_StartFailed" xml:space="preserve">
+    <value>Failed to start the platform: GlassCompat.dll was not found next to the studio or in the installed platform.</value>
+  </data>
+  <data name="Platform_ConnectedFormat" xml:space="preserve">
+    <value>Platform started and attached to {0}. Click Auto Preview.</value>
+  </data>
+  <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
+    <value>Platform started but has not attached to {0} yet. Wait a few seconds and click Auto Preview again.</value>
+  </data>
 </root>
