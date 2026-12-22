@@ -254,13 +254,10 @@ opening the UI.
 - Probe focus behavior, the reticle cursor replacement, frame z-order and
   multi-monitor DPI need a live Windows desktop acceptance run; the contract test
   only validates the patch model and source structure.
-- TestTarget acceptance scenarios now ship as `GlassUIStudio/TestTarget`
-  (x86 and x64): subclassed Button, fully custom-drawn owner-draw control,
-  `Afx:*` class, own popup, controls on two UI threads, GDI+ painting and a
-  `WTL_PropertyGrid` emulator whose rows go through the traced APIs
-  (including `ETO_IGNORELANGUAGE` / `ETO_GLYPH_INDEX` rows). Run
-  `GlassUIStudio.TestTarget.exe --self-test` for a window-creation smoke test;
-  interactive Probe/PaintTrace acceptance stays a manual Windows checklist.
+- Acceptance scenarios run on the real target process under test (e.g.
+  Windows Style Builder); interactive Probe/PaintTrace acceptance is a manual
+  Windows checklist. The contract test covers the source level (detach
+  coverage, popup kinds, arch, no `profile`, process-state layout).
 
 ## Session trace diagnostics and alphaText conditions
 

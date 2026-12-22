@@ -123,8 +123,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GlassUIStudio", "GlassUIStu
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GlassUIStudio.Probe", "GlassUIStudio.Probe\GlassUIStudio.Probe.vcxproj", "{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GlassUIStudio.TestTarget", "GlassUIStudio\TestTarget\GlassUIStudio.TestTarget.vcxproj", "{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -136,29 +134,17 @@ Global
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|Any CPU.ActiveCfg = Debug|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|Any CPU.ActiveCfg = Debug|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|Any CPU.Build.0 = Debug|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|Any CPU.Build.0 = Debug|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x64.ActiveCfg = Debug|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|x64.ActiveCfg = Debug|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x64.Build.0 = Debug|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|x64.Build.0 = Debug|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x86.Build.0 = Debug|Win32
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|x86.Build.0 = Debug|Win32
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Debug|x86.ActiveCfg = Debug|Win32
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Debug|x86.ActiveCfg = Debug|Win32
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|Any CPU.ActiveCfg = Release|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|Any CPU.ActiveCfg = Release|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|Any CPU.Build.0 = Release|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|Any CPU.Build.0 = Release|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x64.ActiveCfg = Release|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|x64.ActiveCfg = Release|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x64.Build.0 = Release|x64
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|x64.Build.0 = Release|x64
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x86.Build.0 = Release|Win32
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|x86.Build.0 = Release|Win32
 		{7D7E2D2A-9C09-4B4D-9A7B-5F6C1E4A8B31}.Release|x86.ActiveCfg = Release|Win32
-		{EF003D91-8ABF-4A6C-83B3-88297F9AECF3}.Release|x86.ActiveCfg = Release|Win32
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|Any CPU.ActiveCfg = Debug|x64
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|Any CPU.Build.0 = Debug|x64
 		{2C6F1ACD-6C13-4A92-AD60-3852B1BDE19B}.Debug|x64.ActiveCfg = Debug|x64
