@@ -1336,7 +1336,7 @@ namespace GlassCore::Root
                 if ((fmt & cond.forbidFlag) != 0 ||
                     (fmt & cond.requireFlag) != cond.requireFlag)
                     return o(hdc, t, c, rc, fmt);
-                if (rc && (fmt & DT_OPAQUE) != 0)
+                if (rc && GetBkMode(hdc) == OPAQUE)
                 {
                     if (cond.opaqueFill == GlassShared::GlassPatchOpaqueFill::Blackness)
                         PatBlt(hdc, rc->left, rc->top, rc->right - rc->left,
@@ -1388,7 +1388,7 @@ namespace GlassCore::Root
                 if ((fmt & cond.forbidFlag) != 0 ||
                     (fmt & cond.requireFlag) != cond.requireFlag)
                     return o(hdc, t, c, rc, fmt, dtp);
-                if (rc && (fmt & DT_OPAQUE) != 0)
+                if (rc && GetBkMode(hdc) == OPAQUE)
                 {
                     if (cond.opaqueFill == GlassShared::GlassPatchOpaqueFill::Blackness)
                         PatBlt(hdc, rc->left, rc->top, rc->right - rc->left,
@@ -1588,11 +1588,9 @@ namespace GlassCore::Root
                 if (!s || c == 0)
                     return o(hdc, x, y, opt, lpr, s, c, dx);
 
+                // BWM WTL::WorkExtTextOutW: clip всегда из GetClipBox.
                 RECT clip{};
-                if (lpr)
-                    clip = *lpr;
-                else
-                    GetClipBox(hdc, &clip);
+                GetClipBox(hdc, &clip);
                 if (cond.opaqueFill == GlassShared::GlassPatchOpaqueFill::Blackness)
                 {
                     PatBlt(hdc, clip.left, clip.top, clip.right - clip.left,
@@ -1618,7 +1616,8 @@ namespace GlassCore::Root
                     if (len > 0)
                     {
                         drawText = glyphBuf;
-                        drawCount = static_cast<UINT>(len);
+                        // BWM передаёт исходный c — повторяем 1:1, но не дальше текста.
+                        drawCount = c < static_cast<UINT>(len) ? c : static_cast<UINT>(len);
                     }
                 }
 

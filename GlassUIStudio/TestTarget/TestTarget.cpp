@@ -7,7 +7,8 @@
 //   --paint-all       — как self-test + явный Invalidate по всем детям.
 // Собирается x86 и x64; битовость честно видна по имени окна/заголовку.
 #define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
+// WIN32_LEAN_AND_MEAN не определяем: он вырезает objbase/propidl, без которых
+// заголовки GDI+ (PROPID, byte) не компилируются (каскад C2059/C2061 в SDK).
 #include <windows.h>
 #include <windowsx.h>
 #include <uxtheme.h>
@@ -44,12 +45,14 @@ namespace
 
         RECT textRect = rc;
         textRect.top += 6;
-        // DrawTextW (с DT_OPAQUE — ветка заливки alphaText).
-        DrawTextW(dc, label, -1, &textRect, DT_LEFT | DT_TOP | DT_OPAQUE);
+        // DrawTextW при OPAQUE BkMode — ветка заливки alphaText (гейт GetBkMode).
+        SetBkMode(dc, OPAQUE);
+        DrawTextW(dc, label, -1, &textRect, DT_LEFT | DT_TOP);
         // DrawTextExW.
         RECT exRect = textRect;
         exRect.top += 18;
-        DrawTextExW(dc, L"DrawTextExW", -1, &exRect, DT_LEFT | DT_TOP, nullptr);
+        wchar_t exBuf[] = L"DrawTextExW"; // LPWSTR: DrawTextExW может писать в буфер
+        DrawTextExW(dc, exBuf, -1, &exRect, DT_LEFT | DT_TOP, nullptr);
         // ExtTextOutW: обычный, ETO_IGNORELANGUAGE (скип BWM), ETO_GLYPH_INDEX.
         ExtTextOutW(dc, rc.left + 4, rc.top + 36, 0, nullptr, L"ExtTextOutW", 11, nullptr);
         ExtTextOutW(dc, rc.left + 4, rc.top + 52, ETO_IGNORELANGUAGE, nullptr, L"ignored", 7, nullptr);
@@ -118,7 +121,8 @@ namespace
             {
                 RECT cell{ rc.left + 4, rc.top + 4 + i * 20, rc.left + 160, rc.top + 24 + i * 20 };
                 if (i == 0)
-                    ExtTextOutW(dc, cell.left, cell.top, 0, &cell, rows[i], -1, nullptr);
+                    ExtTextOutW(dc, cell.left, cell.top, 0, &cell, rows[i],
+                                static_cast<UINT>(wcslen(rows[i])), nullptr);
                 else
                     ExtTextOutW(dc, cell.left, cell.top, ETO_GLYPH_INDEX, &cell, L"\xF020", 1, nullptr);
             }

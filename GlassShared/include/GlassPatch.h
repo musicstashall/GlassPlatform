@@ -17,7 +17,7 @@ namespace GlassShared
     enum class GlassPatchCallerMatch { Direct, Stack };
     enum class GlassPatchBackgroundMode { OpaqueBlack, AlphaBrush };
     // Заливка фона перед alpha-текстом (BWM): BLACKNESS по clip-ректу либо
-    // кисть COLOR_HIGHLIGHT для DT_OPAQUE.
+    // кисть COLOR_HIGHLIGHT при OPAQUE-режиме DC.
     enum class GlassPatchOpaqueFill { None, Blackness, Highlight };
     enum class GlassPatchHookRole { Background, Text };
 
