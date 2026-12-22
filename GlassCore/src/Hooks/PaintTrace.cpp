@@ -294,6 +294,20 @@ namespace GlassCore::PaintTrace
         // перед возвратом, чтобы вызывающий мог выгрузить GlassCore, не
         // оставив исполняющийся код хуков в выгружаемом модуле.
         volatile LONG g_inHook = 0;
+        // Detours 4.0.1 НЕ дублирует HANDLE в DetourUpdateThread (хранение
+        // verbatim; Commit резюмирует по нашему значению). Хэндлы потоков НЕ
+        // закрываем до конца транзакции — иначе ResumeThread бьёт в мёртвый
+        // хэндл и потоки цели остаются подвешенными навсегда (лог Probe 87180,
+        // bodies=0; та же причина пустой сессионной трассы 13:13).
+        HANDLE g_updThreadHandles[512]{};
+        DWORD g_updThreadCount = 0;
+
+        void CloseUpdatedThreadHandles() noexcept
+        {
+            for (DWORD i = 0; i < g_updThreadCount; ++i)
+                CloseHandle(g_updThreadHandles[i]);
+            g_updThreadCount = 0;
+        }
 
         struct HookScope
         {
@@ -566,6 +580,7 @@ namespace GlassCore::PaintTrace
         // OpenThread/CloseHandle.
         bool UpdateAllThreads() noexcept
         {
+            CloseUpdatedThreadHandles();
             HookScope hookScope;
             const DWORD selfId = GetCurrentThreadId();
             const DWORD selfPid = GetCurrentProcessId();
@@ -599,6 +614,8 @@ namespace GlassCore::PaintTrace
                 HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
                 if (!thread)
                     continue; // поток уже завершился — обновлять некого
+                if (g_updThreadCount < static_cast<DWORD>(_countof(g_updThreadHandles)))
+                    g_updThreadHandles[g_updThreadCount++] = thread;
                 const LONG err = DetourUpdateThread(thread);
                 if (err != NO_ERROR)
                 {
@@ -611,7 +628,6 @@ namespace GlassCore::PaintTrace
                             threadIds[i], err);
                     }
                 }
-                CloseHandle(thread);
             }
             return ok;
         }
@@ -683,6 +699,7 @@ namespace GlassCore::PaintTrace
             if (!UpdateAllThreads())
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourUpdateThread(all) failed, transaction aborted");
                 return false;
             }
@@ -724,6 +741,7 @@ namespace GlassCore::PaintTrace
             if (failed)
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 for (bool& bit : g_attachedBits)
                     bit = false;
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] attach failed, transaction aborted");
@@ -732,11 +750,13 @@ namespace GlassCore::PaintTrace
             if (DetourTransactionCommit() != NO_ERROR)
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 for (bool& bit : g_attachedBits)
                     bit = false;
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionCommit failed");
                 return false;
             }
+            CloseUpdatedThreadHandles();
             {
                 int attachedCount = 0;
                 for (bool bit : g_attachedBits)
@@ -761,6 +781,7 @@ namespace GlassCore::PaintTrace
             if (!UpdateAllThreads())
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 InterlockedExchange(&g_installed, 1);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourUpdateThread(all) (detach) failed, transaction aborted");
                 return;
@@ -794,6 +815,7 @@ namespace GlassCore::PaintTrace
             if (!ok)
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 InterlockedExchange(&g_installed, 1);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] detach failed, transaction aborted");
                 return;
@@ -801,10 +823,12 @@ namespace GlassCore::PaintTrace
             if (DetourTransactionCommit() != NO_ERROR)
             {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
                 InterlockedExchange(&g_installed, 1);
                 DebugLog(DBG_WARNING, L"[GlassCore][PaintTrace] DetourTransactionCommit (detach) failed");
                 return;
             }
+            CloseUpdatedThreadHandles();
             for (bool& bit : g_attachedBits)
                 bit = false;
         }

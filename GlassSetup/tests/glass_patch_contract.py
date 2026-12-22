@@ -416,6 +416,13 @@ assert "g_detaching" in _agent_src and "pre-detach drain" in _agent_src
 assert "g_cntRecordFiltered" in _agent_src and "trace counters" in _agent_src
 assert "GlassUIStudio.Probe.dll" in _paint_trace_src and "attach refused (double-detour)" in _paint_trace_src
 
+# Лог 87180 (bodies=0, CPU 0%): Detours 4.0.1 хранит HANDLE из
+# DetourUpdateThread verbatim и резюмирует по нему в Commit. Закрытие хэндла
+# между Update и Commit оставляло все потоки цели подвешенными навсегда.
+for _src, _name in [(_agent_src, "agent"), (_paint_trace_src, "painttrace")]:
+    assert "g_updThreadHandles" in _src and "CloseUpdatedThreadHandles" in _src, _name
+assert "CloseHandle(thread)" not in _agent_src.split("bool UpdateAllThreads")[1].split("bool InstallHooks")[0]
+
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
 launcher_cs = (root / "GlassUIStudio/Services/PlatformLauncher.cs").read_text(encoding="utf-8")

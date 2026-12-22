@@ -79,6 +79,20 @@ namespace
     // исполняющегося потока (этап 4).
     volatile LONG g_inHook = 0;
     HMODULE g_module = nullptr;
+    // Detours 4.0.1 НЕ дублирует HANDLE в DetourUpdateThread: хранит значение
+    // как есть, а Commit делает ResumeThread по нему. Закрытие хэндла между
+    // Update и Commit => ResumeThread бьёт в мёртвый хэндл (ошибка молча
+    // игнорируется), потоки цели остаются подвешенными НАВСЕГДА (лог 87180:
+    // bodies=0, CPU 0%). Хэндлы живут в этом массиве до конца транзакции.
+    HANDLE g_updThreadHandles[512]{};
+    DWORD g_updThreadCount = 0;
+
+    void CloseUpdatedThreadHandles() noexcept
+    {
+        for (DWORD i = 0; i < g_updThreadCount; ++i)
+            CloseHandle(g_updThreadHandles[i]);
+        g_updThreadCount = 0;
+    }
     // Диагностика пустой трассы (дамп/лог 80740): входы в тела хуков,
     // прошедшие фильтр Record и отфильтрованные по владельцу DC.
     volatile LONG g_cntHookBodies = 0;
@@ -427,6 +441,7 @@ namespace
     // CRT-блокировки (потоки приостановлены) — только OpenThread/CloseHandle.
     bool UpdateAllThreads()
     {
+        CloseUpdatedThreadHandles(); // остатки прошлой транзакции (должна быть завершена)
         const DWORD selfId = GetCurrentThreadId();
         const DWORD selfPid = GetCurrentProcessId();
         DWORD threadIds[512]{};
@@ -459,9 +474,11 @@ namespace
             HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
             if (!thread)
                 continue; // поток уже завершился — обновлять некого
+            // Хэндл остаётся открытым до Commit/Abort (см. g_updThreadHandles).
+            if (g_updThreadCount < static_cast<DWORD>(std::size(g_updThreadHandles)))
+                g_updThreadHandles[g_updThreadCount++] = thread;
             if (DetourUpdateThread(thread) != NO_ERROR)
                 ok = false;
-            CloseHandle(thread);
         }
         AgentLog("update threads: suspended");
         return ok;
@@ -497,6 +514,7 @@ namespace
         if (!UpdateAllThreads())
         {
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
         HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -523,14 +541,17 @@ namespace
         if (!ok)
         {
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
         if (DetourTransactionCommit() != NO_ERROR)
         {
             AgentLog("install commit FAIL");
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
+        CloseUpdatedThreadHandles();
         AgentLog("install ok");
         return true;
     }
@@ -547,6 +568,7 @@ namespace
         {
             AgentLog("uninstall: update threads FAIL");
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
         AgentLog("uninstall: threads suspended, detaching");
@@ -570,6 +592,7 @@ namespace
         {
             AgentLog("uninstall: detach FAIL, aborting");
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
         AgentLog("uninstall: commit begin");
@@ -577,8 +600,10 @@ namespace
         {
             AgentLog("uninstall: commit FAIL, aborting");
             DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
             return false;
         }
+        CloseUpdatedThreadHandles();
         AgentLog("uninstall: commit ok");
         return true;
     }
