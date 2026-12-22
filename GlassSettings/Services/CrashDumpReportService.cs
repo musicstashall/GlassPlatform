@@ -230,6 +230,9 @@ public static partial class CrashDumpReportService
     public static bool IsWorkerCommandLine(string[] args) =>
         args.Any(a => string.Equals(a, WorkerArgFlag, StringComparison.OrdinalIgnoreCase));
 
+    public static bool IsSilentUpdateCheckCommandLine(string[] args) =>
+        args.Any(a => string.Equals(a, CheckUpdatesSilentArgFlag, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Тихая проверка обновлений, запускаемая хостом платформы по расписанию
     /// (<c>GlassSettings.exe --check-updates-silent</c>), с отправкой Windows-уведомлений.
