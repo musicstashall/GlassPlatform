@@ -751,7 +751,29 @@ public sealed partial class MainWindow : Window
         var path = Path.Combine(Path.GetTempPath(), "GlassUIStudio", before ? "before.bmp" : "after.bmp");
         _ = Task.Run(() =>
         {
-            if (!WindowProbe.CaptureWindowBmp(hwnd, path))
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
+                    $"{DateTime.UtcNow:HH:mm:ss.fff} capture begin before={before} hwnd=0x{hwnd.ToInt64():X}\n");
+            }
+            catch { }
+            bool captured;
+            try
+            {
+                captured = WindowProbe.CaptureWindowBmp(hwnd, path);
+            }
+            catch (Exception ex)
+            {
+                StudioLog.Warn($"capture failed: {ex.Message}");
+                return;
+            }
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
+                    $"{DateTime.UtcNow:HH:mm:ss.fff} capture done ok={captured} before={before}\n");
+            }
+            catch { }
+            if (!captured)
                 return;
             DispatcherQueue.TryEnqueue(() =>
             {

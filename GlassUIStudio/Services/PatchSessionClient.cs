@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,6 +49,22 @@ public sealed class PatchSessionClient : IDisposable
     private const string ControlClassName = "WndCompat.ControlWindow";
     private static readonly IntPtr HWND_MESSAGE = new(-3);
 
+    // Диагностика: синхронные записи шагов сессии в файл (последняя строка перед
+    // крашем указывает шаг). Убрать после локализации падения на Auto preview.
+    private static void Breadcrumb(string step)
+    {
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
+                $"{DateTime.UtcNow:HH:mm:ss.fff} [tid={Environment.CurrentManagedThreadId}] {step}\n");
+        }
+        catch
+        {
+            // диагностика не должна влиять на работу
+        }
+    }
+
     private static readonly string[] TraceApiNames =
     {
         "", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "ExtTextOutW", "DrawTextW",
@@ -67,7 +84,9 @@ public sealed class PatchSessionClient : IDisposable
     {
         _pid = targetPid;
         var name = $"Local\\GlassPlatform.PatchSession.{targetPid}";
+        Breadcrumb($"ctor pid={targetPid} begin");
         var (attributes, descriptor) = BuildSecurityAttributes();
+        Breadcrumb($"ctor security attrs=0x{attributes.ToInt64():X} desc=0x{descriptor.ToInt64():X}");
         try
         {
             _mapping = NativeMethods.CreateFileMappingW(
@@ -83,8 +102,10 @@ public sealed class PatchSessionClient : IDisposable
         if (_mapping == IntPtr.Zero)
             throw new InvalidOperationException(
                 $"CreateFileMapping(PatchSession,{targetPid}) failed: {Marshal.GetLastWin32Error()}");
+        Breadcrumb($"ctor mapping=0x{_mapping.ToInt64():X}");
         _view = NativeMethods.MapViewOfFile(_mapping, NativeMethods.FILE_MAP_ALL_ACCESS, 0, 0,
             (UIntPtr)SectionSize);
+        Breadcrumb($"ctor view=0x{_view.ToInt64():X}");
         if (_view == IntPtr.Zero)
         {
             NativeMethods.CloseHandle(_mapping);
@@ -111,13 +132,13 @@ public sealed class PatchSessionClient : IDisposable
                 return (IntPtr.Zero, IntPtr.Zero);
             try
             {
-                _ = GetTokenUser(token, IntPtr.Zero, 0, out var length); // ложь + размер — норма
+                _ = NativeMethods.GetTokenInformationBuffer(token, NativeMethods.TokenUser, IntPtr.Zero, 0, out var length);
                 if (length == 0)
                     return (IntPtr.Zero, IntPtr.Zero);
                 var buffer = Marshal.AllocHGlobal((int)length);
                 try
                 {
-                    if (!GetTokenUser(token, buffer, length, out _))
+                    if (!NativeMethods.GetTokenInformationBuffer(token, NativeMethods.TokenUser, buffer, length, out _))
                         return (IntPtr.Zero, IntPtr.Zero);
                     var sid = Marshal.ReadIntPtr(buffer);
                     if (sid == IntPtr.Zero ||
@@ -128,10 +149,17 @@ public sealed class PatchSessionClient : IDisposable
                         var sidText = Marshal.PtrToStringUni(sidString);
                         if (string.IsNullOrEmpty(sidText))
                             return (IntPtr.Zero, IntPtr.Zero);
-                        var sddl = $"D:P(A;;GA;;;{sidText})(A;;GA;;;AU)";
+                        // AppContainer: числовой SID S-1-15-2-1 (ALL APPLICATION PACKAGES),
+                        // без алиасов — конвертер обязан принять.
+                        var sddl = $"D:P(A;;GA;;;{sidText})(A;;GA;;;S-1-15-2-1)";
                         if (!NativeMethods.ConvertStringSecurityDescriptorToSecurityDescriptorW(
                                 sddl, 1, out descriptor, out _))
-                            return (IntPtr.Zero, descriptor);
+                        {
+                            // На неудаче значение descriptor не определено API:
+                            // никогда не отдавать его вызывающему (иначе LocalFree по мусору).
+                            descriptor = IntPtr.Zero;
+                            return (IntPtr.Zero, IntPtr.Zero);
+                        }
                     }
                     finally
                     {
@@ -160,13 +188,11 @@ public sealed class PatchSessionClient : IDisposable
         }
         catch
         {
-            return (IntPtr.Zero, descriptor);
+            if (descriptor != IntPtr.Zero)
+                NativeMethods.LocalFree(descriptor);
+            return (IntPtr.Zero, IntPtr.Zero);
         }
     }
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetTokenUser(IntPtr tokenHandle, IntPtr tokenInformation,
-        uint tokenInformationLength, out uint returnLength);
 
     public bool TryApplyPreview(IntPtr hwnd, GlassPatchDocument doc, out string error)
     {
@@ -183,6 +209,7 @@ public sealed class PatchSessionClient : IDisposable
             error = $"patch JSON is {json.Length} bytes (buffer {JsonBufferBytes})";
             return false;
         }
+        Breadcrumb($"apply: copy json {json.Length}B to view+{OffPatchJson}");
         Marshal.Copy(json, 0, IntPtr.Add(_view, OffPatchJson), json.Length);
         WriteInt64(OffTargetHwnd, hwnd.ToInt64());
         WriteInt32(OffPatchJsonBytes, json.Length);
@@ -263,6 +290,7 @@ public sealed class PatchSessionClient : IDisposable
         WriteInt32(OffStatus, (int)StatusIdle);
         WriteInt32(OffErrorCode, 0);
         WriteInt32(OffCommand, (int)command);
+        Breadcrumb($"send cmd={command} to 0x{control.ToInt64():X}");
         if (!NativeMethods.PostMessageW(control, WM_GLASS_PATCH_SESSION, IntPtr.Zero, IntPtr.Zero))
         {
             error = $"PostMessage(WM_GLASS_PATCH_SESSION) failed: {Marshal.GetLastWin32Error()}";

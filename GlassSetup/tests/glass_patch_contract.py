@@ -330,7 +330,7 @@ for token in [
     if token == "A;;GA;;;EU":
         continue
     assert token in session_cs, token
-assert "(A;;GA;;;AU)" in session_cs  # DACL: пользователь + AppContainer
+assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 
 assert "HandleSessionMessage" in registry and "ProcessSessionHeartbeat" in registry
 assert "g_previewHwnd == hwnd" in registry  # preview привязан к конкретному HWND

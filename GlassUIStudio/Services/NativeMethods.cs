@@ -354,6 +354,10 @@ public static class NativeMethods
     [DllImport("advapi32.dll", SetLastError = true)]
     public static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
 
+    [DllImport("advapi32.dll", SetLastError = true, EntryPoint = "GetTokenInformation")]
+    public static extern bool GetTokenInformationBuffer(IntPtr tokenHandle, int tokenInformationClass,
+        IntPtr tokenInformation, uint tokenInformationLength, out uint returnLength);
+
     [DllImport("advapi32.dll", SetLastError = true)]
     public static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass,
         ref TOKEN_ELEVATION tokenInformation, uint tokenInformationLength, out uint returnLength);
