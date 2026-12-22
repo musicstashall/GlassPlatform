@@ -310,9 +310,6 @@ public sealed partial class MainWindow : Window
             PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
-            BeforeAfterTitleText.Text = T("BeforeAfter_Title");
-            BeforeLabelText.Text = T("BeforeAfter_Before");
-            AfterLabelText.Text = T("BeforeAfter_After");
             UpdateScopeWords();
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
@@ -740,52 +737,6 @@ public sealed partial class MainWindow : Window
         SaveEnableButton.IsEnabled = _doc is not null && _doc.Rules.Count > 0;
         SaveTopButton.IsEnabled = SaveEnableButton.IsEnabled;
         UpdateTempButtons();
-        CaptureThumbAsync(before: true);
-    }
-
-    // Снимок окна для блока «До/После» в фоне; UI обновляется постфактум.
-    private void CaptureThumbAsync(bool before)
-    {
-        var info = _selected;
-        if (info is null)
-            return;
-        var hwnd = info.Hwnd;
-        var path = Path.Combine(Path.GetTempPath(), "GlassUIStudio", before ? "before.bmp" : "after.bmp");
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                File.AppendAllText(Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
-                    $"{DateTime.UtcNow:HH:mm:ss.fff} capture begin before={before} hwnd=0x{hwnd.ToInt64():X}\n");
-            }
-            catch { }
-            bool captured;
-            try
-            {
-                captured = WindowProbe.CaptureWindowBmp(hwnd, path);
-            }
-            catch (Exception ex)
-            {
-                StudioLog.Warn($"capture failed: {ex.Message}");
-                return;
-            }
-            try
-            {
-                File.AppendAllText(Path.Combine(Path.GetTempPath(), "GlassUIStudio-SessionDebug.log"),
-                    $"{DateTime.UtcNow:HH:mm:ss.fff} capture done ok={captured} before={before}\n");
-            }
-            catch { }
-            if (!captured)
-                return;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                var image = before ? BeforeImage : AfterImage;
-                image.Source = new BitmapImage
-                {
-                    UriSource = new Uri(path + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
-                };
-            });
-        });
     }
 
     private void UpdateTempButtons()
@@ -816,6 +767,8 @@ public sealed partial class MainWindow : Window
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
+        StartPlatformButton.Content = F("Btn_StartPlatformFormat", info.ProcessArch);
+        StartPlatformButton.Visibility = Visibility.Visible;
         RefreshWhyNot(info);
     }
 
@@ -831,7 +784,6 @@ public sealed partial class MainWindow : Window
         _whyAction = "";
         WhyText.Visibility = Visibility.Collapsed;
         WhyActionButton.Visibility = Visibility.Collapsed;
-        StartPlatformButton.Visibility = Visibility.Collapsed;
         _ = Task.Run(() =>
         {
             ProcessStateInfo? state = null;
@@ -871,10 +823,6 @@ public sealed partial class MainWindow : Window
                 button = T("Why_BtnEnableFull");
                 action = "enableFull";
             }
-            // Платформа могла быть просто не запущена: кнопка запуска её
-            // битности целевого процесса (механика LogViewer).
-            StartPlatformButton.Content = F("Btn_StartPlatformFormat", info.ProcessArch);
-            StartPlatformButton.Visibility = Visibility.Visible;
         }
         else if (state.Has(ProcessStateInfo.FlagClassHardBlocked))
         {
@@ -907,7 +855,6 @@ public sealed partial class MainWindow : Window
         {
             WhyText.Visibility = Visibility.Collapsed;
             WhyActionButton.Visibility = Visibility.Collapsed;
-            StartPlatformButton.Visibility = Visibility.Collapsed;
             return;
         }
         WhyText.Text = text;
@@ -1495,7 +1442,6 @@ public sealed partial class MainWindow : Window
             }
         }
         _previewSucceeded = true;
-        CaptureThumbAsync(before: false);
     }
 
     private void CaptureUndo()
@@ -1699,7 +1645,6 @@ public sealed partial class MainWindow : Window
         RefreshLocalLibrary();
         UpdateTempButtons();
         _previewSucceeded = true;
-        CaptureThumbAsync(before: false);
     }
 
     private async void AcceptTemp_Click(object sender, RoutedEventArgs e)
@@ -1759,7 +1704,6 @@ public sealed partial class MainWindow : Window
                 StatusText.Text = T("Status_SessionPreviewCleared");
                 StudioLog.Info("session preview cleared via Discard temp");
                 UpdateTempButtons();
-                CaptureThumbAsync(before: false);
                 return;
             }
             StatusText.Text = T("Status_NoTempPatch");
@@ -1775,7 +1719,6 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"temp patch discarded id={_doc.Id} path={path}");
         RefreshLocalLibrary();
         UpdateTempButtons();
-        CaptureThumbAsync(before: false);
     }
 
     private void Repaint_Click(object sender, RoutedEventArgs e)

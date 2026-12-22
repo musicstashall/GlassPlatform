@@ -230,30 +230,6 @@
                         </Border>
 
                         <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="6">
-                                <TextBlock x:Name="BeforeAfterTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock x:Name="BeforeLabelText" Style="{StaticResource HintStyle}" />
-                                        <Border Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6" MinHeight="80">
-                                            <Image x:Name="BeforeImage" Stretch="Uniform" MaxHeight="150" />
-                                        </Border>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock x:Name="AfterLabelText" Style="{StaticResource HintStyle}" />
-                                        <Border Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6" MinHeight="80">
-                                            <Image x:Name="AfterImage" Stretch="Uniform" MaxHeight="150" />
-                                        </Border>
-                                    </StackPanel>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ClassificationTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <Grid ColumnSpacing="10" RowSpacing="8">
@@ -281,6 +257,21 @@
                                 <TextBlock x:Name="ScopeHintText" Style="{StaticResource HintStyle}" />
                             </StackPanel>
                         </Border>
+
+                        <Button x:Name="AutoPreviewButton" HorizontalAlignment="Stretch"
+                                Click="AutoPreview_Click" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="TestTempButton" Click="TestTemp_Click" />
+                            <Button x:Name="AcceptTempButton" Click="AcceptTemp_Click" />
+                            <Button x:Name="DiscardTempButton" Click="DiscardTemp_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ApplyRuleButton" Click="ApplyRule_Click" />
+                            <Button x:Name="SaveEnableButton" Style="{StaticResource AccentButtonStyle}"
+                                    Click="SaveEnable_Click" />
+                            <Button x:Name="UndoButton" Content="&#x21B6;" Click="Undo_Click" />
+                            <Button x:Name="RedoButton" Content="&#x21B7;" Click="Redo_Click" />
+                        </StackPanel>
 
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
@@ -315,22 +306,6 @@
                             </StackPanel>
                         </Border>
 
-                        <Button x:Name="AutoPreviewButton" HorizontalAlignment="Stretch"
-                                Click="AutoPreview_Click" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="UndoButton" Content="&#x21B6;" Click="Undo_Click" />
-                            <Button x:Name="RedoButton" Content="&#x21B7;" Click="Redo_Click" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="ApplyRuleButton" Click="ApplyRule_Click" />
-                            <Button x:Name="SaveEnableButton" Style="{StaticResource AccentButtonStyle}"
-                                    Click="SaveEnable_Click" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="TestTempButton" Click="TestTemp_Click" />
-                            <Button x:Name="AcceptTempButton" Click="AcceptTemp_Click" />
-                            <Button x:Name="DiscardTempButton" Click="DiscardTemp_Click" />
-                        </StackPanel>
                         <TextBlock x:Name="PatchSummaryText" Style="{StaticResource HintStyle}" />
                     </StackPanel>
                 </ScrollViewer>
