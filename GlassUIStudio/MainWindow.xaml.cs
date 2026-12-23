@@ -183,7 +183,7 @@ public sealed partial class MainWindow : Window
             appWindow.Closing += OnAppWindowClosing;
             try
             {
-                _windowHandle = Microsoft.UI.Win32Interop.GetWindowHandle(appWindow.Id);
+                _windowHandle = Microsoft.UI.Win32Interop.GetWindowFromWindowId(appWindow.Id);
                 _cursorSubclassInstance = this;
                 if (SetWindowSubclass(_windowHandle, SplitterSubclassProc, (UIntPtr)1, UIntPtr.Zero))
                     StudioLog.Info("splitter cursor subclass installed");
