@@ -20,6 +20,7 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_QUIT = 0x8000 + 4;
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
+    private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -296,6 +297,10 @@ public sealed class ProbeService : IDisposable
                 _hidden = IntPtr.Zero;
                 NativeMethods.PostQuitMessage(0);
                 return IntPtr.Zero;
+            case WM_PROBE_POLL:
+                if (_state == ProbeState.Aim)
+                    PollArmed();
+                return IntPtr.Zero;
             case WM_PROBE_LOCK_AT:
                 if (_state == ProbeState.Aim)
                 {
@@ -363,7 +368,9 @@ public sealed class ProbeService : IDisposable
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
         ApplyProbeCursor();
-        NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
+        var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        StudioLog.Info($"poll timer armed id=0x{timerId.ToUInt64():X}");
         PollArmed();
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
@@ -416,7 +423,9 @@ public sealed class ProbeService : IDisposable
             NativeMethods.ShowWindow(_hud, NativeMethods.SW_HIDE);
         InstallHooks();
         ApplyProbeCursor();
-        NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        _lastHookPollPoint = new NativeMethods.POINT { X = int.MinValue, Y = int.MinValue };
+        var timerId = NativeMethods.SetTimer(_hidden, PollTimerId, 35, IntPtr.Zero);
+        StudioLog.Info($"poll timer armed id=0x{timerId.ToUInt64():X}");
         PollArmed();
         PostToUi(() => StateChanged?.Invoke(ProbeState.Aim));
     }
@@ -525,6 +534,11 @@ public sealed class ProbeService : IDisposable
             return;
         if (!NativeMethods.GetCursorPos(out var cursor))
             return;
+        if (cursor.X != _lastLoggedCursor.X || cursor.Y != _lastLoggedCursor.Y)
+        {
+            _lastLoggedCursor = cursor;
+            StudioLog.Info($"poll cursor ({cursor.X},{cursor.Y})");
+        }
 
         var candidate = HitTestCandidate(cursor);
         if (candidate != IntPtr.Zero && !WindowProbe.MatchesStudioArch(candidate))
@@ -740,6 +754,8 @@ public sealed class ProbeService : IDisposable
         return IntPtr.Zero;
     }
 
+    private NativeMethods.POINT _lastHookPollPoint = new() { X = int.MinValue, Y = int.MinValue };
+    private NativeMethods.POINT _lastLoggedCursor = new() { X = int.MinValue, Y = int.MinValue };
     private IntPtr _lastRawCandidate;
     private IntPtr _lastFinalCandidate;
 
@@ -877,9 +893,19 @@ public sealed class ProbeService : IDisposable
         }
         if (_state != ProbeState.Aim)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-        if (msg == NativeMethods.WM_MOUSEMOVE)
-            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+        if (msg == NativeMethods.WM_MOUSEMOVE)
+        {
+            // Подсветка не должна зависеть только от WM_TIMER: каждый
+            // новый пункт курсора ставит полл в очередь overlay-потока.
+            if ((info.pt.X != _lastHookPollPoint.X || info.pt.Y != _lastHookPollPoint.Y) &&
+                _hidden != IntPtr.Zero)
+            {
+                _lastHookPollPoint = info.pt;
+                NativeMethods.PostMessageW(_hidden, WM_PROBE_POLL, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
+            }
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
         if (_hudDragging && msg == NativeMethods.WM_LBUTTONUP)
         {
             // Отпускание после нажатия на HUD — захват в точке отпускания
