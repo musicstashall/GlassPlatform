@@ -933,7 +933,7 @@ public sealed partial class MainWindow : Window
         _dragStartCenterTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? CenterGrid.RowDefinitions[1].Height.Value
             : 240;
-        e.Pointer.Capture(sender as UIElement);
+        (sender as UIElement)?.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
@@ -941,21 +941,23 @@ public sealed partial class MainWindow : Window
     {
         if (_dragSplitter is null)
             return;
-        var delta = e.GetCurrentPoint(null).Position - _dragStart;
+        var pos = e.GetCurrentPoint(null).Position;
+        var dx = pos.X - _dragStart.X;
+        var dy = pos.Y - _dragStart.Y;
         switch (_dragSplitter)
         {
             case "left":
-                _leftWidth = (int)Math.Clamp(_dragStartLeft + delta.X, 220, 480);
+                _leftWidth = (int)Math.Clamp(_dragStartLeft + dx, 220, 480);
                 WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
                 break;
             case "right":
-                _rightWidth = (int)Math.Clamp(_dragStartRight - delta.X, 240, 520);
+                _rightWidth = (int)Math.Clamp(_dragStartRight - dx, 240, 520);
                 WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
                 WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
                 break;
             case "center":
                 var max = Math.Max(120, CenterGrid.ActualHeight - 140);
-                _dragStartCenterTop = Math.Clamp(_dragStartCenterTop + delta.Y, 120, max);
+                _dragStartCenterTop = Math.Clamp(_dragStartCenterTop + dy, 120, max);
                 CenterGrid.RowDefinitions[1].Height = new GridLength(_dragStartCenterTop);
                 break;
         }
@@ -967,7 +969,7 @@ public sealed partial class MainWindow : Window
         if (_dragSplitter is null)
             return;
         _dragSplitter = null;
-        e.Pointer.Capture(null);
+        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
