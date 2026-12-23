@@ -713,7 +713,7 @@ public sealed class ProbeService : IDisposable
         for (var w = NativeMethods.GetTopWindow(IntPtr.Zero); w != IntPtr.Zero;
              w = NativeMethods.GetWindow(w, NativeMethods.GW_HWNDNEXT))
         {
-            if (IsHiddenNow(w) || !NativeMethods.IsWindowVisible(w))
+            if (IsHiddenNow(w) || WindowProbe.IsOwnWindow(w) || !NativeMethods.IsWindowVisible(w))
                 continue;
             if (NativeMethods.GetWindowRect(w, out var rect) && NativeMethods.PtInRect(ref rect, pt))
                 return w;
@@ -741,6 +741,19 @@ public sealed class ProbeService : IDisposable
     }
 
     private IntPtr _lastRawCandidate;
+    private IntPtr _lastFinalCandidate;
+
+    private IntPtr LogCandidate(IntPtr candidate, NativeMethods.POINT pt)
+    {
+        if (candidate != _lastFinalCandidate)
+        {
+            _lastFinalCandidate = candidate;
+            StudioLog.Info($"hit-test candidate hwnd=0x{candidate.ToInt64():X} " +
+                           $"class={WindowProbe.ClassNameOf(candidate)} at ({pt.X},{pt.Y})");
+        }
+        return candidate;
+    }
+
     private IntPtr HitTestCandidate(NativeMethods.POINT pt)
     {
         var hwnd = TopLevelAtPoint(pt);
@@ -768,7 +781,7 @@ public sealed class ProbeService : IDisposable
                     break;
                 hwnd = child;
             }
-            return FinishCandidateChecks(hwnd);
+            return LogCandidate(FinishCandidateChecks(hwnd), pt);
         }
         // Глаз активен: ручной спуск со пропуском скрытых.
         for (var i = 0; i < 64; i++)
@@ -778,7 +791,7 @@ public sealed class ProbeService : IDisposable
                 break;
             hwnd = child;
         }
-        return FinishCandidateChecks(hwnd);
+        return LogCandidate(FinishCandidateChecks(hwnd), pt);
     }
 
     private static IntPtr FinishCandidateChecks(IntPtr hwnd)
