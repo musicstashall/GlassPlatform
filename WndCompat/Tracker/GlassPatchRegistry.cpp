@@ -9,7 +9,6 @@
 #include <GlassPatchMatch.h>
 #include <DefaultProcessLists.h>
 #include <ProcessBlockList.h>
-#include "BackdropPolicyRescan.h"
 #include "WindowClassUtils.h"
 #include "WinEventHandler.h"
 #include "ControlReattach.h"
@@ -18,11 +17,9 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -81,11 +78,6 @@ namespace WndCompat::GlassPatchRegistry
         std::mutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
 
-        std::mutex g_watcherMutex;
-        std::thread g_watcher;
-        HANDLE g_stopEvent = nullptr;
-        std::atomic<bool> g_running{ false };
-        std::atomic<bool> g_reloadQueued{ false };
 
         bool Ci(std::wstring_view a, std::wstring_view b) noexcept
         {
@@ -211,15 +203,6 @@ namespace WndCompat::GlassPatchRegistry
         {
             const size_t slash = path.find_last_of(L"\\/");
             return Lower(slash == std::wstring::npos ? path : path.substr(slash + 1));
-        }
-
-        bool ExeBaseLower(DWORD pid, std::wstring& out)
-        {
-            std::wstring path;
-            if (!ProcessPath(pid, path))
-                return false;
-            out = BaseLower(path);
-            return !out.empty();
         }
 
         // Значение реестра существует (любой тип): BlockList/AttachList — REG_DWORD,
@@ -540,48 +523,43 @@ namespace WndCompat::GlassPatchRegistry
             }
         }
 
-        void LoadFile(const std::wstring& path, Snapshot& snapshot)
-        {
-            GlassShared::GlassPatchDocument doc;
-            std::wstring error;
-            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
-            {
-                DebugLog(L"[WndCompat][GlassPatch] skip %s: %s", path.c_str(), error.c_str());
-                return;
-            }
-            const size_t slash = path.find_last_of(L"\\/");
-            const std::wstring fileName = slash == std::wstring::npos ? path : path.substr(slash + 1);
-            const bool temp = fileName.size() > 5 && _wcsnicmp(fileName.c_str(), L"temp.", 5) == 0;
-            AppendDocEntries(doc, temp, snapshot);
-            DebugLog(L"[WndCompat][GlassPatch] loaded %s (%s, rules=%u)",
-                     doc.id.c_str(), doc.scope == GlassShared::GlassPatchScope::All ? L"all" : doc.process.exe.c_str(),
-                     static_cast<unsigned>(doc.rules.size()));
-        }
-
-        void Publish(std::shared_ptr<const Snapshot> next)
-        {
-            std::lock_guard lock(g_snapshotMutex);
-            g_snapshot = std::move(next);
-            std::lock_guard infoLock(g_infoMutex);
-            g_info.clear();
-        }
-
-        void LoadNow()
+        // Загрузка через центр патчей GlassCompat (этап 3): процесс не читает
+        // файлы и не следит за папкой. Источник — только индекс хоста в
+        // общей памяти, скопированный PatchStore в DoInitialize. JSON
+        // документов берём экспортом GlassCompat_PatchGetJsonUtf8.
+        void LoadFromCompat()
         {
             auto snapshot = std::make_shared<Snapshot>();
-            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
-            if (!dir.empty())
+            HMODULE hCompat = GetModuleHandleW(L"GlassCompat.dll");
+            if (hCompat)
             {
-                WIN32_FIND_DATAW fd{};
-                HANDLE find = FindFirstFileW((dir + L"\\*.glasspatch").c_str(), &fd);
-                if (find != INVALID_HANDLE_VALUE)
+                using PfnCount = size_t(WINAPI*)();
+                using PfnGetJson = size_t(WINAPI*)(size_t, char*, size_t);
+                using PfnIsTemp = BOOL(WINAPI*)();
+                auto pCount = reinterpret_cast<PfnCount>(GetProcAddress(hCompat, "GlassCompat_PatchCount"));
+                auto pGetJson = reinterpret_cast<PfnGetJson>(GetProcAddress(hCompat, "GlassCompat_PatchGetJsonUtf8"));
+                auto pIsTemp = reinterpret_cast<PfnIsTemp>(GetProcAddress(hCompat, "GlassCompat_PatchIsTemp"));
+                if (pCount && pGetJson)
                 {
-                    do
+                    const bool temp = pIsTemp && pIsTemp() != FALSE;
+                    for (size_t i = 0; i < pCount(); ++i)
                     {
-                        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-                            LoadFile(dir + L"\\" + fd.cFileName, *snapshot);
-                    } while (FindNextFileW(find, &fd));
-                    FindClose(find);
+                        const size_t need = pGetJson(i, nullptr, 0);
+                        if (need == 0)
+                            continue;
+                        std::string json(need, '\0');
+                        if (pGetJson(i, json.data(), need) != need)
+                            continue;
+                        json.resize(need);
+                        GlassShared::GlassPatchDocument doc;
+                        std::wstring error;
+                        if (!GlassShared::ParseGlassPatchJson(json, doc, &error))
+                        {
+                            DebugLog(L"[WndCompat][GlassPatch] skip index doc %zu: %s", i, error.c_str());
+                            continue;
+                        }
+                        AppendDocEntries(doc, temp, *snapshot);
+                    }
                 }
             }
             Publish(std::move(snapshot));
@@ -629,163 +607,19 @@ namespace WndCompat::GlassPatchRegistry
                 e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
-        // Пересканировать нужно только СОБСТВЕННЫЙ процесс: реестр загружен в
-        // каждый процесс платформы, и watcher в каждом следит за каталогом
-        // Enabled — чужие процессы перезагрузятся и пересканируются сами.
-        // Сопоставление — по объединению снимков ДО и ПОСЛЕ загрузки: после
-        // удаления последнего патча exe не находится в новом снимке, но окна
-        // всё равно нужно пересканировать, чтобы снять старую классификацию.
-        void RescanMatchingProcesses(const Snapshot* previous)
-        {
-            const DWORD selfPid = GetCurrentProcessId();
-            std::wstring exe;
-            if (!ExeBaseLower(selfPid, exe))
-                return;
-
-            auto matches = [](const Snapshot* snap, const std::wstring& exeLower) {
-                if (!snap)
-                    return false;
-                for (const auto& e : snap->entries)
-                {
-                    if (e.global || Ci(e.exeLower, exeLower))
-                        return true;
-                }
-                return false;
-            };
-
-            std::shared_ptr<const Snapshot> current;
-            {
-                std::lock_guard lock(g_snapshotMutex);
-                current = g_snapshot;
-            }
-            if (!matches(previous, exe) && !matches(current.get(), exe))
-                return;
-
-            BackdropPolicyRescan::WindowScanContext scan;
-            scan.pid = selfPid;
-            scan.scanTid = GetCurrentThreadId();
-            scan.mode = WinEventHook_GetMode();
-            scan.phase = L"glasspatch-reload";
-            BackdropPolicyRescan::RunProcessWindowScan(scan);
-            DebugLog(L"[WndCompat][GlassPatch] rescan pid=%u top=%u/%u child=%u/%u",
-                     selfPid, scan.stats.topDirect, scan.stats.topPosted,
-                     scan.stats.childDirect, scan.stats.childPosted);
-        }
-
-        void WatcherMain()
-        {
-            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
-            if (dir.empty())
-                return;
-            HANDLE directory = CreateFileW(
-                dir.c_str(), FILE_LIST_DIRECTORY,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-            if (directory == INVALID_HANDLE_VALUE)
-                return;
-            HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            if (!event)
-            {
-                CloseHandle(directory);
-                return;
-            }
-            OVERLAPPED ov{};
-            ov.hEvent = event;
-            alignas(DWORD) BYTE buffer[4096];
-
-            while (g_running.load())
-            {
-                ZeroMemory(buffer, sizeof(buffer));
-                DWORD bytes = 0;
-                if (!ReadDirectoryChangesW(directory, buffer, sizeof(buffer), FALSE,
-                                           FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE |
-                                               FILE_NOTIFY_CHANGE_SIZE,
-                                           &bytes, &ov, nullptr))
-                    break;
-                HANDLE waits[2] = { g_stopEvent, event };
-                const DWORD wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
-                if (wait != WAIT_OBJECT_0 + 1)
-                    break;
-                DWORD transferred = 0;
-                if (!GetOverlappedResult(directory, &ov, &transferred, FALSE))
-                {
-                    ResetEvent(event);
-                    continue;
-                }
-                ResetEvent(event);
-
-                // transferred == 0 при успешном чтении — буфер уведомлений
-                // переполнился, часть изменений потеряна: перезагружаем всё.
-                bool relevant = transferred == 0;
-                for (DWORD offset = 0; offset < transferred;)
-                {
-                    const auto* fni = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer + offset);
-                    const std::wstring name(fni->FileName, fni->FileNameLength / sizeof(wchar_t));
-                    if (name.size() >= 11 && Ci(std::wstring_view(name).substr(name.size() - 11), L".glasspatch"))
-                        relevant = true;
-                    if (!fni->NextEntryOffset)
-                        break;
-                    offset += fni->NextEntryOffset;
-                }
-                if (relevant && !g_reloadQueued.exchange(true))
-                {
-                    HWND control = WndCompat::GetControlWindow();
-                    if (!control || !PostMessageW(control, WM_GLASS_PATCH_RELOAD, 0, 0))
-                        g_reloadQueued.store(false);
-                }
-            }
-            // Буфер и ov лежат на стеке watcher-потока: дождаться завершения
-            // уже выданного чтения, иначе ядро запишет в освобождённый стек.
-            CancelIoEx(directory, &ov);
-            DWORD ignoredTransferred = 0;
-            (void)GetOverlappedResult(directory, &ov, &ignoredTransferred, TRUE);
-            CloseHandle(event);
-            CloseHandle(directory);
-        }
     }
 
     void Initialize()
     {
-        LoadNow();
-        g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!g_stopEvent)
-            return;
-        g_running.store(true);
-        g_watcher = std::thread(WatcherMain);
+        // Один раз на процесс, из индекса хоста (этап 3). Слежки за папкой
+        // нет: перестроение индекса делает хост, а этот процесс при старте
+        // уже взял свои записи в DoInitialize.
+        LoadFromCompat();
     }
 
     void Shutdown()
     {
-        g_running.store(false);
-        if (g_stopEvent)
-            SetEvent(g_stopEvent);
-        if (g_watcher.joinable())
-            g_watcher.join();
-        if (g_stopEvent)
-        {
-            CloseHandle(g_stopEvent);
-            g_stopEvent = nullptr;
-        }
         Publish(nullptr);
-    }
-
-    void ReloadFromDisk()
-    {
-        std::shared_ptr<const Snapshot> previous;
-        {
-            std::lock_guard lock(g_snapshotMutex);
-            previous = g_snapshot;
-        }
-        LoadNow();
-        RescanMatchingProcesses(previous.get());
-    }
-
-    void HandleReloadMessage()
-    {
-        g_reloadQueued.store(false);
-        if (WndCompat::IsShuttingDown())
-            return;
-        ReloadFromDisk();
     }
 
     void HandleSessionMessage()

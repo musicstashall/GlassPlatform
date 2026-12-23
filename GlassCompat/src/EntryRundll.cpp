@@ -8,6 +8,8 @@
 #include "HostShellWatchdog.h"
 #include "CoreWindowHostInject.h"
 #include "AttachList.h"
+#include <GlassPatch.h>
+#include <GlassPatchIndex.h>
 #include <GlassPlatformTask.h>
 #include <Helpers/DwmGlassOpacity.h>
 #include <OpenGlassDwmPolicy.h>
@@ -964,6 +966,13 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
     // Публикуем PID хоста — WinEventProc в других процессах его прочитает
     // и поймёт, что в хосте инициализация не нужна
     WriteHostPid(GetCurrentProcessId());
+
+    // Центр патчей (этап 3): хост один раз разбирает Patches\Enabled и
+    // строит индекс в общей памяти. Процессы читают только индекс.
+    {
+        std::wstring indexError;
+        GlassShared::GlassPatchIndexBuild(GlassShared::GlassPatchEnabledDirectory(), &indexError);
+    }
 
     // Хост не проходит GlassCompat::Initialize (WinEventProc → HostProcess).
     // CrashGuard здесь, а не в DllMain: BlockList-процессы не получают UEF/VEH.

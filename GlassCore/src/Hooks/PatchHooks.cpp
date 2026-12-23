@@ -63,8 +63,6 @@ namespace GlassCore::PatchHooks
         std::mutex g_snapshotMutex;
         Snapshot g_snapshot;
         bool g_loaded = false;
-        FILETIME g_dirWrite{};
-        ULONGLONG g_lastCheckTick = 0;
 
         std::mutex g_infoMutex;
         std::unordered_map<DWORD, ProcessInfo> g_info;
@@ -151,70 +149,60 @@ namespace GlassCore::PatchHooks
                 global, temp, !e.parentLower.empty(), e.hasPopup, e.hasMask);
         }
 
-        void LoadFile(const std::wstring& path, bool temp, Snapshot& snapshot)
+        // Загрузка через центр патчей GlassCompat (этап 3): процесс не читает
+        // файлы и не перечитывает каталог по mtime. Источник — только индекс
+        // хоста в общей памяти, скопированный PatchStore в DoInitialize.
+        // Загрузка — один раз на процесс (g_loaded).
+        void LoadFromCompat()
         {
-            GlassShared::GlassPatchDocument doc;
-            std::wstring error;
-            if (!GlassShared::LoadGlassPatchFile(path.c_str(), doc, &error))
+            if (g_loaded)
                 return;
-            for (size_t i = 0; i < doc.rules.size(); ++i)
-            {
-                RuleEntry e;
-                AddRule(doc, i, temp, e);
-                if (e.hooks.empty())
-                    continue;
-                snapshot.rules.push_back(std::move(e));
-            }
-        }
-
-        void RefreshSnapshotIfNeeded()
-        {
-            const std::wstring dir = GlassShared::GlassPatchEnabledDirectory();
-            if (dir.empty())
-                return;
-            const ULONGLONG now = GetTickCount64();
-            if (g_loaded && now - g_lastCheckTick < 500)
-                return;
-            g_lastCheckTick = now;
-
-            WIN32_FILE_ATTRIBUTE_DATA fad{};
-            FILETIME writeTime{};
-            if (GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &fad))
-                writeTime = fad.ftLastWriteTime;
-
-            const bool changed = !g_loaded ||
-                                 writeTime.dwLowDateTime != g_dirWrite.dwLowDateTime ||
-                                 writeTime.dwHighDateTime != g_dirWrite.dwHighDateTime;
-            if (!changed)
-                return;
-
+            g_loaded = true;
             Snapshot snapshot;
-            WIN32_FIND_DATAW fd{};
-            HANDLE find = FindFirstFileW((dir + L"\\*.glasspatch").c_str(), &fd);
-            if (find != INVALID_HANDLE_VALUE)
+            HMODULE hCompat = GetModuleHandleW(L"GlassCompat.dll");
+            if (!hCompat)
+                return;
+            using PfnCount = size_t(WINAPI*)();
+            using PfnGetJson = size_t(WINAPI*)(size_t, char*, size_t);
+            using PfnIsTemp = BOOL(WINAPI*)();
+            auto pCount = reinterpret_cast<PfnCount>(GetProcAddress(hCompat, "GlassCompat_PatchCount"));
+            auto pGetJson = reinterpret_cast<PfnGetJson>(GetProcAddress(hCompat, "GlassCompat_PatchGetJsonUtf8"));
+            auto pIsTemp = reinterpret_cast<PfnIsTemp>(GetProcAddress(hCompat, "GlassCompat_PatchIsTemp"));
+            if (!pCount || !pGetJson)
+                return;
+            const bool temp = pIsTemp && pIsTemp() != FALSE;
+            for (size_t i = 0; i < pCount(); ++i)
             {
-                do
+                const size_t need = pGetJson(i, nullptr, 0);
+                if (need == 0)
+                    continue;
+                std::string json(need, '\0');
+                if (pGetJson(i, json.data(), need) != need)
+                    continue;
+                json.resize(need);
+                GlassShared::GlassPatchDocument doc;
+                std::wstring error;
+                if (!GlassShared::ParseGlassPatchJson(json, doc, &error))
+                    continue;
+                for (size_t r = 0; r < doc.rules.size(); ++r)
                 {
-                    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    RuleEntry e;
+                    AddRule(doc, r, temp, e);
+                    if (e.hooks.empty())
                         continue;
-                    const std::wstring name(fd.cFileName);
-                    const bool temp = name.size() > 5 && _wcsnicmp(name.c_str(), L"temp.", 5) == 0;
-                    LoadFile(dir + L"\\" + name, temp, snapshot);
-                } while (FindNextFileW(find, &fd));
-                FindClose(find);
+                    snapshot.rules.push_back(std::move(e));
+                }
             }
             {
                 std::lock_guard lock(g_snapshotMutex);
                 g_snapshot = std::move(snapshot);
-                g_dirWrite = writeTime;
             }
             {
                 std::lock_guard lock(g_infoMutex);
                 g_info.clear();
             }
-            g_loaded = true;
-            DebugLog(DBG_IMPORTANT, L"[GlassCore][Patch][Hooks] loaded rules with hooks: %u (dir=%s)",
-                     static_cast<unsigned>(g_snapshot.rules.size()), dir.c_str());
+            DebugLog(DBG_IMPORTANT, L"[GlassCore][Patch][Hooks] loaded rules with hooks: %u",
+                     static_cast<unsigned>(g_snapshot.rules.size()));
         }
 
         bool Matches(const RuleEntry& e, const ProcessInfo& info,
@@ -528,7 +516,7 @@ namespace GlassCore::PatchHooks
                     return !out.empty();
             }
 
-            RefreshSnapshotIfNeeded();
+            LoadFromCompat();
             Snapshot snapshot;
             {
                 std::lock_guard lock(g_snapshotMutex);

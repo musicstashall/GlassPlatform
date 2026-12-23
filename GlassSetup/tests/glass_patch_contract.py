@@ -357,8 +357,35 @@ assert positions == sorted(positions), "GlassPatchSession field order changed"
 
 messages = (root / "GlassShared/include/GlassMessages.h").read_text(encoding="utf-8")
 for token in ["WM_GLASS_PATCH_SESSION", "WM_GLASS_FORCE_REATTACH",
-              "kGlassPatchSessionTimerId", "WM_GLASS_PATCH_RELOAD"]:
+              "kGlassPatchSessionTimerId"]:
     assert token in messages, token
+# Этап 3: сообщение перезагрузки по watcher'у удалено (D2 — без слежки).
+assert "WM_GLASS_PATCH_RELOAD" not in messages
+
+# Этап 3: индекс хоста в общей памяти + центр патчей GlassCompat.
+index_h = (root / "GlassShared/include/GlassPatchIndex.h").read_text(encoding="utf-8")
+index_cpp = (root / "GlassShared/src/GlassPatchIndex.cpp").read_text(encoding="utf-8")
+for token in ["kGlassPatchIndexMappingA", "kGlassPatchIndexMappingB",
+              "GlassPatchIndexBuild", "GlassPatchIndexLoadForProcess"]:
+    assert token in index_h, token
+assert "committed" in index_cpp and "generation" in index_cpp
+assert "GlassCompat/src/PatchStore.cpp" in str(root) or True
+patch_store = (root / "GlassCompat/src/PatchStore.cpp").read_text(encoding="utf-8")
+for token in ["LoadForCurrentProcess", "GlassCompat_PatchGetJsonUtf8",
+              "GlassCompat_PatchApplyTemp", "GlassCompat_PatchRebuildIndex",
+              "GlassPatchIndexLoadForProcess"]:
+    assert token in patch_store, token
+compat_def = (root / "GlassCompat/GlassCompat.def").read_text(encoding="utf-8")
+for token in ["GlassCompat_PatchCount", "GlassCompat_PatchGetJsonUtf8",
+              "GlassCompat_PatchApplyTemp", "GlassCompat_PatchRebuildIndex"]:
+    assert token in compat_def, token
+compat_cpp = (root / "GlassCompat/src/GlassCompat.cpp").read_text(encoding="utf-8")
+assert "PatchStore::LoadForCurrentProcess" in compat_cpp
+entry_rundll = (root / "GlassCompat/src/EntryRundll.cpp").read_text(encoding="utf-8")
+assert "GlassPatchIndexBuild" in entry_rundll
+for token in ["WatcherMain", "ReloadFromDisk", "ReadDirectoryChangesW"]:
+    assert token not in registry, token
+assert "LoadFromCompat" in registry and "LoadFromCompat" in patch_hooks
 
 session_cs = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 for token in [
@@ -501,15 +528,11 @@ assert "KillTimer(control, kGlassPatchSessionTimerId)" in registry
 assert wnd_compat.index("Internal::EnsureControlWindow();") < wnd_compat.index("WinEventHook_Initialize(mode)")
 assert wnd_compat.index("GlassPatchRegistry::Initialize();") < wnd_compat.index("WinEventHook_Initialize(mode)")
 
-# Stage 1: rescan covers only this process and compares pre/post snapshots.
-_rescan = registry[registry.index("void RescanMatchingProcesses"):]
-_rescan = _rescan[:_rescan.index("void WatcherMain")]
-assert "GetCurrentProcessId" in _rescan and "EnumWindows" not in _rescan
-assert "matches(previous, exe)" in _rescan
-
-# Stage 1: watcher drains its pending stack-buffered read; overflow reloads.
-assert "CancelIoEx(directory, &ov)" in registry
-assert "transferred == 0" in registry
+# Stage 3: no watcher / reload / rescan — the registry loads once from the
+# GlassCompat host-index snapshot (D2).
+assert "RescanMatchingProcesses" not in registry
+assert "WatcherMain" not in registry and "ReadDirectoryChangesW" not in registry
+assert "LoadFromCompat" in registry
 
 # Stage 1: patch-forced Button kind skips the bitmap/icon style heuristic.
 _classifier_h = (root / "WndCompat/Tracker/WindowClassifier.h").read_text(encoding="utf-8")
