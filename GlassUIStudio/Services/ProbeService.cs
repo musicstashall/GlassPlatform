@@ -1017,8 +1017,11 @@ public sealed class ProbeService : IDisposable
             // (GW_HWNDPREV is the window BELOW root — using it hid the frame.)
             insertAfter = root;
         }
-        NativeMethods.SetWindowPos(_frame, insertAfter, 0, 0, 0, 0,
+        var reordered = NativeMethods.SetWindowPos(_frame, insertAfter, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        StudioLog.Info($"frame shown kind={kind} target=0x{targetHwnd.ToInt64():X} " +
+                       $"root=0x{root.ToInt64():X} ({rootClass}) insertAfter=0x{insertAfter.ToInt64():X} " +
+                       $"reordered={reordered} rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
 
         _frameRect = rect;
         _frameKind = kind;
@@ -1229,8 +1232,11 @@ public sealed class ProbeService : IDisposable
                 SourceConstantAlpha = constantAlpha,
                 AlphaFormat = NativeMethods.AC_SRC_ALPHA,
             };
-            NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, screenDc, ref src, 0, ref blend,
+            var presented = NativeMethods.UpdateLayeredWindow(hwnd, IntPtr.Zero, ref dst, ref size, screenDc, ref src, 0, ref blend,
                 NativeMethods.ULW_ALPHA);
+            if (!presented)
+                StudioLog.Warn($"UpdateLayeredWindow failed hwnd=0x{hwnd.ToInt64():X} " +
+                               $"dst=({dst.X},{dst.Y}) size={size.Cx}x{size.Cy} err={Marshal.GetLastWin32Error()}");
             NativeMethods.SelectObject(screenDc, old);
             if (showNoActivate)
                 NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNOACTIVATE);
