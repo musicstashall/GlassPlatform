@@ -252,7 +252,7 @@ namespace GlassCore::ApiProbe
         DuiPaintBackground_t g_origDuiPaintBackground = nullptr;
 
         // ── Сессии ─────────────────────────────────────────────────────────
-        int WINAPI Probe_BeginPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
+        HDC WINAPI Probe_BeginPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
         {
             HDC hdc = g_origBeginPaint(hWnd, lpPaint);
             if (hdc)
@@ -260,12 +260,12 @@ namespace GlassCore::ApiProbe
                 PushSession(SessionKind::Paint, hdc, hWnd);
                 Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress());
             }
-            return reinterpret_cast<int>(hdc);
+            return hdc;
         }
 
-        int WINAPI Probe_EndPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
+        BOOL WINAPI Probe_EndPaint(HWND hWnd, const PAINTSTRUCT* lpPaint)
         {
-            int r = g_origEndPaint(hWnd, lpPaint);
+            BOOL r = g_origEndPaint(hWnd, lpPaint);
             if (lpPaint && lpPaint->hdc)
                 PopSession(lpPaint->hdc);
             Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
@@ -591,7 +591,7 @@ namespace GlassCore::ApiProbe
         BOOL WINAPI Probe_SetWindowCompositionAttribute(HWND hWnd, SwcaData* pData)
         {
             Record(GlassPatchTraceSetWindowCompositionAttribute, hWnd, nullptr, 0,
-                   pData ? pData->attrib : 0, 0, _ReturnAddress());
+                   pData ? static_cast<LONG>(pData->dwAttribute) : 0, 0, _ReturnAddress());
             return g_origSetWindowCompositionAttribute(hWnd, pData);
         }
 
@@ -608,14 +608,14 @@ namespace GlassCore::ApiProbe
             return g_origEndBufferedPaint(hpb, fUpdateTarget);
         }
 
-        BOOL WINAPI Probe_BufferedPaintClear(HPAINTBUFFER hpb)
+        HRESULT WINAPI Probe_BufferedPaintClear(HPAINTBUFFER hpb, const RECT* prc)
         {
-            return g_origBufferedPaintClear(hpb);
+            return g_origBufferedPaintClear(hpb, prc);
         }
 
-        BOOL WINAPI Probe_BufferedPaintSetAlpha(HPAINTBUFFER hpb, BYTE dwAlpha)
+        HRESULT WINAPI Probe_BufferedPaintSetAlpha(HPAINTBUFFER hpb, const RECT* prc, BYTE dwAlpha)
         {
-            return g_origBufferedPaintSetAlpha(hpb, dwAlpha);
+            return g_origBufferedPaintSetAlpha(hpb, prc, dwAlpha);
         }
 
         HRESULT WINAPI Probe_SetSystemVisualStyle(LPCWSTR lpPath, LPCWSTR lpOverridePath,
@@ -677,8 +677,12 @@ namespace GlassCore::ApiProbe
         }
 
         // ── Attach / Detach ─────────────────────────────────────────────────
-        template <typename Pfn>
-        bool AttachOne(Pfn& orig, Pfn detour)
+        // Два независимых типа: decltype(&::Api) у перегруженных API
+        // (тема, buffered paint) берёт первую перегрузку, и детур может
+        // отличаться от неё только порядком/const-ness параметров —
+        // ABI (stdcall, те же слоты) совпадает.
+        template <typename Orig, typename Detour>
+        bool AttachOne(Orig& orig, Detour detour)
         {
             return DetourAttach(reinterpret_cast<PVOID*>(&orig),
                                 reinterpret_cast<PVOID>(detour)) == NO_ERROR;

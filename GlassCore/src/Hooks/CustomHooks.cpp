@@ -62,7 +62,7 @@ namespace GlassCore::CustomHooks
         {
             void* ret = _ReturnAddress();
             HMODULE mod = nullptr;
-            if (ret && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ret, &mod))
+            if (ret && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(ret), &mod))
                 return mod;
             return nullptr;
         }
