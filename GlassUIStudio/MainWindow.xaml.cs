@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
@@ -15,6 +16,7 @@ public sealed partial class MainWindow : Window
     public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
     public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
     public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
+    public ObservableCollection<TraceLogRowViewModel> TraceLogRows { get; } = [];
 
     private sealed class KindOption
     {
@@ -72,6 +74,7 @@ public sealed partial class MainWindow : Window
 
         TraceModeCombo.ItemsSource = new[] { "black", "opaqueBrush" };
         TraceModeCombo.SelectedIndex = 0;
+        BuildApiTree();
 
         _loadingLanguage = true;
         LanguageCombo.ItemsSource = StudioResources.Languages;
@@ -331,6 +334,185 @@ public sealed partial class MainWindow : Window
         KindCombo.SelectedIndex = index >= 0 ? index : 0;
     }
 
+
+    // ── API перехватов (левая колонка, верх) ────────────────────────────────
+    // Каталог 16 API сгруппирован по DLL; чекбокс листа синхронизируется
+    // с выбранными строками TraceList (Selected -> UpdateTracePreview).
+    private sealed class ApiTreeNode : INotifyPropertyChanged
+    {
+        private bool _isChecked;
+        public required bool IsGroup { get; init; }
+        public required string Header { get; init; }
+        public string? Api { get; init; }
+        public string SessionTag { get; init; } = "";
+        public bool IsChecked
+        {
+            get => _isChecked;
+            set
+            {
+                if (_isChecked == value) return;
+                _isChecked = value;
+                OnPropertyChanged(nameof(IsChecked));
+            }
+        }
+        public bool IsLeaf => !IsGroup;
+        public Visibility TagVisibility => IsGroup ? Visibility.Collapsed : Visibility.Visible;
+        public List<ApiTreeNode> Children { get; } = [];
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void OnPropertyChanged(string name) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    private void BuildApiTree()
+    {
+        ApiTreeView.RootNodes.Clear();
+        foreach (var group in GlassPatchCatalog.Hooks
+                     .GroupBy(h => h.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var groupNode = new ApiTreeNode { IsGroup = true, Header = group.Key + ".dll" };
+            foreach (var hook in group.OrderBy(h => h.Api, StringComparer.OrdinalIgnoreCase))
+            {
+                groupNode.Children.Add(new ApiTreeNode
+                {
+                    IsGroup = false,
+                    Header = hook.Api.Split('!')[1],
+                    Api = hook.Api,
+                    SessionTag = hook.DefaultSession,
+                });
+            }
+            var rootNode = new TreeViewNode { Content = groupNode };
+            foreach (var child in groupNode.Children)
+                rootNode.Children.Add(new TreeViewNode { Content = child });
+            ApiTreeView.RootNodes.Add(rootNode);
+        }
+    }
+
+    private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: ApiTreeNode node } || node.Api is null)
+            return;
+        foreach (var vm in TraceEvents.Where(v => !v.IsSessionHeader &&
+                     string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase)))
+        {
+            vm.Selected = node.IsChecked;
+        }
+        // Selected -> NotifyEdited -> UpdateTracePreview
+    }
+
+    private void SyncApiTreeSelection()
+    {
+        foreach (var root in ApiTreeView.RootNodes)
+        {
+            foreach (var child in root.Children)
+            {
+                if (child.Content is ApiTreeNode node && node.Api is not null)
+                {
+                    node.IsChecked = TraceEvents.Any(v => !v.IsSessionHeader &&
+                        string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase) && v.Selected);
+                }
+            }
+        }
+    }
+
+    // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
+    private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
+    {
+        TraceLogRows.Clear();
+        foreach (var entry in raw)
+        {
+            TraceLogRows.Add(new TraceLogRowViewModel
+            {
+                Api = entry.Api,
+                ArgsText = FormatTraceArgs(entry),
+                SessionText = entry.SessionFromCompatDc ? "compatdc"
+                    : entry.SessionFromGetDc ? "getdc" : "paint",
+                Raw = entry,
+            });
+        }
+    }
+
+    private static string FormatTraceArgs(TraceRawEntry entry)
+    {
+        var parts = new List<string>();
+        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+            parts.Add($"rect=({entry.Left},{entry.Top},{entry.Right},{entry.Bottom})");
+        if (entry.Color != 0)
+            parts.Add($"color=0x{entry.Color:X}");
+        if (entry.Part != 0 || entry.State != 0)
+            parts.Add($"part={entry.Part}, state={entry.State}");
+        if (!string.IsNullOrEmpty(entry.Caller))
+            parts.Add(entry.Caller);
+        return string.Join("  ", parts);
+    }
+
+    private void TraceLogList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
+            return;
+        var entry = row.Raw;
+        CallEmptyText.Visibility = Visibility.Collapsed;
+        CallDetailsGrid.Visibility = Visibility.Visible;
+        CallApiText.Text = entry.Api;
+        CallCallerText.Text = string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller;
+        CallArgsText.Text = FormatTraceArgs(entry);
+        CallSessionText.Text = entry.SessionFromCompatDc ? "compatdc"
+            : entry.SessionFromGetDc ? "getdc" : "paint";
+    }
+
+    private async void TraceLogList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
+            return;
+        var vm = new TraceEventViewModel
+        {
+            Api = row.Raw.Api,
+            Caller = row.Raw.Caller,
+            Count = 1,
+        };
+        await ShowHookEditDialogAsync(vm);
+    }
+
+    private async Task ShowHookEditDialogAsync(TraceEventViewModel vm)
+    {
+        var spec = GlassPatchCatalog.FindHook(vm.Api);
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = vm.Api, FontFamily = new FontFamily("Cascadia Mono, Consolas") });
+        panel.Children.Add(new TextBlock { Text = vm.Caller, Opacity = 0.8 });
+        ComboBox? modeBox = null;
+        if (spec?.Kind == "fill")
+        {
+            modeBox = new ComboBox
+            {
+                ItemsSource = vm.BackgroundModes,
+                SelectedItem = vm.Mode ?? SelectedText(TraceModeCombo) ?? "black",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            panel.Children.Add(modeBox);
+        }
+        CheckBox? alphaBox = null;
+        if (vm.ShowAlphaToggle)
+        {
+            alphaBox = new CheckBox { Content = "alphaText", IsChecked = vm.AlphaText };
+            panel.Children.Add(alphaBox);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = T("Trace_HookEditTitle"),
+            Content = panel,
+            PrimaryButtonText = T("Dlg_Save"),
+            CloseButtonText = T("Dlg_Cancel"),
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        if (modeBox?.SelectedItem is string mode)
+            vm.Mode = mode;
+        if (alphaBox is not null)
+            vm.AlphaText = alphaBox.IsChecked == true;
+    }
+
     private void ApplyLanguage(bool resetStatus)
     {
         _loadingInspector = true;
@@ -357,10 +539,28 @@ public sealed partial class MainWindow : Window
             PathText.Text = T("Tree_PathPlaceholder");
             HoverText.Text = T("Hover_None");
 
-            InspectorTitleText.Text = T("Inspector_Title");
             RepaintButton.Content = T("Btn_Repaint");
             HighlightButton.Content = T("Btn_Highlight");
-            ClassificationTitleText.Text = T("Inspector_Classification");
+            ApiTreeTitleText.Text = T("ApiTree_Title");
+            LogTitleText.Text = T("Log_Title");
+            CallTitleText.Text = T("Call_Title");
+            CallEmptyText.Text = T("Call_Empty");
+            CallApiLabel.Text = T("Call_Api");
+            CallCallerLabel.Text = T("Call_Caller");
+            CallArgsLabel.Text = T("Call_Args");
+            CallSessionLabel.Text = T("Call_Session");
+            ElementTitleText.Text = T("Element_Title");
+            ElementClassLabel.Text = T("Element_Class");
+            ElementHwndLabel.Text = T("Element_Hwnd");
+            ElementSizeLabel.Text = T("Element_Size");
+            ElementPosLabel.Text = T("Element_Pos");
+            ElementScreenLabel.Text = T("Element_Screen");
+            ElementTextLabel.Text = T("Element_Text");
+            ElementProcessLabel.Text = T("Element_Process");
+            ElementStyleLabel.Text = T("Element_Style");
+            ElementExStyleLabel.Text = T("Element_ExStyle");
+            ManageTitleText.Text = T("Manage_Title");
+            PatchTitleText.Text = T("Patch_Title");
             RoleCombo.Header = T("Inspector_WindowRole");
             KindCombo.Header = T("Inspector_ControlKind");
             ParentClassBox.Header = T("Inspector_ParentClassHeader");
@@ -877,14 +1077,84 @@ public sealed partial class MainWindow : Window
 
     private void UpdateElementCard(WindowElement info)
     {
-        ElementClassText.Text = info.DisplayName;
         ElementMetaText.Text = F("Element_MetaFormat", info.ExeName, info.ProcessArch, info.ProcessId) +
                                (info.IsPopup ? T("Element_PopupSuffix") : "");
         var rect = info.HighlightRect;
         ElementRectText.Text = F("Element_RectFormat", "0x" + info.Hwnd.ToInt64().ToString("X"),
             rect.Left, rect.Top, rect.Width, rect.Height);
+        ElementClassText.Text = info.ClassName;
+        ElementHwndText.Text = "0x" + info.Hwnd.ToInt64().ToString("X");
+        ElementSizeText.Text = $"{info.Rect.Width} × {info.Rect.Height}";
+        ElementPosText.Text = $"{info.Rect.Left}, {info.Rect.Top}";
+        ElementScreenText.Text = $"{rect.Left}, {rect.Top}, {rect.Right}, {rect.Bottom}";
+        ElementTextValueText.Text = string.IsNullOrWhiteSpace(info.Title) ? "—" : info.Title;
+        ElementProcessText.Text = $"{info.ExeName} · {info.ProcessArch} · PID {info.ProcessId}";
+        FillStyleChips(StyleChips, info.Style, WsStyleBits);
+        uint exStyle = 0;
+        try { exStyle = unchecked((uint)NativeMethods.GetWindowLong32(info.Hwnd, NativeMethods.GWL_EXSTYLE)); }
+        catch { /* окно закрылось */ }
+        FillStyleChips(ExStyleChips, exStyle, WsExStyleBits);
         RefreshPlatformToggle();
         RefreshWhyNot(info);
+    }
+
+    private static readonly (uint Bit, string Name)[] WsStyleBits =
+    [
+        (0x80000000, "WS_POPUP"), (0x40000000, "WS_CHILD"), (0x10000000, "WS_VISIBLE"),
+        (0x2000000, "WS_CLIPCHILDREN"), (0x4000000, "WS_CLIPSIBLINGS"), (0x8000000, "WS_DISABLED"),
+        (0xC00000, "WS_CAPTION"), (0x800000, "WS_BORDER"), (0x400000, "WS_DLGFRAME"),
+        (0x100000, "WS_HSCROLL"), (0x200000, "WS_VSCROLL"), (0x80000, "WS_SYSMENU"),
+        (0x40000, "WS_THICKFRAME"), (0x20000, "WS_MINIMIZEBOX"), (0x10000, "WS_MAXIMIZEBOX"),
+    ];
+
+    private static readonly (uint Bit, string Name)[] WsExStyleBits =
+    [
+        (0x00000008, "WS_EX_TOPMOST"), (0x00000020, "WS_EX_TRANSPARENT"),
+        (0x00000080, "WS_EX_TOOLWINDOW"), (0x00080000, "WS_EX_LAYERED"),
+        (0x08000000, "WS_EX_NOACTIVATE"), (0x00000100, "WS_EX_CLIENTEDGE"),
+        (0x00000200, "WS_EX_STATICEDGE"), (0x00000800, "WS_EX_WINDOWEDGE"),
+        (0x00004000, "WS_EX_DOCKED"), (0x00008000, "WS_EX_PALETTEWINDOW"),
+        (0x00010000, "WS_EX_APPWINDOW"), (0x00080000, "WS_EX_COMPOSITED"),
+        (0x00200000, "WS_EX_NOREDIRECTIONBITMAP"),
+    ];
+
+    private void FillStyleChips(WrapPanel panel, uint style, (uint Bit, string Name)[] bits)
+    {
+        panel.Children.Clear();
+        foreach (var (bit, name) in bits)
+        {
+            if ((style & bit) == 0)
+                continue;
+            var chip = new Border
+            {
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 6, 6),
+                CornerRadius = new CornerRadius(10),
+                Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
+                BorderBrush = Application.Current.Resources["CardStrokeColorDefaultBrush"] as Brush,
+                BorderThickness = new Thickness(1),
+            };
+            chip.Child = new TextBlock { Text = name, FontSize = 11 };
+            panel.Children.Add(chip);
+        }
+        if (panel.Children.Count == 0)
+        {
+            var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)Application.Current.Resources["HintStyle"] };
+            panel.Children.Add(none);
+        }
+    }
+
+    private void ClearElementCard()
+    {
+        ElementClassText.Text = T("Inspector_NoElement");
+        ElementHwndText.Text = "";
+        ElementSizeText.Text = "";
+        ElementPosText.Text = "";
+        ElementScreenText.Text = "";
+        ElementTextValueText.Text = "";
+        ElementProcessText.Text = "";
+        StyleChips.Children.Clear();
+        ExStyleChips.Children.Clear();
     }
 
     // ── «Почему не действует» ────────────────────────────────────────────────
@@ -1177,6 +1447,7 @@ public sealed partial class MainWindow : Window
 
     private void ResetInspector()
     {
+        ClearElementCard();
         ElementClassText.Text = T("Inspector_NoElement");
         ElementMetaText.Text = T("Inspector_SelectHint");
         ElementRectText.Text = "";
@@ -1465,6 +1736,8 @@ public sealed partial class MainWindow : Window
             }
             var mode = SelectedText(TraceModeCombo) ?? "black";
             _allTraceEvents = BuildTraceList(events, mode);
+            RefreshTraceLog(_lastTraceRaw);
+            SyncApiTreeSelection();
             RefreshTraceApiFilter();
             _traceRoleFilter = null;
             _traceSessionFilter = null;
@@ -1741,41 +2014,7 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not Button { Tag: TraceEventViewModel vm } || vm.IsSessionHeader)
             return;
-        var spec = GlassPatchCatalog.FindHook(vm.Api);
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = vm.Api, FontFamily = new FontFamily("Cascadia Mono, Consolas") });
-        panel.Children.Add(new TextBlock { Text = vm.Caller, Opacity = 0.8 });
-        ComboBox? modeBox = null;
-        if (spec?.Kind == "fill")
-        {
-            modeBox = new ComboBox
-            {
-                ItemsSource = vm.BackgroundModes,
-                SelectedItem = vm.Mode ?? SelectedText(TraceModeCombo) ?? "black",
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            panel.Children.Add(modeBox);
-        }
-        CheckBox? alphaBox = null;
-        if (vm.ShowAlphaToggle)
-        {
-            alphaBox = new CheckBox { Content = "alphaText", IsChecked = vm.AlphaText };
-            panel.Children.Add(alphaBox);
-        }
-        var dialog = new ContentDialog
-        {
-            Title = T("Trace_HookEditTitle"),
-            Content = panel,
-            PrimaryButtonText = T("Dlg_Save"),
-            CloseButtonText = T("Dlg_Cancel"),
-            XamlRoot = Content.XamlRoot,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-            return;
-        if (modeBox?.SelectedItem is string mode)
-            vm.Mode = mode;
-        if (alphaBox is not null)
-            vm.AlphaText = alphaBox.IsChecked == true;
+        await ShowHookEditDialogAsync(vm);
     }
 
     // Клик по строке: подсветка rect первого вызова группы (этап 3).

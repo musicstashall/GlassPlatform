@@ -129,7 +129,7 @@
   <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Style mask is invalid; use hex such as 0x10000000 or leave it empty.</value></data>
   <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Repaint requested for {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
-  <data name="Tree_Title" xml:space="preserve"><value>Window tree</value></data>
+  <data name="Tree_Title" xml:space="preserve"><value>Windows</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>The tree is empty. Enable Probe (HUD or Ctrl+Alt+Shift+P), hover a window and lock an element — the window hierarchy will appear here.</value></data>
   <data name="Tree_Hint" xml:space="preserve"><value>HWND-only tree. Arm Probe, open menus/lists in Interact if needed, return to Aim and hover a control; one root replaces the previous tree.</value></data>
   <data name="Tree_SummaryFormat" xml:space="preserve"><value>One tree · root {0} · {1} node(s). Click a node to highlight that element in the target.</value></data>
@@ -276,4 +276,25 @@
   <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
     <value>Platform started but has not attached to {0} yet. Wait a few seconds and click Auto Preview again.</value>
   </data>
+  <data name="ApiTree_Title" xml:space="preserve"><value>API hooks</value></data>
+  <data name="Log_Title" xml:space="preserve"><value>Call log</value></data>
+  <data name="Call_Title" xml:space="preserve"><value>Selected call</value></data>
+  <data name="Call_Empty" xml:space="preserve"><value>Click a call log row to see all parameters, rect and DC state.</value></data>
+  <data name="Call_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Caller" xml:space="preserve"><value>Caller</value></data>
+  <data name="Call_Args" xml:space="preserve"><value>Arguments</value></data>
+  <data name="Call_Session" xml:space="preserve"><value>Session</value></data>
+  <data name="Element_Title" xml:space="preserve"><value>Selected element</value></data>
+  <data name="Element_Class" xml:space="preserve"><value>Class name</value></data>
+  <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Element_Size" xml:space="preserve"><value>Size</value></data>
+  <data name="Element_Pos" xml:space="preserve"><value>Position</value></data>
+  <data name="Element_Screen" xml:space="preserve"><value>Screen coordinates</value></data>
+  <data name="Element_Text" xml:space="preserve"><value>Window text</value></data>
+  <data name="Element_Process" xml:space="preserve"><value>Process</value></data>
+  <data name="Element_Style" xml:space="preserve"><value>Style (WS_*)</value></data>
+  <data name="Element_ExStyle" xml:space="preserve"><value>Extended style (WS_EX_*)</value></data>
+  <data name="Element_NoChips" xml:space="preserve"><value>(no standard bits)</value></data>
+  <data name="Manage_Title" xml:space="preserve"><value>Element controls</value></data>
+  <data name="Patch_Title" xml:space="preserve"><value>Patch</value></data>
 </root>

@@ -129,7 +129,7 @@
   <data name="Status_InvalidStyleMask" xml:space="preserve"><value>Некорректная маска стиля; используй hex вроде 0x10000000 или оставь поле пустым.</value></data>
   <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
-  <data name="Tree_Title" xml:space="preserve"><value>Дерево окна</value></data>
+  <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. Включите Probe (HUD или Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
   <data name="Tree_Hint" xml:space="preserve"><value>Дерево только по HWND. Включи Probe, при необходимости открой меню/списки в «Взаимодействии», вернись в «Наведение» и наведи на контрол; один корень заменяет прежнее дерево.</value></data>
   <data name="Tree_SummaryFormat" xml:space="preserve"><value>Одно дерево · корень {0} · узлов: {1}. Клик по узлу подсвечивает элемент в цели.</value></data>
@@ -276,4 +276,25 @@
   <data name="Platform_StartedNotConnectedFormat" xml:space="preserve">
     <value>Платформа запущена, но к процессу {0} пока не подключилась. Подождите несколько секунд и нажмите «Авто-предпросмотр» ещё раз.</value>
   </data>
+  <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
+  <data name="Log_Title" xml:space="preserve"><value>Лог вызовов</value></data>
+  <data name="Call_Title" xml:space="preserve"><value>Выбранный вызов</value></data>
+  <data name="Call_Empty" xml:space="preserve"><value>Кликните строку в логе вызовов, чтобы увидеть все параметры, рект и состояние DC.</value></data>
+  <data name="Call_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Caller" xml:space="preserve"><value>Вызывающий</value></data>
+  <data name="Call_Args" xml:space="preserve"><value>Аргументы</value></data>
+  <data name="Call_Session" xml:space="preserve"><value>Сессия</value></data>
+  <data name="Element_Title" xml:space="preserve"><value>Выбранный элемент</value></data>
+  <data name="Element_Class" xml:space="preserve"><value>Имя класса</value></data>
+  <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Element_Size" xml:space="preserve"><value>Размер</value></data>
+  <data name="Element_Pos" xml:space="preserve"><value>Позиция</value></data>
+  <data name="Element_Screen" xml:space="preserve"><value>Экранные координаты</value></data>
+  <data name="Element_Text" xml:space="preserve"><value>Текст окна</value></data>
+  <data name="Element_Process" xml:space="preserve"><value>Процесс</value></data>
+  <data name="Element_Style" xml:space="preserve"><value>Стиль (WS_*)</value></data>
+  <data name="Element_ExStyle" xml:space="preserve"><value>Расширенный стиль (WS_EX_*)</value></data>
+  <data name="Element_NoChips" xml:space="preserve"><value>(нет стандартных битов)</value></data>
+  <data name="Manage_Title" xml:space="preserve"><value>Управление элементом</value></data>
+  <data name="Patch_Title" xml:space="preserve"><value>Патч</value></data>
 </root>

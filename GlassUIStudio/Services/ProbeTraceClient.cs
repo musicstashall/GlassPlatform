@@ -21,6 +21,16 @@ public sealed record TraceRawEntry(
     long CallerModuleBase, uint CallerOffset,
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false);
 
+// Строка лога вызовов (центр, нижняя карточка): один сырой вызов из кольца.
+// Клик — подробности в карточке «Выбранный вызов», двойной клик — диалог хука.
+public sealed class TraceLogRowViewModel
+{
+    public required string Api { get; init; }
+    public required string ArgsText { get; init; }
+    public required string SessionText { get; init; }
+    public required TraceRawEntry Raw { get; init; }
+}
+
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
     private bool _selected;
