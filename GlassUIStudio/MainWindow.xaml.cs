@@ -922,18 +922,42 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetCursor(IntPtr hCursor);
+
+    private static void SetSplitterCursor(string? kind)
+    {
+        // WinUI 3 has no Cursor property on UIElement; use the system cursor.
+        var id = kind switch
+        {
+            "left" or "right" => 32621, // IDC_SIZEWE
+            "center" => 32612,          // IDC_SIZENS
+            _ => 32512,                 // IDC_ARROW
+        };
+        var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
+        if (cursor != IntPtr.Zero)
+            SetCursor(cursor);
+    }
+
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is not Border { Tag: string kind })
             return;
         _dragSplitter = kind;
-        _dragStart = e.GetCurrentPoint(null).Position;
-        _dragStartLeft = _leftWidth;
-        _dragStartRight = _rightWidth;
-        _dragStartCenterTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
-            ? CenterGrid.RowDefinitions[1].Height.Value
-            : 240;
+        _dragStart = e.GetCurrentPoint(RootGrid).Position;
+        // Базовые размеры — фактические (не кэшированные), иначе первый drag
+        // «прыгает» от угаданного значения к реальному размеру.
+        _dragStartLeft = WorkspaceGrid.ColumnDefinitions[0].ActualWidth > 0
+            ? (int)WorkspaceGrid.ColumnDefinitions[0].ActualWidth : _leftWidth;
+        _dragStartRight = WorkspaceGrid.ColumnDefinitions[4].ActualWidth > 0
+            ? (int)WorkspaceGrid.ColumnDefinitions[4].ActualWidth : _rightWidth;
+        _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
+            ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
+        SetSplitterCursor(kind);
         e.Handled = true;
     }
 
@@ -941,7 +965,7 @@ public sealed partial class MainWindow : Window
     {
         if (_dragSplitter is null)
             return;
-        var pos = e.GetCurrentPoint(null).Position;
+        var pos = e.GetCurrentPoint(RootGrid).Position;
         var dx = pos.X - _dragStart.X;
         var dy = pos.Y - _dragStart.Y;
         switch (_dragSplitter)
@@ -957,8 +981,8 @@ public sealed partial class MainWindow : Window
                 break;
             case "center":
                 var max = Math.Max(120, CenterGrid.ActualHeight - 140);
-                _dragStartCenterTop = Math.Clamp(_dragStartCenterTop + dy, 120, max);
-                CenterGrid.RowDefinitions[1].Height = new GridLength(_dragStartCenterTop);
+                CenterGrid.RowDefinitions[1].Height =
+                    new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
                 break;
         }
         e.Handled = true;
@@ -970,6 +994,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragSplitter = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        SetSplitterCursor(null);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
@@ -978,12 +1003,16 @@ public sealed partial class MainWindow : Window
 
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (sender is Border { Tag: string kind })
+            SetSplitterCursor(kind);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
     }
 
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (_dragSplitter is null)
+            SetSplitterCursor(null);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
