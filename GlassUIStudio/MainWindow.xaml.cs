@@ -941,9 +941,10 @@ public sealed partial class MainWindow : Window
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
     // ── Cursor: WinUI 3 has no Cursor API and resets it during pointer
-    // handling, so resize cursors are set from a WM_SETCURSOR window
-    // subclass (returning TRUE keeps our cursor). Pointer handlers only
-    // re-assert it during drags, when capture suppresses WM_SETCURSOR. ──
+    // handling. The window subclass sets the resize cursor from
+    // WM_MOUSEMOVE (client coordinates in lParam) AFTER DefSubclassProc,
+    // so the framework cannot overwrite it. ──
+    private const uint WM_MOUSEMOVE = 0x0200;
     private const uint WM_SETCURSOR = 0x0020;
     private const int HTCLIENT = 2;
 
@@ -995,18 +996,54 @@ public sealed partial class MainWindow : Window
 
     private static IntPtr SplitterSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData)
     {
-        if (msg == WM_SETCURSOR && (lParam.ToInt32() & 0xFFFF) == HTCLIENT
-            && _cursorSubclassInstance is not null
-            && _cursorSubclassInstance.TryGetSplitterCursorId(out var cursorId))
+        if (msg == WM_MOUSEMOVE && _cursorSubclassInstance is not null)
         {
-            var cursor = LoadCursor(IntPtr.Zero, new IntPtr(cursorId));
-            if (cursor != IntPtr.Zero && SetCursor(cursor))
-                return (IntPtr)1;
+            var result = DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
+            var lp = lParam.ToInt32();
+            _cursorSubclassInstance.SetCursorForClientPoint(unchecked((short)(lp & 0xFFFF)), unchecked((short)((lp >> 16) & 0xFFFF)));
+            return result;
+        }
+        if (msg == WM_SETCURSOR && (lParam.ToInt32() & 0xFFFF) == HTCLIENT && _cursorSubclassInstance is not null)
+        {
+            var result = DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
+            if (_cursorSubclassInstance.TryGetSplitterCursorId(out var cursorId))
+            {
+                var cursor = LoadCursor(IntPtr.Zero, new IntPtr(cursorId));
+                if (cursor != IntPtr.Zero)
+                    SetCursor(cursor);
+            }
+            return result;
         }
         return DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
     }
 
-    // Hit-test against the splitter Borders in RootGrid coordinates.
+    // Client coordinates == RootGrid coordinates (RootGrid fills the client area).
+    private void SetCursorForClientPoint(int x, int y)
+    {
+        foreach (var (splitter, id) in new[] { (SplitterLeft, 32621), (SplitterRight, 32621), (SplitterCenter, 32612) })
+        {
+            if (splitter is not { IsLoaded: true, Visibility: Visibility.Visible } || splitter.ActualWidth <= 0)
+                continue;
+            try
+            {
+                var topLeft = splitter.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (x >= topLeft.X && x <= topLeft.X + splitter.ActualWidth
+                    && y >= topLeft.Y && y <= topLeft.Y + splitter.ActualHeight)
+                {
+                    var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
+                    if (cursor != IntPtr.Zero)
+                        SetCursor(cursor);
+                    return;
+                }
+            }
+            catch
+            {
+                // Layout not ready yet — leave the default cursor.
+            }
+        }
+    }
+
+    // WM_SETCURSOR path: screen coordinates -> client coordinates.
     private bool TryGetSplitterCursorId(out int cursorId)
     {
         cursorId = 0;
