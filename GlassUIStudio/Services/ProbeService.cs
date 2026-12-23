@@ -570,8 +570,12 @@ public sealed class ProbeService : IDisposable
         var hwnd = candidate != IntPtr.Zero && WindowProbe.MatchesStudioArch(candidate) ? candidate : IntPtr.Zero;
         if (hwnd == IntPtr.Zero)
         {
-            StudioLog.Info($"aim hover none: candidate=0x{candidate.ToInt64():X} " +
-                           $"class={WindowProbe.ClassNameOf(candidate)} at ({cursor.X},{cursor.Y})");
+            if (candidate != _lastNoneCandidate)
+            {
+                _lastNoneCandidate = candidate;
+                StudioLog.Info($"aim hover none: candidate=0x{candidate.ToInt64():X} " +
+                               $"class={WindowProbe.ClassNameOf(candidate)} at ({cursor.X},{cursor.Y})");
+            }
             if (_hover is not null)
             {
                 _hover = null;
@@ -589,6 +593,7 @@ public sealed class ProbeService : IDisposable
 
         var info = WindowProbe.Describe(hwnd);
         _lastHoverHwnd = hwnd;
+        _lastNoneCandidate = IntPtr.Zero;
         _hover = info;
         StudioLog.Info($"aim hover hwnd=0x{hwnd.ToInt64():X} class={info.ClassName} " +
                        $"rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
@@ -756,6 +761,7 @@ public sealed class ProbeService : IDisposable
 
     private NativeMethods.POINT _lastHookPollPoint = new() { X = int.MinValue, Y = int.MinValue };
     private NativeMethods.POINT _lastLoggedCursor = new() { X = int.MinValue, Y = int.MinValue };
+    private IntPtr _lastNoneCandidate;
     private IntPtr _lastRawCandidate;
     private IntPtr _lastFinalCandidate;
 
@@ -814,9 +820,13 @@ public sealed class ProbeService : IDisposable
     {
         if (WindowProbe.IsOwnWindow(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
             return IntPtr.Zero;
-        var cls = WindowProbe.ClassNameOf(hwnd);
-        if (cls is "Progman" or "WorkerW")
-            return IntPtr.Zero;
+        // Рабочий стол не исследуется: ни само окно иконок, ни его потомки.
+        for (var w = hwnd; w != IntPtr.Zero; w = NativeMethods.GetParent(w))
+        {
+            var cls = WindowProbe.ClassNameOf(w);
+            if (cls is "SysListView32" or "Progman" or "WorkerW")
+                return IntPtr.Zero;
+        }
         return hwnd;
     }
 
