@@ -19,7 +19,7 @@ public sealed record TraceRawEntry(
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
-    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false);
+    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false);
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
 {
@@ -482,7 +482,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                         do
                         {
                             if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
-                                return me.hMod;
+                                return me.hModule;
                         } while (NativeMethods.Module32NextW(snapshot, ref me));
                     }
                 }

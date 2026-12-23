@@ -1,4 +1,4 @@
-﻿#include "CorePch.h"
+#include "CorePch.h"
 
 #include <Hooks/PatchHooks.h>
 
@@ -54,7 +54,7 @@ namespace GlassCore::PatchHooks
 
         struct ActiveHook
         {
-            GlassShared::GlassPatchSession session = GlassShared::GlassPatchSession::Paint;
+            GlassShared::GlassPatchSessionKind session = GlassShared::GlassPatchSessionKind::Paint;
             size_t ohk = 0;
             GlassShared::GlassPatchApiKind kind = GlassShared::GlassPatchApiKind::Text;
             GlassShared::GlassPatchFillMode mode = GlassShared::GlassPatchFillMode::Black;
@@ -105,6 +105,21 @@ namespace GlassCore::PatchHooks
             wchar_t path[MAX_PATH * 4]{};
             const DWORD n = GetModuleFileNameW(nullptr, path, _countof(path));
             return n ? BaseNameLower(std::wstring(path, n)) : std::wstring();
+        }
+
+        bool ProcessPath(DWORD pid, std::wstring& path)
+        {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!process)
+                return false;
+            wchar_t buffer[32768]{};
+            DWORD size = static_cast<DWORD>(std::size(buffer));
+            const BOOL ok = QueryFullProcessImageNameW(process, 0, buffer, &size);
+            CloseHandle(process);
+            if (!ok)
+                return false;
+            path.assign(buffer, size);
+            return !path.empty();
         }
 
         ProcessInfo LookupInfo(DWORD pid)
@@ -237,11 +252,11 @@ namespace GlassCore::PatchHooks
 
         bool MapApi(std::wstring_view api, size_t& ohk, bool& custom,
                     GlassShared::GlassPatchApiKind& kind,
-                    GlassShared::GlassPatchSession session, bool& paint, bool& dc)
+                    GlassShared::GlassPatchSessionKind session, bool& paint, bool& dc)
         {
-            paint = session == GlassShared::GlassPatchSession::Paint ||
-                    session == GlassShared::GlassPatchSession::PostPaint;
-            dc = session == GlassShared::GlassPatchSession::GetDC;
+            paint = session == GlassShared::GlassPatchSessionKind::Paint ||
+                    session == GlassShared::GlassPatchSessionKind::PostPaint;
+            dc = session == GlassShared::GlassPatchSessionKind::GetDC;
             // Таблица api -> слот собирается один раз при старте
             // (PatchHookTable::Build, PatchProvider::Startup).
             PatchHookTable::PatchHookSlot slot{};
@@ -427,7 +442,7 @@ namespace GlassCore::PatchHooks
             size_t bestIndex = 0;
             for (size_t i = 0; i < entries.size(); ++i)
             {
-                if (!Matches(entries[i], info, arch, rawClass, hwnd))
+                if (!Matches(entries[i], info, rawClass, hwnd))
                     continue;
                 if (entries[i].score > bestScore)
                 {
@@ -530,7 +545,7 @@ namespace GlassCore::PatchHooks
         }
     }
 
-    bool ResolveHooksForSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    bool ResolveHooksForSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                                 std::vector<ResolvedHook>& out) noexcept
     {
         out.clear();
@@ -545,7 +560,7 @@ namespace GlassCore::PatchHooks
         return !out.empty();
     }
 
-    void RegisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    void RegisterActiveSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                                const std::vector<ResolvedHook>& hooks) noexcept
     {
         if (!hwnd || hooks.empty())
@@ -564,7 +579,7 @@ namespace GlassCore::PatchHooks
         ReleaseSRWLockExclusive(&g_activeLock);
     }
 
-    void UnregisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept
+    void UnregisterActiveSession(HWND hwnd, GlassShared::GlassPatchSessionKind session) noexcept
     {
         if (!hwnd)
             return;

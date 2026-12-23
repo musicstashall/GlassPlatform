@@ -1,3 +1,5 @@
+#include "CompatPch.h"
+
 #include "PatchStore.h"
 
 #include <GlassPatchIndex.h>

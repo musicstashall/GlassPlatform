@@ -1,3 +1,5 @@
+#include "SharedPch.h"
+
 #include "GlassPatchIndex.h"
 
 #include <cstring>

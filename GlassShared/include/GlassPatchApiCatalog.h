@@ -12,7 +12,7 @@
 // это галерея зонда, а не эффекты патча.
 namespace GlassShared
 {
-    enum class GlassPatchSession { Paint, PostPaint, GetDC, CompatDC };
+    enum class GlassPatchSessionKind { Paint, PostPaint, GetDC, CompatDC };
     enum class GlassPatchApiKind { Fill, Text };
 
     // Маска допустимых полей GlassPatchHookConditions для API.
@@ -29,7 +29,7 @@ namespace GlassShared
     struct GlassPatchHookSpec
     {
         std::wstring api;                 // "user32!FillRect" и т. п.
-        GlassPatchSession defaultSession;
+        GlassPatchSessionKind defaultSession;
         GlassPatchApiKind kind;
         bool supportsBlack;               // Fill only
         bool supportsOpaqueBrush;         // Fill only
@@ -40,38 +40,38 @@ namespace GlassShared
     {
         static const std::vector<GlassPatchHookSpec> kCatalog = {
             // Заливка фона. Режимы: black / opaqueBrush.
-            { L"user32!FillRect", GlassPatchSession::Paint, GlassPatchApiKind::Fill,
+            { L"user32!FillRect", GlassPatchSessionKind::Paint, GlassPatchApiKind::Fill,
               true, true, CondNone },
-            { L"gdi32!PatBlt", GlassPatchSession::Paint, GlassPatchApiKind::Fill,
+            { L"gdi32!PatBlt", GlassPatchSessionKind::Paint, GlassPatchApiKind::Fill,
               true, false, CondNone },
-            { L"uxtheme!DrawThemeBackground", GlassPatchSession::Paint, GlassPatchApiKind::Fill,
+            { L"uxtheme!DrawThemeBackground", GlassPatchSessionKind::Paint, GlassPatchApiKind::Fill,
               true, true, CondTheme },
-            { L"msimg32!GradientFill", GlassPatchSession::Paint, GlassPatchApiKind::Fill,
+            { L"msimg32!GradientFill", GlassPatchSessionKind::Paint, GlassPatchApiKind::Fill,
               true, false, CondNone },
             // Текст: режим не задаётся, текст рисуется с альфой по умолчанию.
-            { L"user32!DrawTextW", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"user32!DrawTextW", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
-            { L"user32!DrawTextA", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"user32!DrawTextA", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
-            { L"user32!DrawTextExW", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"user32!DrawTextExW", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
-            { L"user32!DrawTextExA", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"user32!DrawTextExA", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
-            { L"uxtheme!DrawThemeText", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"uxtheme!DrawThemeText", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondTheme },
-            { L"uxtheme!DrawThemeTextEx", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"uxtheme!DrawThemeTextEx", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondTheme },
-            { L"gdi32!TextOutW", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!TextOutW", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondOpaqueFill },
-            { L"gdi32!TextOutA", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!TextOutA", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondOpaqueFill },
-            { L"gdi32!ExtTextOutW", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!ExtTextOutW", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill | CondClip | CondGlyph },
-            { L"gdi32!ExtTextOutA", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!ExtTextOutA", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill | CondClip | CondGlyph },
-            { L"gdi32!TabbedTextOutW", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!TabbedTextOutW", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
-            { L"gdi32!TabbedTextOutA", GlassPatchSession::GetDC, GlassPatchApiKind::Text,
+            { L"gdi32!TabbedTextOutA", GlassPatchSessionKind::GetDC, GlassPatchApiKind::Text,
               false, false, CondFlags | CondOpaqueFill },
         };
         return kCatalog;
@@ -90,39 +90,39 @@ namespace GlassShared
         return nullptr;
     }
 
-    inline const wchar_t* GlassPatchSessionName(GlassPatchSession session) noexcept
+    inline const char* GlassPatchSessionName(GlassPatchSessionKind session) noexcept
     {
         switch (session)
         {
-        case GlassPatchSession::Paint: return L"paint";
-        case GlassPatchSession::PostPaint: return L"postpaint";
-        case GlassPatchSession::GetDC: return L"getdc";
-        case GlassPatchSession::CompatDC: return L"compatdc";
+        case GlassPatchSessionKind::Paint: return "paint";
+        case GlassPatchSessionKind::PostPaint: return "postpaint";
+        case GlassPatchSessionKind::GetDC: return "getdc";
+        case GlassPatchSessionKind::CompatDC: return "compatdc";
         }
-        return L"paint";
+        return "paint";
     }
 
     inline bool GlassPatchParseSessionName(std::wstring_view name,
-                                           GlassPatchSession& out) noexcept
+                                           GlassPatchSessionKind& out) noexcept
     {
         if (name.size() == 5 && _wcsnicmp(name.data(), L"paint", 5) == 0)
         {
-            out = GlassPatchSession::Paint;
+            out = GlassPatchSessionKind::Paint;
             return true;
         }
         if (name.size() == 9 && _wcsnicmp(name.data(), L"postpaint", 9) == 0)
         {
-            out = GlassPatchSession::PostPaint;
+            out = GlassPatchSessionKind::PostPaint;
             return true;
         }
         if (name.size() == 5 && _wcsnicmp(name.data(), L"getdc", 5) == 0)
         {
-            out = GlassPatchSession::GetDC;
+            out = GlassPatchSessionKind::GetDC;
             return true;
         }
         if (name.size() == 8 && _wcsnicmp(name.data(), L"compatdc", 8) == 0)
         {
-            out = GlassPatchSession::CompatDC;
+            out = GlassPatchSessionKind::CompatDC;
             return true;
         }
         return false;

@@ -10,6 +10,9 @@
 #include <unordered_map>
 
 #include <DebugLog.h>
+#include <WinApiUtils.h>
+
+using namespace std::literals;
 
 // IAT-хуки для API видов Other/Custom без слотов в RootGdiHooks:
 // DrawThemeText, TabbedTextOutW/A. Своя таблица зависимостей поверх
@@ -20,8 +23,8 @@ namespace GlassCore::CustomHooks
     namespace
     {
         int WINAPI Custom_MyDrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
-                                          const RECT* prc, LPCWSTR pszText, int cchText,
-                                          DWORD iTextFlags, const RECT* prcText);
+                                          LPCWSTR pszText, int cchText,
+                                          DWORD iTextFlags, DWORD iTextFlagsEx, LPRECT prcText);
         int WINAPI Custom_MyTabbedTextOutW(HDC hdc, int lX, int lY, LPCWSTR lpString,
                                            int cchString, int nTabCount,
                                            const int* lpnTabStopPositions, int nBaseLine);
@@ -59,7 +62,7 @@ namespace GlassCore::CustomHooks
         {
             void* ret = _ReturnAddress();
             HMODULE mod = nullptr;
-            if (ret && GetModuleHandleExW(GET_MODULE_HANDLE_FROM_ADDRESS, ret, &mod))
+            if (ret && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, ret, &mod))
                 return mod;
             return nullptr;
         }
@@ -97,8 +100,8 @@ namespace GlassCore::CustomHooks
     } // namespace
 
     int WINAPI Custom_MyDrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
-                                      const RECT* prc, LPCWSTR pszText, int cchText,
-                                      DWORD iTextFlags, const RECT* prcText)
+                                      LPCWSTR pszText, int cchText,
+                                      DWORD iTextFlags, DWORD iTextFlagsEx, LPRECT prcText)
     {
         auto orig = GetCustomOrg<OHK_CUSTOM_DRAWTTHEMETEXT, decltype(&DrawThemeText)>(CallerModule());
         if (!orig)
@@ -110,10 +113,11 @@ namespace GlassCore::CustomHooks
         {
             const auto& cond = info.conditions;
             if ((iTextFlags & cond.forbidFlag) == 0 &&
-                (iTextFlags & cond.requireFlag) == cond.requireFlag)
-                FillOpaque(hdc, prcText ? prcText : prc, cond.opaqueFill);
+                (iTextFlags & cond.requireFlag) == cond.requireFlag && prcText)
+                FillOpaque(hdc, prcText, cond.opaqueFill);
         }
-        return orig(hTheme, hdc, iPartId, iStateId, prc, pszText, cchText, iTextFlags, prcText);
+        return orig(hTheme, hdc, iPartId, iStateId, pszText, cchText,
+                    iTextFlags, iTextFlagsEx, prcText);
     }
 
     int WINAPI Custom_MyTabbedTextOutW(HDC hdc, int lX, int lY, LPCWSTR lpString,

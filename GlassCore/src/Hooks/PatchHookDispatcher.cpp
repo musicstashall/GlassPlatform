@@ -6,7 +6,7 @@
 
 namespace GlassCore::PatchHookDispatcher
 {
-    size_t EnableSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    size_t EnableSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                          const std::vector<PatchHooks::ResolvedHook>& hooks) noexcept
     {
         if (!hwnd || hooks.empty())
@@ -26,7 +26,7 @@ namespace GlassCore::PatchHookDispatcher
         return enabled;
     }
 
-    void DisableSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    void DisableSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                         const std::vector<PatchHooks::ResolvedHook>& hooks) noexcept
     {
         if (!hwnd)

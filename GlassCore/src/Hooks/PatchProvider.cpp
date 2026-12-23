@@ -16,7 +16,7 @@ namespace GlassCore::PatchProvider
         struct SessionFrame
         {
             HWND hwnd = nullptr;
-            GlassShared::GlassPatchSession session = GlassShared::GlassPatchSession::Paint;
+            GlassShared::GlassPatchSessionKind session = GlassShared::GlassPatchSessionKind::Paint;
             std::vector<PatchHooks::ResolvedHook> hooks;
             size_t enabled = 0;
         };
@@ -25,7 +25,7 @@ namespace GlassCore::PatchProvider
         // зеркало стека DC в PaintDispatcher.
         thread_local std::vector<SessionFrame> g_stack;
 
-        void BeginSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept
+        void BeginSession(HWND hwnd, GlassShared::GlassPatchSessionKind session) noexcept
         {
             if (!hwnd || !IsWindow(hwnd))
                 return;
@@ -49,7 +49,7 @@ namespace GlassCore::PatchProvider
 
         // Снять верхнюю сессию только если она соответствует ожидаемой
         // (BeginPaint вернул NULL: диспетчер вызывает onEnd компенсаторно).
-        void EndSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept
+        void EndSession(HWND hwnd, GlassShared::GlassPatchSessionKind session) noexcept
         {
             if (g_stack.empty())
                 return;
@@ -62,7 +62,7 @@ namespace GlassCore::PatchProvider
 
         void OnBeginPaint(HWND hwnd, HMODULE /*callerModule*/) noexcept
         {
-            BeginSession(hwnd, GlassShared::GlassPatchSession::Paint);
+            BeginSession(hwnd, GlassShared::GlassPatchSessionKind::Paint);
         }
 
         void OnEndPaint(HWND hwnd, HMODULE /*callerModule*/) noexcept
@@ -73,37 +73,37 @@ namespace GlassCore::PatchProvider
             // поэтому порядок стека: [Paint, PostPaint] — EndSession(Paint)
             // снимает только вершину; сначала снимаем PostPaint, если он
             // на вершине.
-            if (!g_stack.empty() && g_stack.back().session == GlassShared::GlassPatchSession::PostPaint &&
+            if (!g_stack.empty() && g_stack.back().session == GlassShared::GlassPatchSessionKind::PostPaint &&
                 g_stack.back().hwnd == hwnd)
-                EndSession(hwnd, GlassShared::GlassPatchSession::PostPaint);
-            EndSession(hwnd, GlassShared::GlassPatchSession::Paint);
+                EndSession(hwnd, GlassShared::GlassPatchSessionKind::PostPaint);
+            EndSession(hwnd, GlassShared::GlassPatchSessionKind::Paint);
         }
 
         bool OnAfterBeginPaint(HWND hwnd, HDC /*hdc*/, LPPAINTSTRUCT /*ps*/,
                                HMODULE /*callerModule*/) noexcept
         {
-            BeginSession(hwnd, GlassShared::GlassPatchSession::PostPaint);
+            BeginSession(hwnd, GlassShared::GlassPatchSessionKind::PostPaint);
             return false; // фон патч не очищает сам — только IAT-хуки сессии
         }
 
         void OnGetDC(HWND hwnd, HMODULE /*callerModule*/) noexcept
         {
-            BeginSession(hwnd, GlassShared::GlassPatchSession::GetDC);
+            BeginSession(hwnd, GlassShared::GlassPatchSessionKind::GetDC);
         }
 
         void OnReleaseDC(HWND hwnd, HMODULE /*callerModule*/) noexcept
         {
-            EndSession(hwnd, GlassShared::GlassPatchSession::GetDC);
+            EndSession(hwnd, GlassShared::GlassPatchSessionKind::GetDC);
         }
 
         void OnCreateCompatDC(HWND hwnd, HMODULE /*callerModule*/) noexcept
         {
-            BeginSession(hwnd, GlassShared::GlassPatchSession::CompatDC);
+            BeginSession(hwnd, GlassShared::GlassPatchSessionKind::CompatDC);
         }
 
         void OnDeleteDC(HWND hwnd, HMODULE /*callerModule*/) noexcept
         {
-            EndSession(hwnd, GlassShared::GlassPatchSession::CompatDC);
+            EndSession(hwnd, GlassShared::GlassPatchSessionKind::CompatDC);
         }
     } // namespace
 

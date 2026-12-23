@@ -16,11 +16,11 @@ namespace GlassCore::PatchHookDispatcher
 {
     // Включить хуки сессии: EnableRootHook на каждый ResolvedHook и
     // RegisterActiveSession. Возвращает число включённых хуков.
-    size_t EnableSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    size_t EnableSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                          const std::vector<PatchHooks::ResolvedHook>& hooks) noexcept;
 
     // Выключить хуки сессии: симметричный DisableRootHook + снять активную
     // запись сессии. Порядок — обратный EnableSession (LIFO по стеку).
-    void DisableSession(HWND hwnd, GlassShared::GlassPatchSession session,
+    void DisableSession(HWND hwnd, GlassShared::GlassPatchSessionKind session,
                         const std::vector<PatchHooks::ResolvedHook>& hooks) noexcept;
 }

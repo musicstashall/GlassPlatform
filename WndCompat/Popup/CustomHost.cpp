@@ -19,7 +19,7 @@ namespace WndCompat
     {
         if (!IsWindow(hWnd))
             return;
-        GlassMarkWindow(hWnd, GlassShared::GlassControlKind::Custom);
+        GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::Custom);
         {
             std::lock_guard lock(g_customPopupMutex);
             if (std::find(g_customPopupWindows.begin(), g_customPopupWindows.end(), hWnd) != g_customPopupWindows.end())

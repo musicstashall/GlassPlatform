@@ -20,7 +20,7 @@ namespace WndCompat
     {
         if (!IsWindow(hWnd) || WinEventHook_GetMode() != Shared::InjectionMode::Full)
             return; // PopupOnly: Custom только для popup (D8)
-        GlassMarkWindow(hWnd, GlassShared::GlassControlKind::Custom);
+        GlassShared::GlassMarkWindow(hWnd, GlassShared::GlassControlKind::Custom);
         {
             std::lock_guard lock(g_customMutex);
             if (std::find(g_customWindows.begin(), g_customWindows.end(), hWnd) != g_customWindows.end())

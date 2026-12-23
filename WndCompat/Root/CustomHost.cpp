@@ -10,7 +10,7 @@ namespace WndCompat
     {
         if (!IsWindow(hRoot))
             return;
-        GlassMarkWindow(hRoot, GlassShared::GlassControlKind::Custom);
+        GlassShared::GlassMarkWindow(hRoot, GlassShared::GlassControlKind::Custom);
         if (GlassShared::GlassIsBackdropAllowedForHwnd(hRoot))
             WndCompat::RegisterThemedChromeClientWithGlassCore(hRoot);
         DebugLog(L"[WndCompat][Custom] CustomRoot_Attach: hwnd=0x%p", hRoot);

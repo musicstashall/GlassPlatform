@@ -219,6 +219,7 @@ namespace GlassCore::ApiProbe
         decltype(&::GetSysColor) g_origGetSysColor = ::GetSysColor;
         decltype(&::SetDIBits) g_origSetDIBits = ::SetDIBits;
         decltype(&::AnimateWindow) g_origAnimateWindow = ::AnimateWindow;
+        decltype(&::SetClassLongPtrW) g_origSetClassLongPtrW = ::SetClassLongPtrW;
         decltype(&::BeginBufferedPaint) g_origBeginBufferedPaint = ::BeginBufferedPaint;
         decltype(&::EndBufferedPaint) g_origEndBufferedPaint = ::EndBufferedPaint;
         decltype(&::BufferedPaintClear) g_origBufferedPaintClear = ::BufferedPaintClear;
@@ -226,7 +227,17 @@ namespace GlassCore::ApiProbe
         decltype(&::DwmExtendFrameIntoClientArea) g_origDwmExtendFrameIntoClientArea = ::DwmExtendFrameIntoClientArea;
         decltype(&::DwmSetWindowAttribute) g_origDwmSetWindowAttribute = ::DwmSetWindowAttribute;
         decltype(&::DwmEnableBlurBehindWindow) g_origDwmEnableBlurBehindWindow = ::DwmEnableBlurBehindWindow;
-        decltype(&::SetWindowCompositionAttribute) g_origSetWindowCompositionAttribute = ::SetWindowCompositionAttribute;
+        // SetWindowCompositionAttribute / WINDOWCOMPOSITIONATTRIBDATA не
+        // объявлены в winuser.h при текущем WINVER: своя раскладка + резолв
+        // через GetProcAddress (как в SwcaBackdrop / TaskbarHooks).
+        struct SwcaData
+        {
+            DWORD dwAttribute;
+            PVOID pvData;
+            SIZE_T cbData;
+        };
+        using SetWindowCompositionAttribute_fn = BOOL(WINAPI*)(HWND, SwcaData*);
+        SetWindowCompositionAttribute_fn g_origSetWindowCompositionAttribute = nullptr;
         decltype(&::GradientFill) g_origGradientFill = ::GradientFill;
 
         // Ordinal-only (не импортируются линкером): резолв в Start().
@@ -314,37 +325,41 @@ namespace GlassCore::ApiProbe
         }
 
         // ── Тема и текст ────────────────────────────────────────────────────
+        // Сигнатуры — ровно decltype(&::Api) (как в PaintTrace): у темы
+        // несколько перегрузок, берётся первая объявленная.
         HRESULT WINAPI Probe_DrawThemeBackground(HTHEME hTheme, HDC hdc, int iPartId,
                                                  int iStateId, const RECT* prc,
-                                                 const DTBGOPTS* pdtbo)
+                                                 const RECT* prcClip)
         {
             RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, prc, 0, iPartId, iStateId);
-            return g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
+            return g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, prcClip);
         }
 
         HRESULT WINAPI Probe_DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
                                                    int iStateId, const RECT* prc,
-                                                   const DTBGOPTS* pdtbo, const DTBGCO* pdtbco,
-                                                   const RECT* prcClip)
+                                                   const DTBGOPTS* pdtbo)
         {
             RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, prc, 0, iPartId, iStateId);
-            return g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo, pdtbco, prcClip);
+            return g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
         }
 
         HRESULT WINAPI Probe_DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
-                                           const RECT* prc, LPCWSTR pszText, int cchText,
-                                           DWORD iTextFlags, const RECT* prcText)
+                                            LPCWSTR pszText, int cchText,
+                                            DWORD iTextFlags, DWORD iTextFlagsEx, LPRECT prcText)
         {
-            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText ? prcText : prc, 0, iPartId, iStateId);
-            return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, prc, pszText, cchText, iTextFlags, prcText);
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText, 0, iPartId, iStateId);
+            return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
+                                       iTextFlags, iTextFlagsEx, prcText);
         }
 
         HRESULT WINAPI Probe_DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
-                                            const RECT* prc, LPCWSTR pszText, int cchText,
-                                            DWORD iTextFlags, const RECT* prcText)
+                                              LPCWSTR pszText, int cchText,
+                                              DWORD iTextFlags, LPRECT prcText,
+                                              const DTTOPTS* pdtto)
         {
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText ? prcText : prc, 0, iPartId, iStateId);
-            return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, prc, pszText, cchText, iTextFlags, prcText);
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText, 0, iPartId, iStateId);
+            return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
+                                         iTextFlags, prcText, pdtto);
         }
 
         int WINAPI Probe_DrawTextW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
@@ -359,14 +374,14 @@ namespace GlassCore::ApiProbe
             return g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
         }
 
-        int WINAPI Probe_DrawTextExW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc,
+        int WINAPI Probe_DrawTextExW(HDC hdc, LPWSTR lpchText, int nCount, LPRECT lprc,
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
             RecordForDc(GlassPatchTraceDrawTextExW, hdc, lprc, 0, static_cast<LONG>(uFormat));
             return g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
         }
 
-        int WINAPI Probe_DrawTextExA(HDC hdc, LPCSTR lpchText, int nCount, LPRECT lprc,
+        int WINAPI Probe_DrawTextExA(HDC hdc, LPSTR lpchText, int nCount, LPRECT lprc,
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
             RecordForDc(GlassPatchTraceDrawTextExA, hdc, lprc, 0, static_cast<LONG>(uFormat));
@@ -516,12 +531,28 @@ namespace GlassCore::ApiProbe
             return g_origSetDIBits(hdc, hbm, uStartIndex, cDIBits, lpBits, lpbmi, fuUsage);
         }
 
-        BOOL WINAPI Probe_GradientFill(HDC hdc, TRIVERTEX* pVertex, ULONG nVertex,
-                                       const GRADIENT_RECT* pRect, ULONG nRect,
-                                       ULONG dwMode)
+        BOOL WINAPI Probe_GradientFill(HDC hdc, PTRIVERTEX pVertex, ULONG nVertex,
+                                       PVOID pMesh, ULONG nMesh, ULONG dwMode)
         {
-            RecordForDc(GlassPatchTraceGradientFill, hdc, nRect > 0 ? &pRect->Rect : nullptr);
-            return g_origGradientFill(hdc, pVertex, nVertex, pRect, nRect, dwMode);
+            RECT bounds{ 0, 0, 0, 0 };
+            if (pVertex && nVertex)
+            {
+                const ULONG n = nVertex < 64 ? nVertex : 64;
+                bounds = { pVertex[0].x, pVertex[0].y, pVertex[0].x, pVertex[0].y };
+                for (ULONG vi = 1; vi < n; ++vi)
+                {
+                    if (pVertex[vi].x < bounds.left) bounds.left = pVertex[vi].x;
+                    if (pVertex[vi].y < bounds.top) bounds.top = pVertex[vi].y;
+                    if (pVertex[vi].x > bounds.right) bounds.right = pVertex[vi].x;
+                    if (pVertex[vi].y > bounds.bottom) bounds.bottom = pVertex[vi].y;
+                }
+                RecordForDc(GlassPatchTraceGradientFill, hdc, &bounds);
+            }
+            else
+            {
+                RecordForDc(GlassPatchTraceGradientFill, hdc);
+            }
+            return g_origGradientFill(hdc, pVertex, nVertex, pMesh, nMesh, dwMode);
         }
 
         // ── Окно / DWM / buffered paint ────────────────────────────────────
@@ -557,7 +588,7 @@ namespace GlassCore::ApiProbe
             return g_origDwmEnableBlurBehindWindow(hWnd, pBlurBehind);
         }
 
-        BOOL WINAPI Probe_SetWindowCompositionAttribute(HWND hWnd, WINDOWCOMPOSITIONATTRIBDATA* pData)
+        BOOL WINAPI Probe_SetWindowCompositionAttribute(HWND hWnd, SwcaData* pData)
         {
             Record(GlassPatchTraceSetWindowCompositionAttribute, hWnd, nullptr, 0,
                    pData ? pData->attrib : 0, 0, _ReturnAddress());
@@ -565,17 +596,16 @@ namespace GlassCore::ApiProbe
         }
 
         HPAINTBUFFER WINAPI Probe_BeginBufferedPaint(HDC hdcFrom, const RECT* prc,
-                                                    UINT dwClearType,
-                                                    UINT_PTR dwBufferedPaintOptions,
-                                                    HDC* phdc)
+                                                    BP_BUFFERFORMAT dwClearType,
+                                                    BP_PAINTPARAMS* pbpp, HDC* phdc)
         {
             RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, prc);
-            return g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, dwBufferedPaintOptions, phdc);
+            return g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, pbpp, phdc);
         }
 
-        BOOL WINAPI Probe_EndBufferedPaint(HPAINTBUFFER hpb)
+        BOOL WINAPI Probe_EndBufferedPaint(HPAINTBUFFER hpb, BOOL fUpdateTarget)
         {
-            return g_origEndBufferedPaint(hpb);
+            return g_origEndBufferedPaint(hpb, fUpdateTarget);
         }
 
         BOOL WINAPI Probe_BufferedPaintClear(HPAINTBUFFER hpb)
@@ -656,6 +686,9 @@ namespace GlassCore::ApiProbe
 
         bool ResolveOrdinalOnly() noexcept
         {
+            if (HMODULE user32 = GetModuleHandleW(L"user32.dll"))
+                g_origSetWindowCompositionAttribute = reinterpret_cast<SetWindowCompositionAttribute_fn>(
+                    GetProcAddress(user32, "SetWindowCompositionAttribute"));
             HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
             if (uxtheme)
             {
@@ -724,7 +757,8 @@ namespace GlassCore::ApiProbe
             ok = AttachOne(g_origDwmExtendFrameIntoClientArea, Probe_DwmExtendFrameIntoClientArea) && ok;
             ok = AttachOne(g_origDwmSetWindowAttribute, Probe_DwmSetWindowAttribute) && ok;
             ok = AttachOne(g_origDwmEnableBlurBehindWindow, Probe_DwmEnableBlurBehindWindow) && ok;
-            ok = AttachOne(g_origSetWindowCompositionAttribute, Probe_SetWindowCompositionAttribute) && ok;
+            if (g_origSetWindowCompositionAttribute)
+                ok = AttachOne(g_origSetWindowCompositionAttribute, Probe_SetWindowCompositionAttribute) && ok;
             ok = AttachOne(g_origBeginBufferedPaint, Probe_BeginBufferedPaint) && ok;
             ok = AttachOne(g_origEndBufferedPaint, Probe_EndBufferedPaint) && ok;
             ok = AttachOne(g_origBufferedPaintClear, Probe_BufferedPaintClear) && ok;
@@ -790,7 +824,8 @@ namespace GlassCore::ApiProbe
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmExtendFrameIntoClientArea), reinterpret_cast<PVOID>(Probe_DwmExtendFrameIntoClientArea)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmSetWindowAttribute), reinterpret_cast<PVOID>(Probe_DwmSetWindowAttribute)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmEnableBlurBehindWindow), reinterpret_cast<PVOID>(Probe_DwmEnableBlurBehindWindow)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetWindowCompositionAttribute), reinterpret_cast<PVOID>(Probe_SetWindowCompositionAttribute)) == NO_ERROR && ok;
+            if (g_origSetWindowCompositionAttribute)
+                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetWindowCompositionAttribute), reinterpret_cast<PVOID>(Probe_SetWindowCompositionAttribute)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginBufferedPaint), reinterpret_cast<PVOID>(Probe_BeginBufferedPaint)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndBufferedPaint), reinterpret_cast<PVOID>(Probe_EndBufferedPaint)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintClear), reinterpret_cast<PVOID>(Probe_BufferedPaintClear)) == NO_ERROR && ok;

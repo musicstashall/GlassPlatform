@@ -499,6 +499,14 @@ namespace WndCompat::GlassPatchRegistry
             }
         }
 
+        void Publish(std::shared_ptr<const Snapshot> next)
+        {
+            std::lock_guard lock(g_snapshotMutex);
+            g_snapshot = std::move(next);
+            std::lock_guard infoLock(g_infoMutex);
+            g_info.clear();
+        }
+
         // Загрузка через центр патчей GlassCompat (этап 3): процесс не читает
         // файлы и не следит за папкой. Источник — только индекс хоста в
         // общей памяти, скопированный PatchStore в DoInitialize. JSON
@@ -857,7 +865,7 @@ namespace WndCompat::GlassPatchRegistry
                 // применяются ко всем окнам класса без владельца.
                 if (e.temp && !SessionAlive())
                     continue;
-                if (!Matches(e, info, arch, raw, norm, hwnd))
+                if (!Matches(e, info, raw, norm, hwnd))
                     continue;
                 if (e.score > bestScore)
                 {

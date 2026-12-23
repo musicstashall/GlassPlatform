@@ -563,7 +563,7 @@ namespace GlassShared
                             out.glyphIndexUseWindowText, error);
         }
 
-        bool FromJsonHook(const J& obj, GlassPatchSession session, GlassPatchHook& out,
+        bool FromJsonHook(const J& obj, GlassPatchSessionKind session, GlassPatchHook& out,
                           std::wstring* error)
         {
             if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
@@ -633,11 +633,11 @@ namespace GlassShared
             if (!NoExtra(obj, L"sessions",
                          { L"paint", L"postpaint", L"getdc", L"compatdc" }, error))
                 return false;
-            static const struct { const wchar_t* key; GlassPatchSession session; } kSessions[] = {
-                { L"paint", GlassPatchSession::Paint },
-                { L"postpaint", GlassPatchSession::PostPaint },
-                { L"getdc", GlassPatchSession::GetDC },
-                { L"compatdc", GlassPatchSession::CompatDC },
+            static const struct { const wchar_t* key; GlassPatchSessionKind session; } kSessions[] = {
+                { L"paint", GlassPatchSessionKind::Paint },
+                { L"postpaint", GlassPatchSessionKind::PostPaint },
+                { L"getdc", GlassPatchSessionKind::GetDC },
+                { L"compatdc", GlassPatchSessionKind::CompatDC },
             };
             for (const auto& entry : kSessions)
             {
@@ -1319,12 +1319,12 @@ namespace GlassShared
             Quote(out, rule.classify.kind);
             out += " },\n      \"sessions\": {";
 
-            static const GlassPatchSession kSessions[] = {
-                GlassPatchSession::Paint, GlassPatchSession::PostPaint,
-                GlassPatchSession::GetDC, GlassPatchSession::CompatDC,
+            static const GlassPatchSessionKind kSessions[] = {
+                GlassPatchSessionKind::Paint, GlassPatchSessionKind::PostPaint,
+                GlassPatchSessionKind::GetDC, GlassPatchSessionKind::CompatDC,
             };
             bool firstSession = true;
-            for (const GlassPatchSession session : kSessions)
+            for (const GlassPatchSessionKind session : kSessions)
             {
                 out += firstSession ? "\n        " : ",\n        ";
                 firstSession = false;

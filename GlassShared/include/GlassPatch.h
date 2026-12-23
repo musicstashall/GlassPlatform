@@ -60,7 +60,7 @@ namespace GlassShared
     struct GlassPatchHook
     {
         std::wstring api;
-        GlassPatchSession session = GlassPatchSession::Paint;
+        GlassPatchSessionKind session = GlassPatchSessionKind::Paint;
         GlassPatchFillMode mode = GlassPatchFillMode::Black; // Fill only
         GlassPatchCaller caller;
         GlassPatchHookConditions conditions;
