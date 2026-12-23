@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
     private int _dragStartLeft;
     private int _dragStartRight;
     private double _dragStartCenterTop;
+    private double _dragStartLeftTop;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -907,7 +908,7 @@ public sealed partial class MainWindow : Window
 
     private void RestoreLayout()
     {
-        var (left, right, centerTop) = StudioLayout.Load();
+        var (left, right, centerTop, leftTop) = StudioLayout.Load();
         if (left > 0)
         {
             _leftWidth = Math.Clamp(left, 220, 480);
@@ -922,6 +923,8 @@ public sealed partial class MainWindow : Window
         }
         if (centerTop >= 120)
             CenterGrid.RowDefinitions[1].Height = new GridLength(centerTop);
+        if (leftTop >= 120)
+            LeftGrid.RowDefinitions[0].Height = new GridLength(leftTop);
     }
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
@@ -945,7 +948,7 @@ public sealed partial class MainWindow : Window
         SetProtectedCursor(element, kind switch
         {
             "left" or "right" => CursorSizeWe,
-            "center" => CursorSizeNs,
+            "center" or "leftTop" => CursorSizeNs,
             _ => CursorArrow,
         });
     }
@@ -964,6 +967,8 @@ public sealed partial class MainWindow : Window
             ? (int)WorkspaceGrid.ColumnDefinitions[4].ActualWidth : _rightWidth;
         _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
             ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
+        _dragStartLeftTop = LeftGrid.RowDefinitions[0].ActualHeight > 0
+            ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
         SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
@@ -992,6 +997,11 @@ public sealed partial class MainWindow : Window
                 CenterGrid.RowDefinitions[1].Height =
                     new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
                 break;
+            case "leftTop":
+                var leftMax = Math.Max(120, LeftGrid.ActualHeight - 140);
+                LeftGrid.RowDefinitions[0].Height =
+                    new GridLength(Math.Clamp(_dragStartLeftTop + dy, 120, leftMax));
+                break;
         }
         e.Handled = true;
     }
@@ -1005,7 +1015,9 @@ public sealed partial class MainWindow : Window
         SetSplitterCursor(sender as UIElement, null);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
-        StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
+        var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
+            ? (int)LeftGrid.RowDefinitions[0].Height.Value : 0;
+        StudioLayout.Save(_leftWidth, _rightWidth, centerTop, leftTop);
         e.Handled = true;
     }
 

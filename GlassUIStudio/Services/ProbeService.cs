@@ -573,6 +573,9 @@ public sealed class ProbeService : IDisposable
         var info = WindowProbe.Describe(hwnd);
         _lastHoverHwnd = hwnd;
         _hover = info;
+        StudioLog.Info($"aim hover hwnd=0x{hwnd.ToInt64():X} class={info.ClassName} " +
+                       $"rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
+                       $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
         RenderFrame(info.HighlightRect, FrameKind.Hover, info.Hwnd);
         PostToUi(() => HoverChanged?.Invoke(info));
     }
@@ -938,7 +941,11 @@ public sealed class ProbeService : IDisposable
     private void RenderFrame(NativeMethods.RECT rect, FrameKind kind, IntPtr targetHwnd)
     {
         if (_frame == IntPtr.Zero || rect.Width <= 0 || rect.Height <= 0)
+        {
+            StudioLog.Warn($"RenderFrame skipped: frame=0x{_frame.ToInt64():X} " +
+                           $"rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}] kind={kind}");
             return;
+        }
         var dpi = NativeMethods.GetDpiForWindow(targetHwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
         var pad = (int)Math.Ceiling(7 * scale);

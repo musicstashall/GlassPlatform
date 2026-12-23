@@ -12,12 +12,13 @@ public static class StudioRegistry
     public const string LayoutLeftWidthValue = "LayoutLeftWidth";
     public const string LayoutRightWidthValue = "LayoutRightWidth";
     public const string LayoutCenterTopHeightValue = "LayoutCenterTopHeight";
+    public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
 public static class StudioLayout
 {
-    public static (int Left, int Right, int CenterTop) Load()
+    public static (int Left, int Right, int CenterTop, int LeftTop) Load()
     {
         try
         {
@@ -26,16 +27,17 @@ public static class StudioLayout
                 key?.GetValue(name) is int v && v > 0 ? v : fallback;
             return (Read(StudioRegistry.LayoutLeftWidthValue, 0),
                     Read(StudioRegistry.LayoutRightWidthValue, 0),
-                    Read(StudioRegistry.LayoutCenterTopHeightValue, 0));
+                    Read(StudioRegistry.LayoutCenterTopHeightValue, 0),
+                    Read(StudioRegistry.LayoutLeftTopHeightValue, 0));
         }
         catch (Exception ex)
         {
             StudioLog.Warn("layout load failed: " + ex.Message);
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
         }
     }
 
-    public static void Save(int left, int right, int centerTop)
+    public static void Save(int left, int right, int centerTop, int leftTop)
     {
         if (left <= 0 || right <= 0)
             return;
@@ -45,6 +47,7 @@ public static class StudioLayout
             key?.SetValue(StudioRegistry.LayoutLeftWidthValue, left, RegistryValueKind.DWord);
             key?.SetValue(StudioRegistry.LayoutRightWidthValue, right, RegistryValueKind.DWord);
             key?.SetValue(StudioRegistry.LayoutCenterTopHeightValue, centerTop, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutLeftTopHeightValue, leftTop, RegistryValueKind.DWord);
         }
         catch (Exception ex)
         {

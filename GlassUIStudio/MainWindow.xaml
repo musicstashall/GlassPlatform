@@ -180,10 +180,10 @@
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: API перехватов + Окна -->
-            <Grid Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+            <Grid x:Name="LeftGrid" Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
-                    <RowDefinition Height="1" />
+                    <RowDefinition Height="7" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -198,7 +198,13 @@
                     </ScrollViewer>
                 </Grid>
 
-                <Border Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Border x:Name="SplitterLeftTop" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        Tag="leftTop" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
+                        PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
+                        PointerExited="Splitter_PointerExited">
+                    <Border Width="44" Height="3" CornerRadius="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Background="#9AA8B8" />
+                </Border>
 
                 <Grid Grid.Row="2" Padding="12,10,12,10">
                     <Grid.RowDefinitions>
@@ -241,18 +247,18 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <FontIcon Glyph="{Binding IconGlyph}" FontSize="13" VerticalAlignment="Center" />
+                                        <FontIcon Glyph="{Binding Content.IconGlyph}" FontSize="13" VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Width="8" Height="8" CornerRadius="4"
-                                                Background="{Binding StateBrush}" VerticalAlignment="Center" />
+                                                Background="{Binding Content.StateBrush}" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Header}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Content.Header}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Content.Detail}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <Button Grid.Column="3" Click="TreeEye_Click" Tag="{Binding}"
+                                        <Button Grid.Column="3" Click="TreeEye_Click" Tag="{Binding Content}"
                                                 Background="Transparent" BorderThickness="0" Padding="6,2"
                                                 MinHeight="0" VerticalAlignment="Center">
-                                            <FontIcon Glyph="{Binding EyeGlyph}" FontSize="13"
-                                                      Opacity="{Binding EyeOpacity}" />
+                                            <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"
+                                                      Opacity="{Binding Content.EyeOpacity}" />
                                         </Button>
                                     </Grid>
                                 </DataTemplate>
