@@ -38,6 +38,14 @@ public sealed partial class MainWindow : Window
     private bool _previewSucceeded;
     private string _treeFilter = "";
     private bool _inspectorShownNarrow;
+    // Draggable panel layout (persisted in registry, см. StudioLayout).
+    private int _leftWidth = 300;
+    private int _rightWidth = 330;
+    private string? _dragSplitter;
+    private Windows.Foundation.Point _dragStart;
+    private int _dragStartLeft;
+    private int _dragStartRight;
+    private double _dragStartCenterTop;
     private List<KindOption> _kindOptions = [];
     private List<RoleOption> _roleOptions = [];
 
@@ -69,6 +77,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        RestoreLayout();
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -884,12 +893,97 @@ public sealed partial class MainWindow : Window
     {
         var narrow = width > 0 && width < 1000;
         InspectorToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        // Сворачивается только правая колонка (инспектор, индекс 2); центр
+        // Сворачивается только правая колонка (инспектор, индекс 4); центр
         // всегда растягивается (Width="*" из XAML) и никогда не фиксируется.
-        var inspector = WorkspaceGrid.ColumnDefinitions[2];
+        var inspector = WorkspaceGrid.ColumnDefinitions[4];
         var hidden = narrow && !_inspectorShownNarrow;
-        inspector.Width = new GridLength(hidden ? 0 : 330);
-        inspector.MinWidth = hidden ? 0 : 300;
+        inspector.Width = new GridLength(hidden ? 0 : _rightWidth);
+        inspector.MinWidth = hidden ? 0 : Math.Min(_rightWidth, 300);
+        SplitterRight.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void RestoreLayout()
+    {
+        var (left, right, centerTop) = StudioLayout.Load();
+        if (left > 0)
+        {
+            _leftWidth = Math.Clamp(left, 220, 480);
+            WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+            WorkspaceGrid.ColumnDefinitions[0].MinWidth = 220;
+        }
+        if (right > 0)
+        {
+            _rightWidth = Math.Clamp(right, 240, 520);
+            WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
+            WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+        }
+        if (centerTop >= 120)
+            CenterGrid.RowDefinitions[1].Height = new GridLength(centerTop);
+    }
+
+    // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
+    private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: string kind })
+            return;
+        _dragSplitter = kind;
+        _dragStart = e.GetCurrentPoint(null).Position;
+        _dragStartLeft = _leftWidth;
+        _dragStartRight = _rightWidth;
+        _dragStartCenterTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
+            ? CenterGrid.RowDefinitions[1].Height.Value
+            : 240;
+        e.Pointer.Capture(sender as UIElement);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragSplitter is null)
+            return;
+        var delta = e.GetCurrentPoint(null).Position - _dragStart;
+        switch (_dragSplitter)
+        {
+            case "left":
+                _leftWidth = (int)Math.Clamp(_dragStartLeft + delta.X, 220, 480);
+                WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(_leftWidth);
+                break;
+            case "right":
+                _rightWidth = (int)Math.Clamp(_dragStartRight - delta.X, 240, 520);
+                WorkspaceGrid.ColumnDefinitions[4].Width = new GridLength(_rightWidth);
+                WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
+                break;
+            case "center":
+                var max = Math.Max(120, CenterGrid.ActualHeight - 140);
+                _dragStartCenterTop = Math.Clamp(_dragStartCenterTop + delta.Y, 120, max);
+                CenterGrid.RowDefinitions[1].Height = new GridLength(_dragStartCenterTop);
+                break;
+        }
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragSplitter is null)
+            return;
+        _dragSplitter = null;
+        e.Pointer.Capture(null);
+        var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
+            ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
+        StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
+        e.Handled = true;
+    }
+
+    private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border { Child: Border grip })
+            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
+    }
+
+    private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border { Child: Border grip })
+            grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
 
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();

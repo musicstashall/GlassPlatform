@@ -9,6 +9,48 @@ public static class StudioRegistry
     public const string SubKey = @"Software\StanislavKa\GlassPlatform\GlassUIStudio";
     public const string UiLanguageValue = "UiLanguage";
     public const string MainWindowPlacementValue = "MainWindowPlacement";
+    public const string LayoutLeftWidthValue = "LayoutLeftWidth";
+    public const string LayoutRightWidthValue = "LayoutRightWidth";
+    public const string LayoutCenterTopHeightValue = "LayoutCenterTopHeight";
+}
+
+/// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
+public static class StudioLayout
+{
+    public static (int Left, int Right, int CenterTop) Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            int Read(string name, int fallback) =>
+                key?.GetValue(name) is int v && v > 0 ? v : fallback;
+            return (Read(StudioRegistry.LayoutLeftWidthValue, 0),
+                    Read(StudioRegistry.LayoutRightWidthValue, 0),
+                    Read(StudioRegistry.LayoutCenterTopHeightValue, 0));
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("layout load failed: " + ex.Message);
+            return (0, 0, 0);
+        }
+    }
+
+    public static void Save(int left, int right, int centerTop)
+    {
+        if (left <= 0 || right <= 0)
+            return;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.LayoutLeftWidthValue, left, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutRightWidthValue, right, RegistryValueKind.DWord);
+            key?.SetValue(StudioRegistry.LayoutCenterTopHeightValue, centerTop, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("layout save failed: " + ex.Message);
+        }
+    }
 }
 
 /// <summary>
