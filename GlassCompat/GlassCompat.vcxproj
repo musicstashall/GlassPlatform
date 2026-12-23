@@ -181,8 +181,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\CompatPch.h" />
-    <ClInclude Include="Include\AttachList.h"
-    <ClInclude Include="Include\PatchStore.h" /> />
+    <ClInclude Include="Include\AttachList.h" />
+    <ClInclude Include="Include\PatchStore.h" />
     <ClInclude Include="Include\CrashGuard.h" />
     <ClInclude Include="Include\CrashGuardReentry.h" />
     <ClInclude Include="Include\HostCrashAutoReport.h" />
