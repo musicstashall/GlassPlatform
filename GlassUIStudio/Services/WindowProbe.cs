@@ -9,30 +9,30 @@ namespace GlassUIStudio.Services;
 
 public sealed class WindowElement
 {
-    public IntPtr Hwnd { get; init; }
-    public string ClassName { get; init; } = "";
-    public string Title { get; init; } = "";
-    public uint ProcessId { get; init; }
-    public string ExeName { get; init; } = "";
-    public string ProcessArch { get; init; } = "x64";
-    public NativeMethods.RECT Rect { get; init; }
-    public NativeMethods.RECT HighlightRect { get; init; }
-    public IntPtr RootOwnerHwnd { get; init; }
-    public bool IsPopup { get; init; }
+    public IntPtr Hwnd { get; set; }
+    public string ClassName { get; set; } = "";
+    public string Title { get; set; } = "";
+    public uint ProcessId { get; set; }
+    public string ExeName { get; set; } = "";
+    public string ProcessArch { get; set; } = "x64";
+    public NativeMethods.RECT Rect { get; set; }
+    public NativeMethods.RECT HighlightRect { get; set; }
+    public IntPtr RootOwnerHwnd { get; set; }
+    public bool IsPopup { get; set; }
     // Captured at lock time so the rule can be edited after the popup HWND closes.
-    public uint Style { get; init; }
-    public string ParentClassName { get; init; } = "";
+    public uint Style { get; set; }
+    public string ParentClassName { get; set; } = "";
     public string DisplayName => ClassName;
 }
 
 public sealed class WindowNode : INotifyPropertyChanged
 {
-    public IntPtr Hwnd { get; init; }
-    public string ClassName { get; init; } = "";
-    public string Title { get; init; } = "";
-    public string Subtitle { get; init; } = "";
-    public bool IsPopup { get; init; }
-    public WindowNode? Parent { get; init; }
+    public IntPtr Hwnd { get; set; }
+    public string ClassName { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Subtitle { get; set; } = "";
+    public bool IsPopup { get; set; }
+    public WindowNode? Parent { get; set; }
     public List<WindowNode> Children { get; } = [];
 
     // Состояние узла (этап 3): "blocked" / "patch" / "platform" / "".

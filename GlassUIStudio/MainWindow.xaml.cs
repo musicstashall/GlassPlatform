@@ -341,10 +341,10 @@ public sealed partial class MainWindow : Window
     private sealed class ApiTreeNode : INotifyPropertyChanged
     {
         private bool _isChecked;
-        public required bool IsGroup { get; init; }
-        public required string Header { get; init; }
-        public string? Api { get; init; }
-        public string SessionTag { get; init; } = "";
+        public bool IsGroup { get; set; }
+        public string Header { get; set; } = "";
+        public string? Api { get; set; }
+        public string SessionTag { get; set; } = "";
         public bool IsChecked
         {
             get => _isChecked;
@@ -372,7 +372,7 @@ public sealed partial class MainWindow : Window
             ApiTreePanel.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
-                FontWeight = Windows.UI.Text.FontWeight.FromOpenTypeWeight(600),
+                FontWeight = Windows.UI.Text.FontWeights.SemiBold,
                 FontSize = 12,
                 Margin = new Thickness(0, 6, 0, 2),
             });

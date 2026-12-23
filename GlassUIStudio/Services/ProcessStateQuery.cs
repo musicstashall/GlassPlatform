@@ -18,14 +18,14 @@ public sealed class ProcessStateInfo
     public const uint FlagFromPreviewPatch = 0x00000020;
 
     /// <summary>InjectionMode процесса: 0 Forbidden, 1 PopupOnly, 2 Full.</summary>
-    public uint Mode { get; init; }
+    public uint Mode { get; set; }
 
     /// <summary>Значение AttachList для exe; uint.MaxValue — записи нет (дефолт PopupOnly).</summary>
-    public uint AttachListMode { get; init; }
+    public uint AttachListMode { get; set; }
 
-    public uint Flags { get; init; }
-    public string ConflictPatchId { get; init; } = "";
-    public string ConflictClass { get; init; } = "";
+    public uint Flags { get; set; }
+    public string ConflictPatchId { get; set; } = "";
+    public string ConflictClass { get; set; } = "";
 
     public bool Has(uint flag) => (Flags & flag) != 0;
 }
