@@ -213,7 +213,7 @@ GlassCompat
 
 - `schema` — только `glasspatch/2`. `arch` нет. `scope` — `process` (требуется `process.exe`, только имя файла) или `all` (`process` отсутствует).
 - `match.class` — обязательно, только точное совпадение по нормализованному имени (D9). `parentClass`, `popup`, `styleMask` — необязательные точные уточнители, не ослабляют класс.
-- `classify.role` — `Root`, `Popup`, `Control`, `Tray`, `Special`, `Other`. `classify.kind` — только значения `ControlKind` после очистки (D8); для `Other` — `Custom`.
+- `classify.role` — `Root`, `Popup`, `Control`, `Special`, `Other`. Роли `Tray` в патчах нет: панель задач обрабатывается только встроенным классификатором платформы, патч её не назначает. `classify.kind` — только значения `ControlKind` после очистки (D8); для `Other` — `Custom`.
 - `sessions` — три ключа: `paint`, `getdc`, `compatdc`. Отсутствующий ключ означает пустой список. Хук принадлежит ровно одной сессии. Старых групп `hooks.background`/`hooks.text` больше нет.
 - Хук: `api` (из каталога API, раздел 6), `mode` — зависит от API: фон — `black`/`opaqueBrush`, текст — `opaqueText`, остальные — только эффекты, объявленные каталогом. `caller.module` — только имя файла, без пути. `caller.match` — `direct` (рекомендация: в v2 только `direct`; `stack` вернуть, когда тела начнут проверять глубину стека, — решение на этапе 4).
 - `conditions` — только поля, объявленные каталогом для данного API (раздел 6). Неизвестные поля — ошибка разбора, как сейчас.
