@@ -1373,7 +1373,7 @@ public sealed partial class MainWindow : Window
         }
         if (panel.Items.Count == 0)
         {
-            var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)Application.Current.Resources["HintStyle"] };
+            var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)RootGrid.Resources["HintStyle"] };
             panel.Items.Add(none);
         }
     }

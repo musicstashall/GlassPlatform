@@ -1012,12 +1012,10 @@ public sealed class ProbeService : IDisposable
         }
         else
         {
-            var above = NativeMethods.GetWindow(root, NativeMethods.GW_HWNDPREV);
-            if (above != IntPtr.Zero &&
-                (NativeMethods.GetWindowLong32(above, NativeMethods.GWL_EXSTYLE) & NativeMethods.WS_EX_TOPMOST) == 0)
-                insertAfter = above;
-            else
-                insertAfter = NativeMethods.HWND_TOP;
+            // Directly above the target root: visible over the target,
+            // but below windows that are above the root in Z order.
+            // (GW_HWNDPREV is the window BELOW root — using it hid the frame.)
+            insertAfter = root;
         }
         NativeMethods.SetWindowPos(_frame, insertAfter, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
