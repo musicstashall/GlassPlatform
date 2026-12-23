@@ -252,6 +252,12 @@ public sealed class ProbeService : IDisposable
                     NativeMethods.SetCursor(_handCursor);
                 return new IntPtr(1); // TRUE
             }
+            if (msg == NativeMethods.WM_MOUSEMOVE)
+            {
+                if (_handCursor != IntPtr.Zero)
+                    NativeMethods.SetCursor(_handCursor);
+                return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
             if (msg == NativeMethods.WM_LBUTTONDOWN)
             {
                 if (_state == ProbeState.Idle)
@@ -456,23 +462,26 @@ public sealed class ProbeService : IDisposable
         if (hwnd == IntPtr.Zero)
             return;
         var info = WindowProbe.Describe(hwnd);
-        _state = ProbeState.Locked;
         _locked = info;
         _hover = info;
         StudioLog.Info(
             $"locked hwnd=0x{info.Hwnd.ToInt64():X} class=\"{info.ClassName}\" pid={info.ProcessId} " +
             $"exe={info.ExeName} rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
             $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
-        // Mouse hook stays until the suppressed button-up is swallowed, otherwise
-        // the control under the cursor could activate on release.
+        // Захват завершён: режим захвата отключается сразу — хуки снимаются,
+        // курсор восстанавливается, подсветка остаётся на выбранном
+        // элементе (Selected, через TrackFrame в Idle).
+        _staticHwnd = info.Hwnd;
         RestoreProbeCursor();
-        RenderFrame(info.HighlightRect, FrameKind.Locked, info.Hwnd);
+        UninstallHooks();
+        _state = ProbeState.Idle;
+        RenderFrame(info.HighlightRect, FrameKind.Selected, info.Hwnd);
         NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
         // HUD возвращается: следующий клик по нему — новый захват цели.
         ShowHud();
         PostToUi(() =>
         {
-            StateChanged?.Invoke(ProbeState.Locked);
+            StateChanged?.Invoke(ProbeState.Idle);
             Locked?.Invoke(info);
         });
     }
@@ -888,9 +897,15 @@ public sealed class ProbeService : IDisposable
     {
         var module = NativeMethods.GetModuleHandleW(null);
         if (_keyboardHook == IntPtr.Zero)
+        {
             _keyboardHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_KEYBOARD_LL, _keyboardProc, module, 0);
+            StudioLog.Info($"keyboard hook installed={_keyboardHook != IntPtr.Zero} handle=0x{_keyboardHook.ToInt64():X}");
+        }
         if (_mouseHook == IntPtr.Zero)
+        {
             _mouseHook = NativeMethods.SetWindowsHookExW(NativeMethods.WH_MOUSE_LL, _mouseProc, module, 0);
+            StudioLog.Info($"mouse hook installed={_mouseHook != IntPtr.Zero} handle=0x{_mouseHook.ToInt64():X}");
+        }
     }
 
     private void UninstallMouseHook()
@@ -1028,7 +1043,10 @@ public sealed class ProbeService : IDisposable
              msg == NativeMethods.WM_KEYUP || msg == NativeMethods.WM_SYSKEYUP))
         {
             if (msg is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)
+            {
+                StudioLog.Info("escape key: cancel requested");
                 NativeMethods.PostMessageW(_hidden, WM_PROBE_CANCEL, IntPtr.Zero, IntPtr.Zero);
+            }
             return new IntPtr(1);
         }
         return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
@@ -1214,6 +1232,11 @@ public sealed class ProbeService : IDisposable
             NativeMethods.SystemParametersInfoW(NativeMethods.SPI_SETCURSORS, 0, IntPtr.Zero,
                 NativeMethods.SPIF_SENDCHANGE);
             _cursorReplaced = false;
+            // SPI_SETCURSORS обновляет таблицу, но текущий рисунок курсора
+            // остаётся до следующего WM_SETCURSOR: сбрасываем явно.
+            var arrow = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32512)); // IDC_ARROW
+            if (arrow != IntPtr.Zero)
+                NativeMethods.SetCursor(arrow);
         }
         _cursorMode = mode;
         if (mode == CursorMode.None)

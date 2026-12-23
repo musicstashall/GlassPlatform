@@ -11,6 +11,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace GlassUIStudio;
 
@@ -1033,6 +1035,14 @@ public sealed partial class MainWindow : Window
     }
 
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
+
+    // Резервный выход из захвата: ESC в UI-потоке (если фокус на окне студии),
+    // когда глобальный клавиатурный хук не сработал.
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape && _probeState != ProbeService.ProbeState.Idle)
+            _probe.CancelProbe();
+    }
 
     // ── Window tree ──────────────────────────────────────────────────────────
     // Ховер прицела: только цепочка предков до корня (дёшево, на каждое движение).
