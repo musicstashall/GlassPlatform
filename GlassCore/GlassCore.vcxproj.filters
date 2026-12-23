@@ -67,9 +67,6 @@
     <ClCompile Include="src\Core\Intercept\CodePatcher.cpp">
       <Filter>src\Core\Intercept</Filter>
     </ClCompile>
-    <ClCompile Include="src\Core\Intercept\DebugDetourHooks.cpp">
-      <Filter>src\Core\Intercept</Filter>
-    </ClCompile>
     <ClCompile Include="src\Core\Intercept\HookHelper.cpp">
       <Filter>src\Core\Intercept</Filter>
     </ClCompile>
@@ -319,7 +316,28 @@
     <ClCompile Include="src\Hooks\MenuHooks.cpp">
       <Filter>src\Hooks</Filter>
     </ClCompile>
-  </ItemGroup>
+      <ClCompile Include="src\Hooks\ApiProbe.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\CustomHooks.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\PaintTrace.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\PatchHookDispatcher.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\PatchHookTable.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\PatchHooks.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Hooks\PatchProvider.cpp">
+      <Filter>src\Hooks</Filter>
+    </ClCompile>
+</ItemGroup>
   <ItemGroup>
     <ClInclude Include="Include\Core\Engine.h">
       <Filter>Include\Core</Filter>
@@ -328,9 +346,6 @@
       <Filter>Include\Core</Filter>
     </ClInclude>
     <ClInclude Include="Include\Core\Intercept\CodePatcher.h">
-      <Filter>Include\Core\Intercept</Filter>
-    </ClInclude>
-    <ClInclude Include="Include\Core\Intercept\DebugDetourHooks.h">
       <Filter>Include\Core\Intercept</Filter>
     </ClInclude>
     <ClInclude Include="Include\Core\Intercept\HookDispatcher.h">
@@ -600,7 +615,28 @@
     <ClInclude Include="Include\Core\TextPreviewExport.h">
       <Filter>Include\Core</Filter>
     </ClInclude>
-  </ItemGroup>
+      <ClInclude Include="Include\Hooks\ApiProbe.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\CustomHooks.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\PaintTrace.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\PatchHookDispatcher.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\PatchHookTable.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\PatchHooks.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Hooks\PatchProvider.h">
+      <Filter>Include\Hooks</Filter>
+    </ClInclude>
+</ItemGroup>
   <ItemGroup>
     <None Include="packages.config">
     </None>
