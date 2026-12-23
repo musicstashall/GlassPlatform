@@ -1236,7 +1236,7 @@ public sealed partial class MainWindow : Window
         if (sender is UIElement element)
         {
             var point = e.GetCurrentPoint(element);
-            if (!point.Properties.IsLeftButtonPressed && !point.Properties.IsInContact)
+            if (!point.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
                 return;
         }
         // PointerPressed, а не Click: контейнер TreeViewItem захватывает
