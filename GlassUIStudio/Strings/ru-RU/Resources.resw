@@ -68,7 +68,7 @@
   <data name="Trace_Title" xml:space="preserve"><value>Трасса API</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: probe-агент принудительно перерисует окно и запишет вызовы API с вызывающим модулем и аргументами.</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0}. Отметь хуки, которые нужно включить в патч.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
@@ -81,7 +81,7 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
-  <data name="Trace_SessionAll" xml:space="preserve"><value>Все сессии</value></data>
+  <data name="Trace_SessionAll" xml:space="preserve"><value>Все</value></data>
   <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
   <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
   <data name="Trace_SessionCompatDc" xml:space="preserve"><value>CompatibleDC</value></data>
@@ -131,7 +131,7 @@
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. Включите Probe (HUD или Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
-  <data name="Tree_Hint" xml:space="preserve"><value>Дерево только по HWND. Включи Probe, при необходимости открой меню/списки в «Взаимодействии», вернись в «Наведение» и наведи на контрол; один корень заменяет прежнее дерево.</value></data>
+  <data name="Tree_Hint" xml:space="preserve"><value>Дерево строится по HWND. Включи Probe, наведи на контрол и зафиксируй — один корень заменяет прежнее дерево.</value></data>
   <data name="Tree_SummaryFormat" xml:space="preserve"><value>Одно дерево · корень {0} · узлов: {1}. Клик по узлу подсвечивает элемент в цели.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>
   <data name="Hover_None" xml:space="preserve"><value>Наведение: —</value></data>

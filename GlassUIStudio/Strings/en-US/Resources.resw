@@ -68,7 +68,7 @@
   <data name="Trace_Title" xml:space="preserve"><value>API trace</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Collect API trace</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Background mode</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND and press Collect API trace: the probe agent forces a repaint and records API calls with caller module and arguments.</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND and press “Collect API trace”: the window is repainted and API calls are recorded in the session ring.</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s). Tick the hooks to include in the patch.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>
@@ -81,7 +81,7 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint sessions: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Filter by API</value></data>
-  <data name="Trace_SessionAll" xml:space="preserve"><value>All sessions</value></data>
+  <data name="Trace_SessionAll" xml:space="preserve"><value>All</value></data>
   <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
   <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
   <data name="Trace_SessionCompatDc" xml:space="preserve"><value>CompatibleDC</value></data>
@@ -131,7 +131,7 @@
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Windows</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>The tree is empty. Enable Probe (HUD or Ctrl+Alt+Shift+P), hover a window and lock an element — the window hierarchy will appear here.</value></data>
-  <data name="Tree_Hint" xml:space="preserve"><value>HWND-only tree. Arm Probe, open menus/lists in Interact if needed, return to Aim and hover a control; one root replaces the previous tree.</value></data>
+  <data name="Tree_Hint" xml:space="preserve"><value>Tree is built from HWND. Enable Probe, hover a control and lock it — one root replaces the previous tree.</value></data>
   <data name="Tree_SummaryFormat" xml:space="preserve"><value>One tree · root {0} · {1} node(s). Click a node to highlight that element in the target.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>root › … › element</value></data>
   <data name="Hover_None" xml:space="preserve"><value>Hover: —</value></data>

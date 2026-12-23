@@ -355,9 +355,7 @@ public sealed partial class MainWindow : Window
                 OnPropertyChanged(nameof(IsChecked));
             }
         }
-        public bool IsLeaf => !IsGroup;
-        public Visibility TagVisibility => IsGroup ? Visibility.Collapsed : Visibility.Visible;
-        public List<ApiTreeNode> Children { get; } = [];
+        public CheckBox? Box { get; set; }
 
         public event PropertyChangedEventHandler? PropertyChanged;
         private void OnPropertyChanged(string name) =>
@@ -366,26 +364,61 @@ public sealed partial class MainWindow : Window
 
     private void BuildApiTree()
     {
-        ApiTreeView.RootNodes.Clear();
+        ApiTreePanel.Children.Clear();
         foreach (var group in GlassPatchCatalog.Hooks
                      .GroupBy(h => h.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
-            var groupNode = new ApiTreeNode { IsGroup = true, Header = group.Key + ".dll" };
+            ApiTreePanel.Children.Add(new TextBlock
+            {
+                Text = group.Key + ".dll",
+                FontWeight = Microsoft.UI.Text.FontWeight.SemiBold,
+                FontSize = 12,
+                Margin = new Thickness(0, 6, 0, 2),
+            });
             foreach (var hook in group.OrderBy(h => h.Api, StringComparer.OrdinalIgnoreCase))
             {
-                groupNode.Children.Add(new ApiTreeNode
+                var node = new ApiTreeNode
                 {
                     IsGroup = false,
                     Header = hook.Api.Split('!')[1],
                     Api = hook.Api,
                     SessionTag = hook.DefaultSession,
+                };
+                var row = new Grid { ColumnSpacing = 6, MinHeight = 26 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var box = new CheckBox
+                {
+                    MinWidth = 0,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Tag = node,
+                };
+                box.Checked += ApiTreeToggle_Click;
+                box.Unchecked += ApiTreeToggle_Click;
+                node.Box = box;
+                row.Children.Add(box);
+                row.Children.Add(new TextBlock
+                {
+                    Grid.Column = 1,
+                    Text = node.Header,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
                 });
+                var tag = new Border
+                {
+                    Grid.Column = 2,
+                    Padding = new Thickness(6, 2, 6, 2),
+                    CornerRadius = new CornerRadius(8),
+                    Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                tag.Child = new TextBlock { Text = node.SessionTag, FontSize = 10 };
+                row.Children.Add(tag);
+                ApiTreePanel.Children.Add(row);
             }
-            var rootNode = new TreeViewNode { Content = groupNode };
-            foreach (var child in groupNode.Children)
-                rootNode.Children.Add(new TreeViewNode { Content = child });
-            ApiTreeView.RootNodes.Add(rootNode);
         }
     }
 
@@ -403,15 +436,13 @@ public sealed partial class MainWindow : Window
 
     private void SyncApiTreeSelection()
     {
-        foreach (var root in ApiTreeView.RootNodes)
+        foreach (var child in ApiTreePanel.Children.OfType<Grid>())
         {
-            foreach (var child in root.Children)
+            if (child.Children.OfType<CheckBox>().FirstOrDefault() is { Tag: ApiTreeNode node } && node.Api is not null)
             {
-                if (child.Content is ApiTreeNode node && node.Api is not null)
-                {
-                    node.IsChecked = TraceEvents.Any(v => !v.IsSessionHeader &&
-                        string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase) && v.Selected);
-                }
+                node.IsChecked = TraceEvents.Any(v => !v.IsSessionHeader &&
+                    string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase) && v.Selected);
+                node.Box!.IsChecked = node.IsChecked;
             }
         }
     }

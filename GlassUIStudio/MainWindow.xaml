@@ -187,29 +187,9 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ApiTreeTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,0,0,6" />
-                    <TreeView x:Name="ApiTreeView" Grid.Row="1" SelectionMode="None">
-                        <TreeView.ItemTemplate>
-                            <DataTemplate>
-                                <Grid ColumnSpacing="6" Padding="0,2" MinHeight="26">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsChecked, Mode=TwoWay}"
-                                              IsEnabled="{Binding IsLeaf}" MinWidth="0" VerticalAlignment="Center"
-                                              Checked="ApiTreeToggle_Click" Unchecked="ApiTreeToggle_Click" Tag="{Binding}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Header}" VerticalAlignment="Center"
-                                               FontFamily="Cascadia Mono, Consolas" FontSize="12" />
-                                    <Border Grid.Column="2" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
-                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                            Visibility="{Binding TagVisibility}">
-                                        <TextBlock Text="{Binding SessionTag}" FontSize="10" />
-                                    </Border>
-                                </Grid>
-                            </DataTemplate>
-                        </TreeView.ItemTemplate>
-                    </TreeView>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" />
+                    </ScrollViewer>
                 </Grid>
 
                 <Border Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
@@ -454,24 +434,33 @@
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ElementTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <Grid ColumnSpacing="12" RowSpacing="4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ElementClassLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementClassText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="ElementHwndLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementHwndText" Style="{StaticResource MonoStyle}" Grid.Column="1" />
-                                    <TextBlock x:Name="ElementSizeLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementSizeText" Style="{StaticResource MonoStyle}" Grid.Column="1" />
-                                    <TextBlock x:Name="ElementPosLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementPosText" Style="{StaticResource MonoStyle}" Grid.Column="1" />
-                                    <TextBlock x:Name="ElementScreenLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementScreenText" Style="{StaticResource MonoStyle}" Grid.Column="1" />
-                                    <TextBlock x:Name="ElementTextLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementTextValueText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="ElementProcessLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="ElementProcessText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ElementClassLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="0" />
+                                    <TextBlock x:Name="ElementClassText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="0" />
+                                    <TextBlock x:Name="ElementHwndLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="1" />
+                                    <TextBlock x:Name="ElementHwndText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="1" />
+                                    <TextBlock x:Name="ElementSizeLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="2" />
+                                    <TextBlock x:Name="ElementSizeText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="2" />
+                                    <TextBlock x:Name="ElementPosLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="3" />
+                                    <TextBlock x:Name="ElementPosText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="3" />
+                                    <TextBlock x:Name="ElementScreenLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="4" />
+                                    <TextBlock x:Name="ElementScreenText" Style="{StaticResource MonoStyle}" Grid.Column="1" Grid.Row="4" />
+                                    <TextBlock x:Name="ElementTextLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="5" />
+                                    <TextBlock x:Name="ElementTextValueText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="5" />
+                                    <TextBlock x:Name="ElementProcessLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="6" />
+                                    <TextBlock x:Name="ElementProcessText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="6" />
                                 </Grid>
                                 <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
                                 <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
@@ -497,11 +486,11 @@
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="RepaintButton" Click="Repaint_Click" />
-                                    <Button x:Name="HighlightButton" Click="Highlight_Click" />
-                                    <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" />
-                                </StackPanel>
+                                <WrapPanel>
+                                    <Button x:Name="RepaintButton" Click="Repaint_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="HighlightButton" Click="Highlight_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
+                                </WrapPanel>
                                 <ComboBox x:Name="TraceModeCombo" Width="132"
                                           SelectionChanged="TraceMode_SelectionChanged" />
                                 <ComboBox x:Name="RoleCombo" HorizontalAlignment="Stretch"
@@ -527,18 +516,24 @@
                                 <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <TextBlock x:Name="CallEmptyText" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
                                 <Grid x:Name="CallDetailsGrid" ColumnSpacing="12" RowSpacing="4" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CallApiLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="CallApiText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" FontFamily="Cascadia Mono, Consolas" />
-                                    <TextBlock x:Name="CallCallerLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="CallCallerText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="CallArgsLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="CallArgsText" Style="{StaticResource MonoStyle}" Grid.Column="1" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="CallSessionLabel" Style="{StaticResource HintStyle}" Grid.Column="0" />
-                                    <TextBlock x:Name="CallSessionText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" />
+                                    <TextBlock x:Name="CallApiLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="0" />
+                                    <TextBlock x:Name="CallApiText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" FontFamily="Cascadia Mono, Consolas" Grid.Row="0" />
+                                    <TextBlock x:Name="CallCallerLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="1" />
+                                    <TextBlock x:Name="CallCallerText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="1" />
+                                    <TextBlock x:Name="CallArgsLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="2" />
+                                    <TextBlock x:Name="CallArgsText" Style="{StaticResource MonoStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="2" />
+                                    <TextBlock x:Name="CallSessionLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="3" />
+                                    <TextBlock x:Name="CallSessionText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" Grid.Row="3" />
                                 </Grid>
                             </StackPanel>
                         </Border>
