@@ -94,7 +94,6 @@
   .pivot button .pl{display:block;font-size:13px;line-height:1.3}
   .pivot button .ps{display:block;font-size:11px;color:var(--muted);font-weight:400}
   .pivot button.on .ps{color:var(--accent)}
-  .pivot .tabHint{margin-left:auto;align-self:center;color:var(--muted);font-size:12px;padding-bottom:8px}
   .addHookBtn{margin:0 12px 10px}
   .edGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .edGrid .full{grid-column:1/-1}
@@ -168,20 +167,11 @@
     <span class="pill" id="targetPill">ExampleApp.exe · x64 · Full</span>
   </div>
   <div class="right">
-    <button id="btnPatchMenu" aria-haspopup="true" aria-expanded="false">Patch ▾</button>
     <span class="hint">Ctrl+Alt+Shift+P — Aim/Interact · Esc — cancel</span>
     <select id="langSel" aria-label="Language"><option>English</option><option>Русский</option></select>
     <button class="toggleBtn" id="btnPlatform" aria-pressed="true" title="Платформа запущена">●</button>
     <button class="primary" id="btnProbe">Probe</button>
     <button id="btnSaveTop">Save</button>
-  </div>
-  <div class="flyout" id="patchFlyout" role="dialog" aria-label="Patch library">
-    <h3>Patch library</h3>
-    <div class="pivot" style="padding:0 2px">
-      <button data-lib="local" class="on">Local</button>
-      <button data-lib="catalog">Catalog</button>
-    </div>
-    <div class="libList" id="libList"></div>
   </div>
 </header>
 
@@ -189,9 +179,8 @@
   <!-- ============ LEFT ============ -->
   <section class="col" id="leftCol">
     <div class="pane" style="flex:1 1 52%">
-      <div class="paneHead"><h2>API перехватов (галерея GlassCore)</h2><span class="sp"></span><button id="btnTestApi">▶ Тест</button></div>
+      <div class="paneHead"><h2>API перехватов</h2></div>
       <div id="apiTree"></div>
-      <p class="note">Дерево строится из каталога GlassCore (DebugDetourHooks), а не из хардкода студии. Чекбокс — включить слот в зонд. «Тест» запускает зонд и пишет лог в среднюю часть.</p>
     </div>
     <div class="pane" style="flex:1 1 48%;border-top:1px solid var(--line)">
       <div class="paneHead"><h2>Окна</h2><span class="sp"></span><input type="text" id="treeFilter" placeholder="Фильтр по классу" style="width:130px;padding:4px 8px"></div>
@@ -204,11 +193,10 @@
   <!-- ============ CENTER ============ -->
   <section class="col" id="centerCol">
     <div class="pivot" id="sessionTabs" role="tablist" aria-label="Сессии рисования">
-      <button data-tab="all" class="on" aria-selected="true"><span class="pl">Все</span><span class="ps">сводка по сессиям</span></button>
-      <button data-tab="paint" aria-selected="false"><span class="pl">BeginPaint</span><span class="ps">редактор хуков</span></button>
-      <button data-tab="getdc" aria-selected="false"><span class="pl">GetDC</span><span class="ps">редактор хуков</span></button>
-      <button data-tab="compatdc" aria-selected="false"><span class="pl">CompatibleDC</span><span class="ps">редактор хуков</span></button>
-      <span class="tabHint" id="tabHint">Сводка: выберите сессию, чтобы редактировать её хуки.</span>
+      <button data-tab="all" class="on" aria-selected="true">Все</button>
+      <button data-tab="paint" aria-selected="false">BeginPaint</button>
+      <button data-tab="getdc" aria-selected="false">GetDC</button>
+      <button data-tab="compatdc" aria-selected="false">CompatibleDC</button>
     </div>
     <div id="centerTop"></div>
     <div class="splitter h" id="splitC" title="Перетащите"></div>
@@ -240,7 +228,6 @@
         <div class="field"><label>Вид (ControlKind)</label>
           <select id="selKind"><option>Button</option><option>Static</option><option>Edit</option><option>ListView</option><option>TreeView</option><option>TabControl</option><option>Unknown</option><option>Custom</option></select>
         </div>
-        <p class="note" id="roleHint">Роль Control — стандартный путь: классификатор направит окно к хосту кнопки. Роль «Other» — без подключения, только схема отрисовки патча.</p>
       </div>
 
       <div class="card" id="cardCall">
@@ -264,7 +251,6 @@
           <button id="btnApplyTemp">Применить временно (%TEMP%)</button>
           <button id="btnSavePatch" class="primary">Сохранить</button>
         </div>
-        <p class="note">Временный патч пишется в <span style="font-family:var(--mono)">%TEMP%\GlassPlatform\Temp\</span> и применяется принудительным вызовом экспорта. Рабочая папка патчей не трогается.</p>
       </div>
     </div>
   </section>
@@ -651,12 +637,10 @@ function renderHookList(host, sessKey, editable){
 function renderCenterTop(){
   const host = $("#centerTop"); host.innerHTML = "";
   if (activeTab === "all"){
-    $("#tabHint").textContent = "Сводка: выберите сессию, чтобы редактировать её хуки.";
     for (const [key] of SESSIONS) renderHookList(host, key, false);
     return;
   }
   const [key, title] = SESSIONS.find(s => s[0] === activeTab);
-  $("#tabHint").textContent = `Сессия: ${title} — список хуков. Клик по хуку или «Добавить» открывает редактор.`;
   renderHookList(host, key, true);
   const add = document.createElement("button");
   add.className = "addHookBtn primary"; add.textContent = "＋ Добавить перехват";
@@ -707,7 +691,7 @@ function openHookDialog(editIndex){
   sel.addEventListener("change", refresh);
   refresh();
   const d = $("#hookDialog");
-  if (!d.open) d.showModal();
+  if (!d.open){ if (d.showModal) d.showModal(); else d.setAttribute("open", ""); }
   setTimeout(() => sel.focus(), 50);
 }
 function closeHookDialog(){ const d = $("#hookDialog"); if (d.open) d.close(); }
@@ -785,10 +769,6 @@ function toast(msg){
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200);
 }
-$("#btnTestApi").addEventListener("click", () => {
-  toast(`Зонд запущен: ${checkedApi.size} слотов (GlassCore::ApiProbe). Лог обновлён.`);
-  renderCenterBottom();
-});
 $("#btnTrace").addEventListener("click", () => {
   toast(`Трассировка для ${selectedNode.cls} (${selectedNode.hwnd}) — лог ниже`);
   renderCenterBottom();
@@ -799,40 +779,9 @@ $("#btnSavePatch").addEventListener("click", () => toast("Патч сохран�
 $("#selRole").addEventListener("change", e => {
   const other = e.target.value === "Other";
   $("#selKind").disabled = other;
-  $("#roleHint").textContent = other
-    ? "Роль «Другие»: стандартного пути нет. Окно не подключается, работает только схема отрисовки патча."
-    : "Стандартный путь: классификатор направит окно к соответствующему хосту по выбранному виду.";
 });
 
-/* ---------- header (as in current MainWindow.xaml) ---------- */
-const LIBS = {
-  local: [
-    ["local.exampleapp.xyzcustombutton", "ExampleApp.exe · включён"],
-    ["local.exampleapp.toolbutton", "ExampleApp.exe · выключен"],
-    ["temp.local.exampleapp.xyzcustombutton", "временный · ожидает решения"],
-  ],
-  catalog: [
-    ["windows-style-builder-wtl-propertygrid", "Windows Style Builder.exe · x86"],
-    ["catalog.example.theme-grid", "все процессы · не установлен"],
-  ],
-};
-function renderLibList(which){
-  $("#libList").innerHTML = LIBS[which].map(([n, s]) =>
-    `<div class="libRow"><div class="n">${n}</div><div class="s">${s}</div></div>`).join("");
-}
-$("#btnPatchMenu").addEventListener("click", () => {
-  const f = $("#patchFlyout"); const open = f.classList.toggle("open");
-  $("#btnPatchMenu").setAttribute("aria-expanded", open); renderLibList("local");
-});
-document.addEventListener("click", e => {
-  if (!e.target.closest("#patchFlyout") && !e.target.closest("#btnPatchMenu")){
-    $("#patchFlyout").classList.remove("open"); $("#btnPatchMenu").setAttribute("aria-expanded", "false");
-  }
-});
-$$("#patchFlyout .pivot button").forEach(b => b.addEventListener("click", () => {
-  $$("#patchFlyout .pivot button").forEach(x => x.classList.toggle("on", x === b));
-  renderLibList(b.dataset.lib);
-}));
+/* ---------- header: visual only (no duplicate logic) ---------- */
 $("#btnPlatform").addEventListener("click", e => {
   const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
   e.currentTarget.setAttribute("aria-pressed", on);
@@ -863,13 +812,8 @@ function saveLayout(){
   }));
   toast("Раскладка сохранена (в WinUI — в реестре)");
 }
-$("#btnSaveLayout").addEventListener("click", saveLayout);
-$("#btnResetLayout").addEventListener("click", () => {
-  localStorage.removeItem("glassui-layout");
-  $("#leftCol").style.width = ""; $("#rightCol").style.width = "";
-  $("#centerTop").style.height = ""; $("#centerTop").style.flex = "";
-  toast("Раскладка сброшена");
-});
+// Кнопок «Сохранить/Сбросить раскладку» в шапке нет — раскладка сохраняется
+// автоматически при перетаскивании разделителей (saveLayout).
 (function restore(){
   try {
     const l = JSON.parse(localStorage.getItem("glassui-layout") || "{}");
