@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 header = (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
+catalog_h = (root / "GlassShared/include/GlassPatchApiCatalog.h").read_text(encoding="utf-8")
 impl = (root / "GlassShared/src/GlassPatch.cpp").read_text(encoding="utf-8")
 registry = (root / "WndCompat/Tracker/GlassPatchRegistry.cpp").read_text(encoding="utf-8")
 classifier = (root / "WndCompat/Tracker/WindowClassifier.cpp").read_text(encoding="utf-8")
@@ -24,12 +26,18 @@ probe = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="ut
 window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 
 for token in [
-    "glasspatch/1", "GlassPatchScope", "GlassPatchCallerMatch", "GlassPatchBackgroundMode",
-    "GlassPatchHookRole", "GlassPatchHookCatalog", "OpaqueBlack", "AlphaBrush", "opaqueBlack",
-    "alphaBrush", "FillRect", "PatBlt", "ExtTextOutW", "DrawTextExW", "caller", "maxDepth", "sha256",
+    "glasspatch/2", "GlassPatchScope", "GlassPatchCallerMatch", "GlassPatchFillMode",
+    "GlassPatchSession", "GlassPatchApiKind", "GlassPatchHookCatalog", "Black", "OpaqueBrush",
+    "black", "opaqueBrush", "FillRect", "PatBlt", "ExtTextOutW", "DrawTextExW", "caller",
     "GlassPatchEnabledDirectory", "GlassPatchLocalDirectory", "GlassPatchCacheDirectory",
 ]:
-    assert token in header or token in impl, token
+    assert token in header or token in impl or token in catalog_h, token
+assert "GlassPatchHookCatalog" in catalog_h and "GlassPatchHookCatalog" not in impl
+assert "CurrentPatchArch" not in impl and "doc.arch" not in impl
+assert "Patches\\\\Enabled" in impl and "Patches\\\\Local" in impl
+for banned_v1 in ["glasspatch/1", "GlassPatchBackgroundMode", "GlassPatchHookRole",
+                  "GlassPatchClassMatch", "opaqueBlack", "alphaBrush", "alphaText", "maxDepth", "sha256"]:
+    assert banned_v1 not in header, banned_v1
 for banned in ["LoadLibrary", "Detour", "CreateProcess", "WriteProcessMemory", "VirtualAlloc"]:
     assert banned not in impl, banned
 assert "GlassShared::GlassPatchDocument" in registry
@@ -39,9 +47,7 @@ root_hooks = (root / "GlassCore/src/Hooks/RootWindowHooks.cpp").read_text(encodi
 root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert "GlassPatchProfile" not in impl and "GlassPatchProfile" not in header
 assert "GlassPatchProfile" not in models and "GlassPatchProfile" not in codec
-assert 'Patches\\\\Enabled\\\\' in impl and 'CurrentPatchArch' in impl
-assert 'string.Equals(doc.arch, platformArch' in registry or 'doc.arch' in registry
-assert 'doc.arch' in patch_hooks
+assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client and 'GlassUIStudio.Probe' in trace_client
@@ -54,7 +60,7 @@ assert "ApplyPatchHooks(hRoot, cache)" in root_hooks
 assert classifier.index("GlassPatchRegistry::TryClassify") < classifier.index("IsAtlWtlNoiseOrUnknown(cls)")
 assert "OHK_FILLRECT" in patch_hooks and "OHK_EXTTEXTOUT" in patch_hooks and "OHK_DRAWTEXTEX" in patch_hooks
 assert "GetActiveMode(hWnd, OHK_FILLRECT" in root_gdi and "GetActiveBackgroundMode" in root_gdi
-assert "uxtheme!DrawThemeBackground" not in impl and "uxtheme!DrawThemeTextEx" in impl
+assert "uxtheme!DrawThemeBackground" in catalog_h and "uxtheme!DrawThemeTextEx" in catalog_h
 assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in patch_hooks
 assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 _probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
@@ -105,7 +111,7 @@ for table in (res_en, res_ru):
         assert value.strip(), f"empty resource {key}"
 used_keys = set(re.findall(r'\b(?:T|F|Get)\("([A-Za-z0-9_]+)"', main_cs))
 used_keys |= set(re.findall(r'StudioResources\.(?:Get|Format)\("([A-Za-z0-9_]+)"', probe + catalog + main_cs))
-used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Tray", "Special", "Ignored"]}
+used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Special", "Other"]}
 used_keys |= {"PatchState_Enabled", "PatchState_Disabled", "PatchState_Cached", "PatchState_NotDownloaded",
               "Scope_AllProcesses", "Scope_ThisProcess",
               "Inspector_AutoHint", "Inspector_ManualHint", "Probe_ReadyHotkey", "Probe_ReadyHudOnly",
@@ -164,8 +170,9 @@ assert "IsTempPreviewFor" in registry
 assert "IsTempPreviewFor" in (root / "WndCompat/Controls/RebarSubclass.cpp").read_text(encoding="utf-8")
 assert "IsTempPreviewFor" in (root / "WndCompat/Controls/TCoolBarSubclass.cpp").read_text(encoding="utf-8")
 
-# Arch contract: platform dirs and validation know exactly x64/x86.
-assert '"x64"' in impl and '"x86"' in impl and "CurrentPatchArch" in impl
+# v2 contract: no arch in patch schema, directories, or matching.
+assert "CurrentPatchArch" not in impl and "CurrentPatchArch" not in registry
+assert '"x64"' not in impl and '"x86"' not in impl
 
 # Stage 1.2: process-state query layout matches between C++ and C#.
 state_h = (root / "GlassShared/include/GlassProcessState.h").read_text(encoding="utf-8")
@@ -234,26 +241,25 @@ assert "TryEnableFullForExe" in state_cs
 assert "WhyAction_Click" in main_cs
 
 VALID = {
-    "schema": "glasspatch/1",
-    "arch": "x64",
+    "schema": "glasspatch/2",
     "id": "ru.example.app.custom-button",
     "name": "Example App - CustomButton",
     "scope": "all",
     "process": None,
     "rules": [{
-        "match": {"class": "XyzCustomButton", "match": "exact", "parentClass": None, "popup": False},
+        "match": {"class": "XyzCustomButton", "parentClass": None, "popup": False},
         "classify": {"role": "Control", "kind": "Button"},
-        "hooks": {
-            "background": [
-                {"api": "user32!FillRect", "mode": "opaqueBlack",
+        "sessions": {
+            "paint": [
+                {"api": "user32!FillRect", "mode": "black",
                  "caller": {"module": "ExampleApp.exe", "match": "direct"}},
-                {"api": "user32!FillRect", "mode": "alphaBrush",
-                 "caller": {"module": "render.dll", "match": "stack", "maxDepth": 8}},
             ],
-            "text": [
+            "postpaint": [],
+            "getdc": [
                 {"api": "gdi32!ExtTextOutW",
                  "caller": {"module": "ExampleApp.exe", "match": "direct"}},
             ],
+            "compatdc": [],
         },
         "origin": "manual",
         "verified": True,
@@ -261,55 +267,67 @@ VALID = {
 }
 
 VALID_PROCESS = {
-    "schema": "glasspatch/1",
-    "arch": "x64",
+    "schema": "glasspatch/2",
     "id": "local.example.app",
     "name": "Local process patch",
     "description": "Process-scoped classification",
     "scope": "process",
-    "process": {
-        "exe": "ExampleApp.exe", "arch": "x64", "product": "Example App",
-        "version": {"min": "2.0.0.0", "max": "2.9.9.9"},
-        "sha256": "a" * 64,
-    },
+    "process": {"exe": "ExampleApp.exe"},
     "rules": [{
-        "match": {"class": "XyzCustomButton", "match": "prefix", "parentClass": "MainFrm"},
-        "classify": {"role": "Control", "kind": "Button"},
-        "hooks": {"background": [], "text": []},
+        "match": {"class": "XyzCustomButton", "parentClass": "MainFrm"},
+        "classify": {"role": "Other", "kind": "Custom"},
+        "sessions": {"paint": [], "postpaint": [], "getdc": [], "compatdc": []},
         "origin": "auto",
         "verified": False,
     }],
 }
 
 INVALID = {
-    "unknown_api": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "evil!Exec", "mode": "opaqueBlack", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
-    "unsupported_mode": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "gdi32!PatBlt", "mode": "alphaBrush", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
-    "caller_path": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack",
-         "caller": {"module": "C:\\Windows\\a.exe", "match": "direct"}}], "text": []}}]},
-    "duplicate_hook": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack", "caller": {"module": "a.exe", "match": "direct"}},
-        {"api": "user32!FillRect", "mode": "alphaBrush", "caller": {"module": "a.exe", "match": "direct"}}],
-        "text": []}}]},
+    "unknown_api": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "evil!Exec", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "unsupported_mode": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "gdi32!PatBlt", "mode": "opaqueBrush",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "caller_path": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black",
+                   "caller": {"module": "C:\\Windows\\a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "duplicate_hook": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [
+            {"api": "user32!FillRect", "mode": "black", "caller": {"module": "a.exe", "match": "direct"}},
+            {"api": "user32!FillRect", "mode": "opaqueBrush", "caller": {"module": "a.exe", "match": "direct"}},
+        ],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
     "unknown_field": {**VALID, "install": True},
-    "bad_schema": {**VALID, "schema": "glasspatch/2"},
+    "bad_schema": {**VALID, "schema": "glasspatch/1"},
     "bad_id": {**VALID, "id": "../escape"},
-    "bad_arch": {**VALID, "arch": "arm64"},
-    "missing_arch": {k: v for k, v in VALID.items() if k != "arch"},
-    "process_arch_mismatch": {**VALID_PROCESS, "process": {**VALID_PROCESS["process"], "arch": "x86"}},
+    "arch_field": {**VALID, "arch": "x64"},
+    "process_arch_field": {**VALID_PROCESS, "process": {"exe": "ExampleApp.exe", "arch": "x64"}},
     "scope_process_with_null": {**VALID, "scope": "process", "process": None},
     "scope_all_with_process": {**VALID_PROCESS, "scope": "all"},
     "empty_rules": {**VALID, "rules": []},
-    "bad_caller_stack_depth": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack",
-         "caller": {"module": "a.exe", "match": "stack", "maxDepth": 33}}], "text": []}}]},
-    "raw_address": {**VALID, "rules": [{**VALID["rules"][0], "hooks": {"background": [
-        {"api": "user32!FillRect", "mode": "opaqueBlack", "address": "0x1234",
-         "caller": {"module": "a.exe", "match": "direct"}}], "text": []}}]},
+    "stack_caller": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "stack", "maxDepth": 8}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "raw_address": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [{"api": "user32!FillRect", "mode": "black", "address": "0x1234",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "postpaint": [], "getdc": [], "compatdc": []}}]},
+    "text_with_mode": {**VALID, "rules": [{**VALID["rules"][0], "sessions": {
+        "paint": [], "postpaint": [],
+        "getdc": [{"api": "user32!DrawTextW", "mode": "black",
+                   "caller": {"module": "a.exe", "match": "direct"}}],
+        "compatdc": []}}]},
+    "bad_role": {**VALID, "rules": [{**VALID["rules"][0],
+                                     "classify": {"role": "Tray", "kind": "Button"}}]},
+    "bad_kind": {**VALID, "rules": [{**VALID["rules"][0],
+                                     "classify": {"role": "Control", "kind": "Wtl_PropertyGrid"}}]},
+    "match_prefix_field": {**VALID, "rules": [{**VALID["rules"][0],
+                                               "match": {"class": "XyzCustomButton", "match": "prefix"}}]},
 }
 
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
@@ -379,29 +397,36 @@ assert "SetRectHighlight" in probe and "WM_PROBE_SET_RECT" in probe
 # Этапы 4+5: формат схема+1 (alphaText/conditions) и BWM-эквивалент PropertyGrid.
 patch_h = (root / "GlassShared/include/GlassPatch.h").read_text(encoding="utf-8")
 patch_cpp = (root / "GlassShared/src/GlassPatch.cpp").read_text(encoding="utf-8")
-for token in ["GlassPatchHookConditions", "alphaText", "glyphIndexUseWindowText", "opaqueFill"]:
-    assert token in patch_h, token
-for token in ['L"alphaText"', "FromJsonConditions", "EmitConditions", "supportsAlphaText",
-              "Wtl_PropertyGrid"]:
+for token in ["GlassPatchHookConditions", "glyphIndexUseWindowText", "opaqueFill",
+              "GlassPatchFillMode", "GlassPatchSession"]:
+    assert token in patch_h or token in catalog_h, token
+for token in ["FromJsonConditions", "EmitConditions", "GlassPatchFindHookSpec",
+              "GlassPatchFillModeName"]:
     assert token in patch_cpp, token
+assert "Wtl_PropertyGrid" not in patch_cpp and "alphaText" not in patch_h
 patch_hooks_h = (root / "GlassCore/Include/Hooks/PatchHooks.h").read_text(encoding="utf-8")
 assert "GetActiveHookInfo" in patch_hooks_h
 root_src = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="utf-8")
 assert root_src.count("patchInfo.alphaText") >= 3
 assert "glyphIndexUseWindowText" in root_src and "themeConditionsOk" in root_src
-assert "Wtl_PropertyGrid" in models and "alphaText" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "Wtl_PropertyGrid" not in models and "alphaText" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # Референсный патч BWM-эквивалента: валидный JSON, условия на месте.
 ref_patch = json.loads((root / "Resources/Patches/windows-style-builder-wtl-propertygrid.glasspatch.json").read_text(encoding="utf-8"))
-assert ref_patch["schema"] == "glasspatch/1" and ref_patch["arch"] in ("x86", "x64")
-ref_hooks = ref_patch["rules"][0]["hooks"]["text"]
-ext = next(h for h in ref_hooks if h["api"] == "gdi32!ExtTextOutW")
-assert ext["mode"] == "alphaText"
+assert ref_patch["schema"] == "glasspatch/2" and "arch" not in ref_patch
+assert ref_patch["process"] == {"exe": "Windows Style Builder.exe"}
+assert ref_patch["rules"][0]["classify"] == {"role": "Other", "kind": "Custom"}
+ref_sessions = ref_patch["rules"][0]["sessions"]
+assert ref_sessions["paint"] and ref_sessions["getdc"]
+ext = next(h for h in ref_sessions["getdc"] if h["api"] == "gdi32!ExtTextOutW")
+assert "mode" not in ext
 assert ext["conditions"]["forbidFlag"] == 0x1000
 assert ext["conditions"]["opaqueFill"] == "blackness"
 assert ext["conditions"]["clipOffset"] == [2, 1]
 assert ext["conditions"]["glyphIndexUseWindowText"] is True
-draw = next(h for h in ref_hooks if h["api"] == "user32!DrawTextW")
+fill = next(h for h in ref_sessions["paint"] if h["api"] == "user32!FillRect")
+assert fill["mode"] == "black"
+draw = next(h for h in ref_sessions["getdc"] if h["api"] == "user32!DrawTextW")
 assert draw["conditions"]["forbidFlag"] == 0x400
 assert draw["conditions"]["opaqueFill"] == "highlight"
 ref_catalog = json.loads((root / "Resources/Patches/catalog.json").read_text(encoding="utf-8"))
@@ -523,8 +548,9 @@ assert root_gdi.count("PatchHooks::IsActive(hostHwnd, OHK_") >= 3  # текст�
 assert "OHK_DELPHI_GRID_THEME, patchMode" in root_gdi  # DrawThemeBackground патчевая ветка
 assert "uxtheme!DrawThemeBackground" in patch_hooks  # MapApi
 catalog_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
-assert 'new("uxtheme!DrawThemeBackground", "background", true, true)' in catalog_cs
-assert 'new("gdi32!TextOutW"' not in catalog_cs and 'new("msimg32!GradientFill"' not in catalog_cs
+assert 'new("uxtheme!DrawThemeBackground", "fill", "paint", true, true' in catalog_cs
+assert 'new("gdi32!TextOutW"' in catalog_cs and 'new("msimg32!GradientFill"' in catalog_cs
+assert "Wtl_PropertyGrid" not in catalog_cs
 assert "callerModuleBase" in session_h and "callerModuleBase" in paint_trace
 assert "CanSelect" in main_cs  # без настоящего вызывателя строку в правило нельзя
 probe = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
@@ -653,7 +679,7 @@ assert "FlagsFor" in models_cs and "DecodeFlags" in models_cs
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "static_cast<LONG>(opt)" in paint_trace and "static_cast<LONG>(format)" in paint_trace
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert "alphaBrush" in trace_client and "SupportsAlphaText" in trace_client
+assert "opaqueBrush" in trace_client and "SupportsAlphaText" in trace_client
 xaml = (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "TraceRoleTextRadio" in xaml and "CondEditorVisibility" in xaml
 assert "TracePresetBwm" not in xaml and "TraceRowCond" not in xaml and "TraceRowSelect_Click" not in xaml
@@ -677,6 +703,48 @@ assert "SetElementHidden" in probe_cs and "TopLevelAtPoint" in probe_cs
 assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MonitorFromPoint" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8")
 assert "OverlappedPresenterState.Maximized" in main_cs
+
+# Конвертер glasspatch/1 -> glasspatch/2: формы, дублирование сессий,
+# Other/Custom для WTL-видов, отказ на prefix.
+converter = root / "GlassSetup/tools/convert_glasspatch_v1_to_v2.py"
+v1_doc = {
+    "schema": "glasspatch/1", "arch": "x64",
+    "id": "test.convert", "name": "Convert test", "scope": "process",
+    "process": {"exe": "App.exe", "arch": "x64", "product": "App",
+                "version": {"min": "1.0"}, "sha256": "a" * 64},
+    "rules": [{
+        "match": {"class": "WTL_PropertyGrid", "match": "exact"},
+        "classify": {"role": "Control", "kind": "Wtl_PropertyGrid"},
+        "hooks": {
+            "background": [{"api": "user32!FillRect", "mode": "opaqueBlack",
+                            "caller": {"module": "App.exe", "match": "direct"}}],
+            "text": [{"api": "user32!DrawTextW", "mode": "alphaText",
+                      "caller": {"module": "App.exe", "match": "direct"}}],
+        },
+        "origin": "manual", "verified": False,
+    }],
+}
+with tempfile.TemporaryDirectory(prefix="glasspatch-convert-") as tmp:
+    src = Path(tmp) / "v1.glasspatch"
+    src.write_text(json.dumps(v1_doc), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(converter), str(src)],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    converted = json.loads(out.stdout)
+    assert converted["schema"] == "glasspatch/2" and "arch" not in converted
+    assert converted["process"] == {"exe": "App.exe"}
+    rule = converted["rules"][0]
+    assert rule["match"] == {"class": "WTL_PropertyGrid"}
+    assert rule["classify"] == {"role": "Other", "kind": "Custom"}
+    assert rule["sessions"]["paint"][0]["mode"] == "black"
+    assert "mode" not in rule["sessions"]["getdc"][1]
+    assert rule["sessions"]["postpaint"] == [] and rule["sessions"]["compatdc"] == []
+    prefix_doc = json.loads(json.dumps(v1_doc))
+    prefix_doc["rules"][0]["match"]["match"] = "prefix"
+    src.write_text(json.dumps(prefix_doc), encoding="utf-8")
+    refused = subprocess.run([sys.executable, str(converter), str(src)],
+                              capture_output=True, text=True, timeout=30)
+    assert refused.returncode == 1 and "manual review" in refused.stderr
 
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

@@ -1,6 +1,7 @@
 #include "SharedPch.h"
 
 #include <GlassPatch.h>
+#include <GlassPatchApiCatalog.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -77,61 +78,12 @@ namespace GlassShared
             return true;
         }
 
-        bool ValidVersion(std::wstring_view text) noexcept
-        {
-            if (text.empty())
-                return false;
-            int parts = 0;
-            size_t start = 0;
-            while (start <= text.size())
-            {
-                const size_t dot = text.find(L'.', start);
-                const std::wstring_view piece =
-                    dot == std::wstring_view::npos ? text.substr(start) : text.substr(start, dot - start);
-                if (piece.empty() || piece.size() > 5 || ++parts > 4)
-                    return false;
-                unsigned value = 0;
-                for (const wchar_t c : piece)
-                {
-                    if (c < L'0' || c > L'9')
-                        return false;
-                    value = value * 10u + static_cast<unsigned>(c - L'0');
-                    if (value > 65535u)
-                        return false;
-                }
-                if (dot == std::wstring_view::npos)
-                    break;
-                start = dot + 1;
-            }
-            return true;
-        }
-
-        bool ValidHex64(std::wstring_view text) noexcept
-        {
-            if (text.size() != 64)
-                return false;
-            return std::all_of(text.begin(), text.end(), [](wchar_t c) noexcept
-            {
-                return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') ||
-                       (c >= L'A' && c <= L'F');
-            });
-        }
-
         bool ValidClass(std::wstring_view text) noexcept
         {
             return !text.empty() && text.size() <= 256 &&
                    std::none_of(text.begin(), text.end(), [](wchar_t c) { return c < 0x20; });
         }
 
-        const GlassPatchHookSpec* FindSpec(std::wstring_view api) noexcept
-        {
-            for (const auto& spec : GlassPatchHookCatalog())
-            {
-                if (Ci(api, spec.api))
-                    return &spec;
-            }
-            return nullptr;
-        }
 
         // ── JSON DOM (строгий, case-sensitive) ───────────────────────────────
         struct J
@@ -535,31 +487,19 @@ namespace GlassShared
 
         bool FromJsonCaller(const J& obj, GlassPatchCaller& out, std::wstring* error)
         {
-            if (!NoExtra(obj, L"caller", { L"module", L"match", L"maxDepth" }, error))
+            if (!NoExtra(obj, L"caller", { L"module", L"match" }, error))
                 return false;
             if (!ReadStr(obj, L"module", L"caller", true, false, out.module, error))
                 return false;
             std::wstring match = L"direct";
             if (!ReadStr(obj, L"match", L"caller", false, true, match, error))
                 return false;
-            if (Ci(match, L"direct"))
-                out.match = GlassPatchCallerMatch::Direct;
-            else if (Ci(match, L"stack"))
-                out.match = GlassPatchCallerMatch::Stack;
-            else
+            if (!Ci(match, L"direct"))
             {
-                Err(error, L"caller.match must be 'direct' or 'stack'");
+                Err(error, L"caller.match must be 'direct' in glasspatch/2");
                 return false;
             }
-            out.maxDepth = 8;
-            bool present = false;
-            int depth = 8;
-            if (!ReadInt(obj, L"maxDepth", L"caller", 1, kMaxCallerDepth, present, depth, error))
-                return false;
-            if (present)
-                out.maxDepth = depth;
-            if (out.match == GlassPatchCallerMatch::Direct)
-                out.maxDepth = 8;
+            out.match = GlassPatchCallerMatch::Direct;
             return true;
         }
 
@@ -623,76 +563,53 @@ namespace GlassShared
                             out.glyphIndexUseWindowText, error);
         }
 
-        bool FromJsonHook(const J& obj, GlassPatchHookRole role, GlassPatchHook& out,
+        bool FromJsonHook(const J& obj, GlassPatchSession session, GlassPatchHook& out,
                           std::wstring* error)
         {
-            if (role == GlassPatchHookRole::Background)
-            {
-                if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
-                    return false;
-            }
-            else if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
-            {
+            if (!NoExtra(obj, L"hook", { L"api", L"mode", L"caller", L"conditions" }, error))
                 return false;
-            }
-
-            out.role = role;
+            out.session = session;
             if (!ReadStr(obj, L"api", L"hook", true, false, out.api, error))
                 return false;
-            const GlassPatchHookSpec* spec = FindSpec(out.api);
+            const GlassPatchHookSpec* spec = GlassPatchFindHookSpec(out.api);
             if (!spec)
             {
                 Err(error, L"unknown hook api: " + out.api);
                 return false;
             }
-            if (spec->role != role)
-            {
-                Err(error, L"hook api has a different role in the catalog: " + out.api);
-                return false;
-            }
-            if (role == GlassPatchHookRole::Background)
+            if (spec->kind == GlassPatchApiKind::Fill)
             {
                 std::wstring mode;
                 if (!ReadStr(obj, L"mode", L"hook", true, false, mode, error))
                     return false;
-                if (!IsValidGlassPatchBackgroundMode(mode))
+                if (Ci(mode, L"black"))
                 {
-                    Err(error, L"hook.mode must be 'opaqueBlack' or 'alphaBrush'");
-                    return false;
+                    if (!spec->supportsBlack)
+                    {
+                        Err(error, L"hook api does not support black: " + out.api);
+                        return false;
+                    }
+                    out.mode = GlassPatchFillMode::Black;
                 }
-                out.mode = Ci(mode, L"alphaBrush") ? GlassPatchBackgroundMode::AlphaBrush
-                                                   : GlassPatchBackgroundMode::OpaqueBlack;
-                if (out.mode == GlassPatchBackgroundMode::AlphaBrush && !spec->supportsAlphaBrush)
+                else if (Ci(mode, L"opaqueBrush"))
                 {
-                    Err(error, L"hook api does not support alphaBrush: " + out.api);
-                    return false;
+                    if (!spec->supportsOpaqueBrush)
+                    {
+                        Err(error, L"hook api does not support opaqueBrush: " + out.api);
+                        return false;
+                    }
+                    out.mode = GlassPatchFillMode::OpaqueBrush;
                 }
-                if (out.mode == GlassPatchBackgroundMode::OpaqueBlack && !spec->supportsOpaqueBlack)
+                else
                 {
-                    Err(error, L"hook api does not support opaqueBlack: " + out.api);
+                    Err(error, L"hook.mode must be 'black' or 'opaqueBrush'");
                     return false;
                 }
             }
-            if (role == GlassPatchHookRole::Text)
+            else if (obj.Get(L"mode"))
             {
-                std::wstring mode;
-                const J* modeNode = obj.Get(L"mode");
-                if (modeNode)
-                {
-                    if (!ReadStr(obj, L"mode", L"hook", true, false, mode, error))
-                        return false;
-                    if (!Ci(mode, L"alphaText"))
-                    {
-                        Err(error, L"text hook.mode must be 'alphaText'");
-                        return false;
-                    }
-                    if (!spec->supportsAlphaText)
-                    {
-                        Err(error, L"hook api does not support alphaText: " + out.api);
-                        return false;
-                    }
-                    out.alphaText = true;
-                }
+                Err(error, L"text hook must not have mode (text is opaque by default)");
+                return false;
             }
             const J* conditions = obj.Get(L"conditions");
             if (conditions)
@@ -710,52 +627,46 @@ namespace GlassShared
             return FromJsonCaller(*caller, out.caller, error);
         }
 
-        bool FromJsonHooks(const J& obj, std::vector<GlassPatchHook>& hooks, std::wstring* error)
+        bool FromJsonSessions(const J& obj, std::vector<GlassPatchHook>& hooks,
+                              std::wstring* error)
         {
-            if (!NoExtra(obj, L"hooks", { L"background", L"text" }, error))
+            if (!NoExtra(obj, L"sessions",
+                         { L"paint", L"postpaint", L"getdc", L"compatdc" }, error))
                 return false;
-            auto group = [&](const wchar_t* key, GlassPatchHookRole role) -> bool
+            static const struct { const wchar_t* key; GlassPatchSession session; } kSessions[] = {
+                { L"paint", GlassPatchSession::Paint },
+                { L"postpaint", GlassPatchSession::PostPaint },
+                { L"getdc", GlassPatchSession::GetDC },
+                { L"compatdc", GlassPatchSession::CompatDC },
+            };
+            for (const auto& entry : kSessions)
             {
-                const J* arr = obj.Get(key);
+                const J* arr = obj.Get(entry.key);
                 if (!arr)
-                    return true;
+                    continue; // отсутствующий ключ — пустая сессия
                 if (arr->k != J::K::Arr)
                 {
-                    Err(error, std::wstring(L"hooks.") + key + L" must be an array");
+                    Err(error, std::wstring(L"sessions.") + entry.key + L" must be an array");
                     return false;
                 }
                 for (const J& item : arr->a)
                 {
                     GlassPatchHook hook;
-                    if (!FromJsonHook(item, role, hook, error))
+                    if (!FromJsonHook(item, entry.session, hook, error))
                         return false;
                     hooks.push_back(std::move(hook));
                 }
-                return true;
-            };
-            return group(L"background", GlassPatchHookRole::Background) &&
-                   group(L"text", GlassPatchHookRole::Text);
+            }
+            return true;
         }
 
         bool FromJsonMatch(const J& obj, GlassPatchMatch& out, std::wstring* error)
         {
             if (!NoExtra(obj, L"match",
-                         { L"class", L"match", L"parentClass", L"popup", L"styleMask" }, error))
+                         { L"class", L"parentClass", L"popup", L"styleMask" }, error))
                 return false;
             if (!ReadStr(obj, L"class", L"match", true, false, out.cls, error))
                 return false;
-            std::wstring cm = L"exact";
-            if (!ReadStr(obj, L"match", L"match", false, true, cm, error))
-                return false;
-            if (Ci(cm, L"exact"))
-                out.classMatch = GlassPatchClassMatch::Exact;
-            else if (Ci(cm, L"prefix"))
-                out.classMatch = GlassPatchClassMatch::Prefix;
-            else
-            {
-                Err(error, L"match.match must be 'exact' or 'prefix'");
-                return false;
-            }
             if (!ReadStr(obj, L"parentClass", L"match", false, true, out.parentClass, error))
                 return false;
             if (const J* popup = obj.Get(L"popup"))
@@ -796,7 +707,7 @@ namespace GlassShared
         bool FromJsonRule(const J& obj, GlassPatchRule& out, std::wstring* error)
         {
             if (!NoExtra(obj, L"rule",
-                         { L"match", L"classify", L"hooks", L"origin", L"verified" },
+                         { L"match", L"classify", L"sessions", L"origin", L"verified" },
                          error))
                 return false;
             const J* match = obj.Get(L"match");
@@ -820,13 +731,13 @@ namespace GlassShared
                 !ReadStr(*classify, L"kind", L"classify", true, false, out.classify.kind, error))
                 return false;
 
-            const J* hooks = obj.Get(L"hooks");
-            if (!hooks)
+            const J* sessions = obj.Get(L"sessions");
+            if (!sessions)
             {
-                Err(error, L"rule.hooks is required (use empty arrays)");
+                Err(error, L"rule.sessions is required");
                 return false;
             }
-            if (!FromJsonHooks(*hooks, out.hooks, error))
+            if (!FromJsonSessions(*sessions, out.hooks, error))
                 return false;
 
             if (!ReadStr(obj, L"origin", L"rule", false, true, out.origin, error))
@@ -838,39 +749,23 @@ namespace GlassShared
 
         bool FromJsonProcess(const J& obj, GlassPatchProcess& out, std::wstring* error)
         {
-            if (!NoExtra(obj, L"process",
-                         { L"exe", L"arch", L"product", L"version", L"sha256" }, error))
+            if (!NoExtra(obj, L"process", { L"exe" }, error))
                 return false;
-            if (!ReadStr(obj, L"exe", L"process", true, false, out.exe, error) ||
-                !ReadStr(obj, L"arch", L"process", false, true, out.arch, error) ||
-                !ReadStr(obj, L"product", L"process", false, true, out.product, error) ||
-                !ReadStr(obj, L"sha256", L"process", false, true, out.sha256, error))
-                return false;
-            if (const J* ver = obj.Get(L"version"))
-            {
-                if (!NoExtra(*ver, L"process.version", { L"min", L"max" }, error))
-                    return false;
-                if (!ReadStr(*ver, L"min", L"process.version", false, true, out.versionMin, error) ||
-                    !ReadStr(*ver, L"max", L"process.version", false, true, out.versionMax, error))
-                    return false;
-            }
-            return true;
+            return ReadStr(obj, L"exe", L"process", true, false, out.exe, error);
         }
 
         bool FromJson(const J& root, GlassPatchDocument& doc, std::wstring* error)
         {
             if (!NoExtra(root, L"root",
-                         { L"schema", L"arch", L"id", L"name", L"description", L"scope", L"process",
+                         { L"schema", L"id", L"name", L"description", L"scope", L"process",
                            L"rules", L"notes" }, error))
                 return false;
             const J* schema = root.Get(L"schema");
-            if (!schema || schema->k != J::K::Str || schema->s != L"glasspatch/1")
+            if (!schema || schema->k != J::K::Str || schema->s != L"glasspatch/2")
             {
-                Err(error, L"schema must be \"glasspatch/1\"");
+                Err(error, L"schema must be \"glasspatch/2\"");
                 return false;
             }
-            if (!ReadStr(root, L"arch", L"root", true, false, doc.arch, error))
-                return false;
             if (!ReadStr(root, L"id", L"root", true, false, doc.id, error) ||
                 !ReadStr(root, L"name", L"root", true, false, doc.name, error) ||
                 !ReadStr(root, L"description", L"root", false, true, doc.description, error) ||
@@ -968,8 +863,6 @@ namespace GlassShared
             Quote(out, caller.module);
             out += ", \"match\": ";
             Quote(out, GlassPatchCallerMatchName(caller.match));
-            if (caller.match == GlassPatchCallerMatch::Stack)
-                out += ", \"maxDepth\": " + std::to_string(caller.maxDepth);
             out += " }";
         }
 
@@ -1048,25 +941,10 @@ namespace GlassShared
     //  Справочники и каталог хуков
     // ═════════════════════════════════════════════════════════════════════════
 
-    const std::vector<GlassPatchHookSpec>& GlassPatchHookCatalog()
-    {
-        // Только API с реальным IAT-слотом Root-хуков GlassCore (этап IAT-only).
-        static const std::vector<GlassPatchHookSpec> kCatalog = {
-            { L"user32!FillRect", GlassPatchHookRole::Background, true, true, false },
-            { L"gdi32!PatBlt", GlassPatchHookRole::Background, true, false, false },
-            { L"user32!DrawTextW", GlassPatchHookRole::Text, false, false, true },
-            { L"user32!DrawTextExW", GlassPatchHookRole::Text, false, false, true },
-            { L"gdi32!TextOutW", GlassPatchHookRole::Text, false, false, true },
-            { L"gdi32!ExtTextOutW", GlassPatchHookRole::Text, false, false, true },
-            { L"uxtheme!DrawThemeTextEx", GlassPatchHookRole::Text, false, false, true },
-        };
-        return kCatalog;
-    }
-
     const std::vector<std::wstring>& GlassPatchRoleNames()
     {
         static const std::vector<std::wstring> kNames = {
-            L"Root", L"Popup", L"Control", L"Tray", L"Special", L"Ignored",
+            L"Root", L"Popup", L"Control", L"Special", L"Other",
         };
         return kNames;
     }
@@ -1088,8 +966,7 @@ namespace GlassShared
             L"InternetExplorer_Server", L"ShellTray", L"ShellNotificationCore",
             L"ShellStartMenuCore", L"NativeTopLevelRoot", L"FileExplorerShellRoot",
             L"FileExplorerIslandContainer", L"PopupMenu", L"PopupTooltip", L"PopupGeneric",
-            L"Wtl_PropertyGrid", L"Wtl_InplacePropertyEdit",
-            L"Wtl_InplacePropertyList", L"Wtl_SplitterWindow",
+            L"Custom",
         };
         return kNames;
     }
@@ -1114,14 +991,15 @@ namespace GlassShared
         return false;
     }
 
-    const wchar_t* GlassPatchBackgroundModeName(GlassPatchBackgroundMode mode) noexcept
+    const wchar_t* GlassPatchFillModeName(GlassPatchFillMode mode) noexcept
     {
-        return mode == GlassPatchBackgroundMode::AlphaBrush ? L"alphaBrush" : L"opaqueBlack";
+        return mode == GlassPatchFillMode::OpaqueBrush ? L"opaqueBrush" : L"black";
     }
 
     const wchar_t* GlassPatchCallerMatchName(GlassPatchCallerMatch match) noexcept
     {
-        return match == GlassPatchCallerMatch::Stack ? L"stack" : L"direct";
+        (void)match;
+        return L"direct";
     }
 
     const wchar_t* GlassPatchScopeName(GlassPatchScope scope) noexcept
@@ -1129,19 +1007,14 @@ namespace GlassShared
         return scope == GlassPatchScope::All ? L"all" : L"process";
     }
 
-    const wchar_t* GlassPatchClassMatchName(GlassPatchClassMatch match) noexcept
+    bool IsValidGlassPatchFillMode(std::wstring_view name)
     {
-        return match == GlassPatchClassMatch::Prefix ? L"prefix" : L"exact";
-    }
-
-    bool IsValidGlassPatchBackgroundMode(std::wstring_view name)
-    {
-        return Ci(name, L"opaqueBlack") || Ci(name, L"alphaBrush");
+        return Ci(name, L"black") || Ci(name, L"opaqueBrush");
     }
 
     bool IsValidGlassPatchCallerMatch(std::wstring_view name)
     {
-        return Ci(name, L"direct") || Ci(name, L"stack");
+        return Ci(name, L"direct");
     }
 
     bool ParseGlassPatchStyleMask(std::wstring_view text, UINT& outMask)
@@ -1181,23 +1054,14 @@ namespace GlassShared
     //  Каталоги на диске
     // ═════════════════════════════════════════════════════════════════════════
 
-    static const wchar_t* CurrentPatchArch() noexcept
-    {
-#if defined(_WIN64)
-        return L"x64";
-#else
-        return L"x86";
-#endif
-    }
-
     std::wstring GlassPatchEnabledDirectory()
     {
-        return EnsureSubdir(std::wstring(L"Patches\\Enabled\\") + CurrentPatchArch());
+        return EnsureSubdir(L"Patches\\Enabled");
     }
 
     std::wstring GlassPatchLocalDirectory()
     {
-        return EnsureSubdir(std::wstring(L"Patches\\Local\\") + CurrentPatchArch());
+        return EnsureSubdir(L"Patches\\Local");
     }
 
     std::wstring GlassPatchCacheDirectory()
@@ -1211,14 +1075,9 @@ namespace GlassShared
 
     bool ValidateGlassPatchDocument(const GlassPatchDocument& doc, std::wstring* error)
     {
-        if (doc.schema != 1)
+        if (doc.schema != 2)
         {
-            Err(error, L"unsupported schema version");
-            return false;
-        }
-        if (!Ci(doc.arch, L"x64") && !Ci(doc.arch, L"x86"))
-        {
-            Err(error, L"arch must be 'x64' or 'x86'");
+            Err(error, L"unsupported schema version (expected glasspatch/2)");
             return false;
         }
         if (!ValidId(doc.id))
@@ -1243,38 +1102,8 @@ namespace GlassShared
                 Err(error, L"process.exe is required for scope 'process'");
                 return false;
             }
-            if (!doc.process.arch.empty() && !Ci(doc.process.arch, L"x64") &&
-                !Ci(doc.process.arch, L"x86") && !Ci(doc.process.arch, L"any"))
-            {
-                Err(error, L"process.arch must be x64, x86 or any");
-                return false;
-            }
-            if (!doc.process.arch.empty() && !Ci(doc.process.arch, L"any") &&
-                !Ci(doc.process.arch, doc.arch))
-            {
-                Err(error, L"process.arch must match patch arch");
-                return false;
-            }
-            if (doc.process.product.size() > 256)
-            {
-                Err(error, L"process.product is too long");
-                return false;
-            }
-            if ((!doc.process.versionMin.empty() && !ValidVersion(doc.process.versionMin)) ||
-                (!doc.process.versionMax.empty() && !ValidVersion(doc.process.versionMax)))
-            {
-                Err(error, L"process.version.min/max must be numeric versions");
-                return false;
-            }
-            if (!doc.process.sha256.empty() && !ValidHex64(doc.process.sha256))
-            {
-                Err(error, L"process.sha256 must be 64 hex characters");
-                return false;
-            }
         }
-        else if (!doc.process.exe.empty() || !doc.process.arch.empty() ||
-                 !doc.process.product.empty() || !doc.process.versionMin.empty() ||
-                 !doc.process.versionMax.empty() || !doc.process.sha256.empty())
+        else if (!doc.process.exe.empty())
         {
             Err(error, L"process must be null for scope 'all'");
             return false;
@@ -1318,61 +1147,68 @@ namespace GlassShared
                 return false;
             }
 
-            size_t bg = 0;
-            size_t txt = 0;
+            size_t perSession[4] = {};
             for (size_t i = 0; i < rule.hooks.size(); ++i)
             {
                 const auto& hook = rule.hooks[i];
-                const GlassPatchHookSpec* spec = FindSpec(hook.api);
+                const GlassPatchHookSpec* spec = GlassPatchFindHookSpec(hook.api);
                 if (!spec)
                 {
                     Err(error, L"unknown hook api: " + hook.api);
                     return false;
                 }
-                if (spec->role != hook.role)
+                if (spec->kind == GlassPatchApiKind::Fill)
                 {
-                    Err(error, L"hook api has a different role in the catalog: " + hook.api);
-                    return false;
-                }
-                if (hook.role == GlassPatchHookRole::Background)
-                {
-                    if (++bg > kMaxHooksPerGroup)
+                    if (hook.mode == GlassPatchFillMode::Black && !spec->supportsBlack)
                     {
-                        Err(error, L"too many background hooks");
+                        Err(error, L"hook api does not support black: " + hook.api);
                         return false;
                     }
-                    if (hook.mode == GlassPatchBackgroundMode::OpaqueBlack &&
-                        !spec->supportsOpaqueBlack)
+                    if (hook.mode == GlassPatchFillMode::OpaqueBrush && !spec->supportsOpaqueBrush)
                     {
-                        Err(error, L"hook api does not support opaqueBlack: " + hook.api);
-                        return false;
-                    }
-                    if (hook.mode == GlassPatchBackgroundMode::AlphaBrush &&
-                        !spec->supportsAlphaBrush)
-                    {
-                        Err(error, L"hook api does not support alphaBrush: " + hook.api);
+                        Err(error, L"hook api does not support opaqueBrush: " + hook.api);
                         return false;
                     }
                 }
-                else if (++txt > kMaxHooksPerGroup)
+                // Поля условий — только объявленные каталогом для этого API.
+                const auto& c = hook.conditions;
+                if ((c.requireFlag != 0 || c.forbidFlag != 0) &&
+                    !(spec->conditionFields & CondFlags))
                 {
-                    Err(error, L"too many text hooks");
+                    Err(error, L"hook api does not allow flag conditions: " + hook.api);
                     return false;
                 }
-                if (hook.role == GlassPatchHookRole::Text && hook.alphaText &&
-                    !spec->supportsAlphaText)
+                if ((c.themePart >= 0 || c.themeState >= 0) &&
+                    !(spec->conditionFields & CondTheme))
                 {
-                    Err(error, L"hook api does not support alphaText: " + hook.api);
+                    Err(error, L"hook api does not allow theme conditions: " + hook.api);
                     return false;
                 }
-                if (hook.conditions.themePart < -1 || hook.conditions.themePart > 0xFFFF ||
-                    hook.conditions.themeState < -1 || hook.conditions.themeState > 0xFFFF)
+                if (c.opaqueFill != GlassPatchOpaqueFill::None &&
+                    !(spec->conditionFields & CondOpaqueFill))
+                {
+                    Err(error, L"hook api does not allow opaqueFill: " + hook.api);
+                    return false;
+                }
+                if ((c.clipDx != 0 || c.clipDy != 0) &&
+                    !(spec->conditionFields & CondClip))
+                {
+                    Err(error, L"hook api does not allow clipOffset: " + hook.api);
+                    return false;
+                }
+                if (c.glyphIndexUseWindowText &&
+                    !(spec->conditionFields & CondGlyph))
+                {
+                    Err(error, L"hook api does not allow glyphIndexUseWindowText: " + hook.api);
+                    return false;
+                }
+                if (c.themePart < -1 || c.themePart > 0xFFFF ||
+                    c.themeState < -1 || c.themeState > 0xFFFF)
                 {
                     Err(error, L"hook.conditions themePart/themeState out of range");
                     return false;
                 }
-                if (hook.conditions.clipDx < -64 || hook.conditions.clipDx > 64 ||
-                    hook.conditions.clipDy < -64 || hook.conditions.clipDy > 64)
+                if (c.clipDx < -64 || c.clipDx > 64 || c.clipDy < -64 || c.clipDy > 64)
                 {
                     Err(error, L"hook.conditions.clipOffset out of range");
                     return false;
@@ -1382,19 +1218,18 @@ namespace GlassShared
                     Err(error, L"caller.module must be a module basename (no path)");
                     return false;
                 }
-                if (hook.caller.maxDepth < 1 || hook.caller.maxDepth > kMaxCallerDepth)
+                if (++perSession[static_cast<size_t>(hook.session)] > kMaxHooksPerGroup)
                 {
-                    Err(error, L"caller.maxDepth must be 1..32");
+                    Err(error, L"too many hooks in one session");
                     return false;
                 }
-                for (size_t j = 0; j < i; ++j)
+                for (size_t k = 0; k < i; ++k)
                 {
-                    const auto& other = rule.hooks[j];
-                    if (Ci(other.api, hook.api) &&
-                        Ci(other.caller.module, hook.caller.module) &&
-                        other.caller.match == hook.caller.match)
+                    const auto& other = rule.hooks[k];
+                    if (other.session == hook.session && Ci(other.api, hook.api) &&
+                        Ci(other.caller.module, hook.caller.module))
                     {
-                        Err(error, L"duplicate hook api/caller selector: " + hook.api);
+                        Err(error, L"duplicate hook api/caller in session: " + hook.api);
                         return false;
                     }
                 }
@@ -1404,14 +1239,11 @@ namespace GlassShared
     }
 
     bool GlassPatchMatchesProcessIdentity(
-        const GlassPatchDocument& doc, const std::wstring& exeBase, const std::wstring& arch)
+        const GlassPatchDocument& doc, const std::wstring& exeBase)
     {
         if (doc.scope == GlassPatchScope::All)
             return true;
-        if (!Ci(doc.process.exe, exeBase))
-            return false;
-        return doc.process.arch.empty() || Ci(doc.process.arch, L"any") ||
-               Ci(doc.process.arch, arch);
+        return Ci(doc.process.exe, exeBase);
     }
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -1443,9 +1275,7 @@ namespace GlassShared
     {
         std::string out;
         out.reserve(1024);
-        out += "{\n  \"schema\": \"glasspatch/1\",\n  \"arch\": ";
-        Quote(out, doc.arch);
-        out += ",\n  \"id\": ";
+        out += "{\n  \"schema\": \"glasspatch/2\",\n  \"id\": ";
         Quote(out, doc.id);
         out += ",\n  \"name\": ";
         Quote(out, doc.name);
@@ -1462,43 +1292,9 @@ namespace GlassShared
         }
         else
         {
-            out += ",\n  \"process\": {\n    \"exe\": ";
+            out += ",\n  \"process\": { \"exe\": ";
             Quote(out, doc.process.exe);
-            if (!doc.process.arch.empty())
-            {
-                out += ",\n    \"arch\": ";
-                Quote(out, doc.process.arch);
-            }
-            if (!doc.process.product.empty())
-            {
-                out += ",\n    \"product\": ";
-                Quote(out, doc.process.product);
-            }
-            if (!doc.process.versionMin.empty() || !doc.process.versionMax.empty())
-            {
-                out += ",\n    \"version\": {";
-                bool first = true;
-                if (!doc.process.versionMin.empty())
-                {
-                    out += " \"min\": ";
-                    Quote(out, doc.process.versionMin);
-                    first = false;
-                }
-                if (!doc.process.versionMax.empty())
-                {
-                    if (!first)
-                        out += ",";
-                    out += " \"max\": ";
-                    Quote(out, doc.process.versionMax);
-                }
-                out += " }";
-            }
-            if (!doc.process.sha256.empty())
-            {
-                out += ",\n    \"sha256\": ";
-                Quote(out, doc.process.sha256);
-            }
-            out += "\n  }";
+            out += " }";
         }
 
         out += ",\n  \"rules\": [";
@@ -1508,8 +1304,6 @@ namespace GlassShared
             out += r ? ",\n" : "\n";
             out += "    {\n      \"match\": { \"class\": ";
             Quote(out, rule.match.cls);
-            out += ", \"match\": ";
-            Quote(out, GlassPatchClassMatchName(rule.match.classMatch));
             if (!rule.match.parentClass.empty())
             {
                 out += ", \"parentClass\": ";
@@ -1523,44 +1317,42 @@ namespace GlassShared
             Quote(out, rule.classify.role);
             out += ", \"kind\": ";
             Quote(out, rule.classify.kind);
-            out += " },\n      \"hooks\": {\n        \"background\": [";
+            out += " },\n      \"sessions\": {";
 
-            bool firstBg = true;
-            for (const auto& hook : rule.hooks)
+            static const GlassPatchSession kSessions[] = {
+                GlassPatchSession::Paint, GlassPatchSession::PostPaint,
+                GlassPatchSession::GetDC, GlassPatchSession::CompatDC,
+            };
+            bool firstSession = true;
+            for (const GlassPatchSession session : kSessions)
             {
-                if (hook.role != GlassPatchHookRole::Background)
-                    continue;
-                out += firstBg ? "\n" : ",\n";
-                firstBg = false;
-                out += "          { \"api\": ";
-                Quote(out, hook.api);
-                out += ", \"mode\": ";
-                Quote(out, GlassPatchBackgroundModeName(hook.mode));
-                out += ", \"caller\": ";
-                EmitCaller(out, hook.caller);
-                EmitConditions(out, hook.conditions);
-                out += " }";
+                out += firstSession ? "\n        " : ",\n        ";
+                firstSession = false;
+                out += "\"";
+                out += GlassPatchSessionName(session);
+                out += "\": [";
+                bool firstHook = true;
+                for (const auto& hook : rule.hooks)
+                {
+                    if (hook.session != session)
+                        continue;
+                    out += firstHook ? "\n" : ",\n";
+                    firstHook = false;
+                    out += "          { \"api\": ";
+                    Quote(out, hook.api);
+                    const GlassPatchHookSpec* spec = GlassPatchFindHookSpec(hook.api);
+                    if (spec && spec->kind == GlassPatchApiKind::Fill)
+                    {
+                        out += ", \"mode\": ";
+                        Quote(out, GlassPatchFillModeName(hook.mode));
+                    }
+                    out += ", \"caller\": ";
+                    EmitCaller(out, hook.caller);
+                    EmitConditions(out, hook.conditions);
+                    out += " }";
+                }
+                out += firstHook ? "]" : "\n        ]";
             }
-            out += firstBg ? "]" : "\n        ]";
-            out += ",\n        \"text\": [";
-
-            bool firstText = true;
-            for (const auto& hook : rule.hooks)
-            {
-                if (hook.role != GlassPatchHookRole::Text)
-                    continue;
-                out += firstText ? "\n" : ",\n";
-                firstText = false;
-                out += "          { \"api\": ";
-                Quote(out, hook.api);
-                if (hook.alphaText)
-                    out += ", \"mode\": \"alphaText\"";
-                out += ", \"caller\": ";
-                EmitCaller(out, hook.caller);
-                EmitConditions(out, hook.conditions);
-                out += " }";
-            }
-            out += firstText ? "]" : "\n        ]";
             out += "\n      },\n      \"origin\": ";
             Quote(out, rule.origin);
             out += ",\n      \"verified\": ";

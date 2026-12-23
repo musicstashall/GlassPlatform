@@ -218,6 +218,7 @@
   <data name="Role_Root" xml:space="preserve"><value>Root — top-level window</value></data>
   <data name="Role_Popup" xml:space="preserve"><value>Popup — owned popup</value></data>
   <data name="Role_Control" xml:space="preserve"><value>Control — child window</value></data>
+  <data name="Role_Other" xml:space="preserve"><value>Other — patch-only window</value></data>
   <data name="Role_Tray" xml:space="preserve"><value>Tray — taskbar</value></data>
   <data name="Role_Special" xml:space="preserve"><value>Special — dropdown popup</value></data>
   <data name="Role_Ignored" xml:space="preserve"><value>Ignored — skip</value></data>

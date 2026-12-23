@@ -33,7 +33,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     public string Sample { get; set; } = "";
 
     // Режимы фона (BWM): заливать чёрным / тем же цветом с альфой.
-    public IReadOnlyList<string> BackgroundModes { get; } = ["opaqueBlack", "alphaBrush"];
+    public IReadOnlyList<string> BackgroundModes { get; } = ["black", "opaqueBrush"];
 
     public string? Mode
     {
@@ -72,7 +72,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         ? ""
         : StudioResources.Get(IsBackground ? "Trace_RoleBackground" : "Trace_RoleText");
 
-    public bool SupportsAlphaText => GlassPatchCatalog.FindHook(Api)?.AlphaText == true;
+    public bool SupportsAlphaText => GlassPatchCatalog.FindHook(Api)?.Kind == "text";
     public bool ShowAlphaToggle => !IsSessionHeader && Supported && !IsBackground && SupportsAlphaText;
 
     public bool AlphaText
@@ -255,8 +255,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         }
     }
 
-    public bool IsBackground =>
-        string.Equals(GlassPatchCatalog.FindHook(Api)?.Role, "background", StringComparison.OrdinalIgnoreCase);
+    public bool IsBackground => GlassPatchCatalog.FindHook(Api)?.Kind == "fill";
 
     public string Detail
     {
@@ -265,7 +264,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
             if (IsSessionHeader)
                 return HeaderText;
             var text = IsBackground
-                ? $"{Caller} ×{Count} [{Mode ?? "opaqueBlack"}] · {Sample}"
+                ? $"{Caller} ×{Count} [{Mode ?? "black"}] · {Sample}"
                 : $"{Caller} ×{Count} · {Sample}";
             if (!IsBackground && FlagsValue != 0)
             {

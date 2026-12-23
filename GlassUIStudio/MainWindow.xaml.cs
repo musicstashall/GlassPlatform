@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
-        TraceModeCombo.ItemsSource = new[] { "opaqueBlack", "alphaBrush" };
+        TraceModeCombo.ItemsSource = new[] { "black", "opaqueBrush" };
         TraceModeCombo.SelectedIndex = 0;
 
         _loadingLanguage = true;
@@ -520,8 +520,8 @@ public sealed partial class MainWindow : Window
         // unsaved rules when the user locks another element of the same app.
         if (_doc is null || !DocMatchesInfo(_doc, info) || _doc.Rules.Count == 0)
         {
-            _doc = PatchStore.FindForProcess(info.ExeName, info.ProcessArch)
-                   ?? PatchStore.CreateForProcess(info.ExeName, info.ProcessArch);
+            _doc = PatchStore.FindForProcess(info.ExeName)
+                   ?? PatchStore.CreateForProcess(info.ExeName);
         }
         StudioLog.Info($"lock: class={info.ClassName} exe={info.ExeName} arch={info.ProcessArch} " +
                        $"doc={_doc.Id} rules={_doc.Rules.Count} hasChildren={WindowProbe.HasChildWindows(info.Hwnd)}");
@@ -726,10 +726,7 @@ public sealed partial class MainWindow : Window
                 var cls = rule.Match.Class ?? "";
                 if (cls.Length == 0)
                     continue;
-                if (string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase))
-                    prefixes.Add(cls);
-                else
-                    exact.Add(cls);
+                exact.Add(cls); // v2: только точное совпадение
             }
         }
         ApplyGlyphs(root, exact, prefixes);
@@ -872,9 +869,7 @@ public sealed partial class MainWindow : Window
         if (doc.Scope == "all")
             return true;
         return doc.Process is not null &&
-               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase) &&
-               (string.IsNullOrEmpty(doc.Process.Arch) || doc.Process.Arch == "any" ||
-                string.Equals(doc.Process.Arch, info.ProcessArch, StringComparison.OrdinalIgnoreCase));
+               string.Equals(doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase);
     }
 
     private void UpdateElementCard(WindowElement info)
@@ -1219,10 +1214,7 @@ public sealed partial class MainWindow : Window
         }
         else if (_doc is not null && _doc.Process is not null && !string.IsNullOrEmpty(_doc.Process.Exe))
         {
-            var arch = string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any"
-                ? PatchPaths.Arch
-                : _doc.Process.Arch;
-            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, arch);
+            ScopeHintText.Text = F("Scope_ProcessWordsFormat", _doc.Process.Exe, PatchPaths.Arch);
         }
         else
         {
@@ -1324,9 +1316,10 @@ public sealed partial class MainWindow : Window
     private void SetTraceFromRule(GlassPatchRule rule)
     {
         TraceEvents.Clear();
-        foreach (var hook in rule.Hooks.Background.Concat(rule.Hooks.Text))
+        foreach (var hook in rule.Sessions.AllHooks())
         {
-            var mode = hook.IsBackground ? (hook.Mode ?? "opaqueBlack") : null;
+            var isFill = GlassPatchCatalog.IsFill(hook.Api);
+            var mode = isFill ? (hook.Mode ?? "black") : null;
             var vm = new TraceEventViewModel
             {
                 Api = hook.Api,
@@ -1334,7 +1327,7 @@ public sealed partial class MainWindow : Window
                 Count = 0,
                 Sample = "saved rule",
                 Mode = mode,
-                AlphaText = hook.Mode == "alphaText",
+                AlphaText = !isFill,
                 Supported = GlassPatchCatalog.FindHook(hook.Api) is not null,
                 Selected = true,
             };
@@ -1345,11 +1338,11 @@ public sealed partial class MainWindow : Window
         TraceStatusText.Text = TraceEvents.Count == 0 ? T("Trace_StatusInitial") : T("Trace_HooksFromRule");
     }
 
-    private List<GlassPatchHook> BuildHooksFromTrace(out string error)
+    private GlassPatchSessions BuildHooksFromTrace(out string error)
     {
         error = "";
-        var hooks = new List<GlassPatchHook>();
-        var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+        var sessions = new GlassPatchSessions();
+        var mode = SelectedText(TraceModeCombo) ?? "black";
         foreach (var ev in TraceEvents)
         {
             if (ev.IsSessionHeader)
@@ -1363,28 +1356,31 @@ public sealed partial class MainWindow : Window
             if (spec is null)
             {
                 error = "API is not in the hook catalog: " + ev.Api;
-                return [];
+                return new GlassPatchSessions();
             }
             if (!GlassPatchCodec.IsValidModule(ev.Caller))
             {
                 error = "Caller module is invalid: " + ev.Caller;
-                return [];
+                return new GlassPatchSessions();
             }
-            var isBackground = spec.Role == "background";
-            var hookMode = isBackground ? (ev.Mode ?? mode) : (ev.AlphaText ? "alphaText" : null);
-            var conditions = !isBackground && ev.AlphaText ? ev.BuildConditions() : null;
-            // Группы по сессиям могут повторять API+caller — правило одно.
-            var existing = hooks.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
+            var isFill = spec.Kind == "fill";
+            var hookMode = isFill ? (ev.Mode ?? mode) : null;
+            var conditions = !isFill ? ev.BuildConditions() : null;
+            var target = spec.DefaultSession switch
+            {
+                "paint" => sessions.Paint,
+                "postpaint" => sessions.PostPaint,
+                "compatdc" => sessions.CompatDC,
+                _ => sessions.GetDC,
+            };
+            var existing = target.FirstOrDefault(h => h.Api == spec.Api && h.Caller.Module == ev.Caller);
             if (existing is not null)
             {
-                if (!isBackground && ev.AlphaText && existing.Mode != "alphaText")
-                {
-                    existing.Mode = "alphaText";
+                if (!isFill && conditions is not null && existing.Conditions is null)
                     existing.Conditions = conditions;
-                }
                 continue;
             }
-            hooks.Add(new GlassPatchHook
+            target.Add(new GlassPatchHook
             {
                 Api = spec.Api,
                 Mode = hookMode,
@@ -1392,14 +1388,14 @@ public sealed partial class MainWindow : Window
                 Caller = new GlassPatchCaller { Module = ev.Caller, Match = "direct" },
             });
         }
-        return hooks;
+        return sessions;
     }
 
     private void UpdateTracePreview()
     {
         if (_loadingInspector)
             return;
-        var hooks = BuildHooksFromTrace(out var error);
+        var sessions = BuildHooksFromTrace(out var error);
         if (!string.IsNullOrEmpty(error))
         {
             HooksPreviewText.Text = F("Inspector_HooksErrorFormat", error);
@@ -1412,7 +1408,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         HooksPreviewText.Text = T("Inspector_HooksPrefixManual") + "\n" + string.Join("\n",
-            hooks.Select(h => h.Mode is null
+            sessions.AllHooks().Select(h => h.Mode is null
                 ? $"{h.Api} ← {h.Caller.Module}"
                 : $"{h.Api} [{h.Mode}] ← {h.Caller.Module}"));
     }
@@ -1464,7 +1460,7 @@ public sealed partial class MainWindow : Window
                 events = result.Events;
                 _lastTraceRaw = Array.Empty<TraceRawEntry>();
             }
-            var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+            var mode = SelectedText(TraceModeCombo) ?? "black";
             _allTraceEvents = BuildTraceList(events, mode);
             RefreshTraceApiFilter();
             _traceRoleFilter = null;
@@ -1835,9 +1831,7 @@ public sealed partial class MainWindow : Window
     // styleMask. Нормализация класса остаётся платформенной (её в студии нет).
     private static bool RuleMatches(GlassPatchRule rule, WindowElement info, string parentClass, uint style)
     {
-        var classOk = string.Equals(rule.Match.Match, "prefix", StringComparison.OrdinalIgnoreCase)
-            ? info.ClassName.StartsWith(rule.Match.Class, StringComparison.OrdinalIgnoreCase)
-            : string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
+        var classOk = string.Equals(rule.Match.Class, info.ClassName, StringComparison.OrdinalIgnoreCase);
         if (!classOk)
             return false;
         if (!string.IsNullOrEmpty(rule.Match.ParentClass) &&
@@ -1956,9 +1950,7 @@ public sealed partial class MainWindow : Window
             _doc.Scope = "process";
             if (_doc.Process is null ||
                 !string.Equals(_doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase))
-                _doc.Process = new GlassPatchProcess { Exe = info.ExeName, Arch = info.ProcessArch };
-            else if (string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any")
-                _doc.Process.Arch = info.ProcessArch;
+                _doc.Process = new GlassPatchProcess { Exe = info.ExeName };
         }
         var parentClass = ParentClassBox.Text.Trim();
         var normalizedMask = string.IsNullOrWhiteSpace(styleText) ? "" : "0x" + styleMask.ToString("X8");
@@ -1967,8 +1959,7 @@ public sealed partial class MainWindow : Window
             string.Equals(r.Match.ParentClass ?? "", parentClass, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(r.Match.StyleMask ?? "", normalizedMask, StringComparison.OrdinalIgnoreCase));
         var previousRule = existing >= 0 ? _doc.Rules[existing] : null;
-        if (previousRule is not null &&
-            (previousRule.Hooks.Background.Count > 0 || previousRule.Hooks.Text.Count > 0))
+        if (previousRule is not null && previousRule.Sessions.Count > 0)
         {
             var confirm = new ContentDialog
             {
@@ -1989,13 +1980,12 @@ public sealed partial class MainWindow : Window
             Match = new GlassPatchMatch
             {
                 Class = info.ClassName,
-                Match = previousRule?.Match.Match ?? "exact",
                 ParentClass = parentClass.Length == 0 ? null : parentClass,
                 StyleMask = normalizedMask.Length == 0 ? null : normalizedMask,
                 Popup = previousRule?.Match.Popup,
             },
             Classify = new GlassPatchClassification { Role = role, Kind = kind },
-            Hooks = new GlassPatchHooks(),
+            Sessions = new GlassPatchSessions(),
             Origin = "auto",
             Verified = false,
         };
@@ -2120,7 +2110,7 @@ public sealed partial class MainWindow : Window
             }
             if (events is not null && events.Count > 0)
             {
-                var mode = SelectedText(TraceModeCombo) ?? "opaqueBlack";
+                var mode = SelectedText(TraceModeCombo) ?? "black";
                 TraceEvents.Clear();
                 foreach (var ev in events)
                 {
@@ -2252,7 +2242,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var hooks = BuildHooksFromTrace(out var error);
+        var sessions = BuildHooksFromTrace(out var error);
         if (!string.IsNullOrEmpty(error))
         {
             StatusText.Text = error;
@@ -2270,11 +2260,7 @@ public sealed partial class MainWindow : Window
             if (_doc.Process is null ||
                 !string.Equals(_doc.Process.Exe, info.ExeName, StringComparison.OrdinalIgnoreCase))
             {
-                _doc.Process = new GlassPatchProcess { Exe = info.ExeName, Arch = info.ProcessArch };
-            }
-            else if (string.IsNullOrEmpty(_doc.Process.Arch) || _doc.Process.Arch == "any")
-            {
-                _doc.Process.Arch = info.ProcessArch;
+                _doc.Process = new GlassPatchProcess { Exe = info.ExeName };
             }
         }
 
@@ -2292,17 +2278,12 @@ public sealed partial class MainWindow : Window
             {
                 Class = info.ClassName,
                 // Preserve non-UI selector fields of an edited rule.
-                Match = previousRule?.Match.Match ?? "exact",
                 ParentClass = parentClass.Length == 0 ? null : parentClass,
                 StyleMask = string.IsNullOrWhiteSpace(styleText) ? null : "0x" + styleMask.ToString("X8"),
                 Popup = previousRule?.Match.Popup,
             },
             Classify = new GlassPatchClassification { Role = role, Kind = kind },
-            Hooks = new GlassPatchHooks
-            {
-                Background = hooks.Where(h => h.IsBackground).ToList(),
-                Text = hooks.Where(h => !h.IsBackground).ToList(),
-            },
+            Sessions = sessions,
             Origin = "manual",
             Verified = false,
         };
@@ -2326,9 +2307,9 @@ public sealed partial class MainWindow : Window
         SaveTopButton.IsEnabled = true;
         UpdateTempButtons();
         UpdatePatchSummaryText();
-        StatusText.Text = F("Status_RuleAppliedFormat", info.ClassName, role, kind, hooks.Count);
+        StatusText.Text = F("Status_RuleAppliedFormat", info.ClassName, role, kind, sessions.Count);
         StudioLog.Info($"rule applied: class={info.ClassName} role={role} kind={kind} " +
-                       $"scope={_doc.Scope} origin={rule.Origin} hooks={hooks.Count} " +
+                       $"scope={_doc.Scope} origin={rule.Origin} hooks={sessions.Count} " +
                        $"parent=\"{rule.Match.ParentClass ?? ""}\" mask=\"{rule.Match.StyleMask ?? ""}\"");
     }
 

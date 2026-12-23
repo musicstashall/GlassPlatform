@@ -19,8 +19,8 @@ namespace GlassCore::PatchHooks
         size_t ohk = 0;
         bool paint = true;
         bool dc = true;
-        GlassShared::GlassPatchHookRole role = GlassShared::GlassPatchHookRole::Text;
-        GlassShared::GlassPatchBackgroundMode mode = GlassShared::GlassPatchBackgroundMode::OpaqueBlack;
+        GlassShared::GlassPatchApiKind kind = GlassShared::GlassPatchApiKind::Text;
+        GlassShared::GlassPatchFillMode mode = GlassShared::GlassPatchFillMode::Black;
         std::wstring api;
         bool alphaText = false;
         GlassShared::GlassPatchHookConditions conditions;
@@ -39,9 +39,9 @@ namespace GlassCore::PatchHooks
 
     [[nodiscard]] bool IsActive(HWND hwnd, size_t ohk) noexcept;
     [[nodiscard]] bool GetActiveMode(
-        HWND hwnd, size_t ohk, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
+        HWND hwnd, size_t ohk, GlassShared::GlassPatchFillMode& mode) noexcept;
     [[nodiscard]] bool GetActiveBackgroundMode(
-        HWND hwnd, GlassShared::GlassPatchBackgroundMode& mode) noexcept;
+        HWND hwnd, GlassShared::GlassPatchFillMode& mode) noexcept;
     // Дешёвый гейт фазы 6: один shared-lock + поиск по ohk; аллокаций нет.
     [[nodiscard]] bool GetActiveHookInfo(HWND hwnd, size_t ohk, HookRuntimeInfo& out) noexcept;
 }

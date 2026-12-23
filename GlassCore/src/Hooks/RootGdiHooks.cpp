@@ -1182,13 +1182,13 @@ namespace GlassCore::Root
                 HWND host = WindowFromDC(dc);
                 if (!host)
                     host = GlassCore::PaintDispatcher::GetPaintSessionHostHwnd();
-                GlassShared::GlassPatchBackgroundMode patchMode{};
+                GlassShared::GlassPatchFillMode patchMode{};
                 if (host && GlassCore::PatchHooks::GetActiveMode(host, OHK_DELPHI_GRID_THEME, patchMode))
                 {
                     RECT area = *rect;
                     if (clip && !IntersectRect(&area, &area, clip))
                         return S_OK;
-                    if (patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                    if (patchMode == GlassShared::GlassPatchFillMode::Black)
                     {
                         PatBlt(dc, area.left, area.top, area.right - area.left,
                                area.bottom - area.top, BLACKNESS);
@@ -1667,9 +1667,9 @@ namespace GlassCore::Root
                             BLACKNESS);
                         // Патчевый фон alphaBrush: после чёрной очистки заливаем
                         // прямоугольник цветом фона полупрозрачной кистью.
-                        GlassShared::GlassPatchBackgroundMode patchBg{};
+                        GlassShared::GlassPatchFillMode patchBg{};
                         if (hW && GlassCore::PatchHooks::GetActiveBackgroundMode(hW, patchBg) &&
-                            patchBg == GlassShared::GlassPatchBackgroundMode::AlphaBrush)
+                            patchBg == GlassShared::GlassPatchFillMode::OpaqueBrush)
                         {
                             HBRUSH brush = Shared::WinApiUtils::CreateSolidColorBrushWithAlpha(GetBkColor(hdc), 255);
                             if (brush)
@@ -2047,9 +2047,9 @@ namespace GlassCore::Root
             // PATINVERT ломала бы смысл вызова.
             if (hWnd && (rop == PATCOPY || rop == WHITENESS))
             {
-                GlassShared::GlassPatchBackgroundMode patchMode{};
+                GlassShared::GlassPatchFillMode patchMode{};
                 if (GlassCore::PatchHooks::GetActiveMode(hWnd, OHK_PATBLT, patchMode) &&
-                    patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                    patchMode == GlassShared::GlassPatchFillMode::Black)
                 {
                     return o(hdc, x, y, cx, cy, BLACKNESS);
                 }
@@ -2461,10 +2461,10 @@ namespace GlassCore::Root
             // Патчевый фоновый хук FillRect: режим задаётся в *.glasspatch.
             if (hWnd && lprc)
             {
-                GlassShared::GlassPatchBackgroundMode patchMode{};
+                GlassShared::GlassPatchFillMode patchMode{};
                 if (GlassCore::PatchHooks::GetActiveMode(hWnd, OHK_FILLRECT, patchMode))
                 {
-                    if (patchMode == GlassShared::GlassPatchBackgroundMode::OpaqueBlack)
+                    if (patchMode == GlassShared::GlassPatchFillMode::Black)
                         return o(hDC, lprc, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
                     LOGBRUSH plb{};
                     if (hbr && GetObjectW(hbr, sizeof(plb), &plb) && plb.lbStyle != BS_NULL)

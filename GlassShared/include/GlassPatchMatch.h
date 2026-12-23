@@ -6,12 +6,16 @@
 
 #include <string_view>
 
-// Единая семантика сопоставления правила *.glasspatch с окном (этап 3):
+// Единая семантика сопоставления правила *.glasspatch с окном:
 // раньше копии в WndCompat (GlassPatchRegistry), GlassCore (PatchHooks) и
 // студии расходились — popup определялся по-разному, нормализация класса
 // была только в WndCompat, студийный RuleMatches игнорировал prefix/popup.
-// Процессная часть (exe/arch/product/version/sha) остаётся у вызывающих:
-// источники ProcessInfo разные. Здесь — только правило↔окно + score.
+// Процессная часть (exe) — у вызывающих: источники ProcessInfo разные.
+// Здесь — только правило↔окно + score.
+//
+// Схема glasspatch/2: класс сравнивается ТОЛЬКО точно, по нормализованному
+// имени (сырое имя — запасной вариант, если нормализации нет). Prefix и
+// остальные ослабления убраны.
 //
 // Все строки фактов — lowercase (Lower у вызывающего при сборе).
 namespace GlassShared
@@ -42,28 +46,24 @@ namespace GlassShared
                _wcsicmp(cls, L"#32768") == 0 || _wcsicmp(cls, L"tooltips_class32") == 0;
     }
 
+    // Только точное совпадение.
     [[nodiscard]] inline bool GlassPatchClassMatches(
-        GlassPatchClassMatch mode, std::wstring_view ruleClassLower,
-        std::wstring_view valueLower) noexcept
+        std::wstring_view ruleClassLower, std::wstring_view valueLower) noexcept
     {
-        if (valueLower.size() < ruleClassLower.size())
-            return false;
-        return mode == GlassPatchClassMatch::Exact
-                   ? valueLower == ruleClassLower
-                   : valueLower.substr(0, ruleClassLower.size()) == ruleClassLower;
+        return valueLower == ruleClassLower;
     }
 
     // Условия правила по окну: класс (raw или нормализованный), родитель,
     // popup (если задан), styleMask (если задан). ruleParentLower пуст —
     // условия родителя нет.
     [[nodiscard]] inline bool GlassPatchWindowMatches(
-        GlassPatchClassMatch classMatch, std::wstring_view ruleClassLower,
+        std::wstring_view ruleClassLower,
         std::wstring_view ruleParentLower, bool hasPopup, bool popup,
         bool hasMask, UINT styleMask, const GlassPatchMatchFacts& f) noexcept
     {
-        const bool classOk = GlassPatchClassMatches(classMatch, ruleClassLower, f.rawClassLower) ||
+        const bool classOk = GlassPatchClassMatches(ruleClassLower, f.rawClassLower) ||
                              (!f.normalizedClassLower.empty() &&
-                              GlassPatchClassMatches(classMatch, ruleClassLower, f.normalizedClassLower));
+                              GlassPatchClassMatches(ruleClassLower, f.normalizedClassLower));
         if (!classOk)
             return false;
         if (!ruleParentLower.empty())
@@ -79,29 +79,21 @@ namespace GlassShared
     }
 
     // Единая формула приоритета правила. temp — временное/превью-правило
-    // (+300); exact-класс дороже prefix; уточняющие условия дороже.
+    // (+300); точное совпадение класса — базовая ставка; уточняющие условия
+    // дороже.
     [[nodiscard]] inline int GlassPatchRuleScore(
-        bool global, bool temp, bool prefix, bool hasParent, bool hasPopup, bool hasMask,
-        bool hasArch, bool hasProduct, bool hasVersion, bool hasSha) noexcept
+        bool global, bool temp, bool hasParent, bool hasPopup, bool hasMask) noexcept
     {
         int score = global ? 0 : 1000;
         if (temp)
             score += 300;
-        score += prefix ? 40 : 100;
+        score += 100;
         if (hasParent)
             score += 10;
         if (hasPopup)
             score += 10;
         if (hasMask)
             score += 5;
-        if (hasArch)
-            score += 2;
-        if (hasProduct)
-            score += 2;
-        if (hasVersion)
-            score += 2;
-        if (hasSha)
-            score += 4;
         return score;
     }
 }
