@@ -12,9 +12,10 @@
 #include <DebugLog.h>
 
 // ApiProbe (этап 5, D7): зонд в GlassCore. Detours на всех 41 слотах
-// DebugDetourHooks (паритет) + собственные детуры-отслеживатели сессий
-// (BeginPaint/EndPaint/GetDC/GetDCEx/ReleaseDC/CreateCompatibleDC/DeleteDC).
-// DebugDetourHooks не изменяется. Запись — в кольцо GlassPatchSession
+// бывшей галереи DebugDetourHooks (паритет) + собственные
+// детуры-отслеживатели сессий (BeginPaint/EndPaint/GetDC/GetDCEx/
+// ReleaseDC/CreateCompatibleDC/DeleteDC). Запись — в кольцо
+// GlassPatchSession
 // (тот же формат, что PaintTrace), фильтрация по targetHwnd/потоку.
 // Работает и при незапущенной платформе (GlassCore_ProbeOnlyInit): только
 // ApiProbe, без Hooks::Install, провайдеров и реестра тем.

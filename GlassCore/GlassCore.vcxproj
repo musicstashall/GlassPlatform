@@ -216,10 +216,6 @@
     <ClCompile Include="src\Hooks\IeServerHooks.cpp" />
     <ClCompile Include="src\Hooks\ComboLBoxHooks.cpp" />
     <ClCompile Include="src\Hooks\ExplorerFrameHooks.cpp" />
-    <ClCompile Include="src\Core\Intercept\DebugDetourHooks.cpp">
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
-      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</ExcludedFromBuild>
-    </ClCompile>
     <ClCompile Include="src\Hooks\DirectUIHooks.cpp" />
     <ClCompile Include="src\Hooks\DropDownHooks.cpp" />
     <ClCompile Include="src\Core\Intercept\HookHelper.cpp" />
@@ -328,7 +324,6 @@
     <ClInclude Include="Include\Hooks\IeServer.h" />
     <ClInclude Include="Include\Hooks\ComboLBox.h" />
     <ClInclude Include="Include\Hooks\ComboAddressPieSkip.h" />
-    <ClInclude Include="Include\Core\Intercept\DebugDetourHooks.h" />
     <ClInclude Include="Include\Hooks\DirectUI.h" />
     <ClInclude Include="Include\Hooks\DropDown.h" />
     <ClInclude Include="Include\Core\Intercept\HookDispatcher.h" />

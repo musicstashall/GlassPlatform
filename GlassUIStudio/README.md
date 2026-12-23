@@ -72,27 +72,31 @@ hooks with the caller module.
   container-like fallback. Hooks are selected only from a collected API trace:
   each row is a `(API, caller module)` group with call count and a sample of
   arguments; the user ticks the needed rows, chooses the background mode
-  (`opaqueBlack`/`alphaBrush`) and applies the rule. The hook catalog is limited
-  to APIs with a real IAT Root slot (`FillRect`, `PatBlt`, `ExtTextOutW`,
-  `DrawTextW`, `DrawTextExW`, `TextOutW`).
+  (`black`/`opaqueBrush`) and applies the rule. The hook catalog is the single
+  `GlassPatchApiCatalog` (16 APIs across the four sessions).
 - **Bitness isolation** — Studio x64 works only with x64 target processes and
-  injects only `GlassUIStudio.Probe.dll` from its own architecture folder;
-  Studio x86 works only with x86 targets and injects only `GlassUIStudio.Probe.dll`
+  x86 only with x86 targets (the probe is the built-in `ApiProbe` in GlassCore,
+  loaded in the target's bitness);
   from the x86 folder. Probe hit-testing
   rejects targets of the other architecture, and `ProbeTraceClient` refuses a
   mismatched trace request. When the Aim cursor enters a window of the other
   bitness, Studio shows a warning `InfoBar` in the main window, clears any
   highlight, and replaces the cursor with the prohibition sign (`IDC_NO`);
   the normal crosshair returns when the cursor leaves that target.
-- **Per-architecture patch storage and temp flow** — x64 and x86 patches are
-  stored/loaded separately: `Patches\Local\x64`, `Patches\Enabled\x64` and
-  `Patches\Local\x86`, `Patches\Enabled\x86`. Platform x64 scans only the x64
-  enabled folder, platform x86 only the x86 folder; loaders also re-check the
-  patch `arch` field. `Test (temp)` writes
-  `Enabled\<arch>\temp.<id>.glasspatch`, requests a target repaint and leaves
-  the decision to `Accept temp` (save to Local+Enabled, delete temp) or
-  `Discard temp` (delete temp only). Temp files outrank normal rules.
-- **Studio window layout (stage 3)** — two columns (window tree + inspector);
+- **Patch storage (glasspatch/2, stage 3)** — patches are architecture-free
+  (matched by exe name only): `Patches\Local` and `Patches\Enabled` with no
+  `<arch>` subfolders. The host builds a versioned, pointer-free index in
+  shared memory (`Local\GlassPatchIndex.{A,B}`) at startup and on explicit
+  notification (studio `Main /rebuild-patches` after add/catalog download);
+  each process copies only its own records once in `DoInitialize` via
+  `GlassCompat::PatchStore` — no file reads, no folder watcher. `Test (temp)`
+  writes a temp file in `%TEMP%` and applies it atomically through
+  `GlassCompat_PatchApplyTemp`; `Accept temp` saves Local+Enabled, `Discard
+  temp` rolls back to the permanent snapshot. Temp patches outrank normal
+  rules. `glasspatch/1` files migrate with
+  `GlassSetup/tools/migrate_patches_dir.py` (prefix rules need manual review).
+- **Studio window layout (stage 6)** — three columns (window tree | trace
+  sessions | inspector);
   the library (local + catalog pivot) lives in the **Patch ▾** flyout in the
   command bar. The top pill shows `exe · arch · mode` (Full/PopupOnly/Forbidden
   from the process-state query). Tree nodes carry state glyphs: ⛔ hard-blocked
@@ -109,19 +113,17 @@ hooks with the caller module.
   windows (`ChildWindowFromPointEx`) instead of stopping at `WindowFromPoint`,
   and popup menus (`#32768`) resolve to their owner via `GW_OWNER`.
   Ctrl+Alt+Shift+P arms/aims as before.
-- **Patch paint runtime (stage 4)** — `GlassCore::PatchPaintRuntime` applies a
-  resolved patch's hooks to any HWND (not only roots): `PatchHooks::ResolveHooks`
-  + `RegisterActive` + ref-counted `EnableRootHook` per caller module through
-  HookDispatcher. WndCompat calls it (new `GlassPatchPaintRuntime*` exports via
-  GetProcAddress) on session apply/clear; non-empty hooks therefore run on top
-  of the assigned kind. `caller.match: stack` resolves the same module scope as
-  `direct` (call-time depth checks are future work). `GradientFill` maps both
-  `msimg32!` and `gdi32!` names to the single msimg32 slot. On platform
-  shutdown the session closes first (`ReleaseAll` + `PaintTrace::DetachAll`)
-  before PaintDispatcher teardown, without SendMessage waits. Accepting a temp
-  patch now requires explicit confirmation: `verified: true` is set only when
-  the user confirms after a successful preview (the confirm button is disabled
-  until Auto/Test has run).
+- **Patch provider (stage 4)** — `GlassCore::PatchProvider` registers
+  paint/postpaint/getdc/compatdc providers with `PaintDispatcher`; per session
+  it resolves hooks for the HWND and enables IAT hooks only for the session
+  duration through `PatchHookDispatcher` (ref-counted `EnableRootHook` /
+  `CustomHooks::EnableCustomHook`). `PatchHookTable` builds the api→slot map
+  once at startup from `GlassPatchApiCatalog`. This replaced
+  `Root::ApplyPatchHooks` and `PatchPaintRuntime`: one path for roots, controls,
+  popups and studio previews. `caller.match` is `direct` only. `GradientFill`
+  maps both `msimg32!` and `gdi32!` names to the single msimg32 slot.
+  Accepting a temp patch requires explicit confirmation: `verified: true` is
+  set only when the user confirms after a successful preview.
 - **PatchSession preview (stage 2)** — Auto preview first tries the session
   channel: the studio creates `Local\GlassPlatform.PatchSession.<pid>` (DACL:
   current user + AppContainer), writes the patch JSON and posts
@@ -131,8 +133,11 @@ hooks with the caller module.
   window on its owner thread. If the session is unavailable, Auto falls back to
   the temp file above. `GlassCore::PaintTrace` (Detours chained over the root
   hooks, installed on demand via the `GlassPaintTraceEnsureSession` export)
-  records the paint call ring into the same section for the Auto verdict;
-  Probe trace remains the fallback and the source for manual trace rows.
+  records the paint call ring into the same section for the Auto verdict.
+  When the platform is not present, tracing uses the built-in `ApiProbe`
+  in GlassCore (probe-only mode: `Local\GlassCore.ProbeOnly.<pid>` marker,
+  `GlassCore_ProbeOnlyInit`, same session ring) — the old
+  `GlassUIStudio.Probe.dll` agent was removed in stage 5.
   The studio heartbeats every 500 ms; > 3 s of silence makes the platform roll
   the preview back automatically. App threads never wait for the studio.
 - **Local library** — lists local, enabled and `temp.*` patches of the studio's
@@ -185,38 +190,38 @@ hooks with the caller module.
   Hooks stay installed but inactive outside a trace request; the agent
   reconnects if Studio is reopened.
 - **GlassCore generic IAT patch hooks** — `GlassCore/src/Hooks/PatchHooks.cpp`
-  reads enabled patches including `temp.*` (temp has higher priority), matches
-  rules with non-empty `hooks` by HWND/process/class, resolves each selected API
-  to an existing Root `OHK_*` IAT slot and the caller module, and replaces the
-  class-derived `RootHookCache` for that HWND. `RootGdiHooks` uses the active
-  patch modes: `FillRect` supports `opaqueBlack` and `alphaBrush`, `PatBlt`
-  supports `opaqueBlack`; `ExtTextOutW`/`DrawTextW`/`DrawTextExW`/`TextOutW`
-  use the existing alpha-text path, and `ExtTextOutW` with `ETO_OPAQUE` applies
-  the active background mode after black clear. Rules with empty `hooks` leave
-  the built-in Root path untouched.
+  loads the per-process snapshot from `GlassCompat` (stage 3), matches rules
+  with non-empty session hooks by HWND/process/class (exact class match only),
+  resolves each selected API to an IAT slot via `PatchHookTable` and the caller
+  module, and `PatchProvider` enables the hooks per paint/postpaint/getdc/
+  compatdc session. `RootGdiHooks` uses the active patch modes: `FillRect`
+  supports `black` and `opaqueBrush`, `PatBlt` supports `black`; text APIs use
+  the opaque alpha-text path by default. `Other`/`Custom` windows use
+  `CustomHost` (WndCompat) and `CustomHooks` (GlassCore).
 
 ## Patch model
 
 ```json
 {
-  "schema": "glasspatch/1",
-  "arch": "x64",
+  "schema": "glasspatch/2",
   "id": "local.example.custom-button",
   "name": "Example App — CustomButton",
   "scope": "process",
-  "process": { "exe": "ExampleApp.exe", "arch": "x64" },
+  "process": { "exe": "ExampleApp.exe" },
   "rules": [{
-    "match": { "class": "XyzCustomButton", "match": "exact" },
+    "match": { "class": "XyzCustomButton" },
     "classify": { "role": "Control", "kind": "Button" },
-    "hooks": {
-      "background": [
-        { "api": "uxtheme!DrawThemeBackground", "mode": "opaqueBlack",
+    "sessions": {
+      "paint": [
+        { "api": "uxtheme!DrawThemeBackground", "mode": "black",
           "caller": { "module": "ExampleApp.exe", "match": "direct" } }
       ],
-      "text": [
+      "postpaint": [],
+      "getdc": [
         { "api": "user32!DrawTextExW",
           "caller": { "module": "ExampleApp.exe", "match": "direct" } }
-      ]
+      ],
+      "compatdc": []
     },
     "origin": "manual",
     "verified": false
@@ -224,19 +229,19 @@ hooks with the caller module.
 }
 ```
 
-`arch` (`x64` or `x86`) is required; `process.arch`, if present, must match it.
-`scope: "all"` uses `"process": null`. Patches of the other architecture are
-ignored even if copied into the wrong folder. Only APIs, modes and fields from
-the built-in hook catalog are accepted (`GlassShared/include/GlassPatch.h` and
+Schema `glasspatch/2` has no `arch` anywhere; process matching is by exe name
+only (case-insensitive). `scope: "all"` uses `"process": null`. Hooks live in
+four sessions mirroring `PaintDispatcher` (`paint`, `postpaint`, `getdc`,
+`compatdc`); `mode` (`black`/`opaqueBrush`) applies to fill APIs only — text is
+opaque by default. Only APIs, modes and condition fields from the single hook
+catalog are accepted (`GlassShared/include/GlassPatchApiCatalog.h`, mirrored in
 `GlassUIStudio/Models/GlassPatchModels.cs`). Addresses, RVA, paths, scripts and
 unknown fields are rejected. `--validate <file.glasspatch>` validates without
 opening the UI.
 
 ## Not implemented yet
 
-- Probe trace collects only six IAT-backed APIs and immediate caller modules
-  (PaintTrace covers the wider stage-2 API list for verdicts, without caller
-  modules); there is
+- ApiProbe covers all 41 gallery slots plus session trackers; there is
   no stack capture, no per-call timeline, and APIs without a Root IAT slot
   (for example `uxtheme!DrawThemeTextEx`) are not observed or selectable yet.
 - The manual API hook editor was removed; hooks come only from trace rows.
@@ -298,25 +303,24 @@ opening the UI.
    context menu; for a ComboBox/list use `Ctrl+Alt+Shift+P` to enter Interact,
    open the popup, then click the HUD grip or press the hotkey to return to Aim.
    A wrong-bitness target shows the warning InfoBar and the prohibition cursor.
-3. In the inspector open **API trace (probe agent)**, press **Collect API trace**.
-   Studio injects `GlassUIStudio.Probe.dll`, the agent forces a repaint
-   of the locked HWND and returns grouped calls (`API`, caller module, count,
-   sample arguments).
+3. In the center column press **Collect API trace**. Studio starts `ApiProbe`
+   in GlassCore (probe-only mode if the platform is absent), forces a repaint
+   of the locked HWND and reads grouped calls (`API`, caller module, count,
+   sample arguments) from the session ring.
 4. Tick the needed rows (for example `gdi32!ExtTextOutW`, `user32!DrawTextW`,
-   `user32!FillRect`), choose `opaqueBlack` or `alphaBrush` for background
+   `user32!FillRect`), choose `black` or `opaqueBrush` for background
    hooks, and press **Apply rule**.
-5. Press **Test (temp)**. Studio writes `Enabled\<arch>\temp.<id>.glasspatch`
+5. Press **Test (temp)**. Studio writes a temp file in `%TEMP%`
    and requests a repaint. Expected LogViewer lines:
-   `[GlassUIStudio] trace requested`, `probe trace response`,
-   `[WndCompat][GlassPatch] loaded ...`, `rescan ...`,
-   `[GlassCore][Patch][Hooks] loaded rules with hooks`,
-   `matched id=... temp=1`, `applied hwnd=... hooks=...`.
+   `[GlassUIStudio] trace requested`, `[GlassCore][ApiProbe] installed`,
+   `[GlassCompat][Patch] loaded ... patch docs from host index`,
+   `[GlassCore][Patch][Provider] Startup`, `matched id=... temp=1`.
 6. If the result is wrong, change the ticked rows/mode, press **Apply rule** and
    **Test (temp)** again. For a clean comparison restart the target app (hook
    slots already added to a live window are not removed by a temp-file update).
-7. **Accept temp** saves Local+Enabled `<id>.glasspatch` and deletes the temp
+7. **Accept temp** saves Local+Enabled `<id>.glasspatch` and clears the temp
    file. **Discard temp** deletes only the temp file. Accepted snapshots can be
-   disabled by deleting `Enabled\<arch>\<id>.glasspatch`.
+   disabled by deleting `Enabled\<id>.glasspatch`.
 
 ## Build and tests
 
