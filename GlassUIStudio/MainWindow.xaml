@@ -203,6 +203,7 @@
                                TextTrimming="CharacterEllipsis" />
                 </Border>
                 <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
+                    <Grid>
                     <TreeView x:Name="WindowTreeView" SelectionMode="Single"
                               ItemInvoked="WindowTreeView_ItemInvoked">
                         <TreeView.ItemTemplate>
@@ -236,6 +237,10 @@
                             </DataTemplate>
                         </TreeView.ItemTemplate>
                     </TreeView>
+                    <TextBlock x:Name="TreeEmptyHintText" Style="{StaticResource HintStyle}"
+                               IsHitTestVisible="False" TextAlignment="Center" Padding="24"
+                               VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
                 </Border>
                 <TextBlock Grid.Row="3" x:Name="HoverText" Margin="2,8,0,0" Style="{StaticResource HintStyle}" />
             </Grid>
@@ -264,13 +269,14 @@
                                     <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                     <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                 </StackPanel>
-                                <!-- Источник paint-сессий: BeginPaint/EndPaint или GetDC/ReleaseDC -->
-                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <RadioButton x:Name="TraceSessionAllRadio" GroupName="TraceSessionFilter" IsChecked="True" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
-                                    <RadioButton x:Name="TraceSessionBeginPaintRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
-                                    <RadioButton x:Name="TraceSessionGetDcRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
-                                    <RadioButton x:Name="TraceSessionCompatDcRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
-                                </StackPanel>
+                                <!-- Вкладки сессий (превью): только селектор; TraceList
+                                     общий и фильтруется через _traceSessionFilter -->
+                                <Pivot x:Name="TraceSessionPivot" SelectionChanged="TraceSessionPivot_SelectionChanged">
+                                    <PivotItem x:Name="TraceSessionAllPivotItem"><Grid MinHeight="0" /></PivotItem>
+                                    <PivotItem x:Name="TraceSessionBeginPaintPivotItem"><Grid MinHeight="0" /></PivotItem>
+                                    <PivotItem x:Name="TraceSessionGetDcPivotItem"><Grid MinHeight="0" /></PivotItem>
+                                    <PivotItem x:Name="TraceSessionCompatDcPivotItem"><Grid MinHeight="0" /></PivotItem>
+                                </Pivot>
                                 <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
                                           ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
                                     <ListView.ItemTemplate>

@@ -724,7 +724,9 @@ for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
 # Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи),
 # студия показывает источник и фильтрует группы по нему.
 assert "g_sessionFromGetDc" in paint_trace
-assert "TraceSessionGetDcRadio" in xaml and "Trace_SessionGetDc" in main_cs
+# Сессии трассы — вкладки Pivot (Все/BeginPaint/GetDC/CompatibleDC).
+assert "TraceSessionPivot" in xaml and "TraceSessionCompatDcPivotItem" in xaml
+assert "Trace_SessionGetDc" in main_cs and "TraceSessionPivot_SelectionChanged" in main_cs
 assert "(reserved1 & 2)" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 # Раскладка: инспектор 480/MinWidth, дерево с иконками и глазом.
 assert 'Width="480"' in xaml and "TreeEye_Click" in xaml

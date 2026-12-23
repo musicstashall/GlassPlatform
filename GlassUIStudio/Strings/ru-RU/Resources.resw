@@ -65,7 +65,7 @@
   <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Временный патч принят: сохранён в Local и Enabled, temp-файл удалён ({0}).</value></data>
   <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Временный патч удалён: {0}.</value></data>
   <data name="Status_NoTempPatch" xml:space="preserve"><value>Нет временного патча для принятия или удаления.</value></data>
-  <data name="Trace_Title" xml:space="preserve"><value>Трасса API (probe-агент)</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>Трасса API</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
   <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: probe-агент принудительно перерисует окно и запишет вызовы API с вызывающим модулем и аргументами.</value></data>
@@ -130,6 +130,7 @@
   <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Дерево окна</value></data>
+  <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. Включите Probe (HUD или Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
   <data name="Tree_Hint" xml:space="preserve"><value>Дерево только по HWND. Включи Probe, при необходимости открой меню/списки в «Взаимодействии», вернись в «Наведение» и наведи на контрол; один корень заменяет прежнее дерево.</value></data>
   <data name="Tree_SummaryFormat" xml:space="preserve"><value>Одно дерево · корень {0} · узлов: {1}. Клик по узлу подсвечивает элемент в цели.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>

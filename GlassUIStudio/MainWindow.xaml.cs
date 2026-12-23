@@ -351,6 +351,7 @@ public sealed partial class MainWindow : Window
             LocalCountText.Text = F("Library_LocalCountFormat", LocalPatches.Count);
 
             TreeTitleText.Text = T("Tree_Title");
+            TreeEmptyHintText.Text = T("Tree_EmptyHint");
             TreeHintText.Text = T("Tree_Hint");
             CancelProbeButton.Content = T("Btn_CancelProbeEsc");
             PathText.Text = T("Tree_PathPlaceholder");
@@ -379,9 +380,10 @@ public sealed partial class MainWindow : Window
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
-            TraceSessionAllRadio.Content = T("Trace_SessionAll");
-            TraceSessionBeginPaintRadio.Content = T("Trace_SessionBeginPaint");
-            TraceSessionGetDcRadio.Content = T("Trace_SessionGetDc");
+            TraceSessionAllPivotItem.Header = T("Trace_SessionAll");
+            TraceSessionBeginPaintPivotItem.Header = T("Trace_SessionBeginPaint");
+            TraceSessionGetDcPivotItem.Header = T("Trace_SessionGetDc");
+            TraceSessionCompatDcPivotItem.Header = T("Trace_SessionCompatDc");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -632,6 +634,7 @@ public sealed partial class MainWindow : Window
             }
         }
         TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
+        TreeEmptyHintText.Visibility = Visibility.Collapsed;
     }
 
     private static int CountNodes(WindowNode node)
@@ -1467,8 +1470,8 @@ public sealed partial class MainWindow : Window
             _traceSessionFilter = null;
             if (TraceRoleAllRadio is not null)
                 TraceRoleAllRadio.IsChecked = true;
-            if (TraceSessionAllRadio is not null)
-                TraceSessionAllRadio.IsChecked = true;
+            if (TraceSessionPivot is not null)
+                TraceSessionPivot.SelectedIndex = 0;
             RebuildTraceView();
             var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
             TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
@@ -1705,14 +1708,19 @@ public sealed partial class MainWindow : Window
     }
 
     // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
-    // Фильтр сессий по источнику: BeginPaint/EndPaint или GetDC/ReleaseDC.
-    private void TraceSessionFilter_Checked(object sender, RoutedEventArgs e)
+    // Вкладки сессий (превью): BeginPaint/EndPaint, GetDC/ReleaseDC,
+    // CreateCompatibleDC/DeleteDC.
+    private void TraceSessionPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_allTraceEvents.Count == 0)
             return;
-        _traceSessionFilter = TraceSessionBeginPaintRadio.IsChecked == true ? "begin"
-            : TraceSessionGetDcRadio.IsChecked == true ? "getdc"
-            : TraceSessionCompatDcRadio.IsChecked == true ? "compatdc" : null;
+        _traceSessionFilter = TraceSessionPivot.SelectedIndex switch
+        {
+            1 => "begin",
+            2 => "getdc",
+            3 => "compatdc",
+            _ => null,
+        };
         RebuildTraceView();
     }
 
