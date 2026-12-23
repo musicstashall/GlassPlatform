@@ -7,6 +7,7 @@
 #include <DebugLog.h>
 #include <Module/ModuleHandler.h>
 #include <Hooks/RootGdiHooks.h>
+#include <Hooks/PatchHookTable.h>
 #include <Hooks/PaintTrace.h>
 
 #include <algorithm>
@@ -53,6 +54,7 @@ namespace GlassCore::PatchHooks
 
         struct ActiveHook
         {
+            GlassShared::GlassPatchSession session = GlassShared::GlassPatchSession::Paint;
             size_t ohk = 0;
             GlassShared::GlassPatchApiKind kind = GlassShared::GlassPatchApiKind::Text;
             GlassShared::GlassPatchFillMode mode = GlassShared::GlassPatchFillMode::Black;
@@ -233,71 +235,21 @@ namespace GlassCore::PatchHooks
                 e.hasPopup, e.popup, e.hasMask, e.mask, facts);
         }
 
-        bool MapApi(std::wstring_view api, size_t& ohk, GlassShared::GlassPatchApiKind& kind,
+        bool MapApi(std::wstring_view api, size_t& ohk, bool& custom,
+                    GlassShared::GlassPatchApiKind& kind,
                     GlassShared::GlassPatchSession session, bool& paint, bool& dc)
         {
             paint = session == GlassShared::GlassPatchSession::Paint ||
                     session == GlassShared::GlassPatchSession::PostPaint;
             dc = session == GlassShared::GlassPatchSession::GetDC;
-            if (Ci(api, L"user32!FillRect"))
-            {
-                ohk = GlassCore::Root::OHK_FILLRECT;
-                kind = GlassShared::GlassPatchApiKind::Fill;
-                return true;
-            }
-            if (Ci(api, L"gdi32!PatBlt"))
-            {
-                ohk = GlassCore::Root::OHK_PATBLT;
-                kind = GlassShared::GlassPatchApiKind::Fill;
-                return true;
-            }
-            if (Ci(api, L"gdi32!ExtTextOutW"))
-            {
-                ohk = GlassCore::Root::OHK_EXTTEXTOUT;
-                kind = GlassShared::GlassPatchApiKind::Text;
-                return true;
-            }
-            if (Ci(api, L"user32!DrawTextW"))
-            {
-                ohk = GlassCore::Root::OHK_DRAWTEXT;
-                kind = GlassShared::GlassPatchApiKind::Text;
-                return true;
-            }
-            if (Ci(api, L"user32!DrawTextExW"))
-            {
-                ohk = GlassCore::Root::OHK_DRAWTEXTEX;
-                kind = GlassShared::GlassPatchApiKind::Text;
-                return true;
-            }
-            if (Ci(api, L"gdi32!TextOutW"))
-            {
-                ohk = GlassCore::Root::OHK_TEXTOUT;
-                kind = GlassShared::GlassPatchApiKind::Text;
-                return true;
-            }
-            // GradientFill живёт в msimg32; патчи могут ссылаться и как gdi32! —
-            // оба имени ведут в один слот (этап 4: gdi32=msimg32).
-            if (Ci(api, L"msimg32!GradientFill") || Ci(api, L"gdi32!GradientFill"))
-            {
-                ohk = GlassCore::Root::OHK_GRADIENTFILL;
-                kind = GlassShared::GlassPatchApiKind::Fill;
-                return true;
-            }
-            if (Ci(api, L"uxtheme!DrawThemeTextEx"))
-            {
-                ohk = GlassCore::Root::OHK_DELPHI_DRAWTHEMETEXTEX;
-                kind = GlassShared::GlassPatchApiKind::Text;
-                return true;
-            }
-            if (Ci(api, L"uxtheme!DrawThemeBackground"))
-            {
-                // Слот общий с DelphiGridTheme (Root_MyDelphiGridTheme):
-                // патчевая ветка там обрабатывает режимы opaqueBlack/alphaBrush.
-                ohk = GlassCore::Root::OHK_DELPHI_GRID_THEME;
-                kind = GlassShared::GlassPatchApiKind::Fill;
-                return true;
-            }
-            return false;
+            // Таблица api -> слот собирается один раз при старте
+            // (PatchHookTable::Build, PatchProvider::Startup).
+            PatchHookTable::PatchHookSlot slot{};
+            if (!PatchHookTable::Lookup(api, slot, kind))
+                return false;
+            ohk = slot.index;
+            custom = slot.custom;
+            return true;
         }
 
         void* ResolveCallerModule(const GlassShared::GlassPatchCaller& caller)
@@ -345,9 +297,10 @@ namespace GlassCore::PatchHooks
             for (const auto& hook : best.hooks)
             {
                 size_t ohk = 0;
+                bool custom = false;
                 GlassShared::GlassPatchApiKind kind{};
                 bool paint = false, dc = false;
-                if (!MapApi(hook.api, ohk, kind, hook.session, paint, dc))
+                if (!MapApi(hook.api, ohk, custom, kind, hook.session, paint, dc))
                     continue;
                 void* mod = ResolveCallerModule(hook.caller);
                 if (!mod)
@@ -365,6 +318,8 @@ namespace GlassCore::PatchHooks
                 rh.kind = kind;
                 rh.mode = hook.mode;
                 rh.api = hook.api;
+                rh.session = hook.session;
+                rh.custom = custom;
                 rh.alphaText = kind == GlassShared::GlassPatchApiKind::Text;
                 rh.conditions = hook.conditions;
                 bool duplicate = false;
@@ -575,25 +530,55 @@ namespace GlassCore::PatchHooks
         }
     }
 
-    void RegisterActive(HWND hwnd, const std::vector<ResolvedHook>& hooks) noexcept
+    bool ResolveHooksForSession(HWND hwnd, GlassShared::GlassPatchSession session,
+                                std::vector<ResolvedHook>& out) noexcept
     {
-        if (!hwnd)
+        out.clear();
+        std::vector<ResolvedHook> all;
+        if (!ResolveHooks(hwnd, all))
+            return false;
+        for (const auto& h : all)
+        {
+            if (h.session == session)
+                out.push_back(h);
+        }
+        return !out.empty();
+    }
+
+    void RegisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session,
+                               const std::vector<ResolvedHook>& hooks) noexcept
+    {
+        if (!hwnd || hooks.empty())
             return;
         std::vector<ActiveHook> active;
         active.reserve(hooks.size());
         for (const auto& h : hooks)
-            active.push_back({ h.ohk, h.kind, h.mode, h.alphaText, h.conditions });
+            active.push_back({ h.session, h.ohk, h.kind, h.mode, h.alphaText, h.conditions });
         AcquireSRWLockExclusive(&g_activeLock);
-        g_active[hwnd] = std::move(active);
+        std::vector<ActiveHook>& slot = g_active[hwnd];
+        slot.erase(std::remove_if(slot.begin(), slot.end(),
+                                  [session](const ActiveHook& a) { return a.session == session; }),
+                   slot.end());
+        slot.insert(slot.end(), std::make_move_iterator(active.begin()),
+                    std::make_move_iterator(active.end()));
         ReleaseSRWLockExclusive(&g_activeLock);
     }
 
-    void UnregisterActive(HWND hwnd) noexcept
+    void UnregisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept
     {
         if (!hwnd)
             return;
         AcquireSRWLockExclusive(&g_activeLock);
-        g_active.erase(hwnd);
+        auto it = g_active.find(hwnd);
+        if (it != g_active.end())
+        {
+            auto& slot = it->second;
+            slot.erase(std::remove_if(slot.begin(), slot.end(),
+                                      [session](const ActiveHook& a) { return a.session == session; }),
+                       slot.end());
+            if (slot.empty())
+                g_active.erase(it);
+        }
         ReleaseSRWLockExclusive(&g_activeLock);
     }
 

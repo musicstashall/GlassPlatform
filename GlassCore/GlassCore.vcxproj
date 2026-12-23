@@ -257,8 +257,11 @@
     <ClCompile Include="src\Subsystems\RootEvents.cpp" />
     <ClCompile Include="src\Hooks\RootWindowHooks.cpp" />
     <ClCompile Include="src\Hooks\RootGdiHooks.cpp" />
-    <ClCompile Include="src\Hooks\PatchPaintRuntime.cpp" />
     <ClCompile Include="src\Hooks\PatchHooks.cpp" />
+    <ClCompile Include="src\Hooks\PatchHookTable.cpp" />
+    <ClCompile Include="src\Hooks\PatchHookDispatcher.cpp" />
+    <ClCompile Include="src\Hooks\PatchProvider.cpp" />
+    <ClCompile Include="src\Hooks\CustomHooks.cpp" />
     <ClCompile Include="src\Hooks\PaintTrace.cpp" />
     <ClCompile Include="src\Subsystems\GdiHookUtils.cpp" />
     <ClCompile Include="src\Subsystems\OpaqueBitmapSource.cpp" />
@@ -296,8 +299,11 @@
     <ClInclude Include="Include\Hooks\forms\DateTimePickerFormsNiDtbAccess.h" />
     <ClInclude Include="Include\Hooks\RootWindowHooks.h" />
     <ClInclude Include="Include\Hooks\RootGdiHooks.h" />
-    <ClInclude Include="Include\Hooks\PatchPaintRuntime.h" />
     <ClInclude Include="Include\Hooks\PatchHooks.h" />
+    <ClInclude Include="Include\Hooks\PatchHookTable.h" />
+    <ClInclude Include="Include\Hooks\PatchHookDispatcher.h" />
+    <ClInclude Include="Include\Hooks\PatchProvider.h" />
+    <ClInclude Include="Include\Hooks\CustomHooks.h" />
     <ClInclude Include="Include\Hooks\PaintTrace.h" />
     <ClInclude Include="Include\Hooks\TaskbarHooks.h" />
     <ClInclude Include="Include\Subsystems\GdiHookUtils.h" />

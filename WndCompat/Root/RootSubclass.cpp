@@ -2,6 +2,7 @@
 #include "WndPch.h"
 #include "Root/RootSubclass.h"
 #include "Root/Win32ChromeRestore.h"
+#include "Root/CustomHost.h"
 #include "Tracker/BackdropPolicyRescan.h"
 #include "Tracker/SubclassDiagPublish.h"
 #include <wil.h>
@@ -2113,6 +2114,11 @@ namespace WndCompat
         // вызове из разных потоков (initial scan thread + WinEvent callback threads).
         if (!WndCompat::Root::ExplorerBridge::TryRegisterRootWindowForAttach(hRoot))
             return;
+
+        // Other/Custom (D8, Full): пометить kind=Custom до сессионных хуков
+        // PatchProvider; сам root-attach (субкласс) идёт обычным путём ниже.
+        if (GlassShared::GlassGetWindowKind(hRoot) == GlassShared::GlassControlKind::Custom)
+            WndCompat::CustomRoot_Attach(hRoot);
 
         // Обновляем локальный кэш RootBackdropMode в WndCompat.dll до маркировки и выбора DWM/SWCA.
         Shared::RootPolicyQuery::RefreshRootBackdropPolicyCache();

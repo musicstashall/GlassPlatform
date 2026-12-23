@@ -55,13 +55,27 @@ assert 'architecture mismatch' in trace_client and 'GlassUIStudio.Probe' in trac
 probe_vcxproj = (root / "GlassUIStudio.Probe/GlassUIStudio.Probe.vcxproj").read_text(encoding="utf-8")
 assert "<TargetName>GlassUIStudio.Probe</TargetName>" in probe_vcxproj
 assert "GlassUIStudio.Probe.{arch}.dll" not in trace_client and "Probe.$(ProbeArchDir)" not in probe_vcxproj
-assert "GlassCore::PatchHooks::ResolveHooks" in root_hooks and "ApplyPatchHooks" in root_hooks
-assert "ApplyPatchHooks(hRoot, cache)" in root_hooks
 assert classifier.index("GlassPatchRegistry::TryClassify") < classifier.index("IsAtlWtlNoiseOrUnknown(cls)")
-assert "OHK_FILLRECT" in patch_hooks and "OHK_EXTTEXTOUT" in patch_hooks and "OHK_DRAWTEXTEX" in patch_hooks
+# Этап 4: ApplyPatchHooks/PatchPaintRuntime удалены — сессионный провайдер.
+assert "ApplyPatchHooks" not in root_hooks and "PatchPaintRuntime" not in root_hooks
+_hook_table = (root / "GlassCore/src/Hooks/PatchHookTable.cpp").read_text(encoding="utf-8")
+_provider = (root / "GlassCore/src/Hooks/PatchProvider.cpp").read_text(encoding="utf-8")
+_dispatcher = (root / "GlassCore/src/Hooks/PatchHookDispatcher.cpp").read_text(encoding="utf-8")
+for _token in ["OHK_FILLRECT", "OHK_EXTTEXTOUT", "OHK_DRAWTEXTEX", "OHK_DELPHI_GRID_THEME"]:
+    assert _token in _hook_table, _token
+for _token in ["RegisterPaintProvider", "RegisterPostPaintProvider",
+               "RegisterGetDCProvider", "RegisterCompatDCProvider"]:
+    assert _token in _provider, _token
+assert "EnableRootHook" in _dispatcher and "EnableCustomHook" in _dispatcher
+assert "ResolveHooksForSession" in patch_hooks and "RegisterActiveSession" in patch_hooks
+_custom_hooks = (root / "GlassCore/src/Hooks/CustomHooks.cpp").read_text(encoding="utf-8")
+assert "DrawThemeText" in _custom_hooks and "TabbedTextOutW" in _custom_hooks
+for _host in ["WndCompat/Controls/CustomHost.cpp", "WndCompat/Popup/CustomHost.cpp",
+              "WndCompat/Root/CustomHost.cpp"]:
+    assert (root / _host).is_file(), _host
 assert "GetActiveMode(hWnd, OHK_FILLRECT" in root_gdi and "GetActiveBackgroundMode" in root_gdi
 assert "uxtheme!DrawThemeBackground" in catalog_h and "uxtheme!DrawThemeTextEx" in catalog_h
-assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in patch_hooks
+assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in _hook_table
 assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 _probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
 _paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
@@ -569,7 +583,7 @@ root_gdi = (root / "GlassCore/src/Hooks/RootGdiHooks.cpp").read_text(encoding="u
 assert "(rop == PATCOPY || rop == WHITENESS)" in root_gdi  # PatBlt opaqueBlack только для заливок
 assert root_gdi.count("PatchHooks::IsActive(hostHwnd, OHK_") >= 3  # текстовые хуки в скоупе
 assert "OHK_DELPHI_GRID_THEME, patchMode" in root_gdi  # DrawThemeBackground патчевая ветка
-assert "uxtheme!DrawThemeBackground" in patch_hooks  # MapApi
+assert "uxtheme!DrawThemeBackground" in _hook_table  # PatchHookTable
 catalog_cs = (root / "GlassUIStudio/Models/GlassPatchModels.cs").read_text(encoding="utf-8")
 assert 'new("uxtheme!DrawThemeBackground", "fill", "paint", true, true' in catalog_cs
 assert 'new("gdi32!TextOutW"' in catalog_cs and 'new("msimg32!GradientFill"' in catalog_cs
@@ -666,20 +680,19 @@ assert cs_m, "HardBlockedClasses not found"
 cs_hard = re.findall(r'"([^"]+)"', cs_m.group(1))
 assert cpp_hard == cs_hard, (len(cpp_hard), len(cs_hard), set(cpp_hard) ^ set(cs_hard))
 
-# --- Этап 4: PatchPaintRuntime / shutdown-порядок / verified ---
-runtime_h = (root / "GlassCore/Include/Hooks/PatchPaintRuntime.h").read_text(encoding="utf-8")
-runtime_cpp = (root / "GlassCore/src/Hooks/PatchPaintRuntime.cpp").read_text(encoding="utf-8")
-for token in ["ApplyForHwnd", "ReleaseForHwnd", "ReleaseAll"]:
-    assert token in runtime_h and token in runtime_cpp, token
-assert "EnableRootHook" in runtime_cpp and "ResolveHooks" in runtime_cpp
-assert "GlassPatchPaintRuntimeApplyForHwnd" in exports_cpp and "GlassPatchPaintRuntimeApplyForHwnd" in glass_def
-assert "msimg32!GradientFill" in patch_hooks and "gdi32!GradientFill" in patch_hooks
+# --- Этап 4: PatchProvider вместо PatchPaintRuntime; shutdown-порядок ---
+assert not (root / "GlassCore/Include/Hooks/PatchPaintRuntime.h").exists()
+assert not (root / "GlassCore/src/Hooks/PatchPaintRuntime.cpp").exists()
+assert "GlassPatchPaintRuntimeApplyForHwnd" not in exports_cpp
+assert "GlassPatchPaintRuntimeApplyForHwnd" not in glass_def
+assert "msimg32!GradientFill" in _hook_table and "gdi32!GradientFill" in _hook_table
 assert "GlassPatchTraceGradientFill" in session_h
 assert "user32!FillRect" in session_cs and "msimg32!GradientFill" in session_cs
 engine_cpp = (root / "GlassCore/src/Core/Engine.cpp").read_text(encoding="utf-8")
+assert "PatchProvider::Startup" in engine_cpp
 shutdown_body = engine_cpp[engine_cpp.index("    void Shutdown()"):]
 assert shutdown_body.index("PaintTrace::DetachAll") < shutdown_body.index("PaintDispatcher::Shutdown")
-assert shutdown_body.index("PatchPaintRuntime::ReleaseAll") < shutdown_body.index("PaintDispatcher::Shutdown")
+assert "PatchPaintRuntime::ReleaseAll" not in shutdown_body
 assert "ApplyPaintRuntime" in registry and "ReleasePaintRuntime" in registry
 assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
 assert "Verify_Title" in main_cs

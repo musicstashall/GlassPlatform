@@ -174,6 +174,9 @@
   <!-- SOURCE FILES -->
   <ItemGroup>
     <ClCompile Include="Controls\ButtonHost.cpp" />
+    <ClCompile Include="Controls\CustomHost.cpp" />
+    <ClCompile Include="Popup\CustomHost.cpp" />
+    <ClCompile Include="Root\CustomHost.cpp" />
     <ClCompile Include="Providers\DirectUIEventProvider.cpp" />
     <ClCompile Include="Controls\DirectUIHost.cpp" />
     <ClCompile Include="Controls\NetUIHost.cpp" />
@@ -243,6 +246,9 @@
   <!-- HEADER FILES -->
   <ItemGroup>
     <ClInclude Include="Controls\ButtonHost.h" />
+    <ClInclude Include="Controls\CustomHost.h" />
+    <ClInclude Include="Popup\CustomHost.h" />
+    <ClInclude Include="Root\CustomHost.h" />
     <ClInclude Include="Controls\DirectUIHost.h" />
     <ClInclude Include="Controls\NetUIHost.h" />
     <ClInclude Include="Controls\EditHost.h" />

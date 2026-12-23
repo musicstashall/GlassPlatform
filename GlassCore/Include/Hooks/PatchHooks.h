@@ -19,6 +19,8 @@ namespace GlassCore::PatchHooks
         size_t ohk = 0;
         bool paint = true;
         bool dc = true;
+        GlassShared::GlassPatchSession session = GlassShared::GlassPatchSession::Paint;
+        bool custom = false; // слот CustomHooks (DrawThemeText, TabbedTextOut*)
         GlassShared::GlassPatchApiKind kind = GlassShared::GlassPatchApiKind::Text;
         GlassShared::GlassPatchFillMode mode = GlassShared::GlassPatchFillMode::Black;
         std::wstring api;
@@ -34,8 +36,15 @@ namespace GlassCore::PatchHooks
 
     [[nodiscard]] bool ResolveHooks(HWND hwnd, std::vector<ResolvedHook>& out) noexcept;
 
-    void RegisterActive(HWND hwnd, const std::vector<ResolvedHook>& hooks) noexcept;
-    void UnregisterActive(HWND hwnd) noexcept;
+    // Только хуки одной сессии (PatchProvider, этап 4).
+    [[nodiscard]] bool ResolveHooksForSession(HWND hwnd, GlassShared::GlassPatchSession session,
+                                              std::vector<ResolvedHook>& out) noexcept;
+
+    // Активное состояние по сессиям: сессии независимы, одна не сносит
+    // другую (paint/postpaint/getdc/compatdc).
+    void RegisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session,
+                               const std::vector<ResolvedHook>& hooks) noexcept;
+    void UnregisterActiveSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept;
 
     [[nodiscard]] bool IsActive(HWND hwnd, size_t ohk) noexcept;
     [[nodiscard]] bool GetActiveMode(

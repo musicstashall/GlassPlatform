@@ -404,44 +404,20 @@ namespace WndCompat::GlassPatchRegistry
 
     } // анонимное пространство закрыто ради именованных Apply/Release ниже (этап 3)
 
-        // GlassCore PatchPaintRuntime (этап 4): экспорт через GetProcAddress.
-        // Непустые hooks патча = рантайм поверх назначенного kind.
-        bool ApplyPaintRuntime(HWND hwnd)
+        // Патчевые хуки теперь сессионные (GlassCore::PatchProvider, этап 4):
+        // включаются на BeginPaint/GetDC/CreateCompatibleDC и отключаются на
+        // EndPaint/ReleaseDC/DeleteDC для любого HWND, включая предпросмотр.
+        // Отдельный вызов не нужен: preview уже принят (ReportPreviewOutcome),
+        // провайдер подхватит окно на первой же сессии отрисовки.
+        bool ApplyPaintRuntime(HWND /*hwnd*/)
         {
-            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
-            if (!hCore)
-                return false;
-            using PfnApply = BOOL(WINAPI*)(HWND);
-            auto pfn = reinterpret_cast<PfnApply>(GetProcAddress(hCore, "GlassPatchPaintRuntimeApplyForHwnd"));
-            if (!pfn)
-                return false;
-            __try
-            {
-                return pfn(hwnd) != FALSE;
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                return false;
-            }
+            return true;
         }
 
-        void ReleasePaintRuntime(HWND hwnd)
+        void ReleasePaintRuntime(HWND /*hwnd*/)
         {
-            HMODULE hCore = GetModuleHandleW(L"GlassCore.dll");
-            if (!hCore)
-                return;
-            using PfnRelease = void(WINAPI*)(HWND);
-            auto pfn = reinterpret_cast<PfnRelease>(GetProcAddress(hCore, "GlassPatchPaintRuntimeReleaseForHwnd"));
-            if (!pfn)
-                return;
-            __try
-            {
-                pfn(hwnd);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-            }
         }
+
 
     namespace
     {
