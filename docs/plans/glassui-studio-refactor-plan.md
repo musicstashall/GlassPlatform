@@ -117,14 +117,15 @@ HTML-превью макета — см. этап 0, файл `docs/plans/previe
 - Развод ролей `GlassCore`:
   - **Ядро платформы** — `GlassCore` загружена в процесс через AttachList в режиме Full (и PopupOnly для popup-сессий). Только в этом случае `GlassCore_ProbeStart` доступен: зонд — это режим уже загруженного ядра, а не отдельный агент.
   - **Зонд как отдельная загрузка не существует.** Если платформа не запущена или процесс не в AttachList, `GlassCore` в процессе нет — зонда нет: студия сообщает об этом, и `GlassCore` специально как зонд не загружается. Старый `GlassUIStudio.Probe.dll` после достижения паритета удаляется, а не остаётся fallback-ом.
-- Критерии паритета (все обязательны, иначе `GlassUIStudio.Probe.dll` не удаляется):
+- Удаление старого зонда — безусловное. `GlassUIStudio.Probe.dll` удаляется без оглядки на «паритет» и без фолбэка: новый зонд реализуется до конечного положительного результата, к отдельному зонду не возвращаются. Критерии ниже — не ворота для удаления, а требования к новому зонду:
   1. Записываются все 41 слот `DebugDetourHooks`, включая ANSI-варианты и `TabbedTextOut`, DWM, buffered paint и `dui70::PaintBackground`.
-  2. Фильтр по HWND и потоку окна; сессия вызова (paint / postpaint / getdc / compatdc) определяется по стеку `PaintDispatcher`.
+  2. Фильтр по HWND и потоку окна; сессия вызова (paint / postpaint / getdc / compatdc) определяется по стеку `PaintDispatcher` (при работающей платформе) или по собственному стеку зонда (режим «только зонд», см. 8.2).
   3. В записи: вызывающий модуль, рект, флаги, часть/состояние темы, цвет в DC, текст (как в `PaintTrace` v2).
   4. Перерисовка гарантирована: при перерисовке элемента лог не пуст; если перерисовки не произошло — студия показывает причину, а не пустой успех.
   5. Во время зонда отрисовка не меняется: продуктовые хуки заблокированы, детуры зонда вызывают оригиналы.
   6. Зонд останавливается автоматически после сбора и разблокирует хуки; повторный запуск не плодит детуры (идемпотентность, как `PaintTrace::EnsureSession`).
   7. Работает в процессах с `GlassCore` в режиме Full; в PopupOnly — только popup-сессии (как у `PaintDispatcher`).
+  8. Работает при незапущенной платформе — режим «только зонд» (8.2): студия поднимает `GlassCore` сама, исключительно для сбора трасс. Отдельного агента для этого нет.
 
 ### D8. Роли, виды и роль «Другие»
 
@@ -309,7 +310,7 @@ GlassCompat (центр патчей — D2, D3)
 - Безопасность: на время работы зонда все продуктовые хуки блокируются (гейт: тела `Root_My*` и провайдеры проходят в оригиналы), детуры зонда вызывают оригиналы. Порядок: старт → перерисовка → сбор кольца → `ProbeStop` (разблокировка). Тип перерисовки выбирается в студии: по умолчанию `RedrawWindow`; опционально — скрытие и показ элемента, `InvalidateRect` и т. п. Цель — гарантировать, что исследуемый элемент перерисован с использованием применяемых методов.
 - Роли `GlassCore`: зонд существует только когда `GlassCore` уже загружен как ядро платформы (AttachList, Full — и PopupOnly для popup-сессий). Если платформа не запущена или процесс не в AttachList, зонда нет: студия сообщает об этом, `GlassCore` специально как зонд не загружается (D7). Отдельного агента `GlassUIStudio.Probe.dll` после паритета не остаётся.
 - `PaintTrace` становится обёрткой над `ApiProbe` с фиксированной маской и фильтром по окну/потоку; отдельный механизм установки Detours удаляется.
-- Паритет для отказа от старого зонда — все критерии из D7 (все 41 слот, фильтр по HWND/потоку, атрибуция сессии, вызывающий модуль, рект/цвет/флаги, гарантированная перерисовка, отсутствие изменений отрисовки во время зонда, автоматическая остановка и разблокировка).
+- **Режим «только зонд» (платформа не запущена).** Возможен, но не через обычную загрузку `GlassCore`: `DllMain` при `DLL_PROCESS_ATTACH` сам вызывает `Engine::InitializeSealed` — полный движок (IAT-хуки, ~30 подсистем, `PaintDispatcher`). Поэтому: (1) студия до инжекции создаёт маркер `Local\GlassCore.ProbeOnly.<pid>` (событие/маппинг), а `DllMain` проверяет его и пропускает `InitializeSealed`; (2) после возврата из `LoadLibrary` студия вызывает новый экспорт `GlassCore_ProbeOnlyInit()`, который инициализирует только `ApiProbe`: Detours на 41 слоте плюс собственные детуры-отслеживатели сессий (`BeginPaint`/`EndPaint`/`GetDC`/`GetDCEx`/`ReleaseDC`/`CreateCompatibleDC`/`DeleteDC`) со своим `thread_local`-стеком — `DebugDetourHooks` таких слотов не содержит, а стеку `PaintDispatcher` в этом режиме нет; (3) нет `Hooks::Install`, провайдеров, реестра темы и AttachList. `GlassCore_ProbeStop()` снимает все детуры; DLL остаётся загруженной, флаги `Engine` не тронуты, поэтому последующий старт платформы через `GlassCompat` → `GlassCore_HostUiEnsureEngine` идёт обычным путём. Если зонд ещё активен при старте платформы, полная инициализация сначала снимает зонд. Инжекция — тот же механизм, что у старого зонда: `CreateRemoteThread(LoadLibraryW)` разрядной сборки `GlassCore.dll` (`GlassCore` зависит только от `GlassShared` и Detours, WinUI не нужен).
 
 ---
 
@@ -393,7 +394,7 @@ GlassCompat (центр патчей — D2, D3)
 - `ApiProbe` на базе слотов `DebugDetourHooks` (сам `DebugDetourHooks` не изменяется); объединение с `PaintTrace`; секция v3 с расширенными `GlassPatchTraceApi`; экспорты `GlassCore_ProbeStart/Stop/ApiCatalog`. Блокировка продуктовых хуков на время зонда; типы перерисовки (по умолчанию `RedrawWindow`, опционально — скрытие/показ).
 - Студия: клиент зонда через control-окно вместо `ProbeTraceClient`.
 - Удаление `GlassUIStudio.Probe` — только при выполнении всех критериев паритета из D7.
-- Критерий выхода: дерево API студии строится из каталога GlassCore; отрисовка во время зонда не меняется; хуки разблокируются после остановки; `DebugDetourHooks` удалён.
+- Критерий выхода: дерево API студии строится из каталога GlassCore; зонд работает и при запущенной платформе, и в режиме «только зонд» без платформы; отрисовка во время зонда не меняется; хуки разблокируются после остановки; `DebugDetourHooks` и `GlassUIStudio.Probe` удалены (без фолбэка, D7).
 
 ### Этап 6. Студия: трёхколоночный интерфейс
 
@@ -433,7 +434,7 @@ D1–D10 согласованы (раздел 3). Остаются только 
 | `GlassShared` | `GlassPatchApiCatalog.h` | `GlassPatch.h`, `GlassPatch.cpp`, `GlassPatchMatch.h`, `GlassPatchSession.h` | — |
 | `GlassCompat` | — (магазин — внутренний `PatchStore` в `GlassCompat`) | `GlassCompat.def`, `GlassCompat.cpp` (`DoInitialize`), `src/PatchStore.cpp` (внутри `GlassCompat`) | — |
 | `WndCompat` | — | `GlassPatchRegistry.*`, `WindowClassifier.*`, `WinEventHandler.cpp` | наблюдатель папки, `ReloadFromDisk` |
-| `GlassCore` | `Hooks/PatchProvider.h/.cpp`, `Hooks/ApiProbe.h/.cpp` | `Engine.cpp`, `RootWindowHooks.cpp`, `RootGdiHooks.cpp`, `GlassCore.def` | `PatchHooks.*`, `PatchPaintRuntime.*`, `PaintTrace` (как отдельный механизм), `DebugDetourHooks.*` (после паритета, D7) |
+| `GlassCore` | `Hooks/PatchProvider.h/.cpp`, `Hooks/ApiProbe.h/.cpp` | `Engine.cpp`, `DllMain.cpp` (маркер ProbeOnly), `RootWindowHooks.cpp`, `RootGdiHooks.cpp`, `GlassCore.def` | `PatchHooks.*`, `PatchPaintRuntime.*`, `PaintTrace` (как отдельный механизм), `DebugDetourHooks.*`, `GlassUIStudio.Probe/*` (безусловно, D7) |
 | `GlassUIStudio` | `Services/StyleNames.cs`, UI секций | `MainWindow.xaml/.xaml.cs`, `Models/GlassPatchModels.cs`, `Services/PatchStore.cs` | `ProbeTraceClient.cs` (после этапа 5) |
 | Проекты | — | `GlassSetup/tests/glass_patch_contract.py` | `GlassUIStudio.Probe/*` (после этапа 5) |
 | Документация | `docs/plans/patch-conditions-inventory.md` (этап 2) | `GlassUIStudio/README.md`, `ARCHITECTURE.md` | — |
