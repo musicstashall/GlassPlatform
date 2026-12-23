@@ -776,6 +776,25 @@ with tempfile.TemporaryDirectory(prefix="glasspatch-convert-") as tmp:
                               capture_output=True, text=True, timeout=30)
     assert refused.returncode == 1 and "manual review" in refused.stderr
 
+# Пакетная миграция каталога: v1 -> v2 в месте, .v1.bak, пропуск v2.
+batch_migrator = root / "GlassSetup/tools/migrate_patches_dir.py"
+assert batch_migrator.is_file()
+_mig_doc = {
+    "schema": "glasspatch/1", "arch": "x86", "id": "test.batch", "name": "Batch",
+    "scope": "all", "process": None,
+    "rules": [{"match": {"class": "Foo", "match": "exact"},
+               "classify": {"role": "Control", "kind": "Unknown"},
+               "hooks": {"background": [], "text": []}, "origin": "manual", "verified": False}],
+}
+with tempfile.TemporaryDirectory(prefix="glasspatch-batch-") as tmp:
+    src = Path(tmp) / "old.glasspatch"
+    src.write_text(json.dumps(_mig_doc), encoding="utf-8")
+    out = subprocess.run([sys.executable, str(batch_migrator), tmp],
+                          capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(src.read_text(encoding="utf-8"))["schema"] == "glasspatch/2"
+    assert (Path(tmp) / "old.glasspatch.v1.bak").is_file()
+
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
     root / "Build/x86/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
