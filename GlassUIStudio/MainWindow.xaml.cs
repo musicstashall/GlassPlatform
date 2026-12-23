@@ -372,7 +372,7 @@ public sealed partial class MainWindow : Window
             ApiTreePanel.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
-                FontWeight = Microsoft.UI.Text.FontWeight.SemiBold,
+                FontWeight = Windows.UI.Text.FontWeight.SemiBold,
                 FontSize = 12,
                 Margin = new Thickness(0, 6, 0, 2),
             });
@@ -399,22 +399,23 @@ public sealed partial class MainWindow : Window
                 box.Unchecked += ApiTreeToggle_Click;
                 node.Box = box;
                 row.Children.Add(box);
-                row.Children.Add(new TextBlock
+                var nameText = new TextBlock
                 {
-                    Grid.Column = 1,
                     Text = node.Header,
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                     FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center,
-                });
+                };
+                Grid.SetColumn(nameText, 1);
+                row.Children.Add(nameText);
                 var tag = new Border
                 {
-                    Grid.Column = 2,
                     Padding = new Thickness(6, 2, 6, 2),
                     CornerRadius = new CornerRadius(8),
                     Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
+                Grid.SetColumn(tag, 2);
                 tag.Child = new TextBlock { Text = node.SessionTag, FontSize = 10 };
                 row.Children.Add(tag);
                 ApiTreePanel.Children.Add(row);
