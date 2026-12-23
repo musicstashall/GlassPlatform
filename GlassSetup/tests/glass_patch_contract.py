@@ -734,67 +734,6 @@ assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text
 assert "MonitorFromPoint" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8")
 assert "OverlappedPresenterState.Maximized" in main_cs
 
-# Конвертер glasspatch/1 -> glasspatch/2: формы, дублирование сессий,
-# Other/Custom для WTL-видов, отказ на prefix.
-converter = root / "GlassSetup/tools/convert_glasspatch_v1_to_v2.py"
-v1_doc = {
-    "schema": "glasspatch/1", "arch": "x64",
-    "id": "test.convert", "name": "Convert test", "scope": "process",
-    "process": {"exe": "App.exe", "arch": "x64", "product": "App",
-                "version": {"min": "1.0"}, "sha256": "a" * 64},
-    "rules": [{
-        "match": {"class": "WTL_PropertyGrid", "match": "exact"},
-        "classify": {"role": "Control", "kind": "Wtl_PropertyGrid"},
-        "hooks": {
-            "background": [{"api": "user32!FillRect", "mode": "opaqueBlack",
-                            "caller": {"module": "App.exe", "match": "direct"}}],
-            "text": [{"api": "user32!DrawTextW", "mode": "alphaText",
-                      "caller": {"module": "App.exe", "match": "direct"}}],
-        },
-        "origin": "manual", "verified": False,
-    }],
-}
-with tempfile.TemporaryDirectory(prefix="glasspatch-convert-") as tmp:
-    src = Path(tmp) / "v1.glasspatch"
-    src.write_text(json.dumps(v1_doc), encoding="utf-8")
-    out = subprocess.run([sys.executable, str(converter), str(src)],
-                         capture_output=True, text=True, timeout=30)
-    assert out.returncode == 0, out.stderr
-    converted = json.loads(out.stdout)
-    assert converted["schema"] == "glasspatch/2" and "arch" not in converted
-    assert converted["process"] == {"exe": "App.exe"}
-    rule = converted["rules"][0]
-    assert rule["match"] == {"class": "WTL_PropertyGrid"}
-    assert rule["classify"] == {"role": "Other", "kind": "Custom"}
-    assert rule["sessions"]["paint"][0]["mode"] == "black"
-    assert "mode" not in rule["sessions"]["getdc"][1]
-    assert rule["sessions"]["postpaint"] == [] and rule["sessions"]["compatdc"] == []
-    prefix_doc = json.loads(json.dumps(v1_doc))
-    prefix_doc["rules"][0]["match"]["match"] = "prefix"
-    src.write_text(json.dumps(prefix_doc), encoding="utf-8")
-    refused = subprocess.run([sys.executable, str(converter), str(src)],
-                              capture_output=True, text=True, timeout=30)
-    assert refused.returncode == 1 and "manual review" in refused.stderr
-
-# Пакетная миграция каталога: v1 -> v2 в месте, .v1.bak, пропуск v2.
-batch_migrator = root / "GlassSetup/tools/migrate_patches_dir.py"
-assert batch_migrator.is_file()
-_mig_doc = {
-    "schema": "glasspatch/1", "arch": "x86", "id": "test.batch", "name": "Batch",
-    "scope": "all", "process": None,
-    "rules": [{"match": {"class": "Foo", "match": "exact"},
-               "classify": {"role": "Control", "kind": "Unknown"},
-               "hooks": {"background": [], "text": []}, "origin": "manual", "verified": False}],
-}
-with tempfile.TemporaryDirectory(prefix="glasspatch-batch-") as tmp:
-    src = Path(tmp) / "old.glasspatch"
-    src.write_text(json.dumps(_mig_doc), encoding="utf-8")
-    out = subprocess.run([sys.executable, str(batch_migrator), tmp],
-                          capture_output=True, text=True, timeout=30)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(src.read_text(encoding="utf-8"))["schema"] == "glasspatch/2"
-    assert (Path(tmp) / "old.glasspatch.v1.bak").is_file()
-
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",
     root / "Build/x86/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

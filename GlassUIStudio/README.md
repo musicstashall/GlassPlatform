@@ -93,8 +93,7 @@ hooks with the caller module.
   writes a temp file in `%TEMP%` and applies it atomically through
   `GlassCompat_PatchApplyTemp`; `Accept temp` saves Local+Enabled, `Discard
   temp` rolls back to the permanent snapshot. Temp patches outrank normal
-  rules. `glasspatch/1` files migrate with
-  `GlassSetup/tools/migrate_patches_dir.py` (prefix rules need manual review).
+  rules. Only schema `glasspatch/2` is accepted; older files are rejected.
 - **Studio window layout (stage 6)** — three columns (window tree | trace
   sessions | inspector);
   the library (local + catalog pivot) lives in the **Patch ▾** flyout in the
