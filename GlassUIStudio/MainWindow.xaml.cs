@@ -3,7 +3,10 @@ using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -922,27 +925,98 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    // ── Cursor: WinUI 3 has no Cursor property; InputCursor (from the
+    // Castorix/WinUI3_CustomCursor approach) is created from a system HCURSOR
+    // via IInputCursorStaticsInterop.CreateFromHCursor and assigned through
+    // UIElement's protected ProtectedCursor (UnsafeAccessor). ──
+    [ComImport]
+    [Guid("ac6f5065-90c4-46ce-beb7-05e138e54117")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IInputCursorStaticsInterop
+    {
+        void GetIids(out uint iidCount, out IntPtr iids);
+        void GetRuntimeClassName(out IntPtr className);
+        void GetTrustLevel(out int trustLevel);
+        [PreserveSig]
+        int CreateFromHCursor(IntPtr hCursor, out IntPtr result);
+    }
+
+    [DllImport("Combase.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern int RoGetActivationFactory(IntPtr classId, [In] ref Guid iid, [Out] out IntPtr factory);
+
+    [DllImport("api-ms-win-core-winrt-string-l1-1-0.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int WindowsCreateString(string sourceString, int length, out IntPtr hstring);
+
+    [DllImport("api-ms-win-core-winrt-string-l1-1-0.dll", SetLastError = true, ExactSpelling = true)]
+    private static extern void WindowsDeleteString(IntPtr hstring);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetCursor(IntPtr hCursor);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ProtectedCursor")]
+    private static extern void _SetProtectedCursor(UIElement elem, InputCursor ic);
 
-    private string? _hoverSplitter;
+    private static IInputCursorStaticsInterop? _cursorStatics;
+    private static InputCursor? _cursorSizeWe;
+    private static InputCursor? _cursorSizeNs;
+    private static InputCursor? _cursorArrow;
 
-    private static void SetSplitterCursor(string? kind)
+    private static InputCursor? CreateCursorFromId(int id)
     {
-        // WinUI 3 has no Cursor API; the framework resets the cursor on every
-        // pointer move, so this is re-asserted from PointerMoved as well.
-        var id = kind switch
+        var hCursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
+        if (hCursor == IntPtr.Zero)
+            return null;
+        try
         {
-            "left" or "right" => 32621, // IDC_SIZEWE
-            "center" => 32612,          // IDC_SIZENS
-            _ => 32512,                 // IDC_ARROW
+            _cursorStatics ??= ActivateInputCursorStatics();
+            if (_cursorStatics.CreateFromHCursor(hCursor, out var pCursor) != 0)
+                return null;
+            try
+            {
+                return WinRT.MarshalInterface<InputCursor>.FromAbi(pCursor);
+            }
+            finally
+            {
+                Marshal.Release(pCursor);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static IInputCursorStaticsInterop ActivateInputCursorStatics()
+    {
+        const string className = "Microsoft.UI.Input.InputCursor";
+        WindowsCreateString(className, className.Length, out var hString);
+        var iid = typeof(IInputCursorStaticsInterop).GUID;
+        if (RoGetActivationFactory(hString, ref iid, out var factory) != 0)
+            throw new COMException("RoGetActivationFactory failed");
+        WindowsDeleteString(hString);
+        return (IInputCursorStaticsInterop)Marshal.GetObjectForIUnknown(factory);
+    }
+
+    private static void SetSplitterCursor(UIElement? element, string? kind)
+    {
+        if (element is null)
+            return;
+        var cursor = kind switch
+        {
+            "left" or "right" => _cursorSizeWe ??= CreateCursorFromId(32621), // IDC_SIZEWE
+            "center" => _cursorSizeNs ??= CreateCursorFromId(32612),            // IDC_SIZENS
+            _ => _cursorArrow ??= CreateCursorFromId(32512),                    // IDC_ARROW
         };
-        var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
-        if (cursor != IntPtr.Zero)
-            SetCursor(cursor);
+        if (cursor is null)
+            return;
+        try
+        {
+            _SetProtectedCursor(element, cursor);
+        }
+        catch
+        {
+            // Best effort: a missing cursor must not break dragging.
+        }
     }
 
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -960,13 +1034,12 @@ public sealed partial class MainWindow : Window
         _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
             ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
-        SetSplitterCursor(kind);
+        SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
     }
 
     private void Splitter_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        SetSplitterCursor(_dragSplitter ?? _hoverSplitter);
         if (_dragSplitter is null)
             return;
         var pos = e.GetCurrentPoint(RootGrid).Position;
@@ -998,7 +1071,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragSplitter = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
-        SetSplitterCursor(_hoverSplitter);
+        SetSplitterCursor(sender as UIElement, null);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
@@ -1008,19 +1081,15 @@ public sealed partial class MainWindow : Window
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is Border { Tag: string kind })
-        {
-            _hoverSplitter = kind;
-            SetSplitterCursor(kind);
-        }
+            SetSplitterCursor(sender as UIElement, kind);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
     }
 
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        _hoverSplitter = null;
         if (_dragSplitter is null)
-            SetSplitterCursor(null);
+            SetSplitterCursor(sender as UIElement, null);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
