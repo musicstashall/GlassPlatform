@@ -362,6 +362,13 @@ public sealed partial class MainWindow : Window
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
+    private sealed class ApiGroupState
+    {
+        public required TextBlock Chevron { get; init; }
+        public List<UIElement> Rows { get; } = [];
+        public bool Expanded { get; set; } = true;
+    }
+
     private void BuildApiTree()
     {
         ApiTreePanel.Children.Clear();
@@ -369,12 +376,25 @@ public sealed partial class MainWindow : Window
                      .GroupBy(h => h.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
-            ApiTreePanel.Children.Add(new TextBlock
+            var state = new ApiGroupState { Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center } };
+            var header = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Margin = new Thickness(0, 6, 0, 2),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            header.Children.Add(state.Chevron);
+            header.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
                 Style = (Style)RootGrid.Resources["ApiGroupHeaderStyle"],
-                Margin = new Thickness(0, 6, 0, 2),
+                VerticalAlignment = VerticalAlignment.Center,
             });
+            header.Tag = state;
+            header.Tapped += ApiGroupHeader_Tapped;
+            ApiTreePanel.Children.Add(header);
+
             foreach (var hook in group.OrderBy(h => h.Api, StringComparer.OrdinalIgnoreCase))
             {
                 var node = new ApiTreeNode
@@ -384,7 +404,13 @@ public sealed partial class MainWindow : Window
                     Api = hook.Api,
                     SessionTag = hook.DefaultSession,
                 };
-                var row = new Grid { ColumnSpacing = 6, MinHeight = 26 };
+                var row = new Grid
+                {
+                    ColumnSpacing = 6,
+                    MinHeight = 26,
+                    Margin = new Thickness(14, 0, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -404,22 +430,50 @@ public sealed partial class MainWindow : Window
                     FontFamily = new FontFamily("Cascadia Mono, Consolas"),
                     FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap,
                 };
                 Grid.SetColumn(nameText, 1);
                 row.Children.Add(nameText);
+                var (bg, fg) = SessionPillColors(node.SessionTag);
                 var tag = new Border
                 {
                     Padding = new Thickness(6, 2, 6, 2),
                     CornerRadius = new CornerRadius(8),
-                    Background = Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] as Brush,
+                    Background = new SolidColorBrush(bg),
                     VerticalAlignment = VerticalAlignment.Center,
                 };
                 Grid.SetColumn(tag, 2);
-                tag.Child = new TextBlock { Text = node.SessionTag, FontSize = 10 };
+                tag.Child = new TextBlock
+                {
+                    Text = node.SessionTag,
+                    FontSize = 10,
+                    Foreground = new SolidColorBrush(fg),
+                };
                 row.Children.Add(tag);
+                state.Rows.Add(row);
                 ApiTreePanel.Children.Add(row);
             }
         }
+    }
+
+    private static (Windows.UI.Color Bg, Windows.UI.Color Fg) SessionPillColors(string session) =>
+        session switch
+        {
+            "paint" => (Windows.UI.Color.FromArgb(36, 46, 125, 50), Windows.UI.Color.FromArgb(255, 27, 94, 32)),
+            "getdc" => (Windows.UI.Color.FromArgb(36, 123, 31, 162), Windows.UI.Color.FromArgb(255, 74, 20, 140)),
+            "compatdc" => (Windows.UI.Color.FromArgb(36, 21, 101, 192), Windows.UI.Color.FromArgb(255, 13, 71, 161)),
+            _ => (Windows.UI.Color.FromArgb(36, 97, 97, 97), Windows.UI.Color.FromArgb(255, 66, 66, 66)),
+        };
+
+    private void ApiGroupHeader_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (sender is not StackPanel { Tag: ApiGroupState state })
+            return;
+        state.Expanded = !state.Expanded;
+        state.Chevron.Text = state.Expanded ? "▾" : "▸";
+        foreach (var row in state.Rows)
+            row.Visibility = state.Expanded ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
@@ -830,8 +884,12 @@ public sealed partial class MainWindow : Window
     {
         var narrow = width > 0 && width < 1000;
         InspectorToggleButton.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        WorkspaceGrid.ColumnDefinitions[1].Width =
-            new GridLength(narrow && !_inspectorShownNarrow ? 0 : 400);
+        // Сворачивается только правая колонка (инспектор, индекс 2); центр
+        // всегда растягивается (Width="*" из XAML) и никогда не фиксируется.
+        var inspector = WorkspaceGrid.ColumnDefinitions[2];
+        var hidden = narrow && !_inspectorShownNarrow;
+        inspector.Width = new GridLength(hidden ? 0 : 330);
+        inspector.MinWidth = hidden ? 0 : 300;
     }
 
     private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();

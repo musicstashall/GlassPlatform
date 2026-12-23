@@ -191,8 +191,8 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ApiTreeTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,0,0,6" />
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" />
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" HorizontalAlignment="Stretch" />
                     </ScrollViewer>
                 </Grid>
 
@@ -269,8 +269,8 @@
             <Grid Grid.Column="1" Padding="14,10,14,10" Background="{ThemeResource LayerFillColorDefaultBrush}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="1.2*" />
                     <RowDefinition Height="*" />
-                    <RowDefinition Height="230" />
                 </Grid.RowDefinitions>
                 <Pivot x:Name="TraceSessionPivot" SelectionChanged="TraceSessionPivot_SelectionChanged">
                     <PivotItem x:Name="TraceSessionAllPivotItem"><Grid MinHeight="0" /></PivotItem>
