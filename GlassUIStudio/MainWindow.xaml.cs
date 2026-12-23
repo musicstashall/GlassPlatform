@@ -1118,9 +1118,9 @@ public sealed partial class MainWindow : Window
         (0x00200000, "WS_EX_NOREDIRECTIONBITMAP"),
     ];
 
-    private void FillStyleChips(WrapPanel panel, uint style, (uint Bit, string Name)[] bits)
+    private void FillStyleChips(ItemsControl panel, uint style, (uint Bit, string Name)[] bits)
     {
-        panel.Children.Clear();
+        panel.Items.Clear();
         foreach (var (bit, name) in bits)
         {
             if ((style & bit) == 0)
@@ -1135,12 +1135,12 @@ public sealed partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
             };
             chip.Child = new TextBlock { Text = name, FontSize = 11 };
-            panel.Children.Add(chip);
+            panel.Items.Add(chip);
         }
-        if (panel.Children.Count == 0)
+        if (panel.Items.Count == 0)
         {
             var none = new TextBlock { Text = T("Element_NoChips"), Style = (Style)Application.Current.Resources["HintStyle"] };
-            panel.Children.Add(none);
+            panel.Items.Add(none);
         }
     }
 
@@ -1153,8 +1153,8 @@ public sealed partial class MainWindow : Window
         ElementScreenText.Text = "";
         ElementTextValueText.Text = "";
         ElementProcessText.Text = "";
-        StyleChips.Children.Clear();
-        ExStyleChips.Children.Clear();
+        StyleChips.Items.Clear();
+        ExStyleChips.Items.Clear();
     }
 
     // ── «Почему не действует» ────────────────────────────────────────────────

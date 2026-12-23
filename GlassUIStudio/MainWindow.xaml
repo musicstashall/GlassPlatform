@@ -476,9 +476,21 @@
                                 <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
                                 <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
                                 <TextBlock x:Name="ElementStyleLabel" Style="{StaticResource HintStyle}" />
-                                <WrapPanel x:Name="StyleChips" />
+                                <ItemsControl x:Name="StyleChips">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <ItemsWrapGrid Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
                                 <TextBlock x:Name="ElementExStyleLabel" Style="{StaticResource HintStyle}" />
-                                <WrapPanel x:Name="ExStyleChips" />
+                                <ItemsControl x:Name="ExStyleChips">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <ItemsWrapGrid Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
                             </StackPanel>
                         </Border>
 
