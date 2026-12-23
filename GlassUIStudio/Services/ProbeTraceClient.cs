@@ -57,6 +57,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
     // Источник сессии заголовка: false — BeginPaint, true — GetDC.
     // HasSessionSource=false у probe-группы (сессий там нет — фильтр не применяется).
     public bool SessionFromGetDc { get; set; }
+    public bool SessionFromCompatDc { get; set; }
     public bool HasSessionSource { get; set; }
 
     // Цвет первого вызова группы (сессионная трасса, поле color записи):

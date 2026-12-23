@@ -160,7 +160,10 @@ namespace GlassCore::ApiProbe
                         reinterpret_cast<UINT_PTR>(returnAddress) - reinterpret_cast<UINT_PTR>(mod));
                 }
             }
+            // reserved1: bit0 — окно подключено платформой; bit2 — сессия
+            // CompatDC (CreateCompatibleDC); bits 4+ — номер сессии.
             entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
+                              (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
                               ((g_sessionSeq & 0x0FFFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;

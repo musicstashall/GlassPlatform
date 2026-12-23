@@ -169,6 +169,7 @@
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="300" />
+                <ColumnDefinition Width="*" MinWidth="380" />
                 <ColumnDefinition Width="480" MinWidth="430" />
             </Grid.ColumnDefinitions>
 
@@ -240,27 +241,10 @@
             </Grid>
 
             <!-- Inspector -->
-            <Border x:Name="InspectorPanel" Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
-                <ScrollViewer x:Name="InspectorScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="12">
-                        <TextBlock x:Name="InspectorTitleText" Style="{StaticResource SectionTitleStyle}" />
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel Spacing="6">
-                                <TextBlock x:Name="ElementClassText" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                           TextWrapping="Wrap" />
-                                <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
-                                <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
-                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
-                                    <Button x:Name="RepaintButton" Click="Repaint_Click" />
-                                    <Button x:Name="HighlightButton" Click="Highlight_Click" />
-                                </StackPanel>
-                                <!-- «Почему не действует»: строка причины + одно действие -->
-                                <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
-                                <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
-                            </StackPanel>
-                        </Border>
-
+            <!-- Центральная колонка: трасса и перехваты по сессиям -->
+            <ScrollViewer Grid.Column="1" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto"
+                          BorderThickness="1,0,1,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <StackPanel Spacing="12">
                         <Border x:Name="TraceCard" Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
@@ -285,6 +269,7 @@
                                     <RadioButton x:Name="TraceSessionAllRadio" GroupName="TraceSessionFilter" IsChecked="True" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
                                     <RadioButton x:Name="TraceSessionBeginPaintRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
                                     <RadioButton x:Name="TraceSessionGetDcRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
+                                    <RadioButton x:Name="TraceSessionCompatDcRadio" GroupName="TraceSessionFilter" Checked="TraceSessionFilter_Checked" MinWidth="0" Padding="6,0" />
                                 </StackPanel>
                                 <ListView x:Name="TraceList" MaxHeight="260" SelectionMode="None"
                                           ItemsSource="{x:Bind TraceEvents, Mode=OneWay}">
@@ -372,14 +357,42 @@
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </StackPanel>
-                                                    <Button Grid.Column="2" Content="◎" Click="TraceRect_Click"
-                                                            Tag="{x:Bind}" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                                                        <Button Content="⚙" Click="TraceHookEdit_Click"
+                                                                Tag="{x:Bind}"
+                                                                ToolTipService.ToolTip="Edit hook" />
+                                                        <Button Content="◎" Click="TraceRect_Click"
+                                                                Tag="{x:Bind}" />
+                                                    </StackPanel>
                                                 </Grid>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
                                 <TextBlock x:Name="HooksPreviewText" Style="{StaticResource MonoStyle}" />
+                            </StackPanel>
+                        </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border x:Name="InspectorPanel" Grid.Column="2" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <ScrollViewer x:Name="InspectorScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="InspectorTitleText" Style="{StaticResource SectionTitleStyle}" />
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="ElementClassText" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="ElementMetaText" Style="{StaticResource HintStyle}" />
+                                <TextBlock x:Name="ElementRectText" Style="{StaticResource MonoStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                    <Button x:Name="RepaintButton" Click="Repaint_Click" />
+                                    <Button x:Name="HighlightButton" Click="Highlight_Click" />
+                                </StackPanel>
+                                <!-- «Почему не действует»: строка причины + одно действие -->
+                                <TextBlock x:Name="WhyText" Style="{StaticResource HintStyle}" Visibility="Collapsed" />
+                                <Button x:Name="WhyActionButton" HorizontalAlignment="Left" Click="WhyAction_Click" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
 

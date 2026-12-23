@@ -13,6 +13,8 @@
   <data name="Verify_AskNoPreview" xml:space="preserve"><value>Успешного предпросмотра для этого документа ещё не было. Запустите Auto preview или Test (temp) перед принятием — либо примите патч без отметки verified.</value></data>
   <data name="Verify_Confirm" xml:space="preserve"><value>Подтвердить: работает</value></data>
   <data name="Verify_AcceptUnverified" xml:space="preserve"><value>Принять без verified</value></data>
+  <data name="Trace_HookEditTitle" xml:space="preserve"><value>Изменить перехват</value></data>
+  <data name="Dlg_Save" xml:space="preserve"><value>Сохранить</value></data>
   <data name="Dlg_Cancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="Btn_PatchMenu" xml:space="preserve"><value>Патч ▾</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Инспектор</value></data>
@@ -82,6 +84,7 @@
   <data name="Trace_SessionAll" xml:space="preserve"><value>Все сессии</value></data>
   <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
   <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
+  <data name="Trace_SessionCompatDc" xml:space="preserve"><value>CompatibleDC</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>

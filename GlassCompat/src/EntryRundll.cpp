@@ -866,6 +866,21 @@ void CALLBACK Main(HWND, HINSTANCE hInstance, LPSTR lpszCmdLine, int)
         return;
     }
 
+    // Перестроить индекс патчей в общей памяти (этап 3/6): студия зовёт
+    // после добавления патча и после загрузки с сервера. Короткоживущий
+    // rundll32: индекс — общая память, строить можно из любого процесса.
+    if (cmd.find(L"/rebuild-patches") != std::wstring::npos ||
+        cmd.find(L"-rebuild-patches") != std::wstring::npos)
+    {
+        StopLogClientForShortLivedMain();
+        std::wstring indexError;
+        const bool ok = GlassShared::GlassPatchIndexBuild(
+            GlassShared::GlassPatchEnabledDirectory(), &indexError);
+        DebugLog(DBG_IMPORTANT, L"[GlassCompat][Host] rebuild-patches ok=%d error=%s",
+                 ok ? 1 : 0, indexError.c_str());
+        return;
+    }
+
     const bool isReloadTaskbarSwca =
         cmd.find(L"/reloadRenderTaskbarSwca") != std::wstring::npos ||
         cmd.find(L"-reloadRenderTaskbarSwca") != std::wstring::npos;

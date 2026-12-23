@@ -1508,8 +1508,8 @@ public sealed partial class MainWindow : Window
         if (_lastTraceRaw.Count > 0)
         {
             foreach (var session in _lastTraceRaw
-                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc))
-                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc))
+                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc, r.SessionFromCompatDc))
+                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc).ThenBy(g => g.Key.SessionFromCompatDc))
             {
                 list.Add(new TraceEventViewModel
                 {
@@ -1518,8 +1518,10 @@ public sealed partial class MainWindow : Window
                     CanSelect = false,
                     HasSessionSource = true,
                     SessionFromGetDc = session.Key.SessionFromGetDc,
+                    SessionFromCompatDc = session.Key.SessionFromCompatDc,
                     HeaderText = F("Trace_SessionHeaderFormat", session.Key.SessionId,
-                        T(session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
+                        T(session.Key.SessionFromCompatDc ? "Trace_SessionCompatDc"
+                            : session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
                         session.Count()),
                 });
                 foreach (var apiGroup in session.GroupBy(r => r.Api))
@@ -1672,7 +1674,9 @@ public sealed partial class MainWindow : Window
                 pendingHeader = vm;
                 headerShown = false;
                 groupVisible = _traceSessionFilter is null || !vm.HasSessionSource ||
-                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc");
+                               vm.SessionFromCompatDc == (_traceSessionFilter == "compatdc") ||
+                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc" && !vm.SessionFromCompatDc) ||
+                               (!vm.SessionFromGetDc && !vm.SessionFromCompatDc && _traceSessionFilter == "begin");
                 continue;
             }
             var role = vm.IsBackground ? "background" : "text";
@@ -1707,7 +1711,8 @@ public sealed partial class MainWindow : Window
         if (_allTraceEvents.Count == 0)
             return;
         _traceSessionFilter = TraceSessionBeginPaintRadio.IsChecked == true ? "begin"
-            : TraceSessionGetDcRadio.IsChecked == true ? "getdc" : null;
+            : TraceSessionGetDcRadio.IsChecked == true ? "getdc"
+            : TraceSessionCompatDcRadio.IsChecked == true ? "compatdc" : null;
         RebuildTraceView();
     }
 
@@ -1720,6 +1725,50 @@ public sealed partial class MainWindow : Window
         RebuildTraceView();
     }
 
+
+    // Шестерёнка строки: диалог редактирования перехвата (D10) в стиле
+    // GlassSettings (ContentDialog). Режим фона / alphaText — здесь;
+    // условия по флагам и заливке остаются в строке (inline-редактор).
+    private async void TraceHookEdit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TraceEventViewModel vm } || vm.IsSessionHeader)
+            return;
+        var spec = GlassPatchCatalog.FindHook(vm.Api);
+        var panel = new StackPanel { Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = vm.Api, FontFamily = new FontFamily("Cascadia Mono, Consolas") });
+        panel.Children.Add(new TextBlock { Text = vm.Caller, Opacity = 0.8 });
+        ComboBox? modeBox = null;
+        if (spec?.Kind == "fill")
+        {
+            modeBox = new ComboBox
+            {
+                ItemsSource = vm.BackgroundModes,
+                SelectedItem = vm.Mode ?? SelectedText(TraceModeCombo) ?? "black",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            panel.Children.Add(modeBox);
+        }
+        CheckBox? alphaBox = null;
+        if (vm.ShowAlphaToggle)
+        {
+            alphaBox = new CheckBox { Content = "alphaText", IsChecked = vm.AlphaText };
+            panel.Children.Add(alphaBox);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = T("Trace_HookEditTitle"),
+            Content = panel,
+            PrimaryButtonText = T("Dlg_Save"),
+            CloseButtonText = T("Dlg_Cancel"),
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+        if (modeBox?.SelectedItem is string mode)
+            vm.Mode = mode;
+        if (alphaBox is not null)
+            vm.AlphaText = alphaBox.IsChecked == true;
+    }
 
     // Клик по строке: подсветка rect первого вызова группы (этап 3).
     private void TraceRect_Click(object sender, RoutedEventArgs e)
@@ -2328,6 +2377,9 @@ public sealed partial class MainWindow : Window
         }
         PatchSummaryText.Text = F("Inspector_SavedSummaryFormat", _doc.Id, enabledPath);
         StatusText.Text = F("Status_SaveEnabledFormat", localPath);
+        // Хост перестраивает индекс патчей (этап 3/6): новые процессы
+        // подхватят патч при старте.
+        PlatformLauncher.RebuildPatchIndex(PatchPaths.Arch, out _);
         StudioLog.Info($"saved id={_doc.Id} rules={_doc.Rules.Count} local={localPath} enabled={enabledPath}");
         RefreshLocalLibrary();
         UpdateTempButtons();
@@ -2643,6 +2695,7 @@ public sealed partial class MainWindow : Window
             if (ok)
             {
                 StudioLog.Info("catalog patch enabled id=" + entry.Id);
+                PlatformLauncher.RebuildPatchIndex(PatchPaths.Arch, out _);
                 RefreshLocalLibrary();
             }
             else

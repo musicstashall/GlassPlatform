@@ -118,6 +118,40 @@ public static class PlatformLauncher
     // но с /stop (EntryRundll: GlassStop::Request — хост выгружает GlassCore
     // из всех процессов и завершается). Короткоживущий rundll32 возвращается
     // сразу; фактическую остановку подтверждает IsPlatformRunning.
+    // Перестроить индекс патчей хоста (этап 3/6): после добавления патча
+    // и после загрузки с сервера. Процессы подхватывают индекс при старте.
+    public static bool RebuildPatchIndex(string arch, out string? error)
+    {
+        error = null;
+        var dll = ResolveCompatDll(arch);
+        var rundll = ResolveRundll32(arch);
+        if (dll is null || rundll is null)
+        {
+            error = $"compat={(dll is null ? "missing" : dll)} rundll={(rundll is null ? "missing" : rundll)}";
+            StudioLog.Warn("patch index rebuild unresolved: " + error);
+            return false;
+        }
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = rundll,
+                Arguments = $"\"{dll}\",Main /rebuild-patches",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = Process.Start(psi);
+            StudioLog.Info($"patch index rebuild arch={arch} started={proc is not null}");
+            return proc is not null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            StudioLog.Warn("patch index rebuild failed: " + ex.Message);
+            return false;
+        }
+    }
+
     public static bool TryStopPlatform(string arch, out string? error)
     {
         error = null;
