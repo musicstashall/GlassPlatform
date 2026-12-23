@@ -922,23 +922,27 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
-    private static readonly Microsoft.UI.Input.Core.InputCursor SizeWeCursor =
-        Microsoft.UI.Input.Core.InputCursor.Create(Microsoft.UI.Input.Core.CursorType.SizeWestEast);
-    private static readonly Microsoft.UI.Input.Core.InputCursor SizeNsCursor =
-        Microsoft.UI.Input.Core.InputCursor.Create(Microsoft.UI.Input.Core.CursorType.SizeNorthSouth);
-    private static readonly Microsoft.UI.Input.Core.InputCursor ArrowCursor =
-        Microsoft.UI.Input.Core.InputCursor.Create(Microsoft.UI.Input.Core.CursorType.Arrow);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
 
-    private static void SetSplitterCursor(UIElement? element, string? kind)
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetCursor(IntPtr hCursor);
+
+    private string? _hoverSplitter;
+
+    private static void SetSplitterCursor(string? kind)
     {
-        if (element is null)
-            return;
-        element.Cursor = kind switch
+        // WinUI 3 has no Cursor API; the framework resets the cursor on every
+        // pointer move, so this is re-asserted from PointerMoved as well.
+        var id = kind switch
         {
-            "center" => SizeNsCursor,
-            "left" or "right" => SizeWeCursor,
-            _ => ArrowCursor,
+            "left" or "right" => 32621, // IDC_SIZEWE
+            "center" => 32612,          // IDC_SIZENS
+            _ => 32512,                 // IDC_ARROW
         };
+        var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
+        if (cursor != IntPtr.Zero)
+            SetCursor(cursor);
     }
 
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -956,12 +960,13 @@ public sealed partial class MainWindow : Window
         _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
             ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
-        SetSplitterCursor(sender as UIElement, kind);
+        SetSplitterCursor(kind);
         e.Handled = true;
     }
 
     private void Splitter_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        SetSplitterCursor(_dragSplitter ?? _hoverSplitter);
         if (_dragSplitter is null)
             return;
         var pos = e.GetCurrentPoint(RootGrid).Position;
@@ -993,7 +998,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragSplitter = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
-        SetSplitterCursor(sender as UIElement, null);
+        SetSplitterCursor(_hoverSplitter);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
@@ -1003,15 +1008,19 @@ public sealed partial class MainWindow : Window
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is Border { Tag: string kind })
-            SetSplitterCursor(sender as UIElement, kind);
+        {
+            _hoverSplitter = kind;
+            SetSplitterCursor(kind);
+        }
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
     }
 
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        _hoverSplitter = null;
         if (_dragSplitter is null)
-            SetSplitterCursor(sender as UIElement, null);
+            SetSplitterCursor(null);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
