@@ -486,11 +486,16 @@
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="ManageTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <WrapPanel>
+                                <ItemsControl>
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <ItemsWrapGrid Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
                                     <Button x:Name="RepaintButton" Click="Repaint_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HighlightButton" Click="Highlight_Click" Margin="0,0,8,6" />
                                     <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
-                                </WrapPanel>
+                                </ItemsControl>
                                 <ComboBox x:Name="TraceModeCombo" Width="132"
                                           SelectionChanged="TraceMode_SelectionChanged" />
                                 <ComboBox x:Name="RoleCombo" HorizontalAlignment="Stretch"
