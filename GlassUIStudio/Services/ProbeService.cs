@@ -737,9 +737,16 @@ public sealed class ProbeService : IDisposable
         return IntPtr.Zero;
     }
 
+    private IntPtr _lastRawCandidate;
     private IntPtr HitTestCandidate(NativeMethods.POINT pt)
     {
         var hwnd = TopLevelAtPoint(pt);
+        if (hwnd != _lastRawCandidate)
+        {
+            _lastRawCandidate = hwnd;
+            StudioLog.Info($"hit-test top-level hwnd=0x{hwnd.ToInt64():X} " +
+                           $"class={WindowProbe.ClassNameOf(hwnd)} at ({pt.X},{pt.Y})");
+        }
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
         if (!HasHiddenElements)
