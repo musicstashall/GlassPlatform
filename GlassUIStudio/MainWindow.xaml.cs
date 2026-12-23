@@ -372,7 +372,7 @@ public sealed partial class MainWindow : Window
             ApiTreePanel.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
-                FontWeight = FontWeight.FromOpenTypeWeight(600),
+                FontWeight = Windows.UI.Text.FontWeight.FromOpenTypeWeight(600),
                 FontSize = 12,
                 Margin = new Thickness(0, 6, 0, 2),
             });
