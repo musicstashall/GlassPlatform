@@ -372,8 +372,7 @@ public sealed partial class MainWindow : Window
             ApiTreePanel.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
-                FontWeight = Windows.UI.Text.FontWeights.SemiBold,
-                FontSize = 12,
+                Style = (Style)Application.Current.Resources["ApiGroupHeaderStyle"],
                 Margin = new Thickness(0, 6, 0, 2),
             });
             foreach (var hook in group.OrderBy(h => h.Api, StringComparer.OrdinalIgnoreCase))
