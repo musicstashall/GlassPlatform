@@ -161,7 +161,8 @@ public sealed class ProbeService : IDisposable
                 0, 0, 0, 0, messageParent, IntPtr.Zero, instance, IntPtr.Zero);
             _frame = NativeMethods.CreateWindowExW(
                 NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_TRANSPARENT |
-                NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE,
+                NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE |
+                NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeFrame", NativeMethods.WS_POPUP,
                 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
             _hud = NativeMethods.CreateWindowExW(
@@ -1002,32 +1003,11 @@ public sealed class ProbeService : IDisposable
         PresentLayered(_frame, pixels, width, height, rect.Left - pad, rect.Top - pad,
             constantAlpha: 255, showNoActivate: true);
 
-        // Z-order: above the target root, but not over unrelated windows that are above it;
-        // topmost/popup/tooltip targets require a topmost frame.
-        var root = NativeMethods.GetAncestor(targetHwnd, NativeMethods.GA_ROOT);
-        if (root == IntPtr.Zero)
-            root = targetHwnd;
-        var rootClass = WindowProbe.ClassNameOf(root);
-        var rootEx = (uint)NativeMethods.GetWindowLong32(root, NativeMethods.GWL_EXSTYLE);
-        var topmost = (rootEx & NativeMethods.WS_EX_TOPMOST) != 0 ||
-                      rootClass.Equals("#32768", StringComparison.OrdinalIgnoreCase) ||
-                      rootClass.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase);
-        IntPtr insertAfter;
-        if (topmost)
-        {
-            insertAfter = NativeMethods.HWND_TOPMOST;
-        }
-        else
-        {
-            // Directly above the target root: visible over the target,
-            // but below windows that are above the root in Z order.
-            // (GW_HWNDPREV is the window BELOW root — using it hid the frame.)
-            insertAfter = root;
-        }
-        var reordered = NativeMethods.SetWindowPos(_frame, insertAfter, 0, 0, 0, 0,
+        // Highlight is always on top of the whole stack: the frame is
+        // topmost, above the target root and its children alike.
+        var reordered = NativeMethods.SetWindowPos(_frame, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0,
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
         StudioLog.Info($"frame shown kind={kind} target=0x{targetHwnd.ToInt64():X} " +
-                       $"root=0x{root.ToInt64():X} ({rootClass}) insertAfter=0x{insertAfter.ToInt64():X} " +
                        $"reordered={reordered} rect=[{rect.Left},{rect.Top} {rect.Width}x{rect.Height}]");
 
         _frameRect = rect;
