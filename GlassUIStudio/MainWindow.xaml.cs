@@ -1231,13 +1231,32 @@ public sealed partial class MainWindow : Window
 
     // Глаз узла дерева: скрыть элемент из подбора, чтобы проба достала
     // то, что под ним (перекрывающий элемент может блокировать фон/текст).
-    private void TreeEye_Click(object sender, RoutedEventArgs e)
+    private void TreeEye_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is Button { Tag: WindowNode node })
+        if (sender is UIElement element)
         {
-            node.IsHidden = !node.IsHidden;
-            _probe.SetElementHidden(node.Hwnd, node.IsHidden);
+            var point = e.GetCurrentPoint(element);
+            if (!point.Properties.IsLeftButtonPressed && !point.Properties.IsInContact)
+                return;
         }
+        // PointerPressed, а не Click: контейнер TreeViewItem захватывает
+        // указатель для выбора и может съесть Click кнопки в шаблоне.
+        // Узел берём из DataContext (TreeViewNode), Tag — запасной путь.
+        WindowNode? node = null;
+        if (sender is FrameworkElement fe)
+        {
+            if (fe.DataContext is TreeViewNode treeNode)
+                node = treeNode.Content as WindowNode;
+            node ??= fe.Tag as WindowNode;
+        }
+        if (node is null)
+        {
+            StudioLog.Warn("tree eye: node unresolved");
+            return;
+        }
+        node.IsHidden = !node.IsHidden;
+        _probe.SetElementHidden(node.Hwnd, node.IsHidden);
+        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} hidden={node.IsHidden}");
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)

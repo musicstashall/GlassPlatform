@@ -743,6 +743,7 @@ public sealed class ProbeService : IDisposable
                 _hiddenHwnds.Add(hwnd);
             else
                 _hiddenHwnds.Remove(hwnd);
+            StudioLog.Info($"hidden set: hwnd=0x{hwnd.ToInt64():X} hidden={hidden} count={_hiddenHwnds.Count}");
         }
     }
 

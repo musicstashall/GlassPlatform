@@ -252,7 +252,7 @@
                                             <TextBlock Text="{Binding Content.Header}" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Text="{Binding Content.Detail}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <Button Grid.Column="3" Click="TreeEye_Click" Tag="{Binding Content}"
+                                        <Button Grid.Column="3" PointerPressed="TreeEye_PointerPressed" Tag="{Binding Content}"
                                                 Background="Transparent" BorderThickness="0" Padding="6,2"
                                                 MinHeight="0" VerticalAlignment="Center">
                                             <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"
