@@ -556,6 +556,8 @@ public sealed class ProbeService : IDisposable
         var hwnd = candidate != IntPtr.Zero && WindowProbe.MatchesStudioArch(candidate) ? candidate : IntPtr.Zero;
         if (hwnd == IntPtr.Zero)
         {
+            StudioLog.Info($"aim hover none: candidate=0x{candidate.ToInt64():X} " +
+                           $"class={WindowProbe.ClassNameOf(candidate)} at ({cursor.X},{cursor.Y})");
             if (_hover is not null)
             {
                 _hover = null;
