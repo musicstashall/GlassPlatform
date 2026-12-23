@@ -66,8 +66,8 @@ HTML-превью макета — см. этап 0, файл `docs/plans/previe
 
 - `GlassCompat_WinEventProc` не меняется: никаких I/O, чтения файлов и аллокаций на горячем пути.
 - Загрузка происходит в GUI-потоке `DoInitialize`, **до** `LoadLibrary(GlassCore)` и `WndCompat_Initialize`.
-- Бюджет: цель — не более 5 мс на процесс в типовом случае и не более 20 мс при сотне файлов; измеряется счётчиком времени в журнале, порог — критерий приёмки этапа 3. Дорогие операции запрещены: проверка SHA-256, чтение версий файлов, логирование каждого файла, блокировки на время чтения.
-- Способ: сначала перечисляются имена файлов в `Patches` (без `arch`-подпапок); парсится только файл, у которого имя процесса в заголовке совпадает с текущим процессом. Парсер в `GlassShared` должен уметь «быстрое чтение заголовка» (имя процесса без полного разбора правил) — либо парсить весь файл, если измеримо укладывается в бюджет; решение — по результатам замера на этапе 3.
+- Бюджет на процесс: только открытие индекса хоста и копирование своих записей — цель не более 1 мс в типовом случае; замер — критерий приёмки этапа 3. Вопрос «уложится ли разбор сотен файлов в 5/20 мс» снят: процесс файлы не разбирает вообще.
+- Способ: хост один раз разбирает все файлы и строит индекс в общей памяти (см. «Хост против копии» ниже). Процесс в `DoInitialize` открывает индекс, копирует только свои записи и строит снимок. Дорогие операции запрещены на стороне хоста при сборке индекса: проверка SHA-256, чтение версий файлов, логирование каждого файла, блокировки на время чтения.
 - Карта: неизменяемый снимок после загрузки; `WndCompat` и `GlassCore` получают её только через экспорты `GlassCompat_Patch*` (см. раздел 7). Никто сам файлы патчей не читает и за папкой не следит.
 - Временный патч меняет карту через экспорт, который атомарно подменяет снимок (reference-counted swap), а не через перезагрузку папки. Это заменяет и `GlassPatchRegistry::ReloadFromDisk`, и `PatchHooks::RefreshSnapshotIfNeeded`.
 
@@ -133,6 +133,7 @@ HTML-превью макета — см. этап 0, файл `docs/plans/previe
 
 - Роль `Other` (UI: «Другие») — новая. Её окна не подключаются `WndCompat` (нет сабкласса и хоста): только `GlassCore::PatchProvider` по схеме патча. `Other`/`Custom` работают **исключительно на основании патчей** — ни встроенной классификации, ни стандартных путей у них нет.
 - Порядок работы: пользователь сначала пробует стандартные пути отрисовки для неклассифицированного элемента; если ни один путь не дал удовлетворительного результата, устанавливает тип `Other`/`Custom` и задаёт в редакторе нужные перехваты и нужные условия для обработчика.
+- Режим `PopupOnly`: роль `Other` патчами не обрабатывается — только в режиме `Full` патч-сессии применяются к окнам `Other`/`Custom`.
 - Вид для роли `Other` — нейтральный `Custom` (новый `ControlKind::Custom`), не привязанный к имени класса. Никаких видов, названных по классам библиотек.
 - Все остальные роли и виды — только те, что уже есть в `ControlKind` и имеют путь в `WinEventHandler` (аудит таблицы «роль+вид → хост» — первый шаг этапа 1; виды без хоста переводятся в `Custom`/`Other`).
 - `Wtl_PropertyGrid`, `Wtl_InplacePropertyEdit`, `Wtl_InplacePropertyList`, `Wtl_SplitterWindow` удаляются из `GlassPatchKindNames`, `GlassPatchModels.Kinds` и из тестов. Существующий патч для сетки свойств мигрирует: классификация становится `Other`/`Custom`, а рисование — в сессии патча (этап 7).
@@ -303,6 +304,10 @@ GlassCompat (центр патчей — D2, D3)
 - `PatchPaintRuntime` удаляется: его роль — провайдер по сессиям. `GlassPatchPaintRuntimeApplyForHwnd`/`ReleaseForHwnd` удаляются из `GlassCore.def`; `WndCompat` после переподключения просто уведомляет провайдер через `PatchProvider::OnWindowAttached` (экспорт `GlassCore_PatchProvider_OnWindowAttached`), а не включает IAT напрямую.
 - `Root::ApplyPatchHooks` удаляется: корневые окна тоже идут через провайдер по сессиям (сегодня `ApplyPatchHooks` заменяет кеш класса — это и есть «ломка схемы» из пункта 6; после рефакторинга патч — один из провайдеров, а не замена кеша).
 
+- **Хосты и обработчики для `Other`/`Custom`** — по общему паттерну проекта (как `Controls/*Host.cpp` и `Hooks/*Hooks.cpp` для стандартных видов):
+  - `WndCompat`: `Controls/CustomHost.cpp`, `Popup/CustomHost.cpp`, `Root/CustomHost.cpp` — контракт с `GlassCore` для окон `Other`/`Custom` (контролы, popups, контейнеры): подключение окна и уведомление провайдера, без стандартной политики отрисовки.
+  - `GlassCore`: `Hooks/CustomHooks.cpp` — тела обработчиков API для кастомных окон (в стиле `Root_My*`), выбираемые провайдером по сессии и условиям из раздела 6.2.
+
 ### 8.2. ApiProbe: зонд в GlassCore (роли, блокировка, паритет)
 
 - `GlassCore/Include/Hooks/ApiProbe.h`, `GlassCore/src/Hooks/ApiProbe.cpp` — новая галерея Detours на 41 слоте `DebugDetourHooks`. Сам `DebugDetourHooks` **не изменяется** и удаляется сразу, как начнёт функционировать новый зонд (D7). Слоты перестают быть `_DEBUG`-only: маски задаются экспортом, установка — только при явном запросе студии.
@@ -385,7 +390,7 @@ GlassCompat (центр патчей — D2, D3)
 
 ### Этап 4. Провайдер патча и режимы непрозрачности
 
-- `PatchProvider` + `PatchHookTable` + `PatchHookDispatcher` (раздел 8.1); регистрация в `Engine::Startup` до `PaintDispatcher::Startup`; удаление `Root::ApplyPatchHooks` и `PatchPaintRuntime`. Четыре сессии, включая `postpaint`.
+- `PatchProvider` + `PatchHookTable` + `PatchHookDispatcher` (раздел 8.1); регистрация в `Engine::Startup` до `PaintDispatcher::Startup`; удаление `Root::ApplyPatchHooks` и `PatchPaintRuntime`. Четыре сессии, включая `postpaint`. Хосты `CustomHost.cpp` (контролы/popups/контейнеры) и обработчики `CustomHooks.cpp` для `Other`/`Custom`.
 - Текстовые обработчики остаются с альфой по умолчанию; `opaque` — только для кистей и заливки фона (D6, раздел 6.2): `FillRect`/`PatBlt`/`DrawThemeBackground`, заливка через `TextOut`/`ExtTextOut`/`TabbedTextOut` по схеме действий `pass`/`return`/`fill`.
 - Критерий выхода: патч на произвольном классе работает через четыре сессии; стандартные провайдеры и их порядок не изменились (проверка логами включений и ref-count).
 
@@ -416,15 +421,11 @@ GlassCompat (центр патчей — D2, D3)
 
 ## 11. Несогласованные вопросы
 
-D1–D10 согласованы (раздел 3). Остаются только вопросы, которые закрываются измерением или проверкой на этапе, а не решением:
+D1–D10 согласованы (раздел 3). Вопросы 1–4 из предыдущего списка закрыты: (1) бюджет разбора файлов снят — процесс читает только индекс хоста, бюджет на процесс ~1 мс (D2); (2) модуль вызывателя — `HookDispatcher::EnableHook` при `moduleAddress == nullptr` возвращается до кэша, поиск IAT/delayload происходит при первой реальной установке хука, negative cache касается только статически отсутствующих в PE импортов, повторов не требуется; (3) `Other` в `PopupOnly` — патчи не используются (D8); (4) паритет зонда подтверждён, старый зонд удаляется безусловно, новый в `GlassCore` приводится к критериям D7. Остаются только вопросы, которые закрываются измерением или проверкой на этапе, а не решением:
 
 | Вопрос | Где закрывается |
 |---|---|
-| Уложится ли одноразовая загрузка в бюджет 5/20 мс при сотне файлов (D2) | Замер на этапе 3; при превышении — «быстрое чтение заголовка» вместо полного разбора кандидатов |
-| Модуль вызывателя ещё не загружен на старте | Ленивое разрешение дескрипторов при первой сессии; повтор при каждой сессии (без перезагрузки карты) — этап 4 |
-| Роль `Other` в режиме `PopupOnly` | Решение на этапе 1: `Other` — только провайдер отрисовки, без сабкласса; гейт по режиму — как у `fromPreviewPatch` |
 | `stack` в вызывателе | В v2 только `direct`; `stack` — отдельный этап, когда тела начнут читать `_ReturnAddress` |
-| Доказан ли паритет зонда (все 7 критериев D7) | Проверка на этапе 5; `GlassUIStudio.Probe.dll` и `DebugDetourHooks` удаляются только после неё |
 | Какая перерисовка гарантирует трассу для конкретного элемента (D7) | Выбор типа перерисовки в студии; по умолчанию `RedrawWindow`, опционально — скрытие/показ |
 
 ## 12. Перечень файлов (ориентир)
@@ -433,8 +434,8 @@ D1–D10 согласованы (раздел 3). Остаются только 
 |---|---|---|---|
 | `GlassShared` | `GlassPatchApiCatalog.h` | `GlassPatch.h`, `GlassPatch.cpp`, `GlassPatchMatch.h`, `GlassPatchSession.h` | — |
 | `GlassCompat` | — (магазин — внутренний `PatchStore` в `GlassCompat`) | `GlassCompat.def`, `GlassCompat.cpp` (`DoInitialize`), `src/PatchStore.cpp` (внутри `GlassCompat`) | — |
-| `WndCompat` | — | `GlassPatchRegistry.*`, `WindowClassifier.*`, `WinEventHandler.cpp` | наблюдатель папки, `ReloadFromDisk` |
-| `GlassCore` | `Hooks/PatchProvider.h/.cpp`, `Hooks/ApiProbe.h/.cpp` | `Engine.cpp`, `DllMain.cpp` (маркер ProbeOnly), `RootWindowHooks.cpp`, `RootGdiHooks.cpp`, `GlassCore.def` | `PatchHooks.*`, `PatchPaintRuntime.*`, `PaintTrace` (как отдельный механизм), `DebugDetourHooks.*`, `GlassUIStudio.Probe/*` (безусловно, D7) |
+| `WndCompat` | `Controls/CustomHost.cpp`, `Popup/CustomHost.cpp`, `Root/CustomHost.cpp` | `GlassPatchRegistry.*`, `WindowClassifier.*`, `WinEventHandler.cpp` | наблюдатель папки, `ReloadFromDisk` |
+| `GlassCore` | `Hooks/PatchProvider.h/.cpp`, `Hooks/ApiProbe.h/.cpp`, `Hooks/CustomHooks.cpp` | `Engine.cpp`, `DllMain.cpp` (маркер ProbeOnly), `RootWindowHooks.cpp`, `RootGdiHooks.cpp`, `GlassCore.def` | `PatchHooks.*`, `PatchPaintRuntime.*`, `PaintTrace` (как отдельный механизм), `DebugDetourHooks.*`, `GlassUIStudio.Probe/*` (безусловно, D7) |
 | `GlassUIStudio` | `Services/StyleNames.cs`, UI секций | `MainWindow.xaml/.xaml.cs`, `Models/GlassPatchModels.cs`, `Services/PatchStore.cs` | `ProbeTraceClient.cs` (после этапа 5) |
 | Проекты | — | `GlassSetup/tests/glass_patch_contract.py` | `GlassUIStudio.Probe/*` (после этапа 5) |
 | Документация | `docs/plans/patch-conditions-inventory.md` (этап 2) | `GlassUIStudio/README.md`, `ARCHITECTURE.md` | — |
