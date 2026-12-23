@@ -174,9 +174,15 @@
   <!-- SOURCE FILES -->
   <ItemGroup>
     <ClCompile Include="Controls\ButtonHost.cpp" />
-    <ClCompile Include="Controls\CustomHost.cpp" />
-    <ClCompile Include="Popup\CustomHost.cpp" />
-    <ClCompile Include="Root\CustomHost.cpp" />
+    <ClCompile Include="Controls\CustomHost.cpp">
+      <ObjectFileName>$(IntDir)%(RelativeDir)%(Filename).obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Popup\CustomHost.cpp">
+      <ObjectFileName>$(IntDir)%(RelativeDir)%(Filename).obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Root\CustomHost.cpp">
+      <ObjectFileName>$(IntDir)%(RelativeDir)%(Filename).obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="Providers\DirectUIEventProvider.cpp" />
     <ClCompile Include="Controls\DirectUIHost.cpp" />
     <ClCompile Include="Controls\NetUIHost.cpp" />

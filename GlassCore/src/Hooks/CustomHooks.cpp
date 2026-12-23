@@ -97,7 +97,6 @@ namespace GlassCore::CustomHooks
                 }
             }
         }
-    } // namespace
 
     int WINAPI Custom_MyDrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
                                       LPCWSTR pszText, int cchText,
@@ -163,6 +162,7 @@ namespace GlassCore::CustomHooks
         }
         return orig(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
     }
+    } // namespace
 
     bool EnableCustomHook(void* baseAddress, size_t index, bool enable) noexcept
     {
