@@ -50,11 +50,10 @@ assert "GlassPatchProfile" not in models and "GlassPatchProfile" not in codec
 assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
-assert 'architecture mismatch' in trace_client and 'GlassUIStudio.Probe' in trace_client
-# Probe artifact: one name for both architectures (separate output folders).
-probe_vcxproj = (root / "GlassUIStudio.Probe/GlassUIStudio.Probe.vcxproj").read_text(encoding="utf-8")
-assert "<TargetName>GlassUIStudio.Probe</TargetName>" in probe_vcxproj
-assert "GlassUIStudio.Probe.{arch}.dll" not in trace_client and "Probe.$(ProbeArchDir)" not in probe_vcxproj
+assert 'architecture mismatch' in trace_client
+# Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
+assert not (root / "GlassUIStudio.Probe").exists()
+assert "GlassCore_ProbeOnlyInit" in trace_client and "ProbeOnly" in trace_client
 assert classifier.index("GlassPatchRegistry::TryClassify") < classifier.index("IsAtlWtlNoiseOrUnknown(cls)")
 # Этап 4: ApplyPatchHooks/PatchPaintRuntime удалены — сессионный провайдер.
 assert "ApplyPatchHooks" not in root_hooks and "PatchPaintRuntime" not in root_hooks
@@ -76,8 +75,8 @@ for _host in ["WndCompat/Controls/CustomHost.cpp", "WndCompat/Popup/CustomHost.c
 assert "GetActiveMode(hWnd, OHK_FILLRECT" in root_gdi and "GetActiveBackgroundMode" in root_gdi
 assert "uxtheme!DrawThemeBackground" in catalog_h and "uxtheme!DrawThemeTextEx" in catalog_h
 assert "uxtheme!DrawThemeTextEx" in models and "OHK_DELPHI_DRAWTHEMETEXTEX" in _hook_table
-assert "DrawThemeTextEx" in (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-_probe_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
+_probe_src = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "DrawThemeTextEx" in _probe_src and "TabbedTextOutA" in _probe_src
 _paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 # Stage 0 (dump 95008): detour typedefs only via decltype(&::Api). Hand-written
 # signatures were wrong twice: DrawThemeTextEx is 9 params HTHEME-first with a
@@ -87,11 +86,11 @@ assert "decltype(&::DrawThemeTextEx)" in _probe_src and "decltype(&::DrawThemeBa
 assert "decltype(&::DrawThemeTextEx)" in _paint_trace_src and "decltype(&::StretchDIBits)" in _paint_trace_src
 assert _probe_src.count("decltype(&::") >= 15
 assert _paint_trace_src.count("decltype(&::") >= 21
-assert "HRESULT(WINAPI*)" not in _probe_src and "(WINAPI*)" not in _probe_src
-assert "(WINAPI*)" not in _paint_trace_src
+assert "DetourTransactionAbort" in _probe_src and "DetourTransactionCommit" in _probe_src
 assert "PfnStretchDIBits = int" not in _paint_trace_src and "PfnDrawThemeTextEx = HRESULT" not in _paint_trace_src
 # All process threads updated inside the transaction + abort on partial failure.
-assert "DetourUpdateThread" in _probe_src and "DetourTransactionAbort" in _probe_src
+assert "GlassCore_ProbeOnlyInit" in (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
+assert "GlassCore.ProbeOnly" in (root / "GlassCore/dllmain.cpp").read_text(encoding="utf-8")
 assert "DetourUpdateThread" in _paint_trace_src and "DetourTransactionAbort" in _paint_trace_src
 assert "UpdateAllThreads" in _probe_src and "UpdateAllThreads" in _paint_trace_src
 assert "glasspatch-catalog/1" in catalog and "SHA-256" in catalog and "CatalogUrl" in catalog
@@ -473,28 +472,23 @@ assert draw["conditions"]["opaqueFill"] == "highlight"
 ref_catalog = json.loads((root / "Resources/Patches/catalog.json").read_text(encoding="utf-8"))
 assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 
-# Дамп 86976: Probe поверх GlassCore PaintTrace (две копии Detours в цепочке
-# одного вызова) портит аргументы -> AV в оригинале. Взаимное исключение жёсткое.
-_agent_src = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert 'GetModuleHandleW(L"GlassCore.dll")' in _agent_src
-assert "double-detour" in _agent_src
-# Файловый журнал агента отменён владельцем: диагностики в файлах нет.
-assert "AgentLog" not in _agent_src
+# Этап 5: старый агент удалён. Взаимное исключение зонда и платформы —
+# структурное: probe-only (без Engine) или сессионная трасса; ApiProbe
+# блокирует патчевые IAT-хуки PatchProvider на время зонда.
+_agent_src = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "GlassCore.ProbeOnly" in (root / "GlassCore/dllmain.cpp").read_text(encoding="utf-8")
+assert "ApiProbe::IsActive" in (root / "GlassCore/src/Hooks/PatchProvider.cpp").read_text(encoding="utf-8")
 assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
-# Лог 80740: агент вис на detach при quit (потоки подвешены в транзакции) и
-# трасса вернулась пустой. Дренаж до detach + счётчики тел/фильтра в агенте.
-assert "g_detaching" in _agent_src and "ДО detach" in _agent_src
-# Счётчики тел/записи удалены вместе с файловым журналом агента.
-assert "g_cntHookBodies" not in _agent_src and "g_cntRecordPass" not in _agent_src
-assert "GlassUIStudio.Probe.dll" in _paint_trace_src and "attach refused (double-detour)" in _paint_trace_src
+# ApiProbe: остановка — детуры снимаются транзакцией с UpdateAllThreads,
+# как в PaintTrace (лог 87180).
+assert "g_updThreadHandles" in _agent_src and "CloseUpdatedThreadHandles" in _agent_src
 
 # Лог 87180 (bodies=0, CPU 0%): Detours 4.0.1 хранит HANDLE из
 # DetourUpdateThread verbatim и резюмирует по нему в Commit. Закрытие хэндла
 # между Update и Commit оставляло все потоки цели подвешенными навсегда.
-for _src, _name in [(_agent_src, "agent"), (_paint_trace_src, "painttrace")]:
+for _src, _name in [(_agent_src, "apiprobe"), (_paint_trace_src, "painttrace")]:
     assert "g_updThreadHandles" in _src and "CloseUpdatedThreadHandles" in _src, _name
-assert "CloseHandle(thread)" not in _agent_src.split("bool UpdateAllThreads")[1].split("bool InstallHooks")[0]
 
 # Stage 2: единый finder control-окна (HWND_MESSAGE; EnumWindows его не видит —
 # прежний поиск в ProcessStateQuery всегда возвращал «не подключено»).
@@ -590,9 +584,8 @@ assert 'new("gdi32!TextOutW"' in catalog_cs and 'new("msimg32!GradientFill"' in 
 assert "Wtl_PropertyGrid" not in catalog_cs
 assert "callerModuleBase" in session_h and "callerModuleBase" in paint_trace
 assert "CanSelect" in main_cs  # без настоящего вызывателя строку в правило нельзя
-probe = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert "CallerModuleName(returnAddress)" in probe
-assert probe.count(", _ReturnAddress()") >= 11  # адрес берёт каждый хук
+probe = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert probe.count("_ReturnAddress()") >= 11  # адрес берёт каждый детур
 # Общий матчер GlassShared принят обоими модулями.
 assert "GlassPatchWindowMatches" in registry and "GlassPatchWindowMatches" in patch_hooks
 assert "GlassPatchRuleScore" in registry and "GlassPatchRuleScore" in patch_hooks
@@ -611,9 +604,9 @@ assert "BuildAncestorChain" in main_cs and "Task.Run(() => WindowProbe.BuildTree
 window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MenuOwnerOf" in window_probe and "hwndMenuOwner" in window_probe
 assert "RDW_ERASE" in window_probe and "RDW_NOERASE" not in window_probe
-assert "RDW_ERASE | RDW_FRAME" in probe and "RDW_NOERASE" not in probe
+assert "RDW_ERASE" in window_probe and "RDW_FRAME" in window_probe and "RDW_NOERASE" not in window_probe
 # Синхронный paint из чужого процесса вешает обе стороны (репорт этапа 4).
-assert "RDW_UPDATENOW" not in window_probe and "RDW_UPDATENOW" not in probe
+assert "RDW_UPDATENOW" not in window_probe
 paint_trace = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encoding="utf-8")
 assert "DebugLog(" not in paint_trace.split("void Record(")[1].split("void RecordForDc")[0]
 
@@ -640,8 +633,9 @@ assert "bool active" not in cg_reentry and "ownerThreadId" in cg_reentry
 crashguard = (root / "GlassCompat/src/CrashGuard.cpp").read_text(encoding="utf-8")
 assert "static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};" in crashguard
 assert crashguard.count("entered = g_crashGuardReentry.TryEnter()") == 2
-assert "FreeLibraryAndExitThread" in probe and "ShutdownAgent" in probe
-assert probe.count("HookScope hookScope;") == 15  # дренаж перед выгрузкой
+# Этап 5: выгрузки зонда нет — GlassCore остаётся загружен, детуры снимает
+# GlassCore_ProbeStop (ApiProbe::Stop) до следующего старта платформы.
+assert "GlassCore_ProbeStop" in trace_client and "void Stop() noexcept" in (root / "GlassCore/Include/Hooks/ApiProbe.h").read_text(encoding="utf-8")
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.
@@ -698,9 +692,9 @@ assert "_previewSucceeded" in main_cs and "IsPrimaryButtonEnabled" in main_cs
 assert "Verify_Title" in main_cs
 
 # --- Студийное зеркало стадий платформы (карточка трассы) -------------------
-# Файловый журнал агента отменён: Probe не пишет .log никуда.
-probe_cpp = (root / "GlassUIStudio.Probe/ProbeAgent.cpp").read_text(encoding="utf-8")
-assert "AgentLog" not in probe_cpp and ".log" not in probe_cpp
+# ApiProbe пишет только в кольцо GlassPatchSession, без файлового журнала.
+probe_cpp = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
+assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
 assert "IsSessionHeader" in main_cs and "BuildTraceList" in main_cs
 assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs

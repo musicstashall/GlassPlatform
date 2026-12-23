@@ -262,6 +262,7 @@
     <ClCompile Include="src\Hooks\PatchHookDispatcher.cpp" />
     <ClCompile Include="src\Hooks\PatchProvider.cpp" />
     <ClCompile Include="src\Hooks\CustomHooks.cpp" />
+    <ClCompile Include="src\Hooks\ApiProbe.cpp" />
     <ClCompile Include="src\Hooks\PaintTrace.cpp" />
     <ClCompile Include="src\Subsystems\GdiHookUtils.cpp" />
     <ClCompile Include="src\Subsystems\OpaqueBitmapSource.cpp" />
@@ -304,6 +305,7 @@
     <ClInclude Include="Include\Hooks\PatchHookDispatcher.h" />
     <ClInclude Include="Include\Hooks\PatchProvider.h" />
     <ClInclude Include="Include\Hooks\CustomHooks.h" />
+    <ClInclude Include="Include\Hooks\ApiProbe.h" />
     <ClInclude Include="Include\Hooks\PaintTrace.h" />
     <ClInclude Include="Include\Hooks\TaskbarHooks.h" />
     <ClInclude Include="Include\Subsystems\GdiHookUtils.h" />

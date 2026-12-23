@@ -1,0 +1,846 @@
+#include "CorePch.h"
+
+#include <Hooks/ApiProbe.h>
+
+#include <GlassPatchSession.h>
+#include <GlassControlKind.h>
+
+#include <detours.h>
+#include <intrin.h>
+#include <tlhelp32.h>
+
+#include <DebugLog.h>
+
+// ApiProbe (этап 5, D7): зонд в GlassCore. Detours на всех 41 слотах
+// DebugDetourHooks (паритет) + собственные детуры-отслеживатели сессий
+// (BeginPaint/EndPaint/GetDC/GetDCEx/ReleaseDC/CreateCompatibleDC/DeleteDC).
+// DebugDetourHooks не изменяется. Запись — в кольцо GlassPatchSession
+// (тот же формат, что PaintTrace), фильтрация по targetHwnd/потоку.
+// Работает и при незапущенной платформе (GlassCore_ProbeOnlyInit): только
+// ApiProbe, без Hooks::Install, провайдеров и реестра тем.
+namespace GlassCore::ApiProbe
+{
+    namespace
+    {
+        using namespace GlassShared;
+
+        GlassPatchSession* g_view = nullptr;
+        HANDLE g_mapping = nullptr;
+        volatile LONG g_installed = 0;
+
+        bool OpenViewIfNeeded() noexcept
+        {
+            if (g_view)
+                return g_view->version == kGlassPatchSessionVersion;
+            wchar_t name[96]{};
+            wsprintfW(name, L"%s%u", kGlassPatchSessionSectionPrefix, GetCurrentProcessId());
+            HANDLE mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+            if (!mapping)
+                return false;
+            auto* view = static_cast<GlassPatchSession*>(
+                MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(GlassPatchSession)));
+            if (!view || view->version != kGlassPatchSessionVersion)
+            {
+                if (view)
+                    UnmapViewOfFile(view);
+                CloseHandle(mapping);
+                return false;
+            }
+            g_mapping = mapping;
+            g_view = view;
+            return true;
+        }
+
+        thread_local bool g_inRecord = false;
+        thread_local DWORD g_sessionSeq = 0;
+
+        enum class SessionKind : DWORD { Paint, GetDC, CompatDC };
+
+        struct SessionEntry
+        {
+            SessionKind kind = SessionKind::Paint;
+            HDC hdc = nullptr;
+            HWND hwnd = nullptr;
+        };
+        thread_local SessionEntry g_stack[64] = {};
+        thread_local int g_stackCount = 0;
+
+        void PushSession(SessionKind kind, HDC hdc, HWND hwnd) noexcept
+        {
+            if (!hdc || !hwnd || g_stackCount >= 64)
+                return;
+            g_stack[g_stackCount++] = { kind, hdc, hwnd };
+            ++g_sessionSeq;
+        }
+
+        void PopSession(HDC hdc) noexcept
+        {
+            for (int i = g_stackCount - 1; i >= 0; --i)
+            {
+                if (g_stack[i].hdc == hdc)
+                {
+                    for (int j = i + 1; j < g_stackCount; ++j)
+                        g_stack[j - 1] = g_stack[j];
+                    --g_stackCount;
+                    return;
+                }
+            }
+        }
+
+        HWND HwndForDc(HDC hdc) noexcept
+        {
+            for (int i = g_stackCount - 1; i >= 0; --i)
+            {
+                if (g_stack[i].hdc == hdc)
+                    return g_stack[i].hwnd;
+            }
+            return nullptr;
+        }
+
+        HWND TopSessionHwnd() noexcept
+        {
+            return g_stackCount > 0 ? g_stack[g_stackCount - 1].hwnd : nullptr;
+        }
+
+        [[nodiscard]] bool RecordingNow() noexcept
+        {
+            return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
+        }
+
+        DWORD SolidBrushColor(HBRUSH brush) noexcept
+        {
+            LOGBRUSH lb{};
+            return brush && GetObjectW(brush, sizeof(lb), &lb) && lb.lbStyle == BS_SOLID
+                       ? static_cast<DWORD>(lb.lbColor)
+                       : 0;
+        }
+
+        void Record(DWORD apiId, HWND hwnd, const RECT* rect = nullptr, DWORD color = 0,
+                    LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr) noexcept
+        {
+            if (g_inRecord || !hwnd || !RecordingNow())
+                return;
+            GlassPatchSession* view = g_view;
+            if (reinterpret_cast<UINT_PTR>(hwnd) != static_cast<UINT_PTR>(view->targetHwnd))
+                return;
+            DWORD ownerThread = 0;
+            GetWindowThreadProcessId(hwnd, &ownerThread);
+            if (ownerThread != GetCurrentThreadId())
+                return;
+            g_inRecord = true;
+            const DWORD index = static_cast<DWORD>(InterlockedExchangeAdd(
+                reinterpret_cast<volatile LONG*>(&view->traceHead), 1) %
+                static_cast<LONG>(kGlassPatchSessionTraceCapacity));
+            GlassPatchSessionTraceEntry& entry = view->trace[index];
+            entry.apiId = apiId;
+            entry.threadId = GetCurrentThreadId();
+            entry.hwnd = reinterpret_cast<UINT64>(hwnd);
+            entry.tick64 = GetTickCount64();
+            if (rect)
+            {
+                entry.rectLeft = rect->left;
+                entry.rectTop = rect->top;
+                entry.rectRight = rect->right;
+                entry.rectBottom = rect->bottom;
+            }
+            entry.color = color;
+            entry.themePart = themePart;
+            entry.themeState = themeState;
+            entry.callerModuleBase = 0;
+            entry.reserved0 = 0;
+            if (returnAddress)
+            {
+                HMODULE mod = nullptr;
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<LPCWSTR>(returnAddress), &mod))
+                {
+                    entry.callerModuleBase = reinterpret_cast<UINT64>(mod);
+                    entry.reserved0 = static_cast<DWORD>(
+                        reinterpret_cast<UINT_PTR>(returnAddress) - reinterpret_cast<UINT_PTR>(mod));
+                }
+            }
+            entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
+                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
+            (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
+            g_inRecord = false;
+        }
+
+        void RecordForDc(DWORD apiId, HDC hdc, const RECT* rect = nullptr, DWORD color = 0,
+                         LONG themePart = 0, LONG themeState = 0) noexcept
+        {
+            if (!RecordingNow())
+                return;
+            HWND hwnd = HwndForDc(hdc);
+            if (!hwnd)
+                hwnd = WindowFromDC(hdc);
+            if (hwnd)
+                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress());
+        }
+
+
+        // ── Оригиналы: только decltype(&::Api) ────────────────────────────
+        decltype(&::BeginPaint) g_origBeginPaint = ::BeginPaint;
+        decltype(&::EndPaint) g_origEndPaint = ::EndPaint;
+        decltype(&::GetDC) g_origGetDC = ::GetDC;
+        decltype(&::GetDCEx) g_origGetDCEx = ::GetDCEx;
+        decltype(&::ReleaseDC) g_origReleaseDC = ::ReleaseDC;
+        decltype(&::CreateCompatibleDC) g_origCreateCompatibleDC = ::CreateCompatibleDC;
+        decltype(&::DeleteDC) g_origDeleteDC = ::DeleteDC;
+
+        decltype(&::DrawThemeBackground) g_origDrawThemeBackground = ::DrawThemeBackground;
+        decltype(&::DrawThemeBackgroundEx) g_origDrawThemeBackgroundEx = ::DrawThemeBackgroundEx;
+        decltype(&::DrawThemeText) g_origDrawThemeText = ::DrawThemeText;
+        decltype(&::DrawThemeTextEx) g_origDrawThemeTextEx = ::DrawThemeTextEx;
+        decltype(&::DrawTextW) g_origDrawTextW = ::DrawTextW;
+        decltype(&::DrawTextA) g_origDrawTextA = ::DrawTextA;
+        decltype(&::DrawTextExW) g_origDrawTextExW = ::DrawTextExW;
+        decltype(&::DrawTextExA) g_origDrawTextExA = ::DrawTextExA;
+        decltype(&::ExtTextOutW) g_origExtTextOutW = ::ExtTextOutW;
+        decltype(&::ExtTextOutA) g_origExtTextOutA = ::ExtTextOutA;
+        decltype(&::TextOutW) g_origTextOutW = ::TextOutW;
+        decltype(&::TextOutA) g_origTextOutA = ::TextOutA;
+        decltype(&::TabbedTextOutW) g_origTabbedTextOutW = ::TabbedTextOutW;
+        decltype(&::TabbedTextOutA) g_origTabbedTextOutA = ::TabbedTextOutA;
+        decltype(&::BitBlt) g_origBitBlt = ::BitBlt;
+        decltype(&::PatBlt) g_origPatBlt = ::PatBlt;
+        decltype(&::FillRect) g_origFillRect = ::FillRect;
+        decltype(&::Rectangle) g_origRectangle = ::Rectangle;
+        decltype(&::StretchBlt) g_origStretchBlt = ::StretchBlt;
+        decltype(&::SetBkColor) g_origSetBkColor = ::SetBkColor;
+        decltype(&::SetDCBrushColor) g_origSetDCBrushColor = ::SetDCBrushColor;
+        decltype(&::CreateSolidBrush) g_origCreateSolidBrush = ::CreateSolidBrush;
+        decltype(&::GetSysColorBrush) g_origGetSysColorBrush = ::GetSysColorBrush;
+        decltype(&::GetStockObject) g_origGetStockObject = ::GetStockObject;
+        decltype(&::GetSysColor) g_origGetSysColor = ::GetSysColor;
+        decltype(&::SetDIBits) g_origSetDIBits = ::SetDIBits;
+        decltype(&::AnimateWindow) g_origAnimateWindow = ::AnimateWindow;
+        decltype(&::BeginBufferedPaint) g_origBeginBufferedPaint = ::BeginBufferedPaint;
+        decltype(&::EndBufferedPaint) g_origEndBufferedPaint = ::EndBufferedPaint;
+        decltype(&::BufferedPaintClear) g_origBufferedPaintClear = ::BufferedPaintClear;
+        decltype(&::BufferedPaintSetAlpha) g_origBufferedPaintSetAlpha = ::BufferedPaintSetAlpha;
+        decltype(&::DwmExtendFrameIntoClientArea) g_origDwmExtendFrameIntoClientArea = ::DwmExtendFrameIntoClientArea;
+        decltype(&::DwmSetWindowAttribute) g_origDwmSetWindowAttribute = ::DwmSetWindowAttribute;
+        decltype(&::DwmEnableBlurBehindWindow) g_origDwmEnableBlurBehindWindow = ::DwmEnableBlurBehindWindow;
+        decltype(&::SetWindowCompositionAttribute) g_origSetWindowCompositionAttribute = ::SetWindowCompositionAttribute;
+        decltype(&::GradientFill) g_origGradientFill = ::GradientFill;
+
+        // Ordinal-only (не импортируются линкером): резолв в Start().
+        using DrawTextWithGlow_t = HRESULT(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT,
+                                                    UINT, UINT, UINT, UINT, BOOL,
+                                                    DTT_CALLBACK_PROC, LPARAM);
+        using SetSystemVisualStyle_t = HRESULT(WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR, int);
+        using DuiPaintBackground_t = void(*)(void*, HDC, void*, const RECT*, const RECT*,
+                                             const RECT*, const RECT*);
+        DrawTextWithGlow_t g_origDrawTextWithGlow = nullptr;
+        SetSystemVisualStyle_t g_origSetSystemVisualStyle = nullptr;
+        DuiPaintBackground_t g_origDuiPaintBackground = nullptr;
+
+        // ── Сессии ─────────────────────────────────────────────────────────
+        int WINAPI Probe_BeginPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
+        {
+            HDC hdc = g_origBeginPaint(hWnd, lpPaint);
+            if (hdc)
+            {
+                PushSession(SessionKind::Paint, hdc, hWnd);
+                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress());
+            }
+            return reinterpret_cast<int>(hdc);
+        }
+
+        int WINAPI Probe_EndPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
+        {
+            int r = g_origEndPaint(hWnd, lpPaint);
+            if (lpPaint && lpPaint->hdc)
+                PopSession(lpPaint->hdc);
+            Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            return r;
+        }
+
+        HDC WINAPI Probe_GetDC(HWND hWnd)
+        {
+            HDC hdc = g_origGetDC(hWnd);
+            if (hdc)
+            {
+                PushSession(SessionKind::GetDC, hdc, hWnd);
+                Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            }
+            return hdc;
+        }
+
+        HDC WINAPI Probe_GetDCEx(HWND hWnd, HRGN hrgnClip, DWORD flags)
+        {
+            HDC hdc = g_origGetDCEx(hWnd, hrgnClip, flags);
+            if (hdc)
+            {
+                PushSession(SessionKind::GetDC, hdc, hWnd);
+                Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            }
+            return hdc;
+        }
+
+        int WINAPI Probe_ReleaseDC(HWND hWnd, HDC hDC)
+        {
+            int r = g_origReleaseDC(hWnd, hDC);
+            PopSession(hDC);
+            Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            return r;
+        }
+
+        HDC WINAPI Probe_CreateCompatibleDC(HDC hdc)
+        {
+            HDC out = g_origCreateCompatibleDC(hdc);
+            if (out)
+            {
+                HWND host = TopSessionHwnd();
+                if (!host && hdc)
+                    host = WindowFromDC(hdc);
+                if (host)
+                    PushSession(SessionKind::CompatDC, out, host);
+                Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress());
+            }
+            return out;
+        }
+
+        BOOL WINAPI Probe_DeleteDC(HDC hDC)
+        {
+            BOOL r = g_origDeleteDC(hDC);
+            PopSession(hDC);
+            return r;
+        }
+
+        // ── Тема и текст ────────────────────────────────────────────────────
+        HRESULT WINAPI Probe_DrawThemeBackground(HTHEME hTheme, HDC hdc, int iPartId,
+                                                 int iStateId, const RECT* prc,
+                                                 const DTBGOPTS* pdtbo)
+        {
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, prc, 0, iPartId, iStateId);
+            return g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
+        }
+
+        HRESULT WINAPI Probe_DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
+                                                   int iStateId, const RECT* prc,
+                                                   const DTBGOPTS* pdtbo, const DTBGCO* pdtbco,
+                                                   const RECT* prcClip)
+        {
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, prc, 0, iPartId, iStateId);
+            return g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo, pdtbco, prcClip);
+        }
+
+        HRESULT WINAPI Probe_DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+                                           const RECT* prc, LPCWSTR pszText, int cchText,
+                                           DWORD iTextFlags, const RECT* prcText)
+        {
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText ? prcText : prc, 0, iPartId, iStateId);
+            return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, prc, pszText, cchText, iTextFlags, prcText);
+        }
+
+        HRESULT WINAPI Probe_DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+                                            const RECT* prc, LPCWSTR pszText, int cchText,
+                                            DWORD iTextFlags, const RECT* prcText)
+        {
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText ? prcText : prc, 0, iPartId, iStateId);
+            return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, prc, pszText, cchText, iTextFlags, prcText);
+        }
+
+        int WINAPI Probe_DrawTextW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
+        {
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, lprc, 0, static_cast<LONG>(uFormat));
+            return g_origDrawTextW(hdc, lpchText, nCount, lprc, uFormat);
+        }
+
+        int WINAPI Probe_DrawTextA(HDC hdc, LPCSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
+        {
+            RecordForDc(GlassPatchTraceDrawTextA, hdc, lprc, 0, static_cast<LONG>(uFormat));
+            return g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
+        }
+
+        int WINAPI Probe_DrawTextExW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc,
+                                     UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
+        {
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, lprc, 0, static_cast<LONG>(uFormat));
+            return g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+        }
+
+        int WINAPI Probe_DrawTextExA(HDC hdc, LPCSTR lpchText, int nCount, LPRECT lprc,
+                                     UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
+        {
+            RecordForDc(GlassPatchTraceDrawTextExA, hdc, lprc, 0, static_cast<LONG>(uFormat));
+            return g_origDrawTextExA(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+        }
+
+        BOOL WINAPI Probe_ExtTextOutW(HDC hdc, int x, int y, UINT fuOptions, const RECT* lprc,
+                                      LPCWSTR lpString, UINT cchString, const INT* lpDx)
+        {
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, lprc, 0, static_cast<LONG>(fuOptions));
+            return g_origExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+        }
+
+        BOOL WINAPI Probe_ExtTextOutA(HDC hdc, int x, int y, UINT fuOptions, const RECT* lprc,
+                                      LPCSTR lpString, UINT cchString, const INT* lpDx)
+        {
+            RecordForDc(GlassPatchTraceExtTextOutA, hdc, lprc, 0, static_cast<LONG>(fuOptions));
+            return g_origExtTextOutA(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+        }
+
+        int WINAPI Probe_TextOutW(HDC hdc, int x, int y, LPCWSTR lpString, int cchString)
+        {
+            RecordForDc(GlassPatchTraceTextOutW, hdc);
+            return g_origTextOutW(hdc, x, y, lpString, cchString);
+        }
+
+        int WINAPI Probe_TextOutA(HDC hdc, int x, int y, LPCSTR lpString, int cchString)
+        {
+            RecordForDc(GlassPatchTraceTextOutA, hdc);
+            return g_origTextOutA(hdc, x, y, lpString, cchString);
+        }
+
+        int WINAPI Probe_TabbedTextOutW(HDC hdc, int lX, int lY, LPCWSTR lpString, int cchString,
+                                        int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
+        {
+            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc);
+            return g_origTabbedTextOutW(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+        }
+
+        int WINAPI Probe_TabbedTextOutA(HDC hdc, int lX, int lY, LPCSTR lpString, int cchString,
+                                        int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
+        {
+            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc);
+            return g_origTabbedTextOutA(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+        }
+
+        HRESULT WINAPI Probe_DrawTextWithGlow(HDC hdc, LPCWSTR pszText, int cchText, LPRECT prc,
+                                              UINT format, UINT textColor, UINT glowColor,
+                                              UINT glowRadius, UINT glowIntensity,
+                                              BOOL bPreMultiply, DTT_CALLBACK_PROC pfn,
+                                              LPARAM lParam)
+        {
+            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, prc, textColor, static_cast<LONG>(format));
+            return g_origDrawTextWithGlow(hdc, pszText, cchText, prc, format, textColor,
+                                         glowColor, glowRadius, glowIntensity, bPreMultiply, pfn, lParam);
+        }
+
+        void Probe_DuiPaintBackground(void* pThis, HDC hdc, void* pValue, const RECT* r1,
+                                      const RECT* r2, const RECT* r3, const RECT* r4)
+        {
+            RecordForDc(GlassPatchTracePaintBackground, hdc, r1);
+            g_origDuiPaintBackground(pThis, hdc, pValue, r1, r2, r3, r4);
+        }
+
+        // ── GDI / заливки ──────────────────────────────────────────────────
+        BOOL WINAPI Probe_BitBlt(HDC hdc, int x, int y, int cx, int cy, HDC hdcSrc,
+                                 int xSrc, int ySrc, DWORD rop)
+        {
+            RECT r{ x, y, x + cx, y + cy };
+            RecordForDc(GlassPatchTraceBitBlt, hdc, &r, rop);
+            return g_origBitBlt(hdc, x, y, cx, cy, hdcSrc, xSrc, ySrc, rop);
+        }
+
+        BOOL WINAPI Probe_PatBlt(HDC hdc, int x, int y, int cx, int cy, DWORD rop)
+        {
+            RECT r{ x, y, x + cx, y + cy };
+            RecordForDc(GlassPatchTracePatBlt, hdc, &r, rop);
+            return g_origPatBlt(hdc, x, y, cx, cy, rop);
+        }
+
+        BOOL WINAPI Probe_FillRect(HDC hdc, const RECT* lprc, HBRUSH hbr)
+        {
+            RecordForDc(GlassPatchTraceFillRect, hdc, lprc, SolidBrushColor(hbr));
+            return g_origFillRect(hdc, lprc, hbr);
+        }
+
+        BOOL WINAPI Probe_Rectangle(HDC hdc, int l, int t, int r, int b)
+        {
+            RECT rect{ l, t, r, b };
+            RecordForDc(GlassPatchTraceRectangle, hdc, &rect);
+            return g_origRectangle(hdc, l, t, r, b);
+        }
+
+        BOOL WINAPI Probe_StretchBlt(HDC hdc, int xDest, int yDest, int cxDest, int cyDest,
+                                     HDC hdcSrc, int xSrc, int ySrc, int cxSrc, int cySrc,
+                                     DWORD rop)
+        {
+            RECT r{ xDest, yDest, xDest + cxDest, yDest + cyDest };
+            RecordForDc(GlassPatchTraceStretchBlt, hdc, &r, rop);
+            return g_origStretchBlt(hdc, xDest, yDest, cxDest, cyDest, hdcSrc, xSrc, ySrc, cxSrc, cySrc, rop);
+        }
+
+        COLORREF WINAPI Probe_SetBkColor(HDC hdc, COLORREF crColor)
+        {
+            RecordForDc(GlassPatchTraceSetBkColor, hdc, nullptr, crColor);
+            return g_origSetBkColor(hdc, crColor);
+        }
+
+        COLORREF WINAPI Probe_SetDCBrushColor(HDC hdc, COLORREF color)
+        {
+            RecordForDc(GlassPatchTraceSetDCBrushColor, hdc, nullptr, color);
+            return g_origSetDCBrushColor(hdc, color);
+        }
+
+        HBRUSH WINAPI Probe_CreateSolidBrush(COLORREF crColor)
+        {
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceCreateSolidBrush, host, nullptr, crColor, 0, 0, _ReturnAddress());
+            return g_origCreateSolidBrush(crColor);
+        }
+
+        HBRUSH WINAPI Probe_GetSysColorBrush(int nIndex)
+        {
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceGetSysColorBrush, host, nullptr, 0, nIndex, 0, _ReturnAddress());
+            return g_origGetSysColorBrush(nIndex);
+        }
+
+        HGDIOBJ WINAPI Probe_GetStockObject(int fnObject)
+        {
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceGetStockObject, host, nullptr, 0, fnObject, 0, _ReturnAddress());
+            return g_origGetStockObject(fnObject);
+        }
+
+        COLORREF WINAPI Probe_GetSysColor(int nIndex)
+        {
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceGetSysColor, host, nullptr, 0, nIndex, 0, _ReturnAddress());
+            return g_origGetSysColor(nIndex);
+        }
+
+        int WINAPI Probe_SetDIBits(HDC hdc, HBITMAP hbm, UINT uStartIndex, UINT cDIBits,
+                                   const VOID* lpBits, const BITMAPINFO* lpbmi, UINT fuUsage)
+        {
+            RecordForDc(GlassPatchTraceSetDIBits, hdc);
+            return g_origSetDIBits(hdc, hbm, uStartIndex, cDIBits, lpBits, lpbmi, fuUsage);
+        }
+
+        BOOL WINAPI Probe_GradientFill(HDC hdc, TRIVERTEX* pVertex, ULONG nVertex,
+                                       const GRADIENT_RECT* pRect, ULONG nRect,
+                                       ULONG dwMode)
+        {
+            RecordForDc(GlassPatchTraceGradientFill, hdc, nRect > 0 ? &pRect->Rect : nullptr);
+            return g_origGradientFill(hdc, pVertex, nVertex, pRect, nRect, dwMode);
+        }
+
+        // ── Окно / DWM / buffered paint ────────────────────────────────────
+        BOOL WINAPI Probe_AnimateWindow(HWND hWnd, DWORD dwTime, DWORD dwFlags)
+        {
+            Record(GlassPatchTraceAnimateWindow, hWnd, nullptr, 0, static_cast<LONG>(dwFlags), 0, _ReturnAddress());
+            return g_origAnimateWindow(hWnd, dwTime, dwFlags);
+        }
+
+        LONG WINAPI Probe_SetClassLongPtrW(HWND hWnd, int nIndex, LONG_PTR dwNewLong)
+        {
+            Record(GlassPatchTraceSetClassLongPtrW, hWnd, nullptr, 0, nIndex, 0, _ReturnAddress());
+            return g_origSetClassLongPtrW(hWnd, nIndex, dwNewLong);
+        }
+
+        HRESULT WINAPI Probe_DwmExtendFrameIntoClientArea(HWND hWnd, const MARGINS* pMarInset)
+        {
+            Record(GlassPatchTraceDwmExtendFrameIntoClientArea, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            return g_origDwmExtendFrameIntoClientArea(hWnd, pMarInset);
+        }
+
+        HRESULT WINAPI Probe_DwmSetWindowAttribute(HWND hWnd, DWORD dwAttribute,
+                                                   LPCVOID pvAttribute, DWORD cbAttribute)
+        {
+            Record(GlassPatchTraceDwmSetWindowAttribute, hWnd, nullptr, 0,
+                   static_cast<LONG>(dwAttribute), 0, _ReturnAddress());
+            return g_origDwmSetWindowAttribute(hWnd, dwAttribute, pvAttribute, cbAttribute);
+        }
+
+        HRESULT WINAPI Probe_DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND* pBlurBehind)
+        {
+            Record(GlassPatchTraceDwmEnableBlurBehindWindow, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            return g_origDwmEnableBlurBehindWindow(hWnd, pBlurBehind);
+        }
+
+        BOOL WINAPI Probe_SetWindowCompositionAttribute(HWND hWnd, WINDOWCOMPOSITIONATTRIBDATA* pData)
+        {
+            Record(GlassPatchTraceSetWindowCompositionAttribute, hWnd, nullptr, 0,
+                   pData ? pData->attrib : 0, 0, _ReturnAddress());
+            return g_origSetWindowCompositionAttribute(hWnd, pData);
+        }
+
+        HPAINTBUFFER WINAPI Probe_BeginBufferedPaint(HDC hdcFrom, const RECT* prc,
+                                                    UINT dwClearType,
+                                                    UINT_PTR dwBufferedPaintOptions,
+                                                    HDC* phdc)
+        {
+            RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, prc);
+            return g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, dwBufferedPaintOptions, phdc);
+        }
+
+        BOOL WINAPI Probe_EndBufferedPaint(HPAINTBUFFER hpb)
+        {
+            return g_origEndBufferedPaint(hpb);
+        }
+
+        BOOL WINAPI Probe_BufferedPaintClear(HPAINTBUFFER hpb)
+        {
+            return g_origBufferedPaintClear(hpb);
+        }
+
+        BOOL WINAPI Probe_BufferedPaintSetAlpha(HPAINTBUFFER hpb, BYTE dwAlpha)
+        {
+            return g_origBufferedPaintSetAlpha(hpb, dwAlpha);
+        }
+
+        HRESULT WINAPI Probe_SetSystemVisualStyle(LPCWSTR lpPath, LPCWSTR lpOverridePath,
+                                                  LPCWSTR lpOverrideExeName, int i)
+        {
+            return g_origSetSystemVisualStyle(lpPath, lpOverridePath, lpOverrideExeName, i);
+        }
+
+
+        // ── Потоки цели (как в PaintTrace: DetourUpdateThread до Commit) ────
+        HANDLE g_updThreadHandles[512]{};
+        DWORD g_updThreadCount = 0;
+
+        void CloseUpdatedThreadHandles() noexcept
+        {
+            for (DWORD i = 0; i < g_updThreadCount; ++i)
+                CloseHandle(g_updThreadHandles[i]);
+            g_updThreadCount = 0;
+        }
+
+        bool UpdateAllThreads() noexcept
+        {
+            CloseUpdatedThreadHandles();
+            const DWORD selfId = GetCurrentThreadId();
+            const DWORD selfPid = GetCurrentProcessId();
+            DWORD threadIds[512]{};
+            DWORD count = 0;
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (snap != INVALID_HANDLE_VALUE)
+            {
+                THREADENTRY32 entry{};
+                entry.dwSize = sizeof(entry);
+                if (Thread32First(snap, &entry))
+                {
+                    do
+                    {
+                        if (entry.th32OwnerProcessID == selfPid &&
+                            entry.th32ThreadID != selfId &&
+                            count < static_cast<DWORD>(_countof(threadIds)))
+                        {
+                            threadIds[count++] = entry.th32ThreadID;
+                        }
+                    } while (Thread32Next(snap, &entry));
+                }
+                CloseHandle(snap);
+            }
+            bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
+            for (DWORD i = 0; i < count; ++i)
+            {
+                HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
+                if (!thread)
+                    continue;
+                if (g_updThreadCount < static_cast<DWORD>(_countof(g_updThreadHandles)))
+                    g_updThreadHandles[g_updThreadCount++] = thread;
+                if (DetourUpdateThread(thread) != NO_ERROR)
+                    ok = false;
+            }
+            return ok;
+        }
+
+        // ── Attach / Detach ─────────────────────────────────────────────────
+        template <typename Pfn>
+        bool AttachOne(Pfn& orig, Pfn detour)
+        {
+            return DetourAttach(reinterpret_cast<PVOID*>(&orig),
+                                reinterpret_cast<PVOID>(detour)) == NO_ERROR;
+        }
+
+        bool ResolveOrdinalOnly() noexcept
+        {
+            HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
+            if (uxtheme)
+            {
+                g_origDrawTextWithGlow = reinterpret_cast<DrawTextWithGlow_t>(
+                    GetProcAddress(uxtheme, MAKEINTRESOURCEA(126)));
+                g_origSetSystemVisualStyle = reinterpret_cast<SetSystemVisualStyle_t>(
+                    GetProcAddress(uxtheme, MAKEINTRESOURCEA(65)));
+            }
+            HMODULE dui = GetModuleHandleW(L"dui70.dll");
+            if (dui)
+            {
+                void* p = reinterpret_cast<void*>(GetProcAddress(
+                    dui, "?PaintBackground@Element@DirectUI@@QEAAXPEAUHDC__@@PEAVValue@2@AEBUtagRECT@@222@Z"));
+                g_origDuiPaintBackground = reinterpret_cast<DuiPaintBackground_t>(p);
+            }
+            return g_origDrawTextWithGlow != nullptr;
+        }
+
+        bool InstallAll() noexcept
+        {
+            if (DetourTransactionBegin() != NO_ERROR)
+                return false;
+            if (!UpdateAllThreads())
+            {
+                DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
+                return false;
+            }
+            bool ok = true;
+            ok = AttachOne(g_origBeginPaint, Probe_BeginPaint) && ok;
+            ok = AttachOne(g_origEndPaint, Probe_EndPaint) && ok;
+            ok = AttachOne(g_origGetDC, Probe_GetDC) && ok;
+            ok = AttachOne(g_origGetDCEx, Probe_GetDCEx) && ok;
+            ok = AttachOne(g_origReleaseDC, Probe_ReleaseDC) && ok;
+            ok = AttachOne(g_origCreateCompatibleDC, Probe_CreateCompatibleDC) && ok;
+            ok = AttachOne(g_origDeleteDC, Probe_DeleteDC) && ok;
+            ok = AttachOne(g_origDrawThemeBackground, Probe_DrawThemeBackground) && ok;
+            ok = AttachOne(g_origDrawThemeBackgroundEx, Probe_DrawThemeBackgroundEx) && ok;
+            ok = AttachOne(g_origDrawThemeText, Probe_DrawThemeText) && ok;
+            ok = AttachOne(g_origDrawThemeTextEx, Probe_DrawThemeTextEx) && ok;
+            ok = AttachOne(g_origDrawTextW, Probe_DrawTextW) && ok;
+            ok = AttachOne(g_origDrawTextA, Probe_DrawTextA) && ok;
+            ok = AttachOne(g_origDrawTextExW, Probe_DrawTextExW) && ok;
+            ok = AttachOne(g_origDrawTextExA, Probe_DrawTextExA) && ok;
+            ok = AttachOne(g_origExtTextOutW, Probe_ExtTextOutW) && ok;
+            ok = AttachOne(g_origExtTextOutA, Probe_ExtTextOutA) && ok;
+            ok = AttachOne(g_origTextOutW, Probe_TextOutW) && ok;
+            ok = AttachOne(g_origTextOutA, Probe_TextOutA) && ok;
+            ok = AttachOne(g_origTabbedTextOutW, Probe_TabbedTextOutW) && ok;
+            ok = AttachOne(g_origTabbedTextOutA, Probe_TabbedTextOutA) && ok;
+            ok = AttachOne(g_origBitBlt, Probe_BitBlt) && ok;
+            ok = AttachOne(g_origPatBlt, Probe_PatBlt) && ok;
+            ok = AttachOne(g_origFillRect, Probe_FillRect) && ok;
+            ok = AttachOne(g_origRectangle, Probe_Rectangle) && ok;
+            ok = AttachOne(g_origStretchBlt, Probe_StretchBlt) && ok;
+            ok = AttachOne(g_origSetBkColor, Probe_SetBkColor) && ok;
+            ok = AttachOne(g_origSetDCBrushColor, Probe_SetDCBrushColor) && ok;
+            ok = AttachOne(g_origCreateSolidBrush, Probe_CreateSolidBrush) && ok;
+            ok = AttachOne(g_origGetSysColorBrush, Probe_GetSysColorBrush) && ok;
+            ok = AttachOne(g_origGetStockObject, Probe_GetStockObject) && ok;
+            ok = AttachOne(g_origGetSysColor, Probe_GetSysColor) && ok;
+            ok = AttachOne(g_origSetDIBits, Probe_SetDIBits) && ok;
+            ok = AttachOne(g_origGradientFill, Probe_GradientFill) && ok;
+            ok = AttachOne(g_origAnimateWindow, Probe_AnimateWindow) && ok;
+            ok = AttachOne(g_origSetClassLongPtrW, Probe_SetClassLongPtrW) && ok;
+            ok = AttachOne(g_origDwmExtendFrameIntoClientArea, Probe_DwmExtendFrameIntoClientArea) && ok;
+            ok = AttachOne(g_origDwmSetWindowAttribute, Probe_DwmSetWindowAttribute) && ok;
+            ok = AttachOne(g_origDwmEnableBlurBehindWindow, Probe_DwmEnableBlurBehindWindow) && ok;
+            ok = AttachOne(g_origSetWindowCompositionAttribute, Probe_SetWindowCompositionAttribute) && ok;
+            ok = AttachOne(g_origBeginBufferedPaint, Probe_BeginBufferedPaint) && ok;
+            ok = AttachOne(g_origEndBufferedPaint, Probe_EndBufferedPaint) && ok;
+            ok = AttachOne(g_origBufferedPaintClear, Probe_BufferedPaintClear) && ok;
+            ok = AttachOne(g_origBufferedPaintSetAlpha, Probe_BufferedPaintSetAlpha) && ok;
+            if (g_origDrawTextWithGlow)
+                ok = AttachOne(g_origDrawTextWithGlow, Probe_DrawTextWithGlow) && ok;
+            if (g_origSetSystemVisualStyle)
+                ok = AttachOne(g_origSetSystemVisualStyle, Probe_SetSystemVisualStyle) && ok;
+            if (g_origDuiPaintBackground)
+                ok = AttachOne(g_origDuiPaintBackground, Probe_DuiPaintBackground) && ok;
+            if (!ok || DetourTransactionCommit() != NO_ERROR)
+            {
+                DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
+                return false;
+            }
+            CloseUpdatedThreadHandles();
+            return true;
+        }
+
+        void UninstallAll() noexcept
+        {
+            if (DetourTransactionBegin() != NO_ERROR)
+                return;
+            (void)UpdateAllThreads();
+            bool ok = true;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginPaint), reinterpret_cast<PVOID>(Probe_BeginPaint)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndPaint), reinterpret_cast<PVOID>(Probe_EndPaint)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetDC), reinterpret_cast<PVOID>(Probe_GetDC)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetDCEx), reinterpret_cast<PVOID>(Probe_GetDCEx)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origReleaseDC), reinterpret_cast<PVOID>(Probe_ReleaseDC)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateCompatibleDC), reinterpret_cast<PVOID>(Probe_CreateCompatibleDC)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDeleteDC), reinterpret_cast<PVOID>(Probe_DeleteDC)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackground), reinterpret_cast<PVOID>(Probe_DrawThemeBackground)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackgroundEx), reinterpret_cast<PVOID>(Probe_DrawThemeBackgroundEx)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeText), reinterpret_cast<PVOID>(Probe_DrawThemeText)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeTextEx), reinterpret_cast<PVOID>(Probe_DrawThemeTextEx)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextW), reinterpret_cast<PVOID>(Probe_DrawTextW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextA), reinterpret_cast<PVOID>(Probe_DrawTextA)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExW), reinterpret_cast<PVOID>(Probe_DrawTextExW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExA), reinterpret_cast<PVOID>(Probe_DrawTextExA)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutW), reinterpret_cast<PVOID>(Probe_ExtTextOutW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutA), reinterpret_cast<PVOID>(Probe_ExtTextOutA)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutW), reinterpret_cast<PVOID>(Probe_TextOutW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutA), reinterpret_cast<PVOID>(Probe_TextOutA)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutW), reinterpret_cast<PVOID>(Probe_TabbedTextOutW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutA), reinterpret_cast<PVOID>(Probe_TabbedTextOutA)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBitBlt), reinterpret_cast<PVOID>(Probe_BitBlt)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origPatBlt), reinterpret_cast<PVOID>(Probe_PatBlt)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origFillRect), reinterpret_cast<PVOID>(Probe_FillRect)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origRectangle), reinterpret_cast<PVOID>(Probe_Rectangle)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origStretchBlt), reinterpret_cast<PVOID>(Probe_StretchBlt)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBkColor), reinterpret_cast<PVOID>(Probe_SetBkColor)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDCBrushColor), reinterpret_cast<PVOID>(Probe_SetDCBrushColor)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateSolidBrush), reinterpret_cast<PVOID>(Probe_CreateSolidBrush)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColorBrush), reinterpret_cast<PVOID>(Probe_GetSysColorBrush)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetStockObject), reinterpret_cast<PVOID>(Probe_GetStockObject)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColor), reinterpret_cast<PVOID>(Probe_GetSysColor)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDIBits), reinterpret_cast<PVOID>(Probe_SetDIBits)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGradientFill), reinterpret_cast<PVOID>(Probe_GradientFill)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origAnimateWindow), reinterpret_cast<PVOID>(Probe_AnimateWindow)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetClassLongPtrW), reinterpret_cast<PVOID>(Probe_SetClassLongPtrW)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmExtendFrameIntoClientArea), reinterpret_cast<PVOID>(Probe_DwmExtendFrameIntoClientArea)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmSetWindowAttribute), reinterpret_cast<PVOID>(Probe_DwmSetWindowAttribute)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmEnableBlurBehindWindow), reinterpret_cast<PVOID>(Probe_DwmEnableBlurBehindWindow)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetWindowCompositionAttribute), reinterpret_cast<PVOID>(Probe_SetWindowCompositionAttribute)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginBufferedPaint), reinterpret_cast<PVOID>(Probe_BeginBufferedPaint)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndBufferedPaint), reinterpret_cast<PVOID>(Probe_EndBufferedPaint)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintClear), reinterpret_cast<PVOID>(Probe_BufferedPaintClear)) == NO_ERROR && ok;
+            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintSetAlpha), reinterpret_cast<PVOID>(Probe_BufferedPaintSetAlpha)) == NO_ERROR && ok;
+            if (g_origDrawTextWithGlow)
+                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextWithGlow), reinterpret_cast<PVOID>(Probe_DrawTextWithGlow)) == NO_ERROR && ok;
+            if (g_origSetSystemVisualStyle)
+                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetSystemVisualStyle), reinterpret_cast<PVOID>(Probe_SetSystemVisualStyle)) == NO_ERROR && ok;
+            if (g_origDuiPaintBackground)
+                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDuiPaintBackground), reinterpret_cast<PVOID>(Probe_DuiPaintBackground)) == NO_ERROR && ok;
+            if (!ok || DetourTransactionCommit() != NO_ERROR)
+                DetourTransactionAbort();
+            CloseUpdatedThreadHandles();
+        }
+    } // namespace
+
+    bool Start() noexcept
+    {
+        if (InterlockedCompareExchange(&g_installed, 1, 0) != 0)
+            return true; // идемпотентно
+        if (!OpenViewIfNeeded())
+        {
+            InterlockedExchange(&g_installed, 0);
+            return false;
+        }
+        (void)ResolveOrdinalOnly();
+        if (!InstallAll())
+        {
+            InterlockedExchange(&g_installed, 0);
+            return false;
+        }
+        DebugLog(DBG_IMPORTANT, L"[GlassCore][ApiProbe] installed (41 slots + sessions)");
+        return true;
+    }
+
+    void Stop() noexcept
+    {
+        if (InterlockedCompareExchange(&g_installed, 0, 1) != 1)
+            return;
+        UninstallAll();
+        if (g_view)
+        {
+            UnmapViewOfFile(g_view);
+            g_view = nullptr;
+        }
+        if (g_mapping)
+        {
+            CloseHandle(g_mapping);
+            g_mapping = nullptr;
+        }
+    }
+
+    bool IsActive() noexcept
+    {
+        return InterlockedCompareExchange(&g_installed, 0, 0) != 0;
+    }
+}

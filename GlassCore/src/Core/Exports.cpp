@@ -14,6 +14,7 @@
 #include <Hooks/delphi/THintWindowDraw.h>
 #include <Hooks/Static.h>
 #include <Hooks/PaintTrace.h>
+#include <Hooks/ApiProbe.h>
 #include <Hooks/Rebar.h>
 #include <Hooks/delphi/TCoolBarDraw.h>
 #include <GlassCoreProviders.h>
@@ -49,6 +50,21 @@ void WINAPI GlassCore_Shutdown()
 // PaintTrace (этап 2): WndCompat вызывает при команде студии StartTrace —
 // открыть PatchSession своего процесса и установить Detours-хуки трассы.
 extern "C" __declspec(dllexport)
+// Режим «только зонд» (этап 5): студия создала маркер, DllMain пропустил
+// Engine; здесь — только ApiProbe, без Hooks::Install и провайдеров.
+extern "C" __declspec(dllexport)
+BOOL WINAPI GlassCore_ProbeOnlyInit()
+{
+    return GlassCore::ApiProbe::Start() ? TRUE : FALSE;
+}
+
+// Снять зонд (идет до старта платформы; флаги Engine не трогаем).
+extern "C" __declspec(dllexport)
+void WINAPI GlassCore_ProbeStop()
+{
+    GlassCore::ApiProbe::Stop();
+}
+
 BOOL WINAPI GlassPaintTraceEnsureSession()
 {
     return GlassCore::PaintTrace::EnsureSession() ? TRUE : FALSE;

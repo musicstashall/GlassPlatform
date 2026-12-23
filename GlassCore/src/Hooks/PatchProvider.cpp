@@ -4,6 +4,7 @@
 #include <Hooks/PatchHookDispatcher.h>
 #include <Hooks/PatchHookTable.h>
 #include <Hooks/PatchHooks.h>
+#include <Hooks/ApiProbe.h>
 #include <Subsystems/PaintDispatcher.h>
 
 #include <vector>
@@ -27,6 +28,10 @@ namespace GlassCore::PatchProvider
         void BeginSession(HWND hwnd, GlassShared::GlassPatchSession session) noexcept
         {
             if (!hwnd || !IsWindow(hwnd))
+                return;
+            // Во время зонда (D7) патчевые IAT-хуки не включаем: отрисовка
+            // исследуемого элемента не должна меняться сбором трассы.
+            if (GlassCore::ApiProbe::IsActive())
                 return;
             std::vector<PatchHooks::ResolvedHook> hooks;
             if (!PatchHooks::ResolveHooksForSession(hwnd, session, hooks) || hooks.empty())

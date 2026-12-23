@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -313,11 +313,12 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
 
 public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events);
 
-/// <summary>
-/// Injects GlassUIStudio.Probe into the target process and requests an API trace
-/// for one HWND over a per-process named pipe. Agent stays loaded and reconnects
-/// when Studio reopens; hooks are active only during a trace request.
-/// </summary>
+// Зонд (этап 5, D7): встроенный ApiProbe в GlassCore. Старый агент
+// GlassUIStudio.Probe.dll удалён без фолбэка. При незапущенной платформе:
+// маркер Local\GlassCore.ProbeOnly.<pid> -> LoadLibrary(GlassCore) ->
+// GlassCore_ProbeOnlyInit -> ApiProbe пишет в кольцо GlassPatchSession ->
+// перерисовка -> GlassCore_ProbeStop. При запущенной платформе путь —
+// сессионный (MainWindow.RunSessionTraceAsync), здесь не вызываем.
 public sealed class ProbeTraceClient : IAsyncDisposable
 {
     private const uint PROCESS_CREATE_THREAD = 0x0002;
@@ -330,6 +331,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private const uint MEM_RELEASE = 0x8000;
     private const uint PAGE_READWRITE = 0x04;
     private const uint WAIT_OBJECT_0 = 0;
+    private const uint LOAD_LIBRARY_AS_DATAFILE = 0x00000002;
+    private const uint LOAD_LIBRARY_AS_IMAGE_RESOURCE = 0x00000020;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -360,14 +363,14 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetModuleHandleW(string? name);
 
-    // GetProcAddress has no A/W variants; ExactSpelling avoids probing GetProcAddressW.
     [DllImport("kernel32.dll", EntryPoint = "GetProcAddress", CharSet = CharSet.Ansi,
         ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetProcAddress(IntPtr module, string name);
 
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr LoadLibraryExW(string lpFileName, IntPtr hFile, uint dwFlags);
+
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private NamedPipeServerStream? _pipe;
-    private uint _pid;
 
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 900,
         CancellationToken ct = default)
@@ -375,50 +378,18 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
-        // Последняя линия обороны: GlassCore в процессе — Probe не инжектим
-        // (две копии Detours в цепочке портят вызовы; дамп 86976).
         if (PlatformLauncher.HasGlassCoreLoaded(pid))
             return new TraceResult(false,
-                "platform present (GlassCore loaded): probe injection refused, use session trace", []);
+                "platform present (GlassCore loaded): use session trace", []);
         await _gate.WaitAsync(ct);
         try
         {
-            var connectError = await EnsureConnectedAsync(pid, arch, ct);
-            if (connectError is not null)
-                return new TraceResult(false, connectError, []);
-
-            var request = $"{{\"cmd\":\"trace\",\"hwnd\":{hwnd.ToInt64()},\"durationMs\":{durationMs}}}";
-            await WriteMessageAsync(_pipe!, request, ct);
-            var response = await ReadMessageAsync(_pipe!, ct);
-            StudioLog.Info($"probe trace response pid={pid} hwnd=0x{hwnd.ToInt64():X} bytes={response.Length}");
-            using var doc = JsonDocument.Parse(response);
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
-            {
-                var err = root.TryGetProperty("error", out var e) ? e.GetString() : "trace failed";
-                return new TraceResult(false, err ?? "trace failed", []);
-            }
-            var events = new List<TraceEventInfo>();
-            if (root.TryGetProperty("events", out var evs) && evs.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var ev in evs.EnumerateArray())
-                {
-                    var api = ev.TryGetProperty("api", out var a) ? a.GetString() ?? "" : "";
-                    var caller = ev.TryGetProperty("caller", out var c) ? c.GetString() ?? "" : "";
-                    var count = ev.TryGetProperty("count", out var n) ? n.GetInt32() : 0;
-                    var sample = ev.TryGetProperty("sample", out var s) ? s.GetString() ?? "" : "";
-                    events.Add(new TraceEventInfo(api, caller, count, sample));
-                }
-            }
-            return new TraceResult(true, "", events);
+            return await Task.Run(() => TraceCore(pid, hwnd, ct), ct);
         }
         catch (Exception ex)
         {
-            // Раньше фильтр пропускал прочие исключения (например, форму JSON)
-            // наружу с потерей стека. Теперь любой сбой трассы — в crash log.
             App.LogCrash("ProbeTraceClient.TraceAsync", ex);
             StudioLog.Error($"probe trace failed pid={pid}: {ex}");
-            await DisconnectAsync();
             return new TraceResult(false, ex.Message, []);
         }
         finally
@@ -427,91 +398,173 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    private TraceResult TraceCore(uint pid, IntPtr hwnd, CancellationToken ct)
     {
-        await _gate.WaitAsync();
-        try
-        {
-            await DisconnectAsync();
-        }
-        finally
-        {
-            _gate.Release();
-            _gate.Dispose();
-        }
-    }
+        var corePath = Path.Combine(AppContext.BaseDirectory, "GlassCore.dll");
+        if (!File.Exists(corePath))
+            return new TraceResult(false, "GlassCore.dll not found near studio: " + corePath, []);
 
-    private async Task DisconnectAsync()
-    {
-        if (_pipe is null)
-            return;
+        PatchSessionClient? session = null;
+        IntPtr marker = IntPtr.Zero;
         try
         {
-            if (_pipe.IsConnected)
+            session = new PatchSessionClient(pid);
+            session.SetTraceTarget(hwnd);
+            session.ResetTraceRing();
+            session.SetTraceEnabled(true);
+
+            // Маркер «только зонд»: DllMain пропустит Engine.
+            marker = NativeMethods.CreateFileMappingW(IntPtr.Zero, IntPtr.Zero,
+                NativeMethods.PAGE_READWRITE, 0, 4, $"Local\\GlassCore.ProbeOnly.{pid}");
+            if (marker == IntPtr.Zero)
+                return new TraceResult(false, $"CreateFileMapping(ProbeOnly,{pid}) failed: {Marshal.GetLastWin32Error()}", []);
+
+            var injectError = InjectDll(pid, corePath);
+            if (injectError is not null)
+                return new TraceResult(false, injectError, []);
+
+            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
+            if (remoteBase == IntPtr.Zero)
+                return new TraceResult(false, "GlassCore.dll did not load in target", []);
+
+            if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var ok, out var err))
+                return new TraceResult(false, err ?? "GlassCore_ProbeOnlyInit call failed", []);
+            if (!ok)
+                return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
+
+            WindowProbe.Repaint(hwnd);
+            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero && root != hwnd)
+                WindowProbe.Repaint(root);
+
+            var deadline = Environment.TickCount64 + 2500;
+            while (session.TraceCountRaw <= 0 && Environment.TickCount64 < deadline)
             {
-                await WriteMessageAsync(_pipe, "{\"cmd\":\"quit\"}", CancellationToken.None);
+                ct.ThrowIfCancellationRequested();
+                Thread.Sleep(50);
             }
-        }
-        catch
-        {
-            // target may already be gone
-        }
-        _pipe.Dispose();
-        _pipe = null;
-        _pid = 0;
-    }
+            Thread.Sleep(300);
 
-    private async Task<string?> EnsureConnectedAsync(uint pid, string arch, CancellationToken ct)
-    {
-        if (_pipe is not null && _pipe.IsConnected && _pid == pid)
-            return null;
-        await DisconnectAsync();
-
-        var dll = FindProbeDll(arch);
-        if (dll is null)
-            return "probe agent GlassUIStudio.Probe.dll not found near studio";
-        if (!File.Exists(dll))
-            return "probe agent is missing: " + dll;
-
-        var pipeName = $"GlassUIStudio.Probe.{pid}";
-        var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(6));
-        var waitTask = server.WaitForConnectionAsync(timeout.Token);
-        // Инжекция синхронная (WaitForSingleObject до 5 с): на UI-потоке это
-        // мгновенное зависание студии при старте трассы — только в пул.
-        var injectError = await Task.Run(() => InjectDll(pid, dll));
-        if (injectError is not null)
-        {
-            server.Dispose();
-            return injectError;
-        }
-        try
-        {
-            await waitTask;
+            var events = session.ReadTrace();
+            _ = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
+            return new TraceResult(true, "", events);
         }
         catch (OperationCanceledException)
         {
-            server.Dispose();
-            return "probe agent did not connect to pipe (target protected or injection blocked?)";
+            return new TraceResult(false, "probe cancelled", []);
         }
-        _pipe = server;
-        _pid = pid;
-        StudioLog.Info($"probe agent connected pid={pid} arch={arch} dll={dll}");
-        return null;
+        finally
+        {
+            if (marker != IntPtr.Zero)
+                CloseHandle(marker);
+            session?.Dispose();
+        }
     }
 
-    private static string? FindProbeDll(string arch)
+    private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
     {
-        if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
-            return null;
-        // x64/x86 — разные продукты в разных каталогах: имя одно, без разрядности.
-        var fileName = "GlassUIStudio.Probe.dll";
-        var baseDir = AppContext.BaseDirectory;
-        var candidate = Path.Combine(baseDir, fileName);
-        return File.Exists(candidate) ? candidate : null;
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            var snapshot = NativeMethods.CreateToolhelp32Snapshot(
+                NativeMethods.TH32CS_SNAPMODULE | NativeMethods.TH32CS_SNAPMODULE32, pid);
+            if (snapshot != IntPtr.Zero)
+            {
+                try
+                {
+                    var me = new NativeMethods.MODULEENTRY32W
+                    {
+                        dwSize = (uint)Marshal.SizeOf<NativeMethods.MODULEENTRY32W>(),
+                    };
+                    if (NativeMethods.Module32FirstW(snapshot, ref me))
+                    {
+                        do
+                        {
+                            if (string.Equals(me.szModule, moduleName, StringComparison.OrdinalIgnoreCase))
+                                return me.hMod;
+                        } while (NativeMethods.Module32NextW(snapshot, ref me));
+                    }
+                }
+                finally
+                {
+                    CloseHandle(snapshot);
+                }
+            }
+            Thread.Sleep(100);
+        }
+        return IntPtr.Zero;
     }
+
+    // Вызов экспорта в целевом процессе: RVA — из локальной копии DLL,
+    // загруженной как datafile (DllMain не выполняется).
+    private static bool CallRemoteExport(uint pid, string localDll, IntPtr remoteBase, string exportName,
+        out bool ok, out string? error)
+    {
+        ok = false;
+        error = null;
+        var local = LoadLibraryExW(localDll, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (local == IntPtr.Zero)
+        {
+            error = $"LoadLibraryEx(datafile) failed: {Marshal.GetLastWin32Error()}";
+            return false;
+        }
+        try
+        {
+            var localAddr = GetProcAddress(local, exportName);
+            if (localAddr == IntPtr.Zero)
+            {
+                error = $"export {exportName} not found";
+                return false;
+            }
+            var remoteAddr = remoteBase + (localAddr - local);
+            var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                      PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
+            if (process == IntPtr.Zero)
+            {
+                error = $"OpenProcess failed (win32 {Marshal.GetLastWin32Error()})";
+                return false;
+            }
+            try
+            {
+                var thread = CreateRemoteThread(process, IntPtr.Zero, UIntPtr.Zero, remoteAddr, IntPtr.Zero, 0, out _);
+                if (thread == IntPtr.Zero)
+                {
+                    error = $"CreateRemoteThread({exportName}) failed (win32 {Marshal.GetLastWin32Error()})";
+                    return false;
+                }
+                try
+                {
+                    if (WaitForSingleObject(thread, 15000) != WAIT_OBJECT_0)
+                    {
+                        error = $"remote call {exportName} timed out";
+                        return false;
+                    }
+                    if (!GetExitCodeThread(thread, out var exitCode))
+                    {
+                        error = $"GetExitCodeThread({exportName}) failed";
+                        return false;
+                    }
+                    ok = exitCode != 0;
+                    return true;
+                }
+                finally
+                {
+                    CloseHandle(thread);
+                }
+            }
+            finally
+            {
+                CloseHandle(process);
+            }
+        }
+        finally
+        {
+            FreeLibrary(local);
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FreeLibrary(IntPtr hModule);
 
     private static string? InjectDll(uint pid, string dllPath)
     {
@@ -571,26 +624,15 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    private static async Task WriteMessageAsync(Stream stream, string text, CancellationToken ct)
+    public async ValueTask DisposeAsync()
     {
-        var body = Encoding.UTF8.GetBytes(text);
-        var header = BitConverter.GetBytes((uint)body.Length);
-        await stream.WriteAsync(header, ct);
-        await stream.WriteAsync(body, ct);
-        await stream.FlushAsync(ct);
-    }
-
-    private static async Task<string> ReadMessageAsync(Stream stream, CancellationToken ct)
-    {
-        var header = new byte[4];
-        await stream.ReadExactlyAsync(header, ct);
-        var size = BitConverter.ToUInt32(header, 0);
-        if (size == 0 || size > 1024 * 1024)
-            throw new IOException("invalid probe response size");
-        var body = new byte[size];
-        await stream.ReadExactlyAsync(body, ct);
-        return Encoding.UTF8.GetString(body);
-
-        // unreachable
+        await _gate.WaitAsync();
+        try
+        {
+            _gate.Dispose();
+        }
+        catch
+        {
+        }
     }
 }

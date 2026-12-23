@@ -16,6 +16,7 @@
 #include <Hooks/DropDown.h>
 #include <Hooks/PaintTrace.h>
 #include <Hooks/PatchProvider.h>
+#include <Hooks/ApiProbe.h>
 #include <Hooks/ComboLBox.h>
 #include <Hooks/MonthCal.h>
 #include <Hooks/DirectUI.h>
@@ -115,6 +116,10 @@ namespace GlassCore::Engine
             g_initInProgress.store(false, std::memory_order_release);
             return false;
         }
+
+        // Зонд при незапущенной платформе (этап 5): полная инициализация
+        // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.
+        GlassCore::ApiProbe::Stop();
 
         g_module = module;
         LogInitStep(1);

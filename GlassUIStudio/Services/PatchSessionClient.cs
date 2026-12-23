@@ -54,6 +54,7 @@ public sealed class PatchSessionClient : IDisposable
 
     // Имена API в каталожной форме "модуль!Имя" (как Probe-трасса): каталог и
     // вердикт Auto считают группы по этим строкам.
+    // Порядок — зеркало GlassShared::GlassPatchTraceApi (GlassPatchSession.h).
     private static readonly string[] TraceApiNames =
     {
         "", "user32!BeginPaint", "user32!EndPaint", "user32!GetDC", "user32!ReleaseDC",
@@ -63,6 +64,18 @@ public sealed class PatchSessionClient : IDisposable
         "gdi32!StretchDIBits", "user32!DrawFrameControl", "user32!DrawEdge",
         "user32!DrawIconEx", "msimg32!GradientFill",
         "uxtheme!DrawThemeBackground", "uxtheme!DrawThemeBackgroundEx",
+        // ApiProbe (этап 5)
+        "user32!GetDCEx", "gdi32!CreateCompatibleDC", "gdi32!DeleteDC",
+        "user32!DrawTextA", "user32!DrawTextExA", "gdi32!ExtTextOutA", "gdi32!TextOutA",
+        "gdi32!TabbedTextOutW", "gdi32!TabbedTextOutA", "uxtheme!DrawThemeText",
+        "user32!GetSysColor", "gdi32!CreateSolidBrush", "user32!GetSysColorBrush",
+        "user32!GetStockObject", "gdi32!SetDCBrushColor", "gdi32!SetDIBits",
+        "dwmapi!DwmSetWindowAttribute", "user32!SetWindowCompositionAttribute",
+        "dwmapi!DwmExtendFrameIntoClientArea", "dwmapi!DwmEnableBlurBehindWindow",
+        "user32!AnimateWindow", "uxtheme!BeginBufferedPaint", "uxtheme!EndBufferedPaint",
+        "uxtheme!BufferedPaintClear", "uxtheme!BufferedPaintSetAlpha",
+        "uxtheme!SetSystemVisualStyle", "user32!SetClassLongPtrW",
+        "uxtheme!DrawTextWithGlow", "dui70!PaintBackground", "gdi32!Rectangle",
     };
 
     private readonly uint _pid;
@@ -564,6 +577,17 @@ public sealed class PatchSessionClient : IDisposable
 
     // Установить целевую HWND окна трассы в секции.
     public void SetTraceTarget(IntPtr hwnd) => WriteInt64(OffTargetHwnd, hwnd.ToInt64());
+
+    // Режим «только зонд» (этап 5): без WndCompat флаг traceEnabled ставит
+    // сама студия, до GlassCore_ProbeOnlyInit.
+    public void SetTraceEnabled(bool enabled) => WriteInt32(OffTraceEnabled, enabled ? 1 : 0);
+
+    // Сбросить кольцо перед стартом ApiProbe.
+    public void ResetTraceRing()
+    {
+        WriteInt32(OffTraceHead, 0);
+        WriteInt32(OffTraceCount, 0);
+    }
 
     public void Dispose()
     {
