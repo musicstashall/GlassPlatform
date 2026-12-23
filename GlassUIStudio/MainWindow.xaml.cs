@@ -461,7 +461,7 @@ public sealed partial class MainWindow : Window
             : entry.SessionFromGetDc ? "getdc" : "paint";
     }
 
-    private async void TraceLogList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    private async void TraceLogList_DoubleTapped(object sender, RoutedEventArgs e)
     {
         if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
             return;
