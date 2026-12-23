@@ -250,7 +250,7 @@ public sealed class ProbeService : IDisposable
                 // Наведение на HUD — рука с захватом, а не прицел/ожидание.
                 if (_handCursor != IntPtr.Zero)
                     NativeMethods.SetCursor(_handCursor);
-                return IntPtr.One;
+                return new IntPtr(1); // TRUE
             }
             if (msg == NativeMethods.WM_LBUTTONDOWN)
             {
