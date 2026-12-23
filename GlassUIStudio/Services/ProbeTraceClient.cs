@@ -25,10 +25,10 @@ public sealed record TraceRawEntry(
 // Клик — подробности в карточке «Выбранный вызов», двойной клик — диалог хука.
 public sealed class TraceLogRowViewModel
 {
-    public required string Api { get; init; }
-    public required string ArgsText { get; init; }
-    public required string SessionText { get; init; }
-    public required TraceRawEntry Raw { get; init; }
+    public string Api { get; init; } = "";
+    public string ArgsText { get; init; } = "";
+    public string SessionText { get; init; } = "";
+    public TraceRawEntry Raw { get; init; } = null!;
 }
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged
