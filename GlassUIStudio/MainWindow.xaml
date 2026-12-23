@@ -160,8 +160,6 @@
                               SelectionChanged="LanguageCombo_SelectionChanged" />
                     <ToggleButton x:Name="PlatformToggleButton"
                                   Checked="PlatformToggle_Checked" Unchecked="PlatformToggle_Unchecked" />
-                    <Button x:Name="ProbeButton" Style="{StaticResource AccentButtonStyle}"
-                            Click="ProbeButton_Click" />
                     <Button x:Name="SaveTopButton" Click="SaveEnable_Click" />
                 </StackPanel>
             </Grid>

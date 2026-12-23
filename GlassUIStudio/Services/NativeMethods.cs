@@ -51,6 +51,7 @@ public static class NativeMethods
     public static readonly IntPtr HKEY_CURRENT_USER = new(unchecked((int)0x80000001));
     public const uint REG_DWORD = 4;
     public const uint WM_TIMER = 0x0113;
+    public const uint WM_SETCURSOR = 0x007E;
     public const int MA_NOACTIVATE = 3;
     public const int HTTRANSPARENT = -1;
     public const uint ULW_ALPHA = 0x00000002;

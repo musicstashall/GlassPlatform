@@ -43,6 +43,7 @@ public sealed class ProbeService : IDisposable
     private enum CursorMode { None, Reticle, Forbidden }
 
     private IntPtr _probeCursor;
+    private IntPtr _handCursor;
     private bool _cursorReplaced;
     private CursorMode _cursorMode = CursorMode.None;
     private IntPtr _mismatchHwnd;
@@ -171,6 +172,11 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_TOPMOST,
                 WindowClassName, "ProbeHud", NativeMethods.WS_POPUP,
                 0, 0, HudSize, HudSize, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            // Отдельная копия руки: переживает замену системных курсоров
+            // (SetSystemCursor в SetProbeCursorMode), нужна для HUD.
+            var handSource = NativeMethods.LoadCursorW(IntPtr.Zero, new IntPtr(32649)); // IDC_HAND
+            if (handSource != IntPtr.Zero)
+                _handCursor = NativeMethods.CopyImage(handSource, NativeMethods.IMAGE_CURSOR, 0, 0, 0);
             LoadProbeCursor();
 
             if (_hidden == IntPtr.Zero || _frame == IntPtr.Zero || _hud == IntPtr.Zero)
@@ -239,12 +245,26 @@ public sealed class ProbeService : IDisposable
         {
             if (msg == NativeMethods.WM_MOUSEACTIVATE)
                 return new IntPtr(NativeMethods.MA_NOACTIVATE);
+            if (msg == NativeMethods.WM_SETCURSOR)
+            {
+                // Наведение на HUD — рука с захватом, а не прицел/ожидание.
+                if (_handCursor != IntPtr.Zero)
+                    NativeMethods.SetCursor(_handCursor);
+                return IntPtr.One;
+            }
             if (msg == NativeMethods.WM_LBUTTONDOWN)
             {
                 if (_state == ProbeState.Idle)
                     Arm();
                 else if (_state == ProbeState.Interact)
                     ResumeAimFromInteract();
+                else if (_state == ProbeState.Locked)
+                {
+                    // HUD восстановлен после захвата: повторный клик —
+                    // новый режим захвата цели.
+                    CancelSession();
+                    Arm();
+                }
                 // Этап 4: «нажал на HUD → ведёшь → отпустил = захват»: жест
                 // продолжается глобальным хуком (см. MouseHookCallback).
                 if (_state == ProbeState.Aim)
@@ -448,11 +468,24 @@ public sealed class ProbeService : IDisposable
         RestoreProbeCursor();
         RenderFrame(info.HighlightRect, FrameKind.Locked, info.Hwnd);
         NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
+        // HUD возвращается: следующий клик по нему — новый захват цели.
+        ShowHud();
         PostToUi(() =>
         {
             StateChanged?.Invoke(ProbeState.Locked);
             Locked?.Invoke(info);
         });
+    }
+
+    private void ShowHud()
+    {
+        if (_hud == IntPtr.Zero)
+            return;
+        RenderHud(interact: false);
+        var screenW = NativeMethods.GetSystemMetrics(0);
+        NativeMethods.SetWindowPos(_hud, NativeMethods.HWND_TOPMOST, Math.Max(0, screenW - HudSize - 28), 28,
+            HudSize, HudSize, NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+        NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
     }
 
     private void CancelSession()
@@ -464,21 +497,28 @@ public sealed class ProbeService : IDisposable
         _hover = null;
         _locked = null;
         _lastHoverHwnd = IntPtr.Zero;
-        _staticHwnd = IntPtr.Zero;
         _suppressLeftUp = false;
         _dragging = false;
         _hudDragging = false;
         ClearMismatch();
-        if (_hidden != IntPtr.Zero)
-            NativeMethods.KillTimer(_hidden, PollTimerId);
         UninstallHooks();
         RestoreProbeCursor();
-        HideFrame();
-        if (_hud != IntPtr.Zero)
+        // Выбранный в дереве элемент сохраняется: подсветка поддерживается
+        // в Idle через TrackFrame, пока выбор не снят (HandleSetHighlight(0)).
+        if (_staticHwnd == IntPtr.Zero || !NativeMethods.IsWindow(_staticHwnd))
         {
-            RenderHud(interact: false);
-            NativeMethods.ShowWindow(_hud, NativeMethods.SW_SHOWNOACTIVATE);
+            _staticHwnd = IntPtr.Zero;
+            if (_hidden != IntPtr.Zero)
+                NativeMethods.KillTimer(_hidden, PollTimerId);
+            HideFrame();
         }
+        else
+        {
+            if (_hidden != IntPtr.Zero)
+                NativeMethods.SetTimer(_hidden, PollTimerId, 60, IntPtr.Zero);
+            RenderFrame(WindowProbe.WindowRect(_staticHwnd), FrameKind.Selected, _staticHwnd);
+        }
+        ShowHud();
         if (wasActive)
         {
             PostToUi(() =>

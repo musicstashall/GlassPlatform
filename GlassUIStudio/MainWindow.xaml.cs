@@ -742,19 +742,15 @@ public sealed partial class MainWindow : Window
         switch (_probeState)
         {
             case ProbeService.ProbeState.Idle:
-                ProbeButton.Content = T("Btn_Probe");
                 ProbeStateText.Text = T(_probe.HotkeyRegistered ? "Probe_ReadyHotkey" : "Probe_ReadyHudOnly");
                 break;
             case ProbeService.ProbeState.Aim:
-                ProbeButton.Content = T("Btn_InteractMode");
                 ProbeStateText.Text = T("Probe_StateAim");
                 break;
             case ProbeService.ProbeState.Interact:
-                ProbeButton.Content = T("Btn_AimMode");
                 ProbeStateText.Text = T("Probe_StateInteract");
                 break;
             case ProbeService.ProbeState.Locked:
-                ProbeButton.Content = T("Btn_CancelProbe");
                 ProbeStateText.Text = T("Probe_StateLocked");
                 break;
         }
@@ -881,7 +877,6 @@ public sealed partial class MainWindow : Window
         ArchWarningBar.IsOpen = true;
     }
 
-    private void ProbeButton_Click(object sender, RoutedEventArgs e) => _probe.ToggleProbe();
 
     // Этап 3: окно уже 1000px — инспектор сворачивается в выдвижную панель.
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e) =>
