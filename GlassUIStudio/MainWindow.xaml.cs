@@ -3,7 +3,9 @@ using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -181,17 +183,6 @@ public sealed partial class MainWindow : Window
                     presenter.Maximize();
             }
             appWindow.Closing += OnAppWindowClosing;
-            try
-            {
-                _windowHandle = Microsoft.UI.Win32Interop.GetWindowFromWindowId(appWindow.Id);
-                _cursorSubclassInstance = this;
-                if (SetWindowSubclass(_windowHandle, SplitterSubclassProc, (UIntPtr)1, UIntPtr.Zero))
-                    StudioLog.Info("splitter cursor subclass installed");
-            }
-            catch (Exception ex)
-            {
-                StudioLog.Warn("splitter cursor subclass failed: " + ex.Message);
-            }
             StudioLog.Info($"initial window placement: {width}x{height} @ {left},{top}");
         }
         catch (Exception ex)
@@ -221,12 +212,6 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_windowHandle != IntPtr.Zero)
-        {
-            RemoveWindowSubclass(_windowHandle, SplitterSubclassProc, (UIntPtr)1);
-            _windowHandle = IntPtr.Zero;
-            _cursorSubclassInstance = null;
-        }
         try
         {
             var presenter = sender.Presenter as OverlappedPresenter;
@@ -940,140 +925,29 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Draggable splitters (как в макете: перетаскивание + сохранение) ──
-    // ── Cursor: WinUI 3 has no Cursor API and resets it during pointer
-    // handling. The window subclass sets the resize cursor from
-    // WM_MOUSEMOVE (client coordinates in lParam) AFTER DefSubclassProc,
-    // so the framework cannot overwrite it. ──
-    private const uint WM_MOUSEMOVE = 0x0200;
-    private const uint WM_SETCURSOR = 0x0020;
-    private const int HTCLIENT = 2;
+    // ── Cursor: ProtectedCursor via UnsafeAccessor (Files app pattern).
+    // InputSystemCursor.Create gives a framework-managed InputCursor;
+    // the hit-test/capture logic is the framework's own. ──
+    private static readonly InputCursor CursorSizeWe =
+        InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+    private static readonly InputCursor CursorSizeNs =
+        InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
+    private static readonly InputCursor CursorArrow =
+        InputSystemCursor.Create(InputSystemCursorShape.Arrow);
 
-    private IntPtr _windowHandle;
-    private static MainWindow? _cursorSubclassInstance;
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ProtectedCursor")]
+    private static extern void SetProtectedCursor(UIElement uiElement, InputCursor cursor);
 
-    [DllImport("comctl32.dll")]
-    private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc lpfnSubclass, UIntPtr uIdSubclass, UIntPtr dwRefData);
-
-    [DllImport("comctl32.dll")]
-    private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc lpfnSubclass, UIntPtr uIdSubclass);
-
-    [DllImport("comctl32.dll")]
-    private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetCursor(IntPtr hCursor);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out NativePoint pt);
-
-    [DllImport("user32.dll")]
-    private static extern bool ClientToScreen(IntPtr hWnd, ref NativePoint pt);
-
-    private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint
+    private static void SetSplitterCursor(UIElement? element, string? kind)
     {
-        public int X;
-        public int Y;
-    }
-
-    private static void SetSplitterCursor(string? kind)
-    {
-        var id = kind switch
+        if (element is null)
+            return;
+        SetProtectedCursor(element, kind switch
         {
-            "left" or "right" => 32621, // IDC_SIZEWE
-            "center" => 32612,          // IDC_SIZENS
-            _ => 32512,                 // IDC_ARROW
-        };
-        var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
-        if (cursor != IntPtr.Zero)
-            SetCursor(cursor);
-    }
-
-    private static IntPtr SplitterSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, IntPtr dwRefData)
-    {
-        if (msg == WM_MOUSEMOVE && _cursorSubclassInstance is not null)
-        {
-            var result = DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
-            var lp = lParam.ToInt32();
-            _cursorSubclassInstance.SetCursorForClientPoint(unchecked((short)(lp & 0xFFFF)), unchecked((short)((lp >> 16) & 0xFFFF)));
-            return result;
-        }
-        if (msg == WM_SETCURSOR && (lParam.ToInt32() & 0xFFFF) == HTCLIENT && _cursorSubclassInstance is not null)
-        {
-            var result = DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
-            if (_cursorSubclassInstance.TryGetSplitterCursorId(out var cursorId))
-            {
-                var cursor = LoadCursor(IntPtr.Zero, new IntPtr(cursorId));
-                if (cursor != IntPtr.Zero)
-                    SetCursor(cursor);
-            }
-            return result;
-        }
-        return DefSubclassProc(hWnd, msg, wParam, lParam, uIdSubclass, dwRefData);
-    }
-
-    // Client coordinates == RootGrid coordinates (RootGrid fills the client area).
-    private void SetCursorForClientPoint(int x, int y)
-    {
-        foreach (var (splitter, id) in new[] { (SplitterLeft, 32621), (SplitterRight, 32621), (SplitterCenter, 32612) })
-        {
-            if (splitter is not { IsLoaded: true, Visibility: Visibility.Visible } || splitter.ActualWidth <= 0)
-                continue;
-            try
-            {
-                var topLeft = splitter.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
-                if (x >= topLeft.X && x <= topLeft.X + splitter.ActualWidth
-                    && y >= topLeft.Y && y <= topLeft.Y + splitter.ActualHeight)
-                {
-                    var cursor = LoadCursor(IntPtr.Zero, new IntPtr(id));
-                    if (cursor != IntPtr.Zero)
-                        SetCursor(cursor);
-                    return;
-                }
-            }
-            catch
-            {
-                // Layout not ready yet — leave the default cursor.
-            }
-        }
-    }
-
-    // WM_SETCURSOR path: screen coordinates -> client coordinates.
-    private bool TryGetSplitterCursorId(out int cursorId)
-    {
-        cursorId = 0;
-        if (_windowHandle == IntPtr.Zero || !GetCursorPos(out var screenPt))
-            return false;
-        var origin = new NativePoint();
-        if (!ClientToScreen(_windowHandle, ref origin))
-            return false;
-        var localX = screenPt.X - origin.X;
-        var localY = screenPt.Y - origin.Y;
-        foreach (var (splitter, id) in new[] { (SplitterLeft, 32621), (SplitterRight, 32621), (SplitterCenter, 32612) })
-        {
-            if (splitter is not { IsLoaded: true, Visibility: Visibility.Visible } || splitter.ActualWidth <= 0)
-                continue;
-            try
-            {
-                var topLeft = splitter.TransformToVisual(RootGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
-                if (localX >= topLeft.X && localX <= topLeft.X + splitter.ActualWidth
-                    && localY >= topLeft.Y && localY <= topLeft.Y + splitter.ActualHeight)
-                {
-                    cursorId = id;
-                    return true;
-                }
-            }
-            catch
-            {
-                // Layout not ready yet — fall through to the default cursor.
-            }
-        }
-        return false;
+            "left" or "right" => CursorSizeWe,
+            "center" => CursorSizeNs,
+            _ => CursorArrow,
+        });
     }
 
     private void Splitter_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -1091,14 +965,12 @@ public sealed partial class MainWindow : Window
         _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
             ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
-        SetSplitterCursor(kind);
+        SetSplitterCursor(sender as UIElement, kind);
         e.Handled = true;
     }
 
     private void Splitter_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (_dragSplitter is not null)
-            SetSplitterCursor(_dragSplitter);
         if (_dragSplitter is null)
             return;
         var pos = e.GetCurrentPoint(RootGrid).Position;
@@ -1130,7 +1002,7 @@ public sealed partial class MainWindow : Window
             return;
         _dragSplitter = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
-        SetSplitterCursor(null);
+        SetSplitterCursor(sender as UIElement, null);
         var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
             ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop);
@@ -1140,7 +1012,7 @@ public sealed partial class MainWindow : Window
     private void Splitter_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (sender is Border { Tag: string kind })
-            SetSplitterCursor(kind);
+            SetSplitterCursor(sender as UIElement, kind);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5B, 0x6B, 0x7A));
     }
@@ -1148,7 +1020,7 @@ public sealed partial class MainWindow : Window
     private void Splitter_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if (_dragSplitter is null)
-            SetSplitterCursor(null);
+            SetSplitterCursor(sender as UIElement, null);
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
