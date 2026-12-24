@@ -1339,60 +1339,58 @@ public sealed partial class MainWindow : Window
         return string.Join(" › ", parts);
     }
 
-    // Глаз узла дерева: скрыть элемент из подбора, чтобы проба достала
-    // то, что под ним (перекрывающий элемент может блокировать фон/текст).
-    private void TreeEye_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    // Глаз узла дерева: клик по кнопке-глазу внутри TreeViewItem в WinUI 3
+    // не доходит до обработчика кнопки (контейнер перехватывает указатель),
+    // поэтому детект делаем на уровне TreeView через InputHitTest: если
+    // попадание — по кнопке с x:Name="EyeButton", это глаз, а не выбор узла.
+    private void WindowTreeView_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        // PointerPressed, а не Click: контейнер TreeViewItem захватывает
-        // указатель для выбора и может съесть Click кнопки в шаблоне.
-        // Узел берём из DataContext (TreeViewNode), Tag — запасной путь.
-        WindowNode? node = null;
-        if (sender is FrameworkElement fe)
+        if (sender is not TreeView treeView)
+            return;
+        var hit = treeView.InputHitTest(e.GetCurrentPoint(treeView).Position);
+        FrameworkElement? eyeButton = null;
+        for (DependencyObject? current = hit; current is not null; current = VisualTreeHelper.GetParent(current))
         {
-            if (fe.DataContext is TreeViewNode treeNode)
-                node = treeNode.Content as WindowNode;
-            node ??= fe.Tag as WindowNode;
+            if (current is FrameworkElement { Name: "EyeButton" })
+            {
+                eyeButton = (FrameworkElement)current;
+                break;
+            }
         }
+        if (eyeButton is null)
+            return; // обычный клик по строке — выбор через ItemInvoked
+        WindowNode? node = null;
+        if (eyeButton.DataContext is TreeViewNode treeNode)
+            node = treeNode.Content as WindowNode;
+        node ??= eyeButton.Tag as WindowNode;
         if (node is null)
         {
             StudioLog.Warn("tree eye: node unresolved");
             return;
         }
+        e.Handled = true; // не превращать клик по глазу в выбор узла
+        ToggleEyeVisibility(node);
+    }
+
+    // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
+    // один ShowWindow, без прямого трогания стиля окна.
+    private void ToggleEyeVisibility(WindowNode node)
+    {
         if (!NativeMethods.IsWindow(node.Hwnd))
         {
             node.VisibilityKind = "missing";
             StudioLog.Info($"eye: hwnd gone 0x{node.Hwnd.ToInt64():X}");
             return;
         }
-        // Как в CV.au3 (ControlHide/ControlShow): глаз реально скрывает/
-        // показывает окно, а не только пропускает его в hit-test. Один
-        // ShowWindow для части окон недостаточен: сначала снимаем/ставим
-        // WS_VISIBLE напрямую, затем ShowWindow, результат сверяем с
-        // IsWindowVisible и перерисовываем родителя.
-        var wasVisible = NativeMethods.IsWindowVisible(node.Hwnd);
-        var style = (uint)NativeMethods.GetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE);
-        var styleRet = wasVisible
-            ? NativeMethods.SetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE,
-                unchecked((int)(style & ~NativeMethods.WS_VISIBLE)))
-            : NativeMethods.SetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE,
-                unchecked((int)(style | NativeMethods.WS_VISIBLE)));
-        var shown = wasVisible
-            ? NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE)
-            : NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-        var nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
-        if (!wasVisible && !nowVisible)
-        {
+        if (NativeMethods.IsWindowVisible(node.Hwnd))
+            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE);
+        else
             NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-            nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
-        }
-        var parent = NativeMethods.GetParent(node.Hwnd);
-        if (parent != IntPtr.Zero && NativeMethods.IsWindow(parent))
-            WindowProbe.Repaint(parent);
+        var nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
         node.IsHidden = !nowVisible;
         _probe.SetElementHidden(node.Hwnd, !nowVisible);
         node.VisibilityKind = nowVisible ? "visible" : "hidden";
-        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} wasVisible={wasVisible} " +
-                       $"styleRet=0x{styleRet:X8} showOk={shown} nowVisible={nowVisible}");
+        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)

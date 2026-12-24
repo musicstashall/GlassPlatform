@@ -235,6 +235,7 @@
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
                         <TreeView x:Name="WindowTreeView" SelectionMode="Single"
+                                  PointerPressed="WindowTreeView_PointerPressed"
                                   ItemInvoked="WindowTreeView_ItemInvoked">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
@@ -253,7 +254,7 @@
                                                 Background="{Binding Content.VisibilityBrush}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Text="{Binding Content.ClassName}"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <Button Grid.Column="3" PointerPressed="TreeEye_PointerPressed" Tag="{Binding Content}"
+                                        <Button Grid.Column="3" x:Name="EyeButton" Tag="{Binding Content}"
                                                 Background="Transparent" BorderThickness="0" Padding="6,2"
                                                 MinHeight="0" VerticalAlignment="Center">
                                             <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"
