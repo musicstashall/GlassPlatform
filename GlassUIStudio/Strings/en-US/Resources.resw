@@ -65,10 +65,13 @@
   <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Temp patch accepted: saved to Local and Enabled, temp file removed ({0}).</value></data>
   <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Temp patch discarded: {0} deleted.</value></data>
   <data name="Status_NoTempPatch" xml:space="preserve"><value>No temp patch to accept or discard.</value></data>
-  <data name="Trace_Title" xml:space="preserve"><value>API trace</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>Patch constructor</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Collect API trace</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Background mode</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND and press “Collect API trace”: the window is repainted and API calls are recorded in the session ring.</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND: with Auto-probing on, the trace is collected automatically; otherwise press “Collect API trace”. The window is repainted and API calls are recorded in the session ring.</value></data>
+  <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-probing</value></data>
+  <data name="AutoProbe_On" xml:space="preserve"><value>On capture</value></data>
+  <data name="AutoProbe_Off" xml:space="preserve"><value>Off — manual trace</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s). Tick the hooks to include in the patch.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>
@@ -97,7 +100,7 @@
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Background</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>All roles</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint session S{0} ({1}) · {2} call(s)</value></data>
-  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe trace (no paint sessions)</value></data>
+  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Groups from trace</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Architecture mismatch — analysis is blocked</value></data>

@@ -533,6 +533,7 @@
                                     <Button x:Name="HighlightButton" Click="Highlight_Click" Margin="0,0,8,6" />
                                     <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
                                 </ItemsControl>
+                                <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
                                 <ComboBox x:Name="TraceModeCombo" Width="132"
                                           SelectionChanged="TraceMode_SelectionChanged" />
                                 <ComboBox x:Name="RoleCombo" HorizontalAlignment="Stretch"

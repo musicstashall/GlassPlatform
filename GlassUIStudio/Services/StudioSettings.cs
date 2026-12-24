@@ -13,6 +13,7 @@ public static class StudioRegistry
     public const string LayoutRightWidthValue = "LayoutRightWidth";
     public const string LayoutCenterTopHeightValue = "LayoutCenterTopHeight";
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
+    public const string AutoProbeValue = "AutoProbe";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -207,5 +208,36 @@ public static class StudioWindowPlacement
         width = Math.Max(0, rect.Right - rect.Left);
         height = Math.Max(0, rect.Bottom - rect.Top);
         return width > 0 && height > 0;
+    }
+}
+
+/// <summary>«Авто зондирование»: авто-трасса при захвате цели (по умолчанию вкл.).</summary>
+public static class StudioAutoProbe
+{
+    public static bool Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.AutoProbeValue) is int v ? v != 0 : true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("auto probe load failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    public static void Save(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.AutoProbeValue, on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("auto probe save failed: " + ex.Message);
+        }
     }
 }

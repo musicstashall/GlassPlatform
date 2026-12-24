@@ -80,6 +80,8 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _platformTimer;
     private bool _syncingPlatformToggle;
     private bool _platformBusy;
+    // «Авто зондирование»: при захвате цели авто-трасса (по умолчанию вкл.).
+    private bool _autoProbe = true;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
@@ -87,6 +89,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         RestoreLayout();
+        _autoProbe = StudioAutoProbe.Load();
+        AutoProbeToggle.IsOn = _autoProbe;
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -683,6 +687,9 @@ public sealed partial class MainWindow : Window
             AllProcessesToggle.Header = T("Inspector_ScopeHeader");
             AllProcessesToggle.OnContent = T("Inspector_ScopeAll");
             AllProcessesToggle.OffContent = T("Inspector_ScopeProcess");
+            AutoProbeToggle.Header = T("AutoProbe_Header");
+            AutoProbeToggle.OnContent = T("AutoProbe_On");
+            AutoProbeToggle.OffContent = T("AutoProbe_Off");
             PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
@@ -826,6 +833,12 @@ public sealed partial class MainWindow : Window
     {
         HoverText.Text = F("Locked_Format", info.DisplayName, info.ExeName, info.ProcessArch);
         TargetPillText.Text = info.ExeName + " · " + info.ProcessArch;
+        // Лог предыдущей цели не должен переживать захват новой: при
+        // выключенном «Авто зондирование» нижнее окно остаётся пустым,
+        // пока не соберут трассу кнопкой.
+        TraceLogRows.Clear();
+        _lastTraceRaw = Array.Empty<TraceRawEntry>();
+        _lastTraceHasSessions = false;
 
         // Keep the current edited document for this process instead of dropping
         // unsaved rules when the user locks another element of the same app.
@@ -859,7 +872,10 @@ public sealed partial class MainWindow : Window
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
         StudioLog.Info($"tree built: root={(_treeRoot?.ClassName ?? "")} nodes={(_treeRoot is null ? 0 : CountNodes(_treeRoot))}");
         _previewSucceeded = false;
-        _ = RunTraceAsync();
+        if (_autoProbe)
+            _ = RunTraceAsync();
+        else
+            StudioLog.Info("auto probe off: tree only; trace on demand via Collect API trace");
     }
 
     private void OnProbeCancelled()
@@ -2318,6 +2334,13 @@ public sealed partial class MainWindow : Window
 
     private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
 
+    private void AutoProbe_Toggled(object sender, RoutedEventArgs e)
+    {
+        _autoProbe = AutoProbeToggle.IsOn;
+        StudioAutoProbe.Save(_autoProbe);
+        StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
+    }
+
     // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
     private async Task RunTraceAsync()
     {
@@ -2363,7 +2386,10 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 events = result.Events;
-                _lastTraceRaw = Array.Empty<TraceRawEntry>();
+                // Сырые записи — в нижний «Лог вызовов»; верхний конструктор
+                // для probe-трассы остаётся агрегированным (без сессий).
+                _lastTraceRaw = result.Raw ?? Array.Empty<TraceRawEntry>();
+                _lastTraceHasSessions = false;
             }
             var mode = SelectedText(TraceModeCombo) ?? "black";
             _allTraceEvents = BuildTraceList(events, mode);
@@ -2401,6 +2427,9 @@ public sealed partial class MainWindow : Window
     private string? _traceApiFilter;
     private int[]? _lastTraceDbg;
     private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
+    // Сессионная (платформенная) трасса группируется по paint-сессиям;
+    // probe-трасса — агрегированные группы, сырые записи только в лог.
+    private bool _lastTraceHasSessions;
 
     private string? _traceRoleFilter; // "text" | "background" | null
     private string? _traceSessionFilter; // "begin" | "getdc" | null
@@ -2412,7 +2441,7 @@ public sealed partial class MainWindow : Window
     private List<TraceEventViewModel> BuildTraceList(IReadOnlyList<TraceEventInfo> events, string mode)
     {
         var list = new List<TraceEventViewModel>();
-        if (_lastTraceRaw.Count > 0)
+        if (_lastTraceRaw.Count > 0 && _lastTraceHasSessions)
         {
             foreach (var session in _lastTraceRaw
                          .GroupBy(r => (r.SessionId, r.SessionFromGetDc, r.SessionFromCompatDc))
@@ -2744,6 +2773,7 @@ public sealed partial class MainWindow : Window
             var events = session.ReadTrace();
             _lastTraceDbg = session.TraceDbgValues;
             _lastTraceRaw = session.ReadTraceRaw();
+            _lastTraceHasSessions = true;
             return events;
         }
         finally

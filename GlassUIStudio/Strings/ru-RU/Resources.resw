@@ -65,10 +65,13 @@
   <data name="Status_TempAcceptedFormat" xml:space="preserve"><value>Временный патч принят: сохранён в Local и Enabled, temp-файл удалён ({0}).</value></data>
   <data name="Status_TempDiscardedFormat" xml:space="preserve"><value>Временный патч удалён: {0}.</value></data>
   <data name="Status_NoTempPatch" xml:space="preserve"><value>Нет временного патча для принятия или удаления.</value></data>
-  <data name="Trace_Title" xml:space="preserve"><value>Трасса API</value></data>
+  <data name="Trace_Title" xml:space="preserve"><value>Конструктор патчей</value></data>
   <data name="Btn_Trace" xml:space="preserve"><value>Собрать трассу API</value></data>
   <data name="Trace_Mode" xml:space="preserve"><value>Режим фона</value></data>
-  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND и нажми «Собрать трассу API»: окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
+  <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND: при включённом «Авто зондирование» трасса собирается автоматически, иначе нажми «Собрать трассу API». Окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
+  <data name="AutoProbe_Header" xml:space="preserve"><value>Авто зондирование</value></data>
+  <data name="AutoProbe_On" xml:space="preserve"><value>При захвате</value></data>
+  <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0}. Отметь хуки, которые нужно включить в патч.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
@@ -97,7 +100,7 @@
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Фон</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} ({1}) · вызовов: {2}</value></data>
-  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Probe-трасса (без paint-сессий)</value></data>
+  <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>
   <data name="ArchWarningTitle" xml:space="preserve"><value>Несовпадение битности — анализ заблокирован</value></data>

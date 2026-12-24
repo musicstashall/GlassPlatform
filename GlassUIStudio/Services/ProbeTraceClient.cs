@@ -323,7 +323,9 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events);
+// Raw — сырые записи кольца (нижний «Лог вызовов»); null при неудаче.
+public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events,
+    IReadOnlyList<TraceRawEntry>? Raw = null);
 
 // Зонд (этап 5, D7): встроенный ApiProbe в GlassCore. Старый агент
 // GlassUIStudio.Probe.dll удалён без фолбэка. При незапущенной платформе:
@@ -475,8 +477,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             Thread.Sleep(300);
 
             var events = session.ReadTrace();
+            var raw = session.ReadTraceRaw();
             _ = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
-            return new TraceResult(true, "", events);
+            return new TraceResult(true, "", events, raw);
         }
         catch (OperationCanceledException)
         {
