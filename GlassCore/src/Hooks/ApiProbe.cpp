@@ -28,6 +28,7 @@ namespace GlassCore::ApiProbe
         GlassPatchSession* g_view = nullptr;
         HANDLE g_mapping = nullptr;
         volatile LONG g_installed = 0;
+        HMODULE g_selfModule = nullptr; // GlassCore.dll: вызовы из движка не записываем
 
         bool OpenViewIfNeeded() noexcept
         {
@@ -129,6 +130,27 @@ namespace GlassCore::ApiProbe
             const DWORD ownerThread = GetWindowThreadProcessId(hwnd, nullptr);
             if (ownerThread != GetCurrentThreadId())
                 return;
+            // Вызывающий модуль определяем до записи: вызовы из самого
+            // GlassCore.dll (перерисовка движка при запущенной платформе)
+            // не записываем — это не отрисовка приложения, а шум зонда.
+            UINT64 callerBase = 0;
+            DWORD callerOffset = 0;
+            if (returnAddress)
+            {
+                HMODULE mod = nullptr;
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<LPCWSTR>(returnAddress), &mod))
+                {
+                    if (!g_selfModule)
+                        g_selfModule = GetModuleHandleW(L"GlassCore.dll");
+                    if (mod == g_selfModule)
+                        return;
+                    callerBase = reinterpret_cast<UINT64>(mod);
+                    callerOffset = static_cast<DWORD>(
+                        reinterpret_cast<UINT_PTR>(returnAddress) - reinterpret_cast<UINT_PTR>(mod));
+                }
+            }
             g_inRecord = true;
             const DWORD index = static_cast<DWORD>(InterlockedExchangeAdd(
                 reinterpret_cast<volatile LONG*>(&view->traceHead), 1) %
@@ -148,20 +170,8 @@ namespace GlassCore::ApiProbe
             entry.color = color;
             entry.themePart = themePart;
             entry.themeState = themeState;
-            entry.callerModuleBase = 0;
-            entry.reserved0 = 0;
-            if (returnAddress)
-            {
-                HMODULE mod = nullptr;
-                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                       reinterpret_cast<LPCWSTR>(returnAddress), &mod))
-                {
-                    entry.callerModuleBase = reinterpret_cast<UINT64>(mod);
-                    entry.reserved0 = static_cast<DWORD>(
-                        reinterpret_cast<UINT_PTR>(returnAddress) - reinterpret_cast<UINT_PTR>(mod));
-                }
-            }
+            entry.callerModuleBase = callerBase;
+            entry.reserved0 = callerOffset;
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC);
             // bits 4..27 — номер сессии; bits 28..31 — глубина стека сессий
@@ -857,6 +867,8 @@ namespace GlassCore::ApiProbe
     {
         if (InterlockedCompareExchange(&g_installed, 1, 0) != 0)
             return true; // идемпотентно
+        if (!g_selfModule)
+            g_selfModule = GetModuleHandleW(L"GlassCore.dll");
         if (!OpenViewIfNeeded())
         {
             InterlockedExchange(&g_installed, 0);

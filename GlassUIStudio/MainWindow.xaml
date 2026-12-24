@@ -458,7 +458,7 @@
                                 <DataTemplate x:DataType="services:TraceLogRowViewModel">
                                     <Grid Padding="0,2" MinHeight="28">
                                         <Rectangle Visibility="{x:Bind IsAltRow}"
-                                                   Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                                                   Fill="{ThemeResource LayerFillColorDefaultBrush}" />
                                         <Grid ColumnSpacing="0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="44" />
@@ -478,7 +478,7 @@
                                                 <ItemsControl ItemsSource="{x:Bind Guides}" VerticalAlignment="Stretch">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="services:TraceLogGuideCell">
-                                                            <Grid Width="16">
+                                                            <Grid Width="16" MinHeight="24">
                                                                 <Grid.RowDefinitions>
                                                                     <RowDefinition Height="*" />
                                                                     <RowDefinition Height="*" />
