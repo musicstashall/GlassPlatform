@@ -59,6 +59,30 @@ public sealed class WindowNode : INotifyPropertyChanged
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
 
+    // Видимость элемента (как в CV.au3): visible / hidden / missing.
+    // Выставляется при построении дерева и при переключении глазом.
+    private string _visibilityKind = "visible";
+    public string VisibilityKind
+    {
+        get => _visibilityKind;
+        set
+        {
+            if (_visibilityKind == value)
+                return;
+            _visibilityKind = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(VisibilityBrush));
+        }
+    }
+
+    public Brush VisibilityBrush => _visibilityKind switch
+    {
+        "visible" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x10, 0x7C, 0x10)),
+        "hidden" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9C, 0x9C, 0x9C)),
+        "missing" => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xE0, 0x00, 0x00)),
+        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+    };
+
     // Иконка узла по виду: контейнер/корень — папка, лист — документ
     // (те же коды, что в дереве GlassSettings).
     public string IconGlyph => Parent is null || Children.Count > 0 ? "\uE8B7" : "\uE8A5";
@@ -331,9 +355,8 @@ public static class WindowProbe
             return null;
         }
 
-        if (depth > 0 && !NativeMethods.IsWindowVisible(hwnd) && hwnd != selectedHwnd)
-            return null;
-
+        // Все элементы окна целиком, включая невидимые (как в CV.au3):
+        // видимость показана маркером, скрытые ветки сворачиваются в дереве.
         var cls = ClassNameOf(hwnd);
         var style = (uint)NativeMethods.GetWindowLong32(hwnd, NativeMethods.GWL_STYLE);
         var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
@@ -388,7 +411,7 @@ public static class WindowProbe
         NativeMethods.GetWindowThreadProcessId(root, out var rootPid);
         NativeMethods.EnumWindows((hwnd, _) =>
         {
-            if (hwnd == root || added.Contains(hwnd) || !NativeMethods.IsWindowVisible(hwnd) ||
+            if (hwnd == root || added.Contains(hwnd) ||
                 IsOwnWindow(hwnd) || NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER) == IntPtr.Zero)
                 return true;
             NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);

@@ -247,11 +247,9 @@
                                         </Grid.ColumnDefinitions>
                                         <FontIcon Glyph="{Binding Content.IconGlyph}" FontSize="13" VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Width="8" Height="8" CornerRadius="4"
-                                                Background="{Binding Content.StateBrush}" VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Content.Header}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Content.Detail}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
+                                                Background="{Binding Content.VisibilityBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Content.ClassName}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <Button Grid.Column="3" PointerPressed="TreeEye_PointerPressed" Tag="{Binding Content}"
                                                 Background="Transparent" BorderThickness="0" Padding="6,2"
                                                 MinHeight="0" VerticalAlignment="Center">

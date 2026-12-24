@@ -1084,14 +1084,28 @@ public sealed partial class MainWindow : Window
         return count;
     }
 
+    private static bool SubtreeHasHidden(WindowNode node)
+    {
+        foreach (var child in node.Children)
+        {
+            if (!NativeMethods.IsWindowVisible(child.Hwnd) || SubtreeHasHidden(child))
+                return true;
+        }
+        return false;
+    }
+
     private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth)
     {
         if (!NodeVisibleInFilter(node))
             return;
+        var onPath = IsOnPath(node, selected);
         var treeNode = new TreeViewNode
         {
             Content = node,
-            IsExpanded = depth == 0 || IsOnPath(node, selected) || _treeFilter.Length > 0,
+            // Узлы со скрытыми элементами сворачиваются (кроме корня, пути
+            // к захваченному и режима фильтра).
+            IsExpanded = depth == 0 || onPath || _treeFilter.Length > 0 ||
+                !(depth > 0 && !onPath && _treeFilter.Length == 0 && SubtreeHasHidden(node)),
         };
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
@@ -1178,6 +1192,8 @@ public sealed partial class MainWindow : Window
     {
         node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
         node.IsHidden = _probe.IsElementHidden(node.Hwnd);
+        node.VisibilityKind = !NativeMethods.IsWindow(node.Hwnd) ? "missing"
+            : NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
         foreach (var child in node.Children)
             ApplyGlyphs(child, patchExact, patchPrefixes);
     }
@@ -1264,9 +1280,18 @@ public sealed partial class MainWindow : Window
             StudioLog.Warn("tree eye: node unresolved");
             return;
         }
-        node.IsHidden = !node.IsHidden;
-        _probe.SetElementHidden(node.Hwnd, node.IsHidden);
-        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} hidden={node.IsHidden}");
+        // Как в CV.au3: глаз реально скрывает/показывает окно
+        // (ShowWindow SW_HIDE / SW_SHOWNOACTIVATE), а не только пропускает
+        // хит-тест; маркер видимости и состояние глаза синхронизируются.
+        var wasVisible = NativeMethods.IsWindowVisible(node.Hwnd);
+        if (wasVisible)
+            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE);
+        else
+            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        node.IsHidden = wasVisible;
+        _probe.SetElementHidden(node.Hwnd, wasVisible);
+        node.VisibilityKind = wasVisible ? "hidden" : "visible";
+        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={!wasVisible}");
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)

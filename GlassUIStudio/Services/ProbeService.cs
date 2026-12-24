@@ -760,6 +760,13 @@ public sealed class ProbeService : IDisposable
                 NativeMethods.KillTimer(_hidden, PollTimerId);
                 return;
             }
+            if (!NativeMethods.IsWindowVisible(_staticHwnd))
+            {
+                // Элемент скрыт глазом: рамка гаснет, таймер живёт —
+                // при показе элемент подсветится на следующем тике.
+                HideFrame();
+                return;
+            }
             var root = NativeMethods.GetAncestor(_staticHwnd, NativeMethods.GA_ROOT);
             var fg = NativeMethods.GetForegroundWindow();
             if (root != IntPtr.Zero && fg != IntPtr.Zero && fg != root)
