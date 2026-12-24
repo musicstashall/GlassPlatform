@@ -130,13 +130,11 @@ public sealed partial class MainWindow : Window
         _probe.Start();
         // У TreeView в WinUI 3 нет ContainerContentChanging: контейнеры
         // глаза находятся опросом визуального дерева.
-        var eyeTimer = DispatcherQueue.GetForCurrentThread()?.CreateTimer();
-        if (eyeTimer is not null)
-        {
-            eyeTimer.Interval = TimeSpan.FromMilliseconds(200);
-            eyeTimer.Tick += (_, _) => HookTreeItemContainers();
-            eyeTimer.Start();
-        }
+        // DispatcherQueue — свойство окна (экземпляр), CreateTimer — его метод.
+        var eyeTimer = DispatcherQueue.CreateTimer();
+        eyeTimer.Interval = TimeSpan.FromMilliseconds(200);
+        eyeTimer.Tick += (_, _) => HookTreeItemContainers();
+        eyeTimer.Start();
         RefreshLocalLibrary();
         UpdateProbeStateUi();
         UpdateTempButtons();
