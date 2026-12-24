@@ -52,6 +52,7 @@ public static class NativeMethods
     public const uint REG_DWORD = 4;
     public const uint WM_TIMER = 0x0113;
     public const uint WM_SETCURSOR = 0x007E;
+    public const uint WM_CAPTURECHANGED = 0x0086;
     public const int MA_NOACTIVATE = 3;
     public const int HTTRANSPARENT = -1;
     public const uint ULW_ALPHA = 0x00000002;
