@@ -413,6 +413,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    // Последний pid, в который мог остаться загруженный GlassCore.dll
+    // (если выгрузка после ProbeStop не удалась) — для повторной попытки
+    // при DisposeAsync. 0 — зондов нет.
+    private uint _lastProbePid;
 
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 900,
         CancellationToken ct = default)
@@ -443,29 +447,30 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
-    private TraceResult TraceCore(uint pid, IntPtr hwnd, CancellationToken ct)
+    // GlassCore.dll в dev-выкладке лежит в родительском каталоге
+    // (Build\\<arch>\\Debug\\GlassUIStudioUnpackaged\\ -> ..), как
+    // и GlassCompat.dll в PlatformLauncher.ResolveCompatDll.
+    private static string? FindCoreDll()
     {
-        // GlassCore.dll в dev-выкладке лежит в родительском каталоге
-        // (Build\\<arch>\\Debug\\GlassUIStudioUnpackaged\\ -> ..), как
-        // и GlassCompat.dll в PlatformLauncher.ResolveCompatDll.
         var candidates = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "GlassCore.dll"),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "GlassCore.dll")),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "GlassCore.dll")),
         };
-        string? corePath = null;
         foreach (var candidate in candidates)
         {
             if (File.Exists(candidate))
-            {
-                corePath = candidate;
-                break;
-            }
+                return candidate;
         }
+        return null;
+    }
+
+    private TraceResult TraceCore(uint pid, IntPtr hwnd, CancellationToken ct)
+    {
+        var corePath = FindCoreDll();
         if (corePath is null)
-            return new TraceResult(false, "GlassCore.dll not found near studio: " +
-                string.Join(", ", candidates), []);
+            return new TraceResult(false, "GlassCore.dll not found near studio", []);
 
         PatchSessionClient? session = null;
         IntPtr marker = IntPtr.Zero;
@@ -493,7 +498,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var ok, out var err))
                 return new TraceResult(false, err ?? "GlassCore_ProbeOnlyInit call failed", []);
             if (!ok)
+            {
+                // Start вернул false: хуки не установлены — DLL можно выгружать.
+                UnloadProbeDll(pid, probeStopped: true);
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
+            }
+            _lastProbePid = pid;
 
             WindowProbe.Repaint(hwnd);
             var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
@@ -510,7 +520,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             var events = session.ReadTrace();
             var raw = session.ReadTraceRaw();
-            _ = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
+            // ProbeStop — void: важен сам факт завершения удалённого потока
+            // (хуки сняты), а не exit code. Только после этого DLL безопасно
+            // выгружать; при неудаче вызова состояние неизвестно — не трогаем.
+            var probeStopped = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
+            if (probeStopped)
+                UnloadProbeDll(pid, probeStopped: true);
             return new TraceResult(true, "", events, raw);
         }
         catch (OperationCanceledException)
@@ -522,6 +537,89 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (marker != IntPtr.Zero)
                 CloseHandle(marker);
             session?.Dispose();
+        }
+    }
+
+    // Снять зонд из процесса: удалённый FreeLibrary(GlassCore.dll) — только
+    // после снятия хуков (ProbeStop) и только когда платформа не запущена
+    // (движок использует тот же образ). Модуля нет — тихо выходим.
+    // probeStopped=false — сначала best-effort вызов GlassCore_ProbeStop
+    // (путь DisposeAsync); если он не завершился, выгрузку не делаем.
+    private void UnloadProbeDll(uint pid, bool probeStopped)
+    {
+        if (PlatformLauncher.HasControlWindow(pid))
+            return;
+        var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+        if (remoteBase == IntPtr.Zero)
+        {
+            if (_lastProbePid == pid)
+                _lastProbePid = 0;
+            return;
+        }
+        if (!probeStopped)
+        {
+            var corePath = FindCoreDll();
+            if (corePath is null ||
+                !CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _))
+            {
+                StudioLog.Warn($"probe unload pid={pid}: ProbeStop did not complete, keeping DLL loaded");
+                return;
+            }
+        }
+        var kernel32 = GetModuleHandleW("kernel32.dll");
+        var freeLibrary = kernel32 == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(kernel32, "FreeLibrary");
+        if (freeLibrary == IntPtr.Zero)
+        {
+            var kernelBase = GetModuleHandleW("kernelbase.dll");
+            if (kernelBase != IntPtr.Zero)
+                freeLibrary = GetProcAddress(kernelBase, "FreeLibrary");
+        }
+        if (freeLibrary == IntPtr.Zero)
+        {
+            StudioLog.Warn($"probe unload pid={pid}: FreeLibrary address not found");
+            return;
+        }
+        var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                  PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
+        if (process == IntPtr.Zero)
+        {
+            StudioLog.Warn($"probe unload pid={pid}: OpenProcess failed (win32 {Marshal.GetLastWin32Error()})");
+            return;
+        }
+        try
+        {
+            var thread = CreateRemoteThread(process, IntPtr.Zero, UIntPtr.Zero, freeLibrary, remoteBase, 0, out _);
+            if (thread == IntPtr.Zero)
+            {
+                StudioLog.Warn($"probe unload pid={pid}: CreateRemoteThread failed (win32 {Marshal.GetLastWin32Error()})");
+                return;
+            }
+            try
+            {
+                if (WaitForSingleObject(thread, 15000) != WAIT_OBJECT_0)
+                {
+                    StudioLog.Warn($"probe unload pid={pid}: FreeLibrary timed out");
+                    return;
+                }
+                if (GetExitCodeThread(thread, out var exitCode) && exitCode != 0)
+                {
+                    if (_lastProbePid == pid)
+                        _lastProbePid = 0;
+                    StudioLog.Info($"probe unloaded pid={pid} (GlassCore.dll freed)");
+                }
+                else
+                {
+                    StudioLog.Warn($"probe unload pid={pid}: FreeLibrary returned false");
+                }
+            }
+            finally
+            {
+                CloseHandle(thread);
+            }
+        }
+        finally
+        {
+            CloseHandle(process);
         }
     }
 
@@ -778,6 +876,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
+            // Повторная попытка снять зонд, если выгрузка после ProbeStop
+            // не удалась (платформа при этом не трогаем).
+            if (_lastProbePid != 0)
+                UnloadProbeDll(_lastProbePid, probeStopped: false);
             _gate.Dispose();
         }
         catch
