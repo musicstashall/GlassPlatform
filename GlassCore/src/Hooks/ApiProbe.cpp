@@ -118,7 +118,8 @@ namespace GlassCore::ApiProbe
         }
 
         void Record(DWORD apiId, HWND hwnd, const RECT* rect = nullptr, DWORD color = 0,
-                    LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr) noexcept
+                    LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr,
+                    HDC hdc = nullptr) noexcept
         {
             if (g_inRecord || !hwnd || !RecordingNow())
                 return;
@@ -172,17 +173,18 @@ namespace GlassCore::ApiProbe
             entry.themeState = themeState;
             entry.callerModuleBase = callerBase;
             entry.reserved0 = callerOffset;
+            // DC вызова: студия собирает дерево по одноименному DC
+            // (открыватель/закрыватель и внутренние вызовы), а не по
+            // глубине стека — иначе все вызовы после CreateCompatibleDC
+            // уходили бы под сессию совместимого DC.
+            entry.hdc = reinterpret_cast<UINT64>(hdc);
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC);
-            // bits 4..27 — номер сессии; bits 28..31 — глубина стека сессий
-            // (открыватель записывается с уже сделанным push, закрыватель —
-            // после pop: глубина родительской сессии). Студия собирает по
-            // глубине дерево «открыватель -> вызовы -> закрыватель».
+            // bits 4..27 — номер сессии.
             entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::GetDC ? 2u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
-                              ((g_sessionSeq & 0x0FFFFFFFu) << 4) |
-                              ((static_cast<DWORD>(g_stackCount) & 0xFu) << 28);
+                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;
         }
@@ -196,7 +198,7 @@ namespace GlassCore::ApiProbe
             if (!hwnd)
                 hwnd = WindowFromDC(hdc);
             if (hwnd)
-                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress());
+                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress(), hdc);
         }
 
 
@@ -275,7 +277,7 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::Paint, hdc, hWnd);
-                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress());
+                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress(), hdc);
             }
             return hdc;
         }
@@ -285,7 +287,8 @@ namespace GlassCore::ApiProbe
             BOOL r = g_origEndPaint(hWnd, lpPaint);
             if (lpPaint && lpPaint->hdc)
                 PopSession(lpPaint->hdc);
-            Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress(),
+                   lpPaint ? lpPaint->hdc : nullptr);
             return r;
         }
 
@@ -295,7 +298,7 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
-                Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+                Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc);
             }
             return hdc;
         }
@@ -306,7 +309,7 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
-                Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+                Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc);
             }
             return hdc;
         }
@@ -315,7 +318,7 @@ namespace GlassCore::ApiProbe
         {
             int r = g_origReleaseDC(hWnd, hDC);
             PopSession(hDC);
-            Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
+            Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hDC);
             return r;
         }
 
@@ -329,7 +332,7 @@ namespace GlassCore::ApiProbe
                     host = WindowFromDC(hdc);
                 if (host)
                     PushSession(SessionKind::CompatDC, out, host);
-                Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress());
+                Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress(), out);
             }
             return out;
         }
@@ -338,6 +341,13 @@ namespace GlassCore::ApiProbe
         {
             BOOL r = g_origDeleteDC(hDC);
             PopSession(hDC);
+            // Закрыватель совместимого DC: без записи сессия CompatDC
+            // в логе осталась бы без конца.
+            HWND host = TopSessionHwnd();
+            if (!host)
+                host = WindowFromDC(hDC);
+            if (host)
+                Record(GlassPatchTraceDeleteDC, host, nullptr, 0, 0, 0, _ReturnAddress(), hDC);
             return r;
         }
 

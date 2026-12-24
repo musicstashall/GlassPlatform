@@ -615,36 +615,47 @@ public sealed partial class MainWindow : Window
     // с глубиной родителя) — последний ребёнок открывателя, чтобы пара
     // «открыватель/закрыватель» сворачивалась вместе. Без глубины
     // (PaintTrace) — плоский список корневых строк.
+    // Дерево лога собирается в процессе студии по одноименному DC
+    // (запись кольца несёт HDC вызова; в GlassCore никакой структуры
+    // не строим): открыватель регистрирует сессию по своему DC,
+    // внутренние вызовы идут под сессию с тем же DC, закрыватель —
+    // последний ребёнок открывателя, чтобы пара сворачивалась вместе.
+    // Вызовы без DC (GetSysColorBrush и т.п.) — в контекст последней
+    // открытой сессии; без DC в записи (PaintTrace) — плоский список.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
         _traceLogRoots = [];
-        var sessionByDepth = new Dictionary<int, TraceLogNode>();
+        var sessionByDc = new Dictionary<long, TraceLogNode>();
+        var openSessions = new List<TraceLogNode>(); // порядок открытия
         foreach (var entry in raw)
         {
             var node = new TraceLogNode { Entry = entry };
-            var depth = Math.Clamp(entry.Depth, 0, 15);
-            if (IsTraceSessionOpener(entry.Api))
+            if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
-                var parent = depth > 0 && sessionByDepth.TryGetValue(depth - 1, out var p) ? p : null;
+                var parent = openSessions.Count > 0 ? openSessions[^1] : null;
                 (parent?.Children ?? _traceLogRoots).Add(node);
-                foreach (var key in sessionByDepth.Keys.Where(k => k >= depth).ToList())
-                    sessionByDepth.Remove(key);
-                sessionByDepth[depth] = node;
+                sessionByDc[entry.Hdc] = node;
+                openSessions.Add(node);
             }
-            else if (IsTraceSessionCloser(entry.Api))
+            else if (IsTraceSessionCloser(entry.Api) && entry.Hdc != 0 &&
+                     sessionByDc.TryGetValue(entry.Hdc, out var session))
             {
                 node.IsCloser = true;
-                // Закрываемая сессия — на depth + 1; открыватель не записан
-                // (фильтр по HWND) — откатываемся к родительской сессии.
-                var parent = sessionByDepth.TryGetValue(depth + 1, out var closed) ? closed
-                    : sessionByDepth.TryGetValue(depth, out var p) ? p : null;
-                (parent?.Children ?? _traceLogRoots).Add(node);
-                sessionByDepth.Remove(depth + 1);
+                session.Children.Add(node);
+                sessionByDc.Remove(entry.Hdc);
+                openSessions.Remove(session);
+            }
+            else if (entry.Hdc != 0 && sessionByDc.TryGetValue(entry.Hdc, out var session))
+            {
+                session.Children.Add(node);
+            }
+            else if (openSessions.Count > 0)
+            {
+                openSessions[^1].Children.Add(node);
             }
             else
             {
-                var parent = sessionByDepth.TryGetValue(depth, out var p) ? p : null;
-                (parent?.Children ?? _traceLogRoots).Add(node);
+                _traceLogRoots.Add(node);
             }
         }
         RebuildTraceLogRows();

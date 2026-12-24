@@ -103,7 +103,7 @@ namespace GlassShared
         GlassPatchTraceRectangle,
     };
 
-    // Одна запись трассы (v2, этап 3): 72 байта при любой разрядности.
+    // Одна запись трассы (v2, этап 3): 80 байт при любой разрядности.
     // Вызыватель — базовый адрес модуля; имя резолвит студия по TOOLHELP-снимку
     // процесса-наблюдателя (строкой в кольце не хранится).
     struct GlassPatchSessionTraceEntry
@@ -122,8 +122,9 @@ namespace GlassShared
         UINT64 callerModuleBase = 0;
         DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)
         DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint);
-                              // bit2: сессия CompatDC (ApiProbe); bits 4..27: номер paint-сессии;
-                              // bits 28..31: глубина стека сессий (ApiProbe)
+                              // bit2: сессия CompatDC (ApiProbe); bits 4..27: номер paint-сессии
+        UINT64 hdc = 0; // DC вызова (ApiProbe): студия собирает дерево по
+                         // одноименному DC; 0 — вызов без DC (GetSysColorBrush и т.п.)
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):

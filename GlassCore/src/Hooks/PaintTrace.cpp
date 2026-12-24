@@ -197,6 +197,8 @@ namespace GlassCore::PaintTrace
             entry.themeState = d.themeState;
             entry.callerModuleBase = 0;
             entry.reserved0 = 0; // caller offset (этап 2-lite)
+            entry.hdc = 0; // PaintTrace DC не отслеживает — явно зануляем
+                           // (слот кольца может содержать запись ApiProbe)
             if (d.returnAddress)
             {
                 HMODULE mod = nullptr;

@@ -32,7 +32,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffPatchJson = 312; // 56 + 128 wchar
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
-    private const int TraceEntrySize = 72; // v2: rect/color/theme/callerModuleBase (GlassPatchSession.h)
+    private const int TraceEntrySize = 80; // v2: rect/color/theme/callerModuleBase/hdc (GlassPatchSession.h)
     private const int TraceCapacity = 512;
     private const int TraceDbgCapacityCount = 9;
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
@@ -330,7 +330,7 @@ public sealed class PatchSessionClient : IDisposable
                 (uint)ReadInt32At(IntPtr.Add(entry, 60)),
                 (reserved1 >> 4) & 0x0FFFFFFFu, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0, (reserved1 & 4) != 0,
                 ReadInt64At(IntPtr.Add(entry, 8)), ReadInt64At(IntPtr.Add(entry, 16)),
-                (int)((reserved1 >> 28) & 0xFu)));
+                ReadInt64At(IntPtr.Add(entry, 72))));
         }
         return result;
     }

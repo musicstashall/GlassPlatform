@@ -15,14 +15,14 @@ namespace GlassUIStudio.Services;
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
-// Hwnd/Tick64/Depth — для дерева лога (ApiProbe: глубина стека сессий).
+// Hwnd/Tick64/Hdc — для дерева лога: студия собирает сессии по одноименному DC.
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
-    long Hwnd = 0, long Tick64 = 0, int Depth = 0);
+    long Hwnd = 0, long Tick64 = 0, long Hdc = 0);
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии,
 // его вызовы и закрыватель (последний ребёнок открывателя). Клик —
