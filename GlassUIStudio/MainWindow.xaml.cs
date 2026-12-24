@@ -518,7 +518,7 @@ public sealed partial class MainWindow : Window
                     Api = probeApi.Api,
                     // Тег сессии: из каталога патчей, если API патчевый,
                     // иначе из таблицы ProbeApis.
-                    SessionTag = catalogSession.TryGetValue(probeApi.Api, out var tag) ? tag : probeApi.Session,
+                    SessionTag = catalogSession.TryGetValue(probeApi.Api, out var sessionTag) ? sessionTag : probeApi.Session,
                 };
                 _apiTreeNodes.Add(node);
                 var row = new Grid

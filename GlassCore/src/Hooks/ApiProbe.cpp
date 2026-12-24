@@ -290,7 +290,10 @@ namespace GlassCore::ApiProbe
         using SetWindowCompositionAttribute_fn = BOOL(WINAPI*)(HWND, SwcaData*);
         SetWindowCompositionAttribute_fn g_origSetWindowCompositionAttribute = nullptr;
         decltype(&::GradientFill) g_origGradientFill = ::GradientFill;
-        decltype(&::GdiDrawStream) g_origGdiDrawStream = ::GdiDrawStream;
+        // GdiDrawStream не объявлен в заголовках при текущем WINVER:
+        // резолв через GetProcAddress (как ordinal-only API ниже).
+        using GdiDrawStream_fn = BOOL(WINAPI*)(HDC, ULONG, void*);
+        GdiDrawStream_fn g_origGdiDrawStream = nullptr;
         decltype(&::GetThemeColor) g_origGetThemeColor = ::GetThemeColor;
 
         // Ordinal-only (не импортируются линкером): резолв в Start().
@@ -838,6 +841,9 @@ namespace GlassCore::ApiProbe
                     dui, "?PaintBackground@Element@DirectUI@@QEAAXPEAUHDC__@@PEAVValue@2@AEBUtagRECT@@222@Z"));
                 g_origDuiPaintBackground = reinterpret_cast<DuiPaintBackground_t>(p);
             }
+            if (HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll"))
+                g_origGdiDrawStream = reinterpret_cast<GdiDrawStream_fn>(
+                    GetProcAddress(gdi32, "GdiDrawStream"));
             return g_origDrawTextWithGlow != nullptr;
         }
 
@@ -886,7 +892,7 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = AttachOne(g_origGetSysColor, Probe_GetSysColor) && ok;
             if (ApiEnabled(GlassPatchTraceSetDIBits)) ok = AttachOne(g_origSetDIBits, Probe_SetDIBits) && ok;
             if (ApiEnabled(GlassPatchTraceGradientFill)) ok = AttachOne(g_origGradientFill, Probe_GradientFill) && ok;
-            if (ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = AttachOne(g_origGdiDrawStream, Probe_GdiDrawStream) && ok;
+            if (g_origGdiDrawStream && ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = AttachOne(g_origGdiDrawStream, Probe_GdiDrawStream) && ok;
             if (ApiEnabled(GlassPatchTraceGetThemeColor)) ok = AttachOne(g_origGetThemeColor, Probe_GetThemeColor) && ok;
             if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = AttachOne(g_origAnimateWindow, Probe_AnimateWindow) && ok;
             if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = AttachOne(g_origSetClassLongPtrW, Probe_SetClassLongPtrW) && ok;
@@ -955,7 +961,7 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColor), reinterpret_cast<PVOID>(Probe_GetSysColor)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceSetDIBits)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDIBits), reinterpret_cast<PVOID>(Probe_SetDIBits)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGradientFill)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGradientFill), reinterpret_cast<PVOID>(Probe_GradientFill)) == NO_ERROR && ok;
-            if (ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGdiDrawStream), reinterpret_cast<PVOID>(Probe_GdiDrawStream)) == NO_ERROR && ok;
+            if (g_origGdiDrawStream && ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGdiDrawStream), reinterpret_cast<PVOID>(Probe_GdiDrawStream)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGetThemeColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetThemeColor), reinterpret_cast<PVOID>(Probe_GetThemeColor)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origAnimateWindow), reinterpret_cast<PVOID>(Probe_AnimateWindow)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetClassLongPtrW), reinterpret_cast<PVOID>(Probe_SetClassLongPtrW)) == NO_ERROR && ok;
