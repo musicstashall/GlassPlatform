@@ -729,7 +729,7 @@ assert "TraceSessionPivot" in xaml and "TraceSessionCompatDcPivotItem" in xaml
 assert "Trace_SessionGetDc" in main_cs and "TraceSessionPivot_SelectionChanged" in main_cs
 assert "(reserved1 & 2)" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 # Раскладка по превью: три колонки (300 / * / 330), дерево с иконками и глазом.
-assert 'Width="300"' in xaml and 'Width="330"' in xaml and "TreeEye_PointerPressed" in xaml
+assert 'Width="300"' in xaml and 'Width="330"' in xaml and "ContainerContentChanging" in xaml
 probe_cs = (root / "GlassUIStudio/Services/ProbeService.cs").read_text(encoding="utf-8")
 assert "SetElementHidden" in probe_cs and "TopLevelAtPoint" in probe_cs
 assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
