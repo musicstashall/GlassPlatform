@@ -21,7 +21,6 @@ public sealed class ProbeService : IDisposable
     private const uint WM_PROBE_LOCK_AT = 0x8000 + 10;
     private const uint WM_PROBE_SET_RECT = 0x8000 + 11; // rect из _pendingRect (этап 3)
     private const uint WM_PROBE_POLL = 0x8000 + 12; // полл по WM_MOUSEMOVE из хука
-    private const uint WM_PROBE_ARM = 0x8000 + 13; // отпускание ЛКМ над HUD
 
     private const int HotkeyId = 1;
     private static readonly UIntPtr PollTimerId = new(1);
@@ -266,12 +265,44 @@ public sealed class ProbeService : IDisposable
             if (msg == NativeMethods.WM_LBUTTONDOWN)
             {
                 // Нажатие на HUD: курсор остаётся «рукой», режим не включаем.
-                // Решение по отпусканию в MouseHookCallbackCore: отпустили
-                // над HUD — режим захвата (крестик); отпустили над окном —
-                // захват в точке отпускания.
+                // SetCapture направляет WM_LBUTTONUP сюда, куда бы курсор
+                // ни ушёл — хуки в Idle не установлены, поэтому решение
+                // принимаем в WndProc HUD, а не в MouseHookCallbackCore.
                 if (_state == ProbeState.Idle || _state == ProbeState.Interact)
+                {
                     _hudPressed = true;
+                    NativeMethods.SetCapture(_hud);
+                }
                 return IntPtr.Zero;
+            }
+            if (msg == NativeMethods.WM_LBUTTONUP && _hudPressed)
+            {
+                _hudPressed = false;
+                NativeMethods.ReleaseCapture();
+                var pt = new NativeMethods.POINT
+                {
+                    X = unchecked((short)(lParam.ToInt32() & 0xFFFF)),
+                    Y = unchecked((short)(lParam.ToInt32() >> 16)),
+                };
+                if (NativeMethods.WindowFromPoint(pt) == _hud)
+                {
+                    // Отпустили над HUD — включаем режим захвата (крестик).
+                    if (_state == ProbeState.Idle)
+                        Arm();
+                    else if (_state == ProbeState.Interact)
+                        ResumeAimFromInteract();
+                }
+                else if (HitTestTarget(pt) != IntPtr.Zero)
+                {
+                    // Перетаскивание с HUD — захват в точке отпускания.
+                    LockAt(pt);
+                }
+                return IntPtr.Zero;
+            }
+            if (msg == NativeMethods.WM_CAPTURECHANGED && wParam != _hud)
+            {
+                // Захват потерян извне (Alt+Tab и т.п.) — сбрасываем флаг.
+                _hudPressed = false;
             }
             return NativeMethods.DefWindowProcW(hwnd, msg, wParam, lParam);
         }
@@ -322,12 +353,6 @@ public sealed class ProbeService : IDisposable
             case WM_PROBE_POLL:
                 if (_state == ProbeState.Aim)
                     PollArmed();
-                return IntPtr.Zero;
-            case WM_PROBE_ARM:
-                if (_state == ProbeState.Idle)
-                    Arm();
-                else if (_state == ProbeState.Interact)
-                    ResumeAimFromInteract();
                 return IntPtr.Zero;
             case WM_PROBE_LOCK_AT:
                 if (_state == ProbeState.Aim || _state == ProbeState.Idle)
@@ -514,6 +539,11 @@ public sealed class ProbeService : IDisposable
         _dragging = false;
         _hudPressed = false;
         ClearMismatch();
+        if (_hudPressed)
+        {
+            _hudPressed = false;
+            NativeMethods.ReleaseCapture();
+        }
         UninstallHooks();
         RestoreProbeCursor();
         // Выбранный в дереве элемент сохраняется: подсветка поддерживается
@@ -985,24 +1015,6 @@ public sealed class ProbeService : IDisposable
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
         var info = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-        // Отпускание после нажатия на HUD — до проверки Aim: нажатие на HUD
-        // происходит в Idle/Interact, а решение по отпусканию — здесь.
-        if (_hudPressed && msg == NativeMethods.WM_LBUTTONUP)
-        {
-            _hudPressed = false;
-            _suppressLeftUp = false;
-            if (NativeMethods.WindowFromPoint(info.pt) == _hud)
-            {
-                // Отпустили над HUD — включаем режим захвата (крестик).
-                NativeMethods.PostMessageW(_hidden, WM_PROBE_ARM, IntPtr.Zero, IntPtr.Zero);
-            }
-            else if (HitTestTarget(info.pt) != IntPtr.Zero)
-            {
-                // Перетаскивание с HUD — захват в точке отпускания.
-                NativeMethods.PostMessageW(_hidden, WM_PROBE_LOCK_AT, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
-            }
-            return new IntPtr(1);
-        }
         if (_state != ProbeState.Aim)
             return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         if (msg == NativeMethods.WM_MOUSEMOVE)

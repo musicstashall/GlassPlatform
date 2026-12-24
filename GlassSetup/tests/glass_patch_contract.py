@@ -599,7 +599,7 @@ assert "ScreenToClient(hwnd, ref point)" in _hit and "ChildWindowFromPointEx" in
 _hitt = probe_service[probe_service.index("private IntPtr HitTestTarget"):]
 _hitt = _hitt[:_hitt.index("// ── hooks")]
 assert "GW_OWNER" not in _hitt and "hwnd = owner" not in _hitt  # меню не подменяем владельцем
-assert "_hudPressed" in probe_service and "WM_PROBE_ARM" in probe_service  # нажал HUD -> отпустил над HUD = захват, над окном = захват в точке отпускания
+assert "_hudPressed" in probe_service and "SetCapture" in probe_service  # нажал HUD -> отпустил над HUD = захват, над окном = захват в точке отпускания
 assert "BuildAncestorChain" in main_cs and "Task.Run(() => WindowProbe.BuildTree" in main_cs
 window_probe = (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MenuOwnerOf" in window_probe and "hwndMenuOwner" in window_probe
