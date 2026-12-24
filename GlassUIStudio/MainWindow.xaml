@@ -426,27 +426,80 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                        <ListView x:Name="TraceLogList" Grid.Row="1" SelectionMode="Single"
+                        <Grid Grid.Row="1" Margin="14,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="44" />
+                                <ColumnDefinition Width="92" />
+                                <ColumnDefinition Width="132" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LogColNumberText" Style="{StaticResource HintStyle}" FontWeight="SemiBold" TextAlignment="Right" />
+                            <TextBlock x:Name="LogColTimeText" Grid.Column="1" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="LogColModuleText" Grid.Column="2" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="LogColApiText" Grid.Column="3" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
+                        </Grid>
+                        <ListView x:Name="TraceLogList" Grid.Row="2" SelectionMode="Single"
                                   SelectionChanged="TraceLogList_SelectionChanged"
                                   DoubleTapped="TraceLogList_DoubleTapped"
                                   ItemsSource="{x:Bind TraceLogRows, Mode=OneWay}">
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="services:TraceLogRowViewModel">
-                                    <Grid ColumnSpacing="10" Padding="2,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{x:Bind Api}" FontFamily="Cascadia Mono, Consolas" FontSize="12" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind ArgsText}" Style="{StaticResource HintStyle}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <Border Grid.Column="2" VerticalAlignment="Center" Padding="6,2" CornerRadius="8"
-                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
-                                            <TextBlock Text="{x:Bind SessionText}" FontSize="10" />
-                                        </Border>
+                                    <Grid Padding="0,1" MinHeight="24">
+                                        <Rectangle Visibility="{x:Bind IsAltRow}"
+                                                   Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                                        <Grid ColumnSpacing="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="44" />
+                                                <ColumnDefinition Width="92" />
+                                                <ColumnDefinition Width="132" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <ItemsControl ItemsSource="{x:Bind Guides}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="services:TraceLogGuideCell">
+                                                        <Grid Width="14" MinHeight="24">
+                                                            <Border Width="1" Height="12" HorizontalAlignment="Center"
+                                                                    VerticalAlignment="Top"
+                                                                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                    Visibility="{x:Bind ShowTopVertical}" />
+                                                            <Border Width="1" Height="12" HorizontalAlignment="Center"
+                                                                    VerticalAlignment="Bottom"
+                                                                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                    Visibility="{x:Bind ShowBottomVertical}" />
+                                                            <Border Height="1" Width="7" HorizontalAlignment="Right"
+                                                                    VerticalAlignment="Center"
+                                                                    Background="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                                    Visibility="{x:Bind ShowElbow}" />
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock Grid.Column="1" Text="{x:Bind Number}" FontSize="12"
+                                                       VerticalAlignment="Center" TextAlignment="Right"
+                                                       Margin="0,0,8,0" />
+                                            <TextBlock Grid.Column="2" Text="{x:Bind TimeText}" FontSize="11"
+                                                       FontFamily="Cascadia Mono, Consolas"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3" Text="{x:Bind Module}" FontSize="11"
+                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4">
+                                                <Button Tag="{x:Bind Node}" Click="TraceLogExpander_Click"
+                                                        Visibility="{x:Bind ShowExpander}"
+                                                        Background="Transparent" BorderThickness="0"
+                                                        Padding="2,0" MinHeight="0">
+                                                    <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
+                                                               VerticalAlignment="Center" />
+                                                </Button>
+                                                <TextBlock Text="{x:Bind ApiText}"
+                                                           FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>

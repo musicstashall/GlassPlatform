@@ -15,21 +15,53 @@ namespace GlassUIStudio.Services;
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
+// Hwnd/Tick64/Depth — для дерева лога (ApiProbe: глубина стека сессий).
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
-    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false);
+    uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
+    long Hwnd = 0, long Tick64 = 0, int Depth = 0);
 
-// Строка лога вызовов (центр, нижняя карточка): один сырой вызов из кольца.
-// Клик — подробности в карточке «Выбранный вызов», двойной клик — диалог хука.
+// Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии,
+// его вызовы и закрыватель. Клик — подробности в «Выбранном вызове»,
+// двойной клик — диалог хука.
+public sealed class TraceLogNode
+{
+    public TraceRawEntry Entry { get; set; } = null!;
+    public List<TraceLogNode> Children { get; } = [];
+    public bool Expanded { get; set; } = true;
+    public bool HasChildren => Children.Count > 0;
+}
+
+// Одна видимая строка таблицы лога: номер, время, модуль, API (параметры),
+// линии связи предков и expander. Пересобирается при сворачивании/разворачивании.
 public sealed class TraceLogRowViewModel
 {
-    public string Api { get; set; } = "";
-    public string ArgsText { get; set; } = "";
-    public string SessionText { get; set; } = "";
-    public TraceRawEntry Raw { get; set; } = null!;
+    public TraceLogNode Node { get; set; } = null!;
+    public TraceRawEntry Raw => Node.Entry;
+    public int Number { get; set; }
+    public string TimeText { get; set; } = "";
+    public string Module { get; set; } = "";
+    public string ApiText { get; set; } = "";
+    public int Level { get; set; }
+    public bool IsAltRow { get; set; }
+    public bool HasChildren => Node.HasChildren;
+    public bool IsExpanded => Node.Expanded;
+    public bool ShowExpander => Node.HasChildren;
+    public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
+    // Линии связи: одна ячейка на каждый уровень от корня до этого узла
+    // (последняя — собственный уровень: elbow + вертикаль сверху/снизу).
+    // Корневые строки — пустой список.
+    public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+}
+
+public sealed class TraceLogGuideCell
+{
+    public bool ShowTopVertical { get; set; }
+    public bool ShowBottomVertical { get; set; }
+    public bool ShowElbow { get; set; }
 }
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged

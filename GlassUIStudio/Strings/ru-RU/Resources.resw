@@ -281,6 +281,10 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Лог вызовов</value></data>
+  <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
+  <data name="Log_ColTime" xml:space="preserve"><value>Время</value></data>
+  <data name="Log_ColModule" xml:space="preserve"><value>Модуль</value></data>
+  <data name="Log_ColApi" xml:space="preserve"><value>API</value></data>
   <data name="Call_Title" xml:space="preserve"><value>Выбранный вызов</value></data>
   <data name="Call_Empty" xml:space="preserve"><value>Кликните строку в логе вызовов, чтобы увидеть все параметры, рект и состояние DC.</value></data>
   <data name="Call_Api" xml:space="preserve"><value>API</value></data>

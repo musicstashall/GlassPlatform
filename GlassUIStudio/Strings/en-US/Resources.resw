@@ -281,6 +281,10 @@
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API hooks</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Call log</value></data>
+  <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
+  <data name="Log_ColTime" xml:space="preserve"><value>Time</value></data>
+  <data name="Log_ColModule" xml:space="preserve"><value>Module</value></data>
+  <data name="Log_ColApi" xml:space="preserve"><value>API</value></data>
   <data name="Call_Title" xml:space="preserve"><value>Selected call</value></data>
   <data name="Call_Empty" xml:space="preserve"><value>Click a call log row to see all parameters, rect and DC state.</value></data>
   <data name="Call_Api" xml:space="preserve"><value>API</value></data>

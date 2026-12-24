@@ -534,20 +534,114 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
+    private List<TraceLogNode> _traceLogRoots = [];
+
+    private static bool IsTraceSessionOpener(string api) =>
+        api is "user32!BeginPaint" or "user32!GetDC" or "user32!GetDCEx" or "gdi32!CreateCompatibleDC";
+
+    private static bool IsTraceSessionCloser(string api) =>
+        api is "user32!EndPaint" or "user32!ReleaseDC" or "gdi32!DeleteDC";
+
+    // Дерево лога по глубине стека сессий (ApiProbe): открыватель — узел
+    // подсессии, вызовы внутри — его дети, закрыватель (записан после pop,
+    // с глубиной родителя) — брат открывателя под родительской сессией.
+    // Без глубины (PaintTrace) — плоский список корневых строк.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
-        TraceLogRows.Clear();
+        _traceLogRoots = [];
+        var sessionByDepth = new Dictionary<int, TraceLogNode>();
         foreach (var entry in raw)
         {
-            TraceLogRows.Add(new TraceLogRowViewModel
+            var node = new TraceLogNode { Entry = entry };
+            var depth = Math.Clamp(entry.Depth, 0, 15);
+            if (IsTraceSessionOpener(entry.Api))
             {
-                Api = entry.Api,
-                ArgsText = FormatTraceArgs(entry),
-                SessionText = entry.SessionFromCompatDc ? "compatdc"
-                    : entry.SessionFromGetDc ? "getdc" : "paint",
-                Raw = entry,
-            });
+                var parent = depth > 0 && sessionByDepth.TryGetValue(depth - 1, out var p) ? p : null;
+                (parent?.Children ?? _traceLogRoots).Add(node);
+                foreach (var key in sessionByDepth.Keys.Where(k => k >= depth).ToList())
+                    sessionByDepth.Remove(key);
+                sessionByDepth[depth] = node;
+            }
+            else if (IsTraceSessionCloser(entry.Api))
+            {
+                var parent = sessionByDepth.TryGetValue(depth, out var p) ? p : null;
+                (parent?.Children ?? _traceLogRoots).Add(node);
+                sessionByDepth.Remove(depth + 1);
+            }
+            else
+            {
+                var parent = sessionByDepth.TryGetValue(depth, out var p) ? p : null;
+                (parent?.Children ?? _traceLogRoots).Add(node);
+            }
         }
+        RebuildTraceLogRows();
+    }
+
+    private void RebuildTraceLogRows()
+    {
+        TraceLogRows.Clear();
+        var number = 0;
+        for (var i = 0; i < _traceLogRoots.Count; i++)
+            FlattenTraceLogNode(_traceLogRoots[i], isRoot: true, isLast: i == _traceLogRoots.Count - 1, [], ref number);
+    }
+
+    private void FlattenTraceLogNode(TraceLogNode node, bool isRoot, bool isLast, List<bool> ancestors, ref int number)
+    {
+        var guides = new List<TraceLogGuideCell>();
+        foreach (var continues in ancestors)
+            guides.Add(new TraceLogGuideCell { ShowTopVertical = continues, ShowBottomVertical = continues });
+        if (!isRoot)
+            guides.Add(new TraceLogGuideCell { ShowTopVertical = true, ShowBottomVertical = !isLast, ShowElbow = true });
+        ++number;
+        TraceLogRows.Add(new TraceLogRowViewModel
+        {
+            Node = node,
+            Number = number,
+            TimeText = FormatTraceLogTime(node.Entry.Tick64),
+            Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
+            ApiText = FormatTraceLogApi(node.Entry),
+            Level = ancestors.Count,
+            IsAltRow = number % 2 == 0,
+            Guides = guides,
+        });
+        if (!node.Expanded)
+            return;
+        var childAncestors = new List<bool>(ancestors) { !isLast };
+        for (var i = 0; i < node.Children.Count; i++)
+            FlattenTraceLogNode(node.Children[i], isRoot: false, isLast: i == node.Children.Count - 1, childAncestors, ref number);
+    }
+
+    private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: TraceLogNode node })
+        {
+            node.Expanded = !node.Expanded;
+            RebuildTraceLogRows();
+        }
+    }
+
+    // GetTickCount64 — миллисекунды от загрузки системы: отображаем как
+    // wall-clock момент захвата (как в API Monitor).
+    private static string FormatTraceLogTime(long tick64)
+    {
+        if (tick64 <= 0)
+            return "—";
+        return DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))
+            .ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatTraceLogApi(TraceRawEntry entry)
+    {
+        var parts = new List<string>();
+        if (entry.Hwnd != 0)
+            parts.Add($"0x{entry.Hwnd:X}");
+        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+            parts.Add($"rect=({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})");
+        if (entry.Color != 0)
+            parts.Add($"color=0x{entry.Color:X}");
+        if (entry.Part != 0 || entry.State != 0)
+            parts.Add($"part={entry.Part}, state={entry.State}");
+        return parts.Count == 0 ? entry.Api : $"{entry.Api} ({string.Join(", ", parts)})";
     }
 
     private static string FormatTraceArgs(TraceRawEntry entry)
@@ -660,6 +754,10 @@ public sealed partial class MainWindow : Window
             HighlightButton.Content = T("Btn_Highlight");
             ApiTreeTitleText.Text = T("ApiTree_Title");
             LogTitleText.Text = T("Log_Title");
+            LogColNumberText.Text = T("Log_ColNumber");
+            LogColTimeText.Text = T("Log_ColTime");
+            LogColModuleText.Text = T("Log_ColModule");
+            LogColApiText.Text = T("Log_ColApi");
             CallTitleText.Text = T("Call_Title");
             CallEmptyText.Text = T("Call_Empty");
             CallApiLabel.Text = T("Call_Api");

@@ -164,11 +164,15 @@ namespace GlassCore::ApiProbe
             }
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC);
-            // bits 4+ — номер сессии. Паритет с PaintTrace.
+            // bits 4..27 — номер сессии; bits 28..31 — глубина стека сессий
+            // (открыватель записывается с уже сделанным push, закрыватель —
+            // после pop: глубина родительской сессии). Студия собирает по
+            // глубине дерево «открыватель -> вызовы -> закрыватель».
             entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::GetDC ? 2u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
-                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
+                              ((g_sessionSeq & 0x0FFFFFFFu) << 4) |
+                              ((static_cast<DWORD>(g_stackCount) & 0xFu) << 28);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             g_inRecord = false;
         }

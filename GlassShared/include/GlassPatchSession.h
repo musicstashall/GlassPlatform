@@ -121,7 +121,9 @@ namespace GlassShared
         LONG themeState = 0;
         UINT64 callerModuleBase = 0;
         DWORD reserved0 = 0; // этап 2-lite: смещение return address от базы caller-модуля (0 — нет)
-        DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint); bits 4..31: номер paint-сессии
+        DWORD reserved1 = 0; // bit0: handled платформой; bit1: сессия из GetDC (не BeginPaint);
+                              // bit2: сессия CompatDC (ApiProbe); bits 4..27: номер paint-сессии;
+                              // bits 28..31: глубина стека сессий (ApiProbe)
     };
 
     // Индексы диагностических счётчиков записи трассы (хвост секции, этап 1):
