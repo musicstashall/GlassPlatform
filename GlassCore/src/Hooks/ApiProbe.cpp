@@ -950,7 +950,30 @@ namespace GlassCore::ApiProbe
                 DetourTransactionAbort();
             CloseUpdatedThreadHandles();
         }
+    // Фильтр галереи (выбор в дереве API студии). count == 0 — без фильтра.
+    ProbeApiFilter g_filter{};
+
+    [[nodiscard]] bool ApiEnabled(DWORD apiId) noexcept
+    {
+        if (g_filter.count == 0)
+            return true;
+        for (uint32_t i = 0; i < g_filter.count; ++i)
+            if (g_filter.ids[i] == apiId)
+                return true;
+        return false;
+    }
+
     } // namespace
+
+    void SetApiFilter(const ProbeApiFilter* filter) noexcept
+    {
+        if (!filter || filter->count > sizeof(g_filter.ids) / sizeof(g_filter.ids[0]))
+        {
+            g_filter = ProbeApiFilter{};
+            return;
+        }
+        g_filter = *filter;
+    }
 
     bool Start() noexcept
     {
@@ -971,29 +994,6 @@ namespace GlassCore::ApiProbe
         }
         DebugLog(DBG_IMPORTANT, L"[GlassCore][ApiProbe] installed (41 slots + sessions)");
         return true;
-    }
-
-    // Фильтр галереи (выбор в дереве API студии). count == 0 — без фильтра.
-    ProbeApiFilter g_filter{};
-
-    void SetApiFilter(const ProbeApiFilter* filter) noexcept
-    {
-        if (!filter || filter->count > sizeof(g_filter.ids) / sizeof(g_filter.ids[0]))
-        {
-            g_filter = ProbeApiFilter{};
-            return;
-        }
-        g_filter = *filter;
-    }
-
-    [[nodiscard]] bool ApiEnabled(DWORD apiId) noexcept
-    {
-        if (g_filter.count == 0)
-            return true;
-        for (uint32_t i = 0; i < g_filter.count; ++i)
-            if (g_filter.ids[i] == apiId)
-                return true;
-        return false;
     }
 
     void Stop() noexcept
