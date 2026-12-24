@@ -1488,7 +1488,7 @@ public sealed partial class MainWindow : Window
     // оказывается не кнопкой, а самим TreeViewItem — поэтому глаз
     // определяем геометрией: кнопка находится в визуальном дереве
     // контейнера, а курсор проверяем по её границам в координатах контейнера.
-    private static bool IsEyeHit(DependencyObject target, PointerRoutedEventArgs e,
+    private static bool IsEyeHit(UIElement target, PointerRoutedEventArgs e,
         out FrameworkElement? eyeButton)
     {
         // Владелец — ближайший TreeViewItem выше hooked-целевого элемента.
@@ -1535,7 +1535,7 @@ public sealed partial class MainWindow : Window
 
     private void TreeEyeContainer_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not DependencyObject target || !IsEyeHit(target, e, out var eyeButton) || eyeButton is null)
+        if (sender is not UIElement target || !IsEyeHit(target, e, out var eyeButton) || eyeButton is null)
             return; // обычный клик по строке — выбор через ItemInvoked
         StudioLog.Info("tree eye: pressed");
         WindowNode? node = null;
@@ -1554,9 +1554,9 @@ public sealed partial class MainWindow : Window
     // Над глазом — курсор «палец» (как над HUD), над строкой — стрелка.
     private void TreeEyeContainer_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not DependencyObject target || sender is not UIElement element)
+        if (sender is not UIElement element)
             return;
-        SetProtectedCursor(element, IsEyeHit(target, e, out _) ? CursorHand : CursorArrow);
+        SetProtectedCursor(element, IsEyeHit(element, e, out _) ? CursorHand : CursorArrow);
     }
 
     private void TreeEyeContainer_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
