@@ -520,19 +520,6 @@ public sealed partial class MainWindow : Window
         // Selected -> NotifyEdited -> UpdateTracePreview
     }
 
-    private void SyncApiTreeSelection()
-    {
-        foreach (var child in ApiTreePanel.Children.OfType<Grid>())
-        {
-            if (child.Children.OfType<CheckBox>().FirstOrDefault() is { Tag: ApiTreeNode node } && node.Api is not null)
-            {
-                node.IsChecked = TraceEvents.Any(v => !v.IsSessionHeader &&
-                    string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase) && v.Selected);
-                node.Box!.IsChecked = node.IsChecked;
-            }
-        }
-    }
-
     // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
     private List<TraceLogNode> _traceLogRoots = [];
 
@@ -935,8 +922,6 @@ public sealed partial class MainWindow : Window
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
         TraceLogRows.Clear();
-        _lastTraceRaw = Array.Empty<TraceRawEntry>();
-        _lastTraceHasSessions = false;
 
         // Keep the current edited document for this process instead of dropping
         // unsaved rules when the user locks another element of the same app.
@@ -2453,7 +2438,8 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
         try
         {
-            IReadOnlyList<TraceEventInfo>? events;
+            IReadOnlyList<TraceRawEntry> raw;
+            IReadOnlyList<TraceEventInfo> events;
             // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
             // Probe поверх неё не ставим: у Probe и GlassCore отдельные копии
             // Detours, и снятие не в обратном порядке восстанавливает чужие байты
@@ -2466,13 +2452,15 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
             if (platformPresent)
             {
-                events = await RunSessionTraceAsync(info);
-                if (events is null || events.Count == 0)
+                var sessionResult = await RunSessionTraceAsync(info);
+                if (sessionResult.Events is null || sessionResult.Events.Count == 0)
                 {
                     TraceStatusText.Text = FormatTraceEmptyReason();
                     StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
                     return;
                 }
+                events = sessionResult.Events;
+                raw = sessionResult.Raw;
             }
             else
             {
@@ -2484,30 +2472,15 @@ public sealed partial class MainWindow : Window
                     return;
                 }
                 events = result.Events;
-                // Сырые записи — в нижний «Лог вызовов»; верхний конструктор
-                // для probe-трассы остаётся агрегированным (без сессий).
-                _lastTraceRaw = result.Raw ?? Array.Empty<TraceRawEntry>();
-                _lastTraceHasSessions = false;
+                raw = result.Raw ?? Array.Empty<TraceRawEntry>();
             }
-            var mode = SelectedText(TraceModeCombo) ?? "black";
-            _allTraceEvents = BuildTraceList(events, mode);
-            RefreshTraceLog(_lastTraceRaw);
-            SyncApiTreeSelection();
-            RefreshTraceApiFilter();
-            _traceRoleFilter = null;
-            _traceSessionFilter = null;
-            if (TraceRoleAllRadio is not null)
-                TraceRoleAllRadio.IsChecked = true;
-            if (TraceSessionPivot is not null)
-                TraceSessionPivot.SelectedIndex = 0;
-            RebuildTraceView();
-            var rowCount = TraceEvents.Count(v => !v.IsSessionHeader);
-            TraceStatusText.Text = F("Trace_StatusFoundFormat", rowCount);
-            StudioLog.Info($"trace result: events={rowCount} " +
-                           string.Join("; ", TraceEvents.Where(x => !x.IsSessionHeader)
-                               .Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
-            UpdateTracePreview();
-            ScrollToTraceCard();
+            // Конструктор патчей не заполняется автоматически: собранная
+            // трасса кладётся только в нижний «Лог вызовов». Хуки в
+            // конструктор попадают из сохранённого правила (SetTraceFromRule).
+            RefreshTraceLog(raw);
+            TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
+            StudioLog.Info($"trace result: events={events.Count} " +
+                           string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
         }
         catch (Exception ex)
         {
@@ -2524,10 +2497,6 @@ public sealed partial class MainWindow : Window
     private List<TraceEventViewModel> _allTraceEvents = [];
     private string? _traceApiFilter;
     private int[]? _lastTraceDbg;
-    private IReadOnlyList<TraceRawEntry> _lastTraceRaw = Array.Empty<TraceRawEntry>();
-    // Сессионная (платформенная) трасса группируется по paint-сессиям;
-    // probe-трасса — агрегированные группы, сырые записи только в лог.
-    private bool _lastTraceHasSessions;
 
     private string? _traceRoleFilter; // "text" | "background" | null
     private string? _traceSessionFilter; // "begin" | "getdc" | null
@@ -2536,161 +2505,6 @@ public sealed partial class MainWindow : Window
     // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
     // (включённые хуки), каждая строка — обработчик с ролью (текст/фон),
     // вызывающим модулем и образцом первого вызова (rect/цвет/part/state).
-    private List<TraceEventViewModel> BuildTraceList(IReadOnlyList<TraceEventInfo> events, string mode)
-    {
-        var list = new List<TraceEventViewModel>();
-        if (_lastTraceRaw.Count > 0 && _lastTraceHasSessions)
-        {
-            foreach (var session in _lastTraceRaw
-                         .GroupBy(r => (r.SessionId, r.SessionFromGetDc, r.SessionFromCompatDc))
-                         .OrderBy(g => g.Key.SessionId).ThenBy(g => g.Key.SessionFromGetDc).ThenBy(g => g.Key.SessionFromCompatDc))
-            {
-                list.Add(new TraceEventViewModel
-                {
-                    IsSessionHeader = true,
-                    Supported = false,
-                    CanSelect = false,
-                    HasSessionSource = true,
-                    SessionFromGetDc = session.Key.SessionFromGetDc,
-                    SessionFromCompatDc = session.Key.SessionFromCompatDc,
-                    HeaderText = F("Trace_SessionHeaderFormat", session.Key.SessionId,
-                        T(session.Key.SessionFromCompatDc ? "Trace_SessionCompatDc"
-                            : session.Key.SessionFromGetDc ? "Trace_SessionGetDc" : "Trace_SessionBeginPaint"),
-                        session.Count()),
-                });
-                foreach (var apiGroup in session.GroupBy(r => r.Api))
-                {
-                    var first = apiGroup.First();
-                    var spec = GlassPatchCatalog.FindHook(first.Api);
-                    list.Add(new TraceEventViewModel
-                    {
-                        Api = first.Api,
-                        Caller = first.Caller,
-                        Count = apiGroup.Count(),
-                        Sample = FormatRawSample(first),
-                        ColorValue = first.Color,
-                        FlagsValue = IsTextOutApi(first.Api) ? unchecked((uint)first.Part) : 0,
-                        Mode = spec?.Kind == "fill" ? mode : null,
-                        Supported = spec is not null,
-                        HandledByPlatform = apiGroup.Any(r => r.HandledByPlatform),
-                        IsService = IsServiceApi(first.Api),
-                        CanSelect = !string.IsNullOrEmpty(first.Caller),
-                        RectLeft = first.Left,
-                        RectTop = first.Top,
-                        RectRight = first.Right,
-                        RectBottom = first.Bottom,
-                    });
-                }
-            }
-            foreach (var row in list)
-                row.Edited = UpdateTracePreview;
-            return list;
-        }
-        // Probe-трасса и фолбэк: сессий нет — одна группа.
-        list.Add(new TraceEventViewModel
-        {
-            IsSessionHeader = true,
-            Supported = false,
-            CanSelect = false,
-            HeaderText = T("Trace_ProbeHeader"),
-        });
-        foreach (var ev in events)
-        {
-            var spec = GlassPatchCatalog.FindHook(ev.Api);
-            list.Add(new TraceEventViewModel
-            {
-                Api = ev.Api,
-                Caller = ev.Caller,
-                Count = ev.Count,
-                Sample = ev.Sample,
-                ColorValue = ParseSampleColor(ev.Sample),
-                FlagsValue = ParseSampleFlags(ev.Sample),
-                Mode = spec?.Kind == "fill" ? mode : null,
-                Supported = spec is not null,
-                HandledByPlatform = ev.HandledByPlatform,
-                IsService = IsServiceApi(ev.Api),
-                CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
-            });
-        }
-        foreach (var row in list)
-            row.Edited = UpdateTracePreview;
-        return list;
-    }
-
-    private static bool IsTextOutApi(string api) =>
-        string.Equals(api, "gdi32!ExtTextOutW", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(api, "user32!DrawTextW", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(api, "user32!DrawTextExW", StringComparison.OrdinalIgnoreCase);
-
-    // Probe-образец: "opt=0x%X" (ExtTextOutW) / "fmt=0x%X" (DrawText*) —
-    // флаги первого вызова для строки и редактора условий.
-    private static uint ParseSampleFlags(string sample)
-    {
-        foreach (var tag in new[] { "opt=0x", "fmt=0x" })
-        {
-            var i = sample.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
-            if (i < 0)
-                continue;
-            var value = 0u;
-            var any = false;
-            foreach (var ch in sample.AsSpan(i + tag.Length))
-            {
-                var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
-                if (d < 0)
-                    break;
-                value = (value << 4) | (uint)d;
-                any = true;
-            }
-            if (any)
-                return value;
-        }
-        return 0;
-    }
-
-    // Образец из сырой записи — паритет с FormatSample клиента сессии.
-    private static string FormatRawSample(TraceRawEntry r)
-    {
-        var text = "";
-        if (r.Right != r.Left || r.Bottom != r.Top)
-            text = $"rect=[{r.Left},{r.Top},{r.Right},{r.Bottom}]";
-        if (r.Color != 0)
-            text += (text.Length > 0 ? " " : "") + $"color=0x{r.Color:X6}";
-        if (!IsTextOutApi(r.Api) && (r.Part != 0 || r.State != 0))
-            text += (text.Length > 0 ? " " : "") + $"part={r.Part} state={r.State}";
-        return text;
-    }
-
-    // Probe-образец вида "color=0x%08X ..." — цвет для свотча строки.
-    private static uint ParseSampleColor(string sample)
-    {
-        var i = sample.IndexOf("color=0x", StringComparison.OrdinalIgnoreCase);
-        if (i < 0)
-            return 0;
-        var hex = sample.AsSpan(i + 8);
-        var value = 0u;
-        var any = false;
-        foreach (var ch in hex)
-        {
-            var d = Uri.IsHexDigit(ch) ? Convert.ToInt32(ch.ToString(), 16) : -1;
-            if (d < 0)
-                break;
-            value = (value << 4) | (uint)d;
-            any = true;
-        }
-        return any ? value & 0xFFFFFFu : 0;
-    }
-
-    private void RefreshTraceApiFilter()
-    {
-        var apis = _allTraceEvents.Where(v => !v.IsSessionHeader).Select(v => v.Api).Distinct().ToList();
-        TraceApiFilterCombo.Items.Clear();
-        TraceApiFilterCombo.Items.Add(T("Trace_FilterAllApis"));
-        foreach (var api in apis)
-            TraceApiFilterCombo.Items.Add(api);
-        TraceApiFilterCombo.SelectedIndex = 0;
-        _traceApiFilter = null;
-    }
-
     // Видимая проекция _allTraceEvents по фильтрам API и роли; заголовок
     // сессии показывается только если под ним есть видимые строки.
     private void RebuildTraceView()
@@ -2823,7 +2637,8 @@ public sealed partial class MainWindow : Window
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
-    private async Task<IReadOnlyList<TraceEventInfo>?> RunSessionTraceAsync(WindowElement info)
+    private async Task<(IReadOnlyList<TraceEventInfo>? Events, IReadOnlyList<TraceRawEntry> Raw)>
+        RunSessionTraceAsync(WindowElement info)
     {
         PatchSessionClient? session = null;
         var ownSession = false;
@@ -2841,7 +2656,7 @@ public sealed partial class MainWindow : Window
             catch (Exception ex)
             {
                 StudioLog.Warn("session trace: client failed: " + ex.Message);
-                return null;
+                return (null, Array.Empty<TraceRawEntry>());
             }
         }
         try
@@ -2854,7 +2669,7 @@ public sealed partial class MainWindow : Window
             if (!traceStarted)
             {
                 StudioLog.Warn("session trace start failed: " + traceError);
-                return null;
+                return (null, Array.Empty<TraceRawEntry>());
             }
             WindowProbe.Repaint(info.Hwnd);
             var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
@@ -2870,9 +2685,7 @@ public sealed partial class MainWindow : Window
             StudioLog.Info("session trace: stopped, reading ring");
             var events = session.ReadTrace();
             _lastTraceDbg = session.TraceDbgValues;
-            _lastTraceRaw = session.ReadTraceRaw();
-            _lastTraceHasSessions = true;
-            return events;
+            return (events, session.ReadTraceRaw());
         }
         finally
         {
