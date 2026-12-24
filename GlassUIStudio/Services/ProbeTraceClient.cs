@@ -49,6 +49,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public int Level { get; set; }
     public bool IsAltRow { get; set; }
     public bool IsCloser => Node.IsCloser;
+    public bool IsNotCloser => !Node.IsCloser;
     public bool HasChildren => Node.HasChildren;
     public bool IsExpanded => Node.Expanded;
     public bool ShowExpander => Node.HasChildren;

@@ -552,21 +552,13 @@
                                                     <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
                                                                VerticalAlignment="Center" />
                                                 </Button>
-                                                <TextBlock Text="{x:Bind ApiText}"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
-                                                            <Setter Property="FontSize" Value="12" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{x:Bind IsCloser}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                                    <Setter Property="FontStyle" Value="Italic" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
+                                                <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                           Visibility="{x:Bind IsNotCloser}" />
+                                                <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                           FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                           Visibility="{x:Bind IsCloser}" />
                                             </StackPanel>
                                         </Grid>
                                     </Grid>
