@@ -411,9 +411,27 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
     private TraceResult TraceCore(uint pid, IntPtr hwnd, CancellationToken ct)
     {
-        var corePath = Path.Combine(AppContext.BaseDirectory, "GlassCore.dll");
-        if (!File.Exists(corePath))
-            return new TraceResult(false, "GlassCore.dll not found near studio: " + corePath, []);
+        // GlassCore.dll в dev-выкладке лежит в родительском каталоге
+        // (Build\\<arch>\\Debug\\GlassUIStudioUnpackaged\\ -> ..), как
+        // и GlassCompat.dll в PlatformLauncher.ResolveCompatDll.
+        var candidates = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "GlassCore.dll"),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "GlassCore.dll")),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "GlassCore.dll")),
+        };
+        string? corePath = null;
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+            {
+                corePath = candidate;
+                break;
+            }
+        }
+        if (corePath is null)
+            return new TraceResult(false, "GlassCore.dll not found near studio: " +
+                string.Join(", ", candidates), []);
 
         PatchSessionClient? session = null;
         IntPtr marker = IntPtr.Zero;
