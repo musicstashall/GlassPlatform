@@ -1114,8 +1114,12 @@ public sealed partial class MainWindow : Window
                 // Контейнер ещё не материализовался (только что раскрыта ветка):
                 // пробуем на следующем проходе рендера.
                 if (attempt < 8)
-                    DispatcherQueue.TryEnqueue(DispatcherPriority.Idle,
-                        () => CenterTreeNodeAttempt(treeNode, attempt + 1));
+                {
+                    // В этом SDK нет DispatcherPriority: повтор через задержку.
+                    System.Threading.Tasks.Task.Delay(50).ContinueWith(
+                        _ => DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, attempt + 1)),
+                        System.Threading.Tasks.TaskContinuationOptions.None);
+                }
                 return;
             }
             var scrollViewer = FindAncestor<ScrollViewer>(item);
@@ -1412,8 +1416,8 @@ public sealed partial class MainWindow : Window
         {
             // Цветная рамка узла и центровка, как после захвата.
             SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
-            if (_treeNodes.TryGetValue(node.Hwnd, out var treeNode))
-                CenterTreeNodeOnScreen(treeNode);
+            if (_treeNodes.TryGetValue(node.Hwnd, out var selectedTreeNode))
+                CenterTreeNodeOnScreen(selectedTreeNode);
         }
     }
 
