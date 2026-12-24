@@ -101,6 +101,8 @@ namespace GlassShared
         GlassPatchTraceDrawTextWithGlow,
         GlassPatchTracePaintBackground,
         GlassPatchTraceRectangle,
+        GlassPatchTraceGdiDrawStream,
+        GlassPatchTraceGetThemeColor,
     };
 
     // Одна запись трассы (v2, этап 3): 88 байт при любой разрядности.

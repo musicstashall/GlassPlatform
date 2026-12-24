@@ -425,12 +425,69 @@ public sealed partial class MainWindow : Window
         return ids;
     }
 
+    // Все детуры зонда (DebugDetourHooks + сессии + GradientFill): дерево
+    // выбора для фильтра зонда. Патчевые API (каталог) дополнительно
+    // переключают Selected в конструкторе патчей.
+    private static readonly (string Api, string Session)[] ProbeApis =
+    [
+        ("user32!BeginPaint", "paint"),
+        ("user32!EndPaint", "paint"),
+        ("user32!GetDC", "getdc"),
+        ("user32!GetDCEx", "getdc"),
+        ("user32!ReleaseDC", "getdc"),
+        ("gdi32!CreateCompatibleDC", "compatdc"),
+        ("gdi32!DeleteDC", "compatdc"),
+        ("uxtheme!DrawThemeBackground", "paint"),
+        ("uxtheme!DrawThemeBackgroundEx", "paint"),
+        ("uxtheme!DrawThemeText", "getdc"),
+        ("uxtheme!DrawThemeTextEx", "getdc"),
+        ("uxtheme!GetThemeColor", ""),
+        ("uxtheme!DrawTextWithGlow", "getdc"),
+        ("uxtheme!SetSystemVisualStyle", ""),
+        ("uxtheme!BeginBufferedPaint", ""),
+        ("uxtheme!EndBufferedPaint", ""),
+        ("uxtheme!BufferedPaintClear", ""),
+        ("uxtheme!BufferedPaintSetAlpha", ""),
+        ("user32!DrawTextW", "getdc"),
+        ("user32!DrawTextA", "getdc"),
+        ("user32!DrawTextExW", "getdc"),
+        ("user32!DrawTextExA", "getdc"),
+        ("user32!FillRect", "paint"),
+        ("user32!AnimateWindow", ""),
+        ("user32!SetClassLongPtrW", ""),
+        ("user32!GetSysColorBrush", ""),
+        ("user32!GetStockObject", ""),
+        ("user32!GetSysColor", ""),
+        ("gdi32!SetDCBrushColor", ""),
+        ("user32!SetWindowCompositionAttribute", ""),
+        ("gdi32!ExtTextOutW", "getdc"),
+        ("gdi32!ExtTextOutA", "getdc"),
+        ("gdi32!TextOutW", "getdc"),
+        ("gdi32!TextOutA", "getdc"),
+        ("gdi32!TabbedTextOutW", "getdc"),
+        ("gdi32!TabbedTextOutA", "getdc"),
+        ("gdi32!BitBlt", "paint"),
+        ("gdi32!PatBlt", "paint"),
+        ("gdi32!Rectangle", "paint"),
+        ("gdi32!SetBkColor", "paint"),
+        ("gdi32!CreateSolidBrush", ""),
+        ("gdi32!SetDIBits", "paint"),
+        ("gdi32!GdiDrawStream", "paint"),
+        ("dwmapi!DwmExtendFrameIntoClientArea", ""),
+        ("dwmapi!DwmEnableBlurBehindWindow", ""),
+        ("dwmapi!DwmSetWindowAttribute", ""),
+        ("msimg32!GradientFill", "paint"),
+        ("dui70!PaintBackground", "paint"),
+    ];
+
     private void BuildApiTree()
     {
         ApiTreePanel.Children.Clear();
         _apiTreeNodes.Clear();
-        foreach (var group in GlassPatchCatalog.Hooks
-                     .GroupBy(h => h.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
+        var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
+            h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in ProbeApis
+                     .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
             var state = new ApiGroupState { Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center } };
@@ -452,14 +509,16 @@ public sealed partial class MainWindow : Window
             header.Tapped += ApiGroupHeader_Tapped;
             ApiTreePanel.Children.Add(header);
 
-            foreach (var hook in group.OrderBy(h => h.Api, StringComparer.OrdinalIgnoreCase))
+            foreach (var probeApi in group.OrderBy(p => p.Api, StringComparer.OrdinalIgnoreCase))
             {
                 var node = new ApiTreeNode
                 {
                     IsGroup = false,
-                    Header = hook.Api.Split('!')[1],
-                    Api = hook.Api,
-                    SessionTag = hook.DefaultSession,
+                    Header = probeApi.Api.Split('!')[1],
+                    Api = probeApi.Api,
+                    // Тег сессии: из каталога патчей, если API патчевый,
+                    // иначе из таблицы ProbeApis.
+                    SessionTag = catalogSession.TryGetValue(probeApi.Api, out var tag) ? tag : probeApi.Session,
                 };
                 _apiTreeNodes.Add(node);
                 var row = new Grid

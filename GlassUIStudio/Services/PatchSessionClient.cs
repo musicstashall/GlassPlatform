@@ -76,6 +76,7 @@ public sealed class PatchSessionClient : IDisposable
         "uxtheme!BufferedPaintClear", "uxtheme!BufferedPaintSetAlpha",
         "uxtheme!SetSystemVisualStyle", "user32!SetClassLongPtrW",
         "uxtheme!DrawTextWithGlow", "dui70!PaintBackground", "gdi32!Rectangle",
+        "gdi32!GdiDrawStream", "uxtheme!GetThemeColor",
     };
 
     // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).
