@@ -1144,9 +1144,13 @@ public sealed partial class MainWindow : Window
                         RetryCenter(treeNode, attempt + 1);
                     return;
                 }
-                // TransformToVisual(scrollViewer): origin — верхний левый угол
-                // видимого viewport; pos.Y — позиция узла относительно него.
+                // Уже виден целиком — не прокручиваем.
                 var pos = item.TransformToVisual(itemScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (pos.Y >= 0 && pos.Y + item.ActualHeight <= itemScroll.ViewportHeight)
+                {
+                    StudioLog.Info("tree center: already visible, no scroll");
+                    return;
+                }
                 var target = itemScroll.VerticalOffset + pos.Y -
                              itemScroll.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
                 var maxOffset = Math.Max(0.0, itemScroll.ExtentHeight - itemScroll.ViewportHeight);
@@ -1213,6 +1217,12 @@ public sealed partial class MainWindow : Window
             Walk(root);
         if (targetTop is null)
             return;
+        if (targetTop.Value >= scrollViewer.VerticalOffset &&
+            targetTop.Value + rowHeight <= scrollViewer.VerticalOffset + scrollViewer.ViewportHeight)
+        {
+            StudioLog.Info("tree center by model: already visible, no scroll");
+            return;
+        }
         var targetOffset = targetTop.Value + rowHeight / 2.0 - scrollViewer.ViewportHeight / 2.0;
         var maxOffset = Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight);
         scrollViewer.ChangeView(null, Math.Clamp(targetOffset, 0.0, maxOffset), null, true);
