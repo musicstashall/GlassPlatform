@@ -1402,7 +1402,10 @@ public sealed partial class MainWindow : Window
         node.EyeBlocked = blockedByParent;
         // Скрытый родитель: потомок показывает закрытый глаз, клик блокируется.
         node.IsHidden = blockedByParent || _probe.IsElementHidden(node.Hwnd);
-        node.VisibilityKind = !NativeMethods.IsWindow(node.Hwnd) ? "missing"
+        // Маркер в соответствие с глазом: заблокированный скрытым родителем
+        // потомок показывает серый маркер, как закрытый глаз.
+        node.VisibilityKind = blockedByParent ? "hidden"
+            : !NativeMethods.IsWindow(node.Hwnd) ? "missing"
             : NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
         foreach (var child in node.Children)
             ApplyGlyphs(child, patchExact, patchPrefixes, node.IsHidden);
@@ -1597,6 +1600,11 @@ public sealed partial class MainWindow : Window
         {
             child.EyeBlocked = blocked;
             child.IsHidden = blocked || _probe.IsElementHidden(child.Hwnd);
+            // Маркер следует за глазом: заблокированный — серый, разблокированный
+            // — по фактической видимости окна.
+            child.VisibilityKind = blocked ? "hidden"
+                : !NativeMethods.IsWindow(child.Hwnd) ? "missing"
+                : NativeMethods.IsWindowVisible(child.Hwnd) ? "visible" : "hidden";
             SetSubtreeEyeBlocked(child, blocked);
         }
     }
