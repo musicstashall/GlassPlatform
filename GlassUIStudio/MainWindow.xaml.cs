@@ -1341,15 +1341,17 @@ public sealed partial class MainWindow : Window
 
     // Глаз узла дерева: клик по кнопке-глазу внутри TreeViewItem в WinUI 3
     // не доходит до обработчика кнопки (контейнер перехватывает указатель),
-    // поэтому детект делаем на уровне TreeView через InputHitTest: если
-    // попадание — по кнопке с x:Name="EyeButton", это глаз, а не выбор узла.
+    // поэтому детект делаем на уровне TreeView по OriginalSource: если
+    // всплытие началось с кнопки x:Name="EyeButton", это глаз, а не выбор.
     private void WindowTreeView_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not TreeView treeView)
+        if (sender is not TreeView)
             return;
-        var hit = treeView.InputHitTest(e.GetCurrentPoint(treeView).Position);
+        // OriginalSource — элемент под курсором при всплытии события
+        // (у UIElement в WinUI 3 нет InputHitTest, как в WPF).
         FrameworkElement? eyeButton = null;
-        for (DependencyObject? current = hit; current is not null; current = VisualTreeHelper.GetParent(current))
+        for (DependencyObject? current = e.OriginalSource as DependencyObject;
+             current is not null; current = VisualTreeHelper.GetParent(current))
         {
             if (current is FrameworkElement { Name: "EyeButton" })
             {
