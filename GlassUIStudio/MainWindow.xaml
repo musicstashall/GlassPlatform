@@ -235,7 +235,6 @@
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
                         <TreeView x:Name="WindowTreeView" SelectionMode="Single"
-                                  ContainerContentChanging="WindowTreeView_ContainerContentChanging"
                                   ItemInvoked="WindowTreeView_ItemInvoked">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>

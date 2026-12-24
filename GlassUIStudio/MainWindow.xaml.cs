@@ -61,6 +61,8 @@ public sealed partial class MainWindow : Window
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
+    // Контейнеры TreeViewItem, на которых уже висят обработчики глаза.
+    private readonly HashSet<TreeViewItem> _hookedTreeItems = [];
     private bool _loadingInspector;
     private bool _loadingLanguage;
     private bool _loaded;
@@ -126,6 +128,15 @@ public sealed partial class MainWindow : Window
                        $"resources='{StudioResources.Get("App_Title")}')");
 
         _probe.Start();
+        // У TreeView в WinUI 3 нет ContainerContentChanging: контейнеры
+        // глаза находятся опросом визуального дерева.
+        var eyeTimer = DispatcherQueue.GetForCurrentThread()?.CreateTimer();
+        if (eyeTimer is not null)
+        {
+            eyeTimer.Interval = TimeSpan.FromMilliseconds(200);
+            eyeTimer.Tick += (_, _) => HookTreeItemContainers();
+            eyeTimer.Start();
+        }
         RefreshLocalLibrary();
         UpdateProbeStateUi();
         UpdateTempButtons();
@@ -1079,6 +1090,8 @@ public sealed partial class MainWindow : Window
         }
         TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
         TreeEmptyHintText.Visibility = Visibility.Collapsed;
+        // Контейнеры, уже материализованные после перестроения, — сразу.
+        HookTreeItemContainers();
     }
 
     private static int CountNodes(WindowNode node)
@@ -1353,22 +1366,31 @@ public sealed partial class MainWindow : Window
         return string.Join(" › ", parts);
     }
 
-    // Глаз узла дерева. PointerPressed на кнопке в шаблоне TreeViewItem
-    // в WinUI 3 не доставляется (ни Click, ни PointerPressed), поэтому
-    // обработчики вешаются на контейнер TreeViewItem через
-    // ContainerContentChanging: экземплярный обработчик на самом контейнере
-    // срабатывает независимо от Handled внутри шаблона, а OriginalSource
-    // отличает глаз от клика по строке.
-    private void WindowTreeView_ContainerContentChanging(TreeView sender,
-        TreeViewContainerContentChangingEventArgs args)
+    // Глаз узла дерева. События кнопки в шаблоне TreeViewItem в WinUI 3
+    // не доставляются, а у TreeView нет ContainerContentChanging — поэтому
+    // обработчики вешаются на сам контейнер TreeViewItem, найденный опросом
+    // визуального дерева. Экземплярный обработчик на контейнере срабатывает
+    // независимо от Handled внутри шаблона, а OriginalSource отличает
+    // глаз от клика по строке.
+    private void HookTreeItemContainers()
     {
-        if (!args.InContainer || args.Container is not TreeViewItem container ||
-            container.Tag is not null)
+        if (WindowTreeView is null)
             return;
-        container.Tag = "eyeHooked";
-        container.PointerPressed += TreeEyeContainer_PointerPressed;
-        container.PointerMoved += TreeEyeContainer_PointerMoved;
-        container.PointerExited += TreeEyeContainer_PointerExited;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(WindowTreeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem container && _hookedTreeItems.Add(container))
+            {
+                container.PointerPressed += TreeEyeContainer_PointerPressed;
+                container.PointerMoved += TreeEyeContainer_PointerMoved;
+                container.PointerExited += TreeEyeContainer_PointerExited;
+            }
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
     }
 
     private static bool IsEyeHit(PointerRoutedEventArgs e, out FrameworkElement? eyeButton)
