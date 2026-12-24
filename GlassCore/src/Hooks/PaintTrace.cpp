@@ -167,8 +167,9 @@ namespace GlassCore::PaintTrace
                 DbgInc(kGlassPatchTraceDbgHwndMismatch);
                 return;
             }
-            DWORD ownerThread = 0;
-            GetWindowThreadProcessId(hwnd, &ownerThread);
+            // GetWindowThreadProcessId возвращает thread id, а через out —
+            // process id: сравнивать надо возвращаемое значение.
+            const DWORD ownerThread = GetWindowThreadProcessId(hwnd, nullptr);
             if (ownerThread != GetCurrentThreadId())
             {
                 DbgInc(kGlassPatchTraceDbgThreadMismatch);

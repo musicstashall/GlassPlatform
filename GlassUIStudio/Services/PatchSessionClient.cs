@@ -336,13 +336,16 @@ public sealed class PatchSessionClient : IDisposable
     public IReadOnlyList<TraceEventInfo> ReadTrace()
     {
         var total = ReadInt32(OffTraceCount);
+        // Счётчики причин отброса читаем всегда — иначе при пустом кольце
+        // причина (hwnd/thread/dc-owner) не видна ни в логе, ни в UI.
+        TraceDbgValues = ReadTraceDbgBlock();
         if (total <= 0)
         {
             StudioLog.Warn($"session trace read empty: count={total} head={ReadInt32(OffTraceHead)} " +
-                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X}");
+                           $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X} " +
+                           $"dbg=[{string.Join(",", TraceDbgValues)}]");
             return Array.Empty<TraceEventInfo>();
         }
-        TraceDbgValues = ReadTraceDbgBlock();
         var modules = ResolveModuleNames(_pid);
         var start = total > TraceCapacity ? total - TraceCapacity : 0;
         var order = new List<uint>();

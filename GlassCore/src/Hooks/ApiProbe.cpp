@@ -124,8 +124,9 @@ namespace GlassCore::ApiProbe
             GlassPatchSession* view = g_view;
             if (reinterpret_cast<UINT_PTR>(hwnd) != static_cast<UINT_PTR>(view->targetHwnd))
                 return;
-            DWORD ownerThread = 0;
-            GetWindowThreadProcessId(hwnd, &ownerThread);
+            // GetWindowThreadProcessId возвращает thread id, а через out —
+            // process id: сравнивать надо возвращаемое значение.
+            const DWORD ownerThread = GetWindowThreadProcessId(hwnd, nullptr);
             if (ownerThread != GetCurrentThreadId())
                 return;
             g_inRecord = true;
