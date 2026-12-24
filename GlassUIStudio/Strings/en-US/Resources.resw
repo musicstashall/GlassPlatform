@@ -72,6 +72,10 @@
   <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-probing</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>On capture</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Off — manual trace</value></data>
+  <data name="Probe_ManageTitle" xml:space="preserve"><value>Probe management</value></data>
+  <data name="UnloadProbe_Header" xml:space="preserve"><value>Unload probe after trace</value></data>
+  <data name="UnloadProbe_On" xml:space="preserve"><value>Unload (platform off)</value></data>
+  <data name="UnloadProbe_Off" xml:space="preserve"><value>Keep loaded</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Tracing target…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Captured {0} API call group(s) into the call log below. The patch constructor is not filled automatically.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Trace error: {0}</value></data>

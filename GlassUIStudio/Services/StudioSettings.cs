@@ -14,6 +14,7 @@ public static class StudioRegistry
     public const string LayoutCenterTopHeightValue = "LayoutCenterTopHeight";
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
+    public const string UnloadProbeValue = "UnloadProbeAfterTrace";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -238,6 +239,37 @@ public static class StudioAutoProbe
         catch (Exception ex)
         {
             StudioLog.Warn("auto probe save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Выгрузка зонда (GlassCore.dll) из процесса после трассировки (по умолчанию вкл.).</summary>
+public static class StudioProbeUnload
+{
+    public static bool Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.UnloadProbeValue) is int v ? v != 0 : true;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe unload load failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    public static void Save(bool on)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.UnloadProbeValue, on ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe unload save failed: " + ex.Message);
         }
     }
 }

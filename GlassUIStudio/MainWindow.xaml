@@ -430,18 +430,53 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                        <Grid Grid.Row="1" Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="44" />
-                                <ColumnDefinition Width="92" />
-                                <ColumnDefinition Width="132" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="LogColNumberText" Style="{StaticResource HintStyle}" FontWeight="SemiBold" TextAlignment="Right" />
-                            <TextBlock x:Name="LogColTimeText" Grid.Column="1" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
-                            <TextBlock x:Name="LogColModuleText" Grid.Column="2" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
-                            <TextBlock x:Name="LogColApiText" Grid.Column="3" Style="{StaticResource HintStyle}" FontWeight="SemiBold" />
-                        </Grid>
+                        <Border Grid.Row="1" Margin="0,0,0,4" CornerRadius="4" Padding="0,2"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}">
+                            <Grid x:Name="LogHeaderGrid">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="92" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="132" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LogColNumberText" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="White" TextAlignment="Right" VerticalAlignment="Center"
+                                           Margin="0,0,8,0" />
+                                <Border Grid.Column="1" Tag="number" Background="Transparent"
+                                        PointerPressed="LogColumnHeader_PointerPressed"
+                                        PointerMoved="LogColumnHeader_PointerMoved"
+                                        PointerReleased="LogColumnHeader_PointerReleased"
+                                        PointerEntered="LogColumnHeader_PointerEntered"
+                                        PointerExited="LogColumnHeader_PointerExited">
+                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                </Border>
+                                <TextBlock x:Name="LogColTimeText" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="White" VerticalAlignment="Center" />
+                                <Border Grid.Column="3" Tag="time" Background="Transparent"
+                                        PointerPressed="LogColumnHeader_PointerPressed"
+                                        PointerMoved="LogColumnHeader_PointerMoved"
+                                        PointerReleased="LogColumnHeader_PointerReleased"
+                                        PointerEntered="LogColumnHeader_PointerEntered"
+                                        PointerExited="LogColumnHeader_PointerExited">
+                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                </Border>
+                                <TextBlock x:Name="LogColModuleText" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="White" VerticalAlignment="Center" />
+                                <Border Grid.Column="5" Tag="module" Background="Transparent"
+                                        PointerPressed="LogColumnHeader_PointerPressed"
+                                        PointerMoved="LogColumnHeader_PointerMoved"
+                                        PointerReleased="LogColumnHeader_PointerReleased"
+                                        PointerEntered="LogColumnHeader_PointerEntered"
+                                        PointerExited="LogColumnHeader_PointerExited">
+                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                </Border>
+                                <TextBlock x:Name="LogColApiText" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="White" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
                         <ListView x:Name="TraceLogList" Grid.Row="2" SelectionMode="Single"
                                   SelectionChanged="TraceLogList_SelectionChanged"
                                   DoubleTapped="TraceLogList_DoubleTapped"
@@ -456,37 +491,50 @@
                             </ListView.ItemContainerStyle>
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="services:TraceLogRowViewModel">
-                                    <Grid Padding="0,2" MinHeight="28">
+                                    <Grid Height="28">
                                         <Rectangle Visibility="{x:Bind IsAltRow}"
-                                                   Fill="{ThemeResource LayerFillColorDefaultBrush}" />
+                                                   Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
                                         <Grid ColumnSpacing="0">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="44" />
-                                                <ColumnDefinition Width="92" />
-                                                <ColumnDefinition Width="132" />
+                                                <ColumnDefinition Width="{x:Bind NumberWidth}" />
+                                                <ColumnDefinition Width="6" />
+                                                <ColumnDefinition Width="{x:Bind TimeWidth}" />
+                                                <ColumnDefinition Width="6" />
+                                                <ColumnDefinition Width="{x:Bind ModuleWidth}" />
+                                                <ColumnDefinition Width="6" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{x:Bind Number}" FontSize="12"
                                                        VerticalAlignment="Center" TextAlignment="Right"
                                                        Margin="0,0,8,0" />
-                                            <TextBlock Grid.Column="1" Text="{x:Bind TimeText}" FontSize="11"
+                                            <Border Grid.Column="1">
+                                                <Border Width="1" HorizontalAlignment="Center"
+                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="2" Text="{x:Bind TimeText}" FontSize="11"
                                                        FontFamily="Cascadia Mono, Consolas"
                                                        VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="2" Text="{x:Bind Module}" FontSize="11"
+                                            <Border Grid.Column="3">
+                                                <Border Width="1" HorizontalAlignment="Center"
+                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="4" Text="{x:Bind Module}" FontSize="11"
                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4">
+                                            <Border Grid.Column="5">
+                                                <Border Width="1" HorizontalAlignment="Center"
+                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                            </Border>
+                                            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
                                                 <ItemsControl ItemsSource="{x:Bind Guides}" VerticalAlignment="Stretch">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="services:TraceLogGuideCell">
-                                                            <Grid Width="16" MinHeight="24">
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="*" />
-                                                                    <RowDefinition Height="*" />
-                                                                </Grid.RowDefinitions>
-                                                                <Border Width="1" HorizontalAlignment="Center"
+                                                            <Grid Width="16" Height="28">
+                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Top"
                                                                         Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                                                                         Visibility="{x:Bind ShowTopVertical}" />
-                                                                <Border Grid.Row="1" Width="1" HorizontalAlignment="Center"
+                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Bottom"
                                                                         Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                                                                         Visibility="{x:Bind ShowBottomVertical}" />
                                                                 <Border Height="1" Width="8" HorizontalAlignment="Right"
@@ -505,8 +553,20 @@
                                                                VerticalAlignment="Center" />
                                                 </Button>
                                                 <TextBlock Text="{x:Bind ApiText}"
-                                                           FontFamily="Cascadia Mono, Consolas" FontSize="12"
-                                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
+                                                            <Setter Property="FontSize" Value="12" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{x:Bind IsCloser}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                    <Setter Property="FontStyle" Value="Italic" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
                                         </Grid>
                                     </Grid>
@@ -584,7 +644,7 @@
 
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel Spacing="8">
-                                <TextBlock x:Name="ManageTitleText" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock x:Name="ProbeManageTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <ItemsControl>
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
@@ -596,6 +656,13 @@
                                     <Button x:Name="TraceButton" Style="{StaticResource AccentButtonStyle}" Click="Trace_Click" Margin="0,0,8,6" />
                                 </ItemsControl>
                                 <ToggleSwitch x:Name="AutoProbeToggle" IsOn="True" Toggled="AutoProbe_Toggled" />
+                                <ToggleSwitch x:Name="UnloadProbeToggle" IsOn="True" Toggled="UnloadProbe_Toggled" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="ManageTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <ComboBox x:Name="TraceModeCombo" Width="132"
                                           SelectionChanged="TraceMode_SelectionChanged" />
                                 <ComboBox x:Name="RoleCombo" HorizontalAlignment="Stretch"

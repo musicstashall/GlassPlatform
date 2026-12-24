@@ -72,6 +72,10 @@
   <data name="AutoProbe_Header" xml:space="preserve"><value>Авто зондирование</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>При захвате</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
+  <data name="Probe_ManageTitle" xml:space="preserve"><value>Управление зондом</value></data>
+  <data name="UnloadProbe_Header" xml:space="preserve"><value>Выгружать зонд после трассировки</value></data>
+  <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать (платформа выкл.)</value></data>
+  <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0} — в логе вызовов ниже. Конструктор патчей не заполняется автоматически.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>

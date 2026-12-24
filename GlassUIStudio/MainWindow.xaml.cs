@@ -82,6 +82,9 @@ public sealed partial class MainWindow : Window
     private bool _platformBusy;
     // «Авто зондирование»: при захвате цели авто-трасса (по умолчанию вкл.).
     private bool _autoProbe = true;
+    // «Выгружать зонд после трассировки» (по умолчанию вкл.): после
+    // ProbeStop снять GlassCore.dll из процесса, если платформа не запущена.
+    private bool _unloadProbeAfterTrace = true;
     private bool _platformRunningShown;
     private static readonly bool StudioElevated = ProcessStateQuery.IsCurrentProcessElevated();
 
@@ -91,6 +94,9 @@ public sealed partial class MainWindow : Window
         RestoreLayout();
         _autoProbe = StudioAutoProbe.Load();
         AutoProbeToggle.IsOn = _autoProbe;
+        _unloadProbeAfterTrace = StudioProbeUnload.Load();
+        UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
+        _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -522,6 +528,81 @@ public sealed partial class MainWindow : Window
 
     // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
     private List<TraceLogNode> _traceLogRoots = [];
+    // Настраиваемые ширины колонок лога (таскаются за разделитель в заголовке).
+    private double _logNumberWidth = 44;
+    private double _logTimeWidth = 92;
+    private double _logModuleWidth = 132;
+    private string? _dragLogColumn;
+    private double _dragLogStartX;
+    private double _dragLogStartWidth;
+
+    private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Border { Tag: string kind })
+            return;
+        _dragLogColumn = kind;
+        _dragLogStartX = e.GetCurrentPoint(LogHeaderGrid).Position.X;
+        _dragLogStartWidth = kind switch
+        {
+            "number" => _logNumberWidth,
+            "time" => _logTimeWidth,
+            _ => _logModuleWidth,
+        };
+        (sender as UIElement)?.CapturePointer(e.Pointer);
+        SetSplitterCursor(sender as UIElement, "right");
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null)
+            return;
+        var dx = e.GetCurrentPoint(LogHeaderGrid).Position.X - _dragLogStartX;
+        var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
+        var others = _logNumberWidth + _logTimeWidth + _logModuleWidth - _dragLogStartWidth;
+        // Оставляем API минимум 120 px и 18 px на три разделителя по 6 px.
+        var max = Math.Max(min, LogHeaderGrid.ActualWidth - others - 18 - 120);
+        SetLogColumnWidth(_dragLogColumn, Math.Clamp(_dragLogStartWidth + dx, min, max));
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null)
+            return;
+        _dragLogColumn = null;
+        (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
+        SetSplitterCursor(sender as UIElement, null);
+        e.Handled = true;
+    }
+
+    private void LogColumnHeader_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Border { Tag: string })
+            SetSplitterCursor(sender as UIElement, "right");
+    }
+
+    private void LogColumnHeader_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_dragLogColumn is null)
+            SetSplitterCursor(sender as UIElement, null);
+    }
+
+    private void SetLogColumnWidth(string kind, double width)
+    {
+        switch (kind)
+        {
+            case "number": _logNumberWidth = width; LogHeaderGrid.ColumnDefinitions[0].Width = new GridLength(width); break;
+            case "time": _logTimeWidth = width; LogHeaderGrid.ColumnDefinitions[2].Width = new GridLength(width); break;
+            default: _logModuleWidth = width; LogHeaderGrid.ColumnDefinitions[4].Width = new GridLength(width); break;
+        }
+        foreach (var row in TraceLogRows)
+        {
+            row.NumberWidth = new GridLength(_logNumberWidth);
+            row.TimeWidth = new GridLength(_logTimeWidth);
+            row.ModuleWidth = new GridLength(_logModuleWidth);
+        }
+    }
 
     private static bool IsTraceSessionOpener(string api) =>
         api is "user32!BeginPaint" or "user32!GetDC" or "user32!GetDCEx" or "gdi32!CreateCompatibleDC";
@@ -531,8 +612,9 @@ public sealed partial class MainWindow : Window
 
     // Дерево лога по глубине стека сессий (ApiProbe): открыватель — узел
     // подсессии, вызовы внутри — его дети, закрыватель (записан после pop,
-    // с глубиной родителя) — брат открывателя под родительской сессией.
-    // Без глубины (PaintTrace) — плоский список корневых строк.
+    // с глубиной родителя) — последний ребёнок открывателя, чтобы пара
+    // «открыватель/закрыватель» сворачивалась вместе. Без глубины
+    // (PaintTrace) — плоский список корневых строк.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
         _traceLogRoots = [];
@@ -551,7 +633,11 @@ public sealed partial class MainWindow : Window
             }
             else if (IsTraceSessionCloser(entry.Api))
             {
-                var parent = sessionByDepth.TryGetValue(depth, out var p) ? p : null;
+                node.IsCloser = true;
+                // Закрываемая сессия — на depth + 1; открыватель не записан
+                // (фильтр по HWND) — откатываемся к родительской сессии.
+                var parent = sessionByDepth.TryGetValue(depth + 1, out var closed) ? closed
+                    : sessionByDepth.TryGetValue(depth, out var p) ? p : null;
                 (parent?.Children ?? _traceLogRoots).Add(node);
                 sessionByDepth.Remove(depth + 1);
             }
@@ -589,6 +675,9 @@ public sealed partial class MainWindow : Window
             ApiText = FormatTraceLogApi(node.Entry),
             Level = ancestors.Count,
             IsAltRow = number % 2 == 0,
+            NumberWidth = new GridLength(_logNumberWidth),
+            TimeWidth = new GridLength(_logTimeWidth),
+            ModuleWidth = new GridLength(_logModuleWidth),
             Guides = guides,
         });
         if (!node.Expanded)
@@ -790,6 +879,10 @@ public sealed partial class MainWindow : Window
             AutoProbeToggle.Header = T("AutoProbe_Header");
             AutoProbeToggle.OnContent = T("AutoProbe_On");
             AutoProbeToggle.OffContent = T("AutoProbe_Off");
+            ProbeManageTitleText.Text = T("Probe_ManageTitle");
+            UnloadProbeToggle.Header = T("UnloadProbe_Header");
+            UnloadProbeToggle.OnContent = T("UnloadProbe_On");
+            UnloadProbeToggle.OffContent = T("UnloadProbe_Off");
             PatchMenuButton.Content = T("Btn_PatchMenu");
             TreeFilterBox.PlaceholderText = T("Tree_FilterHint");
             InspectorToggleButton.Content = T("Btn_InspectorToggle");
@@ -2082,6 +2175,11 @@ public sealed partial class MainWindow : Window
             {
                 StatusText.Text = F("Platform_StartingFormat", arch);
                 StudioLog.Info($"platform toggle ON arch={arch} pid={info?.ProcessId}");
+                // Зонд внутри GlassCore останавливаем до старта движка:
+                // два набора Detours в одной цепочке портят вызовы. DLL
+                // при этом не выгружаем — образ нужен движку.
+                if (info is not null)
+                    await _traceClient.StopProbeAsync(info.ProcessId);
                 var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(arch, out _));
                 if (!started)
                 {
@@ -2437,6 +2535,14 @@ public sealed partial class MainWindow : Window
         _autoProbe = AutoProbeToggle.IsOn;
         StudioAutoProbe.Save(_autoProbe);
         StudioLog.Info($"auto probe {(_autoProbe ? "on" : "off")}");
+    }
+
+    private void UnloadProbe_Toggled(object sender, RoutedEventArgs e)
+    {
+        _unloadProbeAfterTrace = UnloadProbeToggle.IsOn;
+        _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
+        StudioProbeUnload.Save(_unloadProbeAfterTrace);
+        StudioLog.Info($"unload probe after trace {(_unloadProbeAfterTrace ? "on" : "off")}");
     }
 
     // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).

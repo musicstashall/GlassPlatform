@@ -25,19 +25,20 @@ public sealed record TraceRawEntry(
     long Hwnd = 0, long Tick64 = 0, int Depth = 0);
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии,
-// его вызовы и закрыватель. Клик — подробности в «Выбранном вызове»,
-// двойной клик — диалог хука.
+// его вызовы и закрыватель (последний ребёнок открывателя). Клик —
+// подробности в «Выбранном вызове», двойной клик — диалог хука.
 public sealed class TraceLogNode
 {
     public TraceRawEntry Entry { get; set; } = null!;
     public List<TraceLogNode> Children { get; } = [];
     public bool Expanded { get; set; } = true;
+    public bool IsCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
 }
 
 // Одна видимая строка таблицы лога: номер, время, модуль, API (параметры),
 // линии связи предков и expander. Пересобирается при сворачивании/разворачивании.
-public sealed class TraceLogRowViewModel
+public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 {
     public TraceLogNode Node { get; set; } = null!;
     public TraceRawEntry Raw => Node.Entry;
@@ -47,6 +48,7 @@ public sealed class TraceLogRowViewModel
     public string ApiText { get; set; } = "";
     public int Level { get; set; }
     public bool IsAltRow { get; set; }
+    public bool IsCloser => Node.IsCloser;
     public bool HasChildren => Node.HasChildren;
     public bool IsExpanded => Node.Expanded;
     public bool ShowExpander => Node.HasChildren;
@@ -55,6 +57,33 @@ public sealed class TraceLogRowViewModel
     // (последняя — собственный уровень: elbow + вертикаль сверху/снизу).
     // Корневые строки — пустой список.
     public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+
+    // Ширины настраиваемых колонок (таскаются за разделитель в заголовке).
+    private GridLength _numberWidth = new(44);
+    private GridLength _timeWidth = new(92);
+    private GridLength _moduleWidth = new(132);
+
+    public GridLength NumberWidth
+    {
+        get => _numberWidth;
+        set { if (_numberWidth != value) { _numberWidth = value; OnPropertyChanged(); } }
+    }
+
+    public GridLength TimeWidth
+    {
+        get => _timeWidth;
+        set { if (_timeWidth != value) { _timeWidth = value; OnPropertyChanged(); } }
+    }
+
+    public GridLength ModuleWidth
+    {
+        get => _moduleWidth;
+        set { if (_moduleWidth != value) { _moduleWidth = value; OnPropertyChanged(); } }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 public sealed class TraceLogGuideCell
@@ -412,6 +441,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private static extern IntPtr GetProcAddress(IntPtr module, string name);
 
 
+    // «Выгружать зонд после трассировки»: после ProbeStop снять
+    // GlassCore.dll из процесса (только при незапущенной платформе).
+    public bool UnloadAfterTrace { get; set; } = true;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     // Последний pid, в который мог остаться загруженный GlassCore.dll
     // (если выгрузка после ProbeStop не удалась) — для повторной попытки
@@ -500,7 +533,8 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (!ok)
             {
                 // Start вернул false: хуки не установлены — DLL можно выгружать.
-                UnloadProbeDll(pid, probeStopped: true);
+                if (UnloadAfterTrace)
+                    UnloadProbeDll(pid, probeStopped: true);
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
             }
             _lastProbePid = pid;
@@ -524,7 +558,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             // (хуки сняты), а не exit code. Только после этого DLL безопасно
             // выгружать; при неудаче вызова состояние неизвестно — не трогаем.
             var probeStopped = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
-            if (probeStopped)
+            if (probeStopped && UnloadAfterTrace)
                 UnloadProbeDll(pid, probeStopped: true);
             return new TraceResult(true, "", events, raw);
         }
@@ -871,6 +905,37 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
+    // Остановить зонд внутри GlassCore (снять детуры ApiProbe), не
+    // выгружая DLL: при запущенной платформе образ принадлежит движку.
+    // Ждёт конца текущей трассы (_gate), чтобы не размонтировать хуки
+    // посреди сбора. Возвращает true, если вызов ProbeStop завершился.
+    public async Task<bool> StopProbeAsync(uint pid)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+            if (remoteBase == IntPtr.Zero)
+                return true; // зонда нет — нечего останавливать
+            var corePath = FindCoreDll();
+            if (corePath is null)
+            {
+                StudioLog.Warn($"stop probe pid={pid}: GlassCore.dll not found near studio");
+                return false;
+            }
+            var stopped = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out var err);
+            if (!stopped)
+                StudioLog.Warn($"stop probe pid={pid}: {err}");
+            if (stopped && _lastProbePid == pid)
+                _lastProbePid = 0;
+            return stopped;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync();
@@ -878,7 +943,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         {
             // Повторная попытка снять зонд, если выгрузка после ProbeStop
             // не удалась (платформа при этом не трогаем).
-            if (_lastProbePid != 0)
+            if (_lastProbePid != 0 && UnloadAfterTrace)
                 UnloadProbeDll(_lastProbePid, probeStopped: false);
             _gate.Dispose();
         }
