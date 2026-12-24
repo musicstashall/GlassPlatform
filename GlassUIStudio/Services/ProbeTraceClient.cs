@@ -459,7 +459,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // при DisposeAsync. 0 — зондов нет.
     private uint _lastProbePid;
 
-    public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 900,
+    public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
         IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default)
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
@@ -474,7 +474,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         await _gate.WaitAsync(ct);
         try
         {
-            return await Task.Run(() => TraceCore(pid, hwnd, apiFilter, ct), ct);
+            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct), ct);
         }
         catch (Exception ex)
         {
@@ -507,7 +507,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         return null;
     }
 
-    private TraceResult TraceCore(uint pid, IntPtr hwnd, IReadOnlyList<uint>? apiFilter, CancellationToken ct)
+    private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter, CancellationToken ct)
     {
         var corePath = FindCoreDll();
         if (corePath is null)
@@ -564,13 +564,15 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (root != IntPtr.Zero && root != hwnd)
                 WindowProbe.Repaint(root);
 
-            var deadline = Environment.TickCount64 + 2500;
-            while (session.TraceCountRaw <= 0 && Environment.TickCount64 < deadline)
+            // Ждём всю длительность, а не 300 мс после первого события:
+            // Repaint даёт один проход, а клики/наведения пользователя
+            // во время трассы должны попасть в кольцо.
+            var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
+            while (Environment.TickCount64 < deadline)
             {
                 ct.ThrowIfCancellationRequested();
                 Thread.Sleep(50);
             }
-            Thread.Sleep(300);
 
             var events = session.ReadTrace();
             var raw = session.ReadTraceRaw();

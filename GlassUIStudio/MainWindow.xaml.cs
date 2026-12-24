@@ -2745,7 +2745,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900,
+                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 3000,
                     CheckedApiFilterIds());
                 if (!result.Ok)
                 {
