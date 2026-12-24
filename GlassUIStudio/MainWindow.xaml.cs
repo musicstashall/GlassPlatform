@@ -61,8 +61,10 @@ public sealed partial class MainWindow : Window
     private WindowNode? _selectedNode;
     private WindowNode? _treeRoot;
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
-    // Контейнеры TreeViewItem, на которых уже висят обработчики глаза.
-    private readonly HashSet<TreeViewItem> _hookedTreeItems = [];
+    // Прямые потомки контейнеров TreeViewItem, на которых уже висят
+    // обработчики глаза (Handler на самом контейнере не срабатывает:
+    // шаблон помечает PointerPressed Handled до всплытия).
+    private readonly HashSet<DependencyObject> _hookedEyeTargets = [];
     private bool _eyeHookLogged;
     private bool _loadingInspector;
     private bool _loadingLanguage;
@@ -1123,47 +1125,103 @@ public sealed partial class MainWindow : Window
         try
         {
             var item = FindTreeItem(WindowTreeView, treeNode);
-            if (item is null)
+            if (item is not null)
             {
-                // На полном дереве узел может быть не материализован
-                // (виртуализация): докручиваем дерево на один viewport и
-                // пробуем снова — контейнер появится, когда до него дойдёт
-                // прокрутка. После RootNodes.Clear() узел всегда ниже.
-                // ScrollViewer — внутренний потомок TreeView, а не предок.
-                var scrollViewer = FindDescendant<ScrollViewer>(WindowTreeView);
-                if (scrollViewer is not null && scrollViewer.ViewportHeight > 0 && attempt < 30)
+                var itemScroll = FindAncestor<ScrollViewer>(item);
+                if (itemScroll is null || item.ActualHeight <= 0 || itemScroll.ViewportHeight <= 0)
                 {
-                    scrollViewer.ChangeView(null,
-                        Math.Min(scrollViewer.VerticalOffset + scrollViewer.ViewportHeight,
-                                 Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight)),
-                        null);
-                    System.Threading.Tasks.Task.Delay(60).ContinueWith(
-                        _ => DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, attempt + 1)),
-                        System.Threading.Tasks.TaskContinuationOptions.None);
+                    if (attempt < 5)
+                        RetryCenter(treeNode, attempt + 1);
+                    return;
                 }
-                else
-                {
-                    StudioLog.Warn($"tree center: item not found after {attempt} attempts");
-                }
+                // TransformToVisual(scrollViewer): origin — верхний левый угол
+                // видимого viewport; pos.Y — позиция узла относительно него.
+                var pos = item.TransformToVisual(itemScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
+                var target = itemScroll.VerticalOffset + pos.Y -
+                             itemScroll.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
+                var maxOffset = Math.Max(0.0, itemScroll.ExtentHeight - itemScroll.ViewportHeight);
+                itemScroll.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null);
+                StudioLog.Info($"tree centered hwnd=0x{(treeNode.Content as WindowNode)?.Hwnd.ToInt64():X} " +
+                               $"offset={itemScroll.VerticalOffset:F0}");
                 return;
             }
-            var itemScroll = FindAncestor<ScrollViewer>(item);
-            if (itemScroll is null || item.ActualHeight <= 0 || itemScroll.ViewportHeight <= 0)
-                return;
-            // TransformToVisual(scrollViewer): origin — верхний левый угол
-            // видимого viewport; pos.Y — позиция узла относительно него.
-            var pos = item.TransformToVisual(itemScroll).TransformPoint(new Windows.Foundation.Point(0, 0));
-            var target = itemScroll.VerticalOffset + pos.Y -
-                         itemScroll.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
-            var maxOffset = Math.Max(0.0, itemScroll.ExtentHeight - itemScroll.ViewportHeight);
-            itemScroll.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null);
-            StudioLog.Info($"tree centered hwnd=0x{(treeNode.Content as WindowNode)?.Hwnd.ToInt64():X} " +
-                           $"offset={itemScroll.VerticalOffset:F0}");
+            // Контейнер не материализован (виртуализация): прокрутка по модели
+            // дерева (видимые строки, равномерная высота), затем доводка.
+            if (attempt < 3)
+            {
+                CenterTreeNodeByModel(treeNode);
+                RetryCenter(treeNode, attempt + 1);
+            }
+            else
+            {
+                StudioLog.Warn($"tree center: item not found after {attempt} attempts");
+            }
         }
         catch (Exception ex)
         {
             StudioLog.Warn("center tree node failed: " + ex.Message);
         }
+    }
+
+    private void RetryCenter(TreeViewNode treeNode, int attempt)
+    {
+        System.Threading.Tasks.Task.Delay(80).ContinueWith(
+            _ => DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, attempt)),
+            System.Threading.Tasks.TaskContinuationOptions.None);
+    }
+
+    // Смещение по модели: все видимые строки (ветки раскрыты) имеют
+    // одинаковую высоту; считаем позицию цели и ставим offset так,
+    // чтобы она оказалась по вертикальному центру viewport.
+    private void CenterTreeNodeByModel(TreeViewNode target)
+    {
+        var scrollViewer = FindDescendant<ScrollViewer>(WindowTreeView);
+        if (scrollViewer is null || scrollViewer.ViewportHeight <= 0)
+            return;
+        var rowHeight = EstimateRowHeight();
+        double y = 0;
+        double? targetTop = null;
+        void Walk(TreeViewNode node)
+        {
+            if (targetTop is not null)
+                return;
+            if (ReferenceEquals(node, target))
+            {
+                targetTop = y;
+                return;
+            }
+            y += rowHeight;
+            if (node.IsExpanded)
+            {
+                foreach (var child in node.Children)
+                    Walk(child);
+            }
+        }
+        foreach (var root in WindowTreeView.RootNodes)
+            Walk(root);
+        if (targetTop is null)
+            return;
+        var targetOffset = targetTop.Value + rowHeight / 2.0 - scrollViewer.ViewportHeight / 2.0;
+        var maxOffset = Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight);
+        scrollViewer.ChangeView(null, Math.Clamp(targetOffset, 0.0, maxOffset), null);
+        StudioLog.Info($"tree center by model hwnd=0x{(target.Content as WindowNode)?.Hwnd.ToInt64():X} " +
+                       $"top={targetTop.Value:F0} rowH={rowHeight:F0}");
+    }
+
+    private double EstimateRowHeight()
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(WindowTreeView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem { ActualHeight: > 0 } item)
+                return item.ActualHeight;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return 42; // Grid MinHeight 28 + Border Padding 4*2 + BorderThickness 3*2
     }
 
     private static TreeViewItem? FindTreeItem(DependencyObject root, TreeViewNode treeNode)
@@ -1397,15 +1455,27 @@ public sealed partial class MainWindow : Window
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            if (current is TreeViewItem container && _hookedTreeItems.Add(container))
+            if (current is TreeViewItem container)
             {
-                container.PointerPressed += TreeEyeContainer_PointerPressed;
-                container.PointerMoved += TreeEyeContainer_PointerMoved;
-                container.PointerExited += TreeEyeContainer_PointerExited;
-                if (!_eyeHookLogged)
+                // Обработчики — на прямых потомках контейнера (корень
+                // шаблона): всплытие проходит их раньше, чем шаблон
+                // помечает событие Handled. Соседи в маршруте не участвуют,
+                // поэтому вешаем на всех детей — двойного срабатывания нет.
+                var children = VisualTreeHelper.GetChildrenCount(container);
+                for (var i = 0; i < children; ++i)
                 {
-                    _eyeHookLogged = true;
-                    StudioLog.Info($"tree eye: first container hooked total={_hookedTreeItems.Count}");
+                    var child = VisualTreeHelper.GetChild(container, i);
+                    if (child is UIElement uiChild && _hookedEyeTargets.Add(child))
+                    {
+                        uiChild.PointerPressed += TreeEyeContainer_PointerPressed;
+                        uiChild.PointerMoved += TreeEyeContainer_PointerMoved;
+                        uiChild.PointerExited += TreeEyeContainer_PointerExited;
+                        if (!_eyeHookLogged)
+                        {
+                            _eyeHookLogged = true;
+                            StudioLog.Info($"tree eye: first target hooked total={_hookedEyeTargets.Count}");
+                        }
+                    }
                 }
             }
             var count = VisualTreeHelper.GetChildrenCount(current);
@@ -1418,17 +1488,26 @@ public sealed partial class MainWindow : Window
     // оказывается не кнопкой, а самим TreeViewItem — поэтому глаз
     // определяем геометрией: кнопка находится в визуальном дереве
     // контейнера, а курсор проверяем по её границам в координатах контейнера.
-    private static bool IsEyeHit(TreeViewItem container, PointerRoutedEventArgs e,
+    private static bool IsEyeHit(DependencyObject target, PointerRoutedEventArgs e,
         out FrameworkElement? eyeButton)
     {
-        eyeButton = FindEyeButton(container);
+        // Владелец — ближайший TreeViewItem выше hooked-целевого элемента.
+        DependencyObject? owner = target;
+        while (owner is not null && owner is not TreeViewItem)
+            owner = VisualTreeHelper.GetParent(owner);
+        if (owner is null)
+        {
+            eyeButton = null;
+            return false;
+        }
+        eyeButton = FindEyeButton(owner);
         if (eyeButton is null || eyeButton.ActualWidth <= 0 || eyeButton.ActualHeight <= 0)
             return false;
         try
         {
-            var origin = eyeButton.TransformToVisual(container)
+            var origin = eyeButton.TransformToVisual(target)
                 .TransformPoint(new Windows.Foundation.Point(0, 0));
-            var pt = e.GetCurrentPoint(container).Position;
+            var pt = e.GetCurrentPoint(target).Position;
             return pt.X >= origin.X && pt.X <= origin.X + eyeButton.ActualWidth &&
                    pt.Y >= origin.Y && pt.Y <= origin.Y + eyeButton.ActualHeight;
         }
@@ -1456,7 +1535,7 @@ public sealed partial class MainWindow : Window
 
     private void TreeEyeContainer_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not TreeViewItem container || !IsEyeHit(container, e, out var eyeButton) || eyeButton is null)
+        if (sender is not DependencyObject target || !IsEyeHit(target, e, out var eyeButton) || eyeButton is null)
             return; // обычный клик по строке — выбор через ItemInvoked
         StudioLog.Info("tree eye: pressed");
         WindowNode? node = null;
@@ -1475,9 +1554,9 @@ public sealed partial class MainWindow : Window
     // Над глазом — курсор «палец» (как над HUD), над строкой — стрелка.
     private void TreeEyeContainer_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not TreeViewItem container)
+        if (sender is not DependencyObject target || sender is not UIElement element)
             return;
-        SetProtectedCursor(container, IsEyeHit(container, e, out _) ? CursorHand : CursorArrow);
+        SetProtectedCursor(element, IsEyeHit(target, e, out _) ? CursorHand : CursorArrow);
     }
 
     private void TreeEyeContainer_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
