@@ -342,8 +342,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private const uint MEM_RELEASE = 0x8000;
     private const uint PAGE_READWRITE = 0x04;
     private const uint WAIT_OBJECT_0 = 0;
-    private const uint LOAD_LIBRARY_AS_DATAFILE = 0x00000002;
-    private const uint LOAD_LIBRARY_AS_IMAGE_RESOURCE = 0x00000020;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -378,8 +376,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         ExactSpelling = true, SetLastError = true)]
     private static extern IntPtr GetProcAddress(IntPtr module, string name);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadLibraryExW(string lpFileName, IntPtr hFile, uint dwFlags);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -534,21 +530,16 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     {
         ok = false;
         error = null;
-        var local = LoadLibraryExW(localDll, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
-        if (local == IntPtr.Zero)
+        // RVA из PE-заголовков файла: GetProcAddress на модуле,
+        // загруженном как datafile/image-resource, экспорты не резолвит.
+        var rva = ExportRvaFromFile(localDll, exportName);
+        if (rva is null)
         {
-            error = $"LoadLibraryEx(datafile) failed: {Marshal.GetLastWin32Error()}";
+            error = $"export {exportName} not found";
             return false;
         }
-        try
         {
-            var localAddr = GetProcAddress(local, exportName);
-            if (localAddr == IntPtr.Zero)
-            {
-                error = $"export {exportName} not found";
-                return false;
-            }
-            var remoteAddr = remoteBase + (localAddr - local);
+            var remoteAddr = remoteBase + rva.Value;
             var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                                       PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
             if (process == IntPtr.Zero)
@@ -589,14 +580,94 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 CloseHandle(process);
             }
         }
-        finally
-        {
-            FreeLibrary(local);
-        }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool FreeLibrary(IntPtr hModule);
+    // RVA экспорта по имени из PE-заголовков файла (без загрузки DLL).
+    private static IntPtr? ExportRvaFromFile(string path, string exportName)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length < 0x40 || bytes[0] != (byte)'M' || bytes[1] != (byte)'Z')
+                return null;
+            var peOffset = System.Buffers.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0x3C));
+            if (peOffset < 0 || peOffset + 24 > bytes.Length ||
+                bytes[peOffset] != (byte)'P' || bytes[peOffset + 1] != (byte)'E')
+                return null;
+            var numSections = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(
+                bytes.AsSpan(peOffset + 4 + 2));
+            var optSize = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(
+                bytes.AsSpan(peOffset + 4 + 16));
+            var opt = peOffset + 24;
+            if (opt + 2 > bytes.Length)
+                return null;
+            var magic = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(opt));
+            var dataDir = magic == 0x20B ? opt + 112 : opt + 96; // PE32+ / PE32
+            if (dataDir + 8 > bytes.Length || opt + optSize > bytes.Length)
+                return null;
+            var exportRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir));
+            var exportSize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir + 4));
+            if (exportRva == 0 || exportSize == 0)
+                return null;
+
+            int RvaToOffset(uint rva)
+            {
+                var sections = opt + optSize;
+                for (var i = 0; i < numSections; ++i)
+                {
+                    var sh = sections + i * 40;
+                    if (sh + 40 > bytes.Length)
+                        return -1;
+                    var vsize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 8));
+                    var vaddr = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 12));
+                    var rawSize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 16));
+                    var rawPtr = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 20));
+                    if (rva >= vaddr && rva < vaddr + Math.Max(vsize, rawSize))
+                        return (int)(rawPtr + (rva - vaddr));
+                }
+                return -1;
+            }
+
+            var dirOffset = RvaToOffset(exportRva);
+            if (dirOffset < 0 || dirOffset + 48 > bytes.Length)
+                return null;
+            var numberOfNames = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 24));
+            var addressOfNames = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 32));
+            var addressOfFunctions = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
+            var addressOfOrdinals = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 40));
+            for (uint i = 0; i < numberOfNames; ++i)
+            {
+                var nameOffset = RvaToOffset(addressOfNames + i * 4);
+                if (nameOffset < 0)
+                    return null;
+                var nameRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(nameOffset));
+                var strOffset = RvaToOffset(nameRva);
+                if (strOffset < 0)
+                    return null;
+                var end = strOffset;
+                while (end < bytes.Length && bytes[end] != 0)
+                    ++end;
+                if (string.Compare(Encoding.ASCII.GetString(bytes, strOffset, end - strOffset),
+                        exportName, StringComparison.Ordinal) != 0)
+                    continue;
+                var ordinalOffset = RvaToOffset(addressOfOrdinals + i * 2);
+                var functionOffset = RvaToOffset(addressOfFunctions +
+                    System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4);
+                if (ordinalOffset < 0 || functionOffset < 0)
+                    return null;
+                var functionRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
+                // Переадресация (forwarder) — не функция модуля.
+                if (functionRva >= exportRva && functionRva < exportRva + exportSize)
+                    return null;
+                return new IntPtr(unchecked((int)functionRva));
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string? InjectDll(uint pid, string dllPath)
     {
