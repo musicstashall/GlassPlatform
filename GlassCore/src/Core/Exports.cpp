@@ -67,6 +67,21 @@ void WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
         static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter));
 }
 
+// Снять зонд и выгрузить GlassCore.dll из процесса: единственный путь
+// выгрузки зонда (студия не делает «слепого» удалённого FreeLibrary по
+// remoteBase — тот паттерн даёт use-after-unmap). Stop() снимает хуки и
+// закрывает секцию, затем модуль выгружается сам, изнутри, через
+// FreeLibraryAndExitThread: поток, вызвавший экспорт удалённо, завершает
+// работу, а образ размапивается только после этого. Вызывать только
+// когда платформа не запущена: при живом хосте GlassCore — движок.
+extern "C" __declspec(dllexport)
+void WINAPI GlassCore_ProbeUnload()
+{
+    GlassCore::ApiProbe::Stop();
+    if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))
+        FreeLibraryAndExitThread(mod, 0);
+}
+
 // Снять зонд (идет до старта платформы; флаги Engine не трогаем).
 extern "C" __declspec(dllexport)
 void WINAPI GlassCore_ProbeStop()
