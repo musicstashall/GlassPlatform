@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
@@ -590,23 +591,23 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             var bytes = File.ReadAllBytes(path);
             if (bytes.Length < 0x40 || bytes[0] != (byte)'M' || bytes[1] != (byte)'Z')
                 return null;
-            var peOffset = System.Buffers.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0x3C));
+            var peOffset = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0x3C));
             if (peOffset < 0 || peOffset + 24 > bytes.Length ||
                 bytes[peOffset] != (byte)'P' || bytes[peOffset + 1] != (byte)'E')
                 return null;
-            var numSections = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(
+            var numSections = BinaryPrimitives.ReadUInt16LittleEndian(
                 bytes.AsSpan(peOffset + 4 + 2));
-            var optSize = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(
+            var optSize = BinaryPrimitives.ReadUInt16LittleEndian(
                 bytes.AsSpan(peOffset + 4 + 16));
             var opt = peOffset + 24;
             if (opt + 2 > bytes.Length)
                 return null;
-            var magic = System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(opt));
+            var magic = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(opt));
             var dataDir = magic == 0x20B ? opt + 112 : opt + 96; // PE32+ / PE32
             if (dataDir + 8 > bytes.Length || opt + optSize > bytes.Length)
                 return null;
-            var exportRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir));
-            var exportSize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir + 4));
+            var exportRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir));
+            var exportSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir + 4));
             if (exportRva == 0 || exportSize == 0)
                 return null;
 
@@ -618,10 +619,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                     var sh = sections + i * 40;
                     if (sh + 40 > bytes.Length)
                         return -1;
-                    var vsize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 8));
-                    var vaddr = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 12));
-                    var rawSize = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 16));
-                    var rawPtr = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 20));
+                    var vsize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 8));
+                    var vaddr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 12));
+                    var rawSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 16));
+                    var rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(sh + 20));
                     if (rva >= vaddr && rva < vaddr + Math.Max(vsize, rawSize))
                         return (int)(rawPtr + (rva - vaddr));
                 }
@@ -631,16 +632,16 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             var dirOffset = RvaToOffset(exportRva);
             if (dirOffset < 0 || dirOffset + 48 > bytes.Length)
                 return null;
-            var numberOfNames = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 24));
-            var addressOfNames = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 32));
-            var addressOfFunctions = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
-            var addressOfOrdinals = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 40));
+            var numberOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 24));
+            var addressOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 32));
+            var addressOfFunctions = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
+            var addressOfOrdinals = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 40));
             for (uint i = 0; i < numberOfNames; ++i)
             {
                 var nameOffset = RvaToOffset(addressOfNames + i * 4);
                 if (nameOffset < 0)
                     return null;
-                var nameRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(nameOffset));
+                var nameRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(nameOffset));
                 var strOffset = RvaToOffset(nameRva);
                 if (strOffset < 0)
                     return null;
@@ -652,10 +653,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                     continue;
                 var ordinalOffset = RvaToOffset(addressOfOrdinals + i * 2);
                 var functionOffset = RvaToOffset(addressOfFunctions +
-                    System.Buffers.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4);
+                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4);
                 if (ordinalOffset < 0 || functionOffset < 0)
                     return null;
-                var functionRva = System.Buffers.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
+                var functionRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
                 // Переадресация (forwarder) — не функция модуля.
                 if (functionRva >= exportRva && functionRva < exportRva + exportSize)
                     return null;
