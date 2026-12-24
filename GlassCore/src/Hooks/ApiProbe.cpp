@@ -44,6 +44,9 @@ namespace GlassCore::ApiProbe
             return static_cast<UINT64>(value);
         }
 
+        // Объявление до InstallAll/UninstallAll: определение — у Stop().
+        [[nodiscard]] bool ApiEnabled(DWORD apiId) noexcept;
+
         GlassPatchSession* g_view = nullptr;
         HANDLE g_mapping = nullptr;
         volatile LONG g_installed = 0;
