@@ -844,7 +844,8 @@ namespace GlassCore::ApiProbe
             if (HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll"))
                 g_origGdiDrawStream = reinterpret_cast<GdiDrawStream_fn>(
                     GetProcAddress(gdi32, "GdiDrawStream"));
-            if (!g_origGdiDrawStream && HMODULE gdi32full = GetModuleHandleW(L"gdi32full.dll"))
+            HMODULE gdi32full = GetModuleHandleW(L"gdi32full.dll");
+            if (!g_origGdiDrawStream && gdi32full)
                 g_origGdiDrawStream = reinterpret_cast<GdiDrawStream_fn>(
                     GetProcAddress(gdi32full, "GdiDrawStream"));
             return g_origDrawTextWithGlow != nullptr;
