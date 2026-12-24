@@ -1532,7 +1532,7 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private static bool BoundsContain(UIElement element, TreeView treeView, Windows.Foundation.Point point)
+    private static bool BoundsContain(FrameworkElement element, TreeView treeView, Windows.Foundation.Point point)
     {
         if (element.ActualWidth <= 0 || element.ActualHeight <= 0)
             return false;
