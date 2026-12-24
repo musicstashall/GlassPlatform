@@ -428,15 +428,11 @@ public sealed partial class MainWindow : Window
     // Все детуры зонда (DebugDetourHooks + сессии + GradientFill): дерево
     // выбора для фильтра зонда. Патчевые API (каталог) дополнительно
     // переключают Selected в конструкторе патчей.
+    // Сессионные API (BeginPaint/EndPaint/GetDC/GetDCEx/ReleaseDC/
+    // CreateCompatibleDC/DeleteDC) в список не попадают: их детуры
+    // ставятся всегда, независимо от выбора (как в PaintDispatcher).
     private static readonly (string Api, string Session)[] ProbeApis =
     [
-        ("user32!BeginPaint", "paint"),
-        ("user32!EndPaint", "paint"),
-        ("user32!GetDC", "getdc"),
-        ("user32!GetDCEx", "getdc"),
-        ("user32!ReleaseDC", "getdc"),
-        ("gdi32!CreateCompatibleDC", "compatdc"),
-        ("gdi32!DeleteDC", "compatdc"),
         ("uxtheme!DrawThemeBackground", "paint"),
         ("uxtheme!DrawThemeBackgroundEx", "paint"),
         ("uxtheme!DrawThemeText", "getdc"),
