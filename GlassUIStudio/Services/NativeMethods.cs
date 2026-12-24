@@ -71,6 +71,7 @@ public static class NativeMethods
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
     public const uint VK_ESCAPE = 0x1B;
+    public const uint LLKHF_UP = 0x80;
     public const uint RDW_INVALIDATE = 0x0001;
     public const uint RDW_UPDATENOW = 0x0100;
     public const uint RDW_ALLCHILDREN = 0x0080;
@@ -249,6 +250,9 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hwnd);
