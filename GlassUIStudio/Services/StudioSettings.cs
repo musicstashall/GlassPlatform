@@ -15,6 +15,9 @@ public static class StudioRegistry
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
+    // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
+    // Отсутствует — все включены (как по умолчанию).
+    public const string ProbeApisMaskValue = "ProbeApisMask";
 }
 
 /// <summary>Draggable panel layout (splitters) in HKCU, mirroring the preview mockup's localStorage.</summary>
@@ -270,6 +273,43 @@ public static class StudioProbeUnload
         catch (Exception ex)
         {
             StudioLog.Warn("probe unload save failed: " + ex.Message);
+        }
+    }
+}
+
+/// <summary>Маска выбранных API зонда (бит i — ProbeApis[i] включён).
+/// Одно QWord-значение; отсутствует — все включены.</summary>
+public static class StudioProbeApis
+{
+    public static ulong? Load()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
+            return key?.GetValue(StudioRegistry.ProbeApisMaskValue) switch
+            {
+                long v => (ulong)v,
+                ulong v => v,
+                _ => null,
+            };
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe apis mask load failed: " + ex.Message);
+            return null;
+        }
+    }
+
+    public static void Save(ulong mask)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
+            key?.SetValue(StudioRegistry.ProbeApisMaskValue, mask, RegistryValueKind.QWord);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("probe apis mask save failed: " + ex.Message);
         }
     }
 }

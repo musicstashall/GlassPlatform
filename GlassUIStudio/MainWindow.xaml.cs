@@ -482,6 +482,11 @@ public sealed partial class MainWindow : Window
         _apiTreeNodes.Clear();
         var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
             h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
+        // Маска выбора из реестра: бит i — ProbeApis[i]. Нет значения —
+        // все включены (как по умолчанию).
+        var savedMask = StudioProbeApis.Load();
+        var probeApiIndex = ProbeApis.Select((p, i) => (p, i))
+            .ToDictionary(x => x.p.Api, x => x.i, StringComparer.OrdinalIgnoreCase);
         foreach (var group in ProbeApis
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
@@ -527,19 +532,20 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                // Сохранённая маска из реестра; нет значения — все включены.
+                var enabled = savedMask is null ||
+                              (savedMask.Value & (1UL << probeApiIndex[probeApi.Api])) != 0;
                 var box = new CheckBox
                 {
                     MinWidth = 0,
                     VerticalAlignment = VerticalAlignment.Center,
                     Tag = node,
-                    // По умолчанию все детуры включены: трасса по умолчанию
-                    // полна, снятие чекбокса исключает API из зонда.
-                    IsChecked = true,
+                    IsChecked = enabled,
                 };
                 box.Checked += ApiTreeToggle_Click;
                 box.Unchecked += ApiTreeToggle_Click;
                 node.Box = box;
-                node.IsChecked = true;
+                node.IsChecked = enabled;
                 row.Children.Add(box);
                 var nameText = new TextBlock
                 {
@@ -603,6 +609,14 @@ public sealed partial class MainWindow : Window
             vm.Selected = node.IsChecked;
         }
         // Selected -> NotifyEdited -> UpdateTracePreview
+        // Выбор API зонда запоминается маской (бит i — ProbeApis[i]).
+        ulong mask = 0;
+        for (var i = 0; i < ProbeApis.Length; i++)
+        {
+            if (_apiTreeNodes.FirstOrDefault(n => string.Equals(n.Api, ProbeApis[i].Api, StringComparison.OrdinalIgnoreCase))?.IsChecked == true)
+                mask |= 1UL << i;
+        }
+        StudioProbeApis.Save(mask);
     }
 
     // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────

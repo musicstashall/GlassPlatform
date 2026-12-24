@@ -610,35 +610,45 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             StudioLog.Info($"probe unload pid={pid}: platform running, DLL kept");
             return;
         }
-        var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
-        if (remoteBase == IntPtr.Zero)
+        // До трёх попыток: первая может проиграть гонку с рисованием
+        // (потоки ещё внутри детуров) или с refcount > 1. База модуля
+        // перерезолвливается на каждой попытке.
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            if (_lastProbePid == pid)
-                _lastProbePid = 0;
-            return;
-        }
-        var corePath = FindCoreDll();
-        string? err = null;
-        if (corePath is null ||
-            !CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out err))
-        {
-            StudioLog.Warn($"probe unload pid={pid}: ProbeUnload did not complete ({err}), keeping DLL loaded");
-            return;
-        }
-        // Выгрузка завершается после выхода удалённого потока: ждём,
-        // пока модуль исчезнет из списка процессов.
-        var deadline = Environment.TickCount64 + 5000;
-        while (Environment.TickCount64 < deadline)
-        {
-            if (WaitForModuleBase(pid, "GlassCore.dll", 200) == IntPtr.Zero)
+            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+            if (remoteBase == IntPtr.Zero)
             {
                 if (_lastProbePid == pid)
                     _lastProbePid = 0;
-                StudioLog.Info($"probe unloaded pid={pid} (GlassCore.dll freed)");
                 return;
             }
+            var corePath = FindCoreDll();
+            string? err = null;
+            if (corePath is not null &&
+                CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out err))
+            {
+                // Выгрузка завершается после выхода удалённого потока:
+                // ждём, пока модуль исчезнет из списка процессов.
+                var deadline = Environment.TickCount64 + 2000;
+                while (Environment.TickCount64 < deadline)
+                {
+                    if (WaitForModuleBase(pid, "GlassCore.dll", 200) == IntPtr.Zero)
+                    {
+                        if (_lastProbePid == pid)
+                            _lastProbePid = 0;
+                        StudioLog.Info($"probe unloaded pid={pid} (GlassCore.dll freed)");
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                StudioLog.Warn($"probe unload pid={pid} attempt {attempt}: ProbeUnload did not complete ({err})");
+            }
+            if (attempt < 3)
+                Thread.Sleep(300);
         }
-        StudioLog.Warn($"probe unload pid={pid}: module still present after ProbeUnload");
+        StudioLog.Warn($"probe unload pid={pid}: module still present after 3 ProbeUnload attempts");
     }
 
     private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
