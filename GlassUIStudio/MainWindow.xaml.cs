@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using GlassUIStudio.Models;
 using GlassUIStudio.Services;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using System.Runtime.CompilerServices;
@@ -840,7 +841,7 @@ public sealed partial class MainWindow : Window
         {
             _treeRoot = root;
             ComputeNodeGlyphs(root);
-            ApplyTree(root, selected);
+            ApplyTree(root, selected, WindowNode.SelectedHighlightBrush);
         }
         SelectNodeForEditing(info, _treeNodes.TryGetValue(info.Hwnd, out var tn) ? tn.Content as WindowNode : null);
         StatusText.Text = F("Status_LockedFormat", info.DisplayName);
@@ -1051,16 +1052,16 @@ public sealed partial class MainWindow : Window
         var chainRoot = WindowProbe.BuildAncestorChain(info.Hwnd);
         _treeRoot = chainRoot;
         ComputeNodeGlyphs(chainRoot);
-        ApplyTree(chainRoot, info.Hwnd);
+        ApplyTree(chainRoot, info.Hwnd, WindowNode.HoverHighlightBrush);
     }
 
-    private void ApplyTree(WindowNode root, IntPtr selectedHwnd)
+    private void ApplyTree(WindowNode root, IntPtr selectedHwnd, Brush highlightBrush)
     {
         _treeNodes.Clear();
         WindowTreeView.RootNodes.Clear();
 
         var selectedWindowNode = FindNode(root, selectedHwnd);
-        AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0);
+        AddTreeNodes(WindowTreeView.RootNodes, root, selectedWindowNode, 0, highlightBrush);
         if (selectedWindowNode is not null && _treeNodes.TryGetValue(selectedHwnd, out var selectedTreeNode))
         {
             try
@@ -1071,6 +1072,8 @@ public sealed partial class MainWindow : Window
             {
                 // runtime TreeView versions differ; highlighting does not depend on selection
             }
+            // Узел захваченного/выбранного элемента — по вертикальному центру дерева.
+            CenterTreeNodeOnScreen(selectedTreeNode);
         }
         TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
         TreeEmptyHintText.Visibility = Visibility.Collapsed;
@@ -1094,11 +1097,87 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth)
+    // Прокрутка дерева так, чтобы узел захваченного/выбранного элемента
+    // был по вертикальному центру видимой области дерева.
+    private void CenterTreeNodeOnScreen(TreeViewNode treeNode)
+    {
+        DispatcherQueue.TryEnqueue(() => CenterTreeNodeAttempt(treeNode, 0));
+    }
+
+    private void CenterTreeNodeAttempt(TreeViewNode treeNode, int attempt)
+    {
+        try
+        {
+            var item = FindTreeItem(WindowTreeView, treeNode);
+            if (item is null)
+            {
+                // Контейнер ещё не материализовался (только что раскрыта ветка):
+                // пробуем на следующем проходе рендера.
+                if (attempt < 8)
+                    DispatcherQueue.TryEnqueue(DispatcherPriority.Idle,
+                        () => CenterTreeNodeAttempt(treeNode, attempt + 1));
+                return;
+            }
+            var scrollViewer = FindAncestor<ScrollViewer>(item);
+            if (scrollViewer is null || item.ActualHeight <= 0 || scrollViewer.ViewportHeight <= 0)
+                return;
+            // TransformToVisual(scrollViewer): origin — верхний левый угол
+            // видимого viewport; pos.Y — позиция узла относительно него.
+            var pos = item.TransformToVisual(scrollViewer).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var target = scrollViewer.VerticalOffset + pos.Y -
+                         scrollViewer.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
+            var maxOffset = Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight);
+            scrollViewer.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null);
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("center tree node failed: " + ex.Message);
+        }
+    }
+
+    private static TreeViewItem? FindTreeItem(DependencyObject root, TreeViewNode treeNode)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeViewItem { Content: TreeViewNode node } && ReferenceEquals(node, treeNode))
+                return (TreeViewItem)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject node) where T : FrameworkElement
+    {
+        var current = VisualTreeHelper.GetParent(node);
+        while (current is not null)
+        {
+            if (current is T found)
+                return found;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private static void SetTreeHighlight(WindowNode root, WindowNode? highlighted, Brush brush)
+    {
+        root.HighlightBrush = ReferenceEquals(root, highlighted) ? brush : WindowNode.NoHighlightBrush;
+        foreach (var child in root.Children)
+            SetTreeHighlight(child, highlighted, brush);
+    }
+
+    private void AddTreeNodes(IList<TreeViewNode> target, WindowNode node, WindowNode? selected, int depth,
+        Brush highlightBrush)
     {
         if (!NodeVisibleInFilter(node))
             return;
         var onPath = IsOnPath(node, selected);
+        // Цветная рамка узла, как рамка окна при наведении «крестика».
+        node.HighlightBrush = ReferenceEquals(node, selected) ? highlightBrush : WindowNode.NoHighlightBrush;
         var treeNode = new TreeViewNode
         {
             Content = node,
@@ -1110,7 +1189,7 @@ public sealed partial class MainWindow : Window
         target.Add(treeNode);
         _treeNodes[node.Hwnd] = treeNode;
         foreach (var child in node.Children)
-            AddTreeNodes(treeNode.Children, child, selected, depth + 1);
+            AddTreeNodes(treeNode.Children, child, selected, depth + 1, highlightBrush);
     }
 
     // Фильтр дерева (этап 3): узел виден, если сам совпал или совпал потомок.
@@ -1136,7 +1215,8 @@ public sealed partial class MainWindow : Window
     {
         _treeFilter = TreeFilterBox.Text.Trim();
         if (_treeRoot is not null)
-            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero);
+            ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero,
+                _selected is not null ? WindowNode.SelectedHighlightBrush : WindowNode.NoHighlightBrush);
     }
 
     // ── Значки состояния узлов (этап 3) ──────────────────────────────────────
@@ -1259,12 +1339,6 @@ public sealed partial class MainWindow : Window
     // то, что под ним (перекрывающий элемент может блокировать фон/текст).
     private void TreeEye_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is UIElement element)
-        {
-            var point = e.GetCurrentPoint(element);
-            if (!point.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
-                return;
-        }
         // PointerPressed, а не Click: контейнер TreeViewItem захватывает
         // указатель для выбора и может съесть Click кнопки в шаблоне.
         // Узел берём из DataContext (TreeViewNode), Tag — запасной путь.
@@ -1280,18 +1354,41 @@ public sealed partial class MainWindow : Window
             StudioLog.Warn("tree eye: node unresolved");
             return;
         }
-        // Как в CV.au3: глаз реально скрывает/показывает окно
-        // (ShowWindow SW_HIDE / SW_SHOWNOACTIVATE), а не только пропускает
-        // хит-тест; маркер видимости и состояние глаза синхронизируются.
+        if (!NativeMethods.IsWindow(node.Hwnd))
+        {
+            node.VisibilityKind = "missing";
+            StudioLog.Info($"eye: hwnd gone 0x{node.Hwnd.ToInt64():X}");
+            return;
+        }
+        // Как в CV.au3 (ControlHide/ControlShow): глаз реально скрывает/
+        // показывает окно, а не только пропускает его в hit-test. Один
+        // ShowWindow для части окон недостаточен: сначала снимаем/ставим
+        // WS_VISIBLE напрямую, затем ShowWindow, результат сверяем с
+        // IsWindowVisible и перерисовываем родителя.
         var wasVisible = NativeMethods.IsWindowVisible(node.Hwnd);
-        if (wasVisible)
-            NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE);
-        else
+        var style = (uint)NativeMethods.GetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE);
+        var styleRet = wasVisible
+            ? NativeMethods.SetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE,
+                unchecked((int)(style & ~NativeMethods.WS_VISIBLE)))
+            : NativeMethods.SetWindowLong32(node.Hwnd, NativeMethods.GWL_STYLE,
+                unchecked((int)(style | NativeMethods.WS_VISIBLE)));
+        var shown = wasVisible
+            ? NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_HIDE)
+            : NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        var nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
+        if (!wasVisible && !nowVisible)
+        {
             NativeMethods.ShowWindow(node.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
-        node.IsHidden = wasVisible;
-        _probe.SetElementHidden(node.Hwnd, wasVisible);
-        node.VisibilityKind = wasVisible ? "hidden" : "visible";
-        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={!wasVisible}");
+            nowVisible = NativeMethods.IsWindowVisible(node.Hwnd);
+        }
+        var parent = NativeMethods.GetParent(node.Hwnd);
+        if (parent != IntPtr.Zero && NativeMethods.IsWindow(parent))
+            WindowProbe.Repaint(parent);
+        node.IsHidden = !nowVisible;
+        _probe.SetElementHidden(node.Hwnd, !nowVisible);
+        node.VisibilityKind = nowVisible ? "visible" : "hidden";
+        StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} wasVisible={wasVisible} " +
+                       $"styleRet=0x{styleRet:X8} showOk={shown} nowVisible={nowVisible}");
     }
 
     private void WindowTreeView_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
@@ -1311,6 +1408,13 @@ public sealed partial class MainWindow : Window
         var info = WindowProbe.Describe(node.Hwnd);
         StudioLog.Info($"tree node selected hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName} style=0x{info.Style:X8}");
         SelectNodeForEditing(info, node, highlight: true);
+        if (_treeRoot is not null)
+        {
+            // Цветная рамка узла и центровка, как после захвата.
+            SetTreeHighlight(_treeRoot, node, WindowNode.SelectedHighlightBrush);
+            if (_treeNodes.TryGetValue(node.Hwnd, out var treeNode))
+                CenterTreeNodeOnScreen(treeNode);
+        }
     }
 
     private void SelectNodeForEditing(WindowElement info, WindowNode? node, bool highlight = true)

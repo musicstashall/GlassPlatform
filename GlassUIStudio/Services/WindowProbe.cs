@@ -83,6 +83,28 @@ public sealed class WindowNode : INotifyPropertyChanged
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
 
+    // Подсветка узла в дереве, как рамка окна при наведении курсором
+    // «крестик»: синяя — ховер прицела, фиолетовая — выбранный/захваченный.
+    public static readonly Brush HoverHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x60, 0xCD, 0xFF));
+    public static readonly Brush SelectedHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xA7, 0x8B, 0xFA));
+    public static readonly Brush NoHighlightBrush =
+        new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+
+    private Brush _highlightBrush = NoHighlightBrush;
+    public Brush HighlightBrush
+    {
+        get => _highlightBrush;
+        set
+        {
+            if (ReferenceEquals(_highlightBrush, value))
+                return;
+            _highlightBrush = value;
+            OnPropertyChanged();
+        }
+    }
+
     // Иконка узла по виду: контейнер/корень — папка, лист — документ
     // (те же коды, что в дереве GlassSettings).
     public string IconGlyph => Parent is null || Children.Count > 0 ? "\uE8B7" : "\uE8A5";

@@ -238,6 +238,9 @@
                                   ItemInvoked="WindowTreeView_ItemInvoked">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
+                                    <Border BorderThickness="1" CornerRadius="4"
+                                            BorderBrush="{Binding Content.HighlightBrush}"
+                                            Background="Transparent" Padding="1">
                                     <Grid ColumnSpacing="6" Padding="0,2" MinHeight="28">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -257,6 +260,7 @@
                                                       Opacity="{Binding Content.EyeOpacity}" />
                                         </Button>
                                     </Grid>
+                                    </Border>
                                 </DataTemplate>
                             </TreeView.ItemTemplate>
                         </TreeView>
