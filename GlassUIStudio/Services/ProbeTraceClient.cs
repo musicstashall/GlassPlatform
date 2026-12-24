@@ -618,8 +618,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             return;
         }
         var corePath = FindCoreDll();
+        string? err = null;
         if (corePath is null ||
-            !CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out var err))
+            !CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out err))
         {
             StudioLog.Warn($"probe unload pid={pid}: ProbeUnload did not complete ({err}), keeping DLL loaded");
             return;
