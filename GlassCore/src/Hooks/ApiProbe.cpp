@@ -372,13 +372,15 @@ namespace GlassCore::ApiProbe
 
         BOOL WINAPI Probe_DeleteDC(HDC hDC)
         {
+            // Окно — до вызова оригинала: после DeleteDC WindowFromDC
+            // вернёт NULL, а PopSession уже уберёт сессию из стека.
+            HWND host = HwndForDc(hDC);
+            if (!host)
+                host = TopSessionHwnd();
             BOOL r = g_origDeleteDC(hDC);
             PopSession(hDC);
             // Закрыватель совместимого DC: без записи сессия CompatDC
             // в логе осталась бы без конца.
-            HWND host = TopSessionHwnd();
-            if (!host)
-                host = WindowFromDC(hDC);
             if (host)
                 Record(GlassPatchTraceDeleteDC, host, nullptr, 0, 0, 0, _ReturnAddress(), hDC, ReturnValueOf(r));
             return r;

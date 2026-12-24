@@ -305,16 +305,24 @@ public sealed class PatchSessionClient : IDisposable
     }
 
     // Сырые записи трассы (этап 2): окна/сессии для группировки в студии.
+    // Логический порядок кольца: слоты — (head - count .. head - 1) mod
+    // capacity. Чтение с физического 0 после оборачивания traceHead
+    // ротирует записи (новые первыми, старые следом) — дерево лога
+    // получалось «вверх ногами» по времени.
+    private static int RingFirstSlot(int head, int count) =>
+        ((head - count) % TraceCapacity + TraceCapacity) % TraceCapacity;
+
     public IReadOnlyList<TraceRawEntry> ReadTraceRaw()
     {
         var total = ReadInt32(OffTraceCount);
         if (total <= 0) return Array.Empty<TraceRawEntry>();
-        var start = total > TraceCapacity ? total - TraceCapacity : 0;
+        var count = Math.Min(total, TraceCapacity);
+        var firstSlot = RingFirstSlot(ReadInt32(OffTraceHead), count);
         var modules = ResolveModuleNames(_pid);
         var result = new List<TraceRawEntry>();
-        for (int i = start; i < total; i++)
+        for (int k = 0; k < count; k++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
+            var entry = IntPtr.Add(_view, OffTrace + ((firstSlot + k) % TraceCapacity) * TraceEntrySize);
             var apiId = (uint)ReadInt32At(entry);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
             var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
@@ -349,15 +357,16 @@ public sealed class PatchSessionClient : IDisposable
             return Array.Empty<TraceEventInfo>();
         }
         var modules = ResolveModuleNames(_pid);
-        var start = total > TraceCapacity ? total - TraceCapacity : 0;
+        var count = Math.Min(total, TraceCapacity);
+        var firstSlot = RingFirstSlot(ReadInt32(OffTraceHead), count);
         var order = new List<uint>();
         var counts = new Dictionary<uint, int>();
         var samples = new Dictionary<uint, string>();
         var handled = new Dictionary<uint, bool>();
         var callers = new Dictionary<uint, string>();
-        for (var i = start; i < total; i++)
+        for (var k = 0; k < count; k++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + (i % TraceCapacity) * TraceEntrySize);
+            var entry = IntPtr.Add(_view, OffTrace + ((firstSlot + k) % TraceCapacity) * TraceEntrySize);
             var apiId = (uint)ReadInt32At(entry);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
                 continue;

@@ -519,7 +519,6 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         {
             session = new PatchSessionClient(pid);
             session.SetTraceTarget(hwnd);
-            session.ResetTraceRing();
             session.SetTraceEnabled(true);
 
             // Маркер «только зонд»: DllMain пропустит Engine.
@@ -546,6 +545,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
             }
             _lastProbePid = pid;
+
+            // Сброс только после установки хуков: раньше сброс до инжекта
+            // позволял предыдущему зонду (если ProbeStop не завершился)
+            // писать в уже обнулённое кольцо и ротировать порядок.
+            session.ResetTraceRing();
 
             WindowProbe.Repaint(hwnd);
             var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
@@ -944,15 +948,29 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
     }
 
+    // Синхронная выгрузка при закрытии студии: fire-and-forget
+    // DisposeAsync() не успевал — процесс уходил раньше, чем
+    // удалённый FreeLibrary завершился, и зонд оставался в цели.
+    // Тогл «выгружать после трассировки» на закрытии не гейтит:
+    // это уборка, а не трассировка.
+    public void Dispose()
+    {
+        try
+        {
+            if (_lastProbePid != 0)
+                UnloadProbeDll(_lastProbePid, probeStopped: false);
+        }
+        catch
+        {
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync();
         try
         {
-            // Повторная попытка снять зонд, если выгрузка после ProbeStop
-            // не удалась (платформа при этом не трогаем).
-            if (_lastProbePid != 0 && UnloadAfterTrace)
-                UnloadProbeDll(_lastProbePid, probeStopped: false);
+            Dispose();
             _gate.Dispose();
         }
         catch

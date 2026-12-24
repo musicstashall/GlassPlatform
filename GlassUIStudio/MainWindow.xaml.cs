@@ -129,7 +129,7 @@ public sealed partial class MainWindow : Window
             _sessionPreview?.Dispose();
             _sessionPreview = null;
             _probe.Dispose();
-            _ = _traceClient.DisposeAsync();
+            _traceClient.Dispose();
         };
 
         _loaded = true;
@@ -627,6 +627,14 @@ public sealed partial class MainWindow : Window
             var node = new TraceLogNode { Entry = entry };
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
+                // DC уже занят сессией: её закрыватель (DeleteDC и т.п.)
+                // в кольцо не попал — вытесняем stale-сессию, иначе все
+                // последующие открыватели уходили бы под неё.
+                if (sessionByDc.TryGetValue(entry.Hdc, out var stale))
+                {
+                    sessionByDc.Remove(entry.Hdc);
+                    openSessions.Remove(stale);
+                }
                 var parent = openSessions.Count > 0 ? openSessions[^1] : null;
                 (parent?.Children ?? _traceLogRoots).Add(node);
                 sessionByDc[entry.Hdc] = node;
@@ -765,19 +773,30 @@ public sealed partial class MainWindow : Window
     private async Task ShowCallDetailsDialogAsync(TraceRawEntry entry)
     {
         // Та же таблица, что в карточке «Выбранный вызов»: строки
-        // «имя — значение» строим кодом (без DataTemplate).
-        var hintStyle = (Style)Application.Current.Resources["HintStyle"];
-        var monoStyle = (Style)Application.Current.Resources["MonoStyle"];
+        // «имя — значение» строим кодом (без DataTemplate и без
+        // Application.Current.Resources: стили живут в Grid.Resources
+        // корня окна, lookup оттуда возвращает null и ронял студию).
         var panel = new StackPanel { Spacing = 2 };
         foreach (var param in BuildCallParamRows(entry))
         {
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var nameText = new TextBlock { Text = param.Name, Style = hintStyle };
+            var nameText = new TextBlock
+            {
+                Text = param.Name,
+                FontSize = 12,
+                Opacity = 0.7,
+            };
             nameText.SetValue(Grid.ColumnProperty, 0);
             nameText.VerticalAlignment = VerticalAlignment.Center;
-            var valueText = new TextBlock { Text = param.Value, Style = monoStyle, TextWrapping = TextWrapping.Wrap };
+            var valueText = new TextBlock
+            {
+                Text = param.Value,
+                FontSize = 12,
+                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                TextWrapping = TextWrapping.Wrap,
+            };
             valueText.SetValue(Grid.ColumnProperty, 1);
             valueText.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(nameText);
