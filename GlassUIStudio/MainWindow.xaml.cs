@@ -617,18 +617,33 @@ public sealed partial class MainWindow : Window
             .ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
     }
 
+    // Имя без префикса модуля («BeginPaint», не «user32!BeginPaint») и
+    // параметры позиционно, как в API Monitor: hwnd — hex, остальные —
+    // десятичные числа (цвет — десятичный, как 16777215 для белого).
     private static string FormatTraceLogApi(TraceRawEntry entry)
     {
+        var name = entry.Api;
+        var bang = name.IndexOf('!');
+        if (bang >= 0)
+            name = name[(bang + 1)..];
         var parts = new List<string>();
         if (entry.Hwnd != 0)
             parts.Add($"0x{entry.Hwnd:X}");
         if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
-            parts.Add($"rect=({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})");
+        {
+            parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Top.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Right.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.Bottom.ToString(CultureInfo.InvariantCulture));
+        }
         if (entry.Color != 0)
-            parts.Add($"color=0x{entry.Color:X}");
+            parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
         if (entry.Part != 0 || entry.State != 0)
-            parts.Add($"part={entry.Part}, state={entry.State}");
-        return parts.Count == 0 ? entry.Api : $"{entry.Api} ({string.Join(", ", parts)})";
+        {
+            parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+            parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
+        }
+        return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
     }
 
     private static string FormatTraceArgs(TraceRawEntry entry)
