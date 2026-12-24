@@ -604,6 +604,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 return null;
             var magic = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(opt));
             var dataDir = magic == 0x20B ? opt + 112 : opt + 96; // PE32+ / PE32
+            if (opt + 60 > bytes.Length)
+                return null;
+            var sizeOfImage = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(opt + 56));
             if (dataDir + 8 > bytes.Length || opt + optSize > bytes.Length)
                 return null;
             var exportRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dataDir));
