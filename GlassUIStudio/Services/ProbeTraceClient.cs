@@ -653,7 +653,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                     continue;
                 var ordinalOffset = RvaToOffset(addressOfOrdinals + i * 2);
                 var functionOffset = RvaToOffset(addressOfFunctions +
-                    BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4);
+                    (uint)BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4u);
                 if (ordinalOffset < 0 || functionOffset < 0)
                     return null;
                 var functionRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
