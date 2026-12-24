@@ -610,11 +610,6 @@ public sealed partial class MainWindow : Window
     private static bool IsTraceSessionCloser(string api) =>
         api is "user32!EndPaint" or "user32!ReleaseDC" or "gdi32!DeleteDC";
 
-    // Дерево лога по глубине стека сессий (ApiProbe): открыватель — узел
-    // подсессии, вызовы внутри — его дети, закрыватель (записан после pop,
-    // с глубиной родителя) — последний ребёнок открывателя, чтобы пара
-    // «открыватель/закрыватель» сворачивалась вместе. Без глубины
-    // (PaintTrace) — плоский список корневых строк.
     // Дерево лога собирается в процессе студии по одноименному DC
     // (запись кольца несёт HDC вызова; в GlassCore никакой структуры
     // не строим): открыватель регистрирует сессию по своему DC,
@@ -645,9 +640,9 @@ public sealed partial class MainWindow : Window
                 sessionByDc.Remove(entry.Hdc);
                 openSessions.Remove(session);
             }
-            else if (entry.Hdc != 0 && sessionByDc.TryGetValue(entry.Hdc, out var session))
+            else if (entry.Hdc != 0 && sessionByDc.TryGetValue(entry.Hdc, out var dcSession))
             {
-                session.Children.Add(node);
+                dcSession.Children.Add(node);
             }
             else if (openSessions.Count > 0)
             {
