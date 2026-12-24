@@ -633,13 +633,15 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (dirOffset < 0 || dirOffset + 48 > bytes.Length)
                 return null;
             var numberOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 24));
+            // IMAGE_EXPORT_DIRECTORY: 28 AddressOfFunctions, 32 AddressOfNames,
+            // 36 AddressOfNameOrdinals (20 NumberOfFunctions, 24 NumberOfNames).
+            var addressOfFunctions = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 28));
             var addressOfNames = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 32));
-            var addressOfFunctions = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
-            var addressOfOrdinals = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 40));
+            var addressOfOrdinals = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(dirOffset + 36));
             for (uint i = 0; i < numberOfNames; ++i)
             {
                 var nameOffset = RvaToOffset(addressOfNames + i * 4);
-                if (nameOffset < 0)
+                if (nameOffset < 0 || nameOffset + 4 > bytes.Length)
                     return null;
                 var nameRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(nameOffset));
                 var strOffset = RvaToOffset(nameRva);
@@ -652,13 +654,18 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                         exportName, StringComparison.Ordinal) != 0)
                     continue;
                 var ordinalOffset = RvaToOffset(addressOfOrdinals + i * 2);
+                if (ordinalOffset < 0 || ordinalOffset + 2 > bytes.Length)
+                    return null;
                 var functionOffset = RvaToOffset(addressOfFunctions +
                     (uint)BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(ordinalOffset)) * 4u);
-                if (ordinalOffset < 0 || functionOffset < 0)
+                if (functionOffset < 0 || functionOffset + 4 > bytes.Length)
                     return null;
                 var functionRva = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(functionOffset));
                 // Переадресация (forwarder) — не функция модуля.
                 if (functionRva >= exportRva && functionRva < exportRva + exportSize)
+                    return null;
+                // Защита от мусора: RVA функции обязан лежать внутри образа.
+                if (functionRva == 0 || functionRva >= sizeOfImage)
                     return null;
                 return new IntPtr(unchecked((int)functionRva));
             }
