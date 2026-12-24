@@ -389,9 +389,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
-        if (PlatformLauncher.HasGlassCoreLoaded(pid))
+        // Только запущенная платформа (control-окно) запрещает зонд: GlassCore,
+        // оставшаяся загруженной после прошлого probe-инжекта, безопасна —
+        // ApiProbe::Start идемпотентен.
+        if (PlatformLauncher.HasControlWindow(pid))
             return new TraceResult(false,
-                "platform present (GlassCore loaded): use session trace", []);
+                "platform present (control window): use session trace", []);
         await _gate.WaitAsync(ct);
         try
         {

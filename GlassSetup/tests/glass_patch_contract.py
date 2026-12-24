@@ -478,7 +478,7 @@ assert any(i.get("id") == ref_patch["id"] for i in ref_catalog.get("items", []))
 _agent_src = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "GlassCore.ProbeOnly" in (root / "GlassCore/dllmain.cpp").read_text(encoding="utf-8")
 assert "ApiProbe::IsActive" in (root / "GlassCore/src/Hooks/PatchProvider.cpp").read_text(encoding="utf-8")
-assert "HasGlassCoreLoaded" in main_cs and "HasGlassCoreLoaded" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "HasControlWindow" in main_cs and "HasControlWindow" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 
 # ApiProbe: остановка — детуры снимаются транзакцией с UpdateAllThreads,
 # как в PaintTrace (лог 87180).
