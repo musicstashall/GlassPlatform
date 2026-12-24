@@ -496,11 +496,11 @@
                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
                                         <Grid ColumnSpacing="0">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="{x:Bind NumberWidth}" />
+                                                <ColumnDefinition Width="{x:Bind NumberWidth, Mode=OneWay}" />
                                                 <ColumnDefinition Width="6" />
-                                                <ColumnDefinition Width="{x:Bind TimeWidth}" />
+                                                <ColumnDefinition Width="{x:Bind TimeWidth, Mode=OneWay}" />
                                                 <ColumnDefinition Width="6" />
-                                                <ColumnDefinition Width="{x:Bind ModuleWidth}" />
+                                                <ColumnDefinition Width="{x:Bind ModuleWidth, Mode=OneWay}" />
                                                 <ColumnDefinition Width="6" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>

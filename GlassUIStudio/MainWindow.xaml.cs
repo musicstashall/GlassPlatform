@@ -532,10 +532,14 @@ public sealed partial class MainWindow : Window
                     MinWidth = 0,
                     VerticalAlignment = VerticalAlignment.Center,
                     Tag = node,
+                    // По умолчанию все детуры включены: трасса по умолчанию
+                    // полна, снятие чекбокса исключает API из зонда.
+                    IsChecked = true,
                 };
                 box.Checked += ApiTreeToggle_Click;
                 box.Unchecked += ApiTreeToggle_Click;
                 node.Box = box;
+                node.IsChecked = true;
                 row.Children.Add(box);
                 var nameText = new TextBlock
                 {

@@ -1039,6 +1039,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     {
         try
         {
+            // Идущая трасса владеет _gate: выгрузка посреди TraceCore
+            // (ProbeStop поверх живого захвата) только портит сбор.
+            // Ждём её завершения (с запасом на таймауты TraceCore).
+            if (!_gate.Wait(TimeSpan.FromSeconds(10)))
+                StudioLog.Warn("probe unload on close: trace still running after 10s, unloading anyway");
             if (_lastProbePid != 0)
             {
                 StudioLog.Info($"probe unload on close pid={_lastProbePid} (platform running: {PlatformLauncher.HasControlWindow(_lastProbePid)})");
@@ -1060,7 +1065,9 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            Dispose();
+            // _gate уже взят — выгружаем напрямую, без повторного ожидания.
+            if (_lastProbePid != 0)
+                UnloadProbeDll(_lastProbePid, probeStopped: false);
             _gate.Dispose();
         }
         catch
