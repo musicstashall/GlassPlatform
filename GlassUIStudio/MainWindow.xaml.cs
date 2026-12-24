@@ -1150,7 +1150,9 @@ public sealed partial class MainWindow : Window
                 var target = itemScroll.VerticalOffset + pos.Y -
                              itemScroll.ViewportHeight / 2.0 + item.ActualHeight / 2.0;
                 var maxOffset = Math.Max(0.0, itemScroll.ExtentHeight - itemScroll.ViewportHeight);
-                itemScroll.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null);
+                // disableAnimation: true — мгновенная прокрутка без
+                // анимации, иначе перестроение заметно дёргается.
+                itemScroll.ChangeView(null, Math.Clamp(target, 0.0, maxOffset), null, true);
                 StudioLog.Info($"tree centered hwnd=0x{(treeNode.Content as WindowNode)?.Hwnd.ToInt64():X} " +
                                $"offset={itemScroll.VerticalOffset:F0}");
                 return;
@@ -1213,7 +1215,7 @@ public sealed partial class MainWindow : Window
             return;
         var targetOffset = targetTop.Value + rowHeight / 2.0 - scrollViewer.ViewportHeight / 2.0;
         var maxOffset = Math.Max(0.0, scrollViewer.ExtentHeight - scrollViewer.ViewportHeight);
-        scrollViewer.ChangeView(null, Math.Clamp(targetOffset, 0.0, maxOffset), null);
+        scrollViewer.ChangeView(null, Math.Clamp(targetOffset, 0.0, maxOffset), null, true);
         StudioLog.Info($"tree center by model hwnd=0x{(target.Content as WindowNode)?.Hwnd.ToInt64():X} " +
                        $"top={targetTop.Value:F0} rowH={rowHeight:F0}");
     }
@@ -1383,14 +1385,17 @@ public sealed partial class MainWindow : Window
         ApplyGlyphs(root, exact, prefixes);
     }
 
-    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes)
+    private void ApplyGlyphs(WindowNode node, HashSet<string> patchExact, List<string> patchPrefixes,
+        bool blockedByParent = false)
     {
         node.StateKind = GlyphFor(node.ClassName, patchExact, patchPrefixes);
-        node.IsHidden = _probe.IsElementHidden(node.Hwnd);
+        node.EyeBlocked = blockedByParent;
+        // Скрытый родитель: потомок показывает закрытый глаз, клик блокируется.
+        node.IsHidden = blockedByParent || _probe.IsElementHidden(node.Hwnd);
         node.VisibilityKind = !NativeMethods.IsWindow(node.Hwnd) ? "missing"
             : NativeMethods.IsWindowVisible(node.Hwnd) ? "visible" : "hidden";
         foreach (var child in node.Children)
-            ApplyGlyphs(child, patchExact, patchPrefixes);
+            ApplyGlyphs(child, patchExact, patchPrefixes, node.IsHidden);
     }
 
     private static string GlyphFor(string className, HashSet<string> patchExact, List<string> patchPrefixes)
@@ -1460,13 +1465,15 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView treeView || FindEyeButtonAtPoint(treeView, e, out var eyeButton) is null)
             return; // обычный клик по строке — выбор через ItemInvoked
         StudioLog.Info("tree eye: pressed");
-        WindowNode? node = null;
-        if (eyeButton.DataContext is TreeViewNode treeNode)
-            node = treeNode.Content as WindowNode;
-        node ??= eyeButton.Tag as WindowNode;
+        var node = ResolveEyeNode(eyeButton);
         if (node is null)
         {
             StudioLog.Warn("tree eye: node unresolved");
+            return;
+        }
+        if (node.EyeBlocked)
+        {
+            StudioLog.Info($"tree eye blocked (parent hidden) hwnd=0x{node.Hwnd.ToInt64():X}");
             return;
         }
         e.Handled = true; // не превращать клик по глазу в выбор узла
@@ -1478,11 +1485,21 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not TreeView treeView)
             return;
-        var overEye = FindEyeButtonAtPoint(treeView, e, out _) is not null;
+        var overEye = FindEyeButtonAtPoint(treeView, e, out var eyeButton) is not null &&
+            ResolveEyeNode(eyeButton)?.EyeBlocked != true;
         if (overEye == _eyeHover)
             return;
         _eyeHover = overEye;
         SetProtectedCursor(treeView, overEye ? CursorHand : CursorArrow);
+    }
+
+    private static WindowNode? ResolveEyeNode(FrameworkElement? eyeButton)
+    {
+        if (eyeButton is null)
+            return null;
+        if (eyeButton.DataContext is TreeViewNode treeNode)
+            return treeNode.Content as WindowNode;
+        return eyeButton.Tag as WindowNode;
     }
 
     private void OnTreeViewPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -1564,6 +1581,16 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
+    private void SetSubtreeEyeBlocked(WindowNode node, bool blocked)
+    {
+        foreach (var child in node.Children)
+        {
+            child.EyeBlocked = blocked;
+            child.IsHidden = blocked || _probe.IsElementHidden(child.Hwnd);
+            SetSubtreeEyeBlocked(child, blocked);
+        }
+    }
+
     // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
     // один ShowWindow, без прямого трогания стиля окна.
     private void ToggleEyeVisibility(WindowNode node)
@@ -1582,6 +1609,9 @@ public sealed partial class MainWindow : Window
         node.IsHidden = !nowVisible;
         _probe.SetElementHidden(node.Hwnd, !nowVisible);
         node.VisibilityKind = nowVisible ? "visible" : "hidden";
+        // Скрытие родителя закрывает глаза всего поддерева; показ родителя
+        // возвращает потомкам собственное состояние (probe-сет).
+        SetSubtreeEyeBlocked(node, !nowVisible);
         StudioLog.Info($"eye toggled hwnd=0x{node.Hwnd.ToInt64():X} nowVisible={nowVisible}");
     }
 

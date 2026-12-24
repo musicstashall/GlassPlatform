@@ -128,6 +128,21 @@ public sealed class WindowNode : INotifyPropertyChanged
     public string EyeGlyph => "\uE890";
     public double EyeOpacity => _isHidden ? 0.35 : 1.0;
 
+    // Глаз заблокирован скрытым родителем: потомки скрытого элемента
+    // показывают закрытый глаз, клики по ним не обрабатываются.
+    private bool _eyeBlocked;
+    public bool EyeBlocked
+    {
+        get => _eyeBlocked;
+        set
+        {
+            if (_eyeBlocked == value)
+                return;
+            _eyeBlocked = value;
+            OnPropertyChanged();
+        }
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
