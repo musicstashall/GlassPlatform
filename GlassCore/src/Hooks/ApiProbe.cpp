@@ -30,11 +30,17 @@ namespace GlassCore::ApiProbe
         // хендлы/указатели — через UINT_PTR, арифметические типы
         // (BOOL/HRESULT/int/COLORREF) — прямым static_cast
         // (reinterpret_cast между целочисленными типами запрещён).
-        template <typename T>
+        // Перегрузка для указателей/хендлов (HDC, HBRUSH, ...).
+        template <typename T, std::enable_if_t<std::is_pointer_v<T>, int> = 0>
         UINT64 ReturnValueOf(T value) noexcept
         {
-            if constexpr (std::is_pointer_v<T>)
-                return ReturnValueOf(value);
+            return static_cast<UINT64>(reinterpret_cast<UINT_PTR>(value));
+        }
+
+        // Перегрузка для арифметических возвратов (BOOL, HRESULT, int, ...).
+        template <typename T, std::enable_if_t<!std::is_pointer_v<T>, int> = 0>
+        UINT64 ReturnValueOf(T value) noexcept
+        {
             return static_cast<UINT64>(value);
         }
 
