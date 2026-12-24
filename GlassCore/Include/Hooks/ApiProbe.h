@@ -11,6 +11,19 @@
 // (маркер Local\GlassCore.ProbeOnly.<pid>, DllMain пропускает Engine).
 namespace GlassCore::ApiProbe
 {
+    // Фильтр детуров зонда по дереву API студии: только перечисленные
+    // apiId (GlassPatchTraceApi) из галереи устанавливаются. count == 0 —
+    // все детуры. Детуюры сессий (BeginPaint/EndPaint/GetDC/ReleaseDC/
+    // CreateCompatibleDC/DeleteDC) ставятся всегда — без них студия не
+    // строит дерево лога. Студия выставляет фильтр ДО ProbeOnlyInit.
+    struct ProbeApiFilter
+    {
+        uint32_t count = 0;
+        uint32_t ids[256] = {};
+    };
+
+    void SetApiFilter(const ProbeApiFilter* filter) noexcept;
+
     // Установить все детуры зонда. Идемпотентно; false — секция сессии
     // недоступна или установка не удалась.
     [[nodiscard]] bool Start() noexcept;

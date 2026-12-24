@@ -78,6 +78,22 @@ public sealed class PatchSessionClient : IDisposable
         "uxtheme!DrawTextWithGlow", "dui70!PaintBackground", "gdi32!Rectangle",
     };
 
+    // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).
+    // Для фильтра детуров зонда по дереву API студии.
+    public static bool TryApiIdForName(string api, out uint id)
+    {
+        for (uint i = 0; i < (uint)TraceApiNames.Length; i++)
+        {
+            if (string.Equals(TraceApiNames[i], api, StringComparison.OrdinalIgnoreCase))
+            {
+                id = i;
+                return true;
+            }
+        }
+        id = 0;
+        return false;
+    }
+
     private readonly uint _pid;
     private readonly IntPtr _mapping;
     private readonly IntPtr _view;
@@ -340,7 +356,12 @@ public sealed class PatchSessionClient : IDisposable
                 ReadInt64At(IntPtr.Add(entry, 8)), ReadInt64At(IntPtr.Add(entry, 16)),
                 ReadInt64At(IntPtr.Add(entry, 72)), ReadInt64At(IntPtr.Add(entry, 80))));
         }
-        return result;
+        // Стабильная сортировка по Tick64 (OrderBy, не List.Sort):
+        // порядок записи кольца должен уже быть хронологическим, но при
+        // сбросе head посреди записи блоки могут ротироваться —
+        // сортировка восстанавливает время и сохраняет порядок внутри
+        // одинакового тика.
+        return result.OrderBy(e => e.Tick64).ToList();
     }
 
     public IReadOnlyList<TraceEventInfo> ReadTrace()

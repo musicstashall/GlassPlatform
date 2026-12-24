@@ -111,6 +111,11 @@ namespace GlassCore::PaintTrace
             return nullptr;
         }
 
+        [[nodiscard]] HWND TopDcHwnd() noexcept
+        {
+            return g_dcCount > 0 ? g_dcStack[g_dcCount - 1].hwnd : nullptr;
+        }
+
         [[nodiscard]] bool RecordingNow() noexcept
         {
             return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
@@ -144,7 +149,7 @@ namespace GlassCore::PaintTrace
                        : 0;
         }
 
-        void Record(DWORD apiId, HWND hwnd, const TraceDetails& d = {}) noexcept
+        void Record(DWORD apiId, HWND hwnd, const TraceDetails& d = {}, HDC hdc = nullptr) noexcept
         {
             if (g_inRecord)
             {
@@ -197,8 +202,10 @@ namespace GlassCore::PaintTrace
             entry.themeState = d.themeState;
             entry.callerModuleBase = 0;
             entry.reserved0 = 0; // caller offset (этап 2-lite)
-            entry.hdc = 0; // PaintTrace DC не отслеживает — явно зануляем
-                           // (слот кольца может содержать запись ApiProbe)
+            // DC вызова: только CreateCompatibleDC/DeleteDC (сессия
+            // CompatDC студии группируется по одноименному DC); остальные
+            // детуры — 0 (слот кольца может содержать запись ApiProbe).
+            entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = 0; // PaintTrace возвращаемое значение не
                                     // собирает (детуры пишут до оригинала)
             if (d.returnAddress)
@@ -294,8 +301,12 @@ namespace GlassCore::PaintTrace
         PfnGradientFill g_origGradientFill = nullptr;
         PfnDrawThemeBackground g_origDrawThemeBackground = nullptr;
         PfnDrawThemeBackgroundEx g_origDrawThemeBackgroundEx = nullptr;
+        using PfnCreateCompatibleDC = decltype(&::CreateCompatibleDC);
+        using PfnDeleteDC = decltype(&::DeleteDC);
+        PfnCreateCompatibleDC g_origCreateCompatibleDC = nullptr;
+        PfnDeleteDC g_origDeleteDC = nullptr;
 
-        bool g_attachedBits[23] = {};
+        bool g_attachedBits[25] = {};
 
         // Число активных вызовов хуков на всех потоках. DetachAll ждёт нуля
         // перед возвратом, чтобы вызывающий мог выгрузить GlassCore, не
@@ -383,6 +394,41 @@ namespace GlassCore::PaintTrace
                 g_sessionFromGetDc = 0;
             PopDc(hdc);
             return g_origReleaseDC(hwnd, hdc);
+        }
+
+        HDC WINAPI MyCreateCompatibleDC(HDC hdc)
+        {
+            HookScope hookScope;
+            HDC out = g_origCreateCompatibleDC(hdc);
+            if (out)
+            {
+                HWND host = HwndForDc(hdc);
+                if (!host)
+                    host = TopDcHwnd();
+                if (host)
+                {
+                    PushDc(out, host);
+                    Record(GlassPatchTraceCreateCompatibleDC, host,
+                           { nullptr, 0, 0, 0, _ReturnAddress() }, out);
+                }
+            }
+            return out;
+        }
+
+        BOOL WINAPI MyDeleteDC(HDC hDC)
+        {
+            HookScope hookScope;
+            // Окно — до вызова оригинала: после удаления DC не к какому
+            // окну не привязан, а PopDc уберёт его из стека.
+            HWND host = HwndForDc(hDC);
+            if (!host)
+                host = TopDcHwnd();
+            BOOL r = g_origDeleteDC(hDC);
+            PopDc(hDC);
+            if (host)
+                Record(GlassPatchTraceDeleteDC, host,
+                       { nullptr, 0, 0, 0, _ReturnAddress() }, hDC);
+            return r;
         }
 
         BOOL WINAPI MyExtTextOutW(HDC hdc, int x, int y, UINT opt, const RECT* lpr,
@@ -703,6 +749,8 @@ namespace GlassCore::PaintTrace
             g_origGradientFill = reinterpret_cast<PfnGradientFill>(Proc(msimg32, "GradientFill"));
             g_origDrawThemeBackground = reinterpret_cast<PfnDrawThemeBackground>(Proc(uxtheme, "DrawThemeBackground"));
             g_origDrawThemeBackgroundEx = reinterpret_cast<PfnDrawThemeBackgroundEx>(Proc(uxtheme, "DrawThemeBackgroundEx"));
+            g_origCreateCompatibleDC = reinterpret_cast<PfnCreateCompatibleDC>(Proc(gdi32, "CreateCompatibleDC"));
+            g_origDeleteDC = reinterpret_cast<PfnDeleteDC>(Proc(gdi32, "DeleteDC"));
 
             if (DetourTransactionBegin() != NO_ERROR)
             {
@@ -748,6 +796,8 @@ namespace GlassCore::PaintTrace
             tally(AttachOne(g_origGradientFill, &MyGradientFill));
             tally(AttachOne(g_origDrawThemeBackground, &MyDrawThemeBackground));
             tally(AttachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx));
+            tally(AttachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC));
+            tally(AttachOne(g_origDeleteDC, &MyDeleteDC));
 
             // Частичная установка запрещена: полуприменённая цепочка детуров
             // опаснее отсутствующей (см. падения целей). Откатываем всё.
@@ -775,7 +825,7 @@ namespace GlassCore::PaintTrace
                 for (bool bit : g_attachedBits)
                     if (bit)
                         ++attachedCount;
-                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/23", attachedCount);
+                DebugLog(DBG_IMPORTANT, L"[GlassCore][PaintTrace] attached=%d/25", attachedCount);
             }
             return true;
         }
@@ -824,6 +874,8 @@ namespace GlassCore::PaintTrace
             if (g_attachedBits[20]) ok &= DetachOne(g_origGradientFill, &MyGradientFill);
             if (g_attachedBits[21]) ok &= DetachOne(g_origDrawThemeBackground, &MyDrawThemeBackground);
             if (g_attachedBits[22]) ok &= DetachOne(g_origDrawThemeBackgroundEx, &MyDrawThemeBackgroundEx);
+            if (g_attachedBits[23]) ok &= DetachOne(g_origCreateCompatibleDC, &MyCreateCompatibleDC);
+            if (g_attachedBits[24]) ok &= DetachOne(g_origDeleteDC, &MyDeleteDC);
 
             if (!ok)
             {

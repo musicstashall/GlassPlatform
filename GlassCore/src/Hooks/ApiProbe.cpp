@@ -832,50 +832,50 @@ namespace GlassCore::ApiProbe
             ok = AttachOne(g_origReleaseDC, Probe_ReleaseDC) && ok;
             ok = AttachOne(g_origCreateCompatibleDC, Probe_CreateCompatibleDC) && ok;
             ok = AttachOne(g_origDeleteDC, Probe_DeleteDC) && ok;
-            ok = AttachOne(g_origDrawThemeBackground, Probe_DrawThemeBackground) && ok;
-            ok = AttachOne(g_origDrawThemeBackgroundEx, Probe_DrawThemeBackgroundEx) && ok;
-            ok = AttachOne(g_origDrawThemeText, Probe_DrawThemeText) && ok;
-            ok = AttachOne(g_origDrawThemeTextEx, Probe_DrawThemeTextEx) && ok;
-            ok = AttachOne(g_origDrawTextW, Probe_DrawTextW) && ok;
-            ok = AttachOne(g_origDrawTextA, Probe_DrawTextA) && ok;
-            ok = AttachOne(g_origDrawTextExW, Probe_DrawTextExW) && ok;
-            ok = AttachOne(g_origDrawTextExA, Probe_DrawTextExA) && ok;
-            ok = AttachOne(g_origExtTextOutW, Probe_ExtTextOutW) && ok;
-            ok = AttachOne(g_origExtTextOutA, Probe_ExtTextOutA) && ok;
-            ok = AttachOne(g_origTextOutW, Probe_TextOutW) && ok;
-            ok = AttachOne(g_origTextOutA, Probe_TextOutA) && ok;
-            ok = AttachOne(g_origTabbedTextOutW, Probe_TabbedTextOutW) && ok;
-            ok = AttachOne(g_origTabbedTextOutA, Probe_TabbedTextOutA) && ok;
-            ok = AttachOne(g_origBitBlt, Probe_BitBlt) && ok;
-            ok = AttachOne(g_origPatBlt, Probe_PatBlt) && ok;
-            ok = AttachOne(g_origFillRect, Probe_FillRect) && ok;
-            ok = AttachOne(g_origRectangle, Probe_Rectangle) && ok;
-            ok = AttachOne(g_origStretchBlt, Probe_StretchBlt) && ok;
-            ok = AttachOne(g_origSetBkColor, Probe_SetBkColor) && ok;
-            ok = AttachOne(g_origSetDCBrushColor, Probe_SetDCBrushColor) && ok;
-            ok = AttachOne(g_origCreateSolidBrush, Probe_CreateSolidBrush) && ok;
-            ok = AttachOne(g_origGetSysColorBrush, Probe_GetSysColorBrush) && ok;
-            ok = AttachOne(g_origGetStockObject, Probe_GetStockObject) && ok;
-            ok = AttachOne(g_origGetSysColor, Probe_GetSysColor) && ok;
-            ok = AttachOne(g_origSetDIBits, Probe_SetDIBits) && ok;
-            ok = AttachOne(g_origGradientFill, Probe_GradientFill) && ok;
-            ok = AttachOne(g_origAnimateWindow, Probe_AnimateWindow) && ok;
-            ok = AttachOne(g_origSetClassLongPtrW, Probe_SetClassLongPtrW) && ok;
-            ok = AttachOne(g_origDwmExtendFrameIntoClientArea, Probe_DwmExtendFrameIntoClientArea) && ok;
-            ok = AttachOne(g_origDwmSetWindowAttribute, Probe_DwmSetWindowAttribute) && ok;
-            ok = AttachOne(g_origDwmEnableBlurBehindWindow, Probe_DwmEnableBlurBehindWindow) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeBackground)) ok = AttachOne(g_origDrawThemeBackground, Probe_DrawThemeBackground) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeBackgroundEx)) ok = AttachOne(g_origDrawThemeBackgroundEx, Probe_DrawThemeBackgroundEx) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeText)) ok = AttachOne(g_origDrawThemeText, Probe_DrawThemeText) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeTextEx)) ok = AttachOne(g_origDrawThemeTextEx, Probe_DrawThemeTextEx) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextW)) ok = AttachOne(g_origDrawTextW, Probe_DrawTextW) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextA)) ok = AttachOne(g_origDrawTextA, Probe_DrawTextA) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextExW)) ok = AttachOne(g_origDrawTextExW, Probe_DrawTextExW) && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextExA)) ok = AttachOne(g_origDrawTextExA, Probe_DrawTextExA) && ok;
+            if (ApiEnabled(GlassPatchTraceExtTextOutW)) ok = AttachOne(g_origExtTextOutW, Probe_ExtTextOutW) && ok;
+            if (ApiEnabled(GlassPatchTraceExtTextOutA)) ok = AttachOne(g_origExtTextOutA, Probe_ExtTextOutA) && ok;
+            if (ApiEnabled(GlassPatchTraceTextOutW)) ok = AttachOne(g_origTextOutW, Probe_TextOutW) && ok;
+            if (ApiEnabled(GlassPatchTraceTextOutA)) ok = AttachOne(g_origTextOutA, Probe_TextOutA) && ok;
+            if (ApiEnabled(GlassPatchTraceTabbedTextOutW)) ok = AttachOne(g_origTabbedTextOutW, Probe_TabbedTextOutW) && ok;
+            if (ApiEnabled(GlassPatchTraceTabbedTextOutA)) ok = AttachOne(g_origTabbedTextOutA, Probe_TabbedTextOutA) && ok;
+            if (ApiEnabled(GlassPatchTraceBitBlt)) ok = AttachOne(g_origBitBlt, Probe_BitBlt) && ok;
+            if (ApiEnabled(GlassPatchTracePatBlt)) ok = AttachOne(g_origPatBlt, Probe_PatBlt) && ok;
+            if (ApiEnabled(GlassPatchTraceFillRect)) ok = AttachOne(g_origFillRect, Probe_FillRect) && ok;
+            if (ApiEnabled(GlassPatchTraceRectangle)) ok = AttachOne(g_origRectangle, Probe_Rectangle) && ok;
+            if (ApiEnabled(GlassPatchTraceStretchBlt)) ok = AttachOne(g_origStretchBlt, Probe_StretchBlt) && ok;
+            if (ApiEnabled(GlassPatchTraceSetBkColor)) ok = AttachOne(g_origSetBkColor, Probe_SetBkColor) && ok;
+            if (ApiEnabled(GlassPatchTraceSetDCBrushColor)) ok = AttachOne(g_origSetDCBrushColor, Probe_SetDCBrushColor) && ok;
+            if (ApiEnabled(GlassPatchTraceCreateSolidBrush)) ok = AttachOne(g_origCreateSolidBrush, Probe_CreateSolidBrush) && ok;
+            if (ApiEnabled(GlassPatchTraceGetSysColorBrush)) ok = AttachOne(g_origGetSysColorBrush, Probe_GetSysColorBrush) && ok;
+            if (ApiEnabled(GlassPatchTraceGetStockObject)) ok = AttachOne(g_origGetStockObject, Probe_GetStockObject) && ok;
+            if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = AttachOne(g_origGetSysColor, Probe_GetSysColor) && ok;
+            if (ApiEnabled(GlassPatchTraceSetDIBits)) ok = AttachOne(g_origSetDIBits, Probe_SetDIBits) && ok;
+            if (ApiEnabled(GlassPatchTraceGradientFill)) ok = AttachOne(g_origGradientFill, Probe_GradientFill) && ok;
+            if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = AttachOne(g_origAnimateWindow, Probe_AnimateWindow) && ok;
+            if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = AttachOne(g_origSetClassLongPtrW, Probe_SetClassLongPtrW) && ok;
+            if (ApiEnabled(GlassPatchTraceDwmExtendFrameIntoClientArea)) ok = AttachOne(g_origDwmExtendFrameIntoClientArea, Probe_DwmExtendFrameIntoClientArea) && ok;
+            if (ApiEnabled(GlassPatchTraceDwmSetWindowAttribute)) ok = AttachOne(g_origDwmSetWindowAttribute, Probe_DwmSetWindowAttribute) && ok;
+            if (ApiEnabled(GlassPatchTraceDwmEnableBlurBehindWindow)) ok = AttachOne(g_origDwmEnableBlurBehindWindow, Probe_DwmEnableBlurBehindWindow) && ok;
             if (g_origSetWindowCompositionAttribute)
-                ok = AttachOne(g_origSetWindowCompositionAttribute, Probe_SetWindowCompositionAttribute) && ok;
-            ok = AttachOne(g_origBeginBufferedPaint, Probe_BeginBufferedPaint) && ok;
-            ok = AttachOne(g_origEndBufferedPaint, Probe_EndBufferedPaint) && ok;
-            ok = AttachOne(g_origBufferedPaintClear, Probe_BufferedPaintClear) && ok;
-            ok = AttachOne(g_origBufferedPaintSetAlpha, Probe_BufferedPaintSetAlpha) && ok;
+                if (ApiEnabled(GlassPatchTraceSetWindowCompositionAttribute)) ok = AttachOne(g_origSetWindowCompositionAttribute, Probe_SetWindowCompositionAttribute) && ok;
+            if (ApiEnabled(GlassPatchTraceBeginBufferedPaint)) ok = AttachOne(g_origBeginBufferedPaint, Probe_BeginBufferedPaint) && ok;
+            if (ApiEnabled(GlassPatchTraceEndBufferedPaint)) ok = AttachOne(g_origEndBufferedPaint, Probe_EndBufferedPaint) && ok;
+            if (ApiEnabled(GlassPatchTraceBufferedPaintClear)) ok = AttachOne(g_origBufferedPaintClear, Probe_BufferedPaintClear) && ok;
+            if (ApiEnabled(GlassPatchTraceBufferedPaintSetAlpha)) ok = AttachOne(g_origBufferedPaintSetAlpha, Probe_BufferedPaintSetAlpha) && ok;
             if (g_origDrawTextWithGlow)
-                ok = AttachOne(g_origDrawTextWithGlow, Probe_DrawTextWithGlow) && ok;
+                if (ApiEnabled(GlassPatchTraceDrawTextWithGlow)) ok = AttachOne(g_origDrawTextWithGlow, Probe_DrawTextWithGlow) && ok;
             if (g_origSetSystemVisualStyle)
-                ok = AttachOne(g_origSetSystemVisualStyle, Probe_SetSystemVisualStyle) && ok;
+                if (ApiEnabled(GlassPatchTraceSetSystemVisualStyle)) ok = AttachOne(g_origSetSystemVisualStyle, Probe_SetSystemVisualStyle) && ok;
             if (g_origDuiPaintBackground)
-                ok = AttachOne(g_origDuiPaintBackground, Probe_DuiPaintBackground) && ok;
+                if (ApiEnabled(GlassPatchTracePaintBackground)) ok = AttachOne(g_origDuiPaintBackground, Probe_DuiPaintBackground) && ok;
             if (!ok || DetourTransactionCommit() != NO_ERROR)
             {
                 DetourTransactionAbort();
@@ -899,50 +899,50 @@ namespace GlassCore::ApiProbe
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origReleaseDC), reinterpret_cast<PVOID>(Probe_ReleaseDC)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateCompatibleDC), reinterpret_cast<PVOID>(Probe_CreateCompatibleDC)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDeleteDC), reinterpret_cast<PVOID>(Probe_DeleteDC)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackground), reinterpret_cast<PVOID>(Probe_DrawThemeBackground)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackgroundEx), reinterpret_cast<PVOID>(Probe_DrawThemeBackgroundEx)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeText), reinterpret_cast<PVOID>(Probe_DrawThemeText)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeTextEx), reinterpret_cast<PVOID>(Probe_DrawThemeTextEx)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextW), reinterpret_cast<PVOID>(Probe_DrawTextW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextA), reinterpret_cast<PVOID>(Probe_DrawTextA)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExW), reinterpret_cast<PVOID>(Probe_DrawTextExW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExA), reinterpret_cast<PVOID>(Probe_DrawTextExA)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutW), reinterpret_cast<PVOID>(Probe_ExtTextOutW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutA), reinterpret_cast<PVOID>(Probe_ExtTextOutA)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutW), reinterpret_cast<PVOID>(Probe_TextOutW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutA), reinterpret_cast<PVOID>(Probe_TextOutA)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutW), reinterpret_cast<PVOID>(Probe_TabbedTextOutW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutA), reinterpret_cast<PVOID>(Probe_TabbedTextOutA)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBitBlt), reinterpret_cast<PVOID>(Probe_BitBlt)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origPatBlt), reinterpret_cast<PVOID>(Probe_PatBlt)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origFillRect), reinterpret_cast<PVOID>(Probe_FillRect)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origRectangle), reinterpret_cast<PVOID>(Probe_Rectangle)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origStretchBlt), reinterpret_cast<PVOID>(Probe_StretchBlt)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBkColor), reinterpret_cast<PVOID>(Probe_SetBkColor)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDCBrushColor), reinterpret_cast<PVOID>(Probe_SetDCBrushColor)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateSolidBrush), reinterpret_cast<PVOID>(Probe_CreateSolidBrush)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColorBrush), reinterpret_cast<PVOID>(Probe_GetSysColorBrush)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetStockObject), reinterpret_cast<PVOID>(Probe_GetStockObject)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColor), reinterpret_cast<PVOID>(Probe_GetSysColor)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDIBits), reinterpret_cast<PVOID>(Probe_SetDIBits)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGradientFill), reinterpret_cast<PVOID>(Probe_GradientFill)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origAnimateWindow), reinterpret_cast<PVOID>(Probe_AnimateWindow)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetClassLongPtrW), reinterpret_cast<PVOID>(Probe_SetClassLongPtrW)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmExtendFrameIntoClientArea), reinterpret_cast<PVOID>(Probe_DwmExtendFrameIntoClientArea)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmSetWindowAttribute), reinterpret_cast<PVOID>(Probe_DwmSetWindowAttribute)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmEnableBlurBehindWindow), reinterpret_cast<PVOID>(Probe_DwmEnableBlurBehindWindow)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeBackground)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackground), reinterpret_cast<PVOID>(Probe_DrawThemeBackground)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeBackgroundEx)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeBackgroundEx), reinterpret_cast<PVOID>(Probe_DrawThemeBackgroundEx)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeText)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeText), reinterpret_cast<PVOID>(Probe_DrawThemeText)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawThemeTextEx)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawThemeTextEx), reinterpret_cast<PVOID>(Probe_DrawThemeTextEx)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextW), reinterpret_cast<PVOID>(Probe_DrawTextW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextA)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextA), reinterpret_cast<PVOID>(Probe_DrawTextA)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextExW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExW), reinterpret_cast<PVOID>(Probe_DrawTextExW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDrawTextExA)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextExA), reinterpret_cast<PVOID>(Probe_DrawTextExA)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceExtTextOutW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutW), reinterpret_cast<PVOID>(Probe_ExtTextOutW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceExtTextOutA)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtTextOutA), reinterpret_cast<PVOID>(Probe_ExtTextOutA)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceTextOutW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutW), reinterpret_cast<PVOID>(Probe_TextOutW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceTextOutA)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTextOutA), reinterpret_cast<PVOID>(Probe_TextOutA)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceTabbedTextOutW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutW), reinterpret_cast<PVOID>(Probe_TabbedTextOutW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceTabbedTextOutA)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origTabbedTextOutA), reinterpret_cast<PVOID>(Probe_TabbedTextOutA)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceBitBlt)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBitBlt), reinterpret_cast<PVOID>(Probe_BitBlt)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTracePatBlt)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origPatBlt), reinterpret_cast<PVOID>(Probe_PatBlt)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceFillRect)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origFillRect), reinterpret_cast<PVOID>(Probe_FillRect)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceRectangle)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origRectangle), reinterpret_cast<PVOID>(Probe_Rectangle)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceStretchBlt)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origStretchBlt), reinterpret_cast<PVOID>(Probe_StretchBlt)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetBkColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBkColor), reinterpret_cast<PVOID>(Probe_SetBkColor)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetDCBrushColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDCBrushColor), reinterpret_cast<PVOID>(Probe_SetDCBrushColor)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceCreateSolidBrush)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateSolidBrush), reinterpret_cast<PVOID>(Probe_CreateSolidBrush)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetSysColorBrush)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColorBrush), reinterpret_cast<PVOID>(Probe_GetSysColorBrush)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetStockObject)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetStockObject), reinterpret_cast<PVOID>(Probe_GetStockObject)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetSysColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetSysColor), reinterpret_cast<PVOID>(Probe_GetSysColor)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetDIBits)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetDIBits), reinterpret_cast<PVOID>(Probe_SetDIBits)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGradientFill)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGradientFill), reinterpret_cast<PVOID>(Probe_GradientFill)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origAnimateWindow), reinterpret_cast<PVOID>(Probe_AnimateWindow)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetClassLongPtrW), reinterpret_cast<PVOID>(Probe_SetClassLongPtrW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDwmExtendFrameIntoClientArea)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmExtendFrameIntoClientArea), reinterpret_cast<PVOID>(Probe_DwmExtendFrameIntoClientArea)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDwmSetWindowAttribute)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmSetWindowAttribute), reinterpret_cast<PVOID>(Probe_DwmSetWindowAttribute)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDwmEnableBlurBehindWindow)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmEnableBlurBehindWindow), reinterpret_cast<PVOID>(Probe_DwmEnableBlurBehindWindow)) == NO_ERROR && ok;
             if (g_origSetWindowCompositionAttribute)
-                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetWindowCompositionAttribute), reinterpret_cast<PVOID>(Probe_SetWindowCompositionAttribute)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginBufferedPaint), reinterpret_cast<PVOID>(Probe_BeginBufferedPaint)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndBufferedPaint), reinterpret_cast<PVOID>(Probe_EndBufferedPaint)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintClear), reinterpret_cast<PVOID>(Probe_BufferedPaintClear)) == NO_ERROR && ok;
-            ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintSetAlpha), reinterpret_cast<PVOID>(Probe_BufferedPaintSetAlpha)) == NO_ERROR && ok;
+                if (ApiEnabled(GlassPatchTraceSetWindowCompositionAttribute)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetWindowCompositionAttribute), reinterpret_cast<PVOID>(Probe_SetWindowCompositionAttribute)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceBeginBufferedPaint)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginBufferedPaint), reinterpret_cast<PVOID>(Probe_BeginBufferedPaint)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceEndBufferedPaint)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndBufferedPaint), reinterpret_cast<PVOID>(Probe_EndBufferedPaint)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceBufferedPaintClear)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintClear), reinterpret_cast<PVOID>(Probe_BufferedPaintClear)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceBufferedPaintSetAlpha)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBufferedPaintSetAlpha), reinterpret_cast<PVOID>(Probe_BufferedPaintSetAlpha)) == NO_ERROR && ok;
             if (g_origDrawTextWithGlow)
-                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextWithGlow), reinterpret_cast<PVOID>(Probe_DrawTextWithGlow)) == NO_ERROR && ok;
+                if (ApiEnabled(GlassPatchTraceDrawTextWithGlow)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDrawTextWithGlow), reinterpret_cast<PVOID>(Probe_DrawTextWithGlow)) == NO_ERROR && ok;
             if (g_origSetSystemVisualStyle)
-                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetSystemVisualStyle), reinterpret_cast<PVOID>(Probe_SetSystemVisualStyle)) == NO_ERROR && ok;
+                if (ApiEnabled(GlassPatchTraceSetSystemVisualStyle)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetSystemVisualStyle), reinterpret_cast<PVOID>(Probe_SetSystemVisualStyle)) == NO_ERROR && ok;
             if (g_origDuiPaintBackground)
-                ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDuiPaintBackground), reinterpret_cast<PVOID>(Probe_DuiPaintBackground)) == NO_ERROR && ok;
+                if (ApiEnabled(GlassPatchTracePaintBackground)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDuiPaintBackground), reinterpret_cast<PVOID>(Probe_DuiPaintBackground)) == NO_ERROR && ok;
             if (!ok || DetourTransactionCommit() != NO_ERROR)
                 DetourTransactionAbort();
             CloseUpdatedThreadHandles();
@@ -970,11 +970,37 @@ namespace GlassCore::ApiProbe
         return true;
     }
 
+    // Фильтр галереи (выбор в дереве API студии). count == 0 — без фильтра.
+    ProbeApiFilter g_filter{};
+
+    void SetApiFilter(const ProbeApiFilter* filter) noexcept
+    {
+        if (!filter || filter->count > sizeof(g_filter.ids) / sizeof(g_filter.ids[0]))
+        {
+            g_filter = ProbeApiFilter{};
+            return;
+        }
+        g_filter = *filter;
+    }
+
+    [[nodiscard]] bool ApiEnabled(DWORD apiId) noexcept
+    {
+        if (g_filter.count == 0)
+            return true;
+        for (uint32_t i = 0; i < g_filter.count; ++i)
+            if (g_filter.ids[i] == apiId)
+                return true;
+        return false;
+    }
+
     void Stop() noexcept
     {
         if (InterlockedCompareExchange(&g_installed, 0, 1) != 1)
             return;
+        // UninstallAll гейтит detach тем же фильтром, что и install:
+        // detach не-установленного детура роняет всю транзакцию.
         UninstallAll();
+        g_filter = ProbeApiFilter{};
         if (g_view)
         {
             UnmapViewOfFile(g_view);

@@ -58,6 +58,15 @@ BOOL WINAPI GlassCore_ProbeOnlyInit()
     return GlassCore::ApiProbe::Start() ? TRUE : FALSE;
 }
 
+// Фильтр детуров зонда по дереву API студии (вызывать до
+// GlassCore_ProbeOnlyInit; count == 0 — все детуры).
+extern "C" __declspec(dllexport)
+void WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
+{
+    GlassCore::ApiProbe::SetApiFilter(
+        static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter));
+}
+
 // Снять зонд (идет до старта платформы; флаги Engine не трогаем).
 extern "C" __declspec(dllexport)
 void WINAPI GlassCore_ProbeStop()

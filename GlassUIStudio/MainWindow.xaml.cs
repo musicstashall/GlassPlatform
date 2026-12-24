@@ -407,9 +407,28 @@ public sealed partial class MainWindow : Window
         public bool Expanded { get; set; } = true;
     }
 
+    // Все узлы дерева API (для фильтра детуров зонда: отмеченные —
+    // единственные устанавливаемые в подопытном процессе).
+    private readonly List<ApiTreeNode> _apiTreeNodes = [];
+
+    // id отмеченных в дереве API; пустой список — фильтр не задан
+    // (ApiProbe ставит все детуры).
+    private List<uint> CheckedApiFilterIds()
+    {
+        var ids = new List<uint>();
+        foreach (var node in _apiTreeNodes)
+        {
+            if (node.IsChecked && node.Api is not null &&
+                PatchSessionClient.TryApiIdForName(node.Api, out var id))
+                ids.Add(id);
+        }
+        return ids;
+    }
+
     private void BuildApiTree()
     {
         ApiTreePanel.Children.Clear();
+        _apiTreeNodes.Clear();
         foreach (var group in GlassPatchCatalog.Hooks
                      .GroupBy(h => h.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
@@ -442,6 +461,7 @@ public sealed partial class MainWindow : Window
                     Api = hook.Api,
                     SessionTag = hook.DefaultSession,
                 };
+                _apiTreeNodes.Add(node);
                 var row = new Grid
                 {
                     ColumnSpacing = 6,
@@ -2652,7 +2672,8 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900);
+                var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 900,
+                    CheckedApiFilterIds());
                 if (!result.Ok)
                 {
                     TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
@@ -3153,7 +3174,8 @@ public sealed partial class MainWindow : Window
             {
                 // Probe-трасса разрешена только без платформы в процессе:
                 // поверх PaintTrace её ставить нельзя (две копии Detours).
-                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700);
+                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700,
+                    CheckedApiFilterIds());
                 if (trace.Ok)
                     events = trace.Events;
                 else
