@@ -235,13 +235,12 @@
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
                         <TreeView x:Name="WindowTreeView" SelectionMode="Single"
-                                  PointerPressed="WindowTreeView_PointerPressed"
                                   ItemInvoked="WindowTreeView_ItemInvoked">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
-                                    <Border BorderThickness="1" CornerRadius="4"
+                                    <Border BorderThickness="3" CornerRadius="6"
                                             BorderBrush="{Binding Content.HighlightBrush}"
-                                            Background="Transparent" Padding="1">
+                                            Background="Transparent" Padding="4">
                                     <Grid ColumnSpacing="6" Padding="0,2" MinHeight="28">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -255,6 +254,9 @@
                                         <TextBlock Grid.Column="2" Text="{Binding Content.ClassName}"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <Button Grid.Column="3" x:Name="EyeButton" Tag="{Binding Content}"
+                                                PointerPressed="TreeEye_PointerPressed"
+                                                PointerEntered="TreeEye_PointerEntered"
+                                                PointerExited="TreeEye_PointerExited"
                                                 Background="Transparent" BorderThickness="0" Padding="6,2"
                                                 MinHeight="0" VerticalAlignment="Center">
                                             <FontIcon Glyph="{Binding Content.EyeGlyph}" FontSize="13"

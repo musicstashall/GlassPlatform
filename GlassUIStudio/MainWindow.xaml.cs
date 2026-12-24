@@ -935,6 +935,8 @@ public sealed partial class MainWindow : Window
         InputSystemCursor.Create(InputSystemCursorShape.SizeNorthSouth);
     private static readonly InputCursor CursorArrow =
         InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+    private static readonly InputCursor CursorHand =
+        InputSystemCursor.Create(InputSystemCursorShape.Hand);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ProtectedCursor")]
     private static extern void SetProtectedCursor(UIElement uiElement, InputCursor cursor);
@@ -1339,32 +1341,20 @@ public sealed partial class MainWindow : Window
         return string.Join(" › ", parts);
     }
 
-    // Глаз узла дерева: клик по кнопке-глазу внутри TreeViewItem в WinUI 3
-    // не доходит до обработчика кнопки (контейнер перехватывает указатель),
-    // поэтому детект делаем на уровне TreeView по OriginalSource: если
-    // всплытие началось с кнопки x:Name="EyeButton", это глаз, а не выбор.
-    private void WindowTreeView_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    // Глаз узла дерева. Обработчик на самой кнопке: она первая в цепочке
+    // всплытия PointerPressed, а TreeViewItem до всплытия до TreeView
+    // помечает событие Handled — поэтому уровень TreeView не работает.
+    // Guard по состоянию кнопки не нужен: PointerPressed и есть нажатие.
+    private void TreeEye_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not TreeView)
-            return;
-        // OriginalSource — элемент под курсором при всплытии события
-        // (у UIElement в WinUI 3 нет InputHitTest, как в WPF).
-        FrameworkElement? eyeButton = null;
-        for (DependencyObject? current = e.OriginalSource as DependencyObject;
-             current is not null; current = VisualTreeHelper.GetParent(current))
-        {
-            if (current is FrameworkElement { Name: "EyeButton" })
-            {
-                eyeButton = (FrameworkElement)current;
-                break;
-            }
-        }
-        if (eyeButton is null)
-            return; // обычный клик по строке — выбор через ItemInvoked
+        StudioLog.Info("tree eye: pressed");
         WindowNode? node = null;
-        if (eyeButton.DataContext is TreeViewNode treeNode)
-            node = treeNode.Content as WindowNode;
-        node ??= eyeButton.Tag as WindowNode;
+        if (sender is FrameworkElement fe)
+        {
+            if (fe.DataContext is TreeViewNode treeNode)
+                node = treeNode.Content as WindowNode;
+            node ??= fe.Tag as WindowNode;
+        }
         if (node is null)
         {
             StudioLog.Warn("tree eye: node unresolved");
@@ -1372,6 +1362,19 @@ public sealed partial class MainWindow : Window
         }
         e.Handled = true; // не превращать клик по глазу в выбор узла
         ToggleEyeVisibility(node);
+    }
+
+    // Над глазом — курсор «палец» (как над HUD).
+    private void TreeEye_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is UIElement element)
+            SetProtectedCursor(element, CursorHand);
+    }
+
+    private void TreeEye_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is UIElement element)
+            SetProtectedCursor(element, CursorArrow);
     }
 
     // Как в CV.au3: ControlHide / ControlShow по _WinAPI_IsWindowVisible —
