@@ -272,6 +272,7 @@ public sealed class ProbeService : IDisposable
                 {
                     _hudPressed = true;
                     NativeMethods.SetCapture(_hud);
+                    StudioLog.Info($"hud pressed state={_state} captureSet={NativeMethods.GetCapture() == _hud}");
                 }
                 return IntPtr.Zero;
             }
@@ -279,12 +280,11 @@ public sealed class ProbeService : IDisposable
             {
                 _hudPressed = false;
                 NativeMethods.ReleaseCapture();
-                var pt = new NativeMethods.POINT
-                {
-                    X = unchecked((short)(lParam.ToInt32() & 0xFFFF)),
-                    Y = unchecked((short)(lParam.ToInt32() >> 16)),
-                };
-                if (NativeMethods.WindowFromPoint(pt) == _hud)
+                if (!NativeMethods.GetCursorPos(out var pt))
+                    return IntPtr.Zero;
+                var overHud = NativeMethods.WindowFromPoint(pt) == _hud;
+                StudioLog.Info($"hud released at ({pt.X},{pt.Y}) overHud={overHud} state={_state}");
+                if (overHud)
                 {
                     // Отпустили над HUD — включаем режим захвата (крестик).
                     if (_state == ProbeState.Idle)

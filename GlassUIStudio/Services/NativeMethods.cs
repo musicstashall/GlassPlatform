@@ -262,6 +262,9 @@ public static class NativeMethods
     public static extern void ReleaseCapture();
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
     public static extern IntPtr GetParent(IntPtr hwnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
