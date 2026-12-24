@@ -16,6 +16,7 @@
   <data name="Trace_HookEditTitle" xml:space="preserve"><value>Edit hook</value></data>
   <data name="Dlg_Save" xml:space="preserve"><value>Save</value></data>
   <data name="Dlg_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Dlg_Close" xml:space="preserve"><value>Close</value></data>
   <data name="Btn_PatchMenu" xml:space="preserve"><value>Patch ▾</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Inspector</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Tree filter: class or title</value></data>
@@ -295,6 +296,16 @@
   <data name="Call_Caller" xml:space="preserve"><value>Caller</value></data>
   <data name="Call_Args" xml:space="preserve"><value>Arguments</value></data>
   <data name="Call_Session" xml:space="preserve"><value>Session</value></data>
+  <data name="Call_Param_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Param_Time" xml:space="preserve"><value>Time</value></data>
+  <data name="Call_Param_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Call_Param_Hdc" xml:space="preserve"><value>HDC</value></data>
+  <data name="Call_Param_Rect" xml:space="preserve"><value>Rect</value></data>
+  <data name="Call_Param_Color" xml:space="preserve"><value>Color</value></data>
+  <data name="Call_Param_PartState" xml:space="preserve"><value>Part / State</value></data>
+  <data name="Call_Param_Return" xml:space="preserve"><value>Return value</value></data>
+  <data name="Call_Param_Caller" xml:space="preserve"><value>Caller</value></data>
+  <data name="Call_Param_CallerOffset" xml:space="preserve"><value>Caller offset</value></data>
   <data name="Element_Title" xml:space="preserve"><value>Selected element</value></data>
   <data name="Element_Class" xml:space="preserve"><value>Class name</value></data>
   <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>

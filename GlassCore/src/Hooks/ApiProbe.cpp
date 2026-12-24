@@ -104,6 +104,15 @@ namespace GlassCore::ApiProbe
             return g_stackCount > 0 ? g_stack[g_stackCount - 1].hwnd : nullptr;
         }
 
+        // DC самой внешней открытой сессии (BeginPaint/GetDC): вызовы без
+        // DC в сигнатуре (GetSysColorBrush, GetStockObject, ...) рисуют
+        // на основном DC, а не на вложенном CreateCompatibleDC — иначе
+        // студия отнесла бы их к последней открытой (совместимой) сессии.
+        HDC BaseSessionDc() noexcept
+        {
+            return g_stackCount > 0 ? g_stack[0].hdc : nullptr;
+        }
+
         [[nodiscard]] bool RecordingNow() noexcept
         {
             return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
@@ -119,7 +128,7 @@ namespace GlassCore::ApiProbe
 
         void Record(DWORD apiId, HWND hwnd, const RECT* rect = nullptr, DWORD color = 0,
                     LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr,
-                    HDC hdc = nullptr) noexcept
+                    HDC hdc = nullptr, UINT64 returnValue = 0) noexcept
         {
             if (g_inRecord || !hwnd || !RecordingNow())
                 return;
@@ -178,6 +187,7 @@ namespace GlassCore::ApiProbe
             // глубине стека — иначе все вызовы после CreateCompatibleDC
             // уходили бы под сессию совместимого DC.
             entry.hdc = reinterpret_cast<UINT64>(hdc);
+            entry.returnValue = returnValue;
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC);
             // bits 4..27 — номер сессии.
@@ -190,7 +200,7 @@ namespace GlassCore::ApiProbe
         }
 
         void RecordForDc(DWORD apiId, HDC hdc, const RECT* rect = nullptr, DWORD color = 0,
-                         LONG themePart = 0, LONG themeState = 0) noexcept
+                         LONG themePart = 0, LONG themeState = 0, UINT64 returnValue = 0) noexcept
         {
             if (!RecordingNow())
                 return;
@@ -198,7 +208,7 @@ namespace GlassCore::ApiProbe
             if (!hwnd)
                 hwnd = WindowFromDC(hdc);
             if (hwnd)
-                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress(), hdc);
+                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress(), hdc, returnValue);
         }
 
 
@@ -277,7 +287,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::Paint, hdc, hWnd);
-                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress(), hdc);
+                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress(), hdc,
+                    reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(hdc)));
             }
             return hdc;
         }
@@ -288,7 +299,7 @@ namespace GlassCore::ApiProbe
             if (lpPaint && lpPaint->hdc)
                 PopSession(lpPaint->hdc);
             Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress(),
-                   lpPaint ? lpPaint->hdc : nullptr);
+                   lpPaint ? lpPaint->hdc : nullptr, static_cast<UINT64>(r));
             return r;
         }
 
@@ -298,7 +309,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
-                Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc);
+                Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc,
+                    reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(hdc)));
             }
             return hdc;
         }
@@ -309,7 +321,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
-                Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc);
+                Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc,
+                    reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(hdc)));
             }
             return hdc;
         }
@@ -318,7 +331,7 @@ namespace GlassCore::ApiProbe
         {
             int r = g_origReleaseDC(hWnd, hDC);
             PopSession(hDC);
-            Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hDC);
+            Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hDC, static_cast<UINT64>(r));
             return r;
         }
 
@@ -332,7 +345,8 @@ namespace GlassCore::ApiProbe
                     host = WindowFromDC(hdc);
                 if (host)
                     PushSession(SessionKind::CompatDC, out, host);
-                Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress(), out);
+                Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress(), out,
+                    reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(out)));
             }
             return out;
         }
@@ -347,7 +361,7 @@ namespace GlassCore::ApiProbe
             if (!host)
                 host = WindowFromDC(hDC);
             if (host)
-                Record(GlassPatchTraceDeleteDC, host, nullptr, 0, 0, 0, _ReturnAddress(), hDC);
+                Record(GlassPatchTraceDeleteDC, host, nullptr, 0, 0, 0, _ReturnAddress(), hDC, static_cast<UINT64>(r));
             return r;
         }
 
@@ -358,25 +372,28 @@ namespace GlassCore::ApiProbe
                                                  int iStateId, const RECT* prc,
                                                  const RECT* prcClip)
         {
-            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, prc, 0, iPartId, iStateId);
-            return g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, prcClip);
+            auto result = g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, prcClip);
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, prc, 0, iPartId, iStateId, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
                                                    int iStateId, const RECT* prc,
                                                    const DTBGOPTS* pdtbo)
         {
-            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, prc, 0, iPartId, iStateId);
-            return g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
+            auto result = g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, prc, 0, iPartId, iStateId, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
                                             LPCWSTR pszText, int cchText,
                                             DWORD iTextFlags, DWORD iTextFlagsEx, LPRECT prcText)
         {
-            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText, 0, iPartId, iStateId);
-            return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
+            auto result = g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                        iTextFlags, iTextFlagsEx, prcText);
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText, 0, iPartId, iStateId, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
@@ -384,75 +401,86 @@ namespace GlassCore::ApiProbe
                                               DWORD iTextFlags, LPRECT prcText,
                                               const DTTOPTS* pdtto)
         {
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText, 0, iPartId, iStateId);
-            return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
+            auto result = g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                          iTextFlags, prcText, pdtto);
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText, 0, iPartId, iStateId, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_DrawTextW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
         {
-            RecordForDc(GlassPatchTraceDrawTextW, hdc, lprc, 0, static_cast<LONG>(uFormat));
-            return g_origDrawTextW(hdc, lpchText, nCount, lprc, uFormat);
+            auto result = g_origDrawTextW(hdc, lpchText, nCount, lprc, uFormat);
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, lprc, 0, static_cast<LONG>(uFormat), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_DrawTextA(HDC hdc, LPCSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
         {
-            RecordForDc(GlassPatchTraceDrawTextA, hdc, lprc, 0, static_cast<LONG>(uFormat));
-            return g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
+            auto result = g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
+            RecordForDc(GlassPatchTraceDrawTextA, hdc, lprc, 0, static_cast<LONG>(uFormat), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_DrawTextExW(HDC hdc, LPWSTR lpchText, int nCount, LPRECT lprc,
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
-            RecordForDc(GlassPatchTraceDrawTextExW, hdc, lprc, 0, static_cast<LONG>(uFormat));
-            return g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+            auto result = g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, lprc, 0, static_cast<LONG>(uFormat), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_DrawTextExA(HDC hdc, LPSTR lpchText, int nCount, LPRECT lprc,
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
-            RecordForDc(GlassPatchTraceDrawTextExA, hdc, lprc, 0, static_cast<LONG>(uFormat));
-            return g_origDrawTextExA(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+            auto result = g_origDrawTextExA(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
+            RecordForDc(GlassPatchTraceDrawTextExA, hdc, lprc, 0, static_cast<LONG>(uFormat), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_ExtTextOutW(HDC hdc, int x, int y, UINT fuOptions, const RECT* lprc,
                                       LPCWSTR lpString, UINT cchString, const INT* lpDx)
         {
-            RecordForDc(GlassPatchTraceExtTextOutW, hdc, lprc, 0, static_cast<LONG>(fuOptions));
-            return g_origExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+            auto result = g_origExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, lprc, 0, static_cast<LONG>(fuOptions), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_ExtTextOutA(HDC hdc, int x, int y, UINT fuOptions, const RECT* lprc,
                                       LPCSTR lpString, UINT cchString, const INT* lpDx)
         {
-            RecordForDc(GlassPatchTraceExtTextOutA, hdc, lprc, 0, static_cast<LONG>(fuOptions));
-            return g_origExtTextOutA(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+            auto result = g_origExtTextOutA(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
+            RecordForDc(GlassPatchTraceExtTextOutA, hdc, lprc, 0, static_cast<LONG>(fuOptions), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_TextOutW(HDC hdc, int x, int y, LPCWSTR lpString, int cchString)
         {
-            RecordForDc(GlassPatchTraceTextOutW, hdc);
-            return g_origTextOutW(hdc, x, y, lpString, cchString);
+            auto result = g_origTextOutW(hdc, x, y, lpString, cchString);
+            RecordForDc(GlassPatchTraceTextOutW, hdc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_TextOutA(HDC hdc, int x, int y, LPCSTR lpString, int cchString)
         {
-            RecordForDc(GlassPatchTraceTextOutA, hdc);
-            return g_origTextOutA(hdc, x, y, lpString, cchString);
+            auto result = g_origTextOutA(hdc, x, y, lpString, cchString);
+            RecordForDc(GlassPatchTraceTextOutA, hdc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_TabbedTextOutW(HDC hdc, int lX, int lY, LPCWSTR lpString, int cchString,
                                         int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
         {
-            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc);
-            return g_origTabbedTextOutW(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+            auto result = g_origTabbedTextOutW(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         int WINAPI Probe_TabbedTextOutA(HDC hdc, int lX, int lY, LPCSTR lpString, int cchString,
                                         int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
         {
-            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc);
-            return g_origTabbedTextOutA(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+            auto result = g_origTabbedTextOutA(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
+            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DrawTextWithGlow(HDC hdc, LPCWSTR pszText, int cchText, LPRECT prc,
@@ -461,9 +489,10 @@ namespace GlassCore::ApiProbe
                                               BOOL bPreMultiply, DTT_CALLBACK_PROC pfn,
                                               LPARAM lParam)
         {
-            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, prc, textColor, static_cast<LONG>(format));
-            return g_origDrawTextWithGlow(hdc, pszText, cchText, prc, format, textColor,
+            auto result = g_origDrawTextWithGlow(hdc, pszText, cchText, prc, format, textColor,
                                          glowColor, glowRadius, glowIntensity, bPreMultiply, pfn, lParam);
+            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, prc, textColor, static_cast<LONG>(format), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         void Probe_DuiPaintBackground(void* pThis, HDC hdc, void* pValue, const RECT* r1,
@@ -478,28 +507,32 @@ namespace GlassCore::ApiProbe
                                  int xSrc, int ySrc, DWORD rop)
         {
             RECT r{ x, y, x + cx, y + cy };
-            RecordForDc(GlassPatchTraceBitBlt, hdc, &r, rop);
-            return g_origBitBlt(hdc, x, y, cx, cy, hdcSrc, xSrc, ySrc, rop);
+            auto result = g_origBitBlt(hdc, x, y, cx, cy, hdcSrc, xSrc, ySrc, rop);
+            RecordForDc(GlassPatchTraceBitBlt, hdc, &r, rop, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_PatBlt(HDC hdc, int x, int y, int cx, int cy, DWORD rop)
         {
             RECT r{ x, y, x + cx, y + cy };
-            RecordForDc(GlassPatchTracePatBlt, hdc, &r, rop);
-            return g_origPatBlt(hdc, x, y, cx, cy, rop);
+            auto result = g_origPatBlt(hdc, x, y, cx, cy, rop);
+            RecordForDc(GlassPatchTracePatBlt, hdc, &r, rop, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_FillRect(HDC hdc, const RECT* lprc, HBRUSH hbr)
         {
-            RecordForDc(GlassPatchTraceFillRect, hdc, lprc, SolidBrushColor(hbr));
-            return g_origFillRect(hdc, lprc, hbr);
+            auto result = g_origFillRect(hdc, lprc, hbr);
+            RecordForDc(GlassPatchTraceFillRect, hdc, lprc, SolidBrushColor(hbr), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_Rectangle(HDC hdc, int l, int t, int r, int b)
         {
             RECT rect{ l, t, r, b };
-            RecordForDc(GlassPatchTraceRectangle, hdc, &rect);
-            return g_origRectangle(hdc, l, t, r, b);
+            auto result = g_origRectangle(hdc, l, t, r, b);
+            RecordForDc(GlassPatchTraceRectangle, hdc, &rect, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_StretchBlt(HDC hdc, int xDest, int yDest, int cxDest, int cyDest,
@@ -507,60 +540,75 @@ namespace GlassCore::ApiProbe
                                      DWORD rop)
         {
             RECT r{ xDest, yDest, xDest + cxDest, yDest + cyDest };
-            RecordForDc(GlassPatchTraceStretchBlt, hdc, &r, rop);
-            return g_origStretchBlt(hdc, xDest, yDest, cxDest, cyDest, hdcSrc, xSrc, ySrc, cxSrc, cySrc, rop);
+            auto result = g_origStretchBlt(hdc, xDest, yDest, cxDest, cyDest, hdcSrc, xSrc, ySrc, cxSrc, cySrc, rop);
+            RecordForDc(GlassPatchTraceStretchBlt, hdc, &r, rop, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         COLORREF WINAPI Probe_SetBkColor(HDC hdc, COLORREF crColor)
         {
-            RecordForDc(GlassPatchTraceSetBkColor, hdc, nullptr, crColor);
-            return g_origSetBkColor(hdc, crColor);
+            auto result = g_origSetBkColor(hdc, crColor);
+            RecordForDc(GlassPatchTraceSetBkColor, hdc, nullptr, crColor, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         COLORREF WINAPI Probe_SetDCBrushColor(HDC hdc, COLORREF color)
         {
-            RecordForDc(GlassPatchTraceSetDCBrushColor, hdc, nullptr, color);
-            return g_origSetDCBrushColor(hdc, color);
+            auto result = g_origSetDCBrushColor(hdc, color);
+            RecordForDc(GlassPatchTraceSetDCBrushColor, hdc, nullptr, color, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HBRUSH WINAPI Probe_CreateSolidBrush(COLORREF crColor)
         {
+            auto result = g_origCreateSolidBrush(crColor);
+            // DC-less вызов: группируем под внешней сессией (BeginPaint),
+            // а не под вложенным CreateCompatibleDC.
             if (HWND host = TopSessionHwnd())
-                Record(GlassPatchTraceCreateSolidBrush, host, nullptr, crColor, 0, 0, _ReturnAddress());
-            return g_origCreateSolidBrush(crColor);
+                Record(GlassPatchTraceCreateSolidBrush, host, nullptr, crColor, 0, 0, _ReturnAddress(),
+                       BaseSessionDc(), reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+            return result;
         }
 
         HBRUSH WINAPI Probe_GetSysColorBrush(int nIndex)
         {
+            auto result = g_origGetSysColorBrush(nIndex);
             if (HWND host = TopSessionHwnd())
-                Record(GlassPatchTraceGetSysColorBrush, host, nullptr, 0, nIndex, 0, _ReturnAddress());
-            return g_origGetSysColorBrush(nIndex);
+                Record(GlassPatchTraceGetSysColorBrush, host, nullptr, 0, nIndex, 0, _ReturnAddress(),
+                       BaseSessionDc(), reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+            return result;
         }
 
         HGDIOBJ WINAPI Probe_GetStockObject(int fnObject)
         {
+            auto result = g_origGetStockObject(fnObject);
             if (HWND host = TopSessionHwnd())
-                Record(GlassPatchTraceGetStockObject, host, nullptr, 0, fnObject, 0, _ReturnAddress());
-            return g_origGetStockObject(fnObject);
+                Record(GlassPatchTraceGetStockObject, host, nullptr, 0, fnObject, 0, _ReturnAddress(),
+                       BaseSessionDc(), reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+            return result;
         }
 
         COLORREF WINAPI Probe_GetSysColor(int nIndex)
         {
+            auto result = g_origGetSysColor(nIndex);
             if (HWND host = TopSessionHwnd())
-                Record(GlassPatchTraceGetSysColor, host, nullptr, 0, nIndex, 0, _ReturnAddress());
-            return g_origGetSysColor(nIndex);
+                Record(GlassPatchTraceGetSysColor, host, nullptr, 0, nIndex, 0, _ReturnAddress(),
+                       BaseSessionDc(), reinterpret_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+            return result;
         }
 
         int WINAPI Probe_SetDIBits(HDC hdc, HBITMAP hbm, UINT uStartIndex, UINT cDIBits,
                                    const VOID* lpBits, const BITMAPINFO* lpbmi, UINT fuUsage)
         {
-            RecordForDc(GlassPatchTraceSetDIBits, hdc);
-            return g_origSetDIBits(hdc, hbm, uStartIndex, cDIBits, lpBits, lpbmi, fuUsage);
+            auto result = g_origSetDIBits(hdc, hbm, uStartIndex, cDIBits, lpBits, lpbmi, fuUsage);
+            RecordForDc(GlassPatchTraceSetDIBits, hdc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_GradientFill(HDC hdc, PTRIVERTEX pVertex, ULONG nVertex,
                                        PVOID pMesh, ULONG nMesh, ULONG dwMode)
         {
+            BOOL result = g_origGradientFill(hdc, pVertex, nVertex, pMesh, nMesh, dwMode);
             RECT bounds{ 0, 0, 0, 0 };
             if (pVertex && nVertex)
             {
@@ -573,61 +621,70 @@ namespace GlassCore::ApiProbe
                     if (pVertex[vi].x > bounds.right) bounds.right = pVertex[vi].x;
                     if (pVertex[vi].y > bounds.bottom) bounds.bottom = pVertex[vi].y;
                 }
-                RecordForDc(GlassPatchTraceGradientFill, hdc, &bounds);
+                RecordForDc(GlassPatchTraceGradientFill, hdc, &bounds, 0, 0, 0,
+                            static_cast<UINT64>(result));
             }
             else
             {
-                RecordForDc(GlassPatchTraceGradientFill, hdc);
+                RecordForDc(GlassPatchTraceGradientFill, hdc, nullptr, 0, 0, 0,
+                            static_cast<UINT64>(result));
             }
-            return g_origGradientFill(hdc, pVertex, nVertex, pMesh, nMesh, dwMode);
+            return result;
         }
 
         // ── Окно / DWM / buffered paint ────────────────────────────────────
         BOOL WINAPI Probe_AnimateWindow(HWND hWnd, DWORD dwTime, DWORD dwFlags)
         {
-            Record(GlassPatchTraceAnimateWindow, hWnd, nullptr, 0, static_cast<LONG>(dwFlags), 0, _ReturnAddress());
-            return g_origAnimateWindow(hWnd, dwTime, dwFlags);
+            auto result = g_origAnimateWindow(hWnd, dwTime, dwFlags);
+            Record(GlassPatchTraceAnimateWindow, hWnd, nullptr, 0, static_cast<LONG>(dwFlags), 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         LONG WINAPI Probe_SetClassLongPtrW(HWND hWnd, int nIndex, LONG_PTR dwNewLong)
         {
-            Record(GlassPatchTraceSetClassLongPtrW, hWnd, nullptr, 0, nIndex, 0, _ReturnAddress());
-            return g_origSetClassLongPtrW(hWnd, nIndex, dwNewLong);
+            auto result = g_origSetClassLongPtrW(hWnd, nIndex, dwNewLong);
+            Record(GlassPatchTraceSetClassLongPtrW, hWnd, nullptr, 0, nIndex, 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DwmExtendFrameIntoClientArea(HWND hWnd, const MARGINS* pMarInset)
         {
-            Record(GlassPatchTraceDwmExtendFrameIntoClientArea, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
-            return g_origDwmExtendFrameIntoClientArea(hWnd, pMarInset);
+            auto result = g_origDwmExtendFrameIntoClientArea(hWnd, pMarInset);
+            Record(GlassPatchTraceDwmExtendFrameIntoClientArea, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DwmSetWindowAttribute(HWND hWnd, DWORD dwAttribute,
                                                    LPCVOID pvAttribute, DWORD cbAttribute)
         {
+            auto result = g_origDwmSetWindowAttribute(hWnd, dwAttribute, pvAttribute, cbAttribute);
             Record(GlassPatchTraceDwmSetWindowAttribute, hWnd, nullptr, 0,
-                   static_cast<LONG>(dwAttribute), 0, _ReturnAddress());
-            return g_origDwmSetWindowAttribute(hWnd, dwAttribute, pvAttribute, cbAttribute);
+                   static_cast<LONG>(dwAttribute), 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HRESULT WINAPI Probe_DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND* pBlurBehind)
         {
-            Record(GlassPatchTraceDwmEnableBlurBehindWindow, hWnd, nullptr, 0, 0, 0, _ReturnAddress());
-            return g_origDwmEnableBlurBehindWindow(hWnd, pBlurBehind);
+            auto result = g_origDwmEnableBlurBehindWindow(hWnd, pBlurBehind);
+            Record(GlassPatchTraceDwmEnableBlurBehindWindow, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_SetWindowCompositionAttribute(HWND hWnd, SwcaData* pData)
         {
+            auto result = g_origSetWindowCompositionAttribute(hWnd, pData);
             Record(GlassPatchTraceSetWindowCompositionAttribute, hWnd, nullptr, 0,
-                   pData ? static_cast<LONG>(pData->dwAttribute) : 0, 0, _ReturnAddress());
-            return g_origSetWindowCompositionAttribute(hWnd, pData);
+                   pData ? static_cast<LONG>(pData->dwAttribute) : 0, 0, _ReturnAddress(), static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         HPAINTBUFFER WINAPI Probe_BeginBufferedPaint(HDC hdcFrom, const RECT* prc,
                                                     BP_BUFFERFORMAT dwClearType,
                                                     BP_PAINTPARAMS* pbpp, HDC* phdc)
         {
-            RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, prc);
-            return g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, pbpp, phdc);
+            auto result = g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, pbpp, phdc);
+            RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, prc, static_cast<UINT64>(reinterpret_cast<UINT_PTR>(result)));
+                        return result;
         }
 
         BOOL WINAPI Probe_EndBufferedPaint(HPAINTBUFFER hpb, BOOL fUpdateTarget)

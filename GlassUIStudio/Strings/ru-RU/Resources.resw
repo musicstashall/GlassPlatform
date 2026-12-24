@@ -16,6 +16,7 @@
   <data name="Trace_HookEditTitle" xml:space="preserve"><value>Изменить перехват</value></data>
   <data name="Dlg_Save" xml:space="preserve"><value>Сохранить</value></data>
   <data name="Dlg_Cancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Dlg_Close" xml:space="preserve"><value>Закрыть</value></data>
   <data name="Btn_PatchMenu" xml:space="preserve"><value>Патч ▾</value></data>
   <data name="Btn_InspectorToggle" xml:space="preserve"><value>Инспектор</value></data>
   <data name="Tree_FilterHint" xml:space="preserve"><value>Фильтр дерева: класс или заголовок</value></data>
@@ -295,6 +296,16 @@
   <data name="Call_Caller" xml:space="preserve"><value>Вызывающий</value></data>
   <data name="Call_Args" xml:space="preserve"><value>Аргументы</value></data>
   <data name="Call_Session" xml:space="preserve"><value>Сессия</value></data>
+  <data name="Call_Param_Api" xml:space="preserve"><value>API</value></data>
+  <data name="Call_Param_Time" xml:space="preserve"><value>Время</value></data>
+  <data name="Call_Param_Hwnd" xml:space="preserve"><value>HWND</value></data>
+  <data name="Call_Param_Hdc" xml:space="preserve"><value>HDC</value></data>
+  <data name="Call_Param_Rect" xml:space="preserve"><value>Rect</value></data>
+  <data name="Call_Param_Color" xml:space="preserve"><value>Цвет</value></data>
+  <data name="Call_Param_PartState" xml:space="preserve"><value>Part / State</value></data>
+  <data name="Call_Param_Return" xml:space="preserve"><value>Возвращаемое значение</value></data>
+  <data name="Call_Param_Caller" xml:space="preserve"><value>Вызывающий</value></data>
+  <data name="Call_Param_CallerOffset" xml:space="preserve"><value>Смещение вызывателя</value></data>
   <data name="Element_Title" xml:space="preserve"><value>Выбранный элемент</value></data>
   <data name="Element_Class" xml:space="preserve"><value>Имя класса</value></data>
   <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>

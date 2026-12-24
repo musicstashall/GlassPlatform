@@ -646,7 +646,9 @@ public sealed partial class MainWindow : Window
             }
             else if (openSessions.Count > 0)
             {
-                openSessions[^1].Children.Add(node);
+                // Вызов без DC: к самой внешней открытой сессии
+                // (BeginPaint/GetDC), а не к вложенному CreateCompatibleDC.
+                openSessions[0].Children.Add(node);
             }
             else
             {
@@ -741,45 +743,87 @@ public sealed partial class MainWindow : Window
         return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
     }
 
-    private static string FormatTraceArgs(TraceRawEntry entry)
-    {
-        var parts = new List<string>();
-        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
-            parts.Add($"rect=({entry.Left},{entry.Top},{entry.Right},{entry.Bottom})");
-        if (entry.Color != 0)
-            parts.Add($"color=0x{entry.Color:X}");
-        if (entry.Part != 0 || entry.State != 0)
-            parts.Add($"part={entry.Part}, state={entry.State}");
-        if (!string.IsNullOrEmpty(entry.Caller))
-            parts.Add(entry.Caller);
-        return string.Join("  ", parts);
-    }
-
     private void TraceLogList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
             return;
-        var entry = row.Raw;
         CallEmptyText.Visibility = Visibility.Collapsed;
-        CallDetailsGrid.Visibility = Visibility.Visible;
-        CallApiText.Text = entry.Api;
-        CallCallerText.Text = string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller;
-        CallArgsText.Text = FormatTraceArgs(entry);
-        CallSessionText.Text = entry.SessionFromCompatDc ? "compatdc"
-            : entry.SessionFromGetDc ? "getdc" : "paint";
+        CallParamsList.Visibility = Visibility.Visible;
+        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
     }
 
+    // Двойной клик по вызову — та же таблица параметров, что в карточке
+    // «Выбранный вызов», в диалоге (патч-конструктор открывается из
+    // верхнего списка трассы, а не из лога вызовов).
     private async void TraceLogList_DoubleTapped(object sender, RoutedEventArgs e)
     {
         if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
             return;
-        var vm = new TraceEventViewModel
+        await ShowCallDetailsDialogAsync(row.Raw);
+    }
+
+    private async Task ShowCallDetailsDialogAsync(TraceRawEntry entry)
+    {
+        // Та же таблица, что в карточке «Выбранный вызов»: строки
+        // «имя — значение» строим кодом (без DataTemplate).
+        var hintStyle = (Style)Application.Current.Resources["HintStyle"];
+        var monoStyle = (Style)Application.Current.Resources["MonoStyle"];
+        var panel = new StackPanel { Spacing = 2 };
+        foreach (var param in BuildCallParamRows(entry))
         {
-            Api = row.Raw.Api,
-            Caller = row.Raw.Caller,
-            Count = 1,
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var nameText = new TextBlock { Text = param.Name, Style = hintStyle };
+            nameText.SetValue(Grid.ColumnProperty, 0);
+            nameText.VerticalAlignment = VerticalAlignment.Center;
+            var valueText = new TextBlock { Text = param.Value, Style = monoStyle, TextWrapping = TextWrapping.Wrap };
+            valueText.SetValue(Grid.ColumnProperty, 1);
+            valueText.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(nameText);
+            row.Children.Add(valueText);
+            panel.Children.Add(row);
+        }
+        var dialog = new ContentDialog
+        {
+            Title = T("Call_Title"),
+            Content = panel,
+            PrimaryButtonText = T("Dlg_Close"),
+            XamlRoot = Content.XamlRoot,
         };
-        await ShowHookEditDialogAsync(vm);
+        await dialog.ShowAsync();
+    }
+
+    // Все параметры записи кольца: API, время, HWND, HDC, rect, цвет,
+    // part/state, возвращаемое значение, вызывающий модуль и смещение,
+    // сессия. Нулевые поля (кроме возвращаемого значения) пропускаются.
+    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
+    {
+        var rows = new List<CallParamRow>
+        {
+            new() { Name = T("Call_Param_Api"), Value = entry.Api },
+            new() { Name = T("Call_Param_Time"), Value = FormatTraceLogTime(entry.Tick64) },
+        };
+        if (entry.Hwnd != 0)
+            rows.Add(new() { Name = T("Call_Param_Hwnd"), Value = $"0x{entry.Hwnd:X}" });
+        if (entry.Hdc != 0)
+            rows.Add(new() { Name = T("Call_Param_Hdc"), Value = $"0x{entry.Hdc:X}" });
+        if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
+            rows.Add(new() { Name = T("Call_Param_Rect"),
+                             Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
+        if (entry.Color != 0)
+            rows.Add(new() { Name = T("Call_Param_Color"), Value = $"0x{entry.Color:X}" });
+        if (entry.Part != 0 || entry.State != 0)
+            rows.Add(new() { Name = T("Call_Param_PartState"), Value = $"{entry.Part}, {entry.State}" });
+        rows.Add(new() { Name = T("Call_Param_Return"), Value = $"0x{entry.ReturnValue:X}" });
+        rows.Add(new() { Name = T("Call_Param_Caller"),
+                         Value = string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller });
+        if (entry.CallerOffset != 0)
+            rows.Add(new() { Name = T("Call_Param_CallerOffset"), Value = $"0x{entry.CallerOffset:X}" });
+        rows.Add(new() { Name = T("Call_Session"),
+                         Value = entry.SessionFromCompatDc ? "compatdc"
+                             : entry.SessionFromGetDc ? "getdc" : "paint" });
+        return rows;
     }
 
     private async Task ShowHookEditDialogAsync(TraceEventViewModel vm)
@@ -857,10 +901,8 @@ public sealed partial class MainWindow : Window
             LogColApiText.Text = T("Log_ColApi");
             CallTitleText.Text = T("Call_Title");
             CallEmptyText.Text = T("Call_Empty");
-            CallApiLabel.Text = T("Call_Api");
-            CallCallerLabel.Text = T("Call_Caller");
-            CallArgsLabel.Text = T("Call_Args");
-            CallSessionLabel.Text = T("Call_Session");
+            // Имена параметров таблицы «Выбранный вызов» берутся из
+            // BuildCallParamRows при выборе строки (T(...) на лету).
             ElementTitleText.Text = T("Element_Title");
             ElementClassLabel.Text = T("Element_Class");
             ElementHwndLabel.Text = T("Element_Hwnd");

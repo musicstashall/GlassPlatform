@@ -22,7 +22,7 @@ public sealed record TraceRawEntry(
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
-    long Hwnd = 0, long Tick64 = 0, long Hdc = 0);
+    long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0);
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии,
 // его вызовы и закрыватель (последний ребёнок открывателя). Клик —
@@ -34,6 +34,13 @@ public sealed class TraceLogNode
     public bool Expanded { get; set; } = true;
     public bool IsCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
+}
+
+// Строка таблицы «Выбранный вызов»: имя параметра и его значение.
+public sealed class CallParamRow
+{
+    public string Name { get; set; } = "";
+    public string Value { get; set; } = "";
 }
 
 // Одна видимая строка таблицы лога: номер, время, модуль, API (параметры),

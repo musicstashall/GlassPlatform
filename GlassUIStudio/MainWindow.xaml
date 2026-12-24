@@ -679,26 +679,31 @@
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" />
                                 <TextBlock x:Name="CallEmptyText" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
-                                <Grid x:Name="CallDetailsGrid" ColumnSpacing="12" RowSpacing="4" Visibility="Collapsed">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CallApiLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="0" />
-                                    <TextBlock x:Name="CallApiText" Style="{StaticResource BodyStrongTextBlockStyle}" Grid.Column="1" FontFamily="Cascadia Mono, Consolas" Grid.Row="0" />
-                                    <TextBlock x:Name="CallCallerLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="1" />
-                                    <TextBlock x:Name="CallCallerText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="1" />
-                                    <TextBlock x:Name="CallArgsLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="2" />
-                                    <TextBlock x:Name="CallArgsText" Style="{StaticResource MonoStyle}" Grid.Column="1" TextWrapping="Wrap" Grid.Row="2" />
-                                    <TextBlock x:Name="CallSessionLabel" Style="{StaticResource HintStyle}" Grid.Column="0" Grid.Row="3" />
-                                    <TextBlock x:Name="CallSessionText" Style="{StaticResource BodyTextBlockStyle}" Grid.Column="1" Grid.Row="3" />
-                                </Grid>
+                                <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
+                                          BorderThickness="0" Padding="0" Visibility="Collapsed">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Margin" Value="0" />
+                                            <Setter Property="MinHeight" Value="24" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="services:CallParamRow">
+                                            <Grid ColumnSpacing="12" Padding="0,2,0,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
+                                                           Grid.Column="0" VerticalAlignment="Center" />
+                                                <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                           Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
                             </StackPanel>
                         </Border>
 

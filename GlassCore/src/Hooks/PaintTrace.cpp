@@ -199,6 +199,8 @@ namespace GlassCore::PaintTrace
             entry.reserved0 = 0; // caller offset (этап 2-lite)
             entry.hdc = 0; // PaintTrace DC не отслеживает — явно зануляем
                            // (слот кольца может содержать запись ApiProbe)
+            entry.returnValue = 0; // PaintTrace возвращаемое значение не
+                                    // собирает (детуры пишут до оригинала)
             if (d.returnAddress)
             {
                 HMODULE mod = nullptr;
