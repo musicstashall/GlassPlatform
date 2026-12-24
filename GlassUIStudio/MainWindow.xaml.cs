@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<IntPtr, TreeViewNode> _treeNodes = [];
     // Контейнеры TreeViewItem, на которых уже висят обработчики глаза.
     private readonly HashSet<TreeViewItem> _hookedTreeItems = [];
+    private bool _eyeHookLogged;
     private bool _loadingInspector;
     private bool _loadingLanguage;
     private bool _loaded;
@@ -1128,7 +1129,8 @@ public sealed partial class MainWindow : Window
                 // (виртуализация): докручиваем дерево на один viewport и
                 // пробуем снова — контейнер появится, когда до него дойдёт
                 // прокрутка. После RootNodes.Clear() узел всегда ниже.
-                var scrollViewer = FindAncestor<ScrollViewer>(WindowTreeView);
+                // ScrollViewer — внутренний потомок TreeView, а не предок.
+                var scrollViewer = FindDescendant<ScrollViewer>(WindowTreeView);
                 if (scrollViewer is not null && scrollViewer.ViewportHeight > 0 && attempt < 30)
                 {
                     scrollViewer.ChangeView(null,
@@ -1173,6 +1175,22 @@ public sealed partial class MainWindow : Window
             var current = stack.Pop();
             if (current is TreeViewItem { Content: TreeViewNode node } && ReferenceEquals(node, treeNode))
                 return (TreeViewItem)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : FrameworkElement
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is T found)
+                return found;
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
@@ -1384,6 +1402,11 @@ public sealed partial class MainWindow : Window
                 container.PointerPressed += TreeEyeContainer_PointerPressed;
                 container.PointerMoved += TreeEyeContainer_PointerMoved;
                 container.PointerExited += TreeEyeContainer_PointerExited;
+                if (!_eyeHookLogged)
+                {
+                    _eyeHookLogged = true;
+                    StudioLog.Info($"tree eye: first container hooked total={_hookedTreeItems.Count}");
+                }
             }
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
@@ -1391,25 +1414,49 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static bool IsEyeHit(PointerRoutedEventArgs e, out FrameworkElement? eyeButton)
+    // Hit-test строки перехватывает оверлей контейнера, OriginalSource
+    // оказывается не кнопкой, а самим TreeViewItem — поэтому глаз
+    // определяем геометрией: кнопка находится в визуальном дереве
+    // контейнера, а курсор проверяем по её границам в координатах контейнера.
+    private static bool IsEyeHit(TreeViewItem container, PointerRoutedEventArgs e,
+        out FrameworkElement? eyeButton)
     {
-        eyeButton = null;
-        for (DependencyObject? current = e.OriginalSource as DependencyObject;
-             current is not null && current is not TreeViewItem;
-             current = VisualTreeHelper.GetParent(current))
+        eyeButton = FindEyeButton(container);
+        if (eyeButton is null || eyeButton.ActualWidth <= 0 || eyeButton.ActualHeight <= 0)
+            return false;
+        try
         {
-            if (current is FrameworkElement { Name: "EyeButton" })
-            {
-                eyeButton = (FrameworkElement)current;
-                return true;
-            }
+            var origin = eyeButton.TransformToVisual(container)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+            var pt = e.GetCurrentPoint(container).Position;
+            return pt.X >= origin.X && pt.X <= origin.X + eyeButton.ActualWidth &&
+                   pt.Y >= origin.Y && pt.Y <= origin.Y + eyeButton.ActualHeight;
         }
-        return false;
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static FrameworkElement? FindEyeButton(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is FrameworkElement { Name: "EyeButton" })
+                return (FrameworkElement)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
     }
 
     private void TreeEyeContainer_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (!IsEyeHit(e, out var eyeButton) || eyeButton is null)
+        if (sender is not TreeViewItem container || !IsEyeHit(container, e, out var eyeButton) || eyeButton is null)
             return; // обычный клик по строке — выбор через ItemInvoked
         StudioLog.Info("tree eye: pressed");
         WindowNode? node = null;
@@ -1428,9 +1475,9 @@ public sealed partial class MainWindow : Window
     // Над глазом — курсор «палец» (как над HUD), над строкой — стрелка.
     private void TreeEyeContainer_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not UIElement element)
+        if (sender is not TreeViewItem container)
             return;
-        SetProtectedCursor(element, IsEyeHit(e, out _) ? CursorHand : CursorArrow);
+        SetProtectedCursor(container, IsEyeHit(container, e, out _) ? CursorHand : CursorArrow);
     }
 
     private void TreeEyeContainer_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
