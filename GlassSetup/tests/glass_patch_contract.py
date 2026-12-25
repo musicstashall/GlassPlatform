@@ -419,7 +419,10 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 # v2 entries are 88 bytes on both architectures; the diagnostic tail follows
-# the complete 512-entry ring. hdc/returnValue are read at offsets 72 and 80.
+# the complete 512-entry ring. reserved0/hdc/returnValue are read at offsets
+# 64/72/80; +60 is the upper half of callerModuleBase, not reserved0.
+assert "BitConverter.ToInt32(buffer, entryOffset + 64)" in session_cs
+assert "BitConverter.ToInt32(buffer, entryOffset + 60)" not in session_cs
 assert "OffTrace = OffPatchJson + JsonBufferBytes" in session_cs
 assert "TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize" in session_cs
 assert "SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4" in session_cs
@@ -744,9 +747,13 @@ assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
 assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
 assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
 assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
+assert "list.RemoveAt(index);" in main_cs
+assert "for (var i = list.Count - 1; i >= index; --i)" not in main_cs
+assert "Match native PopSession" in main_cs
 assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
 assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
 assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics
+assert "CaptureTick64 = timeAnchor.TickCount64" in trace_diagnostics
 assert "Entries.Select" not in trace_diagnostics and "OrderBy" not in trace_diagnostics
 assert "catch (Exception ex)" in trace_diagnostics and "StudioLog.Warn" in trace_diagnostics
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
@@ -754,6 +761,13 @@ assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))"
 assert "await RefreshTraceLog(raw)" in main_cs
 assert "BuildTraceLogProjection(raw, options)" in main_cs
 assert "ApplyTraceLogProjection(projection)" in main_cs
+assert "internal sealed record TraceLogTimeAnchor" in trace_client
+assert "Environment.TickCount64" in trace_client
+assert "DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))" not in main_cs
+assert "anchor.ToUtc(tick64)" in main_cs
+assert "FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor)" in main_cs
+assert "BuildCallParamRows(row.Raw, row.TimeAnchor)" in main_cs
+assert "BuildCallParamRows(entry, logRow.TimeAnchor)" in main_cs
 assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
 # The busy shroud has a spinner, determinate progress bar, and localized text.
 assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml

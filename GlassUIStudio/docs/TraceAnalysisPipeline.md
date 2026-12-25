@@ -71,7 +71,8 @@ not perform Toolhelp module resolution.
 `CaptureTraceSnapshotCore` copies the complete ring into one `byte[]` and decodes
 entries from that buffer. This replaces per-field `Marshal.Copy` reads and keeps
 the snapshot step short. The snapshot retains raw fields, caller base addresses,
-and debug values.
+and debug values. Native `reserved0` (the caller offset) is decoded at byte
+offset `+64`; offset `+60` belongs to the upper half of `callerModuleBase`.
 
 `CaptureTraceSnapshot` validates the native cursor invariant. Native `Record`
 increments `traceHead` before filling an entry and increments `traceCount` at
@@ -82,8 +83,9 @@ it throws `InvalidOperationException` rather than analyzing a partial entry.
 
 For temporary raw-order and session diagnosis, every stable snapshot is also
 written as JSON to `%LOCALAPPDATA%\GlassPlatform\Logs\TraceSnapshots`. The file
-contains the capture UTC time, target PID, and the complete `TraceSnapshot`:
-`Entries`, `DebugValues`, `Head`, and `Total`. The entry array retains logical
+contains the capture UTC time, capture uptime (`CaptureTick64`), target PID, and
+the complete `TraceSnapshot`: `Entries`, `DebugValues`, `Head`, and `Total`. The
+entry array retains logical
 ring order and every `TraceRawEntry` field before module resolution and Tick64
 sorting. Export is best-effort; an I/O or serialization failure only writes a
 Studio warning and does not fail the trace. Each stable capture, including a
@@ -111,13 +113,22 @@ if they differ or if the snapshot was taken during an in-flight record.
 caller/sample/handled data, and returns raw rows with stable `Tick64` ordering.
 It does not perform a second independent ring read.
 
+The managed session pass mirrors native `PopSession`: closing a session removes
+only the matching `(ThreadId, Hdc, kind)` entry. Later sessions on that thread
+remain active and retain their relative order, so an outer `EndPaint` does not
+invalidate a nested CompatDC session before its own `DeleteDC`.
+
 ### 4. Background projection and UI application
 
 `RefreshTraceLog` captures `TraceLogBuildOptions` on the UI thread. The options
-contain column widths, localized header/anomaly strings, and `CultureInfo`.
+contain column widths, localized header/anomaly strings, `CultureInfo`, and one
+`TraceLogTimeAnchor` pair (`DateTime.UtcNow` and `Environment.TickCount64`).
 `BuildTraceLogProjection` then runs through `Task.Run` and constructs plain
 models without accessing `TraceThreads`, `TraceThreadTabView`, visual trees, or
-native tree nodes.
+native tree nodes. Every row and the details table use that same anchor to
+convert `eventTick` as `anchor.UtcNow + (eventTick - anchor.TickCount64)` before
+local-time formatting. This keeps equal ticks equal and preserves ascending
+native-time order without treating uptime as an epoch value.
 
 `ApplyTraceLogProjection` runs on the UI continuation. It replaces
 `TraceThreads`, creates native nodes/layout, and updates the visible UI. The
@@ -137,6 +148,10 @@ before UI application.
   for a new raw capture, not for expand/collapse.
 - Do not introduce a blanket sort or tree rewrite before the actual ring order
   and `Record` placement have been verified.
+- Do not subtract native uptime directly from `DateTime.UtcNow`; use the shared
+  wall-clock/uptime anchor described above.
+- Do not remove later active sessions when an outer session closes; native
+  `PopSession` removes only the matching HDC entry.
 - The previous `Engine::IsActive()` guard is not proof that the native unload
   crash is fixed. Native unload/crash validation is a separate required task.
 - Do not retry the rejected partial-pin fallback through repeated
@@ -157,6 +172,8 @@ before UI application.
 
 - `python3 GlassSetup/tests/glass_patch_contract.py` — passed; the executable
   validator was skipped because no built Studio executable is available.
+- Portable session-pairing and shared-anchor regression model — passed; this is
+  a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
   `PatchSessionClient.cs`, and `TraceSnapshotDiagnostics.cs` — passed.
 - XAML and RESW XML parsing — passed.
@@ -167,6 +184,8 @@ before UI application.
 ### Not completed here
 
 - Windows C#/WinUI compilation and interactive Windows acceptance.
+- A new raw capture after the `CallerOffset` correction, including validation of
+  real `reserved0` values and the exported `CaptureTick64` anchor.
 - x64/x86 probe and platform-session tracing, descendant/cross-thread capture,
   ring wraparound, and actual performance timing.
 - Expand/collapse and striping behavior against real WinUI containers.
@@ -189,8 +208,8 @@ and the busy overlay throughout the complete operation.
 - `GlassUIStudio/Services/PatchSessionClient.cs` — snapshot and analysis APIs.
 - `GlassUIStudio/Services/TraceSnapshotDiagnostics.cs` — temporary best-effort
   raw JSON export for order/session diagnosis.
-- `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records and
-  probe-only worker pipeline.
+- `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records,
+  the shared trace time anchor, and the probe-only worker pipeline.
 - `GlassUIStudio/Strings/ru-RU/Resources.resw` and
   `GlassUIStudio/Strings/en-US/Resources.resw` — analysis status resources.
 - `GlassSetup/tests/glass_patch_contract.py` — source/layout contracts and new

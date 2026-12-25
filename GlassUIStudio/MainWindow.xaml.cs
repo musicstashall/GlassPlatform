@@ -800,12 +800,12 @@ public sealed partial class MainWindow : Window
     private sealed record TraceLogBuildOptions(
         double NumberWidth, double TimeWidth, double ModuleWidth,
         string ThreadHeaderFormat, string UnmatchedCloserText, string UnclosedSessionText,
-        CultureInfo Culture);
+        CultureInfo Culture, TraceLogTimeAnchor TimeAnchor);
 
     private TraceLogBuildOptions CurrentTraceLogBuildOptions() => new(
         _logNumberWidth, _logTimeWidth, _logModuleWidth,
         T("Trace_ThreadHeaderFormat"), T("Trace_LogUnmatchedCloser"), T("Trace_LogUnclosedSession"),
-        CultureInfo.CurrentCulture);
+        CultureInfo.CurrentCulture, _traceLogTimeAnchor ??= TraceLogTimeAnchor.Capture());
 
     private static TraceSessionKind TraceSessionKindForApi(string api) =>
         api is "user32!BeginPaint" or "user32!EndPaint" ? TraceSessionKind.Paint :
@@ -874,16 +874,9 @@ public sealed partial class MainWindow : Window
             var index = list.IndexOf(session);
             if (index < 0)
                 return;
-            // Если закрывается внешняя сессия, ее незакрытые потомки тоже
-            // больше не должны перехватывать последующие вызовы. Удаление
-            // ограничено списком этого же ThreadId.
-            for (var i = list.Count - 1; i >= index; --i)
-            {
-                var childKey = (list[i].ThreadId, list[i].Hdc, list[i].Kind);
-                if (activeByDc.TryGetValue(childKey, out var child) && ReferenceEquals(child, list[i]))
-                    activeByDc.Remove(childKey);
-                list.RemoveAt(i);
-            }
+            // Match native PopSession: remove only the matching HDC entry.
+            // Later sessions remain active and retain their relative order.
+            list.RemoveAt(index);
         }
 
         for (var i = 0; i < count; ++i)
@@ -1124,8 +1117,9 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
-        // Capture the layout values on the UI thread, then build the complete
-        // plain projection away from UI. Applying it is a short UI-only step.
+        // Capture the layout values and one wall-clock/uptime anchor on the UI
+        // thread, then build the complete plain projection away from UI.
+        _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
         var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
@@ -1228,7 +1222,8 @@ public sealed partial class MainWindow : Window
             Node = node,
             Owner = thread,
             Number = node.RawIndex + 1,
-            TimeText = FormatTraceLogTime(node.Entry.Tick64),
+            TimeText = FormatTraceLogTime(node.Entry.Tick64, options.TimeAnchor),
+            TimeAnchor = options.TimeAnchor,
             Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
             ApiText = FormatTraceLogApi(node.Entry),
             Level = ancestors.Count,
@@ -1739,7 +1734,7 @@ public sealed partial class MainWindow : Window
         var row = TraceRowFromTreeSource(tree, e.OriginalSource as DependencyObject) ??
                   tree.SelectedNode?.Content as TraceLogRowViewModel;
         if (row is not null)
-            await ShowCallDetailsDialogAsync(row.Raw);
+            await ShowCallDetailsDialogAsync(row);
     }
 
     private static TraceLogRowViewModel? TraceRowFromTreeSource(TreeView tree, DependencyObject? source)
@@ -1754,16 +1749,17 @@ public sealed partial class MainWindow : Window
     {
         CallEmptyText.Visibility = Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
-        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
+        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw, row.TimeAnchor);
     }
 
-    // GetTickCount64 — миллисекунды от загрузки системы: отображаем как
-    // wall-clock момент захвата (как в API Monitor).
-    private static string FormatTraceLogTime(long tick64)
+    // Native Tick64 is uptime. Convert it with the same wall-clock/uptime
+    // anchor used for the whole projection instead of subtracting uptime from
+    // an epoch timestamp.
+    private static string FormatTraceLogTime(long tick64, TraceLogTimeAnchor anchor)
     {
         if (tick64 <= 0)
             return "—";
-        return DateTime.UtcNow.Subtract(TimeSpan.FromMilliseconds(tick64))
+        return anchor.ToUtc(tick64)
             .ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
     }
 
@@ -1811,14 +1807,15 @@ public sealed partial class MainWindow : Window
     // «Выбранный вызов», в диалоге (патч-конструктор открывается из
     // верхнего списка трассы, а не из лога вызовов).
 
-    private async Task ShowCallDetailsDialogAsync(TraceRawEntry entry)
+    private async Task ShowCallDetailsDialogAsync(TraceLogRowViewModel logRow)
     {
+        var entry = logRow.Raw;
         // Та же таблица, что в карточке «Выбранный вызов»: строки
         // «имя — значение» строим кодом (без DataTemplate и без
         // Application.Current.Resources: стили живут в Grid.Resources
         // корня окна, lookup оттуда возвращает null и ронял студию).
         var panel = new StackPanel { Spacing = 2 };
-        foreach (var param in BuildCallParamRows(entry))
+        foreach (var param in BuildCallParamRows(entry, logRow.TimeAnchor))
         {
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 2, 0, 2) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1857,12 +1854,12 @@ public sealed partial class MainWindow : Window
     // Все параметры записи кольца: API, время, HWND, HDC, rect, цвет,
     // part/state, возвращаемое значение, вызывающий модуль и смещение,
     // сессия. Нулевые поля (кроме возвращаемого значения) пропускаются.
-    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
+    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry, TraceLogTimeAnchor anchor)
     {
         var rows = new List<CallParamRow>
         {
             new() { Name = T("Call_Param_Api"), Value = entry.Api },
-            new() { Name = T("Call_Param_Time"), Value = FormatTraceLogTime(entry.Tick64) },
+            new() { Name = T("Call_Param_Time"), Value = FormatTraceLogTime(entry.Tick64, anchor) },
         };
         if (entry.Hwnd != 0)
             rows.Add(new() { Name = T("Call_Param_Hwnd"), Value = $"0x{entry.Hwnd:X}" });
@@ -3766,6 +3763,7 @@ public sealed partial class MainWindow : Window
     private List<TraceEventViewModel> _allTraceEvents = [];
     private string? _traceApiFilter;
     private int[]? _lastTraceDbg;
+    private TraceLogTimeAnchor? _traceLogTimeAnchor;
 
     private string? _traceRoleFilter; // "text" | "background" | null
 

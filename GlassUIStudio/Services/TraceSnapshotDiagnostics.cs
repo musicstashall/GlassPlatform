@@ -15,19 +15,20 @@ internal static class TraceSnapshotDiagnostics
     {
         try
         {
-            var capturedUtc = DateTime.UtcNow;
+            var timeAnchor = TraceLogTimeAnchor.Capture();
             var directory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "GlassPlatform", "Logs", "TraceSnapshots");
             Directory.CreateDirectory(directory);
 
             var sequence = Interlocked.Increment(ref _sequence);
-            var timestamp = capturedUtc.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
+            var timestamp = timeAnchor.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture);
             var path = Path.Combine(directory,
                 $"GlassUIStudio-trace-studio{Environment.ProcessId}-target{targetPid}-{timestamp}-{sequence}.json");
             var payload = new
             {
-                CapturedUtc = capturedUtc,
+                CapturedUtc = timeAnchor.UtcNow,
+                CaptureTick64 = timeAnchor.TickCount64,
                 TargetPid = targetPid,
                 Snapshot = snapshot,
             };

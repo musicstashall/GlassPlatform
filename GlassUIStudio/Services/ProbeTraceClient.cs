@@ -30,6 +30,16 @@ public sealed record TraceAnalysisResult(
     IReadOnlyList<TraceEventInfo> Events,
     int[] DebugValues);
 
+// A single wall-clock/uptime pair keeps all displayed event times in one
+// projection consistent. Native Tick64 values use the same Windows boot clock.
+internal sealed record TraceLogTimeAnchor(DateTime UtcNow, long TickCount64)
+{
+    public static TraceLogTimeAnchor Capture() => new(DateTime.UtcNow, Environment.TickCount64);
+
+    public DateTime ToUtc(long eventTick) =>
+        UtcNow.AddMilliseconds(eventTick - TickCount64);
+}
+
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
 // Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
 // по (ThreadId, HDC, тип сессии), не смешивая вызовы разных потоков.
@@ -96,6 +106,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         set { if (_number != value) { _number = value; OnPropertyChanged(); } }
     }
     public string TimeText { get; set; } = "";
+    internal TraceLogTimeAnchor TimeAnchor { get; set; } = null!;
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
     public int Level { get; set; }

@@ -410,7 +410,7 @@ public sealed class PatchSessionClient : IDisposable
                 (uint)BitConverter.ToInt32(buffer, entryOffset + 40),
                 BitConverter.ToInt32(buffer, entryOffset + 44), BitConverter.ToInt32(buffer, entryOffset + 48),
                 callerBase,
-                (uint)BitConverter.ToInt32(buffer, entryOffset + 60),
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 64),
                 (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, "", (reserved1 & 2) != 0, (reserved1 & 4) != 0,
                 BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
                 BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
