@@ -503,65 +503,69 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                        <Border Grid.Row="1" Margin="0,0,0,4" CornerRadius="4" Padding="0,2"
-                                Background="{ThemeResource AccentFillColorDefaultBrush}">
-                            <Grid x:Name="LogHeaderGrid">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="44" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="92" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="132" />
-                                    <ColumnDefinition Width="6" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="LogColNumberText" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="White" TextAlignment="Right" VerticalAlignment="Center"
-                                           Margin="0,0,8,0" />
-                                <Border Grid.Column="1" Tag="number" Background="Transparent"
-                                        PointerPressed="LogColumnHeader_PointerPressed"
-                                        PointerMoved="LogColumnHeader_PointerMoved"
-                                        PointerReleased="LogColumnHeader_PointerReleased"
-                                        PointerEntered="LogColumnHeader_PointerEntered"
-                                        PointerExited="LogColumnHeader_PointerExited">
-                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
-                                </Border>
-                                <TextBlock x:Name="LogColTimeText" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="White" VerticalAlignment="Center" />
-                                <Border Grid.Column="3" Tag="time" Background="Transparent"
-                                        PointerPressed="LogColumnHeader_PointerPressed"
-                                        PointerMoved="LogColumnHeader_PointerMoved"
-                                        PointerReleased="LogColumnHeader_PointerReleased"
-                                        PointerEntered="LogColumnHeader_PointerEntered"
-                                        PointerExited="LogColumnHeader_PointerExited">
-                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
-                                </Border>
-                                <TextBlock x:Name="LogColModuleText" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="White" VerticalAlignment="Center" />
-                                <Border Grid.Column="5" Tag="module" Background="Transparent"
-                                        PointerPressed="LogColumnHeader_PointerPressed"
-                                        PointerMoved="LogColumnHeader_PointerMoved"
-                                        PointerReleased="LogColumnHeader_PointerReleased"
-                                        PointerEntered="LogColumnHeader_PointerEntered"
-                                        PointerExited="LogColumnHeader_PointerExited">
-                                    <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
-                                </Border>
-                                <TextBlock x:Name="LogColApiText" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="White" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <TabView x:Name="TraceThreadTabView" Grid.Row="2"
+                        <TabView x:Name="TraceThreadTabView" Grid.Row="1"
                                  IsAddTabButtonVisible="False"
                                  TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
                             <TabView.TabItemTemplate>
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
                                     <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
                                                  HorizontalContentAlignment="Stretch">
-                                        <TreeView Loaded="TraceLogTree_Loaded"
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <Border Grid.Row="0" Margin="0,0,0,4" CornerRadius="4" Padding="0,2"
+                                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                                <Grid Tag="LogHeaderGrid">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="44" />
+                                                        <ColumnDefinition Width="6" />
+                                                        <ColumnDefinition Width="92" />
+                                                        <ColumnDefinition Width="6" />
+                                                        <ColumnDefinition Width="132" />
+                                                        <ColumnDefinition Width="6" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Tag="LogColNumber" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="White" TextAlignment="Right" VerticalAlignment="Center"
+                                                               Margin="0,0,8,0" />
+                                                    <Border Grid.Column="1" Tag="number" Background="Transparent"
+                                                            PointerPressed="LogColumnHeader_PointerPressed"
+                                                            PointerMoved="LogColumnHeader_PointerMoved"
+                                                            PointerReleased="LogColumnHeader_PointerReleased"
+                                                            PointerEntered="LogColumnHeader_PointerEntered"
+                                                            PointerExited="LogColumnHeader_PointerExited">
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                    </Border>
+                                                    <TextBlock Tag="LogColTime" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="White" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="3" Tag="time" Background="Transparent"
+                                                            PointerPressed="LogColumnHeader_PointerPressed"
+                                                            PointerMoved="LogColumnHeader_PointerMoved"
+                                                            PointerReleased="LogColumnHeader_PointerReleased"
+                                                            PointerEntered="LogColumnHeader_PointerEntered"
+                                                            PointerExited="LogColumnHeader_PointerExited">
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                    </Border>
+                                                    <TextBlock Tag="LogColModule" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="White" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="5" Tag="module" Background="Transparent"
+                                                            PointerPressed="LogColumnHeader_PointerPressed"
+                                                            PointerMoved="LogColumnHeader_PointerMoved"
+                                                            PointerReleased="LogColumnHeader_PointerReleased"
+                                                            PointerEntered="LogColumnHeader_PointerEntered"
+                                                            PointerExited="LogColumnHeader_PointerExited">
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                    </Border>
+                                                    <TextBlock Tag="LogColApi" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="White" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Border>
+                                            <TreeView Grid.Row="1" Loaded="TraceLogTree_Loaded"
                                                   Unloaded="TraceLogTree_Unloaded"
                                                   DataContextChanged="TraceLogTree_DataContextChanged"
                                                   PreviewKeyDown="TraceLogTree_KeyDown"
@@ -586,7 +590,7 @@
                                                         </Grid.RenderTransform>
                                                         <Rectangle Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle Fill="{x:Bind Row.RowBackground}" />
+                                                        <Rectangle Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
                                                         <Grid ColumnSpacing="0">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
@@ -620,7 +624,7 @@
                                                             <Grid Grid.Column="6">
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}" />
-                                                                    <ColumnDefinition Width="20" />
+                                                                    <ColumnDefinition Width="24" />
                                                                     <ColumnDefinition Width="*" />
                                                                 </Grid.ColumnDefinitions>
                                                                 <ItemsControl ItemsSource="{x:Bind Row.Guides}"
@@ -634,7 +638,7 @@
                                                                     </ItemsControl.ItemsPanel>
                                                                     <ItemsControl.ItemTemplate>
                                                                         <DataTemplate x:DataType="services:TraceLogGuideCell">
-                                                                            <Grid Width="16" Height="28">
+                                                                            <Grid Width="24" Height="28">
                                                                                 <!-- Ancestor branches are continuous across row boundaries. -->
                                                                                 <Border Width="1" HorizontalAlignment="Center"
                                                                                         VerticalAlignment="Stretch"
@@ -650,7 +654,7 @@
                                                                                         VerticalAlignment="Bottom"
                                                                                         Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                                                                                         Visibility="{x:Bind ShowBottomVertical}" />
-                                                                                <Border Height="1" Width="8" HorizontalAlignment="Right"
+                                                                                <Border Height="1" Width="12" HorizontalAlignment="Right"
                                                                                         VerticalAlignment="Center"
                                                                                         Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
                                                                                         Visibility="{x:Bind ShowElbow}" />
@@ -659,8 +663,8 @@
                                                                     </ItemsControl.ItemTemplate>
                                                                 </ItemsControl>
                                                                 <!-- Keep this slot for leaves so API text never changes column. -->
-                                                                <Border Grid.Column="1" Width="20" HorizontalAlignment="Left">
-                                                                    <Grid Width="16" Height="28" HorizontalAlignment="Left">
+                                                                <Border Grid.Column="1" Width="24" HorizontalAlignment="Left">
+                                                                    <Grid Width="24" Height="28" HorizontalAlignment="Left">
                                                                         <Border Width="1" Height="14" HorizontalAlignment="Center"
                                                                                 VerticalAlignment="Bottom"
                                                                                 Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
@@ -668,9 +672,9 @@
                                                                         <Button Tag="{x:Bind Row.Node}" Click="TraceLogExpander_Click"
                                                                                 Visibility="{x:Bind Row.ShowExpander}"
                                                                                 Background="Transparent" BorderThickness="0"
-                                                                                Padding="2,0" MinHeight="0" MinWidth="0"
-                                                                                Width="16" Height="28" HorizontalAlignment="Left">
-                                                                            <TextBlock Text="{x:Bind Row.ExpanderGlyph, Mode=OneWay}" FontSize="10"
+                                                                                Padding="0" MinHeight="0" MinWidth="0"
+                                                                                Width="24" Height="28" HorizontalAlignment="Left">
+                                                                            <TextBlock Text="{x:Bind Row.ExpanderGlyph, Mode=OneWay}" FontSize="18"
                                                                                        VerticalAlignment="Center" />
                                                                         </Button>
                                                                     </Grid>
@@ -698,6 +702,7 @@
                                                 </DataTemplate>
                                             </TreeView.ItemTemplate>
                                         </TreeView>
+                                        </Grid>
                                     </TabViewItem>
                                 </DataTemplate>
                             </TabView.TabItemTemplate>

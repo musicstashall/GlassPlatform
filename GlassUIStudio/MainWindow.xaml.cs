@@ -654,20 +654,64 @@ public sealed partial class MainWindow : Window
     private double _logTimeWidth = 92;
     private double _logModuleWidth = 132;
     private string? _dragLogColumn;
+    private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
+    private double _dragLogHeaderWidth;
     private readonly HashSet<TreeView> _traceLogAnimating = [];
     private readonly HashSet<TreeView> _suppressTraceTreeEvents = [];
     private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
     private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
 
+    private static Grid? FindTraceLogHeader(DependencyObject node)
+    {
+        for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is Grid { Tag: "LogHeaderGrid" } header)
+                return header;
+        }
+        return null;
+    }
+
+    private void RefreshTraceLogHeaders()
+    {
+        if (TraceThreadTabView is null)
+            return;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(TraceThreadTabView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "LogHeaderGrid" } header)
+            {
+                header.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+                header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+                header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+            }
+            else if (current is TextBlock { Tag: "LogColNumber" } number)
+                number.Text = T("Log_ColNumber");
+            else if (current is TextBlock { Tag: "LogColTime" } time)
+                time.Text = T("Log_ColTime");
+            else if (current is TextBlock { Tag: "LogColModule" } module)
+                module.Text = T("Log_ColModule");
+            else if (current is TextBlock { Tag: "LogColApi" } api)
+                api.Text = T("Log_ColApi");
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+    }
+
     private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not Border { Tag: string kind })
+        if (sender is not Border { Tag: string kind } ||
+            FindTraceLogHeader(sender as DependencyObject) is not { } header)
             return;
         _dragLogColumn = kind;
-        _dragLogStartX = e.GetCurrentPoint(LogHeaderGrid).Position.X;
+        _dragLogHeader = header;
+        _dragLogHeaderWidth = header.ActualWidth;
+        _dragLogStartX = e.GetCurrentPoint(header).Position.X;
         _dragLogStartWidth = kind switch
         {
             "number" => _logNumberWidth,
@@ -681,13 +725,13 @@ public sealed partial class MainWindow : Window
 
     private void LogColumnHeader_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (_dragLogColumn is null)
+        if (_dragLogColumn is null || _dragLogHeader is null)
             return;
-        var dx = e.GetCurrentPoint(LogHeaderGrid).Position.X - _dragLogStartX;
+        var dx = e.GetCurrentPoint(_dragLogHeader).Position.X - _dragLogStartX;
         var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
         var others = _logNumberWidth + _logTimeWidth + _logModuleWidth - _dragLogStartWidth;
         // Оставляем API минимум 120 px и 18 px на три разделителя по 6 px.
-        var max = Math.Max(min, LogHeaderGrid.ActualWidth - others - 18 - 120);
+        var max = Math.Max(min, _dragLogHeaderWidth - others - 18 - 120);
         SetLogColumnWidth(_dragLogColumn, Math.Clamp(_dragLogStartWidth + dx, min, max));
         e.Handled = true;
     }
@@ -697,6 +741,7 @@ public sealed partial class MainWindow : Window
         if (_dragLogColumn is null)
             return;
         _dragLogColumn = null;
+        _dragLogHeader = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         SetSplitterCursor(sender as UIElement, null);
         e.Handled = true;
@@ -718,9 +763,9 @@ public sealed partial class MainWindow : Window
     {
         switch (kind)
         {
-            case "number": _logNumberWidth = width; LogHeaderGrid.ColumnDefinitions[0].Width = new GridLength(width); break;
-            case "time": _logTimeWidth = width; LogHeaderGrid.ColumnDefinitions[2].Width = new GridLength(width); break;
-            default: _logModuleWidth = width; LogHeaderGrid.ColumnDefinitions[4].Width = new GridLength(width); break;
+            case "number": _logNumberWidth = width; break;
+            case "time": _logTimeWidth = width; break;
+            default: _logModuleWidth = width; break;
         }
         foreach (var row in TraceThreads.SelectMany(thread => thread.Rows))
         {
@@ -728,6 +773,7 @@ public sealed partial class MainWindow : Window
             row.TimeWidth = new GridLength(_logTimeWidth);
             row.ModuleWidth = new GridLength(_logModuleWidth);
         }
+        RefreshTraceLogHeaders();
     }
 
     private static bool IsTraceSessionOpener(string api) =>
@@ -748,6 +794,7 @@ public sealed partial class MainWindow : Window
     }
 
     private static TraceSessionKind TraceSessionKindForApi(string api) =>
+        api is "user32!BeginPaint" or "user32!EndPaint" ? TraceSessionKind.Paint :
         api is "user32!GetDC" or "user32!GetDCEx" or "user32!ReleaseDC" ? TraceSessionKind.GetDc :
         api is "gdi32!CreateCompatibleDC" or "gdi32!DeleteDC" ? TraceSessionKind.CompatDc :
         TraceSessionKind.None;
@@ -768,8 +815,8 @@ public sealed partial class MainWindow : Window
         }
 
         // Запись кольца может содержать несколько потоков. Сессия — это
-        // пара (поток, HDC), а не только HDC: один и тот же числовой DC в
-        // разных потоках не должен закрывать или менять чужую сессию.
+        // (поток, HDC, тип сессии), а не только HDC: один и тот же числовой
+        // DC в разных потоках или типах не должен закрывать чужую сессию.
         var rootsByThread = new Dictionary<uint, List<TraceLogNode>>();
         foreach (var entry in raw)
         {
@@ -787,7 +834,10 @@ public sealed partial class MainWindow : Window
         Array.Fill(openerForCloser, -1);
 
         var sessions = new List<TraceSessionBuildContext>();
-        var activeByDc = new Dictionary<(uint ThreadId, long Hdc), TraceSessionBuildContext>();
+        // HDC может быть повторно использован ОС. Ключ включает тип
+        // сессии, поэтому DeleteDC не может закрыть BeginPaint с тем же
+        // числовым значением, а EndPaint не теряет свою пару.
+        var activeByDc = new Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), TraceSessionBuildContext>();
         var activeByThread = new Dictionary<uint, List<TraceSessionBuildContext>>();
 
         List<TraceSessionBuildContext> ActiveList(uint threadId)
@@ -802,7 +852,7 @@ public sealed partial class MainWindow : Window
 
         void RemoveSession(TraceSessionBuildContext session)
         {
-            var sessionKey = (session.ThreadId, session.Hdc);
+            var sessionKey = (session.ThreadId, session.Hdc, session.Kind);
             if (activeByDc.TryGetValue(sessionKey, out var current) && ReferenceEquals(current, session))
                 activeByDc.Remove(sessionKey);
             if (!activeByThread.TryGetValue(session.ThreadId, out var list))
@@ -815,7 +865,7 @@ public sealed partial class MainWindow : Window
             // ограничено списком этого же ThreadId.
             for (var i = list.Count - 1; i >= index; --i)
             {
-                var childKey = (list[i].ThreadId, list[i].Hdc);
+                var childKey = (list[i].ThreadId, list[i].Hdc, list[i].Kind);
                 if (activeByDc.TryGetValue(childKey, out var child) && ReferenceEquals(child, list[i]))
                     activeByDc.Remove(childKey);
                 list.RemoveAt(i);
@@ -828,7 +878,7 @@ public sealed partial class MainWindow : Window
             var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
-                var sessionKey = (entry.ThreadId, entry.Hdc);
+                var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
                 if (activeByDc.TryGetValue(sessionKey, out var stale))
                     RemoveSession(stale);
                 var parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
@@ -851,10 +901,10 @@ public sealed partial class MainWindow : Window
             else if (IsTraceSessionCloser(entry.Api))
             {
                 // Все closer помечаются как closer, но связываются только с
-                // активным opener того же (ThreadId, HDC). Отсутствие пары —
-                // аномалия, а не повод использовать opener другого потока.
+                // активным opener того же (ThreadId, HDC, типа сессии).
+                // Отсутствие пары — аномалия, а не повод использовать opener другого потока.
                 closers[i] = true;
-                var sessionKey = (entry.ThreadId, entry.Hdc);
+                var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
                 if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var matchedSession))
                 {
                     openerForCloser[i] = matchedSession.OpenerIndex;
@@ -867,9 +917,19 @@ public sealed partial class MainWindow : Window
             else
             {
                 TraceSessionBuildContext? session = null;
-                if (entry.Hdc != 0 &&
-                    activeByDc.TryGetValue((entry.ThreadId, entry.Hdc), out var found))
-                    session = found;
+                if (entry.Hdc != 0)
+                {
+                    // Обычный вызов может принадлежать любой активной
+                    // сессии с этим DC; тип нужен только для пары opener/closer.
+                    for (var s = threadSessions.Count - 1; s >= 0; --s)
+                    {
+                        if (threadSessions[s].Hdc == entry.Hdc)
+                        {
+                            session = threadSessions[s];
+                            break;
+                        }
+                    }
+                }
                 else if (entry.Hdc == 0 && threadSessions.Count > 0)
                     session = threadSessions[^1];
                 if (session is not null)
@@ -927,10 +987,10 @@ public sealed partial class MainWindow : Window
             var parent = -1;
             if (closers[i] && openerForCloser[i] >= 0)
             {
-                // Опекун уже обработан, поскольку closer идёт позже opener.
-                parent = parents[openerForCloser[i]];
-                if (parent == -2)
-                    parent = -1;
+                // Close принадлежит той же сессии, что и open. Делаем его
+                // последним child open: native collapse тогда скрывает и
+                // внутренние вызовы, и закрыватель, без отдельного sibling.
+                parent = openerForCloser[i];
             }
             else if (closers[i])
             {
@@ -999,7 +1059,9 @@ public sealed partial class MainWindow : Window
         {
             if (session.CloserIndex < 0 ||
                 raw[session.OpenerIndex].ThreadId != raw[session.CloserIndex].ThreadId ||
-                raw[session.OpenerIndex].Hdc != raw[session.CloserIndex].Hdc)
+                raw[session.OpenerIndex].Hdc != raw[session.CloserIndex].Hdc ||
+                TraceSessionKindForApi(raw[session.OpenerIndex].Api) !=
+                TraceSessionKindForApi(raw[session.CloserIndex].Api))
                 continue;
             nodes[session.OpenerIndex].SessionCloser = nodes[session.CloserIndex];
             nodes[session.CloserIndex].SessionOpener = nodes[session.OpenerIndex];
@@ -1079,14 +1141,25 @@ public sealed partial class MainWindow : Window
         var guides = new List<TraceLogGuideCell>();
         for (var i = 0; i < ancestors.Count; ++i)
         {
-            var continues = i + 1 < ancestors.Count ? ancestors[i + 1] : !isLast;
             var immediateParent = i == ancestors.Count - 1;
+            // ancestors[j] = "у узла на этом уровне есть следующий sibling".
+            // Линия предка продолжается, пока ниже по этому пути есть любой
+            // следующий sibling, либо у текущей строки есть следующий sibling.
+            // Иначе линия должна закончиться на середине текущей строки, а не
+            // пропасть целиком — это давало обрывы на последних descendant.
+            // Линия продолжается не только к следующему sibling: если у
+            // текущего узла есть дети, она должна пройти через всю его
+            // строку и соединиться с первым descendant. Учитываем также
+            // продолжение самого предка этого столбца (j == i).
+            var continues = node.HasChildren || !isLast;
+            for (var j = i; j < ancestors.Count; ++j)
+                continues = continues || ancestors[j];
             guides.Add(new TraceLogGuideCell
             {
                 // Earlier columns are continuous for the whole row. The
                 // immediate-parent column has an elbow and two half segments.
                 ShowVertical = !immediateParent && continues,
-                ShowTopVertical = immediateParent,
+                ShowTopVertical = immediateParent || !continues,
                 ShowBottomVertical = immediateParent && continues,
                 ShowElbow = immediateParent,
             });
@@ -1125,24 +1198,11 @@ public sealed partial class MainWindow : Window
     private static List<TraceLogRowViewModel> GetVisibleTraceRows(TraceThreadLogViewModel thread)
     {
         var result = new List<TraceLogRowViewModel>();
-        var hidden = new HashSet<TraceLogNode>();
-        // Mark closers before visiting rows: raw/API post-order does not have
-        // to put an opener before its visual sibling closer.
-        void FindHiddenClosers(TraceLogRowViewModel row)
-        {
-            if (!row.Node.Expanded && row.Node.SessionCloser is not null)
-                hidden.Add(row.Node.SessionCloser);
-            foreach (var child in row.Children)
-                FindHiddenClosers(child);
-        }
-        foreach (var root in thread.RootRows)
-            FindHiddenClosers(root);
-
         void Visit(TraceLogRowViewModel row)
         {
-            if (hidden.Contains(row.Node))
-                return;
             result.Add(row);
+            // Close is the last child of its opener. A collapsed opener
+            // therefore hides the complete API branch and its close together.
             if (!row.Node.Expanded)
                 return;
             foreach (var child in row.Children)
@@ -1155,15 +1215,12 @@ public sealed partial class MainWindow : Window
 
     private static void RenumberTraceRows(TraceThreadLogViewModel thread)
     {
-        var visible = GetVisibleTraceRows(thread);
-        var numbers = new Dictionary<TraceLogRowViewModel, int>(visible.Count);
-        for (var i = 0; i < visible.Count; i++)
-            numbers[visible[i]] = i + 1;
+        // Number is the position in the original capture, not a visible-row
+        // ordinal. Collapsing a branch must not renumber unrelated trace rows.
         foreach (var row in thread.Rows)
         {
-            numbers.TryGetValue(row, out var number);
-            row.Number = number;
-            row.IsAltRow = number > 0 && number % 2 == 0;
+            row.Number = row.Node.RawIndex + 1;
+            row.IsAltRow = row.Number > 0 && row.Number % 2 == 0;
         }
     }
 
@@ -1200,6 +1257,7 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
         RebuildTraceTree(tree, thread);
+        RefreshTraceLogHeaders();
     }
 
     private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
@@ -1255,17 +1313,7 @@ public sealed partial class MainWindow : Window
         {
             tree.RootNodes.Clear();
             foreach (var row in thread.RootRows)
-            {
-                // Build even a hidden closer so its NativeNode is available
-                // when SetTraceNodeExpanded inserts it on a later expansion.
-                var native = BuildTraceNativeNode(row);
-                // A closer is a visual sibling of its opener. Do not resurrect
-                // it when a root tree is reconstructed while that opener is
-                // collapsed; SetTraceNodeExpanded inserts it on expansion.
-                if (row.Node.IsCloser && row.Node.SessionOpener is { Expanded: false })
-                    continue;
-                tree.RootNodes.Add(native);
-            }
+                tree.RootNodes.Add(BuildTraceNativeNode(row));
             tree.UpdateLayout();
             if (scroll is not null && Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5)
                 scroll.ChangeView(null, oldOffset, null, disableAnimation: true);
@@ -1283,15 +1331,7 @@ public sealed partial class MainWindow : Window
         var native = new TraceLogTreeNode(row);
         row.NativeNode = native;
         foreach (var child in row.Children)
-        {
-            var childNative = BuildTraceNativeNode(child);
-            // A closer is a sibling, not an API child. If its opener is
-            // collapsed it must not remain as an independently visible root /
-            // sibling; SetTraceNodeExpanded inserts it again on expansion.
-            if (child.Node.IsCloser && child.Node.SessionOpener is { Expanded: false })
-                continue;
-            native.Children.Add(childNative);
-        }
+            native.Children.Add(BuildTraceNativeNode(child));
         // Leaves are not expandable even though their model defaults to
         // Expanded=true; this keeps native Left/Right navigation predictable.
         native.IsExpanded = row.Node.Expanded && row.ShowExpander;
@@ -1319,8 +1359,6 @@ public sealed partial class MainWindow : Window
         {
             target.Row.Node.Expanded = target.Expanded;
             target.Row.NotifyExpansionChanged();
-            if (target.Row.Owner is not null)
-                RenumberTraceRows(target.Row.Owner);
         }
         if (_traceLogAnimationCancellation.TryGetValue(tree, out var cancellation))
             cancellation.Cancel();
@@ -1434,8 +1472,6 @@ public sealed partial class MainWindow : Window
                 SetTraceNodeExpanded(tree, row, expanded: true);
                 nativeApplied = true;
                 tree.UpdateLayout();
-                if (row.Owner is not null)
-                    RenumberTraceRows(row.Owner);
                 await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
                     addedSet, removedSet, expanding, cancellationToken);
             }
@@ -1458,8 +1494,6 @@ public sealed partial class MainWindow : Window
                     if (!nativeApplied)
                         SetTraceNodeExpanded(tree, row, expanding);
                     tree.UpdateLayout();
-                    if (row.Owner is not null)
-                        RenumberTraceRows(row.Owner);
                 }
                 catch (Exception ex)
                 {
@@ -1536,20 +1570,16 @@ public sealed partial class MainWindow : Window
         {
             if (native is not null)
             {
-                var parent = native.Parent;
-                IList<TreeViewNode> siblings = parent is null ? tree.RootNodes : parent.Children;
-                var closer = row.Node.SessionCloser?.ViewRow?.NativeNode;
+                // Close is already a child in the native hierarchy. Expand and
+                // collapse the node only; never insert/remove a second visual
+                // sibling behind the native TreeView's back.
                 if (expanded)
                 {
-                    if (closer is not null && !siblings.Contains(closer))
-                        siblings.Insert(TraceNativeSiblingIndex(siblings, closer), closer);
                     if (!native.IsExpanded)
                         tree.Expand(native);
                 }
                 else
                 {
-                    if (closer is not null && siblings.Contains(closer))
-                        siblings.Remove(closer);
                     if (native.IsExpanded)
                         tree.Collapse(native);
                 }
@@ -1599,27 +1629,12 @@ public sealed partial class MainWindow : Window
             scroll.ChangeView(null, offsetBefore, null, disableAnimation: true);
     }
 
-    private static int TraceNativeSiblingIndex(IList<TreeViewNode> siblings, TreeViewNode node)
-    {
-        if (node.Content is not TraceLogRowViewModel row)
-            return siblings.Count;
-        for (var i = 0; i < siblings.Count; i++)
-        {
-            if (siblings[i].Content is TraceLogRowViewModel other &&
-                other.Node.RawIndex > row.Node.RawIndex)
-                return i;
-        }
-        return siblings.Count;
-    }
-
     private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
     {
         if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
             args.Node.Content is not TraceLogRowViewModel row)
             return;
         SetTraceNodeExpanded(sender, row, expanded: true);
-        if (row.Owner is not null)
-            RenumberTraceRows(row.Owner);
     }
 
     private void TraceLogTree_Collapsed(TreeView sender, TreeViewCollapsedEventArgs args)
@@ -1628,8 +1643,6 @@ public sealed partial class MainWindow : Window
             args.Node.Content is not TraceLogRowViewModel row)
             return;
         SetTraceNodeExpanded(sender, row, expanded: false);
-        if (row.Owner is not null)
-            RenumberTraceRows(row.Owner);
     }
 
     private void TraceLogTree_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
@@ -1861,10 +1874,7 @@ public sealed partial class MainWindow : Window
             HighlightButton.Content = T("Btn_Highlight");
             ApiTreeTitleText.Text = T("ApiTree_Title");
             LogTitleText.Text = T("Log_Title");
-            LogColNumberText.Text = T("Log_ColNumber");
-            LogColTimeText.Text = T("Log_ColTime");
-            LogColModuleText.Text = T("Log_ColModule");
-            LogColApiText.Text = T("Log_ColApi");
+            RefreshTraceLogHeaders();
             RefreshTraceLogLanguage();
             CallTitleText.Text = T("Call_Title");
             CallEmptyText.Text = T("Call_Empty");

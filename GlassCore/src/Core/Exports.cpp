@@ -49,7 +49,6 @@ void WINAPI GlassCore_Shutdown()
 
 // PaintTrace (этап 2): WndCompat вызывает при команде студии StartTrace —
 // открыть PatchSession своего процесса и установить Detours-хуки трассы.
-extern "C" __declspec(dllexport)
 // Режим «только зонд» (этап 5): студия создала маркер, DllMain пропустил
 // Engine; здесь — только ApiProbe, без Hooks::Install и провайдеров.
 extern "C" __declspec(dllexport)
@@ -67,21 +66,30 @@ BOOL WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
         static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter)) ? TRUE : FALSE;
 }
 
-// Снять зонд и выгрузить GlassCore.dll из процесса: единственный путь
-// выгрузки зонда (студия не делает «слепого» удалённого FreeLibrary по
-// remoteBase — тот паттерн даёт use-after-unmap). Stop() снимает хуки и
-// закрывает секцию, затем модуль выгружается сам, изнутри, через
-// FreeLibraryAndExitThread: поток, вызвавший экспорт удалённо, завершает
-// работу, а образ размапивается только после этого. Вызывать только
-// когда платформа не запущена: при живом хосте GlassCore — движок.
+// Снять зонд и выгрузить GlassCore.dll только при отсутствии активного
+// движка, который использует общий образ. Студия не делает «слепого»
+// удалённого FreeLibrary по remoteBase: self-unload исключает use-after-unmap.
 extern "C" __declspec(dllexport)
 void WINAPI GlassCore_ProbeUnload()
 {
+    // When the engine owns GlassCore.dll, stop only the probe. Never free
+    // the shared image from this probe-only export.
+    if (GlassCore::Engine::IsActive())
+    {
+        (void)GlassCore::ApiProbe::Stop();
+        return;
+    }
+
     // Never free GlassCore while a detour transaction or an active detour
     // still needs its code. The remote thread simply returns in that case;
     // Studio can retry Stop/Unload after the target becomes quiescent.
     if (!GlassCore::ApiProbe::Stop())
         return;
+
+    // The engine may have started while Stop was draining detours.
+    if (GlassCore::Engine::IsActive())
+        return;
+
     if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))
         FreeLibraryAndExitThread(mod, 0);
 }
@@ -93,6 +101,7 @@ BOOL WINAPI GlassCore_ProbeStop()
     return GlassCore::ApiProbe::Stop() ? TRUE : FALSE;
 }
 
+extern "C" __declspec(dllexport)
 BOOL WINAPI GlassPaintTraceEnsureSession()
 {
     return GlassCore::PaintTrace::EnsureSession() ? TRUE : FALSE;

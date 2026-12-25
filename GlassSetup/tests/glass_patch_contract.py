@@ -575,6 +575,9 @@ for token in ["DetourAttach", "MyBeginPaint", "MyGetDC", "MyExtTextOutW", "MyBit
 exports_cpp = (root / "GlassCore/src/Core/Exports.cpp").read_text(encoding="utf-8")
 glass_def = (root / "GlassCore/GlassCore.def").read_text(encoding="utf-8")
 assert "GlassPaintTraceEnsureSession" in exports_cpp and "GlassPaintTraceEnsureSession" in glass_def
+# Keep the trace export reachable by its undecorated name on both architectures.
+assert re.search(r'extern "C"\s+__declspec\(dllexport\)\s+BOOL WINAPI GlassPaintTraceEnsureSession\s*\(',
+                 exports_cpp)
 assert "ResolvePreviewHooks" in patch_hooks and "WndCompat_TryGetAcceptedPreview" in patch_hooks
 assert "SessionTargetHwnd" not in patch_hooks  # превью-JSON только из принятого состояния WndCompat
 
@@ -772,9 +775,15 @@ assert 'Text="{x:Bind Row.ApiText}"' in _trace_row_xaml
 assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
 assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.index(
     'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
-assert '<TreeView Loaded="TraceLogTree_Loaded"' in xaml
-assert 'PreviewKeyDown="TraceLogTree_KeyDown"' in xaml
-assert 'ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"' in xaml
+# Check the attribute through XML rather than depending on attribute order or
+# on Loaded being the first attribute on <TreeView>. The handler is required.
+_trace_xaml_root = ET.fromstring(xaml)
+_trace_tree = next(
+    element for element in _trace_xaml_root.iter()
+    if element.tag.rsplit("}", 1)[-1] == "TreeView"
+    and element.attrib.get("Loaded") == "TraceLogTree_Loaded")
+assert _trace_tree.attrib["PreviewKeyDown"] == "TraceLogTree_KeyDown"
+assert _trace_tree.attrib["ItemContainerStyle"] == "{StaticResource TraceLogTreeItemStyle}"
 assert '<TreeView.ItemContainerTransitions>' in xaml and '<TransitionCollection />' in xaml
 assert 'Row.AnimationOffsetY, Mode=OneWay' in _trace_row_xaml
 assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
@@ -782,14 +791,19 @@ assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml
 assert 'ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}"' in _trace_row_xaml
 assert 'x:Bind Row.ShowParentStart' in _trace_row_xaml
 assert 'x:Bind ShowVertical' in _trace_row_xaml
-assert "public double IndentWidth => Level * 16;" in trace_client
+# The TreeView owns expansion; the row model only supplies indentation and
+# guide geometry. Closers are children of their opener, not hidden siblings.
+assert "public const double IndentStep = 24;" in trace_client
+assert "public double IndentWidth => Level * IndentStep;" in trace_client
 assert "public GridLength IndentGridLength => new GridLength(IndentWidth);" in trace_client
+assert "public bool ShowExpander => Node.HasChildren;" in trace_client
 assert "public bool ShowParentStart => Node.HasChildren && Node.Expanded;" in trace_client
 assert "public bool ShowVertical { get; set; }" in trace_client
 assert "BuildTraceLogRow" in main_cs and "GetVisibleTraceRows" in main_cs
-assert "FindHiddenClosers" in main_cs
-assert "row.Node.IsCloser && row.Node.SessionOpener is { Expanded: false }" in main_cs
+assert "BuildTraceNativeNode" in main_cs
+assert "native.Children.Add(BuildTraceNativeNode(child));" in main_cs
 assert "FlattenTraceLogNode" not in main_cs
+assert "FindHiddenClosers" not in main_cs
 assert "AnimateTraceLogToggleAsync" in main_cs and "SetTraceNodeExpanded" in main_cs
 assert "TraceLogTree_SelectionChanged" in main_cs and "TraceLogTree_DoubleTapped" in main_cs
 # Expander clicks must not clear/rebuild the flat Rows collection. Rows.Clear
@@ -799,7 +813,7 @@ _expander_click = _expander_click[:_expander_click.index("private async Task Tog
 assert "Rows.Clear" not in _expander_click and "RebuildTraceLogRows" not in _expander_click
 # XamlTypeInfo generates setters for bindable view-model properties.
 assert "public uint ThreadId { get; set; }" in trace_client
-assert "Dictionary<(uint ThreadId, long Hdc)" in main_cs
+assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind)" in main_cs
 assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
 # After removing the old Auto Pivot row, the center splitter resizes row 0
 # (TraceCard), not the fixed 7 px splitter row.

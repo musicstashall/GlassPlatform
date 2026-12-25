@@ -64,7 +64,7 @@ namespace GlassCore::Engine
     static std::atomic<bool> g_initFailed{ false };
     // Последний успешно начатый шаг Initialize (для диагностики AV / soft-abort).
     static std::atomic<unsigned> g_initStep{ 0 };
-    static HMODULE g_module = nullptr;
+    static std::atomic<HMODULE> g_module{ nullptr };
 
     static void LogInitStep(unsigned step) noexcept
     {
@@ -79,6 +79,16 @@ namespace GlassCore::Engine
     [[nodiscard]] bool InitFailed() noexcept
     {
         return g_initFailed.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool IsActive() noexcept
+    {
+        // g_module remains set through engine shutdown. A failed initialization
+        // also keeps ownership: AbortPartialInit may already have installed hooks.
+        return g_initialized.load(std::memory_order_acquire) ||
+               g_initInProgress.load(std::memory_order_acquire) ||
+               g_initFailed.load(std::memory_order_acquire) ||
+               g_module.load(std::memory_order_acquire) != nullptr;
     }
 
     bool Initialize(HMODULE module)

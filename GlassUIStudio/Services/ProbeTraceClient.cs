@@ -18,7 +18,7 @@ public sealed record TraceEventInfo(string Api, string Caller, int Count, string
 
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
 // Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
-// по паре (ThreadId, HDC), не смешивая вызовы разных потоков.
+// по (ThreadId, HDC, тип сессии), не смешивая вызовы разных потоков.
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
@@ -31,12 +31,14 @@ public sealed record TraceRawEntry(
 public enum TraceSessionKind
 {
     None,
+    Paint,
     GetDc,
     CompatDc,
 }
 
 // Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии
-// и его вызовы; закрыватель — визуальный сосед открывателя на том же уровне.
+// и его вызовы; закрыватель — последний child открывателя, поэтому native
+// TreeView скрывает всю сессию вместе при collapse.
 // Клик — подробности в «Выбранном вызове», двойной клик — диалог хука.
 public sealed class TraceLogNode
 {
@@ -84,7 +86,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiText { get; set; } = "";
     public int Level { get; set; }
     // One guide column per API-tree level; the expander has its own slot.
-    public double IndentWidth => Level * 16;
+    // 24 px makes deep API nesting visible without changing the header columns.
+    public const double IndentStep = 24;
+    public double IndentWidth => Level * IndentStep;
     public GridLength IndentGridLength => new GridLength(IndentWidth);
     private bool _isAltRow;
     public bool IsAltRow
@@ -96,7 +100,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public bool IsNotCloser => !Node.IsCloser;
     public bool HasChildren => Node.HasChildren;
     public bool IsExpanded => Node.Expanded;
-    public bool ShowExpander => Node.HasChildren || Node.SessionCloser is not null;
+    public bool ShowExpander => Node.HasChildren;
     public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
     // Нижний сегмент собственной вертикали родителя. Он соединяет expander
     // с первым ребёнком и поэтому необходим и на вложенных (Level > 0) узлах.
@@ -112,8 +116,9 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public TraceSessionKind SessionKind { get; set; }
     public SolidColorBrush RowBackground => SessionKind switch
     {
-        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(42, 45, 110, 190)),
-        TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(42, 190, 150, 40)),
+        TraceSessionKind.Paint => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 45, 110, 190)),
+        TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
     // Линии связи предков. ShowVertical — сплошная линия предка; последняя

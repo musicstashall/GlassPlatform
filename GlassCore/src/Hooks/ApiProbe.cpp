@@ -181,7 +181,11 @@ namespace GlassCore::ApiProbe
 
         [[nodiscard]] bool RecordingNow() noexcept
         {
-            return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
+            // g_installed сбрасывается до DetourTransactionBegin в Stop().
+            // Детур, вошедший во время detach, не должен заново включать
+            // запись в кольцо; дренаж g_inDetour защищает его код до unmap.
+            return InterlockedCompareExchange(&g_installed, 0, 0) != 0 &&
+                   g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
         }
 
         DWORD SolidBrushColor(HBRUSH brush) noexcept
@@ -1576,6 +1580,11 @@ namespace GlassCore::ApiProbe
     {
         LifecycleGuard lifecycleGuard;
         const bool wasInstalled = InterlockedCompareExchange(&g_installed, 0, 1) == 1;
+        // Stop — отдельная фаза до Unload. Даже если detach позже вернёт
+        // false, кольцо больше не принимает новые записи, а детуры остаются
+        // pinned/attached до повторной попытки, а не «реактивируются».
+        if (g_view)
+            g_view->traceEnabled = 0;
         if (wasInstalled)
         {
             // UninstallAll гейтит detach тем же фильтром, что и install:
