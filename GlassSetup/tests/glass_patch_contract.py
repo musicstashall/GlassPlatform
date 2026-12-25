@@ -130,7 +130,7 @@ used_keys |= {"Role_" + r for r in ["Root", "Popup", "Control", "Special", "Othe
 used_keys |= {"PatchState_Enabled", "PatchState_Disabled", "PatchState_Cached", "PatchState_NotDownloaded",
               "Scope_AllProcesses", "Scope_ThisProcess",
               "Inspector_AutoHint", "Inspector_ManualHint", "Probe_ReadyHotkey", "Probe_ReadyHudOnly",
-              "Btn_Probe", "Btn_CancelProbe", "Btn_InteractMode", "Btn_AimMode"}
+              "Btn_Probe", "Btn_InteractMode", "Btn_AimMode"}
 used_keys = {k for k in used_keys if not k.endswith("_")}
 missing_en = sorted(k for k in used_keys if k not in res_en)
 missing_ru = sorted(k for k in used_keys if k not in res_ru)

@@ -23,7 +23,6 @@
   <data name="Scope_AllWords" xml:space="preserve"><value>Область действия: все приложения. Патч применится к любому процессу, где совпал класс окна.</value></data>
   <data name="Scope_ProcessWordsFormat" xml:space="preserve"><value>Область действия: только {0} ({1}). В других приложениях патч не действует.</value></data>
   <data name="Btn_Probe" xml:space="preserve"><value>Probe</value></data>
-  <data name="Btn_CancelProbe" xml:space="preserve"><value>Отменить Probe</value></data>
   <data name="Btn_InteractMode" xml:space="preserve"><value>Взаимодействие</value></data>
   <data name="Btn_AimMode" xml:space="preserve"><value>Наведение</value></data>
   <data name="Btn_SaveEnable" xml:space="preserve"><value>Сохранить и включить</value></data>
@@ -57,7 +56,6 @@
   <data name="Btn_RefreshCatalog" xml:space="preserve"><value>Обновить каталог</value></data>
   <data name="Btn_DownloadEnable" xml:space="preserve"><value>Скачать и включить</value></data>
   <data name="Btn_Disable" xml:space="preserve"><value>Выключить</value></data>
-  <data name="Btn_CancelProbeEsc" xml:space="preserve"><value>Отменить Probe (Esc)</value></data>
   <data name="Btn_TestTemp" xml:space="preserve"><value>Проверить (temp)</value></data>
   <data name="Btn_AcceptTemp" xml:space="preserve"><value>Принять temp</value></data>
   <data name="Btn_DiscardTemp" xml:space="preserve"><value>Удалить temp</value></data>
@@ -138,7 +136,7 @@
   <data name="Status_RepaintRequestedFormat" xml:space="preserve"><value>Запрошена перерисовка: {0}.</value></data>
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>Этот HWND больше не существует; дерево — снимок последнего состояния цели.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Окна</value></data>
-  <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. Включите Probe (HUD или Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
+  <data name="Tree_EmptyHint" xml:space="preserve"><value>Дерево пока пусто. С помощью HUB курсора (Ctrl+Alt+Shift+P), наведите на окно и зафиксируйте элемент — здесь появится иерархия окон.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>корень › … › элемент</value></data>
   <data name="Hover_None" xml:space="preserve"><value>Наведение: —</value></data>
   <data name="Hover_Format" xml:space="preserve"><value>Наведение: {0} · {1} · {2}</value></data>
@@ -288,17 +286,18 @@
   <data name="ApiTree_Title" xml:space="preserve"><value>API перехватов</value></data>
   <data name="ApiTree_EmptyHint" xml:space="preserve"><value>API перехваты пока пусты.</value></data>
   <data name="Log_Title" xml:space="preserve"><value>Снимок трассы</value></data>
-  <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора, затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
+  <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Выполните захват цели с помощью HUB курсора (Ctrl+Alt+Shift+P), затем инициируйте трассировку автоматически при захвате цели, либо вручную.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
   <data name="Log_ColTime" xml:space="preserve"><value>Время</value></data>
   <data name="Log_ColModule" xml:space="preserve"><value>Модуль</value></data>
   <data name="Log_ColApi" xml:space="preserve"><value>API</value></data>
   <data name="Call_Title" xml:space="preserve"><value>Выбранный вызов</value></data>
   <data name="Call_Card_Title" xml:space="preserve"><value>Параметры API</value></data>
+  <data name="Call_Column_Parameter" xml:space="preserve"><value>Параметр</value></data>
+  <data name="Call_Column_Value" xml:space="preserve"><value>Значение</value></data>
   <data name="Call_Api" xml:space="preserve"><value>API</value></data>
   <data name="Call_Caller" xml:space="preserve"><value>Вызывающий</value></data>
   <data name="Call_Args" xml:space="preserve"><value>Аргументы</value></data>
-  <data name="Call_Session" xml:space="preserve"><value>Сессия</value></data>
   <data name="Call_Param_Api" xml:space="preserve"><value>API</value></data>
   <data name="Call_Param_Time" xml:space="preserve"><value>Время</value></data>
   <data name="Call_Param_Hwnd" xml:space="preserve"><value>HWND</value></data>
@@ -306,9 +305,7 @@
   <data name="Call_Param_Rect" xml:space="preserve"><value>Rect</value></data>
   <data name="Call_Param_Color" xml:space="preserve"><value>Цвет</value></data>
   <data name="Call_Param_PartState" xml:space="preserve"><value>Part / State</value></data>
-  <data name="Call_Param_Return" xml:space="preserve"><value>Возвращаемое значение</value></data>
-  <data name="Call_Param_Caller" xml:space="preserve"><value>Вызывающий</value></data>
-  <data name="Call_Param_CallerOffset" xml:space="preserve"><value>Смещение вызывателя</value></data>
+  <data name="Call_Param_Return" xml:space="preserve"><value>return</value></data>
   <data name="Element_Title" xml:space="preserve"><value>Выбранный элемент</value></data>
   <data name="Element_Class" xml:space="preserve"><value>Имя класса</value></data>
   <data name="Element_Hwnd" xml:space="preserve"><value>HWND</value></data>

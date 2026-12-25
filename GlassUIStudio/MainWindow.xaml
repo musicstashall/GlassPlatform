@@ -121,15 +121,14 @@
                     </Setter.Value>
                 </Setter>
             </Style>
-            <!-- Window and trace containers share the same 28 px row box.
-                 The window template keeps its native expander; the trace
-                 template supplies its custom column layout. -->
+            <!-- Window rows keep a 28 px minimum so their content can grow
+                 instead of being clipped. Trace rows retain their fixed
+                 28 px layout in TraceLogTreeItemStyle. -->
             <Style x:Key="WindowTreeItemStyle" TargetType="TreeViewItem">
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="Margin" Value="0" />
                 <Setter Property="MinWidth" Value="0" />
-                <Setter Property="MinHeight" Value="0" />
-                <Setter Property="Height" Value="28" />
+                <Setter Property="MinHeight" Value="28" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Background" Value="Transparent" />
@@ -339,7 +338,6 @@
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                             <Button x:Name="InspectorToggleButton" Click="InspectorToggle_Click" Visibility="Collapsed" />
-                            <Button x:Name="CancelProbeButton" Click="CancelProbe_Click" />
                         </StackPanel>
                         <!-- The filter spans the card's inner width, rather than
                              only the column left beside the probe buttons. -->
@@ -359,7 +357,7 @@
                                   ItemInvoked="WindowTreeView_ItemInvoked" Visibility="Collapsed">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid Height="28">
+                                    <Grid MinHeight="28">
                                     <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -561,8 +559,8 @@
                                                 <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="*" />
                                             </Grid.RowDefinitions>
-                                            <Border Grid.Row="0" Margin="0,0,0,4" CornerRadius="4" Padding="0,2"
-                                                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                            <Border Grid.Row="0" Margin="0" CornerRadius="4,4,0,0" Padding="0,2"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                                 <Grid Tag="LogHeaderGrid">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="44" />
@@ -574,7 +572,7 @@
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Tag="LogColNumber" FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="White" TextAlignment="Right" VerticalAlignment="Center"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextAlignment="Right" VerticalAlignment="Center"
                                                                Margin="0,0,8,0" />
                                                     <Border Grid.Column="1" Tag="number" Background="Transparent"
                                                             PointerPressed="LogColumnHeader_PointerPressed"
@@ -582,30 +580,30 @@
                                                             PointerReleased="LogColumnHeader_PointerReleased"
                                                             PointerEntered="LogColumnHeader_PointerEntered"
                                                             PointerExited="LogColumnHeader_PointerExited">
-                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     </Border>
                                                     <TextBlock Tag="LogColTime" Grid.Column="2" FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="White" VerticalAlignment="Center" />
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <Border Grid.Column="3" Tag="time" Background="Transparent"
                                                             PointerPressed="LogColumnHeader_PointerPressed"
                                                             PointerMoved="LogColumnHeader_PointerMoved"
                                                             PointerReleased="LogColumnHeader_PointerReleased"
                                                             PointerEntered="LogColumnHeader_PointerEntered"
                                                             PointerExited="LogColumnHeader_PointerExited">
-                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     </Border>
                                                     <TextBlock Tag="LogColModule" Grid.Column="4" FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="White" VerticalAlignment="Center" />
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <Border Grid.Column="5" Tag="module" Background="Transparent"
                                                             PointerPressed="LogColumnHeader_PointerPressed"
                                                             PointerMoved="LogColumnHeader_PointerMoved"
                                                             PointerReleased="LogColumnHeader_PointerReleased"
                                                             PointerEntered="LogColumnHeader_PointerEntered"
                                                             PointerExited="LogColumnHeader_PointerExited">
-                                                        <Border Width="1" HorizontalAlignment="Center" Background="#66FFFFFF" />
+                                                        <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     </Border>
                                                     <TextBlock Tag="LogColApi" Grid.Column="6" FontSize="12" FontWeight="SemiBold"
-                                                               Foreground="White" VerticalAlignment="Center" />
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                 </Grid>
                                             </Border>
                                             <TreeView Grid.Row="1" Loaded="TraceLogTree_Loaded"
@@ -761,7 +759,7 @@
                             </TabView.TabItemTemplate>
                         </TabView>
                         <TextBlock x:Name="TraceEmptyText" Grid.Row="1"
-                                   Style="{StaticResource EmptyListTextStyle}" MaxWidth="250"
+                                   Style="{StaticResource EmptyListTextStyle}" MaxWidth="400"
                                    TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="Visible" IsHitTestVisible="False" />
@@ -876,29 +874,56 @@
                         </Border>
 
                         <Border x:Name="CallCard" Style="{StaticResource CardStyle}" Visibility="Collapsed">
-                            <StackPanel Spacing="8">
-                                <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" />
+                            <StackPanel Spacing="0">
+                                <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                                <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="4,4,0,0">
+                                    <Grid x:Name="CallParamsHeader" MinHeight="28">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140" />
+                                            <ColumnDefinition Width="1" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="CallParamNameHeader" Grid.Column="0" Margin="8,0"
+                                                   Style="{StaticResource HintStyle}" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" Width="1"
+                                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                        <TextBlock x:Name="CallParamValueHeader" Grid.Column="2" Margin="8,0"
+                                                   Style="{StaticResource HintStyle}" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
-                                          BorderThickness="0" Padding="0" Visibility="Visible">
+                                          BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="Padding" Value="0" />
                                             <Setter Property="Margin" Value="0" />
-                                            <Setter Property="MinHeight" Value="24" />
+                                            <Setter Property="MinHeight" Value="28" />
                                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Background" Value="Transparent" />
                                         </Style>
                                     </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="services:CallParamRow">
-                                            <Grid ColumnSpacing="12" Padding="0,2,0,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
-                                                           Grid.Column="0" VerticalAlignment="Center" />
-                                                <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
-                                                           Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <Grid MinHeight="28">
+                                                <Rectangle Fill="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                                           Visibility="{x:Bind IsAltRow, Mode=OneWay}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="140" />
+                                                        <ColumnDefinition Width="1" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{x:Bind Name}" Style="{StaticResource HintStyle}"
+                                                               Grid.Column="0" Margin="8,0" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1" Width="1"
+                                                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                                    <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
+                                                               Grid.Column="2" Margin="8,0" TextWrapping="Wrap"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>

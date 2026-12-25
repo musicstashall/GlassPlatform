@@ -505,6 +505,31 @@ public sealed partial class MainWindow : Window
         ("gdi32!GdiFlush", ""),
     ];
 
+    // Тот же жёлтый asset, что используется в GlassSettings file dialog.
+    // Сначала читаем файл из каталога unpackaged app, затем используем
+    // ms-appx fallback для packaged-сценария.
+    private static ImageSource? LoadApiFolderIcon()
+    {
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets", "folder.png"));
+            if (File.Exists(path))
+                return new BitmapImage(new Uri($"file:///{path.Replace('\\', '/')}"));
+        }
+        catch
+        {
+            // fallback ниже
+        }
+        try
+        {
+            return new BitmapImage(new Uri("ms-appx:///Assets/folder.png"));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private void BuildApiTree()
     {
         ApiTreePanel.Children.Clear();
@@ -517,6 +542,7 @@ public sealed partial class MainWindow : Window
         var savedMask = StudioProbeApis.Load();
         var probeApiIndex = ProbeApis.Select((p, i) => (p, i))
             .ToDictionary(x => x.p.Api, x => x.i, StringComparer.OrdinalIgnoreCase);
+        var folderIcon = LoadApiFolderIcon();
         foreach (var group in ProbeApis
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
@@ -547,6 +573,14 @@ public sealed partial class MainWindow : Window
             };
             header.Children.Add(groupBox);
             header.Children.Add(state.Chevron);
+            header.Children.Add(new Image
+            {
+                Source = folderIcon,
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
             header.Children.Add(new TextBlock
             {
                 Text = group.Key + ".dll",
@@ -575,7 +609,8 @@ public sealed partial class MainWindow : Window
                     ColumnSpacing = 6,
                     Height = TraceLogRowViewModel.RowHeight,
                     MinHeight = TraceLogRowViewModel.RowHeight,
-                    Margin = new Thickness(14, 0, 0, 0),
+                    // Родительская строка содержит дополнительную колонку иконки папки.
+                    Margin = new Thickness(36, 0, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -2219,9 +2254,9 @@ public sealed partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
-    // Все параметры записи кольца: API, время, HWND, HDC, rect, цвет,
-    // part/state, возвращаемое значение, вызывающий модуль и смещение,
-    // сессия. Нулевые поля (кроме возвращаемого значения) пропускаются.
+    // Параметры записи кольца: API, время, HWND, HDC, rect, цвет,
+    // part/state и return. Нулевые поля (кроме return) пропускаются;
+    // caller, caller offset и сессия в эту таблицу не выводятся.
     private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry, TraceLogTimeAnchor anchor)
     {
         var rows = new List<CallParamRow>
@@ -2241,13 +2276,8 @@ public sealed partial class MainWindow : Window
         if (entry.Part != 0 || entry.State != 0)
             rows.Add(new() { Name = T("Call_Param_PartState"), Value = $"{entry.Part}, {entry.State}" });
         rows.Add(new() { Name = T("Call_Param_Return"), Value = $"0x{entry.ReturnValue:X}" });
-        rows.Add(new() { Name = T("Call_Param_Caller"),
-                         Value = string.IsNullOrEmpty(entry.Caller) ? "—" : entry.Caller });
-        if (entry.CallerOffset != 0)
-            rows.Add(new() { Name = T("Call_Param_CallerOffset"), Value = $"0x{entry.CallerOffset:X}" });
-        rows.Add(new() { Name = T("Call_Session"),
-                         Value = entry.SessionFromCompatDc ? "compatdc"
-                             : entry.SessionFromGetDc ? "getdc" : "paint" });
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].IsAltRow = i % 2 == 1;
         return rows;
     }
 
@@ -2313,7 +2343,6 @@ public sealed partial class MainWindow : Window
             TreeEmptyHintText.Text = T("Tree_EmptyHint");
             ApiTreeEmptyText.Text = T("ApiTree_EmptyHint");
             TraceEmptyText.Text = T("Trace_EmptyInstruction");
-            CancelProbeButton.Content = T("Btn_CancelProbeEsc");
             PathText.Text = T("Tree_PathPlaceholder");
             HoverText.Text = T("Hover_None");
 
@@ -2325,6 +2354,8 @@ public sealed partial class MainWindow : Window
             RefreshTraceLogHeaders();
             RefreshTraceLogLanguage();
             CallTitleText.Text = T("Call_Card_Title");
+            CallParamNameHeader.Text = T("Call_Column_Parameter");
+            CallParamValueHeader.Text = T("Call_Column_Value");
             // Имена параметров таблицы «Параметры API» берутся из
             // BuildCallParamRows при выборе строки (T(...) на лету).
             ElementTitleText.Text = T("Element_Title");
@@ -2726,8 +2757,6 @@ public sealed partial class MainWindow : Window
         if (sender is Border { Child: Border grip })
             grip.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA8, 0xB8));
     }
-
-    private void CancelProbe_Click(object sender, RoutedEventArgs e) => _probe.CancelProbe();
 
     // Резервный выход из захвата: ESC в UI-потоке (если фокус на окне студии),
     // когда глобальный клавиатурный хук не сработал.

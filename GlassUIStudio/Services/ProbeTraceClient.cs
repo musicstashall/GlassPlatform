@@ -90,6 +90,8 @@ public sealed class CallParamRow
 {
     public string Name { get; set; } = "";
     public string Value { get; set; } = "";
+    // Чередование фона таблицы «Параметры API» по видимому порядку строк.
+    public bool IsAltRow { get; set; }
 }
 
 // Одна строка визуального API-дерева. Children — сырая иерархия, а не
