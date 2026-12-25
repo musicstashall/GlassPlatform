@@ -77,6 +77,14 @@ public sealed class PatchSessionClient : IDisposable
         "uxtheme!SetSystemVisualStyle", "user32!SetClassLongPtrW",
         "uxtheme!DrawTextWithGlow", "dui70!PaintBackground", "gdi32!Rectangle",
         "gdi32!GdiDrawStream", "uxtheme!GetThemeColor",
+        "gdi32!SelectObject", "gdi32!DeleteObject", "gdi32!CreateCompatibleBitmap",
+        "gdi32!GetObjectW", "gdi32!GetObjectType", "gdi32!CreateRectRgn",
+        "gdi32!GetClipRgn", "gdi32!SelectClipRgn", "gdi32!ExtSelectClipRgn",
+        "gdi32!IntersectClipRect", "gdi32!ExcludeClipRect", "gdi32!GetRandomRgn",
+        "gdi32!OffsetRgn", "gdi32!GetLayout", "gdi32!GetBoundsRect",
+        "gdi32!SetBoundsRect", "gdi32!SetBkMode", "gdi32!SetTextColor",
+        "gdi32!GetTextMetricsW", "gdi32!MoveToEx", "gdi32!SetTextAlign",
+        "gdi32!GetDeviceCaps", "gdi32!GdiFlush",
     };
 
     // Имя API («user32!FillRect») -> id записи кольца (индекс в TraceApiNames).
@@ -367,9 +375,11 @@ public sealed class PatchSessionClient : IDisposable
                 ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
                 callerBase,
                 (uint)ReadInt32At(IntPtr.Add(entry, 60)),
-                (reserved1 >> 4) & 0x0FFFFFFFu, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0, (reserved1 & 4) != 0,
+                (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0, (reserved1 & 4) != 0,
                 ReadInt64At(IntPtr.Add(entry, 8)), ReadInt64At(IntPtr.Add(entry, 16)),
-                ReadInt64At(IntPtr.Add(entry, 72)), ReadInt64At(IntPtr.Add(entry, 80))));
+                ReadInt64At(IntPtr.Add(entry, 72)), ReadInt64At(IntPtr.Add(entry, 80)),
+                (int)((reserved1 >> 28) & 0x0F), (reserved1 & 8) != 0,
+                (uint)ReadInt32At(IntPtr.Add(entry, 4))));
         }
         // Стабильная сортировка по Tick64 (OrderBy, не List.Sort):
         // порядок записи кольца должен уже быть хронологическим, но при

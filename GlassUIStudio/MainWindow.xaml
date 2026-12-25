@@ -494,6 +494,7 @@
                                     <Grid Height="28">
                                         <Rectangle Visibility="{x:Bind IsAltRow}"
                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                        <Rectangle Fill="{x:Bind RowBackground}" />
                                         <Grid ColumnSpacing="0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="{x:Bind NumberWidth, Mode=OneWay}" />

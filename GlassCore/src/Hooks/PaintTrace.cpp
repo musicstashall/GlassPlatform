@@ -251,7 +251,7 @@ namespace GlassCore::PaintTrace
                                    ? 1u
                                    : 0u) |
                               ((g_sessionFromGetDc & 1u) << 1) |
-                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
+                              ((g_sessionSeq & 0x00FFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             DbgInc(kGlassPatchTraceDbgRecorded);
             g_inRecord = false;

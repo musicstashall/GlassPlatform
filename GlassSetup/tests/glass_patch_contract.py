@@ -423,6 +423,18 @@ assert "TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize" in session_c
 assert "SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4" in session_cs
 assert "ReadInt64At(IntPtr.Add(entry, 72))" in session_cs
 assert "ReadInt64At(IntPtr.Add(entry, 80))" in session_cs
+# ApiProbe depth/thread metadata uses reserved1 without changing the 88-byte
+# entry. SelectObject and the other added GDI APIs must have matching IDs in
+# both the native enum and the Studio name table.
+assert "kGlassPatchTraceDepthFlag" in session_h
+assert "kGlassPatchTraceDepthShift = 28" in session_h
+assert "GlassPatchTraceSelectObject" in session_h and "GlassPatchTraceSelectObject" in _probe_src
+assert '"gdi32!SelectObject"' in session_cs
+assert "(reserved1 >> 28)" in session_cs
+assert "ReadInt32At(IntPtr.Add(entry, 4))" in session_cs
+for _api in ["SelectObject", "DeleteObject", "CreateRectRgn", "GetClipRgn", "SetTextColor"]:
+    assert f"GlassPatchTrace{_api}" in _probe_src, _api
+    assert f"gdi32!{_api}" in session_cs, _api
 
 # Этапы 1+2 нового промпта: диагностика причин пустой трассы + caller offset/session.
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")

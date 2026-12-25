@@ -2,8 +2,8 @@
 
 #include <windows.h>
 
-// ApiProbe (этап 5, D7): зонд в GlassCore. Detours на всех 41 слотах
-// бывшей галереи DebugDetourHooks (паритет; галерея удалена в этапе 8)
+// ApiProbe (этап 5, D7): зонд в GlassCore. Detours на API галереи
+// DebugDetourHooks и дополнительные GDI-вызовы (галерея удалена в этапе 8)
 // + собственные детуры-отслеживатели сессий
 // (BeginPaint/EndPaint/GetDC/GetDCEx/ReleaseDC/CreateCompatibleDC/
 // DeleteDC, thread_local стек). Запись — в кольцо GlassPatchSession.

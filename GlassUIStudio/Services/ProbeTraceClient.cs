@@ -22,17 +22,29 @@ public sealed record TraceRawEntry(
     uint Color, int Part, int State,
     long CallerModuleBase, uint CallerOffset,
     uint SessionId, bool HandledByPlatform, string Caller = "", bool SessionFromGetDc = false, bool SessionFromCompatDc = false,
-    long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0);
+    long Hwnd = 0, long Tick64 = 0, long Hdc = 0, long ReturnValue = 0,
+    int CallDepth = 0, bool HasCallDepth = false, uint ThreadId = 0);
 
-// Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии,
-// его вызовы и закрыватель (последний ребёнок открывателя). Клик —
-// подробности в «Выбранном вызове», двойной клик — диалог хука.
+public enum TraceSessionKind
+{
+    None,
+    GetDc,
+    CompatDc,
+}
+
+// Узел дерева лога вызовов (центр, нижняя карточка): открыватель сессии
+// и его вызовы; закрыватель — визуальный сосед открывателя на том же уровне.
+// Клик — подробности в «Выбранном вызове», двойной клик — диалог хука.
 public sealed class TraceLogNode
 {
     public TraceRawEntry Entry { get; set; } = null!;
     public List<TraceLogNode> Children { get; } = [];
     public bool Expanded { get; set; } = true;
     public bool IsCloser { get; set; }
+    public int RawIndex { get; set; }
+    public TraceSessionKind SessionKind { get; set; }
+    public TraceLogNode? SessionOpener { get; set; }
+    public TraceLogNode? SessionCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
 }
 
@@ -59,8 +71,15 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public bool IsNotCloser => !Node.IsCloser;
     public bool HasChildren => Node.HasChildren;
     public bool IsExpanded => Node.Expanded;
-    public bool ShowExpander => Node.HasChildren;
+    public bool ShowExpander => Node.HasChildren || Node.SessionCloser is not null;
     public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
+    public TraceSessionKind SessionKind { get; set; }
+    public SolidColorBrush RowBackground => SessionKind switch
+    {
+        TraceSessionKind.GetDc => new SolidColorBrush(Windows.UI.Color.FromArgb(42, 45, 110, 190)),
+        TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(42, 190, 150, 40)),
+        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+    };
     // Линии связи: одна ячейка на каждый уровень от корня до этого узла
     // (последняя — собственный уровень: elbow + вертикаль сверху/снизу).
     // Корневые строки — пустой список.

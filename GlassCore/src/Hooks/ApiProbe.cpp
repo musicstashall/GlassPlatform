@@ -12,8 +12,8 @@
 
 #include <DebugLog.h>
 
-// ApiProbe (этап 5, D7): зонд в GlassCore. Detours на всех 41 слотах
-// бывшей галереи DebugDetourHooks (паритет) + собственные
+// ApiProbe (этап 5, D7): зонд в GlassCore. Detours на API бывшей галереи
+// DebugDetourHooks и дополнительных GDI-вызовов + собственные
 // детуры-отслеживатели сессий (BeginPaint/EndPaint/GetDC/GetDCEx/
 // ReleaseDC/CreateCompatibleDC/DeleteDC). Запись — в кольцо
 // GlassPatchSession
@@ -61,10 +61,22 @@ namespace GlassCore::ApiProbe
         // поток, ещё исполняющий код детура, упадёт в размапленный
         // GlassCore.dll (execute fault в unloaded GlassCore.dll).
         volatile LONG g_inDetour = 0;
+        // Глубина детуров именно этого потока. Record вызывается после
+        // оригинального API, поэтому вложенные вызовы записываются раньше
+        // родителя; Studio восстанавливает дерево по этой глубине.
+        thread_local DWORD g_traceCallDepth = 0;
         struct DetourGuard
         {
-            DetourGuard() noexcept { InterlockedIncrement(&g_inDetour); }
-            ~DetourGuard() noexcept { InterlockedDecrement(&g_inDetour); }
+            DetourGuard() noexcept
+            {
+                InterlockedIncrement(&g_inDetour);
+                ++g_traceCallDepth;
+            }
+            ~DetourGuard() noexcept
+            {
+                --g_traceCallDepth;
+                InterlockedDecrement(&g_inDetour);
+            }
         };
         HMODULE g_selfModule = nullptr; // GlassCore.dll: вызовы из движка не записываем
 
@@ -160,6 +172,11 @@ namespace GlassCore::ApiProbe
         HDC BaseSessionDc() noexcept
         {
             return g_stackCount > 0 ? g_stack[0].hdc : nullptr;
+        }
+
+        HDC TopSessionDc() noexcept
+        {
+            return g_stackCount > 0 ? g_stack[g_stackCount - 1].hdc : nullptr;
         }
 
         [[nodiscard]] bool RecordingNow() noexcept
@@ -275,12 +292,16 @@ namespace GlassCore::ApiProbe
             entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = returnValue;
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
-            // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC);
-            // bits 4..27 — номер сессии.
+            // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC); bit3 —
+            // присутствует глубина; bits 4..27 — номер сессии; bits 28..31 —
+            // глубина детура. Глубина локальна для потока и не меняет layout.
+            const DWORD callDepth = g_traceCallDepth > 0 ? g_traceCallDepth - 1 : 0;
             entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::GetDC ? 2u : 0u) |
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
-                              ((g_sessionSeq & 0x0FFFFFFFu) << 4);
+                              kGlassPatchTraceDepthFlag |
+                              ((g_sessionSeq & 0x00FFFFFFu) << 4) |
+                              ((callDepth & kGlassPatchTraceDepthMask) << kGlassPatchTraceDepthShift);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
             DbgInc(kGlassPatchTraceDbgRecorded);
             g_inRecord = false;
@@ -388,6 +409,32 @@ namespace GlassCore::ApiProbe
         using GdiDrawStream_fn = BOOL(WINAPI*)(HDC, ULONG, void*);
         GdiDrawStream_fn g_origGdiDrawStream = nullptr;
         decltype(&::GetThemeColor) g_origGetThemeColor = ::GetThemeColor;
+
+        // Objects / regions / DC state. These are probe-only pass-through
+        // detours: they never change object selection or DC state themselves.
+        decltype(&::SelectObject) g_origSelectObject = ::SelectObject;
+        decltype(&::DeleteObject) g_origDeleteObject = ::DeleteObject;
+        decltype(&::CreateCompatibleBitmap) g_origCreateCompatibleBitmap = ::CreateCompatibleBitmap;
+        decltype(&::GetObjectW) g_origGetObjectW = ::GetObjectW;
+        decltype(&::GetObjectType) g_origGetObjectType = ::GetObjectType;
+        decltype(&::CreateRectRgn) g_origCreateRectRgn = ::CreateRectRgn;
+        decltype(&::GetClipRgn) g_origGetClipRgn = ::GetClipRgn;
+        decltype(&::SelectClipRgn) g_origSelectClipRgn = ::SelectClipRgn;
+        decltype(&::ExtSelectClipRgn) g_origExtSelectClipRgn = ::ExtSelectClipRgn;
+        decltype(&::IntersectClipRect) g_origIntersectClipRect = ::IntersectClipRect;
+        decltype(&::ExcludeClipRect) g_origExcludeClipRect = ::ExcludeClipRect;
+        decltype(&::GetRandomRgn) g_origGetRandomRgn = ::GetRandomRgn;
+        decltype(&::OffsetRgn) g_origOffsetRgn = ::OffsetRgn;
+        decltype(&::GetLayout) g_origGetLayout = ::GetLayout;
+        decltype(&::GetBoundsRect) g_origGetBoundsRect = ::GetBoundsRect;
+        decltype(&::SetBoundsRect) g_origSetBoundsRect = ::SetBoundsRect;
+        decltype(&::SetBkMode) g_origSetBkMode = ::SetBkMode;
+        decltype(&::SetTextColor) g_origSetTextColor = ::SetTextColor;
+        decltype(&::GetTextMetricsW) g_origGetTextMetricsW = ::GetTextMetricsW;
+        decltype(&::MoveToEx) g_origMoveToEx = ::MoveToEx;
+        decltype(&::SetTextAlign) g_origSetTextAlign = ::SetTextAlign;
+        decltype(&::GetDeviceCaps) g_origGetDeviceCaps = ::GetDeviceCaps;
+        decltype(&::GdiFlush) g_origGdiFlush = ::GdiFlush;
 
         // Ordinal-only (не импортируются линкером): резолв в Start().
         using DrawTextWithGlow_t = HRESULT(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT,
@@ -649,8 +696,10 @@ namespace GlassCore::ApiProbe
                                       const RECT* r2, const RECT* r3, const RECT* r4)
         {
             DetourGuard _detourGuard;
-            RecordForDc(GlassPatchTracePaintBackground, hdc, _ReturnAddress(), r1);
             g_origDuiPaintBackground(pThis, hdc, pValue, r1, r2, r3, r4);
+            // Как и остальные детуры, записываем после оригинала: вложенные
+            // вызовы тогда идут в кольцо до родителя (post-order).
+            RecordForDc(GlassPatchTracePaintBackground, hdc, _ReturnAddress(), r1);
         }
 
         // ── GDI / заливки ──────────────────────────────────────────────────
@@ -817,6 +866,242 @@ namespace GlassCore::ApiProbe
                 Record(GlassPatchTraceGetThemeColor, host, nullptr,
                        SUCCEEDED(result) && pColor ? *pColor : 0, iPartId, iStateId,
                        _ReturnAddress(), BaseSessionDc(), ReturnValueOf(result));
+            return result;
+        }
+
+        // ── Объекты, регионы и состояние DC ────────────────────────────────
+        LONG ObjectTag(const void* object) noexcept
+        {
+            // В 88-байтовой записи нет второго 64-битного поля. Младшие 32
+            // бита дескриптора достаточно для диагностики; возврат API остаётся
+            // полным 64-битным значением в returnValue.
+            return static_cast<LONG>(reinterpret_cast<UINT_PTR>(object));
+        }
+
+        void RecordForObject(DWORD apiId, void* returnAddress,
+                             const RECT* rect, LONG part, LONG state,
+                             UINT64 returnValue) noexcept
+        {
+            if (HWND host = TopSessionHwnd())
+                Record(apiId, host, rect, 0, part, state, returnAddress,
+                       TopSessionDc(), returnValue);
+            else
+                DbgInc(kGlassPatchTraceDbgNoDcOwner);
+        }
+
+        HGDIOBJ WINAPI Probe_SelectObject(HDC hdc, HGDIOBJ object)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSelectObject(hdc, object);
+            RecordForDc(GlassPatchTraceSelectObject, hdc, _ReturnAddress(), nullptr,
+                        0, ObjectTag(object), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        BOOL WINAPI Probe_DeleteObject(HGDIOBJ object)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origDeleteObject(object);
+            RecordForObject(GlassPatchTraceDeleteObject, _ReturnAddress(),
+                            nullptr, ObjectTag(object), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        HBITMAP WINAPI Probe_CreateCompatibleBitmap(HDC hdc, int width, int height)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origCreateCompatibleBitmap(hdc, width, height);
+            RECT rect{ 0, 0, width, height };
+            RecordForDc(GlassPatchTraceCreateCompatibleBitmap, hdc, _ReturnAddress(),
+                        &rect, 0, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_GetObjectW(HGDIOBJ object, int bufferSize, LPVOID buffer)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetObjectW(object, bufferSize, buffer);
+            RecordForObject(GlassPatchTraceGetObjectW, _ReturnAddress(),
+                            nullptr, ObjectTag(object), bufferSize, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_GetObjectType(HGDIOBJ object)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetObjectType(object);
+            RecordForObject(GlassPatchTraceGetObjectType, _ReturnAddress(),
+                            nullptr, ObjectTag(object), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        HRGN WINAPI Probe_CreateRectRgn(int left, int top, int right, int bottom)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origCreateRectRgn(left, top, right, bottom);
+            RECT rect{ left, top, right, bottom };
+            RecordForObject(GlassPatchTraceCreateRectRgn, _ReturnAddress(),
+                            &rect, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_GetClipRgn(HDC hdc, HRGN region)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetClipRgn(hdc, region);
+            RecordForDc(GlassPatchTraceGetClipRgn, hdc, _ReturnAddress(), nullptr,
+                        0, ObjectTag(region), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_SelectClipRgn(HDC hdc, HRGN region)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSelectClipRgn(hdc, region);
+            RecordForDc(GlassPatchTraceSelectClipRgn, hdc, _ReturnAddress(), nullptr,
+                        0, ObjectTag(region), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_ExtSelectClipRgn(HDC hdc, HRGN region, int mode)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origExtSelectClipRgn(hdc, region, mode);
+            RecordForDc(GlassPatchTraceExtSelectClipRgn, hdc, _ReturnAddress(), nullptr,
+                        0, ObjectTag(region), mode, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_IntersectClipRect(HDC hdc, int left, int top, int right, int bottom)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origIntersectClipRect(hdc, left, top, right, bottom);
+            RECT rect{ left, top, right, bottom };
+            RecordForDc(GlassPatchTraceIntersectClipRect, hdc, _ReturnAddress(),
+                        &rect, 0, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_ExcludeClipRect(HDC hdc, int left, int top, int right, int bottom)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origExcludeClipRect(hdc, left, top, right, bottom);
+            RECT rect{ left, top, right, bottom };
+            RecordForDc(GlassPatchTraceExcludeClipRect, hdc, _ReturnAddress(),
+                        &rect, 0, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_GetRandomRgn(HDC hdc, HRGN region, int count)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetRandomRgn(hdc, region, count);
+            RecordForDc(GlassPatchTraceGetRandomRgn, hdc, _ReturnAddress(), nullptr,
+                        0, ObjectTag(region), count, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_OffsetRgn(HRGN region, int x, int y)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origOffsetRgn(region, x, y);
+            RECT rect{ x, y, x, y };
+            RecordForObject(GlassPatchTraceOffsetRgn, _ReturnAddress(),
+                            &rect, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        DWORD WINAPI Probe_GetLayout(HDC hdc)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetLayout(hdc);
+            RecordForDc(GlassPatchTraceGetLayout, hdc, _ReturnAddress(), nullptr,
+                        0, static_cast<LONG>(result), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        UINT WINAPI Probe_GetBoundsRect(HDC hdc, LPRECT rect, UINT flags)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetBoundsRect(hdc, rect, flags);
+            RecordForDc(GlassPatchTraceGetBoundsRect, hdc, _ReturnAddress(), rect,
+                        0, static_cast<LONG>(flags), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        UINT WINAPI Probe_SetBoundsRect(HDC hdc, const RECT* rect, UINT flags)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSetBoundsRect(hdc, rect, flags);
+            RecordForDc(GlassPatchTraceSetBoundsRect, hdc, _ReturnAddress(), rect,
+                        0, static_cast<LONG>(flags), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_SetBkMode(HDC hdc, int mode)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSetBkMode(hdc, mode);
+            RecordForDc(GlassPatchTraceSetBkMode, hdc, _ReturnAddress(), nullptr,
+                        0, mode, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        COLORREF WINAPI Probe_SetTextColor(HDC hdc, COLORREF color)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSetTextColor(hdc, color);
+            RecordForDc(GlassPatchTraceSetTextColor, hdc, _ReturnAddress(), nullptr,
+                        color, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        BOOL WINAPI Probe_GetTextMetricsW(HDC hdc, LPTEXTMETRICW metrics)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetTextMetricsW(hdc, metrics);
+            RecordForDc(GlassPatchTraceGetTextMetricsW, hdc, _ReturnAddress(), nullptr,
+                        0, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        BOOL WINAPI Probe_MoveToEx(HDC hdc, int x, int y, LPPOINT point)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origMoveToEx(hdc, x, y, point);
+            RECT rect{ x, y, x, y };
+            RecordForDc(GlassPatchTraceMoveToEx, hdc, _ReturnAddress(),
+                        &rect, 0, 0, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        UINT WINAPI Probe_SetTextAlign(HDC hdc, UINT mode)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origSetTextAlign(hdc, mode);
+            RecordForDc(GlassPatchTraceSetTextAlign, hdc, _ReturnAddress(), nullptr,
+                        0, static_cast<LONG>(mode), 0, ReturnValueOf(result));
+            return result;
+        }
+
+        int WINAPI Probe_GetDeviceCaps(HDC hdc, int index)
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGetDeviceCaps(hdc, index);
+            RecordForDc(GlassPatchTraceGetDeviceCaps, hdc, _ReturnAddress(), nullptr,
+                        0, index, 0, ReturnValueOf(result));
+            return result;
+        }
+
+        BOOL WINAPI Probe_GdiFlush()
+        {
+            DetourGuard _detourGuard;
+            auto result = g_origGdiFlush();
+            if (HWND host = TopSessionHwnd())
+                Record(GlassPatchTraceGdiFlush, host, nullptr, 0, 0, 0, _ReturnAddress(),
+                       TopSessionDc(), ReturnValueOf(result));
+            else
+                DbgInc(kGlassPatchTraceDbgNoDcOwner);
             return result;
         }
 
@@ -1068,6 +1353,29 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceGradientFill)) ok = AttachOne(g_origGradientFill, Probe_GradientFill) && ok;
             if (g_origGdiDrawStream && ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = AttachOne(g_origGdiDrawStream, Probe_GdiDrawStream) && ok;
             if (ApiEnabled(GlassPatchTraceGetThemeColor)) ok = AttachOne(g_origGetThemeColor, Probe_GetThemeColor) && ok;
+            if (ApiEnabled(GlassPatchTraceSelectObject)) ok = AttachOne(g_origSelectObject, Probe_SelectObject) && ok;
+            if (ApiEnabled(GlassPatchTraceDeleteObject)) ok = AttachOne(g_origDeleteObject, Probe_DeleteObject) && ok;
+            if (ApiEnabled(GlassPatchTraceCreateCompatibleBitmap)) ok = AttachOne(g_origCreateCompatibleBitmap, Probe_CreateCompatibleBitmap) && ok;
+            if (ApiEnabled(GlassPatchTraceGetObjectW)) ok = AttachOne(g_origGetObjectW, Probe_GetObjectW) && ok;
+            if (ApiEnabled(GlassPatchTraceGetObjectType)) ok = AttachOne(g_origGetObjectType, Probe_GetObjectType) && ok;
+            if (ApiEnabled(GlassPatchTraceCreateRectRgn)) ok = AttachOne(g_origCreateRectRgn, Probe_CreateRectRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceGetClipRgn)) ok = AttachOne(g_origGetClipRgn, Probe_GetClipRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceSelectClipRgn)) ok = AttachOne(g_origSelectClipRgn, Probe_SelectClipRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceExtSelectClipRgn)) ok = AttachOne(g_origExtSelectClipRgn, Probe_ExtSelectClipRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceIntersectClipRect)) ok = AttachOne(g_origIntersectClipRect, Probe_IntersectClipRect) && ok;
+            if (ApiEnabled(GlassPatchTraceExcludeClipRect)) ok = AttachOne(g_origExcludeClipRect, Probe_ExcludeClipRect) && ok;
+            if (ApiEnabled(GlassPatchTraceGetRandomRgn)) ok = AttachOne(g_origGetRandomRgn, Probe_GetRandomRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceOffsetRgn)) ok = AttachOne(g_origOffsetRgn, Probe_OffsetRgn) && ok;
+            if (ApiEnabled(GlassPatchTraceGetLayout)) ok = AttachOne(g_origGetLayout, Probe_GetLayout) && ok;
+            if (ApiEnabled(GlassPatchTraceGetBoundsRect)) ok = AttachOne(g_origGetBoundsRect, Probe_GetBoundsRect) && ok;
+            if (ApiEnabled(GlassPatchTraceSetBoundsRect)) ok = AttachOne(g_origSetBoundsRect, Probe_SetBoundsRect) && ok;
+            if (ApiEnabled(GlassPatchTraceSetBkMode)) ok = AttachOne(g_origSetBkMode, Probe_SetBkMode) && ok;
+            if (ApiEnabled(GlassPatchTraceSetTextColor)) ok = AttachOne(g_origSetTextColor, Probe_SetTextColor) && ok;
+            if (ApiEnabled(GlassPatchTraceGetTextMetricsW)) ok = AttachOne(g_origGetTextMetricsW, Probe_GetTextMetricsW) && ok;
+            if (ApiEnabled(GlassPatchTraceMoveToEx)) ok = AttachOne(g_origMoveToEx, Probe_MoveToEx) && ok;
+            if (ApiEnabled(GlassPatchTraceSetTextAlign)) ok = AttachOne(g_origSetTextAlign, Probe_SetTextAlign) && ok;
+            if (ApiEnabled(GlassPatchTraceGetDeviceCaps)) ok = AttachOne(g_origGetDeviceCaps, Probe_GetDeviceCaps) && ok;
+            if (ApiEnabled(GlassPatchTraceGdiFlush)) ok = AttachOne(g_origGdiFlush, Probe_GdiFlush) && ok;
             if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = AttachOne(g_origAnimateWindow, Probe_AnimateWindow) && ok;
             if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = AttachOne(g_origSetClassLongPtrW, Probe_SetClassLongPtrW) && ok;
             if (ApiEnabled(GlassPatchTraceDwmExtendFrameIntoClientArea)) ok = AttachOne(g_origDwmExtendFrameIntoClientArea, Probe_DwmExtendFrameIntoClientArea) && ok;
@@ -1142,6 +1450,29 @@ namespace GlassCore::ApiProbe
             if (ApiEnabled(GlassPatchTraceGradientFill)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGradientFill), reinterpret_cast<PVOID>(Probe_GradientFill)) == NO_ERROR && ok;
             if (g_origGdiDrawStream && ApiEnabled(GlassPatchTraceGdiDrawStream)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGdiDrawStream), reinterpret_cast<PVOID>(Probe_GdiDrawStream)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceGetThemeColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetThemeColor), reinterpret_cast<PVOID>(Probe_GetThemeColor)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSelectObject)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSelectObject), reinterpret_cast<PVOID>(Probe_SelectObject)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceDeleteObject)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDeleteObject), reinterpret_cast<PVOID>(Probe_DeleteObject)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceCreateCompatibleBitmap)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateCompatibleBitmap), reinterpret_cast<PVOID>(Probe_CreateCompatibleBitmap)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetObjectW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetObjectW), reinterpret_cast<PVOID>(Probe_GetObjectW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetObjectType)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetObjectType), reinterpret_cast<PVOID>(Probe_GetObjectType)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceCreateRectRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origCreateRectRgn), reinterpret_cast<PVOID>(Probe_CreateRectRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetClipRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetClipRgn), reinterpret_cast<PVOID>(Probe_GetClipRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSelectClipRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSelectClipRgn), reinterpret_cast<PVOID>(Probe_SelectClipRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceExtSelectClipRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExtSelectClipRgn), reinterpret_cast<PVOID>(Probe_ExtSelectClipRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceIntersectClipRect)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origIntersectClipRect), reinterpret_cast<PVOID>(Probe_IntersectClipRect)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceExcludeClipRect)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origExcludeClipRect), reinterpret_cast<PVOID>(Probe_ExcludeClipRect)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetRandomRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetRandomRgn), reinterpret_cast<PVOID>(Probe_GetRandomRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceOffsetRgn)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origOffsetRgn), reinterpret_cast<PVOID>(Probe_OffsetRgn)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetLayout)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetLayout), reinterpret_cast<PVOID>(Probe_GetLayout)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetBoundsRect)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetBoundsRect), reinterpret_cast<PVOID>(Probe_GetBoundsRect)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetBoundsRect)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBoundsRect), reinterpret_cast<PVOID>(Probe_SetBoundsRect)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetBkMode)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetBkMode), reinterpret_cast<PVOID>(Probe_SetBkMode)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetTextColor)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetTextColor), reinterpret_cast<PVOID>(Probe_SetTextColor)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetTextMetricsW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetTextMetricsW), reinterpret_cast<PVOID>(Probe_GetTextMetricsW)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceMoveToEx)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origMoveToEx), reinterpret_cast<PVOID>(Probe_MoveToEx)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceSetTextAlign)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetTextAlign), reinterpret_cast<PVOID>(Probe_SetTextAlign)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGetDeviceCaps)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGetDeviceCaps), reinterpret_cast<PVOID>(Probe_GetDeviceCaps)) == NO_ERROR && ok;
+            if (ApiEnabled(GlassPatchTraceGdiFlush)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origGdiFlush), reinterpret_cast<PVOID>(Probe_GdiFlush)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceAnimateWindow)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origAnimateWindow), reinterpret_cast<PVOID>(Probe_AnimateWindow)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceSetClassLongPtrW)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetClassLongPtrW), reinterpret_cast<PVOID>(Probe_SetClassLongPtrW)) == NO_ERROR && ok;
             if (ApiEnabled(GlassPatchTraceDwmExtendFrameIntoClientArea)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDwmExtendFrameIntoClientArea), reinterpret_cast<PVOID>(Probe_DwmExtendFrameIntoClientArea)) == NO_ERROR && ok;
@@ -1237,7 +1568,7 @@ namespace GlassCore::ApiProbe
             InterlockedExchange(&g_installed, 0);
             return false;
         }
-        DebugLog(DBG_IMPORTANT, L"[GlassCore][ApiProbe] installed (41 slots + sessions)");
+        DebugLog(DBG_IMPORTANT, L"[GlassCore][ApiProbe] installed (probe detours + sessions)");
         return true;
     }
 

@@ -474,6 +474,29 @@ public sealed partial class MainWindow : Window
         ("dwmapi!DwmSetWindowAttribute", ""),
         ("msimg32!GradientFill", "paint"),
         ("dui70!PaintBackground", "paint"),
+        ("gdi32!SelectObject", "paint"),
+        ("gdi32!DeleteObject", ""),
+        ("gdi32!CreateCompatibleBitmap", "paint"),
+        ("gdi32!GetObjectW", ""),
+        ("gdi32!GetObjectType", ""),
+        ("gdi32!CreateRectRgn", "paint"),
+        ("gdi32!GetClipRgn", "paint"),
+        ("gdi32!SelectClipRgn", "paint"),
+        ("gdi32!ExtSelectClipRgn", "paint"),
+        ("gdi32!IntersectClipRect", "paint"),
+        ("gdi32!ExcludeClipRect", "paint"),
+        ("gdi32!GetRandomRgn", "paint"),
+        ("gdi32!OffsetRgn", "paint"),
+        ("gdi32!GetLayout", "paint"),
+        ("gdi32!GetBoundsRect", "paint"),
+        ("gdi32!SetBoundsRect", "paint"),
+        ("gdi32!SetBkMode", "paint"),
+        ("gdi32!SetTextColor", "paint"),
+        ("gdi32!GetTextMetricsW", "paint"),
+        ("gdi32!MoveToEx", "paint"),
+        ("gdi32!SetTextAlign", "paint"),
+        ("gdi32!GetDeviceCaps", "paint"),
+        ("gdi32!GdiFlush", ""),
     ];
 
     private void BuildApiTree()
@@ -708,58 +731,248 @@ public sealed partial class MainWindow : Window
     private static bool IsTraceSessionCloser(string api) =>
         api is "user32!EndPaint" or "user32!ReleaseDC" or "gdi32!DeleteDC";
 
-    // Дерево лога собирается в процессе студии по одноименному DC
-    // (запись кольца несёт HDC вызова; в GlassCore никакой структуры
-    // не строим): открыватель регистрирует сессию по своему DC,
-    // внутренние вызовы идут под сессию с тем же DC, закрыватель —
-    // последний ребёнок открывателя, чтобы пара сворачивалась вместе.
-    // Вызовы без DC (GetSysColorBrush и т.п.) — в контекст последней
-    // открытой сессии; без DC в записи (PaintTrace) — плоский список.
+    private sealed class TraceSessionBuildContext
+    {
+        public int Id { get; init; }
+        public int OpenerIndex { get; init; }
+        public int CloserIndex { get; set; } = -1;
+        public long Hdc { get; init; }
+        public uint ThreadId { get; init; }
+        public TraceSessionKind Kind { get; init; }
+        public TraceSessionBuildContext? Parent { get; init; }
+    }
+
+    private static TraceSessionKind TraceSessionKindForApi(string api) =>
+        api is "user32!GetDC" or "user32!GetDCEx" or "user32!ReleaseDC" ? TraceSessionKind.GetDc :
+        api is "gdi32!CreateCompatibleDC" or "gdi32!DeleteDC" ? TraceSessionKind.CompatDc :
+        TraceSessionKind.None;
+
+    // Сырые записи ApiProbe содержат глубину вложенного детура (post-order:
+    // дочерний вызов записывается раньше родителя). Сначала восстанавливаем
+    // API-дерево отдельно для каждого потока, затем применяем сессии по DC.
+    // Закрыватель сессии получает того же родителя, что и открыватель: их
+    // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
         _traceLogRoots = [];
-        var sessionByDc = new Dictionary<long, TraceLogNode>();
-        var openSessions = new List<TraceLogNode>(); // порядок открытия
-        foreach (var entry in raw)
+        var count = raw.Count;
+        if (count == 0)
         {
-            var node = new TraceLogNode { Entry = entry };
+            RebuildTraceLogRows();
+            return;
+        }
+
+        var contexts = new int[count];
+        var ownSessions = new int[count];
+        var openers = new bool[count];
+        var closers = new bool[count];
+        var openerForCloser = new int[count];
+        Array.Fill(contexts, -1);
+        Array.Fill(ownSessions, -1);
+        Array.Fill(openerForCloser, -1);
+
+        var sessions = new List<TraceSessionBuildContext>();
+        var activeByDc = new Dictionary<long, TraceSessionBuildContext>();
+        var activeByThread = new Dictionary<uint, List<TraceSessionBuildContext>>();
+
+        List<TraceSessionBuildContext> ActiveList(uint threadId)
+        {
+            if (!activeByThread.TryGetValue(threadId, out var list))
+            {
+                list = [];
+                activeByThread[threadId] = list;
+            }
+            return list;
+        }
+
+        void RemoveSession(TraceSessionBuildContext session)
+        {
+            if (activeByDc.TryGetValue(session.Hdc, out var current) && ReferenceEquals(current, session))
+                activeByDc.Remove(session.Hdc);
+            if (!activeByThread.TryGetValue(session.ThreadId, out var list))
+                return;
+            var index = list.IndexOf(session);
+            if (index < 0)
+                return;
+            // Если закрывается внешняя сессия, ее незакрытые потомки тоже
+            // больше не должны перехватывать последующие вызовы.
+            for (var i = list.Count - 1; i >= index; --i)
+            {
+                if (activeByDc.TryGetValue(list[i].Hdc, out var current) && ReferenceEquals(current, list[i]))
+                    activeByDc.Remove(list[i].Hdc);
+                list.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < count; ++i)
+        {
+            var entry = raw[i];
+            var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
-                // DC уже занят сессией: её закрыватель (DeleteDC и т.п.)
-                // в кольцо не попал — вытесняем stale-сессию, иначе все
-                // последующие открыватели уходили бы под неё.
-                if (sessionByDc.TryGetValue(entry.Hdc, out var stale))
+                if (activeByDc.TryGetValue(entry.Hdc, out var stale))
+                    RemoveSession(stale);
+                var parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
+                var session = new TraceSessionBuildContext
                 {
-                    sessionByDc.Remove(entry.Hdc);
-                    openSessions.Remove(stale);
-                }
-                var parent = openSessions.Count > 0 ? openSessions[^1] : null;
-                (parent?.Children ?? _traceLogRoots).Add(node);
-                sessionByDc[entry.Hdc] = node;
-                openSessions.Add(node);
+                    Id = sessions.Count,
+                    OpenerIndex = i,
+                    Hdc = entry.Hdc,
+                    ThreadId = entry.ThreadId,
+                    Kind = TraceSessionKindForApi(entry.Api),
+                    Parent = parent,
+                };
+                sessions.Add(session);
+                activeByDc[entry.Hdc] = session;
+                threadSessions.Add(session);
+                openers[i] = true;
+                ownSessions[i] = session.Id;
+                contexts[i] = parent?.Id ?? -1;
             }
             else if (IsTraceSessionCloser(entry.Api) && entry.Hdc != 0 &&
-                     sessionByDc.TryGetValue(entry.Hdc, out var session))
+                     activeByDc.TryGetValue(entry.Hdc, out var session))
             {
-                node.IsCloser = true;
-                session.Children.Add(node);
-                sessionByDc.Remove(entry.Hdc);
-                openSessions.Remove(session);
-            }
-            else if (entry.Hdc != 0 && sessionByDc.TryGetValue(entry.Hdc, out var dcSession))
-            {
-                dcSession.Children.Add(node);
-            }
-            else if (openSessions.Count > 0)
-            {
-                // Вызов без DC: к самой внешней открытой сессии
-                // (BeginPaint/GetDC), а не к вложенному CreateCompatibleDC.
-                openSessions[0].Children.Add(node);
+                closers[i] = true;
+                openerForCloser[i] = session.OpenerIndex;
+                session.CloserIndex = i;
+                ownSessions[i] = session.Id;
+                contexts[i] = session.Parent?.Id ?? -1;
+                RemoveSession(session);
             }
             else
             {
-                _traceLogRoots.Add(node);
+                TraceSessionBuildContext? session = null;
+                if (entry.Hdc != 0 && activeByDc.TryGetValue(entry.Hdc, out var found))
+                    session = found;
+                else if (entry.Hdc == 0 && threadSessions.Count > 0)
+                    session = threadSessions[^1];
+                if (session is not null)
+                {
+                    ownSessions[i] = session.Id;
+                    contexts[i] = session.Id;
+                }
             }
+        }
+
+        int DepthAt(int index) => raw[index].HasCallDepth ? Math.Max(0, raw[index].CallDepth) : 0;
+
+        // Обратный post-order обход: родитель с глубиной d-1 всегда
+        // встречается позже в исходном кольце. Стеки отдельно по threadId
+        // не дают прикрепить вызов другого потока как дочерний.
+        var apiParents = new int[count];
+        Array.Fill(apiParents, -1);
+        var apiStacks = new Dictionary<uint, List<int>>();
+        for (var i = count - 1; i >= 0; --i)
+        {
+            var threadId = raw[i].ThreadId;
+            if (!apiStacks.TryGetValue(threadId, out var stack))
+            {
+                stack = [];
+                apiStacks[threadId] = stack;
+            }
+            var depth = DepthAt(i);
+            while (stack.Count > 0 && DepthAt(stack[^1]) >= depth)
+                stack.RemoveAt(stack.Count - 1);
+            if (depth > 0 && stack.Count > 0)
+                apiParents[i] = stack[^1];
+            stack.Add(i);
+        }
+
+        var parents = new int[count];
+        Array.Fill(parents, -2); // -2 — ещё не назначен
+        bool CreatesCycle(int node, int parent)
+        {
+            if (parent < 0)
+                return false;
+            var seen = new HashSet<int>();
+            var current = parent;
+            while (current >= 0)
+            {
+                if (current == node || !seen.Add(current))
+                    return true;
+                var next = parents[current];
+                current = next == -2 ? -1 : next;
+            }
+            return false;
+        }
+
+        for (var i = 0; i < count; ++i)
+        {
+            var parent = -1;
+            if (closers[i] && openerForCloser[i] >= 0)
+            {
+                // Опекун уже обработан, поскольку closer идёт позже opener.
+                parent = parents[openerForCloser[i]];
+                if (parent == -2)
+                    parent = -1;
+            }
+            else
+            {
+                var candidate = apiParents[i];
+                var context = contexts[i];
+                if (candidate >= 0 && (context < 0 || contexts[candidate] == context))
+                {
+                    parent = candidate;
+                }
+                else if (ownSessions[i] >= 0)
+                {
+                    if (openers[i] && contexts[i] >= 0)
+                        parent = sessions[contexts[i]].OpenerIndex;
+                    else if (!openers[i] && !closers[i])
+                        parent = sessions[ownSessions[i]].OpenerIndex;
+                }
+            }
+
+            if (parent == i || CreatesCycle(i, parent))
+            {
+                parent = -1;
+                if (closers[i] && openerForCloser[i] >= 0)
+                    parent = parents[openerForCloser[i]];
+                else if (ownSessions[i] >= 0)
+                {
+                    if (openers[i] && contexts[i] >= 0)
+                        parent = sessions[contexts[i]].OpenerIndex;
+                    else if (!openers[i] && !closers[i])
+                        parent = sessions[ownSessions[i]].OpenerIndex;
+                }
+                if (parent == i || parent == -2 || CreatesCycle(i, parent))
+                    parent = -1;
+            }
+            parents[i] = parent;
+        }
+
+        var nodes = new TraceLogNode[count];
+        for (var i = 0; i < count; ++i)
+        {
+            var sessionKind = TraceSessionKindForApi(raw[i].Api);
+            if (sessionKind == TraceSessionKind.None && ownSessions[i] >= 0)
+                sessionKind = sessions[ownSessions[i]].Kind;
+            nodes[i] = new TraceLogNode
+            {
+                Entry = raw[i],
+                RawIndex = i,
+                IsCloser = IsTraceSessionCloser(raw[i].Api),
+                SessionKind = sessionKind,
+            };
+        }
+        foreach (var session in sessions)
+        {
+            if (session.CloserIndex < 0)
+                continue;
+            nodes[session.OpenerIndex].SessionCloser = nodes[session.CloserIndex];
+            nodes[session.CloserIndex].SessionOpener = nodes[session.OpenerIndex];
+        }
+
+        // Итерация по исходному порядку сохраняет порядок братьев. Родитель
+        // API может иметь больший RawIndex (post-order), но это не меняет
+        // порядок его уже собранных дочерних узлов.
+        for (var i = 0; i < count; ++i)
+        {
+            var parent = parents[i];
+            if (parent >= 0)
+                nodes[parent].Children.Add(nodes[i]);
+            else
+                _traceLogRoots.Add(nodes[i]);
         }
         RebuildTraceLogRows();
     }
@@ -768,12 +981,18 @@ public sealed partial class MainWindow : Window
     {
         TraceLogRows.Clear();
         var number = 0;
+        var hidden = new HashSet<TraceLogNode>();
         for (var i = 0; i < _traceLogRoots.Count; i++)
-            FlattenTraceLogNode(_traceLogRoots[i], isRoot: true, isLast: i == _traceLogRoots.Count - 1, [], ref number);
+            FlattenTraceLogNode(_traceLogRoots[i], isRoot: true, isLast: i == _traceLogRoots.Count - 1,
+                [], TraceSessionKind.None, hidden, ref number);
     }
 
-    private void FlattenTraceLogNode(TraceLogNode node, bool isRoot, bool isLast, List<bool> ancestors, ref int number)
+    private void FlattenTraceLogNode(TraceLogNode node, bool isRoot, bool isLast, List<bool> ancestors,
+        TraceSessionKind inheritedSession, HashSet<TraceLogNode> hidden, ref int number)
     {
+        if (hidden.Contains(node))
+            return;
+        var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
         var guides = new List<TraceLogGuideCell>();
         foreach (var continues in ancestors)
             guides.Add(new TraceLogGuideCell { ShowTopVertical = continues, ShowBottomVertical = continues });
@@ -788,6 +1007,7 @@ public sealed partial class MainWindow : Window
             Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
             ApiText = FormatTraceLogApi(node.Entry),
             Level = ancestors.Count,
+            SessionKind = session,
             IsAltRow = number % 2 == 0,
             NumberWidth = new GridLength(_logNumberWidth),
             TimeWidth = new GridLength(_logTimeWidth),
@@ -795,10 +1015,17 @@ public sealed partial class MainWindow : Window
             Guides = guides,
         });
         if (!node.Expanded)
+        {
+            // Closer — визуальный сосед opener, но при сворачивании пары
+            // скрываем его вместе со всем содержимым сессии.
+            if (node.SessionCloser is not null)
+                hidden.Add(node.SessionCloser);
             return;
+        }
         var childAncestors = new List<bool>(ancestors) { !isLast };
         for (var i = 0; i < node.Children.Count; i++)
-            FlattenTraceLogNode(node.Children[i], isRoot: false, isLast: i == node.Children.Count - 1, childAncestors, ref number);
+            FlattenTraceLogNode(node.Children[i], isRoot: false, isLast: i == node.Children.Count - 1,
+                childAncestors, session, hidden, ref number);
     }
 
     private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
@@ -829,6 +1056,17 @@ public sealed partial class MainWindow : Window
         var bang = name.IndexOf('!');
         if (bang >= 0)
             name = name[(bang + 1)..];
+        if (name == "SelectObject")
+        {
+            var objectParts = new List<string>();
+            if (entry.Hdc != 0)
+                objectParts.Add($"0x{entry.Hdc:X}");
+            objectParts.Add($"0x{unchecked((uint)entry.Part):X}");
+            return $"{name} ({string.Join(", ", objectParts)})";
+        }
+        if (name is "DeleteObject" or "GetObjectType")
+            return $"{name} (0x{unchecked((uint)entry.Part):X})";
+
         var parts = new List<string>();
         if (entry.Hwnd != 0)
             parts.Add($"0x{entry.Hwnd:X}");
