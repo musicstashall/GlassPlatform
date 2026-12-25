@@ -1423,6 +1423,53 @@ public sealed partial class MainWindow : Window
             SynchronizeTraceLogSelection(tree);
     }
 
+    private void TraceThreadTabView_TabCloseRequested(
+        TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        // TabItemsSource generates TabViewItem containers. Remove the data
+        // item, not the container, so the corresponding analysis is discarded
+        // together with its tab.
+        var thread = args.Item as TraceThreadLogViewModel ??
+                     args.Tab.DataContext as TraceThreadLogViewModel;
+        if (thread is null)
+            return;
+        var index = TraceThreads.IndexOf(thread);
+        if (index < 0)
+            return;
+
+        var selectedIndex = sender.SelectedIndex;
+        var selectedThread = selectedIndex >= 0 && selectedIndex < TraceThreads.Count
+            ? TraceThreads[selectedIndex] : null;
+
+        // Invalidate animations and selection before dropping the owner model.
+        // Other tabs keep their own rows, expansion state and selection.
+        if (ReferenceEquals(_selectedTraceLogRow?.Owner, thread))
+            SetSelectedTraceLogRow(null, null);
+        foreach (var tree in FindTraceLogTrees(thread))
+        {
+            _traceLogTreeVersions[tree] =
+                _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+            CancelTraceLogAnimation(tree);
+        }
+
+        TraceThreads.RemoveAt(index);
+        if (TraceThreads.Count == 0)
+        {
+            SetSelectedTraceLogRow(null, null);
+            RefreshTraceLogHeaders();
+            return;
+        }
+
+        if (selectedThread is null || ReferenceEquals(selectedThread, thread))
+            sender.SelectedIndex = Math.Min(index, TraceThreads.Count - 1);
+        else
+        {
+            var newSelectedIndex = TraceThreads.IndexOf(selectedThread);
+            sender.SelectedIndex = newSelectedIndex >= 0 ? newSelectedIndex : 0;
+        }
+        RefreshTraceLogHeaders();
+    }
+
     private void SynchronizeTraceLogSelection(TreeView tree)
     {
         var row = tree.SelectedNode?.Content as TraceLogRowViewModel;

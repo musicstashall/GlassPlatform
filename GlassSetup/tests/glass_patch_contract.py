@@ -860,6 +860,10 @@ assert "TraceSessionPivot_SelectionChanged" not in main_cs
 assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
 assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
 assert 'IsAddTabButtonVisible="False"' in xaml
+assert 'TabCloseRequested="TraceThreadTabView_TabCloseRequested"' in xaml
+assert 'IsClosable="True"' in xaml
+assert "args.Item as TraceThreadLogViewModel" in main_cs
+assert "TraceThreads.RemoveAt(index)" in main_cs
 assert "Trace_ThreadHeaderFormat" in main_cs
 # RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
 # the row as Row so the custom template keeps strongly typed x:Bind bindings.

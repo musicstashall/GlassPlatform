@@ -509,10 +509,12 @@
                         <TabView x:Name="TraceThreadTabView" Grid.Row="1"
                                  IsAddTabButtonVisible="False"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
+                                 TabCloseRequested="TraceThreadTabView_TabCloseRequested"
                                  TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
                             <TabView.TabItemTemplate>
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
                                     <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                                                 IsClosable="True"
                                                  HorizontalContentAlignment="Stretch">
                                         <Grid>
                                             <Grid.RowDefinitions>
