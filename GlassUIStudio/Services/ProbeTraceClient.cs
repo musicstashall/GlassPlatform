@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Runtime.CompilerServices;
 using GlassUIStudio.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace GlassUIStudio.Services;
@@ -51,6 +52,9 @@ public sealed class TraceLogNode
     public bool IsUnclosed { get; set; }
     public bool IsUnmatchedCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
+    // Связь с визуальной моделью нужна только для построения RootNodes;
+    // сырое API-дерево по-прежнему принадлежит одному ThreadId.
+    public TraceLogRowViewModel? ViewRow { get; set; }
 }
 
 // Строка таблицы «Выбранный вызов»: имя параметра и его значение.
@@ -60,26 +64,42 @@ public sealed class CallParamRow
     public string Value { get; set; } = "";
 }
 
-// Одна видимая строка таблицы лога: номер, время, модуль, API (параметры),
-// линии связи предков и expander. Пересобирается при сворачивании/разворачивании.
+// Одна строка визуального API-дерева. Children — сырая иерархия, а не
+// плоский список видимых строк: TreeView сам показывает только раскрытые
+// ветви и не создаёт заново контейнеры остальных строк при expand/collapse.
 public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 {
+    public const double RowHeight = 28;
+
     public TraceLogNode Node { get; set; } = null!;
     public TraceRawEntry Raw => Node.Entry;
-    public int Number { get; set; }
+    private int _number;
+    public int Number
+    {
+        get => _number;
+        set { if (_number != value) { _number = value; OnPropertyChanged(); } }
+    }
     public string TimeText { get; set; } = "";
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
     public int Level { get; set; }
     // One guide column per API-tree level; the expander has its own slot.
     public double IndentWidth => Level * 16;
-    public bool IsAltRow { get; set; }
+    private bool _isAltRow;
+    public bool IsAltRow
+    {
+        get => _isAltRow;
+        set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
+    }
     public bool IsCloser => Node.IsCloser;
     public bool IsNotCloser => !Node.IsCloser;
     public bool HasChildren => Node.HasChildren;
     public bool IsExpanded => Node.Expanded;
     public bool ShowExpander => Node.HasChildren || Node.SessionCloser is not null;
     public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
+    // Нижний сегмент собственной вертикали родителя. Он соединяет expander
+    // с первым ребёнком и поэтому необходим и на вложенных (Level > 0) узлах.
+    public bool ShowParentStart => Node.HasChildren && Node.Expanded;
     public bool IsAnomalous => Node.IsAnomalous;
     public Visibility AnomalyVisibility => Node.IsAnomalous ? Visibility.Visible : Visibility.Collapsed;
     private string _anomalyText = "";
@@ -95,10 +115,34 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(42, 190, 150, 40)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
-    // Линии связи: одна ячейка на каждый уровень от корня до этого узла
-    // (последняя — собственный уровень: elbow + вертикаль сверху/снизу).
-    // Корневые строки — пустой список.
+    // Линии связи предков. ShowVertical — сплошная линия предка; последняя
+    // ячейка — elbow immediate parent с верхним/нижним сегментами.
     public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
+    public ObservableCollection<TraceLogRowViewModel> Children { get; } = [];
+    internal TreeViewNode? NativeNode { get; set; }
+    internal TraceThreadLogViewModel? Owner { get; set; }
+
+    // These two properties are changed only for rows affected by a branch
+    // transition. The row container and the rest of the list stay in place.
+    private double _animationOffsetY;
+    public double AnimationOffsetY
+    {
+        get => _animationOffsetY;
+        set { if (_animationOffsetY != value) { _animationOffsetY = value; OnPropertyChanged(); } }
+    }
+    private double _animationOpacity = 1;
+    public double AnimationOpacity
+    {
+        get => _animationOpacity;
+        set { if (_animationOpacity != value) { _animationOpacity = value; OnPropertyChanged(); } }
+    }
+
+    public void NotifyExpansionChanged()
+    {
+        OnPropertyChanged(nameof(IsExpanded));
+        OnPropertyChanged(nameof(ExpanderGlyph));
+        OnPropertyChanged(nameof(ShowParentStart));
+    }
 
     // Ширины настраиваемых колонок (таскаются за разделитель в заголовке).
     private GridLength _numberWidth = new(44);
@@ -128,9 +172,11 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-// Отдельное API-дерево и его видимые строки для одного потока.
+// Отдельное API-дерево и его строки для одного потока.
 // Roots не смешиваются между вкладками: даже одинаковый HDC в разных
-// потоках образует разные session contexts.
+// потоках образует разные session contexts. Rows содержит все модели (в том
+// числе скрытые закрытыми ветвями), поэтому ширины и localization применяются
+// без пересоздания TreeView; RootRows — корни для явных TreeViewNode.
 public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
@@ -141,6 +187,7 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         set { if (_header != value) { _header = value; OnPropertyChanged(); } }
     }
     public List<TraceLogNode> Roots { get; } = [];
+    public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -150,9 +197,22 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 
 public sealed class TraceLogGuideCell
 {
+    public bool ShowVertical { get; set; }
     public bool ShowTopVertical { get; set; }
     public bool ShowBottomVertical { get; set; }
     public bool ShowElbow { get; set; }
+}
+
+// RootNodes mode passes a TreeViewNode to ItemTemplate (not its Content).
+// This small adapter keeps the row template strongly typed with x:Bind.
+public sealed class TraceLogTreeNode : TreeViewNode
+{
+    public TraceLogTreeNode(TraceLogRowViewModel row)
+    {
+        Row = row;
+        Content = row;
+    }
+    public TraceLogRowViewModel Row { get; }
 }
 
 public sealed class TraceEventViewModel : INotifyPropertyChanged

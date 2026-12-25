@@ -27,6 +27,90 @@
                 <Setter Property="TextWrapping" Value="Wrap" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
+            <!-- Trace log uses explicit visual levels instead of the stock
+                 TreeViewItem indentation and chevron columns. This keeps the
+                 improvised LogHeaderGrid and every resizable column aligned. -->
+            <Style x:Key="TraceLogTreeItemStyle" TargetType="TreeViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TreeViewItem">
+                            <Grid x:Name="ContentPresenterGrid"
+                                  Background="{TemplateBinding Background}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Selected">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelected}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled" />
+                                        <VisualState x:Name="PointerOverSelected">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPointerOver}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="PressedSelected">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenterGrid.Background" Value="{ThemeResource TreeViewItemBackgroundSelectedPressed}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="SelectedDisabled" />
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="TreeViewMultiSelectStates">
+                                        <VisualState x:Name="TreeViewMultiSelectDisabled" />
+                                        <VisualState x:Name="TreeViewMultiSelectEnabledUnselected" />
+                                        <VisualState x:Name="TreeViewMultiSelectEnabledSelected" />
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="DragStates">
+                                        <VisualState x:Name="NotDragging" />
+                                        <VisualState x:Name="MultipleDraggingPrimary" />
+                                        <VisualState x:Name="Dragging" />
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                <!-- TreeViewItem looks these parts up by name. Keep
+                                     invisible parts for its native keyboard/selection logic;
+                                     the visible expander is the button in the row template. -->
+                                <CheckBox x:Name="MultiSelectCheckBox" Visibility="Collapsed"
+                                          IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
+                                <Grid x:Name="ExpandCollapseChevron" Visibility="Collapsed"
+                                      Width="0" Height="0" IsHitTestVisible="False">
+                                    <TextBlock x:Name="CollapsedGlyph" />
+                                    <TextBlock x:Name="ExpandedGlyph" />
+                                </Grid>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -477,105 +561,143 @@
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
                                     <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
                                                  HorizontalContentAlignment="Stretch">
-                                        <ListView SelectionMode="Single"
-                                                  SelectionChanged="TraceLogList_SelectionChanged"
-                                                  DoubleTapped="TraceLogList_DoubleTapped"
-                                                  ItemsSource="{x:Bind Rows, Mode=OneWay}">
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem">
-                                    <Setter Property="Padding" Value="0" />
-                                    <Setter Property="Margin" Value="0" />
-                                    <Setter Property="MinHeight" Value="28" />
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="services:TraceLogRowViewModel">
-                                    <Grid Height="28">
-                                        <Rectangle Visibility="{x:Bind IsAltRow}"
-                                                   Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                        <Rectangle Fill="{x:Bind RowBackground}" />
-                                        <Grid ColumnSpacing="0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="{x:Bind NumberWidth, Mode=OneWay}" />
-                                                <ColumnDefinition Width="6" />
-                                                <ColumnDefinition Width="{x:Bind TimeWidth, Mode=OneWay}" />
-                                                <ColumnDefinition Width="6" />
-                                                <ColumnDefinition Width="{x:Bind ModuleWidth, Mode=OneWay}" />
-                                                <ColumnDefinition Width="6" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{x:Bind Number}" FontSize="12"
-                                                       VerticalAlignment="Center" TextAlignment="Right"
-                                                       Margin="0,0,8,0" />
-                                            <Border Grid.Column="1">
-                                                <Border Width="1" HorizontalAlignment="Center"
-                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                            </Border>
-                                            <TextBlock Grid.Column="2" Text="{x:Bind TimeText}" FontSize="11"
-                                                       FontFamily="Cascadia Mono, Consolas"
-                                                       VerticalAlignment="Center" />
-                                            <Border Grid.Column="3">
-                                                <Border Width="1" HorizontalAlignment="Center"
-                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                            </Border>
-                                            <TextBlock Grid.Column="4" Text="{x:Bind Module}" FontSize="11"
-                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <Border Grid.Column="5">
-                                                <Border Width="1" HorizontalAlignment="Center"
-                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
-                                            </Border>
-                                            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
-                                                <ItemsControl ItemsSource="{x:Bind Guides}"
-                                                              Width="{x:Bind IndentWidth, Mode=OneWay}"
-                                                              VerticalAlignment="Stretch">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate x:DataType="services:TraceLogGuideCell">
-                                                            <Grid Width="16" Height="28">
-                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
-                                                                        VerticalAlignment="Top"
-                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                        Visibility="{x:Bind ShowTopVertical}" />
-                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
-                                                                        VerticalAlignment="Bottom"
-                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                        Visibility="{x:Bind ShowBottomVertical}" />
-                                                                <Border Height="1" Width="8" HorizontalAlignment="Right"
-                                                                        VerticalAlignment="Center"
-                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                                                                        Visibility="{x:Bind ShowElbow}" />
+                                        <TreeView Loaded="TraceLogTree_Loaded"
+                                                  Unloaded="TraceLogTree_Unloaded"
+                                                  DataContextChanged="TraceLogTree_DataContextChanged"
+                                                  PreviewKeyDown="TraceLogTree_KeyDown"
+                                                  Tag="{x:Bind}"
+                                                  SelectionMode="Single"
+                                                  SelectionChanged="TraceLogTree_SelectionChanged"
+                                                  DoubleTapped="TraceLogTree_DoubleTapped"
+                                                  Expanding="TraceLogTree_Expanding"
+                                                  Collapsed="TraceLogTree_Collapsed"
+                                                  CanDragItems="False" CanReorderItems="False" AllowDrop="False"
+                                                  ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"
+                                                  Padding="0" Background="Transparent"
+                                                  HorizontalContentAlignment="Stretch">
+                                            <TreeView.ItemContainerTransitions>
+                                                <TransitionCollection />
+                                            </TreeView.ItemContainerTransitions>
+                                            <TreeView.ItemTemplate>
+                                                <DataTemplate x:DataType="services:TraceLogTreeNode">
+                                                    <Grid Height="28" Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
+                                                        <Grid.RenderTransform>
+                                                            <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
+                                                        </Grid.RenderTransform>
+                                                        <Rectangle Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                                   Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                        <Rectangle Fill="{x:Bind Row.RowBackground}" />
+                                                        <Grid ColumnSpacing="0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="6" />
+                                                                <ColumnDefinition Width="{x:Bind Row.TimeWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="6" />
+                                                                <ColumnDefinition Width="{x:Bind Row.ModuleWidth, Mode=OneWay}" />
+                                                                <ColumnDefinition Width="6" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{x:Bind Row.Number, Mode=OneWay}" FontSize="12"
+                                                                       VerticalAlignment="Center" TextAlignment="Right"
+                                                                       Margin="0,0,8,0" />
+                                                            <Border Grid.Column="1">
+                                                                <Border Width="1" HorizontalAlignment="Center"
+                                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                            </Border>
+                                                            <TextBlock Grid.Column="2" Text="{x:Bind Row.TimeText}" FontSize="11"
+                                                                       FontFamily="Cascadia Mono, Consolas"
+                                                                       VerticalAlignment="Center" />
+                                                            <Border Grid.Column="3">
+                                                                <Border Width="1" HorizontalAlignment="Center"
+                                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                            </Border>
+                                                            <TextBlock Grid.Column="4" Text="{x:Bind Row.Module}" FontSize="11"
+                                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                            <Border Grid.Column="5">
+                                                                <Border Width="1" HorizontalAlignment="Center"
+                                                                        Background="{ThemeResource CardStrokeColorDefaultBrush}" />
+                                                            </Border>
+                                                            <Grid Grid.Column="6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="{x:Bind Row.IndentWidth, Mode=OneWay}" />
+                                                                    <ColumnDefinition Width="20" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <ItemsControl ItemsSource="{x:Bind Row.Guides}"
+                                                                              Width="{x:Bind Row.IndentWidth, Mode=OneWay}"
+                                                                              Height="28" Padding="0" Margin="0"
+                                                                              VerticalAlignment="Stretch">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate>
+                                                                            <StackPanel Orientation="Horizontal" />
+                                                                        </ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="services:TraceLogGuideCell">
+                                                                            <Grid Width="16" Height="28">
+                                                                                <!-- Ancestor branches are continuous across row boundaries. -->
+                                                                                <Border Width="1" HorizontalAlignment="Center"
+                                                                                        VerticalAlignment="Stretch"
+                                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                        Visibility="{x:Bind ShowVertical}" />
+                                                                                <!-- The immediate-parent elbow has two halves;
+                                                                                     the parent's own bottom segment meets the top half. -->
+                                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                                        VerticalAlignment="Top"
+                                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                        Visibility="{x:Bind ShowTopVertical}" />
+                                                                                <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                                        VerticalAlignment="Bottom"
+                                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                        Visibility="{x:Bind ShowBottomVertical}" />
+                                                                                <Border Height="1" Width="8" HorizontalAlignment="Right"
+                                                                                        VerticalAlignment="Center"
+                                                                                        Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                        Visibility="{x:Bind ShowElbow}" />
+                                                                            </Grid>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <!-- Keep this slot for leaves so API text never changes column. -->
+                                                                <Border Grid.Column="1" Width="20" HorizontalAlignment="Left">
+                                                                    <Grid Width="16" Height="28" HorizontalAlignment="Left">
+                                                                        <Border Width="1" Height="14" HorizontalAlignment="Center"
+                                                                                VerticalAlignment="Bottom"
+                                                                                Background="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                                                                                Visibility="{x:Bind Row.ShowParentStart, Mode=OneWay}" />
+                                                                        <Button Tag="{x:Bind Row.Node}" Click="TraceLogExpander_Click"
+                                                                                Visibility="{x:Bind Row.ShowExpander}"
+                                                                                Background="Transparent" BorderThickness="0"
+                                                                                Padding="2,0" MinHeight="0" MinWidth="0"
+                                                                                Width="16" Height="28" HorizontalAlignment="Left">
+                                                                            <TextBlock Text="{x:Bind Row.ExpanderGlyph, Mode=OneWay}" FontSize="10"
+                                                                                       VerticalAlignment="Center" />
+                                                                        </Button>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <Grid Grid.Column="2">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock Text="{x:Bind Row.ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                               Visibility="{x:Bind Row.IsNotCloser}" />
+                                                                    <TextBlock Text="{x:Bind Row.ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                                                                               FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                               Visibility="{x:Bind Row.IsCloser}" />
+                                                                    <TextBlock Grid.Column="1" Text="{x:Bind Row.AnomalyText, Mode=OneWay}"
+                                                                               Foreground="#FFD13438" FontSize="11" Margin="4,0,0,0"
+                                                                               VerticalAlignment="Center"
+                                                                               Visibility="{x:Bind Row.AnomalyVisibility}" />
+                                                                </Grid>
                                                             </Grid>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                                <!-- Keep the expander slot for leaf rows too: otherwise
-                                                     API text at the same tree level shifts horizontally. -->
-                                                <Border Width="20" HorizontalAlignment="Left">
-                                                    <Button Tag="{x:Bind Node}" Click="TraceLogExpander_Click"
-                                                            Visibility="{x:Bind ShowExpander}"
-                                                            Background="Transparent" BorderThickness="0"
-                                                            Padding="2,0" MinHeight="0">
-                                                        <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
-                                                                   VerticalAlignment="Center" />
-                                                    </Button>
-                                                </Border>
-                                                <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                           Visibility="{x:Bind IsNotCloser}" />
-                                                <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
-                                                           FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                                           Visibility="{x:Bind IsCloser}" />
-                                                <TextBlock Text="{x:Bind AnomalyText, Mode=OneWay}"
-                                                           Foreground="#FFD13438" FontSize="11"
-                                                           VerticalAlignment="Center"
-                                                           Visibility="{x:Bind AnomalyVisibility}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Grid>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                                        </ListView>
+                                                        </Grid>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </TreeView.ItemTemplate>
+                                        </TreeView>
                                     </TabViewItem>
                                 </DataTemplate>
                             </TabView.TabItemTemplate>

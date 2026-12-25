@@ -656,6 +656,11 @@ public sealed partial class MainWindow : Window
     private string? _dragLogColumn;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
+    private readonly HashSet<TreeView> _traceLogAnimating = [];
+    private readonly HashSet<TreeView> _suppressTraceTreeEvents = [];
+    private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
+    private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
+    private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
 
     private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
@@ -754,7 +759,7 @@ public sealed partial class MainWindow : Window
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
-        TraceThreads.Clear();
+        ClearTraceThreads();
         var count = raw.Count;
         if (count == 0)
         {
@@ -1046,98 +1051,519 @@ public sealed partial class MainWindow : Window
     {
         foreach (var thread in TraceThreads)
         {
-            // An expander belongs to one virtualized list. Rebuilding the
-            // other thread tabs as well would reset their scroll positions.
             if (onlyThread is not null && !ReferenceEquals(thread, onlyThread))
                 continue;
+
+            // This method runs for a new raw capture, never for an expander
+            // click. TreeView expands/collapses its existing RootNodes instead.
             thread.Rows.Clear();
-            var number = 0;
-            var hidden = new HashSet<TraceLogNode>();
+            thread.RootRows.Clear();
             for (var i = 0; i < thread.Roots.Count; i++)
-                FlattenTraceLogNode(thread, thread.Roots[i],
-                    isLast: i == thread.Roots.Count - 1, [], TraceSessionKind.None, hidden, ref number);
+            {
+                var row = BuildTraceLogRow(thread, thread.Roots[i],
+                    isLast: i == thread.Roots.Count - 1,
+                    ancestors: [], inheritedSession: TraceSessionKind.None);
+                thread.RootRows.Add(row);
+            }
+            RenumberTraceRows(thread);
+            foreach (var tree in FindTraceLogTrees(thread))
+                RebuildTraceTree(tree, thread);
         }
     }
 
-    private void FlattenTraceLogNode(TraceThreadLogViewModel thread, TraceLogNode node,
-        bool isLast, List<bool> ancestors, TraceSessionKind inheritedSession,
-        HashSet<TraceLogNode> hidden, ref int number)
+    private TraceLogRowViewModel BuildTraceLogRow(
+        TraceThreadLogViewModel thread, TraceLogNode node, bool isLast,
+        IReadOnlyList<bool> ancestors, TraceSessionKind inheritedSession)
     {
-        if (hidden.Contains(node))
-            return;
         var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
         var guides = new List<TraceLogGuideCell>();
-        // One column per ancestor connection. The last column is the
-        // immediate-parent elbow; earlier columns continue a sibling branch.
-        // roots have no guide columns, so IndentWidth == Level * 16 exactly.
         for (var i = 0; i < ancestors.Count; ++i)
         {
             var continues = i + 1 < ancestors.Count ? ancestors[i + 1] : !isLast;
+            var immediateParent = i == ancestors.Count - 1;
             guides.Add(new TraceLogGuideCell
             {
-                ShowTopVertical = true,
-                ShowBottomVertical = continues,
-                ShowElbow = i == ancestors.Count - 1,
+                // Earlier columns are continuous for the whole row. The
+                // immediate-parent column has an elbow and two half segments.
+                ShowVertical = !immediateParent && continues,
+                ShowTopVertical = immediateParent,
+                ShowBottomVertical = immediateParent && continues,
+                ShowElbow = immediateParent,
             });
         }
-        ++number;
-        thread.Rows.Add(new TraceLogRowViewModel
+
+        var row = new TraceLogRowViewModel
         {
             Node = node,
-            Number = number,
+            Owner = thread,
+            Number = node.RawIndex + 1,
             TimeText = FormatTraceLogTime(node.Entry.Tick64),
             Module = string.IsNullOrEmpty(node.Entry.Caller) ? "—" : node.Entry.Caller,
             ApiText = FormatTraceLogApi(node.Entry),
             Level = ancestors.Count,
             SessionKind = session,
-            IsAltRow = number % 2 == 0,
             AnomalyText = TraceAnomalyText(node),
             NumberWidth = new GridLength(_logNumberWidth),
             TimeWidth = new GridLength(_logTimeWidth),
             ModuleWidth = new GridLength(_logModuleWidth),
             Guides = guides,
-        });
-        if (!node.Expanded)
-        {
-            // Closer — визуальный сосед opener, но при сворачивании пары
-            // скрываем его вместе со всем содержимым сессии.
-            if (node.SessionCloser is not null)
-                hidden.Add(node.SessionCloser);
-            return;
-        }
+        };
+        node.ViewRow = row;
+        thread.Rows.Add(row);
+
         var childAncestors = new List<bool>(ancestors) { !isLast };
         for (var i = 0; i < node.Children.Count; i++)
-            FlattenTraceLogNode(thread, node.Children[i],
-                isLast: i == node.Children.Count - 1, childAncestors, session, hidden, ref number);
+        {
+            var child = BuildTraceLogRow(thread, node.Children[i],
+                isLast: i == node.Children.Count - 1,
+                childAncestors, session);
+            row.Children.Add(child);
+        }
+        return row;
     }
 
-    private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+    private static List<TraceLogRowViewModel> GetVisibleTraceRows(TraceThreadLogViewModel thread)
     {
-        if (sender is not Button button || button.Tag is not TraceLogNode node)
-            return;
+        var result = new List<TraceLogRowViewModel>();
+        var hidden = new HashSet<TraceLogNode>();
+        // Mark closers before visiting rows: raw/API post-order does not have
+        // to put an opener before its visual sibling closer.
+        void FindHiddenClosers(TraceLogRowViewModel row)
+        {
+            if (!row.Node.Expanded && row.Node.SessionCloser is not null)
+                hidden.Add(row.Node.SessionCloser);
+            foreach (var child in row.Children)
+                FindHiddenClosers(child);
+        }
+        foreach (var root in thread.RootRows)
+            FindHiddenClosers(root);
 
-        var list = FindAncestor<ListView>(button);
-        var thread = TraceThreads.FirstOrDefault(candidate =>
-            candidate.Rows.Any(row => ReferenceEquals(row.Node, node)));
-        var scroll = list is null ? null : FindDescendant<ScrollViewer>(list);
+        void Visit(TraceLogRowViewModel row)
+        {
+            if (hidden.Contains(row.Node))
+                return;
+            result.Add(row);
+            if (!row.Node.Expanded)
+                return;
+            foreach (var child in row.Children)
+                Visit(child);
+        }
+        foreach (var root in thread.RootRows)
+            Visit(root);
+        return result;
+    }
+
+    private static void RenumberTraceRows(TraceThreadLogViewModel thread)
+    {
+        var visible = GetVisibleTraceRows(thread);
+        var numbers = new Dictionary<TraceLogRowViewModel, int>(visible.Count);
+        for (var i = 0; i < visible.Count; i++)
+            numbers[visible[i]] = i + 1;
+        foreach (var row in thread.Rows)
+        {
+            numbers.TryGetValue(row, out var number);
+            row.Number = number;
+            row.IsAltRow = number > 0 && number % 2 == 0;
+        }
+    }
+
+    private static TraceThreadLogViewModel? TraceThreadForTree(TreeView tree)
+    {
+        if (tree.DataContext is TraceThreadLogViewModel thread)
+            return thread;
+        if (tree.Tag is TraceThreadLogViewModel taggedThread)
+            return taggedThread;
+        return FindAncestor<TabViewItem>(tree)?.DataContext as TraceThreadLogViewModel;
+    }
+
+    private List<TreeView> FindTraceLogTrees(TraceThreadLogViewModel thread)
+    {
+        var result = new List<TreeView>();
+        if (TraceThreadTabView is null)
+            return result;
+        var stack = new Stack<DependencyObject>();
+        stack.Push(TraceThreadTabView);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is TreeView tree && ReferenceEquals(TraceThreadForTree(tree), thread))
+                result.Add(tree);
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return result;
+    }
+
+    private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
+            return;
+        RebuildTraceTree(tree, thread);
+    }
+
+    private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
+    {
+        if (sender is not TreeView tree || !tree.IsLoaded ||
+            e.NewValue is not TraceThreadLogViewModel thread)
+            return;
+        RebuildTraceTree(tree, thread);
+    }
+
+    private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is not TreeView tree || e.Key is not (VirtualKey.Left or VirtualKey.Right) ||
+            tree.SelectedNode?.Content is not TraceLogRowViewModel row || !row.ShowExpander)
+            return;
+        var expand = e.Key == VirtualKey.Right;
+        if (expand == row.Node.Expanded)
+            return; // Let Left/Right navigate to a parent/child in the other state.
+        e.Handled = true;
+        try
+        {
+            await ToggleTraceLogNodeAsync(tree, row);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.TraceLogTree_KeyDown", ex);
+        }
+    }
+
+    private void TraceLogTree_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TreeView tree)
+            return;
+        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+        CancelTraceLogAnimation(tree);
+        if (!_traceLogAnimating.Contains(tree))
+            _traceLogTreeVersions.Remove(tree);
+    }
+
+    private void RebuildTraceTree(TreeView tree, TraceThreadLogViewModel thread)
+    {
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        var oldOffset = scroll?.VerticalOffset ?? 0;
+        _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+        CancelTraceLogAnimation(tree);
+        foreach (var row in thread.Rows)
+        {
+            row.AnimationOffsetY = 0;
+            row.AnimationOpacity = 1;
+        }
+        _suppressTraceTreeEvents.Add(tree);
+        try
+        {
+            tree.RootNodes.Clear();
+            foreach (var row in thread.RootRows)
+            {
+                // Build even a hidden closer so its NativeNode is available
+                // when SetTraceNodeExpanded inserts it on a later expansion.
+                var native = BuildTraceNativeNode(row);
+                // A closer is a visual sibling of its opener. Do not resurrect
+                // it when a root tree is reconstructed while that opener is
+                // collapsed; SetTraceNodeExpanded inserts it on expansion.
+                if (row.Node.IsCloser && row.Node.SessionOpener is { Expanded: false })
+                    continue;
+                tree.RootNodes.Add(native);
+            }
+            tree.UpdateLayout();
+            if (scroll is not null && Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5)
+                scroll.ChangeView(null, oldOffset, null, disableAnimation: true);
+        }
+        finally
+        {
+            _suppressTraceTreeEvents.Remove(tree);
+            if (!_traceLogAnimating.Contains(tree))
+                _traceLogTreeVersions.Remove(tree);
+        }
+    }
+
+    private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
+    {
+        var native = new TraceLogTreeNode(row);
+        row.NativeNode = native;
+        foreach (var child in row.Children)
+        {
+            var childNative = BuildTraceNativeNode(child);
+            // A closer is a sibling, not an API child. If its opener is
+            // collapsed it must not remain as an independently visible root /
+            // sibling; SetTraceNodeExpanded inserts it again on expansion.
+            if (child.Node.IsCloser && child.Node.SessionOpener is { Expanded: false })
+                continue;
+            native.Children.Add(childNative);
+        }
+        // Leaves are not expandable even though their model defaults to
+        // Expanded=true; this keeps native Left/Right navigation predictable.
+        native.IsExpanded = row.Node.Expanded && row.ShowExpander;
+        return native;
+    }
+
+    private void ClearTraceThreads()
+    {
+        // A capture can replace the models while a frame loop is awaiting
+        // Task.Delay. Invalidate that loop before dropping its owner thread.
+        foreach (var tree in _traceLogAnimationCancellation.Keys.ToList())
+        {
+            _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
+            CancelTraceLogAnimation(tree);
+        }
+        TraceThreads.Clear();
+    }
+
+    private void CancelTraceLogAnimation(TreeView tree)
+    {
+        // Rebuild/unload can interrupt the frame loop between native and
+        // model updates. Commit the requested state first so the next tree
+        // construction does not resurrect the old expanded/collapsed branch.
+        if (_traceLogAnimationTargets.TryGetValue(tree, out var target))
+        {
+            target.Row.Node.Expanded = target.Expanded;
+            target.Row.NotifyExpansionChanged();
+            if (target.Row.Owner is not null)
+                RenumberTraceRows(target.Row.Owner);
+        }
+        if (_traceLogAnimationCancellation.TryGetValue(tree, out var cancellation))
+            cancellation.Cancel();
+    }
+
+    private async void TraceLogExpander_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not TraceLogNode node ||
+            node.ViewRow is not { } row || row.Owner is null)
+            return;
+        var tree = FindAncestor<TreeView>(button);
+        if (tree is null)
+            return;
+        try
+        {
+            await ToggleTraceLogNodeAsync(tree, row);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.TraceLogExpander_Click", ex);
+        }
+    }
+
+    private async Task ToggleTraceLogNodeAsync(TreeView tree, TraceLogRowViewModel row)
+    {
+        if (row.Owner is null || !_traceLogAnimating.Add(tree))
+            return;
+        using var cancellation = new CancellationTokenSource();
+        _traceLogAnimationCancellation[tree] = cancellation;
+        try
+        {
+            await AnimateTraceLogToggleAsync(tree, row, cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Rebuild/unload cancels the frame loop; the animation finally
+            // block still restores row properties and commits a consistent state.
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.ToggleTraceLogNodeAsync", ex);
+        }
+        finally
+        {
+            if (_traceLogAnimationCancellation.TryGetValue(tree, out var current) &&
+                ReferenceEquals(current, cancellation))
+                _traceLogAnimationCancellation.Remove(tree);
+            _traceLogAnimationTargets.Remove(tree);
+            _traceLogAnimating.Remove(tree);
+            _traceLogTreeVersions.Remove(tree);
+        }
+    }
+
+    private async Task AnimateTraceLogToggleAsync(
+        TreeView tree, TraceLogRowViewModel row, CancellationToken cancellationToken)
+    {
+        var expanding = !row.Node.Expanded;
+        _traceLogAnimationTargets[tree] = (row, expanding);
+        var before = GetVisibleTraceRows(row.Owner!);
+        var oldExpanded = row.Node.Expanded;
+        row.Node.Expanded = expanding;
+        var after = GetVisibleTraceRows(row.Owner!);
+        row.Node.Expanded = oldExpanded;
+
+        var beforeSet = before.ToHashSet();
+        var afterSet = after.ToHashSet();
+        var added = after.Where(item => !beforeSet.Contains(item)).ToList();
+        var removed = before.Where(item => !afterSet.Contains(item)).ToList();
+        var addedSet = added.ToHashSet();
+        var removedSet = removed.ToHashSet();
+        var union = before.Concat(after).Distinct().ToList();
+        var beforeIndex = before.Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item, pair => pair.index);
+        var afterIndex = after.Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item, pair => pair.index);
+        var startOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
+        var targetOffsets = new Dictionary<TraceLogRowViewModel, double>(union.Count);
+
+        foreach (var item in union)
+        {
+            var start = 0d;
+            var target = 0d;
+            if (expanding && beforeSet.Contains(item))
+            {
+                // Native expand inserts rows and moves following containers.
+                // Counter-translate them so their visual position stays put.
+                var shift = added.Count(addedRow => afterIndex[addedRow] < afterIndex[item])
+                            * TraceLogRowViewModel.RowHeight;
+                start = -shift;
+            }
+            else if (!expanding && afterSet.Contains(item))
+            {
+                // Native collapse removes rows at the end of the animation.
+                // Move following rows to the same final positions meanwhile.
+                var shift = removed.Count(removedRow => beforeIndex[removedRow] < beforeIndex[item])
+                            * TraceLogRowViewModel.RowHeight;
+                target = -shift;
+            }
+            startOffsets[item] = start;
+            targetOffsets[item] = target;
+            item.AnimationOffsetY = start;
+            item.AnimationOpacity = expanding && addedSet.Contains(item) ? 0 : 1;
+        }
+
+        var nativeApplied = false;
+        var version = _traceLogTreeVersions.GetValueOrDefault(tree);
+        try
+        {
+            if (expanding)
+            {
+                SetTraceNodeExpanded(tree, row, expanded: true);
+                nativeApplied = true;
+                tree.UpdateLayout();
+                if (row.Owner is not null)
+                    RenumberTraceRows(row.Owner);
+                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
+                    addedSet, removedSet, expanding, cancellationToken);
+            }
+            else
+            {
+                await AnimateTraceLogRowsAsync(union, startOffsets, targetOffsets,
+                    addedSet, removedSet, expanding, cancellationToken);
+                SetTraceNodeExpanded(tree, row, expanded: false);
+                nativeApplied = true;
+                tree.UpdateLayout();
+            }
+        }
+        finally
+        {
+            var stale = _traceLogTreeVersions.GetValueOrDefault(tree) != version;
+            if (!stale)
+            {
+                try
+                {
+                    if (!nativeApplied)
+                        SetTraceNodeExpanded(tree, row, expanding);
+                    tree.UpdateLayout();
+                    if (row.Owner is not null)
+                        RenumberTraceRows(row.Owner);
+                }
+                catch (Exception ex)
+                {
+                    App.LogCrash("MainWindow.AnimateTraceLogToggleAsync.finalize", ex);
+                }
+            }
+            foreach (var item in union)
+            {
+                item.AnimationOffsetY = 0;
+                item.AnimationOpacity = 1;
+            }
+            row.NotifyExpansionChanged();
+        }
+    }
+
+    private static async Task AnimateTraceLogRowsAsync(
+        IReadOnlyList<TraceLogRowViewModel> rows,
+        IReadOnlyDictionary<TraceLogRowViewModel, double> startOffsets,
+        IReadOnlyDictionary<TraceLogRowViewModel, double> targetOffsets,
+        HashSet<TraceLogRowViewModel> added,
+        HashSet<TraceLogRowViewModel> removed,
+        bool expanding,
+        CancellationToken cancellationToken)
+    {
+        if (!TraceLogAnimationsEnabled())
+            return;
+        const int durationMs = 180;
+        const int frameMs = 16;
+        var startTicks = Environment.TickCount64;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var elapsed = Environment.TickCount64 - startTicks;
+            var linear = Math.Min(1d, elapsed / (double)durationMs);
+            var eased = 1 - Math.Pow(1 - linear, 3);
+            foreach (var row in rows)
+            {
+                var start = startOffsets[row];
+                var target = targetOffsets[row];
+                row.AnimationOffsetY = start + (target - start) * eased;
+                if (added.Contains(row))
+                    row.AnimationOpacity = expanding ? eased : 1;
+                else if (removed.Contains(row))
+                    row.AnimationOpacity = expanding ? 1 : 1 - eased;
+            }
+            if (linear >= 1)
+                break;
+            await Task.Delay(frameMs, cancellationToken);
+        }
+    }
+
+    private static bool TraceLogAnimationsEnabled()
+    {
+        try
+        {
+            return new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void SetTraceNodeExpanded(TreeView tree, TraceLogRowViewModel row, bool expanded)
+    {
+        var native = row.NativeNode;
+        var scroll = FindDescendant<ScrollViewer>(tree);
         var offsetBefore = scroll?.VerticalOffset ?? 0;
-        var anchorBefore = FindAncestor<ListViewItem>(button);
-        var anchorYBefore = anchorBefore is not null && scroll is not null
-            ? TraceLogContentOffset(anchorBefore, scroll)
-            : null;
-
-        node.Expanded = !node.Expanded;
-        RebuildTraceLogRows(thread);
-        if (list is null || scroll is null)
-            return;
-
-        // ListView is virtualized: let it recreate the visible containers
-        // before measuring the same logical row again.
-        list.UpdateLayout();
-        scroll.UpdateLayout();
-        var anchorRow = thread?.Rows.FirstOrDefault(row => ReferenceEquals(row.Node, node));
-        var anchorAfter = anchorRow is null ? null : FindTraceLogItem(list, anchorRow);
-        RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
+        var anchorBefore = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
+        var anchorYBefore = anchorBefore is null || scroll is null
+            ? null : TraceLogContentOffset(anchorBefore, scroll);
+        _suppressTraceTreeEvents.Add(tree);
+        try
+        {
+            if (native is not null)
+            {
+                var parent = native.Parent;
+                IList<TreeViewNode> siblings = parent is null ? tree.RootNodes : parent.Children;
+                var closer = row.Node.SessionCloser?.ViewRow?.NativeNode;
+                if (expanded)
+                {
+                    if (closer is not null && !siblings.Contains(closer))
+                        siblings.Insert(TraceNativeSiblingIndex(siblings, closer), closer);
+                    if (!native.IsExpanded)
+                        tree.Expand(native);
+                }
+                else
+                {
+                    if (closer is not null && siblings.Contains(closer))
+                        siblings.Remove(closer);
+                    if (native.IsExpanded)
+                        tree.Collapse(native);
+                }
+            }
+            row.Node.Expanded = expanded;
+            row.NotifyExpansionChanged();
+            tree.UpdateLayout();
+            var anchorAfter = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
+            RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
+        }
+        finally
+        {
+            _suppressTraceTreeEvents.Remove(tree);
+        }
     }
 
     private static double? TraceLogContentOffset(FrameworkElement element, ScrollViewer scroll)
@@ -1155,26 +1581,86 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static void RestoreTraceLogScroll(ScrollViewer scroll, double offsetBefore,
+    private static void RestoreTraceLogScroll(ScrollViewer? scroll, double offsetBefore,
         FrameworkElement? anchorAfter, double? anchorYBefore)
     {
+        if (scroll is null)
+            return;
         scroll.UpdateLayout();
         if (anchorAfter is not null && anchorYBefore is double beforeY &&
             TraceLogContentOffset(anchorAfter, scroll) is double afterY)
         {
-            // Keep the toggled row at the same viewport position. This is
-            // safer than restoring only an absolute offset when rows above
-            // it were added or removed by the collapse/expand operation.
             var target = offsetBefore + afterY - beforeY;
             if (Math.Abs(scroll.VerticalOffset - target) > 0.5)
                 scroll.ChangeView(null, target, null, disableAnimation: true);
             return;
         }
-
-        // A virtualized container may not be materialized yet. Preserve the
-        // user's absolute position rather than letting Clear() reset it to 0.
         if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5)
             scroll.ChangeView(null, offsetBefore, null, disableAnimation: true);
+    }
+
+    private static int TraceNativeSiblingIndex(IList<TreeViewNode> siblings, TreeViewNode node)
+    {
+        if (node.Content is not TraceLogRowViewModel row)
+            return siblings.Count;
+        for (var i = 0; i < siblings.Count; i++)
+        {
+            if (siblings[i].Content is TraceLogRowViewModel other &&
+                other.Node.RawIndex > row.Node.RawIndex)
+                return i;
+        }
+        return siblings.Count;
+    }
+
+    private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)
+    {
+        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
+            args.Node.Content is not TraceLogRowViewModel row)
+            return;
+        SetTraceNodeExpanded(sender, row, expanded: true);
+        if (row.Owner is not null)
+            RenumberTraceRows(row.Owner);
+    }
+
+    private void TraceLogTree_Collapsed(TreeView sender, TreeViewCollapsedEventArgs args)
+    {
+        if (_suppressTraceTreeEvents.Contains(sender) || _traceLogAnimating.Contains(sender) ||
+            args.Node.Content is not TraceLogRowViewModel row)
+            return;
+        SetTraceNodeExpanded(sender, row, expanded: false);
+        if (row.Owner is not null)
+            RenumberTraceRows(row.Owner);
+    }
+
+    private void TraceLogTree_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedNode?.Content is TraceLogRowViewModel row)
+            ShowTraceLogRow(row);
+    }
+
+    private async void TraceLogTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is not TreeView tree)
+            return;
+        var row = TraceRowFromTreeSource(tree, e.OriginalSource as DependencyObject) ??
+                  tree.SelectedNode?.Content as TraceLogRowViewModel;
+        if (row is not null)
+            await ShowCallDetailsDialogAsync(row.Raw);
+    }
+
+    private static TraceLogRowViewModel? TraceRowFromTreeSource(TreeView tree, DependencyObject? source)
+    {
+        var item = source as TreeViewItem ?? (source is null ? null : FindAncestor<TreeViewItem>(source));
+        if (item is not null && tree.NodeFromContainer(item) is { } node)
+            return node.Content as TraceLogRowViewModel;
+        return null;
+    }
+
+    private void ShowTraceLogRow(TraceLogRowViewModel row)
+    {
+        CallEmptyText.Visibility = Visibility.Collapsed;
+        CallParamsList.Visibility = Visibility.Visible;
+        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
     }
 
     // GetTickCount64 — миллисекунды от загрузки системы: отображаем как
@@ -1227,24 +1713,9 @@ public sealed partial class MainWindow : Window
         return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
     }
 
-    private void TraceLogList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (sender is not ListView { SelectedItem: TraceLogRowViewModel row })
-            return;
-        CallEmptyText.Visibility = Visibility.Collapsed;
-        CallParamsList.Visibility = Visibility.Visible;
-        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
-    }
-
     // Двойной клик по вызову — та же таблица параметров, что в карточке
     // «Выбранный вызов», в диалоге (патч-конструктор открывается из
     // верхнего списка трассы, а не из лога вызовов).
-    private async void TraceLogList_DoubleTapped(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ListView { SelectedItem: TraceLogRowViewModel row })
-            return;
-        await ShowCallDetailsDialogAsync(row.Raw);
-    }
 
     private async Task ShowCallDetailsDialogAsync(TraceRawEntry entry)
     {
@@ -1569,7 +2040,7 @@ public sealed partial class MainWindow : Window
         // Лог предыдущей цели не должен переживать захват новой: при
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
-        TraceThreads.Clear();
+        ClearTraceThreads();
 
         // Keep the current edited document for this process instead of dropping
         // unsaved rules when the user locks another element of the same app.
@@ -2002,22 +2473,6 @@ public sealed partial class MainWindow : Window
             var current = stack.Pop();
             if (current is TreeViewItem { Content: TreeViewNode node } && ReferenceEquals(node, treeNode))
                 return (TreeViewItem)current;
-            var count = VisualTreeHelper.GetChildrenCount(current);
-            for (var i = count - 1; i >= 0; --i)
-                stack.Push(VisualTreeHelper.GetChild(current, i));
-        }
-        return null;
-    }
-
-    private static ListViewItem? FindTraceLogItem(DependencyObject root, TraceLogRowViewModel row)
-    {
-        var stack = new Stack<DependencyObject>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            if (current is ListViewItem item && ReferenceEquals(item.DataContext, row))
-                return item;
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
@@ -3160,7 +3615,7 @@ public sealed partial class MainWindow : Window
             // трасса кладётся только в нижний «Лог вызовов». Хуки в
             // конструктор попадают из сохранённого правила (SetTraceFromRule).
             RefreshTraceLog(raw);
-            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => thread.Rows.Count)} threads={TraceThreads.Count}");
+            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
             TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));

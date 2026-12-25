@@ -765,18 +765,36 @@ assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
 assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
 assert 'IsAddTabButtonVisible="False"' in xaml
 assert "Trace_ThreadHeaderFormat" in main_cs
-# The guide cells provide level indentation. Keep a fixed expander slot so
-# leaf rows do not shift the API text sideways; anomaly text follows ApiText.
-_trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogRowViewModel"'):]
-assert _trace_row_xaml.index('Text="{x:Bind ApiText}"') < _trace_row_xaml.index(
-    'Text="{x:Bind AnomalyText, Mode=OneWay}"')
-assert '<Border Width="20" HorizontalAlignment="Left">' in _trace_row_xaml
-assert 'Width="{x:Bind IndentWidth, Mode=OneWay}"' in _trace_row_xaml
+# RootNodes passes a TreeViewNode to ItemTemplate. TraceLogTreeNode exposes
+# the row as Row so the custom template keeps strongly typed x:Bind bindings.
+_trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogTreeNode"'):]
+assert 'Text="{x:Bind Row.ApiText}"' in _trace_row_xaml
+assert 'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"' in _trace_row_xaml
+assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.index(
+    'Text="{x:Bind Row.AnomalyText, Mode=OneWay}"')
+assert '<TreeView Loaded="TraceLogTree_Loaded"' in xaml
+assert 'PreviewKeyDown="TraceLogTree_KeyDown"' in xaml
+assert 'ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"' in xaml
+assert '<TreeView.ItemContainerTransitions>' in xaml and '<TransitionCollection />' in xaml
+assert 'Row.AnimationOffsetY, Mode=OneWay' in _trace_row_xaml
+assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
+assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml
+assert 'x:Bind Row.ShowParentStart' in _trace_row_xaml
+assert 'x:Bind ShowVertical' in _trace_row_xaml
 assert "public double IndentWidth => Level * 16;" in trace_client
-assert "i + 1 < ancestors.Count" in main_cs
-assert "RebuildTraceLogRows(thread)" in main_cs
-assert "RestoreTraceLogScroll" in main_cs and "TraceLogContentOffset" in main_cs
-assert "FindTraceLogItem" in main_cs
+assert "public bool ShowParentStart => Node.HasChildren && Node.Expanded;" in trace_client
+assert "public bool ShowVertical { get; set; }" in trace_client
+assert "BuildTraceLogRow" in main_cs and "GetVisibleTraceRows" in main_cs
+assert "FindHiddenClosers" in main_cs
+assert "row.Node.IsCloser && row.Node.SessionOpener is { Expanded: false }" in main_cs
+assert "FlattenTraceLogNode" not in main_cs
+assert "AnimateTraceLogToggleAsync" in main_cs and "SetTraceNodeExpanded" in main_cs
+assert "TraceLogTree_SelectionChanged" in main_cs and "TraceLogTree_DoubleTapped" in main_cs
+# Expander clicks must not clear/rebuild the flat Rows collection. Rows.Clear
+# is allowed only for a new raw capture in RebuildTraceLogRows.
+_expander_click = main_cs[main_cs.index("private async void TraceLogExpander_Click"):]
+_expander_click = _expander_click[:_expander_click.index("private async Task ToggleTraceLogNodeAsync")]
+assert "Rows.Clear" not in _expander_click and "RebuildTraceLogRows" not in _expander_click
 # XamlTypeInfo generates setters for bindable view-model properties.
 assert "public uint ThreadId { get; set; }" in trace_client
 assert "Dictionary<(uint ThreadId, long Hdc)" in main_cs
