@@ -601,8 +601,13 @@ public sealed partial class MainWindow : Window
 
     private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox { Tag: ApiTreeNode node } || node.Api is null)
+        if (sender is not CheckBox box || box.Tag is not ApiTreeNode node || node.Api is null)
             return;
+        // CheckBox меняет своё состояние раньше обработчика, а ApiTreeNode —
+        // отдельный источник для CheckedApiFilterIds и сохраняемой маски.
+        // Без синхронизации визуально отмеченные API остаются выключенными
+        // в фильтре зонда (и наоборот).
+        node.IsChecked = box.IsChecked == true;
         foreach (var vm in TraceEvents.Where(v => !v.IsSessionHeader &&
                      string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase)))
         {

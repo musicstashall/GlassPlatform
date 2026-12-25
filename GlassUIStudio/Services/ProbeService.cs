@@ -620,12 +620,6 @@ public sealed class ProbeService : IDisposable
             return;
         if (!NativeMethods.GetCursorPos(out var cursor))
             return;
-        if (cursor.X != _lastLoggedCursor.X || cursor.Y != _lastLoggedCursor.Y)
-        {
-            _lastLoggedCursor = cursor;
-            StudioLog.Info($"poll cursor ({cursor.X},{cursor.Y})");
-        }
-
         var candidate = HitTestCandidate(cursor);
         if (candidate != IntPtr.Zero && !WindowProbe.MatchesStudioArch(candidate))
         {
@@ -874,7 +868,6 @@ public sealed class ProbeService : IDisposable
     }
 
     private NativeMethods.POINT _lastHookPollPoint = new() { X = int.MinValue, Y = int.MinValue };
-    private NativeMethods.POINT _lastLoggedCursor = new() { X = int.MinValue, Y = int.MinValue };
     private IntPtr _lastNoneCandidate;
     private IntPtr _lastRawCandidate;
     private IntPtr _lastFinalCandidate;

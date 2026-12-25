@@ -17,7 +17,7 @@
 // детуры-отслеживатели сессий (BeginPaint/EndPaint/GetDC/GetDCEx/
 // ReleaseDC/CreateCompatibleDC/DeleteDC). Запись — в кольцо
 // GlassPatchSession
-// (тот же формат, что PaintTrace), фильтрация по targetHwnd/потоку.
+// (тот же формат, что PaintTrace), фильтрация по targetHwnd/процессу.
 // Работает и при незапущенной платформе (GlassCore_ProbeOnlyInit): только
 // ApiProbe, без Hooks::Install, провайдеров и реестра тем.
 namespace GlassCore::ApiProbe
@@ -184,10 +184,13 @@ namespace GlassCore::ApiProbe
             GlassPatchSession* view = g_view;
             if (!IsTargetOrDescendant(hwnd, reinterpret_cast<HWND>(static_cast<UINT_PTR>(view->targetHwnd))))
                 return;
+            // Трасса ограничена окном/деревом цели, а не только его GUI-потоком:
+            // GDI-вызовы могут выполняться на worker-потоке с тем же HWND/DC.
             // GetWindowThreadProcessId возвращает thread id, а через out —
-            // process id: сравнивать надо возвращаемое значение.
-            const DWORD ownerThread = GetWindowThreadProcessId(hwnd, nullptr);
-            if (ownerThread != GetCurrentThreadId())
+            // process id; сравниваем именно process id.
+            DWORD ownerProcess = 0;
+            (void)GetWindowThreadProcessId(hwnd, &ownerProcess);
+            if (ownerProcess != GetCurrentProcessId())
                 return;
             // Вызывающий модуль определяем до записи: вызовы из самого
             // GlassCore.dll (перерисовка движка при запущенной платформе)
@@ -248,7 +251,11 @@ namespace GlassCore::ApiProbe
             g_inRecord = false;
         }
 
-        void RecordForDc(DWORD apiId, HDC hdc, const RECT* rect = nullptr, DWORD color = 0,
+        // returnAddress обязан быть получен в самом детуре через
+        // _ReturnAddress(): если взять его здесь, он укажет на GlassCore.dll,
+        // и Record отфильтрует вызов как собственный вызов зонда.
+        void RecordForDc(DWORD apiId, HDC hdc, void* returnAddress,
+                         const RECT* rect = nullptr, DWORD color = 0,
                          LONG themePart = 0, LONG themeState = 0, UINT64 returnValue = 0) noexcept
         {
             if (!RecordingNow())
@@ -256,8 +263,26 @@ namespace GlassCore::ApiProbe
             HWND hwnd = HwndForDc(hdc);
             if (!hwnd)
                 hwnd = WindowFromDC(hdc);
+            // Memory DC не имеет WindowFromDC. Как и в старом Probe, используем
+            // владелицу текущей сессии, иначе FillRect/BitBlt/text-out на
+            // совместимом DC молча терялись из кольца.
+            if (!hwnd)
+                hwnd = TopSessionHwnd();
             if (hwnd)
-                Record(apiId, hwnd, rect, color, themePart, themeState, _ReturnAddress(), hdc, returnValue);
+                Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc, returnValue);
+        }
+
+        // API buffered paint и SetSystemVisualStyle не содержат HDC/HWND в
+        // сигнатуре. В активной paint-сессии использовать её владельца, как
+        // для остальных DC-less вызовов зонда.
+        void RecordForCurrentSession(DWORD apiId, void* returnAddress,
+                                     const RECT* rect = nullptr, DWORD color = 0,
+                                     LONG themePart = 0, LONG themeState = 0,
+                                     UINT64 returnValue = 0) noexcept
+        {
+            if (HWND hwnd = TopSessionHwnd())
+                Record(apiId, hwnd, rect, color, themePart, themeState,
+                       returnAddress, BaseSessionDc(), returnValue);
         }
 
 
@@ -437,7 +462,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawThemeBackground(hTheme, hdc, iPartId, iStateId, prc, prcClip);
-            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, prc, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeBackground, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result));
                         return result;
         }
 
@@ -447,7 +472,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawThemeBackgroundEx(hTheme, hdc, iPartId, iStateId, prc, pdtbo);
-            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, prc, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeBackgroundEx, hdc, _ReturnAddress(), prc, 0, iPartId, iStateId, ReturnValueOf(result));
                         return result;
         }
 
@@ -458,7 +483,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                        iTextFlags, iTextFlagsEx, prcText);
-            RecordForDc(GlassPatchTraceDrawThemeText, hdc, prcText, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result));
                         return result;
         }
 
@@ -470,7 +495,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                          iTextFlags, prcText, pdtto);
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, prcText, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result));
                         return result;
         }
 
@@ -478,7 +503,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawTextW(hdc, lpchText, nCount, lprc, uFormat);
-            RecordForDc(GlassPatchTraceDrawTextW, hdc, lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -486,7 +511,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
-            RecordForDc(GlassPatchTraceDrawTextA, hdc, lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -495,7 +520,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
-            RecordForDc(GlassPatchTraceDrawTextExW, hdc, lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -504,7 +529,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origDrawTextExA(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
-            RecordForDc(GlassPatchTraceDrawTextExA, hdc, lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextExA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -513,7 +538,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
-            RecordForDc(GlassPatchTraceExtTextOutW, hdc, lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -522,7 +547,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origExtTextOutA(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
-            RecordForDc(GlassPatchTraceExtTextOutA, hdc, lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceExtTextOutA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -530,7 +555,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origTextOutW(hdc, x, y, lpString, cchString);
-            RecordForDc(GlassPatchTraceTextOutW, hdc, nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTextOutW, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -538,7 +563,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origTextOutA(hdc, x, y, lpString, cchString);
-            RecordForDc(GlassPatchTraceTextOutA, hdc, nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTextOutA, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -547,7 +572,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origTabbedTextOutW(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
-            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc, nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -556,7 +581,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origTabbedTextOutA(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
-            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc, nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -569,14 +594,15 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             auto result = g_origDrawTextWithGlow(hdc, pszText, cchText, prc, format, textColor,
                                          glowColor, glowRadius, glowIntensity, bPreMultiply, pfn, lParam);
-            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, prc, textColor, static_cast<LONG>(format), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, _ReturnAddress(), prc, textColor, static_cast<LONG>(format), 0, ReturnValueOf(result));
                         return result;
         }
 
         void Probe_DuiPaintBackground(void* pThis, HDC hdc, void* pValue, const RECT* r1,
                                       const RECT* r2, const RECT* r3, const RECT* r4)
         {
-            RecordForDc(GlassPatchTracePaintBackground, hdc, r1);
+            DetourGuard _detourGuard;
+            RecordForDc(GlassPatchTracePaintBackground, hdc, _ReturnAddress(), r1);
             g_origDuiPaintBackground(pThis, hdc, pValue, r1, r2, r3, r4);
         }
 
@@ -587,7 +613,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ x, y, x + cx, y + cy };
             auto result = g_origBitBlt(hdc, x, y, cx, cy, hdcSrc, xSrc, ySrc, rop);
-            RecordForDc(GlassPatchTraceBitBlt, hdc, &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceBitBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -596,7 +622,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ x, y, x + cx, y + cy };
             auto result = g_origPatBlt(hdc, x, y, cx, cy, rop);
-            RecordForDc(GlassPatchTracePatBlt, hdc, &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTracePatBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -604,7 +630,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origFillRect(hdc, lprc, hbr);
-            RecordForDc(GlassPatchTraceFillRect, hdc, lprc, SolidBrushColor(hbr), 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceFillRect, hdc, _ReturnAddress(), lprc, SolidBrushColor(hbr), 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -613,7 +639,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT rect{ l, t, r, b };
             auto result = g_origRectangle(hdc, l, t, r, b);
-            RecordForDc(GlassPatchTraceRectangle, hdc, &rect, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceRectangle, hdc, _ReturnAddress(), &rect, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -624,7 +650,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             RECT r{ xDest, yDest, xDest + cxDest, yDest + cyDest };
             auto result = g_origStretchBlt(hdc, xDest, yDest, cxDest, cyDest, hdcSrc, xSrc, ySrc, cxSrc, cySrc, rop);
-            RecordForDc(GlassPatchTraceStretchBlt, hdc, &r, rop, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceStretchBlt, hdc, _ReturnAddress(), &r, rop, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -632,7 +658,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origSetBkColor(hdc, crColor);
-            RecordForDc(GlassPatchTraceSetBkColor, hdc, nullptr, crColor, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceSetBkColor, hdc, _ReturnAddress(), nullptr, crColor, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -640,7 +666,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origSetDCBrushColor(hdc, color);
-            RecordForDc(GlassPatchTraceSetDCBrushColor, hdc, nullptr, color, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceSetDCBrushColor, hdc, _ReturnAddress(), nullptr, color, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -691,7 +717,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origSetDIBits(hdc, hbm, uStartIndex, cDIBits, lpBits, lpbmi, fuUsage);
-            RecordForDc(GlassPatchTraceSetDIBits, hdc, nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceSetDIBits, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
@@ -712,12 +738,12 @@ namespace GlassCore::ApiProbe
                     if (pVertex[vi].x > bounds.right) bounds.right = pVertex[vi].x;
                     if (pVertex[vi].y > bounds.bottom) bounds.bottom = pVertex[vi].y;
                 }
-                RecordForDc(GlassPatchTraceGradientFill, hdc, &bounds, 0, 0, 0,
+                RecordForDc(GlassPatchTraceGradientFill, hdc, _ReturnAddress(), &bounds, 0, 0, 0,
                             ReturnValueOf(result));
             }
             else
             {
-                RecordForDc(GlassPatchTraceGradientFill, hdc, nullptr, 0, 0, 0,
+                RecordForDc(GlassPatchTraceGradientFill, hdc, _ReturnAddress(), nullptr, 0, 0, 0,
                             ReturnValueOf(result));
             }
             return result;
@@ -728,7 +754,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             BOOL result = g_origGdiDrawStream(dc, bytes, stream);
             // bytes -> themePart-слот (как флаги в text-out API).
-            RecordForDc(GlassPatchTraceGdiDrawStream, dc, nullptr, 0,
+            RecordForDc(GlassPatchTraceGdiDrawStream, dc, _ReturnAddress(), nullptr, 0,
                         static_cast<LONG>(bytes), 0, ReturnValueOf(result));
             return result;
         }
@@ -803,33 +829,45 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             auto result = g_origBeginBufferedPaint(hdcFrom, prc, dwClearType, pbpp, phdc);
-            RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, prc, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceBeginBufferedPaint, hdcFrom, _ReturnAddress(), prc, 0, 0, 0, ReturnValueOf(result));
                         return result;
         }
 
         BOOL WINAPI Probe_EndBufferedPaint(HPAINTBUFFER hpb, BOOL fUpdateTarget)
         {
             DetourGuard _detourGuard;
-            return g_origEndBufferedPaint(hpb, fUpdateTarget);
+            BOOL result = g_origEndBufferedPaint(hpb, fUpdateTarget);
+            RecordForCurrentSession(GlassPatchTraceEndBufferedPaint, _ReturnAddress(),
+                                    nullptr, 0, fUpdateTarget, 0, ReturnValueOf(result));
+            return result;
         }
 
         HRESULT WINAPI Probe_BufferedPaintClear(HPAINTBUFFER hpb, const RECT* prc)
         {
             DetourGuard _detourGuard;
-            return g_origBufferedPaintClear(hpb, prc);
+            HRESULT result = g_origBufferedPaintClear(hpb, prc);
+            RecordForCurrentSession(GlassPatchTraceBufferedPaintClear, _ReturnAddress(),
+                                    prc, 0, 0, 0, ReturnValueOf(result));
+            return result;
         }
 
         HRESULT WINAPI Probe_BufferedPaintSetAlpha(HPAINTBUFFER hpb, const RECT* prc, BYTE dwAlpha)
         {
             DetourGuard _detourGuard;
-            return g_origBufferedPaintSetAlpha(hpb, prc, dwAlpha);
+            HRESULT result = g_origBufferedPaintSetAlpha(hpb, prc, dwAlpha);
+            RecordForCurrentSession(GlassPatchTraceBufferedPaintSetAlpha, _ReturnAddress(),
+                                    prc, dwAlpha, 0, 0, ReturnValueOf(result));
+            return result;
         }
 
         HRESULT WINAPI Probe_SetSystemVisualStyle(LPCWSTR lpPath, LPCWSTR lpOverridePath,
                                                   LPCWSTR lpOverrideExeName, int i)
         {
             DetourGuard _detourGuard;
-            return g_origSetSystemVisualStyle(lpPath, lpOverridePath, lpOverrideExeName, i);
+            HRESULT result = g_origSetSystemVisualStyle(lpPath, lpOverridePath, lpOverrideExeName, i);
+            RecordForCurrentSession(GlassPatchTraceSetSystemVisualStyle, _ReturnAddress(),
+                                    nullptr, 0, i, 0, ReturnValueOf(result));
+            return result;
         }
 
 
