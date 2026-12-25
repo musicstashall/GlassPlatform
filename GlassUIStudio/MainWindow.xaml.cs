@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     public ObservableCollection<LocalPatchInfo> LocalPatches { get; } = [];
     public ObservableCollection<PatchCatalogEntry> CatalogItems { get; } = [];
     public ObservableCollection<TraceEventViewModel> TraceEvents { get; } = [];
-    public ObservableCollection<TraceLogRowViewModel> TraceLogRows { get; } = [];
+    public ObservableCollection<TraceThreadLogViewModel> TraceThreads { get; } = [];
 
     private sealed class KindOption
     {
@@ -648,7 +648,7 @@ public sealed partial class MainWindow : Window
     }
 
     // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
-    private List<TraceLogNode> _traceLogRoots = [];
+    // Каждый ThreadId получает отдельные корни и отдельный набор строк.
     // Настраиваемые ширины колонок лога (таскаются за разделитель в заголовке).
     private double _logNumberWidth = 44;
     private double _logTimeWidth = 92;
@@ -717,7 +717,7 @@ public sealed partial class MainWindow : Window
             case "time": _logTimeWidth = width; LogHeaderGrid.ColumnDefinitions[2].Width = new GridLength(width); break;
             default: _logModuleWidth = width; LogHeaderGrid.ColumnDefinitions[4].Width = new GridLength(width); break;
         }
-        foreach (var row in TraceLogRows)
+        foreach (var row in TraceThreads.SelectMany(thread => thread.Rows))
         {
             row.NumberWidth = new GridLength(_logNumberWidth);
             row.TimeWidth = new GridLength(_logTimeWidth);
@@ -754,12 +754,22 @@ public sealed partial class MainWindow : Window
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
     {
-        _traceLogRoots = [];
+        TraceThreads.Clear();
         var count = raw.Count;
         if (count == 0)
         {
             RebuildTraceLogRows();
             return;
+        }
+
+        // Запись кольца может содержать несколько потоков. Сессия — это
+        // пара (поток, HDC), а не только HDC: один и тот же числовой DC в
+        // разных потоках не должен закрывать или менять чужую сессию.
+        var rootsByThread = new Dictionary<uint, List<TraceLogNode>>();
+        foreach (var entry in raw)
+        {
+            if (!rootsByThread.ContainsKey(entry.ThreadId))
+                rootsByThread[entry.ThreadId] = [];
         }
 
         var contexts = new int[count];
@@ -772,7 +782,7 @@ public sealed partial class MainWindow : Window
         Array.Fill(openerForCloser, -1);
 
         var sessions = new List<TraceSessionBuildContext>();
-        var activeByDc = new Dictionary<long, TraceSessionBuildContext>();
+        var activeByDc = new Dictionary<(uint ThreadId, long Hdc), TraceSessionBuildContext>();
         var activeByThread = new Dictionary<uint, List<TraceSessionBuildContext>>();
 
         List<TraceSessionBuildContext> ActiveList(uint threadId)
@@ -787,19 +797,22 @@ public sealed partial class MainWindow : Window
 
         void RemoveSession(TraceSessionBuildContext session)
         {
-            if (activeByDc.TryGetValue(session.Hdc, out var current) && ReferenceEquals(current, session))
-                activeByDc.Remove(session.Hdc);
+            var sessionKey = (session.ThreadId, session.Hdc);
+            if (activeByDc.TryGetValue(sessionKey, out var current) && ReferenceEquals(current, session))
+                activeByDc.Remove(sessionKey);
             if (!activeByThread.TryGetValue(session.ThreadId, out var list))
                 return;
             var index = list.IndexOf(session);
             if (index < 0)
                 return;
             // Если закрывается внешняя сессия, ее незакрытые потомки тоже
-            // больше не должны перехватывать последующие вызовы.
+            // больше не должны перехватывать последующие вызовы. Удаление
+            // ограничено списком этого же ThreadId.
             for (var i = list.Count - 1; i >= index; --i)
             {
-                if (activeByDc.TryGetValue(list[i].Hdc, out var current) && ReferenceEquals(current, list[i]))
-                    activeByDc.Remove(list[i].Hdc);
+                var childKey = (list[i].ThreadId, list[i].Hdc);
+                if (activeByDc.TryGetValue(childKey, out var child) && ReferenceEquals(child, list[i]))
+                    activeByDc.Remove(childKey);
                 list.RemoveAt(i);
             }
         }
@@ -810,7 +823,8 @@ public sealed partial class MainWindow : Window
             var threadSessions = ActiveList(entry.ThreadId);
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
-                if (activeByDc.TryGetValue(entry.Hdc, out var stale))
+                var sessionKey = (entry.ThreadId, entry.Hdc);
+                if (activeByDc.TryGetValue(sessionKey, out var stale))
                     RemoveSession(stale);
                 var parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
                 var session = new TraceSessionBuildContext
@@ -823,26 +837,33 @@ public sealed partial class MainWindow : Window
                     Parent = parent,
                 };
                 sessions.Add(session);
-                activeByDc[entry.Hdc] = session;
+                activeByDc[sessionKey] = session;
                 threadSessions.Add(session);
                 openers[i] = true;
                 ownSessions[i] = session.Id;
                 contexts[i] = parent?.Id ?? -1;
             }
-            else if (IsTraceSessionCloser(entry.Api) && entry.Hdc != 0 &&
-                     activeByDc.TryGetValue(entry.Hdc, out var session))
+            else if (IsTraceSessionCloser(entry.Api))
             {
+                // Все closer помечаются как closer, но связываются только с
+                // активным opener того же (ThreadId, HDC). Отсутствие пары —
+                // аномалия, а не повод использовать opener другого потока.
                 closers[i] = true;
-                openerForCloser[i] = session.OpenerIndex;
-                session.CloserIndex = i;
-                ownSessions[i] = session.Id;
-                contexts[i] = session.Parent?.Id ?? -1;
-                RemoveSession(session);
+                var sessionKey = (entry.ThreadId, entry.Hdc);
+                if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var matchedSession))
+                {
+                    openerForCloser[i] = matchedSession.OpenerIndex;
+                    matchedSession.CloserIndex = i;
+                    ownSessions[i] = matchedSession.Id;
+                    contexts[i] = matchedSession.Parent?.Id ?? -1;
+                    RemoveSession(matchedSession);
+                }
             }
             else
             {
                 TraceSessionBuildContext? session = null;
-                if (entry.Hdc != 0 && activeByDc.TryGetValue(entry.Hdc, out var found))
+                if (entry.Hdc != 0 &&
+                    activeByDc.TryGetValue((entry.ThreadId, entry.Hdc), out var found))
                     session = found;
                 else if (entry.Hdc == 0 && threadSessions.Count > 0)
                     session = threadSessions[^1];
@@ -906,11 +927,19 @@ public sealed partial class MainWindow : Window
                 if (parent == -2)
                     parent = -1;
             }
+            else if (closers[i])
+            {
+                // Unmatched closer остаётся отдельной аномальной корневой
+                // строкой; он не наследует сессию или API-родителя, которые
+                // могли бы создать ложное впечатление о паре.
+                parent = -1;
+            }
             else
             {
                 var candidate = apiParents[i];
                 var context = contexts[i];
-                if (candidate >= 0 && (context < 0 || contexts[candidate] == context))
+                if (candidate >= 0 && raw[candidate].ThreadId == raw[i].ThreadId &&
+                    (context < 0 || contexts[candidate] == context))
                 {
                     parent = candidate;
                 }
@@ -918,7 +947,7 @@ public sealed partial class MainWindow : Window
                 {
                     if (openers[i] && contexts[i] >= 0)
                         parent = sessions[contexts[i]].OpenerIndex;
-                    else if (!openers[i] && !closers[i])
+                    else if (!openers[i])
                         parent = sessions[ownSessions[i]].OpenerIndex;
                 }
             }
@@ -947,17 +976,25 @@ public sealed partial class MainWindow : Window
             var sessionKind = TraceSessionKindForApi(raw[i].Api);
             if (sessionKind == TraceSessionKind.None && ownSessions[i] >= 0)
                 sessionKind = sessions[ownSessions[i]].Kind;
+            var isUnmatchedCloser = closers[i] && openerForCloser[i] < 0;
+            var isUnclosed = openers[i] && ownSessions[i] >= 0 &&
+                             sessions[ownSessions[i]].CloserIndex < 0;
             nodes[i] = new TraceLogNode
             {
                 Entry = raw[i],
                 RawIndex = i,
                 IsCloser = IsTraceSessionCloser(raw[i].Api),
                 SessionKind = sessionKind,
+                IsUnmatchedCloser = isUnmatchedCloser,
+                IsUnclosed = isUnclosed,
+                IsAnomalous = isUnmatchedCloser || isUnclosed,
             };
         }
         foreach (var session in sessions)
         {
-            if (session.CloserIndex < 0)
+            if (session.CloserIndex < 0 ||
+                raw[session.OpenerIndex].ThreadId != raw[session.CloserIndex].ThreadId ||
+                raw[session.OpenerIndex].Hdc != raw[session.CloserIndex].Hdc)
                 continue;
             nodes[session.OpenerIndex].SessionCloser = nodes[session.CloserIndex];
             nodes[session.CloserIndex].SessionOpener = nodes[session.OpenerIndex];
@@ -965,30 +1002,62 @@ public sealed partial class MainWindow : Window
 
         // Итерация по исходному порядку сохраняет порядок братьев. Родитель
         // API может иметь больший RawIndex (post-order), но это не меняет
-        // порядок его уже собранных дочерних узлов.
+        // порядок его уже собранных дочерних узлов. Даже защитная проверка
+        // не позволяет прикрепить узел к родителю другого ThreadId.
         for (var i = 0; i < count; ++i)
         {
             var parent = parents[i];
-            if (parent >= 0)
+            if (parent >= 0 && raw[parent].ThreadId == raw[i].ThreadId)
                 nodes[parent].Children.Add(nodes[i]);
             else
-                _traceLogRoots.Add(nodes[i]);
+                rootsByThread[raw[i].ThreadId].Add(nodes[i]);
+        }
+
+        foreach (var pair in rootsByThread.OrderBy(p => p.Key))
+        {
+            var thread = new TraceThreadLogViewModel
+            {
+                ThreadId = pair.Key,
+                Header = F("Trace_ThreadHeaderFormat", pair.Key),
+            };
+            thread.Roots.AddRange(pair.Value);
+            TraceThreads.Add(thread);
         }
         RebuildTraceLogRows();
+        if (TraceThreads.Count > 0)
+            TraceThreadTabView.SelectedIndex = 0;
+    }
+
+    private static string TraceAnomalyText(TraceLogNode node) =>
+        node.IsUnmatchedCloser ? T("Trace_LogUnmatchedCloser")
+        : node.IsUnclosed ? T("Trace_LogUnclosedSession") : "";
+
+    private void RefreshTraceLogLanguage()
+    {
+        foreach (var thread in TraceThreads)
+        {
+            thread.Header = F("Trace_ThreadHeaderFormat", thread.ThreadId);
+            foreach (var row in thread.Rows)
+                row.AnomalyText = TraceAnomalyText(row.Node);
+        }
     }
 
     private void RebuildTraceLogRows()
     {
-        TraceLogRows.Clear();
-        var number = 0;
-        var hidden = new HashSet<TraceLogNode>();
-        for (var i = 0; i < _traceLogRoots.Count; i++)
-            FlattenTraceLogNode(_traceLogRoots[i], isRoot: true, isLast: i == _traceLogRoots.Count - 1,
-                [], TraceSessionKind.None, hidden, ref number);
+        foreach (var thread in TraceThreads)
+        {
+            thread.Rows.Clear();
+            var number = 0;
+            var hidden = new HashSet<TraceLogNode>();
+            for (var i = 0; i < thread.Roots.Count; i++)
+                FlattenTraceLogNode(thread, thread.Roots[i], isRoot: true,
+                    isLast: i == thread.Roots.Count - 1, [], TraceSessionKind.None, hidden, ref number);
+        }
     }
 
-    private void FlattenTraceLogNode(TraceLogNode node, bool isRoot, bool isLast, List<bool> ancestors,
-        TraceSessionKind inheritedSession, HashSet<TraceLogNode> hidden, ref int number)
+    private void FlattenTraceLogNode(TraceThreadLogViewModel thread, TraceLogNode node, bool isRoot,
+        bool isLast, List<bool> ancestors, TraceSessionKind inheritedSession,
+        HashSet<TraceLogNode> hidden, ref int number)
     {
         if (hidden.Contains(node))
             return;
@@ -999,7 +1068,7 @@ public sealed partial class MainWindow : Window
         if (!isRoot)
             guides.Add(new TraceLogGuideCell { ShowTopVertical = true, ShowBottomVertical = !isLast, ShowElbow = true });
         ++number;
-        TraceLogRows.Add(new TraceLogRowViewModel
+        thread.Rows.Add(new TraceLogRowViewModel
         {
             Node = node,
             Number = number,
@@ -1009,6 +1078,7 @@ public sealed partial class MainWindow : Window
             Level = ancestors.Count,
             SessionKind = session,
             IsAltRow = number % 2 == 0,
+            AnomalyText = TraceAnomalyText(node),
             NumberWidth = new GridLength(_logNumberWidth),
             TimeWidth = new GridLength(_logTimeWidth),
             ModuleWidth = new GridLength(_logModuleWidth),
@@ -1024,8 +1094,8 @@ public sealed partial class MainWindow : Window
         }
         var childAncestors = new List<bool>(ancestors) { !isLast };
         for (var i = 0; i < node.Children.Count; i++)
-            FlattenTraceLogNode(node.Children[i], isRoot: false, isLast: i == node.Children.Count - 1,
-                childAncestors, session, hidden, ref number);
+            FlattenTraceLogNode(thread, node.Children[i], isRoot: false,
+                isLast: i == node.Children.Count - 1, childAncestors, session, hidden, ref number);
     }
 
     private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
@@ -1089,7 +1159,7 @@ public sealed partial class MainWindow : Window
 
     private void TraceLogList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
+        if (sender is not ListView { SelectedItem: TraceLogRowViewModel row })
             return;
         CallEmptyText.Visibility = Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
@@ -1101,7 +1171,7 @@ public sealed partial class MainWindow : Window
     // верхнего списка трассы, а не из лога вызовов).
     private async void TraceLogList_DoubleTapped(object sender, RoutedEventArgs e)
     {
-        if (TraceLogList.SelectedItem is not TraceLogRowViewModel row)
+        if (sender is not ListView { SelectedItem: TraceLogRowViewModel row })
             return;
         await ShowCallDetailsDialogAsync(row.Raw);
     }
@@ -1254,6 +1324,7 @@ public sealed partial class MainWindow : Window
             LogColTimeText.Text = T("Log_ColTime");
             LogColModuleText.Text = T("Log_ColModule");
             LogColApiText.Text = T("Log_ColApi");
+            RefreshTraceLogLanguage();
             CallTitleText.Text = T("Call_Title");
             CallEmptyText.Text = T("Call_Empty");
             // Имена параметров таблицы «Выбранный вызов» берутся из
@@ -1296,10 +1367,6 @@ public sealed partial class MainWindow : Window
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");
-            TraceSessionAllPivotItem.Header = T("Trace_SessionAll");
-            TraceSessionBeginPaintPivotItem.Header = T("Trace_SessionBeginPaint");
-            TraceSessionGetDcPivotItem.Header = T("Trace_SessionGetDc");
-            TraceSessionCompatDcPivotItem.Header = T("Trace_SessionCompatDc");
             TraceModeCombo.Header = T("Trace_Mode");
             TraceStatusText.Text = T("Trace_StatusInitial");
             ApplyRuleButton.Content = T("Btn_ApplyRule");
@@ -1432,7 +1499,7 @@ public sealed partial class MainWindow : Window
         // Лог предыдущей цели не должен переживать захват новой: при
         // выключенном «Авто зондирование» нижнее окно остаётся пустым,
         // пока не соберут трассу кнопкой.
-        TraceLogRows.Clear();
+        TraceThreads.Clear();
 
         // Keep the current edited document for this process instead of dropping
         // unsaved rules when the user locks another element of the same app.
@@ -1542,7 +1609,7 @@ public sealed partial class MainWindow : Window
             WorkspaceGrid.ColumnDefinitions[4].MinWidth = Math.Min(_rightWidth, 300);
         }
         if (centerTop >= 120)
-            CenterGrid.RowDefinitions[1].Height = new GridLength(centerTop);
+            CenterGrid.RowDefinitions[0].Height = new GridLength(centerTop);
         if (leftTop >= 120)
             LeftGrid.RowDefinitions[0].Height = new GridLength(leftTop);
     }
@@ -1587,8 +1654,8 @@ public sealed partial class MainWindow : Window
             ? (int)WorkspaceGrid.ColumnDefinitions[0].ActualWidth : _leftWidth;
         _dragStartRight = WorkspaceGrid.ColumnDefinitions[4].ActualWidth > 0
             ? (int)WorkspaceGrid.ColumnDefinitions[4].ActualWidth : _rightWidth;
-        _dragStartCenterTop = CenterGrid.RowDefinitions[1].ActualHeight > 0
-            ? CenterGrid.RowDefinitions[1].ActualHeight : 240;
+        _dragStartCenterTop = CenterGrid.RowDefinitions[0].ActualHeight > 0
+            ? CenterGrid.RowDefinitions[0].ActualHeight : 240;
         _dragStartLeftTop = LeftGrid.RowDefinitions[0].ActualHeight > 0
             ? LeftGrid.RowDefinitions[0].ActualHeight : 240;
         (sender as UIElement)?.CapturePointer(e.Pointer);
@@ -1616,7 +1683,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "center":
                 var max = Math.Max(120, CenterGrid.ActualHeight - 140);
-                CenterGrid.RowDefinitions[1].Height =
+                CenterGrid.RowDefinitions[0].Height =
                     new GridLength(Math.Clamp(_dragStartCenterTop + dy, 120, max));
                 break;
             case "leftTop":
@@ -1635,8 +1702,8 @@ public sealed partial class MainWindow : Window
         _dragSplitter = null;
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         SetSplitterCursor(sender as UIElement, null);
-        var centerTop = CenterGrid.RowDefinitions[1].Height.IsAbsolute
-            ? (int)CenterGrid.RowDefinitions[1].Height.Value : 0;
+        var centerTop = CenterGrid.RowDefinitions[0].Height.IsAbsolute
+            ? (int)CenterGrid.RowDefinitions[0].Height.Value : 0;
         var leftTop = LeftGrid.RowDefinitions[0].Height.IsAbsolute
             ? (int)LeftGrid.RowDefinitions[0].Height.Value : 0;
         StudioLayout.Save(_leftWidth, _rightWidth, centerTop, leftTop);
@@ -3007,7 +3074,7 @@ public sealed partial class MainWindow : Window
             // трасса кладётся только в нижний «Лог вызовов». Хуки в
             // конструктор попадают из сохранённого правила (SetTraceFromRule).
             RefreshTraceLog(raw);
-            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceLogRows.Count}");
+            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => thread.Rows.Count)} threads={TraceThreads.Count}");
             TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
@@ -3029,7 +3096,6 @@ public sealed partial class MainWindow : Window
     private int[]? _lastTraceDbg;
 
     private string? _traceRoleFilter; // "text" | "background" | null
-    private string? _traceSessionFilter; // "begin" | "getdc" | null
 
     // Список трассы — зеркало стадий платформы: заголовок paint-сессии
     // (Dispatcher: BeginPaint/GetDC), под ним группы API этой сессии
@@ -3044,22 +3110,16 @@ public sealed partial class MainWindow : Window
         TraceEvents.Clear();
         TraceEventViewModel? pendingHeader = null;
         var headerShown = false;
-        var groupVisible = true;
         foreach (var vm in _allTraceEvents)
         {
             if (vm.IsSessionHeader)
             {
                 pendingHeader = vm;
                 headerShown = false;
-                groupVisible = _traceSessionFilter is null || !vm.HasSessionSource ||
-                               vm.SessionFromCompatDc == (_traceSessionFilter == "compatdc") ||
-                               vm.SessionFromGetDc == (_traceSessionFilter == "getdc" && !vm.SessionFromCompatDc) ||
-                               (!vm.SessionFromGetDc && !vm.SessionFromCompatDc && _traceSessionFilter == "begin");
                 continue;
             }
             var role = vm.IsBackground ? "background" : "text";
-            var visible = groupVisible &&
-                          (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
+            var visible = (_traceApiFilter is null || vm.Api == _traceApiFilter) &&
                           (_traceRoleFilter is null || role == _traceRoleFilter);
             if (!visible)
                 continue;
@@ -3083,22 +3143,6 @@ public sealed partial class MainWindow : Window
     }
 
     // Фильтр по роли: только текст / только фон / все (зеркало ролей хуков).
-    // Вкладки сессий (превью): BeginPaint/EndPaint, GetDC/ReleaseDC,
-    // CreateCompatibleDC/DeleteDC.
-    private void TraceSessionPivot_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_allTraceEvents.Count == 0)
-            return;
-        _traceSessionFilter = TraceSessionPivot.SelectedIndex switch
-        {
-            1 => "begin",
-            2 => "getdc",
-            3 => "compatdc",
-            _ => null,
-        };
-        RebuildTraceView();
-    }
-
     private void TraceRoleFilter_Checked(object sender, RoutedEventArgs e)
     {
         if (_allTraceEvents.Count == 0)

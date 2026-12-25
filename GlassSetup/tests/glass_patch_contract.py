@@ -751,14 +751,25 @@ for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
              "GlassUIStudio/Strings/ru-RU/Resources.resw"):
     text = (root / resw).read_text(encoding="utf-8")
     for key in ("Trace_RoleText", "Trace_RoleBackground", "Trace_SessionHeaderFormat",
+                "Trace_ThreadHeaderFormat", "Trace_LogUnmatchedCloser", "Trace_LogUnclosedSession",
                 "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
-# Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи),
-# студия показывает источник и фильтрует группы по нему.
+# Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи);
+# источник сохраняется в метаданных, но отдельного session-filter нет.
 assert "g_sessionFromGetDc" in paint_trace
-# Сессии трассы — вкладки Pivot (Все/BeginPaint/GetDC/CompatibleDC).
-assert "TraceSessionPivot" in xaml and "TraceSessionCompatDcPivotItem" in xaml
-assert "Trace_SessionGetDc" in main_cs and "TraceSessionPivot_SelectionChanged" in main_cs
+# Фильтр по источнику paint-сессии удалён; LibraryPivot и API/role-фильтры
+# остаются. Нижний лог разбит на независимые вкладки ThreadId.
+assert "TraceSessionPivot" not in xaml and "TraceSessionCompatDcPivotItem" not in xaml
+assert "TraceSessionPivot_SelectionChanged" not in main_cs
+assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
+assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
+assert "Trace_ThreadHeaderFormat" in main_cs
+assert "Dictionary<(uint ThreadId, long Hdc)" in main_cs
+assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
+# After removing the old Auto Pivot row, the center splitter resizes row 0
+# (TraceCard), not the fixed 7 px splitter row.
+assert "CenterGrid.RowDefinitions[0].Height" in main_cs
+assert "CenterGrid.RowDefinitions[1].Height" not in main_cs
 assert "(reserved1 & 2)" in (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 # Раскладка по превью: три колонки (300 / * / 330), дерево с иконками и глазом.
 assert 'Width="300"' in xaml and 'Width="330"' in xaml and "OnTreeViewPointerPressed" in main_cs

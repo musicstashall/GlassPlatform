@@ -281,22 +281,15 @@
                         Background="#9AA8B8" />
             </Border>
 
-            <!-- CENTER: вкладки сессий, редактор хуков, лог вызовов -->
+            <!-- CENTER: редактор хуков, лог вызовов по потокам -->
             <Grid x:Name="CenterGrid" Grid.Column="2" Padding="14,10,14,10" Background="{ThemeResource LayerFillColorDefaultBrush}">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="1.2*" />
                     <RowDefinition Height="7" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Pivot x:Name="TraceSessionPivot" SelectionChanged="TraceSessionPivot_SelectionChanged">
-                    <PivotItem x:Name="TraceSessionAllPivotItem"><Grid MinHeight="0" /></PivotItem>
-                    <PivotItem x:Name="TraceSessionBeginPaintPivotItem"><Grid MinHeight="0" /></PivotItem>
-                    <PivotItem x:Name="TraceSessionGetDcPivotItem"><Grid MinHeight="0" /></PivotItem>
-                    <PivotItem x:Name="TraceSessionCompatDcPivotItem"><Grid MinHeight="0" /></PivotItem>
-                </Pivot>
 
-                <Border x:Name="TraceCard" Grid.Row="1" Style="{StaticResource CardStyle}">
+                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -414,7 +407,7 @@
                     </Grid>
                 </Border>
 
-                <Border x:Name="SplitterCenter" Grid.Row="2" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                <Border x:Name="SplitterCenter" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Tag="center" PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
                         PointerReleased="Splitter_PointerReleased" PointerEntered="Splitter_PointerEntered"
                         PointerExited="Splitter_PointerExited">
@@ -422,7 +415,7 @@
                             Background="#9AA8B8" />
                 </Border>
 
-                <Border Grid.Row="3" Style="{StaticResource CardStyle}" Margin="0,10,0,0">
+                <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,10,0,0">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -477,10 +470,15 @@
                                            Foreground="White" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
-                        <ListView x:Name="TraceLogList" Grid.Row="2" SelectionMode="Single"
-                                  SelectionChanged="TraceLogList_SelectionChanged"
-                                  DoubleTapped="TraceLogList_DoubleTapped"
-                                  ItemsSource="{x:Bind TraceLogRows, Mode=OneWay}">
+                        <TabView x:Name="TraceThreadTabView" Grid.Row="2"
+                                 TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
+                            <TabView.TabItemTemplate>
+                                <DataTemplate x:DataType="services:TraceThreadLogViewModel">
+                                    <TabViewItem Header="{x:Bind Header, Mode=OneWay}">
+                                        <ListView SelectionMode="Single"
+                                                  SelectionChanged="TraceLogList_SelectionChanged"
+                                                  DoubleTapped="TraceLogList_DoubleTapped"
+                                                  ItemsSource="{x:Bind Rows, Mode=OneWay}">
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem">
                                     <Setter Property="Padding" Value="0" />
@@ -553,6 +551,10 @@
                                                     <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
                                                                VerticalAlignment="Center" />
                                                 </Button>
+                                                <TextBlock Text="{x:Bind AnomalyText, Mode=OneWay}"
+                                                           Foreground="#FFD13438" FontSize="11"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{x:Bind AnomalyVisibility}" />
                                                 <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                            Visibility="{x:Bind IsNotCloser}" />
@@ -565,7 +567,11 @@
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
-                        </ListView>
+                                        </ListView>
+                                    </TabViewItem>
+                                </DataTemplate>
+                            </TabView.TabItemTemplate>
+                        </TabView>
                     </Grid>
                 </Border>
             </Grid>

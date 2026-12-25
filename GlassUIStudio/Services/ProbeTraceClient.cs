@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
@@ -15,7 +16,8 @@ namespace GlassUIStudio.Services;
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
-// Hwnd/Tick64/Hdc — для дерева лога: студия собирает сессии по одноименному DC.
+// Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
+// по паре (ThreadId, HDC), не смешивая вызовы разных потоков.
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
@@ -45,6 +47,9 @@ public sealed class TraceLogNode
     public TraceSessionKind SessionKind { get; set; }
     public TraceLogNode? SessionOpener { get; set; }
     public TraceLogNode? SessionCloser { get; set; }
+    public bool IsAnomalous { get; set; }
+    public bool IsUnclosed { get; set; }
+    public bool IsUnmatchedCloser { get; set; }
     public bool HasChildren => Children.Count > 0;
 }
 
@@ -73,6 +78,14 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public bool IsExpanded => Node.Expanded;
     public bool ShowExpander => Node.HasChildren || Node.SessionCloser is not null;
     public string ExpanderGlyph => Node.Expanded ? "▾" : "▸";
+    public bool IsAnomalous => Node.IsAnomalous;
+    public Visibility AnomalyVisibility => Node.IsAnomalous ? Visibility.Visible : Visibility.Collapsed;
+    private string _anomalyText = "";
+    public string AnomalyText
+    {
+        get => _anomalyText;
+        set { if (_anomalyText != value) { _anomalyText = value; OnPropertyChanged(); } }
+    }
     public TraceSessionKind SessionKind { get; set; }
     public SolidColorBrush RowBackground => SessionKind switch
     {
@@ -107,6 +120,26 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         get => _moduleWidth;
         set { if (_moduleWidth != value) { _moduleWidth = value; OnPropertyChanged(); } }
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+// Отдельное API-дерево и его видимые строки для одного потока.
+// Roots не смешиваются между вкладками: даже одинаковый HDC в разных
+// потоках образует разные session contexts.
+public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
+{
+    private string _header = "";
+    public uint ThreadId { get; init; }
+    public string Header
+    {
+        get => _header;
+        set { if (_header != value) { _header = value; OnPropertyChanged(); } }
+    }
+    public List<TraceLogNode> Roots { get; } = [];
+    public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>

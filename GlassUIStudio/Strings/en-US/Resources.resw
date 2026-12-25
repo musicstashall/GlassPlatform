@@ -105,6 +105,9 @@
   <data name="Trace_RoleBackground" xml:space="preserve"><value>Background</value></data>
   <data name="Trace_RoleAll" xml:space="preserve"><value>All roles</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint session S{0} ({1}) · {2} call(s)</value></data>
+  <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Thread {0}</value></data>
+  <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>unmatched closer</value></data>
+  <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>unclosed session</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Groups from trace</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>All APIs</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Hooks loaded from the saved rule. Collect a new trace or edit the selection.</value></data>
