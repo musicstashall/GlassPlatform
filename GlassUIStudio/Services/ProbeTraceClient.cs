@@ -85,7 +85,7 @@ public sealed class TraceLogNode
     public TraceLogRowViewModel? ViewRow { get; set; }
 }
 
-// Строка таблицы «Выбранный вызов»: имя параметра и его значение.
+// Строка таблицы «Параметры API»: имя параметра и его значение.
 public sealed class CallParamRow
 {
     public string Name { get; set; } = "";
@@ -556,7 +556,7 @@ public sealed class TraceEventViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-// Raw — сырые записи кольца (нижний «Лог вызовов»); null при неудаче.
+// Raw — сырые записи кольца (нижний «Снимок трассы»); null при неудаче.
 public sealed record TraceResult(bool Ok, string Error, IReadOnlyList<TraceEventInfo> Events,
     IReadOnlyList<TraceRawEntry>? Raw = null);
 

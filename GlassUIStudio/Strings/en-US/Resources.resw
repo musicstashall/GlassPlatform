@@ -139,8 +139,6 @@
   <data name="Status_SnapshotHwndGone" xml:space="preserve"><value>This HWND no longer exists; the tree is a snapshot of the last target state.</value></data>
   <data name="Tree_Title" xml:space="preserve"><value>Windows</value></data>
   <data name="Tree_EmptyHint" xml:space="preserve"><value>The tree is empty. Enable Probe (HUD or Ctrl+Alt+Shift+P), hover a window and lock an element — the window hierarchy will appear here.</value></data>
-  <data name="Tree_Hint" xml:space="preserve"><value>Tree is built from HWND. Enable Probe, hover a control and lock it — one root replaces the previous tree.</value></data>
-  <data name="Tree_SummaryFormat" xml:space="preserve"><value>One tree · root {0} · {1} node(s). Click a node to highlight that element in the target.</value></data>
   <data name="Tree_PathPlaceholder" xml:space="preserve"><value>root › … › element</value></data>
   <data name="Hover_None" xml:space="preserve"><value>Hover: —</value></data>
   <data name="Hover_Format" xml:space="preserve"><value>Hover: {0} · {1} · {2}</value></data>
@@ -288,13 +286,15 @@
     <value>Platform started but has not attached to {0} yet. Wait a few seconds and click Auto Preview again.</value>
   </data>
   <data name="ApiTree_Title" xml:space="preserve"><value>API hooks</value></data>
-  <data name="Log_Title" xml:space="preserve"><value>Call log</value></data>
+  <data name="ApiTree_EmptyHint" xml:space="preserve"><value>No API hooks are available.</value></data>
+  <data name="Log_Title" xml:space="preserve"><value>Trace snapshot</value></data>
+  <data name="Trace_EmptyInstruction" xml:space="preserve"><value>Capture a target with the HUB cursor, then start tracing automatically when the target is captured, or manually.</value></data>
   <data name="Log_ColNumber" xml:space="preserve"><value>№</value></data>
   <data name="Log_ColTime" xml:space="preserve"><value>Time</value></data>
   <data name="Log_ColModule" xml:space="preserve"><value>Module</value></data>
   <data name="Log_ColApi" xml:space="preserve"><value>API</value></data>
   <data name="Call_Title" xml:space="preserve"><value>Selected call</value></data>
-  <data name="Call_Empty" xml:space="preserve"><value>Click a call log row to see all parameters, rect and DC state.</value></data>
+  <data name="Call_Card_Title" xml:space="preserve"><value>API parameters</value></data>
   <data name="Call_Api" xml:space="preserve"><value>API</value></data>
   <data name="Call_Caller" xml:space="preserve"><value>Caller</value></data>
   <data name="Call_Args" xml:space="preserve"><value>Arguments</value></data>

@@ -18,6 +18,16 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- GlassSettings uses the body text style and the secondary
+                 foreground brush for empty collections. Keep the same visual
+                 language in all three Studio list areas. -->
+            <Style x:Key="EmptyListTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextAlignment" Value="Center" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
             <Style x:Key="ApiGroupHeaderStyle" TargetType="TextBlock">
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="FontSize" Value="12" />
@@ -110,6 +120,20 @@
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+            <!-- Window and trace containers share the same 28 px row box.
+                 The window template keeps its native expander; the trace
+                 template supplies its custom column layout. -->
+            <Style x:Key="WindowTreeItemStyle" TargetType="TreeViewItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
             </Style>
         </Grid.Resources>
 
@@ -275,9 +299,15 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <TextBlock x:Name="ApiTreeTitleText" Style="{StaticResource SectionTitleStyle}" Margin="2,0,0,6" />
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" HorizontalAlignment="Stretch" />
-                    </ScrollViewer>
+                    <Grid Grid.Row="1">
+                        <ScrollViewer x:Name="ApiTreeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="ApiTreePanel" Spacing="2" Padding="0,0,4,0" HorizontalAlignment="Stretch" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="ApiTreeEmptyText" Style="{StaticResource EmptyListTextStyle}"
+                                   MaxWidth="250" TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Padding="12" Visibility="Collapsed" IsHitTestVisible="False" />
+                    </Grid>
                 </Grid>
 
                 <Border x:Name="SplitterLeftTop" Grid.Row="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
@@ -296,20 +326,26 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
                             <TextBlock x:Name="TreeTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TreeHintText" Style="{StaticResource HintStyle}" />
-                            <TextBox x:Name="TreeFilterBox" Margin="0,6,0,0" MaxWidth="420" HorizontalAlignment="Left"
-                                     TextChanged="TreeFilter_TextChanged" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
                             <Button x:Name="InspectorToggleButton" Click="InspectorToggle_Click" Visibility="Collapsed" />
                             <Button x:Name="CancelProbeButton" Click="CancelProbe_Click" />
                         </StackPanel>
+                        <!-- The filter spans the card's inner width, rather than
+                             only the column left beside the probe buttons. -->
+                        <TextBox x:Name="TreeFilterBox" Grid.Row="1" Grid.ColumnSpan="2"
+                                 Margin="0,6,0,0" HorizontalAlignment="Stretch"
+                                 TextChanged="TreeFilter_TextChanged" />
                     </Grid>
                     <Border Grid.Row="1" Margin="0,10,0,8" Padding="10,6" CornerRadius="6"
                             Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
@@ -319,13 +355,12 @@
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
                         <TreeView x:Name="WindowTreeView" SelectionMode="Single"
-                                  ItemInvoked="WindowTreeView_ItemInvoked">
+                                  ItemContainerStyle="{StaticResource WindowTreeItemStyle}"
+                                  ItemInvoked="WindowTreeView_ItemInvoked" Visibility="Collapsed">
                             <TreeView.ItemTemplate>
                                 <DataTemplate>
-                                    <Border BorderThickness="3" CornerRadius="6"
-                                            BorderBrush="{Binding Content.HighlightBrush}"
-                                            Background="Transparent" Padding="4">
-                                    <Grid ColumnSpacing="6" Padding="0,2" MinHeight="28">
+                                    <Grid Height="28">
+                                    <Grid ColumnSpacing="6" Padding="4,2" MinHeight="0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
@@ -344,13 +379,18 @@
                                                       Opacity="{Binding Content.EyeOpacity}" />
                                         </Button>
                                     </Grid>
-                                    </Border>
+                                    <Border Margin="1" BorderThickness="3" CornerRadius="6"
+                                            BorderBrush="{Binding Content.HighlightBrush}"
+                                            Background="Transparent" IsHitTestVisible="False" />
+                                    </Grid>
                                 </DataTemplate>
                             </TreeView.ItemTemplate>
                         </TreeView>
-                        <TextBlock x:Name="TreeEmptyHintText" Style="{StaticResource HintStyle}"
-                                   IsHitTestVisible="False" TextAlignment="Center" Padding="24"
-                                   VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TreeEmptyHintText" Style="{StaticResource EmptyListTextStyle}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   IsHitTestVisible="False" Padding="24" MaxWidth="360"
+                                   Visibility="Visible" />
                         </Grid>
                     </Border>
                     <TextBlock Grid.Row="3" x:Name="HoverText" Margin="2,8,0,0" Style="{StaticResource HintStyle}" />
@@ -506,7 +546,7 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
-                        <TabView x:Name="TraceThreadTabView" Grid.Row="1"
+                        <TabView x:Name="TraceThreadTabView" Grid.Row="1" Visibility="Collapsed"
                                  IsAddTabButtonVisible="False"
                                  SelectionChanged="TraceThreadTabView_SelectionChanged"
                                  TabCloseRequested="TraceThreadTabView_TabCloseRequested"
@@ -720,6 +760,11 @@
                                 </DataTemplate>
                             </TabView.TabItemTemplate>
                         </TabView>
+                        <TextBlock x:Name="TraceEmptyText" Grid.Row="1"
+                                   Style="{StaticResource EmptyListTextStyle}" MaxWidth="250"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="Visible" IsHitTestVisible="False" />
                     </Grid>
                 </Border>
             </Grid>
@@ -732,7 +777,7 @@
                         Background="#9AA8B8" />
             </Border>
 
-            <!-- RIGHT: Выбранный элемент / Управление / Выбранный вызов / Патч -->
+            <!-- RIGHT: Выбранный элемент / Управление / Параметры API / Патч -->
             <Border x:Name="InspectorPanel" Grid.Column="4" BorderThickness="1,0,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                 <ScrollViewer x:Name="InspectorScroll" Padding="14,12,14,16" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="12">
@@ -830,12 +875,11 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Style="{StaticResource CardStyle}">
+                        <Border x:Name="CallCard" Style="{StaticResource CardStyle}" Visibility="Collapsed">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="CallTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock x:Name="CallEmptyText" Style="{StaticResource HintStyle}" TextWrapping="Wrap" />
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
-                                          BorderThickness="0" Padding="0" Visibility="Collapsed">
+                                          BorderThickness="0" Padding="0" Visibility="Visible">
                                     <ListView.ItemContainerStyle>
                                         <Style TargetType="ListViewItem">
                                             <Setter Property="Padding" Value="0" />

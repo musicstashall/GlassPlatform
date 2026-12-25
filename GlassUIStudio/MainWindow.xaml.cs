@@ -405,6 +405,8 @@ public sealed partial class MainWindow : Window
     private sealed class ApiGroupState
     {
         public required TextBlock Chevron { get; init; }
+        public CheckBox? Box { get; set; }
+        public List<ApiTreeNode> Children { get; } = [];
         public List<UIElement> Rows { get; } = [];
         public bool Expanded { get; set; } = true;
     }
@@ -412,6 +414,8 @@ public sealed partial class MainWindow : Window
     // Все узлы дерева API (для фильтра детуров зонда: отмеченные —
     // единственные устанавливаемые в подопытном процессе).
     private readonly List<ApiTreeNode> _apiTreeNodes = [];
+    private readonly List<ApiGroupState> _apiTreeGroups = [];
+    private bool _apiTreeSelectionChanging;
 
     // id отмеченных в дереве API; пустой список — фильтр не задан
     // (ApiProbe ставит все детуры).
@@ -505,6 +509,7 @@ public sealed partial class MainWindow : Window
     {
         ApiTreePanel.Children.Clear();
         _apiTreeNodes.Clear();
+        _apiTreeGroups.Clear();
         var catalogSession = GlassPatchCatalog.Hooks.ToDictionary(
             h => h.Api, h => h.DefaultSession, StringComparer.OrdinalIgnoreCase);
         // Маска выбора из реестра: бит i — ProbeApis[i]. Нет значения —
@@ -516,14 +521,31 @@ public sealed partial class MainWindow : Window
                      .GroupBy(p => p.Api.Split('!')[0], StringComparer.OrdinalIgnoreCase)
                      .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
-            var state = new ApiGroupState { Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center } };
+            var state = new ApiGroupState
+            {
+                Chevron = new TextBlock { Text = "▾", FontSize = 10, Width = 14, VerticalAlignment = VerticalAlignment.Center }
+            };
+            var groupBox = new CheckBox
+            {
+                IsThreeState = true,
+                Height = TraceLogRowViewModel.RowHeight,
+                MinWidth = 0,
+                MinHeight = 0,
+                Padding = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Tag = state,
+            };
+            state.Box = groupBox;
+            _apiTreeGroups.Add(state);
             var header = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 4,
-                Margin = new Thickness(0, 6, 0, 2),
+                Height = TraceLogRowViewModel.RowHeight,
+                MinHeight = TraceLogRowViewModel.RowHeight,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
+            header.Children.Add(groupBox);
             header.Children.Add(state.Chevron);
             header.Children.Add(new TextBlock
             {
@@ -533,7 +555,7 @@ public sealed partial class MainWindow : Window
             });
             header.Tag = state;
             header.Tapped += ApiGroupHeader_Tapped;
-            ApiTreePanel.Children.Add(header);
+            ApiTreePanel.Children.Add(CreateApiTreeSurface(header));
 
             foreach (var probeApi in group.OrderBy(p => p.Api, StringComparer.OrdinalIgnoreCase))
             {
@@ -547,10 +569,12 @@ public sealed partial class MainWindow : Window
                     SessionTag = catalogSession.TryGetValue(probeApi.Api, out var sessionTag) ? sessionTag : probeApi.Session,
                 };
                 _apiTreeNodes.Add(node);
+                state.Children.Add(node);
                 var row = new Grid
                 {
                     ColumnSpacing = 6,
-                    MinHeight = 26,
+                    Height = TraceLogRowViewModel.RowHeight,
+                    MinHeight = TraceLogRowViewModel.RowHeight,
                     Margin = new Thickness(14, 0, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                 };
@@ -562,7 +586,10 @@ public sealed partial class MainWindow : Window
                               (savedMask.Value & (1UL << probeApiIndex[probeApi.Api])) != 0;
                 var box = new CheckBox
                 {
+                    Height = TraceLogRowViewModel.RowHeight,
                     MinWidth = 0,
+                    MinHeight = 0,
+                    Padding = new Thickness(0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Tag = node,
                     IsChecked = enabled,
@@ -599,10 +626,58 @@ public sealed partial class MainWindow : Window
                     Foreground = new SolidColorBrush(fg),
                 };
                 row.Children.Add(tag);
-                state.Rows.Add(row);
-                ApiTreePanel.Children.Add(row);
+                var surface = CreateApiTreeSurface(row);
+                state.Rows.Add(surface);
+                ApiTreePanel.Children.Add(surface);
             }
+
+            // A group checkbox is indeterminate when only part of its subtree
+            // is selected. Attach handlers after restoring the saved mask so
+            // initialization cannot recursively toggle the group.
+            groupBox.IsChecked = GetApiGroupCheckState(state.Children);
+            groupBox.Checked += ApiTreeGroupToggle_Click;
+            groupBox.Unchecked += ApiTreeGroupToggle_Click;
+            groupBox.Indeterminate += ApiTreeGroupToggle_Click;
         }
+        UpdateApiTreeEmptyState();
+    }
+
+    private Border CreateApiTreeSurface(UIElement content)
+    {
+        var layout = new Grid { Height = TraceLogRowViewModel.RowHeight };
+        layout.Children.Add(content);
+        var highlight = new Border
+        {
+            Margin = new Thickness(1),
+            BorderThickness = new Thickness(3),
+            CornerRadius = new CornerRadius(6),
+            BorderBrush = WindowNode.NoHighlightBrush,
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+            IsHitTestVisible = false,
+        };
+        layout.Children.Add(highlight);
+        var surface = new Border
+        {
+            Height = TraceLogRowViewModel.RowHeight,
+            MinHeight = TraceLogRowViewModel.RowHeight,
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Child = layout,
+            Tag = highlight,
+        };
+        surface.PointerEntered += ApiTreeRow_PointerEntered;
+        surface.PointerExited += ApiTreeRow_PointerExited;
+        return surface;
+    }
+
+    private void UpdateApiTreeEmptyState()
+    {
+        if (ApiTreeScroll is null || ApiTreeEmptyText is null)
+            return;
+        var hasNodes = _apiTreeNodes.Count > 0;
+        ApiTreeScroll.Visibility = hasNodes ? Visibility.Visible : Visibility.Collapsed;
+        ApiTreeEmptyText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static (Windows.UI.Color Bg, Windows.UI.Color Fg) SessionPillColors(string session) =>
@@ -616,6 +691,10 @@ public sealed partial class MainWindow : Window
 
     private void ApiGroupHeader_Tapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
     {
+        // A parent checkbox must not also collapse/expand its group.
+        if (e.OriginalSource is DependencyObject source &&
+            (source is CheckBox || FindAncestor<CheckBox>(source) is not null))
+            return;
         if (sender is not StackPanel { Tag: ApiGroupState state })
             return;
         state.Expanded = !state.Expanded;
@@ -624,21 +703,46 @@ public sealed partial class MainWindow : Window
             row.Visibility = state.Expanded ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
+    private static bool? GetApiGroupCheckState(IReadOnlyList<ApiTreeNode> children)
     {
-        if (sender is not CheckBox box || box.Tag is not ApiTreeNode node || node.Api is null)
-            return;
-        // CheckBox меняет своё состояние раньше обработчика, а ApiTreeNode —
-        // отдельный источник для CheckedApiFilterIds и сохраняемой маски.
-        // Без синхронизации визуально отмеченные API остаются выключенными
-        // в фильтре зонда (и наоборот).
-        node.IsChecked = box.IsChecked == true;
+        if (children.Count == 0)
+            return false;
+        var allChecked = true;
+        var allUnchecked = true;
+        foreach (var child in children)
+        {
+            allChecked &= child.IsChecked;
+            allUnchecked &= !child.IsChecked;
+        }
+        if (allChecked)
+            return true;
+        if (allUnchecked)
+            return false;
+        return null;
+    }
+
+    private void SetApiNodeChecked(ApiTreeNode node, bool isChecked)
+    {
+        node.IsChecked = isChecked;
+        if (node.Box is { } box && box.IsChecked != isChecked)
+            box.IsChecked = isChecked;
         foreach (var vm in TraceEvents.Where(v => !v.IsSessionHeader &&
                      string.Equals(v.Api, node.Api, StringComparison.OrdinalIgnoreCase)))
         {
-            vm.Selected = node.IsChecked;
+            vm.Selected = isChecked;
         }
         // Selected -> NotifyEdited -> UpdateTracePreview
+    }
+
+    private void UpdateApiGroupCheckState(ApiGroupState? state)
+    {
+        if (state is null || state.Box is not { } box)
+            return;
+        box.IsChecked = GetApiGroupCheckState(state.Children);
+    }
+
+    private void SaveApiTreeSelection()
+    {
         // Выбор API зонда запоминается маской (бит i — ProbeApis[i]).
         ulong mask = 0;
         for (var i = 0; i < ProbeApis.Length; i++)
@@ -649,7 +753,83 @@ public sealed partial class MainWindow : Window
         StudioProbeApis.Save(mask);
     }
 
-    // ── Лог вызовов (центр, нижняя карточка) ────────────────────────────────
+    private void ApiTreeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiTreeSelectionChanging || sender is not CheckBox box ||
+            box.Tag is not ApiTreeNode node || node.Api is null)
+            return;
+        _apiTreeSelectionChanging = true;
+        try
+        {
+            // CheckBox меняет своё состояние раньше обработчика, а ApiTreeNode —
+            // отдельный источник для CheckedApiFilterIds и сохраняемой маски.
+            SetApiNodeChecked(node, box.IsChecked == true);
+            UpdateApiGroupCheckState(_apiTreeGroups.FirstOrDefault(g => g.Children.Contains(node)));
+        }
+        finally
+        {
+            _apiTreeSelectionChanging = false;
+        }
+        SaveApiTreeSelection();
+    }
+
+    private void ApiTreeGroupToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiTreeSelectionChanging || sender is not CheckBox box ||
+            box.Tag is not ApiGroupState state)
+            return;
+        _apiTreeSelectionChanging = true;
+        try
+        {
+            // Checking a parent is an explicit select-all operation for its
+            // complete subtree. Programmatic indeterminate updates are filtered
+            // by _apiTreeSelectionChanging and never reach this handler.
+            var isChecked = box.IsChecked == true;
+            foreach (var child in state.Children)
+                SetApiNodeChecked(child, isChecked);
+            box.IsChecked = isChecked;
+        }
+        finally
+        {
+            _apiTreeSelectionChanging = false;
+        }
+        SaveApiTreeSelection();
+    }
+
+    private static Brush GetTreeRowHoverBackground()
+    {
+        try
+        {
+            if (Application.Current.Resources["TreeViewItemBackgroundPointerOver"] is Brush brush)
+                return brush;
+        }
+        catch (KeyNotFoundException)
+        {
+            // The fallback keeps the manual API rows usable in a minimal
+            // ResourceDictionary as well as in the normal WinUI theme.
+        }
+        return new SolidColorBrush(Windows.UI.Color.FromArgb(32, 0, 120, 215));
+    }
+
+    private void ApiTreeRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Border surface)
+            return;
+        surface.Background = GetTreeRowHoverBackground();
+        if (surface.Tag is Border highlight)
+            highlight.BorderBrush = WindowNode.HoverHighlightBrush;
+    }
+
+    private void ApiTreeRow_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Border surface)
+            return;
+        surface.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        if (surface.Tag is Border highlight)
+            highlight.BorderBrush = WindowNode.NoHighlightBrush;
+    }
+
+    // ── Снимок трассы (центр, нижняя карточка) ───────────────────────────────
     // Каждый ThreadId получает отдельные корни и отдельный набор строк.
     // Настраиваемые ширины колонок лога (таскаются за разделитель в заголовке).
     private double _logNumberWidth = 44;
@@ -1200,6 +1380,7 @@ public sealed partial class MainWindow : Window
         ClearTraceThreads();
         foreach (var thread in projection)
             TraceThreads.Add(thread);
+        UpdateTraceUiState();
         if (TraceThreads.Count > 0)
             TraceThreadTabView.SelectedIndex = 0;
 
@@ -1211,6 +1392,7 @@ public sealed partial class MainWindow : Window
             foreach (var tree in FindTraceLogTrees(thread))
                 RebuildTraceTree(tree, thread);
         }
+        UpdateTraceUiState();
     }
 
     private static string TraceAnomalyText(TraceLogNode node) =>
@@ -1457,6 +1639,7 @@ public sealed partial class MainWindow : Window
         {
             SetSelectedTraceLogRow(null, null);
             RefreshTraceLogHeaders();
+            UpdateTraceUiState();
             return;
         }
 
@@ -1468,6 +1651,7 @@ public sealed partial class MainWindow : Window
             sender.SelectedIndex = newSelectedIndex >= 0 ? newSelectedIndex : 0;
         }
         RefreshTraceLogHeaders();
+        UpdateTraceUiState();
     }
 
     private void SynchronizeTraceLogSelection(TreeView tree)
@@ -1481,15 +1665,37 @@ public sealed partial class MainWindow : Window
 
     private void SetSelectedTraceLogRow(TreeView? tree, TraceLogRowViewModel? row)
     {
-        if (ReferenceEquals(_selectedTraceLogTree, tree) &&
-            ReferenceEquals(_selectedTraceLogRow, row))
+        if (!ReferenceEquals(_selectedTraceLogTree, tree) ||
+            !ReferenceEquals(_selectedTraceLogRow, row))
+        {
+            if (_selectedTraceLogRow is not null)
+                _selectedTraceLogRow.HighlightBrush = WindowNode.NoHighlightBrush;
+            _selectedTraceLogTree = tree;
+            _selectedTraceLogRow = row;
+            if (row is not null)
+                row.HighlightBrush = WindowNode.SelectedHighlightBrush;
+        }
+        UpdateTraceUiState();
+    }
+
+    private bool HasTraceSnapshot() =>
+        TraceThreads.Any(thread => thread.Rows.Count > 0);
+
+    private void UpdateTraceUiState(TraceLogRowViewModel? row = null)
+    {
+        if (TraceEmptyText is null || TraceThreadTabView is null ||
+            CallCard is null || CallParamsList is null)
             return;
-        if (_selectedTraceLogRow is not null)
-            _selectedTraceLogRow.HighlightBrush = WindowNode.NoHighlightBrush;
-        _selectedTraceLogTree = tree;
-        _selectedTraceLogRow = row;
-        if (row is not null)
-            row.HighlightBrush = WindowNode.SelectedHighlightBrush;
+        row ??= _selectedTraceLogRow;
+        var hasSnapshot = HasTraceSnapshot();
+        TraceEmptyText.Visibility = hasSnapshot ? Visibility.Collapsed : Visibility.Visible;
+        TraceThreadTabView.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
+        CallParamsList.Visibility = Visibility.Visible;
+        if (hasSnapshot && row is not null)
+            CallParamsList.ItemsSource = BuildCallParamRows(row.Raw, row.TimeAnchor);
+        else
+            CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
     }
 
     private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -1575,6 +1781,7 @@ public sealed partial class MainWindow : Window
             CancelTraceLogAnimation(tree);
         }
         TraceThreads.Clear();
+        UpdateTraceUiState();
     }
 
     private void CancelTraceLogAnimation(TreeView tree)
@@ -1910,9 +2117,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowTraceLogRow(TraceLogRowViewModel row)
     {
-        CallEmptyText.Visibility = Visibility.Collapsed;
-        CallParamsList.Visibility = Visibility.Visible;
-        CallParamsList.ItemsSource = BuildCallParamRows(row.Raw, row.TimeAnchor);
+        UpdateTraceUiState(row);
     }
 
     // Native Tick64 is uptime. Convert it with the same wall-clock/uptime
@@ -1967,13 +2172,13 @@ public sealed partial class MainWindow : Window
     }
 
     // Двойной клик по вызову — та же таблица параметров, что в карточке
-    // «Выбранный вызов», в диалоге (патч-конструктор открывается из
-    // верхнего списка трассы, а не из лога вызовов).
+    // «Параметры API», в диалоге «Выбранный вызов» (патч-конструктор
+    // открывается из верхнего списка трассы, а не из снимка трассы).
 
     private async Task ShowCallDetailsDialogAsync(TraceLogRowViewModel logRow)
     {
         var entry = logRow.Raw;
-        // Та же таблица, что в карточке «Выбранный вызов»: строки
+        // Та же таблица, что в карточке «Параметры API»: строки
         // «имя — значение» строим кодом (без DataTemplate и без
         // Application.Current.Resources: стили живут в Grid.Resources
         // корня окна, lookup оттуда возвращает null и ронял студию).
@@ -2106,7 +2311,8 @@ public sealed partial class MainWindow : Window
 
             TreeTitleText.Text = T("Tree_Title");
             TreeEmptyHintText.Text = T("Tree_EmptyHint");
-            TreeHintText.Text = T("Tree_Hint");
+            ApiTreeEmptyText.Text = T("ApiTree_EmptyHint");
+            TraceEmptyText.Text = T("Trace_EmptyInstruction");
             CancelProbeButton.Content = T("Btn_CancelProbeEsc");
             PathText.Text = T("Tree_PathPlaceholder");
             HoverText.Text = T("Hover_None");
@@ -2118,9 +2324,8 @@ public sealed partial class MainWindow : Window
             TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
             RefreshTraceLogHeaders();
             RefreshTraceLogLanguage();
-            CallTitleText.Text = T("Call_Title");
-            CallEmptyText.Text = T("Call_Empty");
-            // Имена параметров таблицы «Выбранный вызов» берутся из
+            CallTitleText.Text = T("Call_Card_Title");
+            // Имена параметров таблицы «Параметры API» берутся из
             // BuildCallParamRows при выборе строки (T(...) на лету).
             ElementTitleText.Text = T("Element_Title");
             ElementClassLabel.Text = T("Element_Class");
@@ -2210,6 +2415,9 @@ public sealed partial class MainWindow : Window
         UpdatePatchSummaryText();
         UpdateTempButtons();
         UpdateArchWarning();
+        UpdateApiTreeEmptyState();
+        UpdateWindowTreeEmptyState();
+        UpdateTraceUiState();
         if (resetStatus)
             StatusText.Text = T("Status_Ready");
     }
@@ -2569,10 +2777,17 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            WindowTreeView.Visibility = Visibility.Visible;
+            UpdateWindowTreeEmptyState();
         }
-        TreeHintText.Text = F("Tree_SummaryFormat", root.ClassName, CountNodes(root));
-        TreeEmptyHintText.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateWindowTreeEmptyState()
+    {
+        if (WindowTreeView is null || TreeEmptyHintText is null)
+            return;
+        var hasNodes = WindowTreeView.RootNodes.Count > 0;
+        WindowTreeView.Visibility = hasNodes ? Visibility.Visible : Visibility.Collapsed;
+        TreeEmptyHintText.Visibility = hasNodes ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static int CountNodes(WindowNode node)
@@ -2713,7 +2928,7 @@ public sealed partial class MainWindow : Window
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));
         }
-        return 42; // Grid MinHeight 28 + Border Padding 4*2 + BorderThickness 3*2
+        return TraceLogRowViewModel.RowHeight; // Shared 28 px tree row box.
     }
 
     private static TreeViewItem? FindTreeItem(DependencyObject root, TreeViewNode treeNode)
@@ -2814,6 +3029,8 @@ public sealed partial class MainWindow : Window
         if (_treeRoot is not null)
             ApplyTree(_treeRoot, _selected?.Hwnd ?? IntPtr.Zero,
                 _selected is not null ? WindowNode.SelectedHighlightBrush : WindowNode.NoHighlightBrush);
+        else
+            UpdateWindowTreeEmptyState();
     }
 
     // ── Значки состояния узлов (этап 3) ──────────────────────────────────────
@@ -3901,7 +4118,7 @@ public sealed partial class MainWindow : Window
             await RefreshTraceLog(raw);
             SetTraceAnalysisProgress(96);
             // Конструктор патчей не заполняется автоматически: собранная
-            // трасса кладётся только в нижний «Лог вызовов». Хуки в
+            // трасса кладётся только в нижний «Снимок трассы». Хуки в
             // конструктор попадают из сохранённого правила (SetTraceFromRule).
             StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
             TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
