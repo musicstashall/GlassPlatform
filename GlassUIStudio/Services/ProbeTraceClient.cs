@@ -85,6 +85,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public int Level { get; set; }
     // One guide column per API-tree level; the expander has its own slot.
     public double IndentWidth => Level * 16;
+    public GridLength IndentGridLength => new GridLength(IndentWidth);
     private bool _isAltRow;
     public bool IsAltRow
     {

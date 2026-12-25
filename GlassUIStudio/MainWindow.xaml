@@ -619,7 +619,7 @@
                                                             </Border>
                                                             <Grid Grid.Column="6">
                                                                 <Grid.ColumnDefinitions>
-                                                                    <ColumnDefinition Width="{x:Bind Row.IndentWidth, Mode=OneWay}" />
+                                                                    <ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}" />
                                                                     <ColumnDefinition Width="20" />
                                                                     <ColumnDefinition Width="*" />
                                                                 </Grid.ColumnDefinitions>

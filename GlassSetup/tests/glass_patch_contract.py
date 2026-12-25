@@ -779,9 +779,11 @@ assert '<TreeView.ItemContainerTransitions>' in xaml and '<TransitionCollection 
 assert 'Row.AnimationOffsetY, Mode=OneWay' in _trace_row_xaml
 assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
 assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml
+assert 'ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}"' in _trace_row_xaml
 assert 'x:Bind Row.ShowParentStart' in _trace_row_xaml
 assert 'x:Bind ShowVertical' in _trace_row_xaml
 assert "public double IndentWidth => Level * 16;" in trace_client
+assert "public GridLength IndentGridLength => new GridLength(IndentWidth);" in trace_client
 assert "public bool ShowParentStart => Node.HasChildren && Node.Expanded;" in trace_client
 assert "public bool ShowVertical { get; set; }" in trace_client
 assert "BuildTraceLogRow" in main_cs and "GetVisibleTraceRows" in main_cs
