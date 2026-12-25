@@ -70,4 +70,6 @@ EXPORTS
     GlassPaintTraceDetachAll
     GlassPaintTraceEnsureSession
     GlassCore_ProbeOnlyInit
+    GlassCore_ProbeSetApiFilter
     GlassCore_ProbeStop
+    GlassCore_ProbeUnload

@@ -406,7 +406,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 72", "TraceCapacity = 512",
+    "TraceEntrySize = 88", "TraceCapacity = 512", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -416,6 +416,13 @@ for token in [
         continue
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
+# v2 entries are 88 bytes on both architectures; the diagnostic tail follows
+# the complete 512-entry ring. hdc/returnValue are read at offsets 72 and 80.
+assert "OffTrace = OffPatchJson + JsonBufferBytes" in session_cs
+assert "TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize" in session_cs
+assert "SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4" in session_cs
+assert "ReadInt64At(IntPtr.Add(entry, 72))" in session_cs
+assert "ReadInt64At(IntPtr.Add(entry, 80))" in session_cs
 
 # Этапы 1+2 нового промпта: диагностика причин пустой трассы + caller offset/session.
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
@@ -633,9 +640,19 @@ assert "bool active" not in cg_reentry and "ownerThreadId" in cg_reentry
 crashguard = (root / "GlassCompat/src/CrashGuard.cpp").read_text(encoding="utf-8")
 assert "static GlassCompat::Detail::CrashGuardReentryState g_crashGuardReentry{};" in crashguard
 assert crashguard.count("entered = g_crashGuardReentry.TryEnter()") == 2
-# Этап 5: выгрузки зонда нет — GlassCore остаётся загружен, детуры снимает
-# GlassCore_ProbeStop (ApiProbe::Stop) до следующего старта платформы.
-assert "GlassCore_ProbeStop" in trace_client and "void Stop() noexcept" in (root / "GlassCore/Include/Hooks/ApiProbe.h").read_text(encoding="utf-8")
+# Этап 5: ProbeStop возвращает результат detach/drain; filter and unload
+# exports must remain reachable by their undecorated names on both architectures.
+probe_h = (root / "GlassCore/Include/Hooks/ApiProbe.h").read_text(encoding="utf-8")
+assert "GlassCore_ProbeStop" in trace_client and "bool Stop() noexcept" in probe_h
+assert "BOOL WINAPI GlassCore_ProbeStop" in exports_cpp
+assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
+for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
+                    "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
+    assert export_name in glass_def, export_name
+# The remote setter receives the complete fixed ProbeApiFilter, and a timed-out
+# remote thread must not have its parameter allocation freed underneath it.
+assert "probeApiFilterSize = 4 + 256 * 4" in trace_client
+assert "remoteMayBeInUse" in trace_client
 # Stage 0: Probe and PaintTrace must never hook the same functions in one
 # process (separate Detours copies). Session trace is used when the platform
 # is present; Probe fallback only without it.
@@ -696,7 +713,10 @@ assert "Verify_Title" in main_cs
 probe_cpp = (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # Группировка по paint-сессиям + роли текст/фон + цвет + alphaText/alphaBrush.
-assert "IsSessionHeader" in main_cs and "BuildTraceList" in main_cs
+# BuildTraceList was intentionally removed with automatic constructor filling;
+# the raw call log and the saved-rule projection are the remaining paths.
+assert "IsSessionHeader" in main_cs and "RebuildTraceView" in main_cs
+assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
 assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
 # Пресета PropertyGrid в карточке трассы нет: условия собирает пользователь
 # инструментами (флаги по именам, заливка, clip, part/state).

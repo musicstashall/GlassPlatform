@@ -465,6 +465,12 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
                 $"architecture mismatch: studio {PatchPaths.Arch} cannot trace {arch} target", []);
+        // null means "all APIs" for callers that do not use the tree. An
+        // explicitly empty tree selection is not the same thing: native
+        // ProbeApiFilter.count == 0 means all, so reject it instead of
+        // silently enabling every detour.
+        if (apiFilter is { Count: 0 })
+            return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
         // Только запущенная платформа (control-окно) запрещает зонд: GlassCore,
         // оставшаяся загруженной после прошлого probe-инжекта, безопасна —
         // ApiProbe::Start идемпотентен.
@@ -515,11 +521,32 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
         PatchSessionClient? session = null;
         IntPtr marker = IntPtr.Zero;
+        IntPtr remoteBase = IntPtr.Zero;
+        var moduleLoaded = false;
+        var stopCompleted = false;
+        var unloadCompleted = false;
+
+        string? StopProbe()
+        {
+            if (remoteBase == IntPtr.Zero)
+                return "GlassCore module base is unavailable";
+            var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var ok, out var error);
+            if (!called)
+                return error ?? "GlassCore_ProbeStop call failed";
+            return ok ? null : $"GlassCore_ProbeStop returned failure ({error})";
+        }
+
         try
         {
+            if (apiFilter is { Count: 0 })
+                return new TraceResult(false, "no probe APIs selected; enable at least one API", []);
+
             session = new PatchSessionClient(pid);
             session.SetTraceTarget(hwnd);
-            session.SetTraceEnabled(true);
+            // Do not let an already loaded probe write into the new target's
+            // ring while injection and filter setup are in progress.
+            session.SetTraceEnabled(false);
+            session.ResetTraceDbg();
 
             // Маркер «только зонд»: DllMain пропустит Engine.
             marker = NativeMethods.CreateFileMappingW(IntPtr.Zero, IntPtr.Zero,
@@ -530,43 +557,45 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             var injectError = InjectDll(pid, corePath);
             if (injectError is not null)
                 return new TraceResult(false, injectError, []);
+            moduleLoaded = true;
 
-            var remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
+            remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 5000);
             if (remoteBase == IntPtr.Zero)
                 return new TraceResult(false, "GlassCore.dll did not load in target", []);
 
-            // Фильтр детуров по дереву API студии — до установки хуков.
-            // Пустой фильтр (ничего не отмечено) = все детуры, как раньше.
-            if (apiFilter is { Count: > 0 } &&
+            // A previous probe may still be installed on a reused GlassCore
+            // image. Stop it before changing the filter; Start is idempotent
+            // and would otherwise keep the old detour set.
+            var previousStopError = StopProbe();
+            if (previousStopError is not null)
+                return new TraceResult(false, $"could not reset previous probe: {previousStopError}", []);
+
+            // The filter is mandatory whenever the caller supplied one. A
+            // failure must never fall back to tracing all detours.
+            if (apiFilter is not null &&
                 !SetRemoteApiFilter(pid, corePath, remoteBase, apiFilter, out var filterErr))
             {
-                StudioLog.Warn($"probe api filter failed pid={pid}: {filterErr}; tracing with all detours");
+                return new TraceResult(false, $"probe api filter failed: {filterErr}", []);
             }
 
-            if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var ok, out var err))
-                return new TraceResult(false, err ?? "GlassCore_ProbeOnlyInit call failed", []);
-            if (!ok)
-            {
-                // Start вернул false: хуки не установлены — DLL можно выгружать.
-                if (UnloadAfterTrace)
-                    UnloadProbeDll(pid);
+            if (!CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeOnlyInit", out var initOk, out var initErr))
+                return new TraceResult(false, initErr ?? "GlassCore_ProbeOnlyInit call failed", []);
+            if (!initOk)
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
-            }
             _lastProbePid = pid;
 
-            // Сброс только после установки хуков: раньше сброс до инжекта
-            // позволял предыдущему зонду (если ProbeStop не завершился)
-            // писать в уже обнулённое кольцо и ротировать порядок.
+            // Reset only after the old probe is stopped and the new detours
+            // are installed, then enable recording immediately before repaint.
             session.ResetTraceRing();
+            session.SetTraceEnabled(true);
 
             WindowProbe.Repaint(hwnd);
             var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
             if (root != IntPtr.Zero && root != hwnd)
                 WindowProbe.Repaint(root);
 
-            // Ждём всю длительность, а не 300 мс после первого события:
-            // Repaint даёт один проход, а клики/наведения пользователя
-            // во время трассы должны попасть в кольцо.
+            // Keep collecting for the whole duration so interaction-dependent
+            // painting is not cut off after the first repaint.
             var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
             while (Environment.TickCount64 < deadline)
             {
@@ -574,15 +603,23 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 Thread.Sleep(50);
             }
 
+            // Stop producers before reading. Otherwise the ring can rotate
+            // between ReadTrace and ReadTraceRaw and the two views disagree.
+            session.SetTraceEnabled(false);
+            var stopError = StopProbe();
+            stopCompleted = stopError is null;
+            if (stopCompleted && UnloadAfterTrace)
+                unloadCompleted = UnloadProbeDll(pid);
+
             var events = session.ReadTrace();
             var raw = session.ReadTraceRaw();
-            // Выгрузка: ProbeUnload сам останавливает зонд и выгружает
-            // модуль (без отдельного ProbeStop). Без выгрузки — только
-            // ProbeStop: DLL остаётся загруженной, но без хуков.
-            if (UnloadAfterTrace)
-                UnloadProbeDll(pid);
-            else
-                CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out _);
+            StudioLog.Info($"probe trace read pid={pid} count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} raw={raw.Count} " +
+                           $"dbg=[{string.Join(",", session.TraceDbgValues)}]");
+            if (stopError is not null)
+                return new TraceResult(false, stopError, events, raw);
+            if (UnloadAfterTrace && !unloadCompleted)
+                StudioLog.Warn($"probe trace pid={pid}: GlassCore.dll is still loaded after unload attempts");
             return new TraceResult(true, "", events, raw);
         }
         catch (OperationCanceledException)
@@ -591,6 +628,25 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
+            // Early errors and cancellation must not leave detours recording.
+            // If stop could not complete, do not unload the image: native
+            // ProbeUnload also refuses an unsafe unload, but keeping this
+            // guard here avoids relying on that implementation detail.
+            session?.SetTraceEnabled(false);
+            if (moduleLoaded)
+            {
+                if (remoteBase == IntPtr.Zero)
+                    remoteBase = WaitForModuleBase(pid, "GlassCore.dll", 2000);
+                if (!stopCompleted)
+                {
+                    var cleanupError = StopProbe();
+                    stopCompleted = cleanupError is null;
+                    if (!stopCompleted)
+                        StudioLog.Warn($"probe cleanup pid={pid}: {cleanupError}");
+                }
+                if (UnloadAfterTrace && stopCompleted && !unloadCompleted)
+                    unloadCompleted = UnloadProbeDll(pid);
+            }
             if (marker != IntPtr.Zero)
                 CloseHandle(marker);
             session?.Dispose();
@@ -603,14 +659,14 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // по remoteBase. Только когда платформа не запущена: движок использует
     // тот же образ. Модуля нет — тихо выходим. Успех — исчезновение
     // модуля из снимка процессов.
-    private void UnloadProbeDll(uint pid)
+    private bool UnloadProbeDll(uint pid)
     {
         if (PlatformLauncher.HasControlWindow(pid))
         {
             // Платформа использует тот же образ GlassCore.dll — выгрузка
             // убила бы движок; зонд снимается только внутри GlassCore.
             StudioLog.Info($"probe unload pid={pid}: platform running, DLL kept");
-            return;
+            return true; // no safe unload is required for the engine-owned image
         }
         // До трёх попыток: первая может проиграть гонку с рисованием
         // (потоки ещё внутри детуров) или с refcount > 1. База модуля
@@ -622,10 +678,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             {
                 if (_lastProbePid == pid)
                     _lastProbePid = 0;
-                return;
+                return true;
             }
             var corePath = FindCoreDll();
-            string? err = null;
+            string? err = corePath is null ? "GlassCore.dll not found near studio" : null;
             if (corePath is not null &&
                 CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeUnload", out _, out err))
             {
@@ -639,7 +695,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                         if (_lastProbePid == pid)
                             _lastProbePid = 0;
                         StudioLog.Info($"probe unloaded pid={pid} (GlassCore.dll freed)");
-                        return;
+                        return true;
                     }
                 }
             }
@@ -651,6 +707,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 Thread.Sleep(300);
         }
         StudioLog.Warn($"probe unload pid={pid}: module still present after 3 ProbeUnload attempts");
+        return false;
     }
 
     private static IntPtr WaitForModuleBase(uint pid, string moduleName, int timeoutMs)
@@ -696,11 +753,19 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         IReadOnlyList<uint> apiFilter, out string? error)
     {
         error = null;
-        var ids = apiFilter.Take(256).ToArray();
-        var bytes = new byte[4 + ids.Length * 4];
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0), (uint)ids.Length);
-        for (var i = 0; i < ids.Length; i++)
-            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4 + i * 4), ids[i]);
+        if (apiFilter.Count > 256)
+        {
+            error = $"probe API filter has {apiFilter.Count} entries; native capacity is 256";
+            return false;
+        }
+        // ProbeApiFilter is a fixed 1028-byte struct (count + ids[256]).
+        // Allocate and write the complete struct: the native setter copies the
+        // whole object, not just the meaningful prefix.
+        const int probeApiFilterSize = 4 + 256 * 4;
+        var bytes = new byte[probeApiFilterSize];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(0), (uint)apiFilter.Count);
+        for (var i = 0; i < apiFilter.Count; i++)
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4 + i * 4), apiFilter[i]);
         var process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                                   PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, false, pid);
         if (process == IntPtr.Zero)
@@ -709,6 +774,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             return false;
         }
         var remote = IntPtr.Zero;
+        var remoteMayBeInUse = false;
         try
         {
             remote = VirtualAllocEx(process, IntPtr.Zero, (UIntPtr)bytes.Length,
@@ -736,11 +802,21 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 error = $"CreateRemoteThread(ProbeSetApiFilter) failed (win32 {Marshal.GetLastWin32Error()})";
                 return false;
             }
+            remoteMayBeInUse = true;
             try
             {
                 if (WaitForSingleObject(thread, 15000) != WAIT_OBJECT_0)
                 {
+                    // The thread may still be running and holding `remote`.
+                    // Leave the allocation in place rather than creating a
+                    // use-after-free in the target process.
                     error = "remote call ProbeSetApiFilter timed out";
+                    return false;
+                }
+                remoteMayBeInUse = false;
+                if (!GetExitCodeThread(thread, out var exitCode) || exitCode == 0)
+                {
+                    error = "GlassCore_ProbeSetApiFilter rejected the filter";
                     return false;
                 }
                 return true;
@@ -752,7 +828,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         }
         finally
         {
-            if (remote != IntPtr.Zero)
+            if (remote != IntPtr.Zero && !remoteMayBeInUse)
                 VirtualFreeEx(process, remote, UIntPtr.Zero, MEM_RELEASE);
             CloseHandle(process);
         }
@@ -988,12 +1064,15 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 StudioLog.Warn($"stop probe pid={pid}: GlassCore.dll not found near studio");
                 return false;
             }
-            var stopped = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out _, out var err);
-            if (!stopped)
-                StudioLog.Warn($"stop probe pid={pid}: {err}");
-            if (stopped && _lastProbePid == pid)
+            var called = CallRemoteExport(pid, corePath, remoteBase, "GlassCore_ProbeStop", out var stopped, out var err);
+            if (!called || !stopped)
+            {
+                StudioLog.Warn($"stop probe pid={pid}: {err ?? "GlassCore_ProbeStop returned failure"}");
+                return false;
+            }
+            if (_lastProbePid == pid)
                 _lastProbePid = 0;
-            return stopped;
+            return true;
         }
         finally
         {
@@ -1008,13 +1087,20 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     // это уборка, а не трассировка.
     public void Dispose()
     {
+        var gateTaken = false;
         try
         {
             // Идущая трасса владеет _gate: выгрузка посреди TraceCore
             // (ProbeStop поверх живого захвата) только портит сбор.
             // Ждём её завершения (с запасом на таймауты TraceCore).
-            if (!_gate.Wait(TimeSpan.FromSeconds(10)))
-                StudioLog.Warn("probe unload on close: trace still running after 10s, unloading anyway");
+            gateTaken = _gate.Wait(TimeSpan.FromSeconds(10));
+            if (!gateTaken)
+            {
+                // TraceCore's own finally performs stop/unload when the trace
+                // finishes. Never unload underneath a live detour drain.
+                StudioLog.Warn("probe unload on close: trace still running after 10s; leaving cleanup to the trace");
+                return;
+            }
             if (_lastProbePid != 0)
             {
                 StudioLog.Info($"probe unload on close pid={_lastProbePid} (platform running: {PlatformLauncher.HasControlWindow(_lastProbePid)})");
@@ -1028,6 +1114,11 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         catch (Exception ex)
         {
             StudioLog.Warn($"probe unload on close failed: {ex}");
+        }
+        finally
+        {
+            if (gateTaken)
+                _gate.Release();
         }
     }
 

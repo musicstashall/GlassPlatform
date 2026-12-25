@@ -119,7 +119,13 @@ namespace GlassCore::Engine
 
         // Зонд при незапущенной платформе (этап 5): полная инициализация
         // сначала снимает ApiProbe — детуры зонда и продуктовые не сосуществуют.
-        GlassCore::ApiProbe::Stop();
+        // If a detour cannot be removed, do not install the product hooks on
+        // top of a partially stopped probe.
+        if (!GlassCore::ApiProbe::Stop())
+        {
+            g_initInProgress.store(false, std::memory_order_release);
+            return false;
+        }
 
         g_module = module;
         LogInitStep(1);

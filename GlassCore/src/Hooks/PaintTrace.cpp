@@ -121,6 +121,23 @@ namespace GlassCore::PaintTrace
             return g_view && g_view->traceEnabled && g_view->targetHwnd != 0;
         }
 
+        // The trace covers the selected window tree, not only the exact HWND
+        // and its GUI thread. GDI calls may be made on a worker thread while
+        // using a DC owned by one of these windows.
+        [[nodiscard]] bool IsTargetOrDescendant(HWND hwnd, HWND target) noexcept
+        {
+            if (!hwnd || !target)
+                return false;
+            HWND current = hwnd;
+            for (int depth = 0; depth < 32 && current; ++depth)
+            {
+                if (current == target)
+                    return true;
+                current = GetParent(current);
+            }
+            return false;
+        }
+
         // Детали вызова для записи трассы (этап 3, v2): прямоугольник,
         // цвет, часть/состояние темы, адрес возврата вызывателя (берёт сам
         // детур: _ReturnAddress() в хелпере указал бы на GlassCore).
@@ -167,16 +184,22 @@ namespace GlassCore::PaintTrace
                 return;
             }
             GlassPatchSession* view = g_view;
-            if (reinterpret_cast<UINT_PTR>(hwnd) != static_cast<UINT_PTR>(view->targetHwnd))
+            const HWND target = reinterpret_cast<HWND>(static_cast<UINT_PTR>(view->targetHwnd));
+            if (!IsTargetOrDescendant(hwnd, target))
             {
                 DbgInc(kGlassPatchTraceDbgHwndMismatch);
                 return;
             }
-            // GetWindowThreadProcessId возвращает thread id, а через out —
-            // process id: сравнивать надо возвращаемое значение.
-            const DWORD ownerThread = GetWindowThreadProcessId(hwnd, nullptr);
-            if (ownerThread != GetCurrentThreadId())
+            // GetWindowThreadProcessId returns the window thread as its return
+            // value and the process id through the out parameter. The trace is
+            // process-scoped: a worker thread can legitimately paint a target
+            // descendant DC.
+            DWORD ownerProcess = 0;
+            (void)GetWindowThreadProcessId(hwnd, &ownerProcess);
+            if (ownerProcess != GetCurrentProcessId())
             {
+                // Keep the existing diagnostic slot index for layout/log
+                // compatibility; its meaning is now a process mismatch.
                 DbgInc(kGlassPatchTraceDbgThreadMismatch);
                 return;
             }
@@ -242,7 +265,14 @@ namespace GlassCore::PaintTrace
         {
             if (!RecordingNow())
                 return;
-            if (HWND hwnd = HwndForDc(hdc))
+            HWND hwnd = HwndForDc(hdc);
+            if (!hwnd)
+                hwnd = WindowFromDC(hdc);
+            // A memory DC has no window of its own. Keep the current paint
+            // session as its owner instead of dropping all of its GDI calls.
+            if (!hwnd)
+                hwnd = TopDcHwnd();
+            if (hwnd)
                 Record(apiId, hwnd, d);
             else
                 DbgInc(kGlassPatchTraceDbgNoDcOwner);

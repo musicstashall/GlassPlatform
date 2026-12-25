@@ -22,14 +22,15 @@ namespace GlassCore::ApiProbe
         uint32_t ids[256] = {};
     };
 
-    void SetApiFilter(const ProbeApiFilter* filter) noexcept;
+    [[nodiscard]] bool SetApiFilter(const ProbeApiFilter* filter) noexcept;
 
     // Установить все детуры зонда. Идемпотентно; false — секция сессии
     // недоступна или установка не удалась.
     [[nodiscard]] bool Start() noexcept;
 
-    // Снять все детуры зонда и закрыть представление секции.
-    void Stop() noexcept;
+    // Снять все детуры зонда и закрыть представление секции. false means
+    // that hooks or active detour threads still require another stop attempt.
+    [[nodiscard]] bool Stop() noexcept;
 
     [[nodiscard]] bool IsActive() noexcept;
 }

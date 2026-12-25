@@ -34,7 +34,7 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
     private const int TraceEntrySize = 88; // v2: rect/color/theme/callerModuleBase/hdc/returnValue (GlassPatchSession.h)
     private const int TraceCapacity = 512;
-    private const int TraceDbgCapacityCount = 9;
+    private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
@@ -255,6 +255,13 @@ public sealed class PatchSessionClient : IDisposable
 
     public Task StopTraceAsync() => Task.Run(StopTrace);
 
+    public Task<(bool Ok, string Error)> StopTraceWithResultAsync() =>
+        Task.Run(() =>
+        {
+            var ok = TryStopTrace(out var error);
+            return (ok, error);
+        });
+
     public bool TryStartTrace(out string error)
     {
         error = "";
@@ -264,9 +271,11 @@ public sealed class PatchSessionClient : IDisposable
             error = "WndCompat control window not found";
             return false;
         }
-        // Сброс кольца до старта: детуры ещё выключены (traceEnabled=0).
-        WriteInt32(OffTraceHead, 0);
-        WriteInt32(OffTraceCount, 0);
+        // StopTrace leaves detours attached but disables recording. Explicitly
+        // disable it before resetting so a previous session cannot append to
+        // the new ring while the start command is being prepared.
+        SetTraceEnabled(false);
+        ResetTraceRing();
         // Attach детуров приостанавливает все потоки цели: в большом процессе
         // это дольше 2 с. Короткий таймаут рвал протокол (StopTrace поверх
         // ещё идущего StartTrace терял обе команды, трасса оставалась пустой).
@@ -274,7 +283,10 @@ public sealed class PatchSessionClient : IDisposable
     }
 
     // Дренаж детуров на стороне платформы долгий — тот же запас времени.
-    public void StopTrace() => SendCommand(CmdStopTrace, 15000, out _);
+    public void StopTrace() => TryStopTrace(out _);
+
+    public bool TryStopTrace(out string error) =>
+        SendCommand(CmdStopTrace, 15000, out error);
 
     public void ClearPreview() => SendCommand(CmdClearPreview, out _);
 
@@ -284,6 +296,8 @@ public sealed class PatchSessionClient : IDisposable
     // нельзя выбрать в ручное правило (MainWindow: CanSelect=false).
     // Сырой счётчик кольца (диагностика/ожидание первых записей).
     public int TraceCountRaw => ReadInt32(OffTraceCount);
+    public int TraceHeadRaw => ReadInt32(OffTraceHead);
+    public int TraceEnabledRaw => ReadInt32(OffTraceEnabled);
 
     // Счётчики причин отброса записи трассы (этап 1): индексы — зеркало
     // kGlassPatchTraceDbg* в GlassPatchSession.h. Заполняется при каждом

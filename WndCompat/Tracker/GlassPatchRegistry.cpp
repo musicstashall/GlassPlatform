@@ -640,11 +640,21 @@ namespace WndCompat::GlassPatchRegistry
             }
             break;
         case GlassShared::GlassPatchSessionCmdStartTrace:
+            // StopTrace leaves detours attached, so disable recording before
+            // resetting the ring. Reset again on the native side as well as
+            // in older Studio clients, while traceEnabled is still zero.
+            session->traceEnabled = 0;
             ok = EnablePaintTrace();
             if (ok)
+            {
+                session->traceHead = 0;
+                session->traceCount = 0;
                 session->traceEnabled = 1;
+            }
             else
+            {
                 rejectText = L"PaintTrace attach failed";
+            }
             break;
         case GlassShared::GlassPatchSessionCmdStopTrace:
             // Только флаг: детуры НЕ снимаем. Снятие — транзакция Detours с

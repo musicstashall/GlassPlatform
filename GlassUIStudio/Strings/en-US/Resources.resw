@@ -83,7 +83,7 @@
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Platform session trace is empty: the window did not repaint or the target is unavailable. Trace list unchanged.</value></data>
   <data name="Trace_ReasonDisabled" xml:space="preserve"><value>Trace is enabled but no target is set.</value></data>
   <data name="Trace_ReasonHwnd" xml:space="preserve"><value>Draw calls belong to other windows (target HWND mismatch).</value></data>
-  <data name="Trace_ReasonThread" xml:space="preserve"><value>Paint runs on a different thread than the locks.</value></data>
+  <data name="Trace_ReasonThread" xml:space="preserve"><value>Paint calls belong to a different process than the trace target.</value></data>
   <data name="Trace_ReasonDcOwner" xml:space="preserve"><value>DCs are not associated with the target paint session.</value></data>
   <data name="Trace_ReasonReentry" xml:space="preserve"><value>Trace recording was rejected as reentrant.</value></data>
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>The window produced no paint in the wait window.</value></data>
@@ -277,6 +277,9 @@
   </data>
   <data name="Platform_StartFailed" xml:space="preserve">
     <value>Failed to start the platform: GlassCompat.dll was not found next to the studio or in the installed platform.</value>
+  </data>
+  <data name="Platform_ProbeStopFailed" xml:space="preserve">
+    <value>Platform was not started because the active probe could not be stopped safely.</value>
   </data>
   <data name="Platform_ConnectedFormat" xml:space="preserve">
     <value>Platform started and attached to {0}. Click Auto Preview.</value>

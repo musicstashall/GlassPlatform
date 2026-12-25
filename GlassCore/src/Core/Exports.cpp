@@ -61,10 +61,10 @@ BOOL WINAPI GlassCore_ProbeOnlyInit()
 // Фильтр детуров зонда по дереву API студии (вызывать до
 // GlassCore_ProbeOnlyInit; count == 0 — все детуры).
 extern "C" __declspec(dllexport)
-void WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
+BOOL WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
 {
-    GlassCore::ApiProbe::SetApiFilter(
-        static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter));
+    return GlassCore::ApiProbe::SetApiFilter(
+        static_cast<const GlassCore::ApiProbe::ProbeApiFilter*>(filter)) ? TRUE : FALSE;
 }
 
 // Снять зонд и выгрузить GlassCore.dll из процесса: единственный путь
@@ -77,16 +77,20 @@ void WINAPI GlassCore_ProbeSetApiFilter(const void* filter)
 extern "C" __declspec(dllexport)
 void WINAPI GlassCore_ProbeUnload()
 {
-    GlassCore::ApiProbe::Stop();
+    // Never free GlassCore while a detour transaction or an active detour
+    // still needs its code. The remote thread simply returns in that case;
+    // Studio can retry Stop/Unload after the target becomes quiescent.
+    if (!GlassCore::ApiProbe::Stop())
+        return;
     if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))
         FreeLibraryAndExitThread(mod, 0);
 }
 
 // Снять зонд (идет до старта платформы; флаги Engine не трогаем).
 extern "C" __declspec(dllexport)
-void WINAPI GlassCore_ProbeStop()
+BOOL WINAPI GlassCore_ProbeStop()
 {
-    GlassCore::ApiProbe::Stop();
+    return GlassCore::ApiProbe::Stop() ? TRUE : FALSE;
 }
 
 BOOL WINAPI GlassPaintTraceEnsureSession()

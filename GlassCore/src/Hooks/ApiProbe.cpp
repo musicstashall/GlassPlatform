@@ -50,6 +50,12 @@ namespace GlassCore::ApiProbe
         GlassPatchSession* g_view = nullptr;
         HANDLE g_mapping = nullptr;
         volatile LONG g_installed = 0;
+        SRWLOCK g_lifecycleLock = SRWLOCK_INIT;
+        struct LifecycleGuard
+        {
+            LifecycleGuard() noexcept { AcquireSRWLockExclusive(&g_lifecycleLock); }
+            ~LifecycleGuard() noexcept { ReleaseSRWLockExclusive(&g_lifecycleLock); }
+        };
         // Число потоков, сейчас внутри детуров. Stop() ждёт тишины, прежде
         // чем размонтировать вид и (в ProbeUnload) выгрузить образ:
         // поток, ещё исполняющий код детура, упадёт в размапленный
@@ -61,6 +67,17 @@ namespace GlassCore::ApiProbe
             ~DetourGuard() noexcept { InterlockedDecrement(&g_inDetour); }
         };
         HMODULE g_selfModule = nullptr; // GlassCore.dll: вызовы из движка не записываем
+
+        // ApiProbe uses the same diagnostic tail as PaintTrace. This makes a
+        // dropped probe event visible even when the ring is empty.
+        void DbgInc(DWORD index) noexcept
+        {
+            if (g_view && index < kGlassPatchTraceDbgCapacity)
+            {
+                (void)InterlockedIncrement(
+                    reinterpret_cast<volatile LONG*>(&g_view->traceDbg[index]));
+            }
+        }
 
         bool OpenViewIfNeeded() noexcept
         {
@@ -179,11 +196,25 @@ namespace GlassCore::ApiProbe
                     LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr,
                     HDC hdc = nullptr, UINT64 returnValue = 0) noexcept
         {
-            if (g_inRecord || !hwnd || !RecordingNow())
+            if (g_inRecord)
+            {
+                DbgInc(kGlassPatchTraceDbgReentry);
                 return;
+            }
+            if (!hwnd)
+                return;
+            if (!RecordingNow())
+            {
+                if (g_view && g_view->traceEnabled && !g_view->targetHwnd)
+                    DbgInc(kGlassPatchTraceDbgDisabled);
+                return;
+            }
             GlassPatchSession* view = g_view;
             if (!IsTargetOrDescendant(hwnd, reinterpret_cast<HWND>(static_cast<UINT_PTR>(view->targetHwnd))))
+            {
+                DbgInc(kGlassPatchTraceDbgHwndMismatch);
                 return;
+            }
             // Трасса ограничена окном/деревом цели, а не только его GUI-потоком:
             // GDI-вызовы могут выполняться на worker-потоке с тем же HWND/DC.
             // GetWindowThreadProcessId возвращает thread id, а через out —
@@ -191,7 +222,10 @@ namespace GlassCore::ApiProbe
             DWORD ownerProcess = 0;
             (void)GetWindowThreadProcessId(hwnd, &ownerProcess);
             if (ownerProcess != GetCurrentProcessId())
+            {
+                DbgInc(kGlassPatchTraceDbgThreadMismatch);
                 return;
+            }
             // Вызывающий модуль определяем до записи: вызовы из самого
             // GlassCore.dll (перерисовка движка при запущенной платформе)
             // не записываем — это не отрисовка приложения, а шум зонда.
@@ -248,6 +282,7 @@ namespace GlassCore::ApiProbe
                               (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
                               ((g_sessionSeq & 0x0FFFFFFFu) << 4);
             (void)InterlockedIncrement(reinterpret_cast<volatile LONG*>(&view->traceCount));
+            DbgInc(kGlassPatchTraceDbgRecorded);
             g_inRecord = false;
         }
 
@@ -270,6 +305,8 @@ namespace GlassCore::ApiProbe
                 hwnd = TopSessionHwnd();
             if (hwnd)
                 Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc, returnValue);
+            else
+                DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
 
         // API buffered paint и SetSystemVisualStyle не содержат HDC/HWND в
@@ -280,9 +317,13 @@ namespace GlassCore::ApiProbe
                                      LONG themePart = 0, LONG themeState = 0,
                                      UINT64 returnValue = 0) noexcept
         {
+            if (!RecordingNow())
+                return;
             if (HWND hwnd = TopSessionHwnd())
                 Record(apiId, hwnd, rect, color, themePart, themeState,
                        returnAddress, BaseSessionDc(), returnValue);
+            else
+                DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
 
 
@@ -367,6 +408,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::Paint, hdc, hWnd);
+                if (RecordingNow())
+                    DbgInc(kGlassPatchTraceDbgBeginPaint);
                 Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress(), hdc,
                     ReturnValueOf(hdc));
             }
@@ -391,6 +434,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
+                if (RecordingNow())
+                    DbgInc(kGlassPatchTraceDbgGetDc);
                 Record(GlassPatchTraceGetDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc,
                     ReturnValueOf(hdc));
             }
@@ -404,6 +449,8 @@ namespace GlassCore::ApiProbe
             if (hdc)
             {
                 PushSession(SessionKind::GetDC, hdc, hWnd);
+                if (RecordingNow())
+                    DbgInc(kGlassPatchTraceDbgGetDc);
                 Record(GlassPatchTraceGetDCEx, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hdc,
                     ReturnValueOf(hdc));
             }
@@ -890,30 +937,40 @@ namespace GlassCore::ApiProbe
             DWORD threadIds[512]{};
             DWORD count = 0;
             HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            if (snap != INVALID_HANDLE_VALUE)
+            if (snap == INVALID_HANDLE_VALUE)
+                return false;
+            THREADENTRY32 entry{};
+            entry.dwSize = sizeof(entry);
+            if (!Thread32First(snap, &entry))
             {
-                THREADENTRY32 entry{};
-                entry.dwSize = sizeof(entry);
-                if (Thread32First(snap, &entry))
-                {
-                    do
-                    {
-                        if (entry.th32OwnerProcessID == selfPid &&
-                            entry.th32ThreadID != selfId &&
-                            count < static_cast<DWORD>(_countof(threadIds)))
-                        {
-                            threadIds[count++] = entry.th32ThreadID;
-                        }
-                    } while (Thread32Next(snap, &entry));
-                }
                 CloseHandle(snap);
+                return false;
             }
+            do
+            {
+                if (entry.th32OwnerProcessID == selfPid && entry.th32ThreadID != selfId)
+                {
+                    if (count >= static_cast<DWORD>(_countof(threadIds)))
+                    {
+                        CloseHandle(snap);
+                        return false; // never install/detach with a partial thread set
+                    }
+                    threadIds[count++] = entry.th32ThreadID;
+                }
+            } while (Thread32Next(snap, &entry));
+            CloseHandle(snap);
             bool ok = DetourUpdateThread(GetCurrentThread()) == NO_ERROR;
             for (DWORD i = 0; i < count; ++i)
             {
                 HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, threadIds[i]);
                 if (!thread)
+                {
+                    // The thread may have exited after the snapshot. Any
+                    // other failure means not every target thread was updated.
+                    if (GetLastError() != ERROR_INVALID_PARAMETER)
+                        ok = false;
                     continue;
+                }
                 if (g_updThreadCount < static_cast<DWORD>(_countof(g_updThreadHandles)))
                     g_updThreadHandles[g_updThreadCount++] = thread;
                 if (DetourUpdateThread(thread) != NO_ERROR)
@@ -1038,11 +1095,16 @@ namespace GlassCore::ApiProbe
             return true;
         }
 
-        void UninstallAll() noexcept
+        bool UninstallAll() noexcept
         {
             if (DetourTransactionBegin() != NO_ERROR)
-                return;
-            (void)UpdateAllThreads();
+                return false;
+            if (!UpdateAllThreads())
+            {
+                DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
+                return false;
+            }
             bool ok = true;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origBeginPaint), reinterpret_cast<PVOID>(Probe_BeginPaint)) == NO_ERROR && ok;
             ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origEndPaint), reinterpret_cast<PVOID>(Probe_EndPaint)) == NO_ERROR && ok;
@@ -1097,19 +1159,28 @@ namespace GlassCore::ApiProbe
                 if (ApiEnabled(GlassPatchTraceSetSystemVisualStyle)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origSetSystemVisualStyle), reinterpret_cast<PVOID>(Probe_SetSystemVisualStyle)) == NO_ERROR && ok;
             if (g_origDuiPaintBackground)
                 if (ApiEnabled(GlassPatchTracePaintBackground)) ok = DetourDetach(reinterpret_cast<PVOID*>(&g_origDuiPaintBackground), reinterpret_cast<PVOID>(Probe_DuiPaintBackground)) == NO_ERROR && ok;
-            if (!ok || DetourTransactionCommit() != NO_ERROR)
+            const bool committed = ok && DetourTransactionCommit() == NO_ERROR;
+            if (!committed)
+            {
                 DetourTransactionAbort();
+                CloseUpdatedThreadHandles();
+                return false;
+            }
             CloseUpdatedThreadHandles();
+            return true;
         }
     // Фильтр галереи (выбор в дереве API студии). count == 0 — без фильтра.
     ProbeApiFilter g_filter{};
+    // InstallAll and UninstallAll must see the same mask even if a caller
+    // changes the desired filter while a probe is active.
+    ProbeApiFilter g_activeFilter{};
 
     [[nodiscard]] bool ApiEnabled(DWORD apiId) noexcept
     {
-        if (g_filter.count == 0)
+        if (g_activeFilter.count == 0)
             return true;
-        for (uint32_t i = 0; i < g_filter.count; ++i)
-            if (g_filter.ids[i] == apiId)
+        for (uint32_t i = 0; i < g_activeFilter.count; ++i)
+            if (g_activeFilter.ids[i] == apiId)
                 return true;
         return false;
     }
@@ -1123,18 +1194,25 @@ namespace GlassCore::ApiProbe
         }
     } // namespace
 
-    void SetApiFilter(const ProbeApiFilter* filter) noexcept
+    bool SetApiFilter(const ProbeApiFilter* filter) noexcept
     {
+        LifecycleGuard lifecycleGuard;
+        // Invalid input must never silently turn into "trace everything".
+        // Keep the previous filter and report failure to the remote caller.
         if (!filter || filter->count > sizeof(g_filter.ids) / sizeof(g_filter.ids[0]))
-        {
-            g_filter = ProbeApiFilter{};
-            return;
-        }
+            return false;
+        // The mask describes an installed detour transaction. Changing it
+        // while active would make install and uninstall disagree; callers
+        // must stop the probe first, as Studio does between captures.
+        if (InterlockedCompareExchange(&g_installed, 0, 0) != 0)
+            return false;
         g_filter = *filter;
+        return true;
     }
 
     bool Start() noexcept
     {
+        LifecycleGuard lifecycleGuard;
         if (InterlockedCompareExchange(&g_installed, 1, 0) != 0)
             return true; // идемпотентно
         if (!g_selfModule)
@@ -1144,9 +1222,18 @@ namespace GlassCore::ApiProbe
             InterlockedExchange(&g_installed, 0);
             return false;
         }
-        (void)ResolveOrdinalOnly();
+        if (!ResolveOrdinalOnly())
+        {
+            // Optional ordinal-only exports differ between Windows builds.
+            // Do not silently claim full coverage when one is unavailable.
+            DebugLog(DBG_WARNING,
+                L"[GlassCore][ApiProbe] optional ordinal-only export unavailable; trace coverage reduced");
+        }
+        // Freeze the mask for both attach and the matching detach transaction.
+        g_activeFilter = g_filter;
         if (!InstallAll())
         {
+            g_activeFilter = ProbeApiFilter{};
             InterlockedExchange(&g_installed, 0);
             return false;
         }
@@ -1154,18 +1241,36 @@ namespace GlassCore::ApiProbe
         return true;
     }
 
-    void Stop() noexcept
+    bool Stop() noexcept
     {
-        if (InterlockedCompareExchange(&g_installed, 0, 1) != 1)
-            return;
-        // UninstallAll гейтит detach тем же фильтром, что и install:
-        // detach не-установленного детура роняет всю транзакцию.
-        UninstallAll();
-        // Поток, уже вошедший в детур до commit, ещё исполняет его код:
-        // ждать тишины, пока Record не дойдёт до размонтирования вида,
-        // а ProbeUnload — до FreeLibraryAndExitThread.
+        LifecycleGuard lifecycleGuard;
+        const bool wasInstalled = InterlockedCompareExchange(&g_installed, 0, 1) == 1;
+        if (wasInstalled)
+        {
+            // UninstallAll гейтит detach тем же фильтром, что и install:
+            // detach не-установленного детура роняет всю транзакцию.
+            if (!UninstallAll())
+            {
+                // The transaction was aborted. Keep the module installed and
+                // do not let ProbeUnload free code that may still be hooked.
+                InterlockedExchange(&g_installed, 1);
+                DebugLog(DBG_WARNING, L"[GlassCore][ApiProbe] detour uninstall failed; probe remains loaded");
+                return false;
+            }
+        }
+
+        // A thread that entered a detour before commit can still execute its
+        // code. Wait again even when a previous stop already detached hooks:
+        // a drain timeout must remain retryable before unmapping or unloading.
         WaitForDetourQuiescence(2000);
+        if (InterlockedCompareExchange(&g_inDetour, 0, 0) != 0)
+        {
+            DebugLog(DBG_WARNING, L"[GlassCore][ApiProbe] detour drain timeout; probe remains loaded");
+            return false;
+        }
+
         g_filter = ProbeApiFilter{};
+        g_activeFilter = ProbeApiFilter{};
         if (g_view)
         {
             UnmapViewOfFile(g_view);
@@ -1176,6 +1281,7 @@ namespace GlassCore::ApiProbe
             CloseHandle(g_mapping);
             g_mapping = nullptr;
         }
+        return true;
     }
 
     bool IsActive() noexcept

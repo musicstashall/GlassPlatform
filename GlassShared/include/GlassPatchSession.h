@@ -25,7 +25,7 @@ namespace GlassShared
         GlassPatchSessionCmdNone = 0,
         GlassPatchSessionCmdApplyPreview = 1, // временная классификация HWND по JSON из секции
         GlassPatchSessionCmdClearPreview = 2, // снять предпросмотр (откат по записи)
-        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо уже сброшено студией)
+        GlassPatchSessionCmdStartTrace = 3,   // traceEnabled = 1 (кольцо сброшено при выключенной записи)
         GlassPatchSessionCmdStopTrace = 4,    // traceEnabled = 0
     };
 
@@ -135,8 +135,8 @@ namespace GlassShared
     // студия сбрасывает перед стартом, PaintTrace инкрементит по причинам.
     inline constexpr DWORD kGlassPatchTraceDbgRecorded = 0;     // записано в кольцо
     inline constexpr DWORD kGlassPatchTraceDbgDisabled = 1;     // пропуск: нет вида/не включено
-    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd != targetHwnd
-    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: поток не владелец окна
+    inline constexpr DWORD kGlassPatchTraceDbgHwndMismatch = 2; // пропуск: hwnd вне дерева targetHwnd
+    inline constexpr DWORD kGlassPatchTraceDbgThreadMismatch = 3; // пропуск: окно принадлежит другому процессу (legacy slot name)
     inline constexpr DWORD kGlassPatchTraceDbgNoDcOwner = 4;    // пропуск: DC не из стека сессии
     inline constexpr DWORD kGlassPatchTraceDbgReentry = 5;      // пропуск: реентерабельность Record
     inline constexpr DWORD kGlassPatchTraceDbgBeginPaint = 6;   // paint-сессий (BeginPaint при записи)

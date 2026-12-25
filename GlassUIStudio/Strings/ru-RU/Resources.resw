@@ -83,7 +83,7 @@
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Сессионная трасса платформы пуста: окно не перерисовалось или цель недоступна. Список трасс не изменён.</value></data>
   <data name="Trace_ReasonDisabled" xml:space="preserve"><value>Трасса включена, но цель не задана.</value></data>
   <data name="Trace_ReasonHwnd" xml:space="preserve"><value>Вызовы принадлежат другим окнам (целевой HWND не совпадает).</value></data>
-  <data name="Trace_ReasonThread" xml:space="preserve"><value>Отрисовка идёт в другом потоке.</value></data>
+  <data name="Trace_ReasonThread" xml:space="preserve"><value>Вызовы отрисовки принадлежат другому процессу.</value></data>
   <data name="Trace_ReasonDcOwner" xml:space="preserve"><value>DC не связаны с paint-сессией цели.</value></data>
   <data name="Trace_ReasonReentry" xml:space="preserve"><value>Запись трассы отклонена как реентерабельная.</value></data>
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
@@ -277,6 +277,9 @@
   </data>
   <data name="Platform_StartFailed" xml:space="preserve">
     <value>Не удалось запустить платформу: GlassCompat.dll не найден рядом со студией или в установленной платформе.</value>
+  </data>
+  <data name="Platform_ProbeStopFailed" xml:space="preserve">
+    <value>Платформа не запущена: не удалось безопасно остановить активный зонд.</value>
   </data>
   <data name="Platform_ConnectedFormat" xml:space="preserve">
     <value>Платформа запущена и подключена к процессу {0}. Нажмите «Авто-предпросмотр».</value>

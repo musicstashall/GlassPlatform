@@ -2343,8 +2343,12 @@ public sealed partial class MainWindow : Window
                 // Зонд внутри GlassCore останавливаем до старта движка:
                 // два набора Detours в одной цепочке портят вызовы. DLL
                 // при этом не выгружаем — образ нужен движку.
-                if (info is not null)
-                    await _traceClient.StopProbeAsync(info.ProcessId);
+                if (info is not null && !await _traceClient.StopProbeAsync(info.ProcessId))
+                {
+                    StatusText.Text = T("Platform_ProbeStopFailed");
+                    StudioLog.Warn($"platform start blocked pid={info.ProcessId}: probe is still active");
+                    return;
+                }
                 var started = await Task.Run(() => PlatformLauncher.TryStartPlatform(arch, out _));
                 if (!started)
                 {
@@ -2765,6 +2769,7 @@ public sealed partial class MainWindow : Window
             // трасса кладётся только в нижний «Лог вызовов». Хуки в
             // конструктор попадают из сохранённого правила (SetTraceFromRule).
             RefreshTraceLog(raw);
+            StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceLogRows.Count}");
             TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
@@ -2898,7 +2903,7 @@ public sealed partial class MainWindow : Window
     private string FormatTraceEmptyReason()
     {
         var dbg = _lastTraceDbg ?? _sessionPreview?.TraceDbgValues;
-        if (dbg is null || dbg.Length < 9)
+        if (dbg is null || dbg.Length < 8)
             return T("Trace_StatusSessionEmpty");
         var reasons = new (int Index, string Key)[]
         {
@@ -2967,12 +2972,19 @@ public sealed partial class MainWindow : Window
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
                 await Task.Delay(50);
             await Task.Delay(300);
-            StudioLog.Info("session trace: stopping");
-            await session.StopTraceAsync();
+            StudioLog.Info($"session trace: before stop count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} enabled={session.TraceEnabledRaw}");
+            var (traceStopped, traceStopError) = await session.StopTraceWithResultAsync();
+            if (!traceStopped)
+                StudioLog.Warn($"session trace: stop failed: {traceStopError}; reading the retained ring for diagnostics");
             StudioLog.Info("session trace: stopped, reading ring");
             var events = session.ReadTrace();
+            var raw = session.ReadTraceRaw();
             _lastTraceDbg = session.TraceDbgValues;
-            return (events, session.ReadTraceRaw());
+            StudioLog.Info($"session trace: after read count={session.TraceCountRaw} " +
+                           $"head={session.TraceHeadRaw} raw={raw.Count} " +
+                           $"dbg=[{string.Join(",", _lastTraceDbg)}]");
+            return (events, raw);
         }
         finally
         {
@@ -3239,7 +3251,9 @@ public sealed partial class MainWindow : Window
                     if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
                         WindowProbe.Repaint(traceRoot);
                     await Task.Delay(700);
-                    await _sessionPreview.StopTraceAsync();
+                    var (traceStopped, traceStopError) = await _sessionPreview.StopTraceWithResultAsync();
+                    if (!traceStopped)
+                        StudioLog.Warn($"auto preview: session stop failed: {traceStopError}");
                     events = _sessionPreview.ReadTrace();
                 }
                 else
