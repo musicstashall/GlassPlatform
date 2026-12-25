@@ -49,7 +49,8 @@ Both the normal trace path and AutoPreview trace path use the same nested
 overlay scope. `ShowTraceAnalysisOverlay`/`HideTraceAnalysisOverlay` use
 `_traceAnalysisOverlayDepth`; `try/finally` is required so an exception cannot
 leave the window blocked. AutoPreview also has an exception handler for trace
-failures.
+failures. Progress variables that call `Report` directly must be typed as
+`IProgress<double>`; `Progress<T>.Report` is an explicit interface implementation.
 
 The existing start/repaint/wait behavior is retained:
 

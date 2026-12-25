@@ -4212,7 +4212,7 @@ public sealed partial class MainWindow : Window
                 SetTraceAnalysisProgress(5);
             try
             {
-                var autoProgress = new Progress<double>(value =>
+                IProgress<double> autoProgress = new Progress<double>(value =>
                     SetTraceAnalysisProgress(10 + Math.Clamp(value, 0, 1) * 80));
                 IReadOnlyList<TraceEventInfo>? events = null;
                 if (sessionApplied && _sessionPreview is not null)
