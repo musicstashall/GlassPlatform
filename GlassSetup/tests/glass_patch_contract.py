@@ -784,6 +784,8 @@ assert "WindowNode.NoHighlightBrush" in main_cs
 assert "TraceThreadTabView_SelectionChanged" in main_cs
 assert "TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)" in main_cs
 assert "TabViewSelectionChangedEventArgs" not in main_cs
+assert "FindTraceLogHeader(border) is not { } header" in main_cs
+assert "FindTraceLogHeader(sender as DependencyObject)" not in main_cs
 assert "public Brush HighlightBrush" in trace_client
 assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml

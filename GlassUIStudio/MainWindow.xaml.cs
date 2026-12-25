@@ -709,8 +709,8 @@ public sealed partial class MainWindow : Window
 
     private void LogColumnHeader_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is not Border { Tag: string kind } ||
-            FindTraceLogHeader(sender as DependencyObject) is not { } header)
+        if (sender is not Border { Tag: string kind } border ||
+            FindTraceLogHeader(border) is not { } header)
             return;
         _dragLogColumn = kind;
         _dragLogHeader = header;
@@ -722,8 +722,8 @@ public sealed partial class MainWindow : Window
             "time" => _logTimeWidth,
             _ => _logModuleWidth,
         };
-        (sender as UIElement)?.CapturePointer(e.Pointer);
-        SetSplitterCursor(sender as UIElement, "right");
+        border.CapturePointer(e.Pointer);
+        SetSplitterCursor(border, "right");
         e.Handled = true;
     }
 
