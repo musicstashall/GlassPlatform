@@ -86,6 +86,9 @@ _paint_trace_src = (root / "GlassCore/src/Hooks/PaintTrace.cpp").read_text(encod
 # literal asserts pinned the wrong variant and passed while targets crashed.
 assert "decltype(&::DrawThemeTextEx)" in _probe_src and "decltype(&::DrawThemeBackground)" in _probe_src
 assert "decltype(&::DrawThemeTextEx)" in _paint_trace_src and "decltype(&::StretchDIBits)" in _paint_trace_src
+# SetClassLongPtrW returns ULONG_PTR; a LONG return truncates it on x64.
+assert "ULONG_PTR WINAPI Probe_SetClassLongPtrW" in _probe_src
+assert "LONG WINAPI Probe_SetClassLongPtrW" not in _probe_src
 assert _probe_src.count("decltype(&::") >= 15
 assert _paint_trace_src.count("decltype(&::") >= 21
 assert "DetourTransactionAbort" in _probe_src and "DetourTransactionCommit" in _probe_src

@@ -1232,7 +1232,9 @@ namespace GlassCore::ApiProbe
                         return result;
         }
 
-        LONG WINAPI Probe_SetClassLongPtrW(HWND hWnd, int nIndex, LONG_PTR dwNewLong)
+        // SetClassLongPtrW returns a pointer-sized ULONG_PTR; returning LONG
+        // would truncate the previous class value in 64-bit processes.
+        ULONG_PTR WINAPI Probe_SetClassLongPtrW(HWND hWnd, int nIndex, LONG_PTR dwNewLong)
         {
             DetourGuard _detourGuard;
             auto result = g_origSetClassLongPtrW(hWnd, nIndex, dwNewLong);
