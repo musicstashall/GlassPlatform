@@ -782,6 +782,8 @@ assert "OrderBy(e => e.Tick64" not in _session_projection
 assert "WindowNode.SelectedHighlightBrush" in main_cs
 assert "WindowNode.NoHighlightBrush" in main_cs
 assert "TraceThreadTabView_SelectionChanged" in main_cs
+assert "TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)" in main_cs
+assert "TabViewSelectionChangedEventArgs" not in main_cs
 assert "public Brush HighlightBrush" in trace_client
 assert "Row.HighlightBrush, Mode=OneWay" in xaml
 assert 'BorderThickness="3" CornerRadius="6"' in xaml

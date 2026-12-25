@@ -1407,12 +1407,14 @@ public sealed partial class MainWindow : Window
         SynchronizeTraceLogSelection(tree);
     }
 
-    private void TraceThreadTabView_SelectionChanged(TabView sender, TabViewSelectionChangedEventArgs args)
+    private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
+        if (sender is not TabView tabView)
+            return;
         // A tab can retain its own SelectedNode while it is not visible. Keep
         // only the visible tab's row marked, and let Loaded/SelectionChanged
         // synchronize the row once the new tab's visual tree exists.
-        var tree = sender.SelectedItem is TabViewItem { IsLoaded: true } item
+        var tree = tabView.SelectedItem is TabViewItem { IsLoaded: true } item
             ? FindDescendant<TreeView>(item)
             : null;
         if (tree is null)
