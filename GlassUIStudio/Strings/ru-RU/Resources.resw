@@ -89,10 +89,6 @@
   <data name="Trace_ReasonNoRepaint" xml:space="preserve"><value>Окно не перерисовалось за время ожидания.</value></data>
   <data name="Trace_HeaderSessionsFormat" xml:space="preserve"><value>Paint-сессии: {0}</value></data>
   <data name="Trace_FilterByApi" xml:space="preserve"><value>Фильтр по API</value></data>
-  <data name="Trace_SessionAll" xml:space="preserve"><value>Все</value></data>
-  <data name="Trace_SessionBeginPaint" xml:space="preserve"><value>BeginPaint</value></data>
-  <data name="Trace_SessionGetDc" xml:space="preserve"><value>GetDC</value></data>
-  <data name="Trace_SessionCompatDc" xml:space="preserve"><value>CompatibleDC</value></data>
   <data name="Trace_CondNone" xml:space="preserve"><value>(нет)</value></data>
   <data name="Trace_CondForbid" xml:space="preserve"><value>Запретить флаг:</value></data>
   <data name="Trace_CondRequire" xml:space="preserve"><value>Требовать флаг:</value></data>

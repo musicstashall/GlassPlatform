@@ -474,7 +474,8 @@
                                  TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
                             <TabView.TabItemTemplate>
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
-                                    <TabViewItem Header="{x:Bind Header, Mode=OneWay}">
+                                    <TabViewItem Header="{x:Bind Header, Mode=OneWay}"
+                                                 HorizontalContentAlignment="Stretch">
                                         <ListView SelectionMode="Single"
                                                   SelectionChanged="TraceLogList_SelectionChanged"
                                                   DoubleTapped="TraceLogList_DoubleTapped"
