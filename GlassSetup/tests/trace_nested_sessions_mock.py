@@ -16,6 +16,9 @@ class Entry:
     hdc: int
     depth: int | None = 0
     thread: int = 1
+    hwnd: int = 0
+    from_get_dc: bool = False
+    from_compat_dc: bool = False
 
 
 @dataclass
@@ -29,6 +32,7 @@ class Session:
     closer: int = -1
     depth: int = 0
     has_depth: bool = True
+    hwnd: int = 0
 
 
 @dataclass
@@ -116,10 +120,16 @@ def project(entries: list[Entry]) -> Projection:
                           or candidate.depth == depth), None)
             if stale is not None:
                 remove(stale)
-            parent = thread_sessions[-1] if thread_sessions else None
+            # Owner metadata lets depth-aware records distinguish a real
+            # nested API parent from an unrelated session left active by raw
+            # ring order. Legacy records keep the old fallback.
+            has_native_context = entry.hwnd != 0
+            parent = (thread_sessions[-1] if thread_sessions and
+                      (not has_depth or not has_native_context) else None)
             session = Session(
                 id=len(sessions), opener=i, thread=entry.thread, hdc=entry.hdc,
-                kind=entry_kind, parent=parent, depth=depth, has_depth=has_depth)
+                kind=entry_kind, parent=parent, depth=depth, has_depth=has_depth,
+                hwnd=entry.hwnd)
             sessions.append(session)
             by_dc.setdefault(key, []).append(session)
             thread_sessions.append(session)
@@ -152,20 +162,52 @@ def project(entries: list[Entry]) -> Projection:
                 remove(matched)
         else:
             session = None
-            if entry.hdc:
-                for candidate in reversed(thread_sessions):
-                    if candidate.hdc != entry.hdc:
+            has_native_context = entry.hwnd != 0
+            if not has_native_context:
+                # Legacy PaintTrace records have no owner metadata. Preserve
+                # their established last-HDC/outer-session fallback.
+                if entry.hdc:
+                    for candidate in reversed(thread_sessions):
+                        if candidate.hdc != entry.hdc:
+                            continue
+                        if session is None:
+                            session = candidate
+                        if (entry.depth is not None and candidate.has_depth
+                                and candidate.depth == entry.depth):
+                            session = candidate
+                            break
+                elif thread_sessions:
+                    session = thread_sessions[-1]
+                if session is None and entry.hdc and thread_sessions:
+                    session = thread_sessions[0]
+            else:
+                # A call can use the outer paint DC while the native top
+                # session is CompatDC, so HDC alone is not sufficient. Combine
+                # the independent owner, native-kind and depth evidence. A
+                # deeper session is not a valid context for this record.
+                best_score = -1000000
+                for candidate in thread_sessions:
+                    if (entry.depth is not None and candidate.has_depth
+                            and candidate.depth > entry.depth):
                         continue
-                    if session is None:
-                        session = candidate
+                    score = 0
+                    if entry.hdc and candidate.hdc == entry.hdc:
+                        score += 5
+                    if entry.hwnd and candidate.hwnd:
+                        score += 4 if candidate.hwnd == entry.hwnd else -6
+                    if ((entry.from_compat_dc and candidate.kind == "CompatDc") or
+                            (entry.from_get_dc and candidate.kind == "GetDc")):
+                        # This flag is especially important for DC-less GDI
+                        # calls, whose recorded HDC is the base paint DC.
+                        score += 6
                     if (entry.depth is not None and candidate.has_depth
                             and candidate.depth == entry.depth):
+                        score += 2
+                    # Later insertion wins an exact tie, as in the legacy
+                    # last-active-session fallback.
+                    if score >= best_score:
+                        best_score = score
                         session = candidate
-                        break
-            elif thread_sessions:
-                session = thread_sessions[-1]
-            if session is None and entry.hdc and thread_sessions:
-                session = thread_sessions[0]
             if session is not None:
                 own_sessions[i] = session.id
                 contexts[i] = session.id
@@ -202,34 +244,52 @@ def project(entries: list[Entry]) -> Projection:
         return False
 
     for i in range(count):
+        entry = entries[i]
         parent = -1
+        has_depth = entry.depth is not None
+        has_native_context = entry.hwnd != 0
+        candidate = api_parents[i]
+        context = contexts[i]
+        matched_closer = (sessions[own_sessions[i]].closer
+                          if openers[i] and own_sessions[i] >= 0 else -1)
+        valid_api = (candidate >= 0 and candidate != matched_closer
+                     and entries[candidate].thread == entry.thread)
         if closers[i] and opener_for_closer[i] >= 0:
             parent = opener_for_closer[i]
         elif closers[i]:
             parent = -1
-        else:
-            candidate = api_parents[i]
-            context = contexts[i]
-            matched_closer = (sessions[own_sessions[i]].closer
-                              if openers[i] and own_sessions[i] >= 0 else -1)
-            if (candidate >= 0 and candidate != matched_closer
-                    and entries[candidate].thread == entries[i].thread
-                    and (entries[i].depth is not None or context < 0
-                         or contexts[candidate] == context)):
+        elif not has_depth or not has_native_context:
+            # Legacy records retain the original context check and fallback.
+            if (valid_api and (has_depth or context < 0
+                               or contexts[candidate] == context)):
                 parent = candidate
             elif own_sessions[i] >= 0:
                 if openers[i] and contexts[i] >= 0:
                     parent = sessions[contexts[i]].opener
                 elif not openers[i]:
                     parent = sessions[own_sessions[i]].opener
+        elif valid_api:
+            # A real post-order API parent is stronger than a same-depth
+            # active session. Otherwise later sibling calls are pulled into
+            # CompatDC/GetDC branches and inherit the wrong background.
+            parent = candidate
+        elif openers[i]:
+            # In particular, depth-zero openers must not inherit the last
+            # raw-order session. Missing parents remain anomalous roots.
+            parent = -1
+        elif own_sessions[i] >= 0:
+            # At a ring boundary there may be no API parent. Use only the
+            # selected compatible session, never an arbitrary outer one.
+            parent = sessions[own_sessions[i]].opener
         if parent == i or creates_cycle(i, parent):
             parent = -1
             if closers[i] and opener_for_closer[i] >= 0:
                 parent = parents[opener_for_closer[i]]
-            elif own_sessions[i] >= 0:
+            elif (own_sessions[i] >= 0 and not (has_depth and has_native_context)
+                  and not closers[i]):
                 if openers[i] and contexts[i] >= 0:
                     parent = sessions[contexts[i]].opener
-                elif not openers[i] and not closers[i]:
+                elif not openers[i]:
                     parent = sessions[own_sessions[i]].opener
             if parent == i or parent == -2 or creates_cycle(i, parent):
                 parent = -1
@@ -237,6 +297,31 @@ def project(entries: list[Entry]) -> Projection:
 
     return Projection(parents, sessions, opener_for_closer,
                       own_sessions, openers, closers)
+
+
+def effective_session_kinds(entries: list[Entry], projection: Projection) -> list[str]:
+    """Mirror BuildTraceLogRow's explicit-root/parent inheritance rules."""
+    children: list[list[int]] = [[] for _ in entries]
+    roots: list[int] = []
+    for i, parent in enumerate(projection.parents):
+        if parent >= 0:
+            children[parent].append(i)
+        else:
+            roots.append(i)
+    result = ["None"] * len(entries)
+    stack = [(root, "None") for root in roots]
+    while stack:
+        i, inherited = stack.pop()
+        explicit = kind(entries[i].api)
+        if explicit != "None":
+            current = explicit
+        elif projection.parents[i] < 0 and projection.own_sessions[i] >= 0:
+            current = projection.sessions[projection.own_sessions[i]].kind
+        else:
+            current = inherited
+        result[i] = current
+        stack.extend((child, current) for child in children[i])
+    return result
 
 
 @dataclass
@@ -404,6 +489,65 @@ def main() -> None:
     assert legacy.pairs == {0: -1, 1: 2}
     assert legacy.unclosed == {0} and not legacy.unmatched
 
+    # Owner-aware depth-zero sessions are independent roots. In particular,
+    # a new BeginPaint for window B must not become a child of window A's
+    # CompatDC merely because that CompatDC is still active in the ring.
+    owner_a, owner_b = 0xA000, 0xB000
+    independent_entries = [
+        Entry(paint, a, 0, hwnd=owner_a),
+        Entry(compat, b, 0, hwnd=owner_a, from_compat_dc=True),
+        Entry(end_paint, a, 0, hwnd=owner_a),
+        Entry(paint, 0xC, 0, hwnd=owner_b),
+        Entry(delete, b, 0, hwnd=owner_a),
+        Entry(compat, 0xD, 0, hwnd=owner_b, from_compat_dc=True),
+        Entry(end_paint, 0xC, 0, hwnd=owner_b),
+        Entry(delete, 0xD, 0, hwnd=owner_b),
+    ]
+    independent = project(independent_entries)
+    assert independent.pairs == {0: 2, 1: 4, 3: 6, 5: 7}
+    assert independent.parents[3] == -1 and independent.parents[5] == -1
+    assert independent.parents[2] == 0 and independent.parents[4] == 1
+    assert independent.parents[6] == 3 and independent.parents[7] == 5
+    independent_kinds = effective_session_kinds(independent_entries, independent)
+    assert all(independent.parents[s.opener] < 0 or
+               independent_kinds[independent.parents[s.opener]] != "CompatDc"
+               for s in independent.sessions)
+
+    # DC-less calls carry the base paint HDC while the native top session is
+    # CompatDC. The native kind/owner evidence keeps them in the CompatDC
+    # branch instead of recoloring them as Paint.
+    dc_less_entries = [
+        Entry(paint, a, 0, hwnd=owner_a),
+        Entry(compat, b, 0, hwnd=owner_a, from_compat_dc=True),
+        Entry(fill, a, 0, hwnd=owner_a, from_compat_dc=True),
+        Entry(fill, b, 0, hwnd=owner_a, from_compat_dc=True),
+        Entry(end_paint, a, 0, hwnd=owner_a),
+        Entry(delete, b, 0, hwnd=owner_a),
+    ]
+    dc_less = project(dc_less_entries)
+    assert dc_less.parents[2] == 1 and dc_less.parents[3] == 1
+    dc_less_kinds = effective_session_kinds(dc_less_entries, dc_less)
+    assert dc_less_kinds[2] == dc_less_kinds[3] == "CompatDc"
+
+    # A depth-one session opener does not capture later depth-one siblings:
+    # their reconstructed outer BeginPaint parent wins, and their effective
+    # background follows that API branch rather than the session's HDC.
+    api_first_entries = [
+        Entry("user32!GetDCEx", b, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(fill, b, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(compat, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry(fill, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry("user32!ReleaseDC", b, 1, hwnd=owner_a),
+        Entry(delete, 0xC, 1, hwnd=owner_a),
+        Entry(paint, a, 0, hwnd=owner_a),
+        Entry(end_paint, a, 0, hwnd=owner_a),
+    ]
+    api_first = project(api_first_entries)
+    assert api_first.parents[1] == 6 and api_first.parents[3] == 6
+    api_first_kinds = effective_session_kinds(api_first_entries, api_first)
+    assert api_first_kinds[1] == api_first_kinds[3] == "Paint"
+    assert api_first_kinds[0] == "GetDc" and api_first_kinds[2] == "CompatDc"
+
     # Reproduce the supplied 3085-write capture shape. The old 512-slot ring
     # starts at original row 2573, immediately after the opening BeginPaint at
     # row 2572. Its first retained session therefore has 14 calls and an
@@ -432,8 +576,8 @@ def main() -> None:
     native, remaining = native_pairs(full_snapshot)
     assert native == full_projection.pairs and not remaining
 
-    print("PASS: nested BeginPaint native/managed pairing, API hierarchy, "
-          "closer/unclosed, legacy, and ring-overflow regression model")
+    print("PASS: nested sessions, owner/API hierarchy, session backgrounds, "
+          "legacy/ring-overflow regression model")
 
 
 if __name__ == "__main__":

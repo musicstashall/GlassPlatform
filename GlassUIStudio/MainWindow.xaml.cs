@@ -873,6 +873,10 @@ public sealed partial class MainWindow : Window
     private double _logNumberWidth = 44;
     private double _logTimeWidth = 92;
     private double _logModuleWidth = 132;
+    private const double TraceLogMinimumContentWidth = 720;
+    private const double TraceLogApiMinimumWidth = 260;
+    private const double TraceLogApiCharacterWidth = 8;
+    private const double TraceLogAnomalyCharacterWidth = 7;
     private string? _dragLogColumn;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
@@ -883,6 +887,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
     private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
+    private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
     private TraceLogRowViewModel? _selectedTraceLogRow;
     private TreeView? _selectedTraceLogTree;
 
@@ -891,6 +896,37 @@ public sealed partial class MainWindow : Window
         for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
         {
             if (current is Grid { Tag: "LogHeaderGrid" } header)
+                return header;
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindTraceLogHeaderScrollIn(DependencyObject root)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is ScrollViewer { Tag: "LogHeaderScroll" } header)
+                return header;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static ScrollViewer? FindTraceLogHeaderScroll(TreeView tree)
+    {
+        // The header and TreeView are siblings. Walk upwards to their common
+        // tab content, then find the tagged header scroll viewer.
+        for (var current = VisualTreeHelper.GetParent(tree); current is not null;
+             current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is TabView)
+                break;
+            if (FindTraceLogHeaderScrollIn(current) is { } header)
                 return header;
         }
         return null;
@@ -932,7 +968,8 @@ public sealed partial class MainWindow : Window
             return;
         _dragLogColumn = kind;
         _dragLogHeader = header;
-        _dragLogHeaderWidth = header.ActualWidth;
+        var headerViewportWidth = FindAncestor<ScrollViewer>(header)?.ViewportWidth ?? 0;
+        _dragLogHeaderWidth = headerViewportWidth > 0 ? headerViewportWidth : header.ActualWidth;
         _dragLogStartX = e.GetCurrentPoint(header).Position.X;
         _dragLogStartWidth = kind switch
         {
@@ -995,7 +1032,44 @@ public sealed partial class MainWindow : Window
             row.TimeWidth = new GridLength(_logTimeWidth);
             row.ModuleWidth = new GridLength(_logModuleWidth);
         }
+        UpdateTraceContentWidths();
         RefreshTraceLogHeaders();
+    }
+
+    private static double TraceLogColumnPixels(GridLength length) =>
+        length.GridUnitType == GridUnitType.Pixel && !double.IsNaN(length.Value) ? length.Value : 0;
+
+    private static double TraceLogRowContentWidth(TraceLogRowViewModel row)
+    {
+        // Three 6 px separators, the expander slot and a small right margin
+        // are part of the same width used by the header and every row.
+        var fixedWidth = TraceLogColumnPixels(row.NumberWidth) +
+                         TraceLogColumnPixels(row.TimeWidth) +
+                         TraceLogColumnPixels(row.ModuleWidth) + 18;
+        var apiWidth = Math.Max(TraceLogApiMinimumWidth,
+            row.ApiText.Length * TraceLogApiCharacterWidth);
+        var anomalyWidth = string.IsNullOrEmpty(row.AnomalyText)
+            ? 0 : 4 + row.AnomalyText.Length * TraceLogAnomalyCharacterWidth;
+        return Math.Max(TraceLogMinimumContentWidth,
+            fixedWidth + row.IndentWidth + 24 + apiWidth + anomalyWidth + 8);
+    }
+
+    private static void UpdateTraceContentWidth(TraceThreadLogViewModel thread)
+    {
+        var contentWidth = TraceLogMinimumContentWidth;
+        foreach (var row in thread.Rows)
+        {
+            var rowWidth = TraceLogRowContentWidth(row);
+            row.ContentWidth = rowWidth;
+            contentWidth = Math.Max(contentWidth, rowWidth);
+        }
+        thread.ContentWidth = contentWidth;
+    }
+
+    private void UpdateTraceContentWidths()
+    {
+        foreach (var thread in TraceThreads)
+            UpdateTraceContentWidth(thread);
     }
 
     private static bool IsTraceSessionOpener(string api) =>
@@ -1010,6 +1084,7 @@ public sealed partial class MainWindow : Window
         public int OpenerIndex { get; init; }
         public int CloserIndex { get; set; } = -1;
         public long Hdc { get; init; }
+        public long Hwnd { get; init; }
         public uint ThreadId { get; init; }
         public TraceSessionKind Kind { get; init; }
         public int CallDepth { get; init; }
@@ -1034,6 +1109,10 @@ public sealed partial class MainWindow : Window
         api is "user32!GetDC" or "user32!GetDCEx" or "user32!ReleaseDC" ? TraceSessionKind.GetDc :
         api is "gdi32!CreateCompatibleDC" or "gdi32!DeleteDC" ? TraceSessionKind.CompatDc :
         TraceSessionKind.None;
+
+    // Current ApiProbe records have a real owner HWND. Older PaintTrace
+    // records do not, and retain their legacy session fallback below.
+    private static bool HasNativeTraceContext(TraceRawEntry entry) => entry.Hwnd != 0;
 
     // Сырые записи ApiProbe и текущего PaintTrace содержат глубину вложенного
     // детура (post-order: дочерний вызов записывается раньше родителя).
@@ -1128,12 +1207,18 @@ public sealed partial class MainWindow : Window
                     if (stale is not null)
                         RemoveSession(stale);
                 }
-                var parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
+                var hasNativeContext = HasNativeTraceContext(entry);
+                // Owner metadata prevents a depth-aware opener from
+                // inheriting an unrelated session left active by ring order.
+                // Legacy records without an HWND keep the old fallback.
+                var parent = threadSessions.Count > 0 && (!hasCallDepth || !hasNativeContext)
+                    ? threadSessions[^1] : null;
                 var session = new TraceSessionBuildContext
                 {
                     Id = sessions.Count,
                     OpenerIndex = i,
                     Hdc = entry.Hdc,
+                    Hwnd = entry.Hwnd,
                     ThreadId = entry.ThreadId,
                     Kind = TraceSessionKindForApi(entry.Api),
                     CallDepth = callDepth,
@@ -1191,38 +1276,65 @@ public sealed partial class MainWindow : Window
             else
             {
                 TraceSessionBuildContext? session = null;
-                if (entry.Hdc != 0)
+                var hasNativeContext = HasNativeTraceContext(entry);
+                if (!hasNativeContext)
                 {
-                    // Обычный вызов может принадлежать любой активной
-                    // сессии с этим DC; тип нужен только для пары opener/closer.
-                    for (var s = threadSessions.Count - 1; s >= 0; --s)
+                    // Legacy PaintTrace records have no owner metadata. Keep
+                    // their established last-HDC/outer-session fallback.
+                    if (entry.Hdc != 0)
                     {
-                        var candidate = threadSessions[s];
-                        if (candidate.Hdc != entry.Hdc)
-                            continue;
-                        // Keep the old last-HDC fallback, but when nested
-                        // sessions share an HDC prefer the one whose opener
-                        // has the same detour depth as this call.
-                        if (session is null)
-                            session = candidate;
-                        if (raw[i].HasCallDepth && candidate.HasCallDepth &&
-                            candidate.CallDepth == raw[i].CallDepth)
+                        for (var s = threadSessions.Count - 1; s >= 0; --s)
                         {
+                            var candidate = threadSessions[s];
+                            if (candidate.Hdc != entry.Hdc)
+                                continue;
+                            if (session is null)
+                                session = candidate;
+                            if (entry.HasCallDepth && candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth)
+                            {
+                                session = candidate;
+                                break;
+                            }
+                        }
+                    }
+                    else if (threadSessions.Count > 0)
+                        session = threadSessions[^1];
+                    if (session is null && entry.Hdc != 0 && threadSessions.Count > 0)
+                        session = threadSessions[0];
+                }
+                else
+                {
+                    // A DC-less call can carry the outer paint HDC while the
+                    // native top session is CompatDC. Combine owner, native
+                    // kind and detour-depth evidence instead of using HDC alone.
+                    // A deeper session is not a valid context for this record.
+                    var bestScore = int.MinValue;
+                    foreach (var candidate in threadSessions)
+                    {
+                        if (entry.HasCallDepth && candidate.HasCallDepth &&
+                            candidate.CallDepth > entry.CallDepth)
+                            continue;
+                        var score = 0;
+                        if (entry.Hdc != 0 && candidate.Hdc == entry.Hdc)
+                            score += 5;
+                        if (entry.Hwnd != 0 && candidate.Hwnd != 0)
+                            score += candidate.Hwnd == entry.Hwnd ? 4 : -6;
+                        if ((entry.SessionFromCompatDc && candidate.Kind == TraceSessionKind.CompatDc) ||
+                            (entry.SessionFromGetDc && candidate.Kind == TraceSessionKind.GetDc))
+                            score += 6;
+                        if (entry.HasCallDepth && candidate.HasCallDepth &&
+                            candidate.CallDepth == entry.CallDepth)
+                            score += 2;
+                        // Later insertion wins an exact tie, matching the
+                        // legacy last-active-session fallback.
+                        if (score >= bestScore)
+                        {
+                            bestScore = score;
                             session = candidate;
-                            break;
                         }
                     }
                 }
-                else if (entry.Hdc == 0 && threadSessions.Count > 0)
-                    session = threadSessions[^1];
-                // A wrapper can call a GDI detour with another (memory) DC.
-                // If that nonzero DC has no exact session key, do not turn the
-                // call into a new root: keep it in the outer active session.
-                // Exact (ThreadId, HDC, Kind) matches above still win for
-                // nested CompatDC sessions; this fallback is only for an
-                // unknown nonzero DC.
-                if (session is null && entry.Hdc != 0 && threadSessions.Count > 0)
-                    session = threadSessions[0];
                 if (session is not null)
                 {
                     ownSessions[i] = session.Id;
@@ -1281,7 +1393,17 @@ public sealed partial class MainWindow : Window
 
         for (var i = 0; i < count; ++i)
         {
+            var entry = raw[i];
             var parent = -1;
+            var hasCallDepth = entry.HasCallDepth;
+            var hasNativeContext = HasNativeTraceContext(entry);
+            var candidate = apiParents[i];
+            var context = contexts[i];
+            var matchedCloser = openers[i] && ownSessions[i] >= 0
+                ? sessions[ownSessions[i]].CloserIndex
+                : -1;
+            var validApiParent = candidate >= 0 && candidate != matchedCloser &&
+                                 raw[candidate].ThreadId == entry.ThreadId;
             if (closers[i] && openerForCloser[i] >= 0)
             {
                 // Close принадлежит той же сессии, что и open. Делаем его
@@ -1296,25 +1418,13 @@ public sealed partial class MainWindow : Window
                 // могли бы создать ложное впечатление о паре.
                 parent = -1;
             }
-            else
+            else if (!hasCallDepth || !hasNativeContext)
             {
-                var candidate = apiParents[i];
-                var context = contexts[i];
-                var matchedCloser = openers[i] && ownSessions[i] >= 0
-                    ? sessions[ownSessions[i]].CloserIndex
-                    : -1;
-                // A matched closer is already the opener's child by session
-                // contract. Never let post-order depth make it the opener's
-                // parent as well; that would be a two-node cycle. For entries
-                // with depth, the reconstructed API parent is stronger than
-                // a possibly stale HDC session context; legacy rows keep the
-                // context check.
-                if (candidate >= 0 && candidate != matchedCloser &&
-                    raw[candidate].ThreadId == raw[i].ThreadId &&
-                    (raw[i].HasCallDepth || context < 0 || contexts[candidate] == context))
-                {
+                // Legacy records retain the original context check and
+                // active-session fallback.
+                if (validApiParent &&
+                    (hasCallDepth || context < 0 || contexts[candidate] == context))
                     parent = candidate;
-                }
                 else if (ownSessions[i] >= 0)
                 {
                     if (openers[i] && contexts[i] >= 0)
@@ -1323,17 +1433,37 @@ public sealed partial class MainWindow : Window
                         parent = sessions[ownSessions[i]].OpenerIndex;
                 }
             }
+            else if (validApiParent)
+            {
+                // A real post-order API parent is stronger than a same-depth
+                // active session. Otherwise later sibling calls are pulled
+                // into CompatDC/GetDC branches and inherit the wrong color.
+                parent = candidate;
+            }
+            else if (openers[i])
+            {
+                // In particular, a depth-zero opener must not inherit the
+                // last raw-order session. Missing parents stay roots.
+                parent = -1;
+            }
+            else if (ownSessions[i] >= 0)
+            {
+                // At a ring boundary there may be no API parent. Use only the
+                // selected compatible session, never an arbitrary outer one.
+                parent = sessions[ownSessions[i]].OpenerIndex;
+            }
 
             if (parent == i || CreatesCycle(i, parent))
             {
                 parent = -1;
                 if (closers[i] && openerForCloser[i] >= 0)
                     parent = parents[openerForCloser[i]];
-                else if (ownSessions[i] >= 0)
+                else if (ownSessions[i] >= 0 &&
+                         !(hasCallDepth && hasNativeContext) && !closers[i])
                 {
                     if (openers[i] && contexts[i] >= 0)
                         parent = sessions[contexts[i]].OpenerIndex;
-                    else if (!openers[i] && !closers[i])
+                    else if (!openers[i])
                         parent = sessions[ownSessions[i]].OpenerIndex;
                 }
                 if (parent == i || parent == -2 || CreatesCycle(i, parent))
@@ -1346,7 +1476,11 @@ public sealed partial class MainWindow : Window
         for (var i = 0; i < count; ++i)
         {
             var sessionKind = TraceSessionKindForApi(raw[i].Api);
-            if (sessionKind == TraceSessionKind.None && ownSessions[i] >= 0)
+            // Ordinary non-root rows inherit their API parent's session in
+            // BuildTraceLogRow. Assigning an HDC-derived kind here as well
+            // would recolor one API branch with several session backgrounds.
+            // Root rows still need their selected native session context.
+            if (sessionKind == TraceSessionKind.None && parents[i] < 0 && ownSessions[i] >= 0)
                 sessionKind = sessions[ownSessions[i]].Kind;
             var isUnmatchedCloser = closers[i] && openerForCloser[i] < 0;
             var isUnclosed = openers[i] && ownSessions[i] >= 0 &&
@@ -1444,6 +1578,7 @@ public sealed partial class MainWindow : Window
             thread.Header = F("Trace_ThreadHeaderFormat", thread.ThreadId);
             foreach (var row in thread.Rows)
                 row.AnomalyText = TraceAnomalyText(row.Node);
+            UpdateTraceContentWidth(thread);
         }
     }
 
@@ -1474,6 +1609,7 @@ public sealed partial class MainWindow : Window
             thread.RootRows.Add(row);
         }
         RenumberTraceRows(thread);
+        UpdateTraceContentWidth(thread);
     }
 
     private TraceLogRowViewModel BuildTraceLogRow(
@@ -1765,12 +1901,56 @@ public sealed partial class MainWindow : Window
         CancelTraceLogAnimation(tree);
         if (!_traceLogAnimating.Contains(tree))
             _traceLogTreeVersions.Remove(tree);
+        foreach (var pair in _traceLogScrollOwners.Where(pair => ReferenceEquals(pair.Value, tree)).ToList())
+        {
+            pair.Key.ViewChanged -= TraceLogScroll_ViewChanged;
+            _traceLogScrollOwners.Remove(pair.Key);
+        }
+    }
+
+    private void EnsureTraceLogScrollSync(TreeView tree)
+    {
+        var scroll = FindDescendant<ScrollViewer>(tree);
+        if (scroll is null)
+            return;
+        if (_traceLogScrollOwners.TryGetValue(scroll, out var oldTree) &&
+            !ReferenceEquals(oldTree, tree))
+        {
+            scroll.ViewChanged -= TraceLogScroll_ViewChanged;
+            _traceLogScrollOwners.Remove(scroll);
+        }
+        if (!_traceLogScrollOwners.ContainsKey(scroll))
+        {
+            _traceLogScrollOwners.Add(scroll, tree);
+            scroll.ViewChanged += TraceLogScroll_ViewChanged;
+        }
+        SyncTraceLogHeaderScroll(tree, scroll);
+    }
+
+    private void SyncTraceLogHeaderScroll(TreeView tree, ScrollViewer? scroll = null)
+    {
+        scroll ??= FindDescendant<ScrollViewer>(tree);
+        var header = FindTraceLogHeaderScroll(tree);
+        if (scroll is null || header is null)
+            return;
+        header.UpdateLayout();
+        var horizontalOffset = Math.Max(0, scroll.HorizontalOffset);
+        if (Math.Abs(header.HorizontalOffset - horizontalOffset) > 0.5)
+            header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
+    }
+
+    private void TraceLogScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is ScrollViewer scroll &&
+            _traceLogScrollOwners.TryGetValue(scroll, out var tree))
+            SyncTraceLogHeaderScroll(tree, scroll);
     }
 
     private void RebuildTraceTree(TreeView tree, TraceThreadLogViewModel thread)
     {
         var scroll = FindDescendant<ScrollViewer>(tree);
         var oldOffset = scroll?.VerticalOffset ?? 0;
+        var oldHorizontalOffset = scroll?.HorizontalOffset ?? 0;
         _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
         CancelTraceLogAnimation(tree);
         foreach (var row in thread.Rows)
@@ -1785,8 +1965,10 @@ public sealed partial class MainWindow : Window
             foreach (var row in thread.RootRows)
                 tree.RootNodes.Add(BuildTraceNativeNode(row));
             tree.UpdateLayout();
-            if (scroll is not null && Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5)
-                scroll.ChangeView(null, oldOffset, null, disableAnimation: true);
+            if (scroll is not null &&
+                (Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5 ||
+                 Math.Abs(scroll.HorizontalOffset - oldHorizontalOffset) > 0.5))
+                scroll.ChangeView(oldHorizontalOffset, oldOffset, null, disableAnimation: true);
         }
         finally
         {
@@ -1794,6 +1976,7 @@ public sealed partial class MainWindow : Window
             if (!_traceLogAnimating.Contains(tree))
                 _traceLogTreeVersions.Remove(tree);
         }
+        EnsureTraceLogScrollSync(tree);
     }
 
     private static TreeViewNode BuildTraceNativeNode(TraceLogRowViewModel row)
@@ -1818,6 +2001,9 @@ public sealed partial class MainWindow : Window
             _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
             CancelTraceLogAnimation(tree);
         }
+        foreach (var scroll in _traceLogScrollOwners.Keys.ToList())
+            scroll.ViewChanged -= TraceLogScroll_ViewChanged;
+        _traceLogScrollOwners.Clear();
         TraceThreads.Clear();
         UpdateTraceUiState();
     }
@@ -2095,17 +2281,20 @@ public sealed partial class MainWindow : Window
     {
         if (scroll is null)
             return;
+        var horizontalBefore = scroll.HorizontalOffset;
         scroll.UpdateLayout();
         if (anchorAfter is not null && anchorYBefore is double beforeY &&
             TraceLogContentOffset(anchorAfter, scroll) is double afterY)
         {
             var target = offsetBefore + afterY - beforeY;
-            if (Math.Abs(scroll.VerticalOffset - target) > 0.5)
-                scroll.ChangeView(null, target, null, disableAnimation: true);
+            if (Math.Abs(scroll.VerticalOffset - target) > 0.5 ||
+                Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
+                scroll.ChangeView(horizontalBefore, target, null, disableAnimation: true);
             return;
         }
-        if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5)
-            scroll.ChangeView(null, offsetBefore, null, disableAnimation: true);
+        if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5 ||
+            Math.Abs(scroll.HorizontalOffset - horizontalBefore) > 0.5)
+            scroll.ChangeView(horizontalBefore, offsetBefore, null, disableAnimation: true);
     }
 
     private void TraceLogTree_Expanding(TreeView sender, TreeViewExpandingEventArgs args)

@@ -113,6 +113,12 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     internal TraceLogTimeAnchor TimeAnchor { get; set; } = null!;
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
+    private double _contentWidth = 720;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
+    }
     public int Level { get; set; }
     // One guide column per API-tree level; the expander has its own slot.
     // 24 px makes deep API nesting visible without changing the header columns.
@@ -241,6 +247,12 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
     public List<TraceLogNode> Roots { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> RootRows { get; } = [];
     public ObservableCollection<TraceLogRowViewModel> Rows { get; } = [];
+    private double _contentWidth = 720;
+    public double ContentWidth
+    {
+        get => _contentWidth;
+        set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
