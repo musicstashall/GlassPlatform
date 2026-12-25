@@ -750,6 +750,42 @@ assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
 assert "list.RemoveAt(index);" in main_cs
 assert "for (var i = list.Count - 1; i >= index; --i)" not in main_cs
 assert "Match native PopSession" in main_cs
+# Nested sessions use detour depth, never SessionId grouping or a raw-order
+# rewrite. Both native producers use post-order records and exact-depth-first
+# pairing with an unambiguous single-candidate fallback.
+assert "CurrentTraceCallDepth" in _probe_src
+assert "DWORD callDepth = 0;" in _probe_src
+assert "PopSession(HDC hdc, SessionKind kind, DWORD callDepth)" in _probe_src
+assert "g_stack[i].callDepth == callDepth" in _probe_src
+assert "PopSession(lpPaint->hdc, SessionKind::Paint, CurrentTraceCallDepth())" in _probe_src
+assert "PendingOwnerScope pendingOwner(hWnd);" in _probe_src
+assert "PopDc(HDC hdc, DcKind kind, DWORD callDepth)" in _paint_trace_src
+assert _paint_trace_src.count("DeferredRecordForDc deferredRecord(") == 19
+assert "RecordForDc(apiId_, hdc_, details_);" in _paint_trace_src
+assert "Record(apiId, hwnd, d, hdc);" in _paint_trace_src
+assert "PendingOwnerScope pendingOwner(hwnd);" in _paint_trace_src
+assert "kGlassPatchTraceDepthFlag" in _paint_trace_src
+_end_paint_hook = _paint_trace_src[_paint_trace_src.index("BOOL WINAPI MyEndPaint"):_paint_trace_src.index("HDC WINAPI MyGetDC")]
+assert _end_paint_hook.index("g_origEndPaint") < _end_paint_hook.index("PopDc") < _end_paint_hook.index("Record(GlassPatchTraceEndPaint")
+_release_dc_hook = _paint_trace_src[_paint_trace_src.index("int WINAPI MyReleaseDC"):_paint_trace_src.index("HDC WINAPI MyCreateCompatibleDC")]
+assert _release_dc_hook.index("g_origReleaseDC") < _release_dc_hook.index("PopDc") < _release_dc_hook.index("Record(GlassPatchTraceReleaseDC")
+assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>" in main_cs
+assert "candidate.CallDepth == callDepth" in main_cs
+assert "candidate.CallDepth == entry.CallDepth" in main_cs
+_session_projection = main_cs[main_cs.index("private List<TraceThreadLogViewModel> BuildTraceLogProjection"):]
+_session_projection = _session_projection[:_session_projection.index("private async Task RefreshTraceLog")]
+assert "entry.SessionId" not in _session_projection
+assert "OrderBy(entry => entry.Tick64" not in _session_projection
+assert "OrderBy(e => e.Tick64" not in _session_projection
+# Selected API rows get an additional WindowTreeView-style border. The
+# stripe/session rectangles remain independent visual layers.
+assert "WindowNode.SelectedHighlightBrush" in main_cs
+assert "WindowNode.NoHighlightBrush" in main_cs
+assert "TraceThreadTabView_SelectionChanged" in main_cs
+assert "public Brush HighlightBrush" in trace_client
+assert "Row.HighlightBrush, Mode=OneWay" in xaml
+assert 'BorderThickness="3" CornerRadius="6"' in xaml
+assert 'Background="Transparent" IsHitTestVisible="False"' in xaml
 assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
 assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
 assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics

@@ -119,50 +119,161 @@ namespace GlassCore::ApiProbe
 
         enum class SessionKind : DWORD { Paint, GetDC, CompatDC };
 
+        DWORD CurrentTraceCallDepth() noexcept
+        {
+            return g_traceCallDepth > 0 ? g_traceCallDepth - 1 : 0;
+        }
+
         struct SessionEntry
         {
             SessionKind kind = SessionKind::Paint;
             HDC hdc = nullptr;
             HWND hwnd = nullptr;
+            DWORD callDepth = 0;
         };
         thread_local SessionEntry g_stack[64] = {};
         thread_local int g_stackCount = 0;
 
+        // The returned HDC is not available until the original BeginPaint or
+        // GetDC returns. Retain its HWND while nested detours execute so their
+        // records are not dropped before PushSession.
+        thread_local HWND g_pendingOwners[64] = {};
+        thread_local int g_pendingOwnerCount = 0;
+
+        struct PendingOwnerScope
+        {
+            explicit PendingOwnerScope(HWND hwnd) noexcept
+            {
+                if (hwnd && g_pendingOwnerCount < 64)
+                {
+                    g_pendingOwners[g_pendingOwnerCount++] = hwnd;
+                    pushed = true;
+                }
+            }
+            ~PendingOwnerScope() noexcept
+            {
+                if (pushed)
+                    --g_pendingOwnerCount;
+            }
+            PendingOwnerScope(const PendingOwnerScope&) = delete;
+            PendingOwnerScope& operator=(const PendingOwnerScope&) = delete;
+            bool pushed = false;
+        };
+
+        HWND PendingOwner() noexcept
+        {
+            return g_pendingOwnerCount > 0 ? g_pendingOwners[g_pendingOwnerCount - 1] : nullptr;
+        }
+
+        void RemoveSessionAt(int index) noexcept
+        {
+            for (int j = index + 1; j < g_stackCount; ++j)
+                g_stack[j - 1] = g_stack[j];
+            --g_stackCount;
+        }
+
+        int TopSessionIndex() noexcept
+        {
+            int matched = -1;
+            for (int i = g_stackCount - 1; i >= 0; --i)
+            {
+                if (matched < 0 || g_stack[i].callDepth > g_stack[matched].callDepth)
+                    matched = i;
+            }
+            return matched;
+        }
+
+        int SessionIndexForDc(HDC hdc) noexcept
+        {
+            int matched = -1;
+            for (int i = g_stackCount - 1; i >= 0; --i)
+            {
+                if (g_stack[i].hdc == hdc &&
+                    (matched < 0 || g_stack[i].callDepth > g_stack[matched].callDepth))
+                    matched = i;
+            }
+            return matched;
+        }
+
         void PushSession(SessionKind kind, HDC hdc, HWND hwnd) noexcept
         {
-            if (!hdc || !hwnd || g_stackCount >= 64)
+            if (!hdc || !hwnd)
                 return;
-            g_stack[g_stackCount++] = { kind, hdc, hwnd };
+            const DWORD callDepth = CurrentTraceCallDepth();
+            // A nested opener has a greater depth. Equal depth with the same
+            // HDC/kind is stale reuse and must not hide the new session.
+            for (int i = g_stackCount - 1; i >= 0; --i)
+            {
+                if (g_stack[i].hdc == hdc && g_stack[i].kind == kind &&
+                    g_stack[i].callDepth == callDepth)
+                {
+                    RemoveSessionAt(i);
+                    break;
+                }
+            }
+            if (g_stackCount >= 64)
+                return;
+            g_stack[g_stackCount++] = { kind, hdc, hwnd, callDepth };
             ++g_sessionSeq;
         }
 
-        void PopSession(HDC hdc) noexcept
+        void PopSession(HDC hdc, SessionKind kind, DWORD callDepth) noexcept
         {
+            // Openers are recorded after the original returns, so raw
+            // insertion order is not invocation order. Prefer the opener at
+            // the closer's own depth; if there is only one candidate, it is
+            // unambiguous even across detour depths. With multiple candidates
+            // and no exact depth, leave the session active as an anomaly.
+            int matched = -1;
+            int matchingCount = 0;
             for (int i = g_stackCount - 1; i >= 0; --i)
             {
-                if (g_stack[i].hdc == hdc)
+                if (g_stack[i].hdc != hdc || g_stack[i].kind != kind)
+                    continue;
+                ++matchingCount;
+                if (g_stack[i].callDepth == callDepth)
                 {
-                    for (int j = i + 1; j < g_stackCount; ++j)
-                        g_stack[j - 1] = g_stack[j];
-                    --g_stackCount;
-                    return;
+                    matched = i;
+                    break;
                 }
             }
+            if (matched < 0 && matchingCount == 1)
+            {
+                for (int i = g_stackCount - 1; i >= 0; --i)
+                {
+                    if (g_stack[i].hdc == hdc && g_stack[i].kind == kind)
+                    {
+                        matched = i;
+                        break;
+                    }
+                }
+            }
+            if (matched >= 0)
+                RemoveSessionAt(matched);
         }
 
         HWND HwndForDc(HDC hdc) noexcept
         {
-            for (int i = g_stackCount - 1; i >= 0; --i)
-            {
-                if (g_stack[i].hdc == hdc)
-                    return g_stack[i].hwnd;
-            }
-            return nullptr;
+            const int index = SessionIndexForDc(hdc);
+            return index >= 0 ? g_stack[index].hwnd : nullptr;
         }
 
         HWND TopSessionHwnd() noexcept
         {
-            return g_stackCount > 0 ? g_stack[g_stackCount - 1].hwnd : nullptr;
+            const int index = TopSessionIndex();
+            return index >= 0 ? g_stack[index].hwnd : nullptr;
+        }
+
+        HWND OwnerForDc(HDC hdc) noexcept
+        {
+            HWND hwnd = HwndForDc(hdc);
+            if (!hwnd)
+                hwnd = WindowFromDC(hdc);
+            if (!hwnd)
+                hwnd = PendingOwner();
+            if (!hwnd)
+                hwnd = TopSessionHwnd();
+            return hwnd;
         }
 
         // DC самой внешней открытой сессии (BeginPaint/GetDC): вызовы без
@@ -171,12 +282,19 @@ namespace GlassCore::ApiProbe
         // студия отнесла бы их к последней открытой (совместимой) сессии.
         HDC BaseSessionDc() noexcept
         {
-            return g_stackCount > 0 ? g_stack[0].hdc : nullptr;
+            int matched = -1;
+            for (int i = 0; i < g_stackCount; ++i)
+            {
+                if (matched < 0 || g_stack[i].callDepth < g_stack[matched].callDepth)
+                    matched = i;
+            }
+            return matched >= 0 ? g_stack[matched].hdc : nullptr;
         }
 
         HDC TopSessionDc() noexcept
         {
-            return g_stackCount > 0 ? g_stack[g_stackCount - 1].hdc : nullptr;
+            const int index = TopSessionIndex();
+            return index >= 0 ? g_stack[index].hdc : nullptr;
         }
 
         [[nodiscard]] bool RecordingNow() noexcept
@@ -299,10 +417,11 @@ namespace GlassCore::ApiProbe
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC); bit3 —
             // присутствует глубина; bits 4..27 — номер сессии; bits 28..31 —
             // глубина детура. Глубина локальна для потока и не меняет layout.
-            const DWORD callDepth = g_traceCallDepth > 0 ? g_traceCallDepth - 1 : 0;
+            const DWORD callDepth = CurrentTraceCallDepth();
+            const int topSession = TopSessionIndex();
             entry.reserved1 = (GlassGetWindowKind(hwnd) != GlassControlKind::None ? 1u : 0u) |
-                              (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::GetDC ? 2u : 0u) |
-                              (g_stackCount > 0 && g_stack[g_stackCount - 1].kind == SessionKind::CompatDC ? 4u : 0u) |
+                              (topSession >= 0 && g_stack[topSession].kind == SessionKind::GetDC ? 2u : 0u) |
+                              (topSession >= 0 && g_stack[topSession].kind == SessionKind::CompatDC ? 4u : 0u) |
                               kGlassPatchTraceDepthFlag |
                               ((g_sessionSeq & 0x00FFFFFFu) << 4) |
                               ((callDepth & kGlassPatchTraceDepthMask) << kGlassPatchTraceDepthShift);
@@ -320,14 +439,10 @@ namespace GlassCore::ApiProbe
         {
             if (!RecordingNow())
                 return;
-            HWND hwnd = HwndForDc(hdc);
-            if (!hwnd)
-                hwnd = WindowFromDC(hdc);
-            // Memory DC не имеет WindowFromDC. Как и в старом Probe, используем
-            // владелицу текущей сессии, иначе FillRect/BitBlt/text-out на
-            // совместимом DC молча терялись из кольца.
-            if (!hwnd)
-                hwnd = TopSessionHwnd();
+            const HWND hwnd = OwnerForDc(hdc);
+            // Memory DC не имеет WindowFromDC. OwnerForDc также использует
+            // pending BeginPaint/GetDC owner, иначе nested вызовы до возврата
+            // оригинала молча терялись из кольца.
             if (hwnd)
                 Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc, returnValue);
             else
@@ -455,6 +570,7 @@ namespace GlassCore::ApiProbe
         HDC WINAPI Probe_BeginPaint(HWND hWnd, LPPAINTSTRUCT lpPaint)
         {
             DetourGuard _detourGuard;
+            PendingOwnerScope pendingOwner(hWnd);
             HDC hdc = g_origBeginPaint(hWnd, lpPaint);
             if (hdc)
             {
@@ -472,7 +588,7 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             BOOL r = g_origEndPaint(hWnd, lpPaint);
             if (lpPaint && lpPaint->hdc)
-                PopSession(lpPaint->hdc);
+                PopSession(lpPaint->hdc, SessionKind::Paint, CurrentTraceCallDepth());
             Record(GlassPatchTraceEndPaint, hWnd, nullptr, 0, 0, 0, _ReturnAddress(),
                    lpPaint ? lpPaint->hdc : nullptr, ReturnValueOf(r));
             return r;
@@ -481,6 +597,7 @@ namespace GlassCore::ApiProbe
         HDC WINAPI Probe_GetDC(HWND hWnd)
         {
             DetourGuard _detourGuard;
+            PendingOwnerScope pendingOwner(hWnd);
             HDC hdc = g_origGetDC(hWnd);
             if (hdc)
             {
@@ -496,6 +613,7 @@ namespace GlassCore::ApiProbe
         HDC WINAPI Probe_GetDCEx(HWND hWnd, HRGN hrgnClip, DWORD flags)
         {
             DetourGuard _detourGuard;
+            PendingOwnerScope pendingOwner(hWnd);
             HDC hdc = g_origGetDCEx(hWnd, hrgnClip, flags);
             if (hdc)
             {
@@ -512,7 +630,7 @@ namespace GlassCore::ApiProbe
         {
             DetourGuard _detourGuard;
             int r = g_origReleaseDC(hWnd, hDC);
-            PopSession(hDC);
+            PopSession(hDC, SessionKind::GetDC, CurrentTraceCallDepth());
             Record(GlassPatchTraceReleaseDC, hWnd, nullptr, 0, 0, 0, _ReturnAddress(), hDC, ReturnValueOf(r));
             return r;
         }
@@ -523,9 +641,7 @@ namespace GlassCore::ApiProbe
             HDC out = g_origCreateCompatibleDC(hdc);
             if (out)
             {
-                HWND host = TopSessionHwnd();
-                if (!host && hdc)
-                    host = WindowFromDC(hdc);
+                const HWND host = OwnerForDc(hdc);
                 if (host)
                     PushSession(SessionKind::CompatDC, out, host);
                 Record(GlassPatchTraceCreateCompatibleDC, host, nullptr, 0, 0, 0, _ReturnAddress(), out,
@@ -539,11 +655,9 @@ namespace GlassCore::ApiProbe
             DetourGuard _detourGuard;
             // Окно — до вызова оригинала: после DeleteDC WindowFromDC
             // вернёт NULL, а PopSession уже уберёт сессию из стека.
-            HWND host = HwndForDc(hDC);
-            if (!host)
-                host = TopSessionHwnd();
+            const HWND host = OwnerForDc(hDC);
             BOOL r = g_origDeleteDC(hDC);
-            PopSession(hDC);
+            PopSession(hDC, SessionKind::CompatDC, CurrentTraceCallDepth());
             // Закрыватель совместимого DC: без записи сессия CompatDC
             // в логе осталась бы без конца.
             if (host)

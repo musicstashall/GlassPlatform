@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Portable model checks for nested trace sessions.
+
+This mirrors both native post-order session stacks and the managed
+session/API-parent pass, including exact-depth and unambiguous fallbacks.
+It is not a Windows C#/WinUI runtime test.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Entry:
+    api: str
+    hdc: int
+    depth: int | None = 0
+    thread: int = 1
+
+
+@dataclass
+class Session:
+    id: int
+    opener: int
+    thread: int
+    hdc: int
+    kind: str
+    parent: Session | None = None
+    closer: int = -1
+    depth: int = 0
+    has_depth: bool = True
+
+
+@dataclass
+class Projection:
+    parents: list[int]
+    sessions: list[Session]
+    opener_for_closer: list[int]
+    own_sessions: list[int]
+    openers: list[bool]
+    closers: list[bool]
+
+    @property
+    def pairs(self) -> dict[int, int]:
+        return {session.opener: session.closer for session in self.sessions}
+
+    @property
+    def unmatched(self) -> set[int]:
+        return {i for i, closer in enumerate(self.closers)
+                if closer and self.opener_for_closer[i] < 0}
+
+    @property
+    def unclosed(self) -> set[int]:
+        return {i for i, opener in enumerate(self.openers)
+                if opener and self.own_sessions[i] >= 0
+                and self.sessions[self.own_sessions[i]].closer < 0}
+
+
+OPENERS = {
+    "user32!BeginPaint": "Paint",
+    "user32!GetDC": "GetDc",
+    "user32!GetDCEx": "GetDc",
+    "gdi32!CreateCompatibleDC": "CompatDc",
+}
+CLOSERS = {
+    "user32!EndPaint": "Paint",
+    "user32!ReleaseDC": "GetDc",
+    "gdi32!DeleteDC": "CompatDc",
+}
+
+
+def kind(api: str) -> str:
+    return OPENERS.get(api) or CLOSERS.get(api) or "None"
+
+
+def project(entries: list[Entry]) -> Projection:
+    """Mirror the managed session pass and post-order API parent pass."""
+    count = len(entries)
+    contexts = [-1] * count
+    own_sessions = [-1] * count
+    openers = [False] * count
+    closers = [False] * count
+    opener_for_closer = [-1] * count
+    sessions: list[Session] = []
+    by_dc: dict[tuple[int, int, str], list[Session]] = {}
+    by_thread: dict[int, list[Session]] = {}
+
+    def active_list(thread: int) -> list[Session]:
+        return by_thread.setdefault(thread, [])
+
+    def remove(session: Session) -> None:
+        key = (session.thread, session.hdc, session.kind)
+        key_sessions = by_dc.get(key)
+        if key_sessions is not None:
+            if session in key_sessions:
+                key_sessions.remove(session)
+            if not key_sessions:
+                by_dc.pop(key, None)
+        thread_sessions = by_thread.get(session.thread)
+        if thread_sessions is not None and session in thread_sessions:
+            # Match native PopSession: remove only this entry.
+            thread_sessions.remove(session)
+
+    for i, entry in enumerate(entries):
+        thread_sessions = active_list(entry.thread)
+        entry_kind = kind(entry.api)
+        if entry.api in OPENERS and entry.hdc:
+            key = (entry.thread, entry.hdc, entry_kind)
+            has_depth = entry.depth is not None
+            depth = entry.depth or 0
+            existing = by_dc.get(key, [])
+            # Different depths denote nesting. Missing depth retains the
+            # legacy stale-opener eviction behavior.
+            stale = next((candidate for candidate in reversed(existing)
+                          if not has_depth or not candidate.has_depth
+                          or candidate.depth == depth), None)
+            if stale is not None:
+                remove(stale)
+            parent = thread_sessions[-1] if thread_sessions else None
+            session = Session(
+                id=len(sessions), opener=i, thread=entry.thread, hdc=entry.hdc,
+                kind=entry_kind, parent=parent, depth=depth, has_depth=has_depth)
+            sessions.append(session)
+            by_dc.setdefault(key, []).append(session)
+            thread_sessions.append(session)
+            openers[i] = True
+            own_sessions[i] = session.id
+            contexts[i] = parent.id if parent is not None else -1
+        elif entry.api in CLOSERS:
+            closers[i] = True
+            key = (entry.thread, entry.hdc, entry_kind)
+            candidates = by_dc.get(key, [])
+            matched = None
+            if entry.hdc and candidates:
+                # Exact closer depth is the nested-session identity. A single
+                # depth-aware candidate is safe across detour depths; several
+                # candidates without an exact match remain ambiguous.
+                if entry.depth is not None:
+                    matched = next((candidate for candidate in reversed(candidates)
+                                    if candidate.has_depth and candidate.depth == entry.depth), None)
+                if matched is None and len(candidates) == 1 and candidates[0].has_depth:
+                    matched = candidates[0]
+                # Legacy records without depth retain last insertion.
+                if matched is None and (entry.depth is None or
+                                        all(not candidate.has_depth for candidate in candidates)):
+                    matched = candidates[-1]
+            if matched is not None:
+                opener_for_closer[i] = matched.opener
+                matched.closer = i
+                own_sessions[i] = matched.id
+                contexts[i] = matched.parent.id if matched.parent is not None else -1
+                remove(matched)
+        else:
+            session = None
+            if entry.hdc:
+                for candidate in reversed(thread_sessions):
+                    if candidate.hdc != entry.hdc:
+                        continue
+                    if session is None:
+                        session = candidate
+                    if (entry.depth is not None and candidate.has_depth
+                            and candidate.depth == entry.depth):
+                        session = candidate
+                        break
+            elif thread_sessions:
+                session = thread_sessions[-1]
+            if session is None and entry.hdc and thread_sessions:
+                session = thread_sessions[0]
+            if session is not None:
+                own_sessions[i] = session.id
+                contexts[i] = session.id
+
+    # ApiProbe records nested calls in post-order. Reconstruct the API parent
+    # independently per thread before applying the session context checks.
+    api_parents = [-1] * count
+    stacks: dict[int, list[int]] = {}
+    for i in range(count - 1, -1, -1):
+        entry = entries[i]
+        if entry.depth is None:
+            continue
+        stack = stacks.setdefault(entry.thread, [])
+        depth = max(0, entry.depth)
+        while stack and max(0, entries[stack[-1]].depth or 0) >= depth:
+            stack.pop()
+        if depth > 0 and stack:
+            api_parents[i] = stack[-1]
+        stack.append(i)
+
+    parents = [-2] * count
+
+    def creates_cycle(node: int, parent: int) -> bool:
+        if parent < 0:
+            return False
+        seen: set[int] = set()
+        current = parent
+        while current >= 0:
+            if current == node or current in seen:
+                return True
+            seen.add(current)
+            next_parent = parents[current]
+            current = -1 if next_parent == -2 else next_parent
+        return False
+
+    for i in range(count):
+        parent = -1
+        if closers[i] and opener_for_closer[i] >= 0:
+            parent = opener_for_closer[i]
+        elif closers[i]:
+            parent = -1
+        else:
+            candidate = api_parents[i]
+            context = contexts[i]
+            matched_closer = (sessions[own_sessions[i]].closer
+                              if openers[i] and own_sessions[i] >= 0 else -1)
+            if (candidate >= 0 and candidate != matched_closer
+                    and entries[candidate].thread == entries[i].thread
+                    and (entries[i].depth is not None or context < 0
+                         or contexts[candidate] == context)):
+                parent = candidate
+            elif own_sessions[i] >= 0:
+                if openers[i] and contexts[i] >= 0:
+                    parent = sessions[contexts[i]].opener
+                elif not openers[i]:
+                    parent = sessions[own_sessions[i]].opener
+        if parent == i or creates_cycle(i, parent):
+            parent = -1
+            if closers[i] and opener_for_closer[i] >= 0:
+                parent = parents[opener_for_closer[i]]
+            elif own_sessions[i] >= 0:
+                if openers[i] and contexts[i] >= 0:
+                    parent = sessions[contexts[i]].opener
+                elif not openers[i] and not closers[i]:
+                    parent = sessions[own_sessions[i]].opener
+            if parent == i or parent == -2 or creates_cycle(i, parent):
+                parent = -1
+        parents[i] = parent
+
+    return Projection(parents, sessions, opener_for_closer,
+                      own_sessions, openers, closers)
+
+
+@dataclass
+class NativeSession:
+    opener: int
+    thread: int
+    hdc: int
+    kind: str
+    depth: int
+
+
+def native_pairs(entries: list[Entry]) -> tuple[dict[int, int], list[NativeSession]]:
+    """Mirror both native post-order session stacks, independently per thread."""
+    stacks: dict[int, list[NativeSession]] = {}
+    pairs: dict[int, int] = {}
+    for i, entry in enumerate(entries):
+        entry_kind = kind(entry.api)
+        stack = stacks.setdefault(entry.thread, [])
+        if entry.api in OPENERS and entry.hdc:
+            depth = entry.depth or 0
+            # Equal depth/HDC/kind is stale reuse, not a nested opener.
+            for index in range(len(stack) - 1, -1, -1):
+                candidate = stack[index]
+                if (candidate.hdc == entry.hdc and candidate.kind == entry_kind
+                        and candidate.depth == depth):
+                    stack.pop(index)
+                    break
+            stack.append(NativeSession(i, entry.thread, entry.hdc, entry_kind, depth))
+        elif entry.api in CLOSERS and entry.hdc:
+            candidates = [(index, candidate) for index, candidate in enumerate(stack)
+                          if candidate.hdc == entry.hdc and candidate.kind == entry_kind]
+            matched = next(((index, candidate) for index, candidate in reversed(candidates)
+                            if candidate.depth == (entry.depth or 0)), None)
+            if matched is None and len(candidates) == 1:
+                matched = candidates[0]
+            if matched is not None:
+                index, session = matched
+                pairs[session.opener] = i
+                stack.pop(index)
+    return pairs, [session for stack in stacks.values() for session in stack]
+
+
+def check_valid(name: str, entries: list[Entry], expected: dict[int, int],
+                expected_parents: dict[int, int] | None = None) -> None:
+    managed = project(entries)
+    assert managed.pairs == expected, (name, managed.pairs, expected)
+    assert not managed.unmatched, (name, managed.unmatched)
+    assert not managed.unclosed, (name, managed.unclosed)
+    native, remaining = native_pairs(entries)
+    assert native == expected, (name, native, expected)
+    assert not remaining, (name, remaining)
+    for node, parent in (expected_parents or {}).items():
+        assert managed.parents[node] == parent, (name, node, managed.parents[node], parent)
+
+
+def main() -> None:
+    paint = "user32!BeginPaint"
+    end_paint = "user32!EndPaint"
+    fill = "gdi32!FillRect"
+    ext_text = "gdi32!ExtTextOutW"
+    compat = "gdi32!CreateCompatibleDC"
+    delete = "gdi32!DeleteDC"
+    a, b = 0xA, 0xB
+
+    check_valid("normal paint pair", [Entry(paint, a), Entry(fill, a), Entry(end_paint, a)],
+                {0: 2}, {0: -1, 2: 0})
+    check_valid(
+        "nested paint with different HDC",
+        [Entry(paint, b, 1), Entry(paint, a, 0), Entry(fill, b, 1),
+         Entry(end_paint, b, 1), Entry(fill, a, 0), Entry(end_paint, a, 0)],
+        {0: 3, 1: 5}, {0: 1, 1: -1, 3: 0, 5: 1})
+    check_valid(
+        "nested paint with same HDC",
+        [Entry(paint, a, 1), Entry(paint, a, 0), Entry(fill, a, 1),
+         Entry(end_paint, a, 1), Entry(fill, a, 0), Entry(end_paint, a, 0)],
+        {0: 3, 1: 5}, {0: 1, 1: -1, 3: 0, 5: 1})
+    check_valid(
+        "nested paint closers after outer opener",
+        [Entry(paint, a, 1), Entry(paint, a, 0), Entry(end_paint, a, 1),
+         Entry(end_paint, a, 0)],
+        {0: 2, 1: 3}, {0: 1, 1: -1, 2: 0, 3: 1})
+    check_valid(
+        "inner paint closes before outer opener",
+        [Entry(paint, a, 1), Entry(end_paint, a, 1),
+         Entry(paint, a, 0), Entry(end_paint, a, 0)],
+        {0: 1, 2: 3}, {0: 2, 2: -1, 1: 0, 3: 2})
+    check_valid(
+        "outer paint close preserves compat session",
+        [Entry(paint, a), Entry(compat, a), Entry(end_paint, a), Entry(delete, a)],
+        {0: 2, 1: 3}, {0: -1, 2: 0, 1: 0, 3: 1})
+    # PaintTrace now defers ordinary records until after the original call.
+    # These are the actual post-order records for ExtTextOutW -> FillRect ->
+    # BeginPaint, including calls made while original BeginPaint executes.
+    check_valid(
+        "calls inside original BeginPaint",
+        [Entry(ext_text, a, 2), Entry(fill, a, 1), Entry(paint, a, 0),
+         Entry(end_paint, a, 0)],
+        {2: 3}, {0: 1, 1: 2, 2: -1, 3: 2})
+    # The outer closer can complete before the inner closer. Exact closer
+    # depth must not turn the outer EndPaint into the inner session's pair.
+    check_valid(
+        "nested same HDC with cross closers",
+        [Entry(paint, a, 1), Entry(paint, a, 0),
+         Entry(end_paint, a, 0), Entry(end_paint, a, 1)],
+        {0: 3, 1: 2}, {0: 1, 1: -1, 2: 1, 3: 0})
+    # A single active opener is unambiguous even if the closer has another
+    # detour depth; multiple candidates without an exact depth are anomalies.
+    check_valid("unique cross-depth pair", [Entry(paint, a, 1), Entry(end_paint, a, 0)],
+                {0: 1}, {0: -1, 1: 0})
+    # Existing Paint/CompatDC sessions must not capture a child of the new
+    # BeginPaint merely because that child has an unknown HDC before the
+    # opener is recorded. The depth-derived API parent wins for new records.
+    existing_sessions = project([
+        Entry(paint, a, 0), Entry(compat, 0xB, 0), Entry(fill, 0xC, 1),
+        Entry(paint, 0xC, 0), Entry(end_paint, 0xC, 0),
+        Entry(delete, 0xB, 0), Entry(end_paint, a, 0)])
+    assert existing_sessions.pairs == {0: 6, 1: 5, 3: 4}
+    assert existing_sessions.parents[2] == 3, existing_sessions.parents
+    # A depth-2 child can use the base HDC while its API parent uses the
+    # CompatDC HDC. Session context must not override the real API parent.
+    cross_hdc = project([
+        Entry(paint, a, 0), Entry(compat, 0xB, 0), Entry("user32!GetStockObject", a, 2),
+        Entry("user32!DrawTextExW", 0xB, 1), Entry("uxtheme!DrawThemeText", 0xB, 0),
+        Entry(end_paint, a, 0), Entry(delete, 0xB, 0)])
+    assert cross_hdc.pairs == {0: 5, 1: 6}
+    assert cross_hdc.parents[2] == 3, cross_hdc.parents
+    ambiguous = project([Entry(paint, a, 1), Entry(paint, a, 0), Entry(end_paint, a, 2)])
+    assert ambiguous.unmatched == {2} and ambiguous.unclosed == {0, 1}
+    assert native_pairs([Entry(paint, a, 1), Entry(paint, a, 0), Entry(end_paint, a, 2)])[0] == {}
+
+    unmatched = project([Entry(end_paint, a)])
+    assert unmatched.unmatched == {0} and not unmatched.unclosed
+    assert native_pairs([Entry(end_paint, a)])[0] == {}
+    wrong_kind = project([Entry(paint, a, 0), Entry(delete, a, 0)])
+    assert wrong_kind.unmatched == {1} and wrong_kind.unclosed == {0}
+    assert native_pairs([Entry(paint, a, 0), Entry(delete, a, 0)])[0] == {}
+
+    unclosed = project([Entry(paint, a)])
+    assert unclosed.unclosed == {0} and not unclosed.unmatched
+    assert unclosed.pairs == {0: -1}
+    assert len(native_pairs([Entry(paint, a)])[1]) == 1
+
+    # Legacy records without depth keep stale-opener eviction, rather than
+    # being interpreted as nested sessions solely because their HDC matches.
+    legacy = project([Entry(paint, a, None), Entry(paint, a, None), Entry(end_paint, a, None)])
+    assert legacy.pairs == {0: -1, 1: 2}
+    assert legacy.unclosed == {0} and not legacy.unmatched
+
+    print("PASS: nested BeginPaint native/managed pairing, API hierarchy, "
+          "closer/unclosed and legacy regression model")
+
+
+if __name__ == "__main__":
+    main()

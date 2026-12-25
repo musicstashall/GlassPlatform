@@ -508,6 +508,7 @@
                         <TextBlock x:Name="LogTitleText" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,6" />
                         <TabView x:Name="TraceThreadTabView" Grid.Row="1"
                                  IsAddTabButtonVisible="False"
+                                 SelectionChanged="TraceThreadTabView_SelectionChanged"
                                  TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
                             <TabView.TabItemTemplate>
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
@@ -703,6 +704,11 @@
                                                                 </Grid>
                                                             </Grid>
                                                         </Grid>
+                                                        <!-- Selected-row border is an overlay, not a replacement
+                                                             for the stripe/session rectangles below. -->
+                                                        <Border Margin="1" BorderThickness="3" CornerRadius="6"
+                                                                BorderBrush="{x:Bind Row.HighlightBrush, Mode=OneWay}"
+                                                                Background="Transparent" IsHitTestVisible="False" />
                                                     </Grid>
                                                 </DataTemplate>
                                             </TreeView.ItemTemplate>

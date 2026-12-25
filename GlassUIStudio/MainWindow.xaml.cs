@@ -665,6 +665,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
     private readonly Dictionary<TreeView, (TraceLogRowViewModel Row, bool Expanded)> _traceLogAnimationTargets = [];
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
+    private TraceLogRowViewModel? _selectedTraceLogRow;
+    private TreeView? _selectedTraceLogTree;
 
     private static Grid? FindTraceLogHeader(DependencyObject node)
     {
@@ -792,6 +794,8 @@ public sealed partial class MainWindow : Window
         public long Hdc { get; init; }
         public uint ThreadId { get; init; }
         public TraceSessionKind Kind { get; init; }
+        public int CallDepth { get; init; }
+        public bool HasCallDepth { get; init; }
         public TraceSessionBuildContext? Parent { get; init; }
     }
 
@@ -813,9 +817,11 @@ public sealed partial class MainWindow : Window
         api is "gdi32!CreateCompatibleDC" or "gdi32!DeleteDC" ? TraceSessionKind.CompatDc :
         TraceSessionKind.None;
 
-    // Сырые записи ApiProbe содержат глубину вложенного детура (post-order:
-    // дочерний вызов записывается раньше родителя). Сначала восстанавливаем
-    // API-дерево отдельно для каждого потока, затем применяем сессии по DC.
+    // Сырые записи ApiProbe и текущего PaintTrace содержат глубину вложенного
+    // детура (post-order: дочерний вызов записывается раньше родителя).
+    // Сначала восстанавливаем API-дерево отдельно для каждого потока, затем
+    // применяем сессии по DC; legacy PaintTrace записи без depth используют
+    // прежний session fallback.
     // Закрыватель сессии получает того же родителя, что и открыватель: их
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
     private List<TraceThreadLogViewModel> BuildTraceLogProjection(
@@ -850,8 +856,10 @@ public sealed partial class MainWindow : Window
         var sessions = new List<TraceSessionBuildContext>();
         // HDC может быть повторно использован ОС. Ключ включает тип
         // сессии, поэтому DeleteDC не может закрыть BeginPaint с тем же
-        // числовым значением, а EndPaint не теряет свою пару.
-        var activeByDc = new Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), TraceSessionBuildContext>();
+        // числовым значением, а EndPaint не теряет свою пару. Значение —
+        // стек: вложенные BeginPaint с одинаковым HDC не должны вытеснять
+        // друг друга, как и в native g_stack.
+        var activeByDc = new Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind), List<TraceSessionBuildContext>>();
         var activeByThread = new Dictionary<uint, List<TraceSessionBuildContext>>();
 
         List<TraceSessionBuildContext> ActiveList(uint threadId)
@@ -867,8 +875,12 @@ public sealed partial class MainWindow : Window
         void RemoveSession(TraceSessionBuildContext session)
         {
             var sessionKey = (session.ThreadId, session.Hdc, session.Kind);
-            if (activeByDc.TryGetValue(sessionKey, out var current) && ReferenceEquals(current, session))
-                activeByDc.Remove(sessionKey);
+            if (activeByDc.TryGetValue(sessionKey, out var keySessions))
+            {
+                keySessions.Remove(session);
+                if (keySessions.Count == 0)
+                    activeByDc.Remove(sessionKey);
+            }
             if (!activeByThread.TryGetValue(session.ThreadId, out var list))
                 return;
             var index = list.IndexOf(session);
@@ -886,8 +898,18 @@ public sealed partial class MainWindow : Window
             if (IsTraceSessionOpener(entry.Api) && entry.Hdc != 0)
             {
                 var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
-                if (activeByDc.TryGetValue(sessionKey, out var stale))
-                    RemoveSession(stale);
+                var hasCallDepth = raw[i].HasCallDepth;
+                var callDepth = hasCallDepth ? raw[i].CallDepth : 0;
+                if (activeByDc.TryGetValue(sessionKey, out var existingSessions))
+                {
+                    // A different depth is evidence of a nested opener, not
+                    // stale HDC reuse. Legacy records without depth retain the
+                    // previous eviction behavior.
+                    var stale = existingSessions.LastOrDefault(candidate =>
+                        !hasCallDepth || !candidate.HasCallDepth || candidate.CallDepth == callDepth);
+                    if (stale is not null)
+                        RemoveSession(stale);
+                }
                 var parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
                 var session = new TraceSessionBuildContext
                 {
@@ -896,10 +918,17 @@ public sealed partial class MainWindow : Window
                     Hdc = entry.Hdc,
                     ThreadId = entry.ThreadId,
                     Kind = TraceSessionKindForApi(entry.Api),
+                    CallDepth = callDepth,
+                    HasCallDepth = hasCallDepth,
                     Parent = parent,
                 };
                 sessions.Add(session);
-                activeByDc[sessionKey] = session;
+                if (!activeByDc.TryGetValue(sessionKey, out var activeSessions))
+                {
+                    activeSessions = [];
+                    activeByDc[sessionKey] = activeSessions;
+                }
+                activeSessions.Add(session);
                 threadSessions.Add(session);
                 openers[i] = true;
                 ownSessions[i] = session.Id;
@@ -912,7 +941,27 @@ public sealed partial class MainWindow : Window
                 // Отсутствие пары — аномалия, а не повод использовать opener другого потока.
                 closers[i] = true;
                 var sessionKey = (entry.ThreadId, entry.Hdc, TraceSessionKindForApi(entry.Api));
-                if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var matchedSession))
+                TraceSessionBuildContext? matchedSession = null;
+                if (entry.Hdc != 0 && activeByDc.TryGetValue(sessionKey, out var candidates) &&
+                    candidates.Count > 0)
+                {
+                    // Match native PopSession. The closer's own depth is the
+                    // strongest identity for nested openers sharing an HDC.
+                    // A single depth-aware candidate is also unambiguous when
+                    // the caller closes from another detour depth. Multiple
+                    // candidates without an exact depth stay anomalous rather
+                    // than being paired by insertion order. Legacy records
+                    // without depth retain the old last-matching fallback.
+                    if (entry.HasCallDepth)
+                        matchedSession = candidates.LastOrDefault(candidate =>
+                            candidate.HasCallDepth && candidate.CallDepth == entry.CallDepth);
+                    if (matchedSession is null && candidates.Count == 1 && candidates[0].HasCallDepth)
+                        matchedSession = candidates[0];
+                    if (matchedSession is null &&
+                        (!entry.HasCallDepth || candidates.All(candidate => !candidate.HasCallDepth)))
+                        matchedSession = candidates[^1];
+                }
+                if (matchedSession is not null)
                 {
                     openerForCloser[i] = matchedSession.OpenerIndex;
                     matchedSession.CloserIndex = i;
@@ -930,9 +979,18 @@ public sealed partial class MainWindow : Window
                     // сессии с этим DC; тип нужен только для пары opener/closer.
                     for (var s = threadSessions.Count - 1; s >= 0; --s)
                     {
-                        if (threadSessions[s].Hdc == entry.Hdc)
+                        var candidate = threadSessions[s];
+                        if (candidate.Hdc != entry.Hdc)
+                            continue;
+                        // Keep the old last-HDC fallback, but when nested
+                        // sessions share an HDC prefer the one whose opener
+                        // has the same detour depth as this call.
+                        if (session is null)
+                            session = candidate;
+                        if (raw[i].HasCallDepth && candidate.HasCallDepth &&
+                            candidate.CallDepth == raw[i].CallDepth)
                         {
-                            session = threadSessions[s];
+                            session = candidate;
                             break;
                         }
                     }
@@ -965,10 +1023,10 @@ public sealed partial class MainWindow : Window
         var apiStacks = new Dictionary<uint, List<int>>();
         for (var i = count - 1; i >= 0; --i)
         {
-            // PaintTrace entries do not carry a detour depth. They share the
-            // ring with ApiProbe entries, but must not pop the ApiProbe
-            // post-order stack: doing so would detach every later API parent
-            // in a mixed capture. They are parented by the session pass below.
+            // ApiProbe and current PaintTrace entries are post-order and carry
+            // depth. Legacy PaintTrace records without depth remain in the
+            // ring, but must not pop the depth-aware post-order stack: doing
+            // so would detach later API parents in a mixed old/new capture.
             if (!raw[i].HasCallDepth)
                 continue;
             var threadId = raw[i].ThreadId;
@@ -1024,8 +1082,18 @@ public sealed partial class MainWindow : Window
             {
                 var candidate = apiParents[i];
                 var context = contexts[i];
-                if (candidate >= 0 && raw[candidate].ThreadId == raw[i].ThreadId &&
-                    (context < 0 || contexts[candidate] == context))
+                var matchedCloser = openers[i] && ownSessions[i] >= 0
+                    ? sessions[ownSessions[i]].CloserIndex
+                    : -1;
+                // A matched closer is already the opener's child by session
+                // contract. Never let post-order depth make it the opener's
+                // parent as well; that would be a two-node cycle. For entries
+                // with depth, the reconstructed API parent is stronger than
+                // a possibly stale HDC session context; legacy rows keep the
+                // context check.
+                if (candidate >= 0 && candidate != matchedCloser &&
+                    raw[candidate].ThreadId == raw[i].ThreadId &&
+                    (raw[i].HasCallDepth || context < 0 || contexts[candidate] == context))
                 {
                     parent = candidate;
                 }
@@ -1326,6 +1394,7 @@ public sealed partial class MainWindow : Window
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
         RebuildTraceTree(tree, thread);
+        SynchronizeTraceLogSelection(tree);
         RefreshTraceLogHeaders();
     }
 
@@ -1335,6 +1404,43 @@ public sealed partial class MainWindow : Window
             e.NewValue is not TraceThreadLogViewModel thread)
             return;
         RebuildTraceTree(tree, thread);
+        SynchronizeTraceLogSelection(tree);
+    }
+
+    private void TraceThreadTabView_SelectionChanged(TabView sender, TabViewSelectionChangedEventArgs args)
+    {
+        // A tab can retain its own SelectedNode while it is not visible. Keep
+        // only the visible tab's row marked, and let Loaded/SelectionChanged
+        // synchronize the row once the new tab's visual tree exists.
+        var tree = sender.SelectedItem is TabViewItem { IsLoaded: true } item
+            ? FindDescendant<TreeView>(item)
+            : null;
+        if (tree is null)
+            SetSelectedTraceLogRow(null, null);
+        else
+            SynchronizeTraceLogSelection(tree);
+    }
+
+    private void SynchronizeTraceLogSelection(TreeView tree)
+    {
+        var row = tree.SelectedNode?.Content as TraceLogRowViewModel;
+        var thread = TraceThreadForTree(tree);
+        if (row is not null && (thread is null || !thread.Rows.Contains(row)))
+            row = null; // The native node can outlive a replaced row model.
+        SetSelectedTraceLogRow(tree, row);
+    }
+
+    private void SetSelectedTraceLogRow(TreeView? tree, TraceLogRowViewModel? row)
+    {
+        if (ReferenceEquals(_selectedTraceLogTree, tree) &&
+            ReferenceEquals(_selectedTraceLogRow, row))
+            return;
+        if (_selectedTraceLogRow is not null)
+            _selectedTraceLogRow.HighlightBrush = WindowNode.NoHighlightBrush;
+        _selectedTraceLogTree = tree;
+        _selectedTraceLogRow = row;
+        if (row is not null)
+            row.HighlightBrush = WindowNode.SelectedHighlightBrush;
     }
 
     private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -1360,6 +1466,8 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not TreeView tree)
             return;
+        if (ReferenceEquals(_selectedTraceLogTree, tree))
+            SetSelectedTraceLogRow(null, null);
         _traceLogTreeVersions[tree] = _traceLogTreeVersions.GetValueOrDefault(tree) + 1;
         CancelTraceLogAnimation(tree);
         if (!_traceLogAnimating.Contains(tree))
@@ -1409,6 +1517,7 @@ public sealed partial class MainWindow : Window
 
     private void ClearTraceThreads()
     {
+        SetSelectedTraceLogRow(null, null);
         // A capture can replace the models while a frame loop is awaiting
         // Task.Delay. Invalidate that loop before dropping its owner thread.
         foreach (var tree in _traceLogAnimationCancellation.Keys.ToList())
@@ -1723,7 +1832,9 @@ public sealed partial class MainWindow : Window
 
     private void TraceLogTree_SelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
     {
-        if (sender.SelectedNode?.Content is TraceLogRowViewModel row)
+        var row = sender.SelectedNode?.Content as TraceLogRowViewModel;
+        SetSelectedTraceLogRow(sender, row);
+        if (row is not null)
             ShowTraceLogRow(row);
     }
 
@@ -1734,7 +1845,10 @@ public sealed partial class MainWindow : Window
         var row = TraceRowFromTreeSource(tree, e.OriginalSource as DependencyObject) ??
                   tree.SelectedNode?.Content as TraceLogRowViewModel;
         if (row is not null)
+        {
+            SetSelectedTraceLogRow(tree, row);
             await ShowCallDetailsDialogAsync(row);
+        }
     }
 
     private static TraceLogRowViewModel? TraceRowFromTreeSource(TreeView tree, DependencyObject? source)

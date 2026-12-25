@@ -33,6 +33,16 @@ The following invariants are part of the procedure, not optional optimizations:
 - Anomaly markers are presented immediately after the API text, rather than in
   a far-right row column; this presentation change does not alter tree order.
 - Visible striping is independent of raw API numbering.
+- The selected API row has an additional purple border using
+  `WindowNode.SelectedHighlightBrush`. It is an overlay, not a replacement for
+  stripe parity or session background colors. Selecting another row, changing
+  tabs, unloading a tree, or replacing a capture clears the old highlight.
+- The existing `TreeView` parent/child order and `RawIndex + 1` row numbers are
+  presentation invariants for this work; no flat-list conversion, sibling sort,
+  post-order presentation redesign, managed raw-order rewrite, or visible-row
+  renumbering is part of the nesting fix. Native producers emit post-order
+  records at capture time; Studio retains its existing stable `Tick64` snapshot
+  ordering and applies no new raw-order rewrite.
 - Expand/collapse and striping must not clear `Rows`, call
   `RebuildTraceLogRows`, or rebuild `RootNodes`/the whole tree.
 - A separate background `Grid` is one possible implementation, not a mandatory
@@ -113,10 +123,35 @@ if they differ or if the snapshot was taken during an in-flight record.
 caller/sample/handled data, and returns raw rows with stable `Tick64` ordering.
 It does not perform a second independent ring read.
 
-The managed session pass mirrors native `PopSession`: closing a session removes
-only the matching `(ThreadId, Hdc, kind)` entry. Later sessions on that thread
-remain active and retain their relative order, so an outer `EndPaint` does not
-invalidate a nested CompatDC session before its own `DeleteDC`.
+Both native producers now use the same post-order depth contract. `ApiProbe`
+already records after the original API; `PaintTrace` captures ordinary GDI
+details at hook entry and emits them from a deferred guard after the original
+returns. Session openers and closers also record after the original. A pending
+HWND owner around original `BeginPaint`/`GetDC` keeps nested calls from being
+dropped before the returned HDC is pushed. All PaintTrace session and ordinary
+DC records now carry their HDC, and both producers write `CallDepth` in the
+existing `reserved1` metadata without changing the 88-byte entry layout.
+
+Each native thread-local session stack stores `(HDC, kind, CallDepth)`. Equal
+depth with the same HDC/kind is stale HDC reuse and is evicted; different depths
+are retained because post-order recording can insert an inner opener before its
+outer opener. A closer first matches the opener at its own depth. A single
+matching candidate is also safe across detour depths; multiple candidates
+without an exact depth remain active and are reported as anomalies instead of
+being guessed. `EndPaint`, `ReleaseDC`, and `DeleteDC` use their corresponding
+session kind, so a different kind with the same numeric HDC is not closed.
+
+The managed session pass mirrors that rule with a stack for each
+`(ThreadId, Hdc, kind)` key. Closing a session removes only that entry; later
+sessions on the thread remain active and retain their relative order. For
+depth-aware records, the reconstructed post-order API parent takes priority
+over a stale HDC context; ordinary calls retain the HDC fallback when no API
+parent is available. Entries without call depth retain the legacy stale-opener
+and last-matching fallback. This is not `SessionId`-based grouping and does not
+rewrite the captured ring in managed code. An outer `EndPaint` therefore does
+not invalidate a nested CompatDC session before its own `DeleteDC`, and
+nested `BeginPaint` sessions with the same HDC remain paired independently,
+including calls made while the original `BeginPaint` executes.
 
 ### 4. Background projection and UI application
 
@@ -151,7 +186,10 @@ before UI application.
 - Do not subtract native uptime directly from `DateTime.UtcNow`; use the shared
   wall-clock/uptime anchor described above.
 - Do not remove later active sessions when an outer session closes; native
-  `PopSession` removes only the matching HDC entry.
+  `PopSession` removes only the matching HDC/kind entry.
+- Do not introduce `SessionId`-based grouping or a blanket tree/order rewrite to
+  solve nested `BeginPaint`; use the existing detour depth and preserve the raw
+  ring and the established `TreeView` presentation.
 - The previous `Engine::IsActive()` guard is not proof that the native unload
   crash is fixed. Native unload/crash validation is a separate required task.
 - Do not retry the rejected partial-pin fallback through repeated
@@ -172,6 +210,12 @@ before UI application.
 
 - `python3 GlassSetup/tests/glass_patch_contract.py` — passed; the executable
   validator was skipped because no built Studio executable is available.
+- `python3 GlassSetup/tests/trace_nested_sessions_mock.py` — passed; covers
+  nested `BeginPaint` with different/same HDC, calls inside the original
+  `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, API
+  parents, native/managed pairing, unmatched closers, unclosed openers, and
+  legacy depth fallback. This is a portable model check, not a Windows runtime
+  test.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
@@ -183,9 +227,13 @@ before UI application.
 
 ### Not completed here
 
-- Windows C#/WinUI compilation and interactive Windows acceptance.
-- A new raw capture after the `CallerOffset` correction, including validation of
-  real `reserved0` values and the exported `CaptureTick64` anchor.
+- Windows C++/C#/WinUI compilation and interactive Windows acceptance.
+- A Windows capture with nested `BeginPaint` calls (including reused HDC), real
+  `EndPaint` ordering, and visual verification of the selected-row border and
+  tab/selection cleanup. Portable models do not prove native reentrancy behavior.
+- A fresh raw capture after the nested `BeginPaint`/`PaintTrace` changes,
+  including validation of real `reserved0` values and the exported
+  `CaptureTick64` anchor.
 - x64/x86 probe and platform-session tracing, descendant/cross-thread capture,
   ring wraparound, and actual performance timing.
 - Expand/collapse and striping behavior against real WinUI containers.
@@ -210,7 +258,13 @@ and the busy overlay throughout the complete operation.
   raw JSON export for order/session diagnosis.
 - `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records,
   the shared trace time anchor, and the probe-only worker pipeline.
+- `GlassCore/src/Hooks/ApiProbe.cpp` and `GlassCore/src/Hooks/PaintTrace.cpp` —
+  post-order depth capture, pending owners, and native session pairing.
+- `GlassShared/include/GlassPatchSession.h` — shared 88-byte trace metadata
+  contract for depth and HDC.
 - `GlassUIStudio/Strings/ru-RU/Resources.resw` and
   `GlassUIStudio/Strings/en-US/Resources.resw` — analysis status resources.
 - `GlassSetup/tests/glass_patch_contract.py` — source/layout contracts and new
   pipeline/overlay checks.
+- `GlassSetup/tests/trace_nested_sessions_mock.py` — portable native/managed
+  nested-session and anomaly regression model.

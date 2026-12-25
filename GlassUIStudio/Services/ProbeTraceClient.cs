@@ -43,6 +43,8 @@ internal sealed record TraceLogTimeAnchor(DateTime UtcNow, long TickCount64)
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
 // Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
 // по (ThreadId, HDC, тип сессии), не смешивая вызовы разных потоков.
+// ApiProbe и текущий PaintTrace пишут post-order записи с CallDepth; старые
+// PaintTrace записи без глубины сохраняют legacy session fallback.
 public sealed record TraceRawEntry(
     string Api,
     int Left, int Top, int Right, int Bottom,
@@ -148,6 +150,21 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
         TraceSessionKind.CompatDc => new SolidColorBrush(Windows.UI.Color.FromArgb(38, 190, 150, 40)),
         _ => new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0)),
     };
+    // Additional selected-row border, using the same brush as WindowTreeView.
+    // This is deliberately independent of RowBackground and IsAltRow: selecting
+    // a row must not erase its session color or visible stripe parity.
+    private Brush _highlightBrush = WindowNode.NoHighlightBrush;
+    public Brush HighlightBrush
+    {
+        get => _highlightBrush;
+        set
+        {
+            if (ReferenceEquals(_highlightBrush, value))
+                return;
+            _highlightBrush = value;
+            OnPropertyChanged();
+        }
+    }
     // Линии связи предков. ShowVertical — сплошная линия предка; последняя
     // ячейка — elbow immediate parent с верхним/нижним сегментами.
     public IReadOnlyList<TraceLogGuideCell> Guides { get; set; } = [];
