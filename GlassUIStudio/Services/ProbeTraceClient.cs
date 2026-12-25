@@ -90,6 +90,8 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public const double IndentStep = 24;
     public double IndentWidth => Level * IndentStep;
     public GridLength IndentGridLength => new GridLength(IndentWidth);
+    // Stripe parity describes the visible projection, not the raw capture
+    // number. Number remains RawIndex + 1 and is never used for striping.
     private bool _isAltRow;
     public bool IsAltRow
     {

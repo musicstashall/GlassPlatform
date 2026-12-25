@@ -795,6 +795,7 @@ assert 'Row.AnimationOpacity, Mode=OneWay' in _trace_row_xaml
 assert 'Width="{x:Bind Row.IndentWidth, Mode=OneWay}"' in _trace_row_xaml
 assert 'ColumnDefinition Width="{x:Bind Row.IndentGridLength, Mode=OneWay}"' in _trace_row_xaml
 assert 'x:Bind Row.ShowParentStart' in _trace_row_xaml
+assert 'Height="28" Background="Transparent"' in _trace_row_xaml
 assert 'x:Bind ShowVertical' in _trace_row_xaml
 # The TreeView owns expansion; the row model only supplies indentation and
 # guide geometry. Closers are children of their opener, not hidden siblings.
@@ -830,6 +831,15 @@ assert "if (!raw[i].HasCallDepth)" in main_cs
 assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
 assert "ShowBottomVertical = immediateParent && continues" not in main_cs
 assert "row.Number = row.Node.RawIndex + 1" in main_cs
+# Raw capture numbers and stripe parity are independent: collapsing a branch
+# may change the visible ordinal, but must never renumber the API rows.
+assert "row.IsAltRow = row.Number" not in main_cs
+assert "visible[i].IsAltRow = (i & 1) == 1" in main_cs
+assert "UpdateTraceRowStripes(row.Owner!, after);" in main_cs
+assert "UpdateTraceRowStripes(row.Owner);" in main_cs
+_stripe_update = main_cs[main_cs.index("private static void UpdateTraceRowStripes"):]
+_stripe_update = _stripe_update[:_stripe_update.index("private static TraceThreadLogViewModel? TraceThreadForTree")]
+assert "Rows.Clear" not in _stripe_update and "RootNodes.Clear" not in _stripe_update
 assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
 # After removing the old Auto Pivot row, the center splitter resizes row 0
 # (TraceCard), not the fixed 7 px splitter row.

@@ -584,7 +584,10 @@
                                             </TreeView.ItemContainerTransitions>
                                             <TreeView.ItemTemplate>
                                                 <DataTemplate x:DataType="services:TraceLogTreeNode">
-                                                    <Grid Height="28" Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
+                                                    <!-- The TreeView and row surface are transparent. Stripe parity is
+                                                         view-only state; expansion must not rebuild these containers. -->
+                                                    <Grid Height="28" Background="Transparent"
+                                                          Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>

@@ -1227,11 +1227,26 @@ public sealed partial class MainWindow : Window
     {
         // Number is the position in the original capture, not a visible-row
         // ordinal. Collapsing a branch must not renumber unrelated trace rows.
+        // Stripe parity is deliberately separate: it follows the rows that
+        // are visible now, so hiding a branch cannot leave two equal colors
+        // next to each other.
         foreach (var row in thread.Rows)
-        {
             row.Number = row.Node.RawIndex + 1;
-            row.IsAltRow = row.Number > 0 && row.Number % 2 == 0;
-        }
+        UpdateTraceRowStripes(thread);
+    }
+
+    private static void UpdateTraceRowStripes(TraceThreadLogViewModel thread,
+        IReadOnlyList<TraceLogRowViewModel>? visibleRows = null)
+    {
+        // This is called for expansion changes, not for a new capture. Do not
+        // clear Rows/RootNodes or rebuild the TreeView here: native containers
+        // and the current scroll/animation state must remain intact. The
+        // setter on IsAltRow updates only rows whose parity actually changed.
+        // An explicit target list lets the stripe follow an animated toggle
+        // without waiting for native containers to finish changing.
+        var visible = visibleRows ?? GetVisibleTraceRows(thread);
+        for (var i = 0; i < visible.Count; ++i)
+            visible[i].IsAltRow = (i & 1) == 1;
     }
 
     private static TraceThreadLogViewModel? TraceThreadForTree(TreeView tree)
@@ -1369,6 +1384,8 @@ public sealed partial class MainWindow : Window
         {
             target.Row.Node.Expanded = target.Expanded;
             target.Row.NotifyExpansionChanged();
+            if (target.Row.Owner is not null)
+                UpdateTraceRowStripes(target.Row.Owner);
         }
         if (_traceLogAnimationCancellation.TryGetValue(tree, out var cancellation))
             cancellation.Cancel();
@@ -1432,6 +1449,9 @@ public sealed partial class MainWindow : Window
         row.Node.Expanded = expanding;
         var after = GetVisibleTraceRows(row.Owner!);
         row.Node.Expanded = oldExpanded;
+        // Use the target projection immediately so following rows already have
+        // the correct stripe while their transforms animate into place.
+        UpdateTraceRowStripes(row.Owner!, after);
 
         var beforeSet = before.ToHashSet();
         var afterSet = after.ToHashSet();
@@ -1596,6 +1616,8 @@ public sealed partial class MainWindow : Window
             }
             row.Node.Expanded = expanded;
             row.NotifyExpansionChanged();
+            if (row.Owner is not null)
+                UpdateTraceRowStripes(row.Owner);
             tree.UpdateLayout();
             var anchorAfter = native is null ? null : tree.ContainerFromNode(native) as FrameworkElement;
             RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
