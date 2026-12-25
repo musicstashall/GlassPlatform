@@ -351,114 +351,139 @@ public sealed class PatchSessionClient : IDisposable
     private static int RingFirstSlot(int head, int count) =>
         ((head - count) % TraceCapacity + TraceCapacity) % TraceCapacity;
 
-    public IReadOnlyList<TraceRawEntry> ReadTraceRaw()
+    // Read the ring without resolving modules. Native Record increments Head
+    // before filling an entry and Total at the end. Retry a short copy until
+    // both cursors agree before and after it; a stable ring is read only once.
+    // Toolhelp module resolution is deliberately left to AnalyzeTraceSnapshot.
+    public TraceSnapshot CaptureTraceSnapshot()
     {
-        var total = ReadInt32(OffTraceCount);
-        if (total <= 0) return Array.Empty<TraceRawEntry>();
-        var count = Math.Min(total, TraceCapacity);
-        var firstSlot = RingFirstSlot(ReadInt32(OffTraceHead), count);
-        var modules = ResolveModuleNames(_pid);
-        var result = new List<TraceRawEntry>();
-        for (int k = 0; k < count; k++)
+        for (var attempt = 0; attempt < 100; attempt++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + ((firstSlot + k) % TraceCapacity) * TraceEntrySize);
-            var apiId = (uint)ReadInt32At(entry);
-            if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
-            var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
-            var hasCallDepth = (reserved1 & 8) != 0;
-            var callerBase = ReadInt64At(IntPtr.Add(entry, 56));
-            var callerName = callerBase != 0 && modules.TryGetValue(callerBase, out var cn) ? cn : "";
-            result.Add(new TraceRawEntry(
-                TraceApiNames[apiId],
-                ReadInt32At(IntPtr.Add(entry, 24)), ReadInt32At(IntPtr.Add(entry, 28)),
-                ReadInt32At(IntPtr.Add(entry, 32)), ReadInt32At(IntPtr.Add(entry, 36)),
-                (uint)ReadInt32At(IntPtr.Add(entry, 40)),
-                ReadInt32At(IntPtr.Add(entry, 44)), ReadInt32At(IntPtr.Add(entry, 48)),
-                callerBase,
-                (uint)ReadInt32At(IntPtr.Add(entry, 60)),
-                (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0, (reserved1 & 4) != 0,
-                ReadInt64At(IntPtr.Add(entry, 8)), ReadInt64At(IntPtr.Add(entry, 16)),
-                ReadInt64At(IntPtr.Add(entry, 72)), ReadInt64At(IntPtr.Add(entry, 80)),
-                hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
-                (uint)ReadInt32At(IntPtr.Add(entry, 4))));
+            var snapshot = CaptureTraceSnapshotCore();
+            if (snapshot.Head == snapshot.Total &&
+                snapshot.Head == ReadInt32(OffTraceHead) &&
+                snapshot.Total == ReadInt32(OffTraceCount))
+                return snapshot;
+            Thread.Sleep(1);
         }
-        // Стабильная сортировка по Tick64 (OrderBy, не List.Sort):
-        // порядок записи кольца должен уже быть хронологическим, но при
-        // сбросе head посреди записи блоки могут ротироваться —
-        // сортировка восстанавливает время и сохраняет порядок внутри
-        // одинакового тика.
-        return result.OrderBy(e => e.Tick64).ToList();
+        throw new InvalidOperationException("trace ring did not become stable");
     }
 
-    public IReadOnlyList<TraceEventInfo> ReadTrace()
+    private TraceSnapshot CaptureTraceSnapshotCore()
     {
         var total = ReadInt32(OffTraceCount);
-        // Счётчики причин отброса читаем всегда — иначе при пустом кольце
-        // причина (hwnd/thread/dc-owner) не видна ни в логе, ни в UI.
-        TraceDbgValues = ReadTraceDbgBlock();
+        var head = ReadInt32(OffTraceHead);
+        var debug = ReadTraceDbgBlock();
+        TraceDbgValues = debug;
         if (total <= 0)
         {
-            StudioLog.Warn($"session trace read empty: count={total} head={ReadInt32(OffTraceHead)} " +
+            StudioLog.Warn($"session trace read empty: count={total} head={head} " +
                            $"enabled={ReadInt32(OffTraceEnabled)} targetHwnd=0x{ReadInt64At(IntPtr.Add(_view, OffTargetHwnd)):X} " +
-                           $"dbg=[{string.Join(",", TraceDbgValues)}]");
-            return Array.Empty<TraceEventInfo>();
+                           $"dbg=[{string.Join(",", debug)}]");
+            return new TraceSnapshot(Array.Empty<TraceRawEntry>(), debug, head, total);
         }
-        var modules = ResolveModuleNames(_pid);
+
         var count = Math.Min(total, TraceCapacity);
-        var firstSlot = RingFirstSlot(ReadInt32(OffTraceHead), count);
-        var order = new List<uint>();
-        var counts = new Dictionary<uint, int>();
-        var samples = new Dictionary<uint, string>();
-        var handled = new Dictionary<uint, bool>();
-        var callers = new Dictionary<uint, string>();
+        var firstSlot = RingFirstSlot(head, count);
+        // One contiguous copy of the ring is much cheaper than a Marshal.Copy
+        // allocation for every field of every entry. The recording flag was
+        // cleared by the caller before this method, so head/count are stable.
+        var buffer = new byte[TraceCapacity * TraceEntrySize];
+        Marshal.Copy(IntPtr.Add(_view, OffTrace), buffer, 0, buffer.Length);
+        var result = new List<TraceRawEntry>(count);
         for (var k = 0; k < count; k++)
         {
-            var entry = IntPtr.Add(_view, OffTrace + ((firstSlot + k) % TraceCapacity) * TraceEntrySize);
-            var apiId = (uint)ReadInt32At(entry);
+            var entryOffset = ((firstSlot + k) % TraceCapacity) * TraceEntrySize;
+            var apiId = (uint)BitConverter.ToInt32(buffer, entryOffset);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length)
                 continue;
-            if (!counts.ContainsKey(apiId))
-            {
-                order.Add(apiId);
-                samples[apiId] = FormatSample(entry);
-            }
-            counts[apiId] = counts.GetValueOrDefault(apiId) + 1;
-            if ((ReadInt32At(IntPtr.Add(entry, 68)) & 1) != 0)
-                handled[apiId] = true;
-            if (!callers.ContainsKey(apiId))
-            {
-                var baseAddr = ReadInt64At(IntPtr.Add(entry, 56));
-                if (baseAddr != 0 && modules.TryGetValue(baseAddr, out var name))
-                    callers[apiId] = name;
-            }
+            var reserved1 = (uint)BitConverter.ToInt32(buffer, entryOffset + 68);
+            var hasCallDepth = (reserved1 & 8) != 0;
+            var callerBase = BitConverter.ToInt64(buffer, entryOffset + 56);
+            result.Add(new TraceRawEntry(
+                TraceApiNames[apiId],
+                BitConverter.ToInt32(buffer, entryOffset + 24), BitConverter.ToInt32(buffer, entryOffset + 28),
+                BitConverter.ToInt32(buffer, entryOffset + 32), BitConverter.ToInt32(buffer, entryOffset + 36),
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 40),
+                BitConverter.ToInt32(buffer, entryOffset + 44), BitConverter.ToInt32(buffer, entryOffset + 48),
+                callerBase,
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 60),
+                (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, "", (reserved1 & 2) != 0, (reserved1 & 4) != 0,
+                BitConverter.ToInt64(buffer, entryOffset + 8), BitConverter.ToInt64(buffer, entryOffset + 16),
+                BitConverter.ToInt64(buffer, entryOffset + 72), BitConverter.ToInt64(buffer, entryOffset + 80),
+                hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
+                (uint)BitConverter.ToInt32(buffer, entryOffset + 4)));
         }
-        var result = new List<TraceEventInfo>(order.Count);
-        foreach (var apiId in order)
-        {
-            result.Add(new TraceEventInfo(TraceApiNames[apiId],
-                callers.GetValueOrDefault(apiId, ""),
-                counts[apiId], samples[apiId], handled.GetValueOrDefault(apiId)));
-        }
-        return result;
+        return new TraceSnapshot(result, debug, head, total);
     }
 
-    // Образец вызова из первой записи группы: rect/color/part/state (v2).
-    private static string FormatSample(IntPtr entry)
+    // Analyze a stable snapshot on a worker thread. Both public views are built
+    // from the same entries, so there is only one ring read and one Toolhelp
+    // module snapshot per capture instead of two independent reads.
+    public TraceAnalysisResult AnalyzeTraceSnapshot(uint pid, TraceSnapshot snapshot)
     {
-        var left = ReadInt32At(IntPtr.Add(entry, 24));
-        var top = ReadInt32At(IntPtr.Add(entry, 28));
-        var right = ReadInt32At(IntPtr.Add(entry, 32));
-        var bottom = ReadInt32At(IntPtr.Add(entry, 36));
-        var color = (uint)ReadInt32At(IntPtr.Add(entry, 40));
-        var part = ReadInt32At(IntPtr.Add(entry, 44));
-        var state = ReadInt32At(IntPtr.Add(entry, 48));
+        var entries = snapshot.Entries;
+        if (entries.Count == 0)
+            return new TraceAnalysisResult(Array.Empty<TraceRawEntry>(), Array.Empty<TraceEventInfo>(), snapshot.DebugValues);
+
+        var modules = ResolveModuleNames(pid);
+        var raw = new List<TraceRawEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var callerName = entry.CallerModuleBase != 0 && modules.TryGetValue(entry.CallerModuleBase, out var name)
+                ? name
+                : entry.Caller;
+            raw.Add(entry with { Caller = callerName });
+        }
+
+        // Preserve the ring order for API groups, while the call-log projection
+        // gets the same stable Tick64 ordering as ReadTraceRaw did previously.
+        var order = new List<string>();
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var samples = new Dictionary<string, string>(StringComparer.Ordinal);
+        var handled = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var callers = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in raw)
+        {
+            if (!counts.ContainsKey(entry.Api))
+            {
+                order.Add(entry.Api);
+                samples[entry.Api] = FormatSample(entry);
+            }
+            if (!callers.ContainsKey(entry.Api) && !string.IsNullOrEmpty(entry.Caller))
+                callers[entry.Api] = entry.Caller;
+            counts[entry.Api] = counts.GetValueOrDefault(entry.Api) + 1;
+            if (entry.HandledByPlatform)
+                handled[entry.Api] = true;
+        }
+
+        var events = new List<TraceEventInfo>(order.Count);
+        foreach (var api in order)
+        {
+            events.Add(new TraceEventInfo(api, callers.GetValueOrDefault(api, ""),
+                counts[api], samples[api], handled.GetValueOrDefault(api)));
+        }
+
+        // OrderBy is stable: equal timestamps retain their original ring order.
+        return new TraceAnalysisResult(raw.OrderBy(e => e.Tick64).ToList(), events, snapshot.DebugValues);
+    }
+
+    public IReadOnlyList<TraceRawEntry> ReadTraceRaw() =>
+        AnalyzeTraceSnapshot(_pid, CaptureTraceSnapshot()).Raw;
+
+    public IReadOnlyList<TraceEventInfo> ReadTrace() =>
+        AnalyzeTraceSnapshot(_pid, CaptureTraceSnapshot()).Events;
+
+    // Образец вызова из первой записи группы: rect/color/part/state (v2).
+    private static string FormatSample(TraceRawEntry entry)
+    {
         var text = "";
-        if (right != left || bottom != top)
-            text = $"rect=[{left},{top},{right},{bottom}]";
-        if (color != 0)
-            text += (text.Length > 0 ? " " : "") + $"color=0x{color:X6}";
-        if (part != 0 || state != 0)
-            text += (text.Length > 0 ? " " : "") + $"part={part} state={state}";
+        if (entry.Right != entry.Left || entry.Bottom != entry.Top)
+            text = $"rect=[{entry.Left},{entry.Top},{entry.Right},{entry.Bottom}]";
+        if (entry.Color != 0)
+            text += (text.Length > 0 ? " " : "") + $"color=0x{entry.Color:X6}";
+        if (entry.Part != 0 || entry.State != 0)
+            text += (text.Length > 0 ? " " : "") + $"part={entry.Part} state={entry.State}";
         return text;
     }
 

@@ -883,5 +883,21 @@
                 Background="{ThemeResource LayerFillColorDefaultBrush}">
             <TextBlock x:Name="StatusText" Style="{StaticResource HintStyle}" />
         </Border>
+
+        <!-- Full-window busy shroud used while a trace snapshot is captured and
+             its API call list is analyzed. It is last in Z-order and blocks
+             repeated trace requests while the worker is busy. -->
+        <Grid x:Name="TraceAnalysisOverlay" Grid.Row="0" Grid.RowSpan="4"
+              Canvas.ZIndex="100" Background="Transparent" IsHitTestVisible="True" Visibility="Collapsed">
+            <Rectangle Fill="{ThemeResource LayerFillColorDefaultBrush}" Opacity="0.78" />
+            <StackPanel Width="320" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+                <ProgressRing x:Name="TraceAnalysisProgressRing" Width="48" Height="48"
+                              HorizontalAlignment="Center" IsActive="True" />
+                <ProgressBar x:Name="TraceAnalysisProgressBar" Width="280" Height="4"
+                             Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" />
+                <TextBlock x:Name="TraceAnalysisProgressText" Style="{StaticResource HintStyle}"
+                           TextAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

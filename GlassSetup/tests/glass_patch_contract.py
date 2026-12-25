@@ -50,6 +50,7 @@ assert "GlassPatchProfile" not in models and "GlassPatchProfile" not in codec
 assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+session_client = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client
 # Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
 assert not (root / "GlassUIStudio.Probe").exists()
@@ -421,8 +422,8 @@ assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + 
 assert "OffTrace = OffPatchJson + JsonBufferBytes" in session_cs
 assert "TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize" in session_cs
 assert "SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4" in session_cs
-assert "ReadInt64At(IntPtr.Add(entry, 72))" in session_cs
-assert "ReadInt64At(IntPtr.Add(entry, 80))" in session_cs
+assert "BitConverter.ToInt64(buffer, entryOffset + 72)" in session_cs
+assert "BitConverter.ToInt64(buffer, entryOffset + 80)" in session_cs
 # ApiProbe depth/thread metadata uses reserved1 without changing the 88-byte
 # entry. SelectObject and the other added GDI APIs must have matching IDs in
 # both the native enum and the Studio name table.
@@ -431,7 +432,7 @@ assert "kGlassPatchTraceDepthShift = 28" in session_h
 assert "GlassPatchTraceSelectObject" in session_h and "GlassPatchTraceSelectObject" in _probe_src
 assert '"gdi32!SelectObject"' in session_cs
 assert "(reserved1 >> 28)" in session_cs
-assert "ReadInt32At(IntPtr.Add(entry, 4))" in session_cs
+assert "BitConverter.ToInt32(buffer, entryOffset + 4)" in session_cs
 for _api in ["SelectObject", "DeleteObject", "CreateRectRgn", "GetClipRgn", "SetTextColor"]:
     assert f"GlassPatchTrace{_api}" in _probe_src, _api
     assert f"gdi32!{_api}" in session_cs, _api
@@ -737,6 +738,23 @@ assert "AgentLog" not in probe_cpp and "CreateFile" not in probe_cpp
 # the raw call log and the saved-rule projection are the remaining paths.
 assert "IsSessionHeader" in main_cs and "RebuildTraceView" in main_cs
 assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
+# Trace capture is a stable memory snapshot before stop; module resolution,
+# grouping, and the plain call-tree projection run on worker threads.
+assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
+assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
+assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
+assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
+assert "await RefreshTraceLog(raw)" in main_cs
+assert "BuildTraceLogProjection(raw, options)" in main_cs
+assert "ApplyTraceLogProjection(projection)" in main_cs
+assert "_sessionPreview.ReadTrace()" not in main_cs and "previewSession.ReadTrace()" not in main_cs
+# The busy shroud has a spinner, determinate progress bar, and localized text.
+assert "TraceAnalysisOverlay" in xaml and "TraceAnalysisProgressRing" in xaml
+assert "TraceAnalysisProgressBar" in xaml and "TraceAnalysisProgressText" in xaml
+assert "Trace_AnalysisRunning" in main_cs
+for _lang, _expected in (("ru-RU", "Выполняется анализ..."), ("en-US", "Analysis in progress...")):
+    _resources = (root / f"GlassUIStudio/Strings/{_lang}/Resources.resw").read_text(encoding="utf-8")
+    assert _expected in _resources
 assert "TraceRoleFilter" in main_cs and "BuildConditions" in main_cs
 # Пресета PropertyGrid в карточке трассы нет: условия собирает пользователь
 # инструментами (флаги по именам, заливка, clip, part/state).

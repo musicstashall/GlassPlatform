@@ -80,6 +80,8 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _platformTimer;
     private bool _syncingPlatformToggle;
     private bool _platformBusy;
+    private bool _traceAnalysisRunning;
+    private int _traceAnalysisOverlayDepth;
     // «Авто зондирование»: при захвате цели авто-трасса (по умолчанию вкл.).
     private bool _autoProbe = true;
     // «Выгружать зонд после трассировки» (по умолчанию вкл.): после
@@ -793,6 +795,18 @@ public sealed partial class MainWindow : Window
         public TraceSessionBuildContext? Parent { get; init; }
     }
 
+    // All values are captured on the UI thread before a worker builds the
+    // projection. In particular, MRT resources are never accessed off-UI.
+    private sealed record TraceLogBuildOptions(
+        double NumberWidth, double TimeWidth, double ModuleWidth,
+        string ThreadHeaderFormat, string UnmatchedCloserText, string UnclosedSessionText,
+        CultureInfo Culture);
+
+    private TraceLogBuildOptions CurrentTraceLogBuildOptions() => new(
+        _logNumberWidth, _logTimeWidth, _logModuleWidth,
+        T("Trace_ThreadHeaderFormat"), T("Trace_LogUnmatchedCloser"), T("Trace_LogUnclosedSession"),
+        CultureInfo.CurrentCulture);
+
     private static TraceSessionKind TraceSessionKindForApi(string api) =>
         api is "user32!BeginPaint" or "user32!EndPaint" ? TraceSessionKind.Paint :
         api is "user32!GetDC" or "user32!GetDCEx" or "user32!ReleaseDC" ? TraceSessionKind.GetDc :
@@ -804,15 +818,15 @@ public sealed partial class MainWindow : Window
     // API-дерево отдельно для каждого потока, затем применяем сессии по DC.
     // Закрыватель сессии получает того же родителя, что и открыватель: их
     // левый отступ совпадает, а внутренние вызовы остаются на уровень ниже.
-    private void RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
+    private List<TraceThreadLogViewModel> BuildTraceLogProjection(
+        IReadOnlyList<TraceRawEntry> raw, TraceLogBuildOptions options)
     {
-        ClearTraceThreads();
+        // Plain model construction only. No TraceThreads, visual-tree, or
+        // TreeView access belongs to this method: callers run it on a worker.
+        var projection = new List<TraceThreadLogViewModel>();
         var count = raw.Count;
         if (count == 0)
-        {
-            RebuildTraceLogRows();
-            return;
-        }
+            return projection;
 
         // Запись кольца может содержать несколько потоков. Сессия — это
         // (поток, HDC, тип сессии), а не только HDC: один и тот же числовой
@@ -1099,14 +1113,42 @@ public sealed partial class MainWindow : Window
             var thread = new TraceThreadLogViewModel
             {
                 ThreadId = pair.Key,
-                Header = F("Trace_ThreadHeaderFormat", pair.Key),
+                Header = string.Format(options.Culture, options.ThreadHeaderFormat, pair.Key),
             };
             thread.Roots.AddRange(pair.Value);
-            TraceThreads.Add(thread);
+            projection.Add(thread);
+            BuildTraceLogRows(thread, options);
         }
-        RebuildTraceLogRows();
+        return projection;
+    }
+
+    private async Task RefreshTraceLog(IReadOnlyList<TraceRawEntry> raw)
+    {
+        // Capture the layout values on the UI thread, then build the complete
+        // plain projection away from UI. Applying it is a short UI-only step.
+        var options = CurrentTraceLogBuildOptions();
+        SetTraceAnalysisProgress(80);
+        var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
+        SetTraceAnalysisProgress(92);
+        ApplyTraceLogProjection(projection);
+    }
+
+    private void ApplyTraceLogProjection(IReadOnlyList<TraceThreadLogViewModel> projection)
+    {
+        ClearTraceThreads();
+        foreach (var thread in projection)
+            TraceThreads.Add(thread);
         if (TraceThreads.Count > 0)
             TraceThreadTabView.SelectedIndex = 0;
+
+        // Rows are already built by the worker. Only native containers and
+        // layout remain here; do not call RebuildTraceLogRows and duplicate
+        // the expensive model construction on the UI thread.
+        foreach (var thread in TraceThreads)
+        {
+            foreach (var tree in FindTraceLogTrees(thread))
+                RebuildTraceTree(tree, thread);
+        }
     }
 
     private static string TraceAnomalyText(TraceLogNode node) =>
@@ -1132,24 +1174,30 @@ public sealed partial class MainWindow : Window
 
             // This method runs for a new raw capture, never for an expander
             // click. TreeView expands/collapses its existing RootNodes instead.
-            thread.Rows.Clear();
-            thread.RootRows.Clear();
-            for (var i = 0; i < thread.Roots.Count; i++)
-            {
-                var row = BuildTraceLogRow(thread, thread.Roots[i],
-                    isLast: i == thread.Roots.Count - 1,
-                    ancestors: [], inheritedSession: TraceSessionKind.None);
-                thread.RootRows.Add(row);
-            }
-            RenumberTraceRows(thread);
+            BuildTraceLogRows(thread, CurrentTraceLogBuildOptions());
             foreach (var tree in FindTraceLogTrees(thread))
                 RebuildTraceTree(tree, thread);
         }
     }
 
+    private void BuildTraceLogRows(TraceThreadLogViewModel thread, TraceLogBuildOptions options)
+    {
+        thread.Rows.Clear();
+        thread.RootRows.Clear();
+        for (var i = 0; i < thread.Roots.Count; i++)
+        {
+            var row = BuildTraceLogRow(thread, thread.Roots[i],
+                isLast: i == thread.Roots.Count - 1,
+                ancestors: [], inheritedSession: TraceSessionKind.None, options: options);
+            thread.RootRows.Add(row);
+        }
+        RenumberTraceRows(thread);
+    }
+
     private TraceLogRowViewModel BuildTraceLogRow(
         TraceThreadLogViewModel thread, TraceLogNode node, bool isLast,
-        IReadOnlyList<bool> ancestors, TraceSessionKind inheritedSession)
+        IReadOnlyList<bool> ancestors, TraceSessionKind inheritedSession,
+        TraceLogBuildOptions options)
     {
         var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
         var guides = new List<TraceLogGuideCell>();
@@ -1185,10 +1233,11 @@ public sealed partial class MainWindow : Window
             ApiText = FormatTraceLogApi(node.Entry),
             Level = ancestors.Count,
             SessionKind = session,
-            AnomalyText = TraceAnomalyText(node),
-            NumberWidth = new GridLength(_logNumberWidth),
-            TimeWidth = new GridLength(_logTimeWidth),
-            ModuleWidth = new GridLength(_logModuleWidth),
+            AnomalyText = node.IsUnmatchedCloser ? options.UnmatchedCloserText
+                : node.IsUnclosed ? options.UnclosedSessionText : "",
+            NumberWidth = new GridLength(options.NumberWidth),
+            TimeWidth = new GridLength(options.TimeWidth),
+            ModuleWidth = new GridLength(options.ModuleWidth),
             Guides = guides,
         };
         node.ViewRow = row;
@@ -1199,7 +1248,7 @@ public sealed partial class MainWindow : Window
         {
             var child = BuildTraceLogRow(thread, node.Children[i],
                 isLast: i == node.Children.Count - 1,
-                childAncestors, session);
+                ancestors: childAncestors, inheritedSession: session, options: options);
             row.Children.Add(child);
         }
         return row;
@@ -1906,6 +1955,7 @@ public sealed partial class MainWindow : Window
             HighlightButton.Content = T("Btn_Highlight");
             ApiTreeTitleText.Text = T("ApiTree_Title");
             LogTitleText.Text = T("Log_Title");
+            TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
             RefreshTraceLogHeaders();
             RefreshTraceLogLanguage();
             CallTitleText.Text = T("Call_Title");
@@ -3602,20 +3652,51 @@ public sealed partial class MainWindow : Window
         StudioLog.Info($"unload probe after trace {(_unloadProbeAfterTrace ? "on" : "off")}");
     }
 
+    private bool ShowTraceAnalysisOverlay()
+    {
+        if (_traceAnalysisOverlayDepth++ > 0)
+            return false;
+        TraceAnalysisProgressText.Text = T("Trace_AnalysisRunning");
+        TraceAnalysisProgressBar.Value = 0;
+        TraceAnalysisProgressRing.IsActive = true;
+        TraceAnalysisOverlay.Visibility = Visibility.Visible;
+        return true;
+    }
+
+    private void SetTraceAnalysisProgress(double value) =>
+        TraceAnalysisProgressBar.Value = Math.Clamp(value, 0, 100);
+
+    private void HideTraceAnalysisOverlay()
+    {
+        if (_traceAnalysisOverlayDepth == 0 || --_traceAnalysisOverlayDepth > 0)
+            return;
+        TraceAnalysisProgressRing.IsActive = false;
+        TraceAnalysisOverlay.Visibility = Visibility.Collapsed;
+    }
+
     // Этап 3: отпускание прицела = захват + трасса (ProbeService Locked).
     private async Task RunTraceAsync()
     {
+        if (_traceAnalysisRunning)
+            return;
         if (_selected is null || !NativeMethods.IsWindow(_selected.Hwnd))
         {
             TraceStatusText.Text = T("Status_NeedLocked");
             return;
         }
         var info = _selected;
+        _traceAnalysisRunning = true;
         TraceButton.IsEnabled = false;
         TraceStatusText.Text = T("Trace_StatusRunning");
+        if (ShowTraceAnalysisOverlay())
+            SetTraceAnalysisProgress(5);
         StudioLog.Info($"trace requested pid={info.ProcessId} hwnd=0x{info.Hwnd.ToInt64():X} class={info.ClassName}");
         try
         {
+            // Let the shroud and spinner render before native injection/stop.
+            await Task.Yield();
+            var progress = new Progress<double>(value =>
+                SetTraceAnalysisProgress(10 + Math.Clamp(value, 0, 1) * 60));
             IReadOnlyList<TraceRawEntry> raw;
             IReadOnlyList<TraceEventInfo> events;
             // Платформа в процессе: трасса идёт только через PaintTrace (сессия).
@@ -3630,8 +3711,8 @@ public sealed partial class MainWindow : Window
             StudioLog.Info($"trace branch={(platformPresent ? "session" : "probe")} pid={info.ProcessId}");
             if (platformPresent)
             {
-                var sessionResult = await RunSessionTraceAsync(info);
-                if (sessionResult.Events is null || sessionResult.Events.Count == 0)
+                var sessionResult = await RunSessionTraceAsync(info, progress);
+                if (sessionResult is null || sessionResult.Events.Count == 0)
                 {
                     TraceStatusText.Text = FormatTraceEmptyReason();
                     StudioLog.Warn("session trace empty; keeping previous trace list, Probe not injected (platform present)");
@@ -3643,7 +3724,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 var result = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 3000,
-                    CheckedApiFilterIds());
+                    CheckedApiFilterIds(), progress: progress);
                 if (!result.Ok)
                 {
                     TraceStatusText.Text = F("Trace_StatusErrorFormat", result.Error);
@@ -3653,14 +3734,20 @@ public sealed partial class MainWindow : Window
                 events = result.Events;
                 raw = result.Raw ?? Array.Empty<TraceRawEntry>();
             }
+
+            // RefreshTraceLog builds the plain projection on a worker and only
+            // then applies it to XAML on this UI continuation.
+            SetTraceAnalysisProgress(78);
+            await RefreshTraceLog(raw);
+            SetTraceAnalysisProgress(96);
             // Конструктор патчей не заполняется автоматически: собранная
             // трасса кладётся только в нижний «Лог вызовов». Хуки в
             // конструктор попадают из сохранённого правила (SetTraceFromRule).
-            RefreshTraceLog(raw);
             StudioLog.Info($"trace log projection: raw={raw.Count} rows={TraceThreads.Sum(thread => GetVisibleTraceRows(thread).Count)} threads={TraceThreads.Count}");
             TraceStatusText.Text = F("Trace_StatusFoundFormat", events.Count);
             StudioLog.Info($"trace result: events={events.Count} " +
                            string.Join("; ", events.Select(x => $"{x.Api}<-{x.Caller} x{x.Count}")));
+            SetTraceAnalysisProgress(100);
         }
         catch (Exception ex)
         {
@@ -3670,7 +3757,9 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            HideTraceAnalysisOverlay();
             TraceButton.IsEnabled = true;
+            _traceAnalysisRunning = false;
         }
     }
 
@@ -3794,8 +3883,7 @@ public sealed partial class MainWindow : Window
 
     // Сессионная трасса через PaintTrace: цель в секцию, старт, перерисовка,
     // пауза на запись кольца, стоп. Возвращает null при отказе сессии.
-    private async Task<(IReadOnlyList<TraceEventInfo>? Events, IReadOnlyList<TraceRawEntry> Raw)>
-        RunSessionTraceAsync(WindowElement info)
+    private async Task<TraceAnalysisResult?> RunSessionTraceAsync(WindowElement info, IProgress<double>? progress = null)
     {
         PatchSessionClient? session = null;
         var ownSession = false;
@@ -3813,7 +3901,7 @@ public sealed partial class MainWindow : Window
             catch (Exception ex)
             {
                 StudioLog.Warn("session trace: client failed: " + ex.Message);
-                return (null, Array.Empty<TraceRawEntry>());
+                return null;
             }
         }
         try
@@ -3821,13 +3909,15 @@ public sealed partial class MainWindow : Window
             session.SetTraceTarget(info.Hwnd);
             session.ResetTraceDbg();
             StudioLog.Info($"session trace: client ready pid={info.ProcessId}, starting");
+            progress?.Report(0.05);
             var (traceStarted, traceError) = await session.StartTraceAsync();
             StudioLog.Info($"session trace: start returned ok={traceStarted} error=\"{traceError}\"");
             if (!traceStarted)
             {
                 StudioLog.Warn("session trace start failed: " + traceError);
-                return (null, Array.Empty<TraceRawEntry>());
+                return null;
             }
+            progress?.Report(0.20);
             WindowProbe.Repaint(info.Hwnd);
             var root = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
             if (root != IntPtr.Zero && root != info.Hwnd)
@@ -3837,19 +3927,32 @@ public sealed partial class MainWindow : Window
             for (var waited = 0; waited < 2500 && session.TraceCountRaw <= 0; waited += 50)
                 await Task.Delay(50);
             await Task.Delay(300);
+            progress?.Report(0.35);
             StudioLog.Info($"session trace: before stop count={session.TraceCountRaw} " +
                            $"head={session.TraceHeadRaw} enabled={session.TraceEnabledRaw}");
+
+            // Capture first, then issue the platform stop command. A detour
+            // may still be finishing a record, so verify the ring metadata
+            // after stop and recapture if it changed during the first copy.
+            session.SetTraceEnabled(false);
+            var snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
+            progress?.Report(0.40);
             var (traceStopped, traceStopError) = await session.StopTraceWithResultAsync();
+            progress?.Report(0.55);
             if (!traceStopped)
                 StudioLog.Warn($"session trace: stop failed: {traceStopError}; reading the retained ring for diagnostics");
-            StudioLog.Info("session trace: stopped, reading ring");
-            var events = session.ReadTrace();
-            var raw = session.ReadTraceRaw();
-            _lastTraceDbg = session.TraceDbgValues;
+            if (snapshot.Head != snapshot.Total ||
+                snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw)
+                snapshot = await Task.Run(() => session!.CaptureTraceSnapshot());
+            progress?.Report(0.65);
+            StudioLog.Info("session trace: stopped, analyzing snapshot");
+            var analysis = await Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot));
+            _lastTraceDbg = analysis.DebugValues;
+            progress?.Report(0.90);
             StudioLog.Info($"session trace: after read count={session.TraceCountRaw} " +
-                           $"head={session.TraceHeadRaw} raw={raw.Count} " +
+                           $"head={session.TraceHeadRaw} raw={analysis.Raw.Count} " +
                            $"dbg=[{string.Join(",", _lastTraceDbg)}]");
-            return (events, raw);
+            return analysis;
         }
         finally
         {
@@ -4105,93 +4208,122 @@ public sealed partial class MainWindow : Window
         // Трасса вердикта: PaintTrace из PatchSession; Probe — только без платформы.
         if (NativeMethods.IsWindow(info.Hwnd))
         {
-            IReadOnlyList<TraceEventInfo>? events = null;
-            if (sessionApplied && _sessionPreview is not null)
+            if (ShowTraceAnalysisOverlay())
+                SetTraceAnalysisProgress(5);
+            try
             {
-                var (traceStarted, traceError) = await _sessionPreview.StartTraceAsync();
-                if (traceStarted)
+                var autoProgress = new Progress<double>(value =>
+                    SetTraceAnalysisProgress(10 + Math.Clamp(value, 0, 1) * 80));
+                IReadOnlyList<TraceEventInfo>? events = null;
+                if (sessionApplied && _sessionPreview is not null)
                 {
-                    WindowProbe.Repaint(info.Hwnd);
-                    var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
-                    if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
-                        WindowProbe.Repaint(traceRoot);
-                    await Task.Delay(700);
-                    var (traceStopped, traceStopError) = await _sessionPreview.StopTraceWithResultAsync();
-                    if (!traceStopped)
-                        StudioLog.Warn($"auto preview: session stop failed: {traceStopError}");
-                    events = _sessionPreview.ReadTrace();
-                }
-                else
-                {
-                    StudioLog.Warn("session trace failed: " + traceError);
-                }
-            }
-            if ((events is null || events.Count == 0) &&
-                !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
-            {
-                // Probe-трасса разрешена только без платформы в процессе:
-                // поверх PaintTrace её ставить нельзя (две копии Detours).
-                var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700,
-                    CheckedApiFilterIds());
-                if (trace.Ok)
-                    events = trace.Events;
-                else
-                    StudioLog.Warn("auto preview trace failed: " + trace.Error);
-            }
-            else if (events is null || events.Count == 0)
-            {
-                StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
-                TraceStatusText.Text = T("Trace_StatusSessionEmpty");
-            }
-            if (events is not null && events.Count > 0)
-            {
-                var mode = SelectedText(TraceModeCombo) ?? "black";
-                TraceEvents.Clear();
-                foreach (var ev in events)
-                {
-                    var spec = GlassPatchCatalog.FindHook(ev.Api);
-                    TraceEvents.Add(new TraceEventViewModel
+                    var previewSession = _sessionPreview;
+                    autoProgress.Report(0.05);
+                    var (traceStarted, traceError) = await previewSession.StartTraceAsync();
+                    if (traceStarted)
                     {
-                        Api = ev.Api,
-                        Caller = ev.Caller,
-                        Count = ev.Count,
-                        Sample = ev.Sample,
-                        Mode = spec?.Kind == "fill" ? mode : null,
-                        Supported = spec is not null,
-                        HandledByPlatform = ev.HandledByPlatform,
-                        IsService = IsServiceApi(ev.Api),
-                        CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
-                        Selected = false,
-                    });
+                        WindowProbe.Repaint(info.Hwnd);
+                        var traceRoot = NativeMethods.GetAncestor(info.Hwnd, NativeMethods.GA_ROOT);
+                        if (traceRoot != IntPtr.Zero && traceRoot != info.Hwnd)
+                            WindowProbe.Repaint(traceRoot);
+                        await Task.Delay(700);
+                        autoProgress.Report(0.35);
+                        previewSession.SetTraceEnabled(false);
+                        var snapshot = await Task.Run(() => previewSession.CaptureTraceSnapshot());
+                        autoProgress.Report(0.40);
+                        var (traceStopped, traceStopError) = await previewSession.StopTraceWithResultAsync();
+                        autoProgress.Report(0.55);
+                        if (!traceStopped)
+                            StudioLog.Warn($"auto preview: session stop failed: {traceStopError}");
+                        if (snapshot.Head != snapshot.Total ||
+                            snapshot.Head != previewSession.TraceHeadRaw || snapshot.Total != previewSession.TraceCountRaw)
+                            snapshot = await Task.Run(() => previewSession.CaptureTraceSnapshot());
+                        autoProgress.Report(0.65);
+                        var analysis = await Task.Run(() => previewSession.AnalyzeTraceSnapshot(info.ProcessId, snapshot));
+                        autoProgress.Report(0.90);
+                        events = analysis.Events;
+                    }
+                    else
+                    {
+                        StudioLog.Warn("session trace failed: " + traceError);
+                    }
                 }
-                // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
-                // ничего не рисуют и не должны делать «Сработал» недостижимым.
-                // Handled — штатный путь платформы обработал окно (маркер);
-                // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
-                var drawing = TraceEvents.Where(e => !e.IsService).ToList();
-                var supported = drawing.Count(e => e.Supported);
-                var outside = drawing.Count - supported;
-                var handledAny = drawing.Any(e => e.HandledByPlatform);
-                var bufferedOnly = drawing.Count > 0 && !handledAny &&
-                                   drawing.All(e => IsBlitApi(e.Api));
-                var verdictKey = drawing.Count == 0
-                    ? "AutoVerdict_NotWorked"
-                    : bufferedOnly ? "AutoVerdict_Buffered"
-                    : outside == 0 ? "AutoVerdict_Worked"
-                    : handledAny || supported > 0 ? "AutoVerdict_Partial"
-                    : "AutoVerdict_NotWorked";
-                var verdict = T(verdictKey);
-                TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
-                ScrollToTraceCard();
-                StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
-                PatchSummaryText.Text = StatusText.Text;
-                StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
-                               $"outside={outside} handled={handledAny} verdict={verdictKey}");
+                if ((events is null || events.Count == 0) &&
+                    !sessionApplied && !PlatformLauncher.HasControlWindow(info.ProcessId))
+                {
+                    // Probe-трасса разрешена только без платформы в процессе:
+                    // поверх PaintTrace её ставить нельзя (две копии Detours).
+                    var trace = await _traceClient.TraceAsync(info.ProcessId, info.ProcessArch, info.Hwnd, 700,
+                        CheckedApiFilterIds(), progress: autoProgress);
+                    if (trace.Ok)
+                        events = trace.Events;
+                    else
+                        StudioLog.Warn("auto preview trace failed: " + trace.Error);
+                }
+                else if (events is null || events.Count == 0)
+                {
+                    StudioLog.Warn("session trace empty; Probe fallback skipped (platform present), keeping previous trace list");
+                    TraceStatusText.Text = T("Trace_StatusSessionEmpty");
+                }
+                if (events is not null && events.Count > 0)
+                {
+                    var mode = SelectedText(TraceModeCombo) ?? "black";
+                    TraceEvents.Clear();
+                    foreach (var ev in events)
+                    {
+                        var spec = GlassPatchCatalog.FindHook(ev.Api);
+                        TraceEvents.Add(new TraceEventViewModel
+                        {
+                            Api = ev.Api,
+                            Caller = ev.Caller,
+                            Count = ev.Count,
+                            Sample = ev.Sample,
+                            Mode = spec?.Kind == "fill" ? mode : null,
+                            Supported = spec is not null,
+                            HandledByPlatform = ev.HandledByPlatform,
+                            IsService = IsServiceApi(ev.Api),
+                            CanSelect = !string.IsNullOrEmpty(ev.Caller) && ev.Caller != "?",
+                            Selected = false,
+                        });
+                    }
+                    // Вердикт — по НЕслужебным группам: BeginPaint/GetDC и т.п.
+                    // ничего не рисуют и не должны делать «Сработал» недостижимым.
+                    // Handled — штатный путь платформы обработал окно (маркер);
+                    // одни блиты готового bitmap без обработки — GDI+/Direct2D/буфер.
+                    var drawing = TraceEvents.Where(e => !e.IsService).ToList();
+                    var supported = drawing.Count(e => e.Supported);
+                    var outside = drawing.Count - supported;
+                    var handledAny = drawing.Any(e => e.HandledByPlatform);
+                    var bufferedOnly = drawing.Count > 0 && !handledAny &&
+                                       drawing.All(e => IsBlitApi(e.Api));
+                    var verdictKey = drawing.Count == 0
+                        ? "AutoVerdict_NotWorked"
+                        : bufferedOnly ? "AutoVerdict_Buffered"
+                        : outside == 0 ? "AutoVerdict_Worked"
+                        : handledAny || supported > 0 ? "AutoVerdict_Partial"
+                        : "AutoVerdict_NotWorked";
+                    var verdict = T(verdictKey);
+                    TraceStatusText.Text = F("Trace_StatusFoundFormat", TraceEvents.Count);
+                    ScrollToTraceCard();
+                    StatusText.Text = F("Status_AutoVerdictFormat", verdict, drawing.Count, supported, outside);
+                    PatchSummaryText.Text = StatusText.Text;
+                    StudioLog.Info($"auto preview trace: groups={drawing.Count} patchable={supported} " +
+                                   $"outside={outside} handled={handledAny} verdict={verdictKey}");
+                }
+                else
+                {
+                    // Трассы нет (цель недоступна) — прежний список не затираем.
+                    StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
+                }
             }
-            else
+            catch (Exception ex)
             {
-                // Трассы нет (цель недоступна) — прежний список не затираем.
-                StudioLog.Warn("auto preview trace unavailable; keeping previous trace list");
+                StudioLog.Warn("auto preview trace failed: " + ex);
+                TraceStatusText.Text = F("Trace_StatusErrorFormat", ex.Message);
+            }
+            finally
+            {
+                HideTraceAnalysisOverlay();
             }
         }
         // Успех предпросмотра — только подтверждённое платформой подключение;

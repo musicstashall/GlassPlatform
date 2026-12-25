@@ -16,6 +16,20 @@ namespace GlassUIStudio.Services;
 
 public sealed record TraceEventInfo(string Api, string Caller, int Count, string Sample, bool HandledByPlatform = false);
 
+// Snapshot is intentionally taken before the potentially slow probe stop and
+// module resolution. Entries retain caller base addresses; names are resolved
+// later by AnalyzeTraceSnapshot on a worker thread.
+// Head/Total are the native ring cursors. Native Record increments Head before
+// filling an entry and Total at the end, so unequal cursors also detect an
+// in-flight write that a simple post-stop metadata comparison could miss.
+public sealed record TraceSnapshot(
+    IReadOnlyList<TraceRawEntry> Entries, int[] DebugValues, int Head, int Total);
+
+public sealed record TraceAnalysisResult(
+    IReadOnlyList<TraceRawEntry> Raw,
+    IReadOnlyList<TraceEventInfo> Events,
+    int[] DebugValues);
+
 // Сырая запись сессионной трассы (этап 2): rect/color/theme + caller/session/handled.
 // Hwnd/Tick64/Hdc/ThreadId — для дерева лога: студия собирает сессии
 // по (ThreadId, HDC, тип сессии), не смешивая вызовы разных потоков.
@@ -582,7 +596,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
     private uint _lastProbePid;
 
     public async Task<TraceResult> TraceAsync(uint pid, string arch, IntPtr hwnd, int durationMs = 3000,
-        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default)
+        IReadOnlyList<uint>? apiFilter = null, CancellationToken ct = default, IProgress<double>? progress = null)
     {
         if (!string.Equals(arch, PatchPaths.Arch, StringComparison.OrdinalIgnoreCase))
             return new TraceResult(false,
@@ -602,7 +616,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         await _gate.WaitAsync(ct);
         try
         {
-            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct), ct);
+            return await Task.Run(() => TraceCore(pid, hwnd, durationMs, apiFilter, ct, progress), ct);
         }
         catch (Exception ex)
         {
@@ -635,8 +649,10 @@ public sealed class ProbeTraceClient : IAsyncDisposable
         return null;
     }
 
-    private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter, CancellationToken ct)
+    private TraceResult TraceCore(uint pid, IntPtr hwnd, int durationMs, IReadOnlyList<uint>? apiFilter,
+        CancellationToken ct, IProgress<double>? progress)
     {
+        progress?.Report(0.05);
         var corePath = FindCoreDll();
         if (corePath is null)
             return new TraceResult(false, "GlassCore.dll not found near studio", []);
@@ -705,6 +721,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
             if (!initOk)
                 return new TraceResult(false, "GlassCore_ProbeOnlyInit returned failure", []);
             _lastProbePid = pid;
+            progress?.Report(0.20);
 
             // Reset only after the old probe is stopped and the new detours
             // are installed, then enable recording immediately before repaint.
@@ -718,6 +735,7 @@ public sealed class ProbeTraceClient : IAsyncDisposable
 
             // Keep collecting for the whole duration so interaction-dependent
             // painting is not cut off after the first repaint.
+            progress?.Report(0.35);
             var deadline = Environment.TickCount64 + Math.Max(900, durationMs);
             while (Environment.TickCount64 < deadline)
             {
@@ -725,19 +743,33 @@ public sealed class ProbeTraceClient : IAsyncDisposable
                 Thread.Sleep(50);
             }
 
-            // Stop producers before reading. Otherwise the ring can rotate
-            // between ReadTrace and ReadTraceRaw and the two views disagree.
+            // Take the quick in-memory snapshot before the potentially slow
+            // stop/drain. If a detour was writing during that copy, recapture
+            // after StopProbe; analysis never consumes a partially written ring.
             session.SetTraceEnabled(false);
+            var snapshot = session.CaptureTraceSnapshot();
+            progress?.Report(0.40);
             var stopError = StopProbe();
             stopCompleted = stopError is null;
+            progress?.Report(0.55);
+            if (stopCompleted &&
+                (snapshot.Head != snapshot.Total ||
+                 snapshot.Head != session.TraceHeadRaw || snapshot.Total != session.TraceCountRaw))
+                snapshot = session.CaptureTraceSnapshot();
+            progress?.Report(0.65);
             if (stopCompleted && UnloadAfterTrace)
                 unloadCompleted = UnloadProbeDll(pid);
+            progress?.Report(0.75);
 
-            var events = session.ReadTrace();
-            var raw = session.ReadTraceRaw();
+            // TraceCore itself runs on Task.Run. Analyze only after the
+            // snapshot and stop, keeping Toolhelp/module resolution off the UI.
+            var analysis = session.AnalyzeTraceSnapshot(pid, snapshot);
+            var events = analysis.Events;
+            var raw = analysis.Raw;
+            progress?.Report(0.90);
             StudioLog.Info($"probe trace read pid={pid} count={session.TraceCountRaw} " +
                            $"head={session.TraceHeadRaw} raw={raw.Count} " +
-                           $"dbg=[{string.Join(",", session.TraceDbgValues)}]");
+                           $"dbg=[{string.Join(",", analysis.DebugValues)}]");
             if (stopError is not null)
                 return new TraceResult(false, stopError, events, raw);
             if (UnloadAfterTrace && !unloadCompleted)

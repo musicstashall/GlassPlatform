@@ -78,6 +78,7 @@
   <data name="UnloadProbe_On" xml:space="preserve"><value>Выгружать (платформа выкл.)</value></data>
   <data name="UnloadProbe_Off" xml:space="preserve"><value>Оставлять загруженным</value></data>
   <data name="Trace_StatusRunning" xml:space="preserve"><value>Трассировка цели…</value></data>
+  <data name="Trace_AnalysisRunning" xml:space="preserve"><value>Выполняется анализ...</value></data>
   <data name="Trace_StatusFoundFormat" xml:space="preserve"><value>Собрано групп вызовов: {0} — в логе вызовов ниже. Конструктор патчей не заполняется автоматически.</value></data>
   <data name="Trace_StatusErrorFormat" xml:space="preserve"><value>Ошибка трассы: {0}</value></data>
   <data name="Trace_StatusSessionEmpty" xml:space="preserve"><value>Сессионная трасса платформы пуста: окно не перерисовалось или цель недоступна. Список трасс не изменён.</value></data>

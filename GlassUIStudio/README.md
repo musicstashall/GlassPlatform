@@ -198,6 +198,12 @@ hooks with the caller module.
   the opaque alpha-text path by default. `Other`/`Custom` windows use
   `CustomHost` (WndCompat) and `CustomHooks` (GlassCore).
 
+## Trace analysis pipeline
+
+The asynchronous capture/analysis/UI-projection procedure, snapshot consistency
+rules, busy overlay, rejected approaches, and validation limits are documented
+in [TraceAnalysisPipeline.md](docs/TraceAnalysisPipeline.md).
+
 ## Patch model
 
 ```json
