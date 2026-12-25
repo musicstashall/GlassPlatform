@@ -30,6 +30,8 @@ The following invariants are part of the procedure, not optional optimizations:
   on the UI thread first. The worker must not call `T`, `F`, or unsynchronized
   `StudioResources` lookups.
 - API row numbers remain `RawIndex + 1`; they are not visible-row ordinals.
+- Anomaly markers are presented immediately after the API text, rather than in
+  a far-right row column; this presentation change does not alter tree order.
 - Visible striping is independent of raw API numbering.
 - Expand/collapse and striping must not clear `Rows`, call
   `RebuildTraceLogRows`, or rebuild `RootNodes`/the whole tree.

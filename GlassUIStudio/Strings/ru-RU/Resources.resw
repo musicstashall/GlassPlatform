@@ -103,8 +103,8 @@
   <data name="Trace_RoleAll" xml:space="preserve"><value>Все роли</value></data>
   <data name="Trace_SessionHeaderFormat" xml:space="preserve"><value>Paint-сессия S{0} ({1}) · вызовов: {2}</value></data>
   <data name="Trace_ThreadHeaderFormat" xml:space="preserve"><value>Поток {0}</value></data>
-  <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>закрыватель без открывателя</value></data>
-  <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>незакрытая сессия</value></data>
+  <data name="Trace_LogUnmatchedCloser" xml:space="preserve"><value>сессия открыта вне снимка</value></data>
+  <data name="Trace_LogUnclosedSession" xml:space="preserve"><value>сессия не закрыта в снимке</value></data>
   <data name="Trace_ProbeHeader" xml:space="preserve"><value>Группы из трассы</value></data>
   <data name="Trace_FilterAllApis" xml:space="preserve"><value>Все API</value></data>
   <data name="Trace_HooksFromRule" xml:space="preserve"><value>Хуки загружены из сохранённого правила. Собери новую трассу или измени выбор.</value></data>

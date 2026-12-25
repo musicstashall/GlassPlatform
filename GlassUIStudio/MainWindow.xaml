@@ -683,9 +683,11 @@
                                                                     </Grid>
                                                                 </Border>
                                                                 <Grid Grid.Column="2">
+                                                                    <!-- Keep the anomaly marker next to the API text instead of
+                                                                         pinning it to the far-right edge of the row. -->
                                                                     <Grid.ColumnDefinitions>
-                                                                        <ColumnDefinition Width="*" />
                                                                         <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
                                                                     </Grid.ColumnDefinitions>
                                                                     <TextBlock Text="{x:Bind Row.ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -696,7 +698,7 @@
                                                                                Visibility="{x:Bind Row.IsCloser}" />
                                                                     <TextBlock Grid.Column="1" Text="{x:Bind Row.AnomalyText, Mode=OneWay}"
                                                                                Foreground="#FFD13438" FontSize="11" Margin="4,0,0,0"
-                                                                               VerticalAlignment="Center"
+                                                                               HorizontalAlignment="Left" VerticalAlignment="Center"
                                                                                Visibility="{x:Bind Row.AnomalyVisibility}" />
                                                                 </Grid>
                                                             </Grid>

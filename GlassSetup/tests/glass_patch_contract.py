@@ -780,6 +780,15 @@ for resw in ("GlassUIStudio/Strings/en-US/Resources.resw",
                 "Trace_ThreadHeaderFormat", "Trace_LogUnmatchedCloser", "Trace_LogUnclosedSession",
                 "Trace_CondForbid", "Trace_CondNone", "Trace_CondGlyph"):
         assert f'name="{key}"' in text, (resw, key)
+_ru_resources = ET.fromstring(
+    (root / "GlassUIStudio/Strings/ru-RU/Resources.resw").read_text(encoding="utf-8"))
+_ru_values = {
+    item.attrib["name"]: item.findtext("value")
+    for item in _ru_resources
+    if item.tag.rsplit("}", 1)[-1] == "data"
+}
+assert _ru_values["Trace_LogUnclosedSession"] == "сессия не закрыта в снимке"
+assert _ru_values["Trace_LogUnmatchedCloser"] == "сессия открыта вне снимка"
 # Сессии GetDC: PaintTrace открывает сессию и на GetDC (bit1 записи);
 # источник сохраняется в метаданных, но отдельного session-filter нет.
 assert "g_sessionFromGetDc" in paint_trace
@@ -801,6 +810,15 @@ assert _trace_row_xaml.index('Text="{x:Bind Row.ApiText}"') < _trace_row_xaml.in
 # Check the attribute through XML rather than depending on attribute order or
 # on Loaded being the first attribute on <TreeView>. The handler is required.
 _trace_xaml_root = ET.fromstring(xaml)
+_trace_parents = {child: parent for parent in _trace_xaml_root.iter() for child in parent}
+_anomaly_text = next(
+    element for element in _trace_xaml_root.iter()
+    if element.attrib.get("Text") == "{x:Bind Row.AnomalyText, Mode=OneWay}")
+_api_grid = _trace_parents[_anomaly_text]
+_api_columns = next(
+    child for child in _api_grid
+    if child.tag.rsplit("}", 1)[-1] == "Grid.ColumnDefinitions")
+assert [column.attrib.get("Width") for column in _api_columns] == ["Auto", "*"]
 _trace_tree = next(
     element for element in _trace_xaml_root.iter()
     if element.tag.rsplit("}", 1)[-1] == "TreeView"
