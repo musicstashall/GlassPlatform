@@ -854,7 +854,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        int DepthAt(int index) => raw[index].HasCallDepth ? Math.Max(0, raw[index].CallDepth) : 0;
+        int DepthAt(int index) => Math.Max(0, raw[index].CallDepth);
 
         // Обратный post-order обход: родитель с глубиной d-1 всегда
         // встречается позже в исходном кольце. Стеки отдельно по threadId

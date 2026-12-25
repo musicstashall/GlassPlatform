@@ -365,6 +365,7 @@ public sealed class PatchSessionClient : IDisposable
             var apiId = (uint)ReadInt32At(entry);
             if (apiId == 0 || apiId >= (uint)TraceApiNames.Length) continue;
             var reserved1 = (uint)ReadInt32At(IntPtr.Add(entry, 68));
+            var hasCallDepth = (reserved1 & 8) != 0;
             var callerBase = ReadInt64At(IntPtr.Add(entry, 56));
             var callerName = callerBase != 0 && modules.TryGetValue(callerBase, out var cn) ? cn : "";
             result.Add(new TraceRawEntry(
@@ -378,7 +379,7 @@ public sealed class PatchSessionClient : IDisposable
                 (reserved1 >> 4) & 0x00FFFFFFu, (reserved1 & 1) != 0, callerName, (reserved1 & 2) != 0, (reserved1 & 4) != 0,
                 ReadInt64At(IntPtr.Add(entry, 8)), ReadInt64At(IntPtr.Add(entry, 16)),
                 ReadInt64At(IntPtr.Add(entry, 72)), ReadInt64At(IntPtr.Add(entry, 80)),
-                (int)((reserved1 >> 28) & 0x0F), (reserved1 & 8) != 0,
+                hasCallDepth ? (int)((reserved1 >> 28) & 0x0F) : 0, hasCallDepth,
                 (uint)ReadInt32At(IntPtr.Add(entry, 4))));
         }
         // Стабильная сортировка по Tick64 (OrderBy, не List.Sort):
