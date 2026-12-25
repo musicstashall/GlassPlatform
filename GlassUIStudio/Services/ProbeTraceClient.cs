@@ -132,7 +132,7 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
 public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
 {
     private string _header = "";
-    public uint ThreadId { get; init; }
+    public uint ThreadId { get; set; }
     public string Header
     {
         get => _header;

@@ -764,6 +764,8 @@ assert "TraceSessionPivot_SelectionChanged" not in main_cs
 assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
 assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
 assert "Trace_ThreadHeaderFormat" in main_cs
+# XamlTypeInfo generates setters for bindable view-model properties.
+assert "public uint ThreadId { get; set; }" in trace_client
 assert "Dictionary<(uint ThreadId, long Hdc)" in main_cs
 assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
 # After removing the old Auto Pivot row, the center splitter resizes row 0
