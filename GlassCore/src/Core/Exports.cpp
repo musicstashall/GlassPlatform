@@ -74,7 +74,10 @@ void WINAPI GlassCore_ProbeUnload()
 {
     // When the engine owns GlassCore.dll, stop only the probe. Never free
     // the shared image from this probe-only export.
-    if (GlassCore::Engine::IsActive())
+    // PaintTrace can outlive the Studio StopTrace command: that command only
+    // disables recording, while its detours remain attached until native
+    // cleanup. Do not unmap their code from the probe-only unload path.
+    if (GlassCore::Engine::IsActive() || GlassCore::PaintTrace::IsActive())
     {
         (void)GlassCore::ApiProbe::Stop();
         return;
@@ -86,8 +89,10 @@ void WINAPI GlassCore_ProbeUnload()
     if (!GlassCore::ApiProbe::Stop())
         return;
 
-    // The engine may have started while Stop was draining detours.
-    if (GlassCore::Engine::IsActive())
+    // The engine or PaintTrace may have started while Stop was draining
+    // detours. General engine shutdown is intentionally left to its owner.
+    if (GlassCore::Engine::IsActive() || GlassCore::PaintTrace::IsActive() ||
+        GlassCore::ApiProbe::IsActive())
         return;
 
     if (HMODULE mod = GetModuleHandleW(L"GlassCore.dll"))

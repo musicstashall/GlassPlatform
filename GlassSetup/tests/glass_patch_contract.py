@@ -660,6 +660,11 @@ assert crashguard.count("entered = g_crashGuardReentry.TryEnter()") == 2
 probe_h = (root / "GlassCore/Include/Hooks/ApiProbe.h").read_text(encoding="utf-8")
 assert "GlassCore_ProbeStop" in trace_client and "bool Stop() noexcept" in probe_h
 assert "BOOL WINAPI GlassCore_ProbeStop" in exports_cpp
+# Probe unload must not unmap PaintTrace detours left behind by the flag-only
+# StopTrace, and must recheck both probe and engine state after draining.
+assert "GlassCore::PaintTrace::IsActive()" in exports_cpp
+assert "GlassCore::ApiProbe::IsActive()" in exports_cpp
+assert "bool IsActive() noexcept" in (root / "GlassCore/Include/Hooks/PaintTrace.h").read_text(encoding="utf-8")
 assert "BOOL WINAPI GlassCore_ProbeSetApiFilter" in exports_cpp
 for export_name in ("GlassCore_ProbeOnlyInit", "GlassCore_ProbeSetApiFilter",
                     "GlassCore_ProbeStop", "GlassCore_ProbeUnload"):
@@ -814,6 +819,17 @@ assert "Rows.Clear" not in _expander_click and "RebuildTraceLogRows" not in _exp
 # XamlTypeInfo generates setters for bindable view-model properties.
 assert "public uint ThreadId { get; set; }" in trace_client
 assert "Dictionary<(uint ThreadId, long Hdc, TraceSessionKind Kind)" in main_cs
+# A call on an unknown nonzero DC stays in the outer active session instead
+# of escaping the BeginPaint/EndPaint branch as a new root.
+assert "session = threadSessions[0];" in main_cs
+# PaintTrace rows without detour depth must not pop the ApiProbe post-order
+# stack when both producers are present in the same ring.
+assert "if (!raw[i].HasCallDepth)" in main_cs
+# The last child (including EndPaint) has an elbow without a bottom segment;
+# raw capture numbers remain attached to nodes after tree flattening.
+assert "ShowBottomVertical = immediateParent && !isLast" in main_cs
+assert "ShowBottomVertical = immediateParent && continues" not in main_cs
+assert "row.Number = row.Node.RawIndex + 1" in main_cs
 assert "IsUnmatchedCloser" in main_cs and "Trace_LogUnmatchedCloser" in main_cs
 # After removing the old Auto Pivot row, the center splitter resizes row 0
 # (TraceCard), not the fixed 7 px splitter row.

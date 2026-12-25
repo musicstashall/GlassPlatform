@@ -932,6 +932,14 @@ public sealed partial class MainWindow : Window
                 }
                 else if (entry.Hdc == 0 && threadSessions.Count > 0)
                     session = threadSessions[^1];
+                // A wrapper can call a GDI detour with another (memory) DC.
+                // If that nonzero DC has no exact session key, do not turn the
+                // call into a new root: keep it in the outer active session.
+                // Exact (ThreadId, HDC, Kind) matches above still win for
+                // nested CompatDC sessions; this fallback is only for an
+                // unknown nonzero DC.
+                if (session is null && entry.Hdc != 0 && threadSessions.Count > 0)
+                    session = threadSessions[0];
                 if (session is not null)
                 {
                     ownSessions[i] = session.Id;
@@ -950,6 +958,12 @@ public sealed partial class MainWindow : Window
         var apiStacks = new Dictionary<uint, List<int>>();
         for (var i = count - 1; i >= 0; --i)
         {
+            // PaintTrace entries do not carry a detour depth. They share the
+            // ring with ApiProbe entries, but must not pop the ApiProbe
+            // post-order stack: doing so would detach every later API parent
+            // in a mixed capture. They are parented by the session pass below.
+            if (!raw[i].HasCallDepth)
+                continue;
             var threadId = raw[i].ThreadId;
             if (!apiStacks.TryGetValue(threadId, out var stack))
             {
@@ -1142,25 +1156,21 @@ public sealed partial class MainWindow : Window
         for (var i = 0; i < ancestors.Count; ++i)
         {
             var immediateParent = i == ancestors.Count - 1;
-            // ancestors[j] = "у узла на этом уровне есть следующий sibling".
-            // Линия предка продолжается, пока ниже по этому пути есть любой
-            // следующий sibling, либо у текущей строки есть следующий sibling.
-            // Иначе линия должна закончиться на середине текущей строки, а не
-            // пропасть целиком — это давало обрывы на последних descendant.
-            // Линия продолжается не только к следующему sibling: если у
-            // текущего узла есть дети, она должна пройти через всю его
-            // строку и соединиться с первым descendant. Учитываем также
-            // продолжение самого предка этого столбца (j == i).
+            // Keep the existing continuation rules for higher ancestor columns.
+            // The immediate-parent column is different: its vertical ends at
+            // this row's elbow when this is the last child. In particular, an
+            // ancestor's later sibling must not add a bottom segment to EndPaint
+            // (or to any other last child).
             var continues = node.HasChildren || !isLast;
             for (var j = i; j < ancestors.Count; ++j)
                 continues = continues || ancestors[j];
             guides.Add(new TraceLogGuideCell
             {
-                // Earlier columns are continuous for the whole row. The
-                // immediate-parent column has an elbow and two half segments.
                 ShowVertical = !immediateParent && continues,
                 ShowTopVertical = immediateParent || !continues,
-                ShowBottomVertical = immediateParent && continues,
+                // A last child has only the top half and the elbow. Its own
+                // children use ShowParentStart in the separate expander slot.
+                ShowBottomVertical = immediateParent && !isLast,
                 ShowElbow = immediateParent,
             });
         }

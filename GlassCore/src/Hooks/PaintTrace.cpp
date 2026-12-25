@@ -990,6 +990,15 @@ namespace GlassCore::PaintTrace
         return RecordingNow();
     }
 
+    bool IsActive() noexcept
+    {
+        // DetachAttached сбрасывает g_installed до транзакции и восстанавливает
+        // его при любой неудаче. Пока транзакция идёт, g_inHook также не даёт
+        // ProbeUnload считать образ свободным.
+        return InterlockedCompareExchange(&g_installed, 0, 0) != 0 ||
+               InterlockedCompareExchange(&g_inHook, 0, 0) != 0;
+    }
+
     HWND SessionTargetHwnd() noexcept
     {
         __try
