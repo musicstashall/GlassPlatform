@@ -363,7 +363,10 @@ public sealed class PatchSessionClient : IDisposable
             if (snapshot.Head == snapshot.Total &&
                 snapshot.Head == ReadInt32(OffTraceHead) &&
                 snapshot.Total == ReadInt32(OffTraceCount))
+            {
+                TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);
                 return snapshot;
+            }
             Thread.Sleep(1);
         }
         throw new InvalidOperationException("trace ring did not become stable");

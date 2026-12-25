@@ -80,6 +80,17 @@ copy up to 100 iterations with 1 ms sleeps and returns only when the cursors
 are equal and unchanged before/after the copy. If no stable snapshot is obtained,
 it throws `InvalidOperationException` rather than analyzing a partial entry.
 
+For temporary raw-order and session diagnosis, every stable snapshot is also
+written as JSON to `%LOCALAPPDATA%\GlassPlatform\Logs\TraceSnapshots`. The file
+contains the capture UTC time, target PID, and the complete `TraceSnapshot`:
+`Entries`, `DebugValues`, `Head`, and `Total`. The entry array retains logical
+ring order and every `TraceRawEntry` field before module resolution and Tick64
+sorting. Export is best-effort; an I/O or serialization failure only writes a
+Studio warning and does not fail the trace. Each stable capture, including a
+recapture, gets a separate file. This diagnostic JSON export is separate from
+LogViewer's Windows process-minidump command and is intended to be removed
+after the raw-order investigation.
+
 The initial snapshot is taken **before** the stop command, as required. After
 the stop, callers compare `Head`/`Total` with the current cursors and recapture
 if they differ or if the snapshot was taken during an in-flight record.
@@ -146,8 +157,8 @@ before UI application.
 
 - `python3 GlassSetup/tests/glass_patch_contract.py` — passed; the executable
   validator was skipped because no built Studio executable is available.
-- Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`, and
-  `PatchSessionClient.cs` — passed.
+- Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
+  `PatchSessionClient.cs`, and `TraceSnapshotDiagnostics.cs` — passed.
 - XAML and RESW XML parsing — passed.
 - `git diff --check` — passed.
 - `python3 contributing/check_documentation.py` — passed with 0 findings;
@@ -176,6 +187,8 @@ and the busy overlay throughout the complete operation.
 - `GlassUIStudio/MainWindow.xaml.cs` — capture orchestration, worker projection,
   UI application, progress, and AutoPreview integration.
 - `GlassUIStudio/Services/PatchSessionClient.cs` — snapshot and analysis APIs.
+- `GlassUIStudio/Services/TraceSnapshotDiagnostics.cs` — temporary best-effort
+  raw JSON export for order/session diagnosis.
 - `GlassUIStudio/Services/ProbeTraceClient.cs` — snapshot/analysis records and
   probe-only worker pipeline.
 - `GlassUIStudio/Strings/ru-RU/Resources.resw` and

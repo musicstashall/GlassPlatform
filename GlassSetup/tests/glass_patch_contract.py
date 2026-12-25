@@ -51,6 +51,7 @@ assert "doc.arch" not in registry and "doc.arch" not in patch_hooks
 assert 'MatchesStudioArch' in probe and 'MatchesStudioArch' in window_probe and 'PatchPaths.Arch' in window_probe
 trace_client = (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 session_client = (root / "GlassUIStudio/Services/PatchSessionClient.cs").read_text(encoding="utf-8")
+trace_diagnostics = (root / "GlassUIStudio/Services/TraceSnapshotDiagnostics.cs").read_text(encoding="utf-8")
 assert 'architecture mismatch' in trace_client
 # Этап 5: старый агент GlassUIStudio.Probe.dll удалён без фолбэка (D7).
 assert not (root / "GlassUIStudio.Probe").exists()
@@ -742,6 +743,12 @@ assert "RefreshTraceLog(raw)" in main_cs and "BuildTraceList" not in main_cs
 # grouping, and the plain call-tree projection run on worker threads.
 assert "CaptureTraceSnapshot" in session_client and "AnalyzeTraceSnapshot" in session_client
 assert "CaptureTraceSnapshotCore" in session_client and "snapshot.Head == snapshot.Total" in session_client
+assert "TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);" in session_client
+assert "Environment.SpecialFolder.LocalApplicationData" in trace_diagnostics
+assert '"GlassPlatform", "Logs", "TraceSnapshots"' in trace_diagnostics
+assert "Snapshot = snapshot" in trace_diagnostics and "JsonSerializer.Serialize(payload, JsonOptions)" in trace_diagnostics
+assert "Entries.Select" not in trace_diagnostics and "OrderBy" not in trace_diagnostics
+assert "catch (Exception ex)" in trace_diagnostics and "StudioLog.Warn" in trace_diagnostics
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs
