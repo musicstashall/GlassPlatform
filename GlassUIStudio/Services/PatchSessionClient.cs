@@ -33,7 +33,9 @@ public sealed class PatchSessionClient : IDisposable
     private const int JsonBufferBytes = 16384;
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
     private const int TraceEntrySize = 88; // v2: rect/color/theme/callerModuleBase/hdc/returnValue (GlassPatchSession.h)
-    private const int TraceCapacity = 512;
+    // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
+    // capture, including the BeginPaint immediately before the retained window.
+    private const int TraceCapacity = 4096;
     private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
@@ -364,6 +366,11 @@ public sealed class PatchSessionClient : IDisposable
                 snapshot.Head == ReadInt32(OffTraceHead) &&
                 snapshot.Total == ReadInt32(OffTraceCount))
             {
+                if (snapshot.Total > TraceCapacity)
+                {
+                    StudioLog.Warn($"session trace ring overflow pid={_pid}: total={snapshot.Total} " +
+                                   $"capacity={TraceCapacity}; oldest records were overwritten");
+                }
                 TraceSnapshotDiagnostics.TryWrite(_pid, snapshot);
                 return snapshot;
             }

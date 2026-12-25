@@ -576,8 +576,10 @@ public sealed partial class MainWindow : Window
             header.Children.Add(new Image
             {
                 Source = folderIcon,
-                Width = 16,
-                Height = 16,
+                // Larger than the 20 px group checkbox; keep child rows
+                // aligned with the group label below.
+                Width = 24,
+                Height = 24,
                 Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center,
             });
@@ -609,8 +611,9 @@ public sealed partial class MainWindow : Window
                     ColumnSpacing = 6,
                     Height = TraceLogRowViewModel.RowHeight,
                     MinHeight = TraceLogRowViewModel.RowHeight,
-                    // Родительская строка содержит дополнительную колонку иконки папки.
-                    Margin = new Thickness(36, 0, 0, 0),
+                    // Parent row has a 24 px folder column (8 px wider than
+                    // the previous icon); preserve the label/checkbox alignment.
+                    Margin = new Thickness(44, 0, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

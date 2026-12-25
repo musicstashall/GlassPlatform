@@ -279,6 +279,25 @@ def native_pairs(entries: list[Entry]) -> tuple[dict[int, int], list[NativeSessi
     return pairs, [session for stack in stacks.values() for session in stack]
 
 
+def ring_snapshot(entries: list[Entry], capacity: int) -> list[Entry]:
+    """Return the logical order of a native fixed-size ring snapshot.
+
+    The native head is the next slot and count is the total number of writes.
+    Once total exceeds capacity, the oldest logical records have been replaced.
+    """
+    if capacity <= 0:
+        raise ValueError("capacity must be positive")
+    ring: list[Entry | None] = [None] * capacity
+    for index, entry in enumerate(entries):
+        ring[index % capacity] = entry
+    total = len(entries)
+    count = min(total, capacity)
+    first = (total - count) % capacity
+    retained = [ring[(first + offset) % capacity] for offset in range(count)]
+    assert all(entry is not None for entry in retained)
+    return [entry for entry in retained if entry is not None]
+
+
 def check_valid(name: str, entries: list[Entry], expected: dict[int, int],
                 expected_parents: dict[int, int] | None = None) -> None:
     managed = project(entries)
@@ -385,8 +404,36 @@ def main() -> None:
     assert legacy.pairs == {0: -1, 1: 2}
     assert legacy.unclosed == {0} and not legacy.unmatched
 
+    # Reproduce the supplied 3085-write capture shape. The old 512-slot ring
+    # starts at original row 2573, immediately after the opening BeginPaint at
+    # row 2572. Its first retained session therefore has 14 calls and an
+    # EndPaint at retained row 14, but no opener. The 4096-slot ring retains
+    # that opener and the existing native/managed projections pair it.
+    trace = [Entry(fill, a, 1) for _ in range(2572)]
+    trace += [Entry(paint, a, 0)] + [Entry(fill, a, 1) for _ in range(14)]
+    trace += [Entry(end_paint, a, 0)]
+    for _ in range(165):
+        trace += [Entry(paint, a, 0), Entry(fill, a, 1), Entry(end_paint, a, 0)]
+    trace += [Entry(paint, a, 0), Entry(end_paint, a, 0)]
+    assert len(trace) == 3085 and trace[2572].api == paint
+    assert trace[2587].api == end_paint
+
+    old_snapshot = ring_snapshot(trace, 512)
+    assert len(old_snapshot) == 512 and old_snapshot[0].api == fill
+    assert old_snapshot[14].api == end_paint
+    old_projection = project(old_snapshot)
+    assert old_projection.unmatched == {14} and not old_projection.unclosed
+
+    full_snapshot = ring_snapshot(trace, 4096)
+    assert len(full_snapshot) == 3085 and full_snapshot[2572].api == paint
+    full_projection = project(full_snapshot)
+    assert full_projection.pairs[2572] == 2587
+    assert not full_projection.unmatched and not full_projection.unclosed
+    native, remaining = native_pairs(full_snapshot)
+    assert native == full_projection.pairs and not remaining
+
     print("PASS: nested BeginPaint native/managed pairing, API hierarchy, "
-          "closer/unclosed and legacy regression model")
+          "closer/unclosed, legacy, and ring-overflow regression model")
 
 
 if __name__ == "__main__":

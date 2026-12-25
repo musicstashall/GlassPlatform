@@ -349,7 +349,7 @@ INVALID = {
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
     "kGlassPatchSessionVersion = 2", "kGlassPatchSessionJsonBufferBytes = 16384",
-    "kGlassPatchSessionTraceCapacity = 512",
+    "kGlassPatchSessionTraceCapacity = 4096",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
     "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
@@ -408,7 +408,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 88", "TraceCapacity = 512", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 88", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -419,7 +419,7 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 # v2 entries are 88 bytes on both architectures; the diagnostic tail follows
-# the complete 512-entry ring. reserved0/hdc/returnValue are read at offsets
+# the complete 4096-entry ring. reserved0/hdc/returnValue are read at offsets
 # 64/72/80; +60 is the upper half of callerModuleBase, not reserved0.
 assert "BitConverter.ToInt32(buffer, entryOffset + 64)" in session_cs
 assert "BitConverter.ToInt32(buffer, entryOffset + 60)" not in session_cs
@@ -954,6 +954,15 @@ assert "SetElementHidden" in probe_cs and "TopLevelAtPoint" in probe_cs
 assert "IconGlyph" in (root / "GlassUIStudio/Services/WindowProbe.cs").read_text(encoding="utf-8")
 assert "MonitorFromPoint" in (root / "GlassUIStudio/Services/StudioSettings.cs").read_text(encoding="utf-8")
 assert "OverlappedPresenterState.Maximized" in main_cs
+# A large root repaint must not silently lose its opening session when the
+# ring wraps; overflow remains visible in the Studio diagnostic log.
+assert "session trace ring overflow" in session_cs
+# The folder glyph is deliberately larger than the 20 px group checkbox.
+# Child rows use the corresponding 44 px indent so their labels stay aligned.
+_api_tree = main_cs[main_cs.index("private void BuildApiTree()"):]
+_api_tree = _api_tree[:_api_tree.index("private Border CreateApiTreeSurface")]
+assert "Width = 24," in _api_tree and "Height = 24," in _api_tree
+assert "Margin = new Thickness(44, 0, 0, 0)" in _api_tree
 
 exe = next((p for p in [
     root / "Build/x64/Debug/GlassUIStudioUnpackaged/GlassUIStudio.exe",

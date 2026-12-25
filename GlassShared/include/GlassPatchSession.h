@@ -15,7 +15,10 @@ namespace GlassShared
 {
     inline constexpr DWORD kGlassPatchSessionVersion = 2; // v2: rect/color/theme/caller в записи трассы
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
-    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 512;
+    // Root-window repaints can produce several thousand records in the short
+    // trace window. Provide headroom for the observed 3085-record capture so
+    // its opening BeginPaint is not overwritten after only 512 records.
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 4096;
     // ApiProbe и PaintTrace пишут глубину вложенного детура в свободные биты
     // reserved1. bit3 — признак новой записи; bits 28..31 — глубина (0 —
     // внешний детур, 1 — вызов внутри него). Оба продьюсера пишут post-order;

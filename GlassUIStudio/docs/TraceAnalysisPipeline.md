@@ -91,6 +91,14 @@ copy up to 100 iterations with 1 ms sleeps and returns only when the cursors
 are equal and unchanged before/after the copy. If no stable snapshot is obtained,
 it throws `InvalidOperationException` rather than analyzing a partial entry.
 
+The shared ring holds 4096 entries (the native and managed constants must stay
+in sync). A root-window repaint can emit more than the former 512 entries; the
+larger ring preserves the opening `BeginPaint` of the observed 3085-record
+capture. If `Total` still exceeds the capacity, the snapshot is necessarily
+truncated and `PatchSessionClient` logs
+`session trace ring overflow`; an unmatched closer in that case must not be
+interpreted as a native or managed session-pairing failure.
+
 For temporary raw-order and session diagnosis, every stable snapshot is also
 written as JSON to `%LOCALAPPDATA%\GlassPlatform\Logs\TraceSnapshots`. The file
 contains the capture UTC time, capture uptime (`CaptureTick64`), target PID, and
@@ -213,9 +221,10 @@ before UI application.
 - `python3 GlassSetup/tests/trace_nested_sessions_mock.py` — passed; covers
   nested `BeginPaint` with different/same HDC, calls inside the original
   `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, API
-  parents, native/managed pairing, unmatched closers, unclosed openers, and
-  legacy depth fallback. This is a portable model check, not a Windows runtime
-  test.
+  parents, native/managed pairing, unmatched closers, unclosed openers, legacy
+  depth fallback, and a 3085-write ring-overflow fixture. The fixture shows the
+  old 512-slot ring losing the opener while the 4096-slot ring retains and pairs
+  it. This is a portable model check, not a Windows runtime test.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,
@@ -235,7 +244,8 @@ before UI application.
   including validation of real `reserved0` values and the exported
   `CaptureTick64` anchor.
 - x64/x86 probe and platform-session tracing, descendant/cross-thread capture,
-  ring wraparound, and actual performance timing.
+  a fresh Windows ring-wraparound capture, and actual performance timing. The
+  portable overflow fixture does not replace that native validation.
 - Expand/collapse and striping behavior against real WinUI containers.
 - Overlay behavior during capture/analysis/projection and exact localized text
   in the running application.
