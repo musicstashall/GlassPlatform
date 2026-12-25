@@ -1042,20 +1042,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void RebuildTraceLogRows()
+    private void RebuildTraceLogRows(TraceThreadLogViewModel? onlyThread = null)
     {
         foreach (var thread in TraceThreads)
         {
+            // An expander belongs to one virtualized list. Rebuilding the
+            // other thread tabs as well would reset their scroll positions.
+            if (onlyThread is not null && !ReferenceEquals(thread, onlyThread))
+                continue;
             thread.Rows.Clear();
             var number = 0;
             var hidden = new HashSet<TraceLogNode>();
             for (var i = 0; i < thread.Roots.Count; i++)
-                FlattenTraceLogNode(thread, thread.Roots[i], isRoot: true,
+                FlattenTraceLogNode(thread, thread.Roots[i],
                     isLast: i == thread.Roots.Count - 1, [], TraceSessionKind.None, hidden, ref number);
         }
     }
 
-    private void FlattenTraceLogNode(TraceThreadLogViewModel thread, TraceLogNode node, bool isRoot,
+    private void FlattenTraceLogNode(TraceThreadLogViewModel thread, TraceLogNode node,
         bool isLast, List<bool> ancestors, TraceSessionKind inheritedSession,
         HashSet<TraceLogNode> hidden, ref int number)
     {
@@ -1063,10 +1067,19 @@ public sealed partial class MainWindow : Window
             return;
         var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
         var guides = new List<TraceLogGuideCell>();
-        foreach (var continues in ancestors)
-            guides.Add(new TraceLogGuideCell { ShowTopVertical = continues, ShowBottomVertical = continues });
-        if (!isRoot)
-            guides.Add(new TraceLogGuideCell { ShowTopVertical = true, ShowBottomVertical = !isLast, ShowElbow = true });
+        // One column per ancestor connection. The last column is the
+        // immediate-parent elbow; earlier columns continue a sibling branch.
+        // roots have no guide columns, so IndentWidth == Level * 16 exactly.
+        for (var i = 0; i < ancestors.Count; ++i)
+        {
+            var continues = i + 1 < ancestors.Count ? ancestors[i + 1] : !isLast;
+            guides.Add(new TraceLogGuideCell
+            {
+                ShowTopVertical = true,
+                ShowBottomVertical = continues,
+                ShowElbow = i == ancestors.Count - 1,
+            });
+        }
         ++number;
         thread.Rows.Add(new TraceLogRowViewModel
         {
@@ -1094,17 +1107,74 @@ public sealed partial class MainWindow : Window
         }
         var childAncestors = new List<bool>(ancestors) { !isLast };
         for (var i = 0; i < node.Children.Count; i++)
-            FlattenTraceLogNode(thread, node.Children[i], isRoot: false,
+            FlattenTraceLogNode(thread, node.Children[i],
                 isLast: i == node.Children.Count - 1, childAncestors, session, hidden, ref number);
     }
 
     private void TraceLogExpander_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: TraceLogNode node })
+        if (sender is not Button button || button.Tag is not TraceLogNode node)
+            return;
+
+        var list = FindAncestor<ListView>(button);
+        var thread = TraceThreads.FirstOrDefault(candidate =>
+            candidate.Rows.Any(row => ReferenceEquals(row.Node, node)));
+        var scroll = list is null ? null : FindDescendant<ScrollViewer>(list);
+        var offsetBefore = scroll?.VerticalOffset ?? 0;
+        var anchorBefore = FindAncestor<ListViewItem>(button);
+        var anchorYBefore = anchorBefore is not null && scroll is not null
+            ? TraceLogContentOffset(anchorBefore, scroll)
+            : null;
+
+        node.Expanded = !node.Expanded;
+        RebuildTraceLogRows(thread);
+        if (list is null || scroll is null)
+            return;
+
+        // ListView is virtualized: let it recreate the visible containers
+        // before measuring the same logical row again.
+        list.UpdateLayout();
+        scroll.UpdateLayout();
+        var anchorRow = thread?.Rows.FirstOrDefault(row => ReferenceEquals(row.Node, node));
+        var anchorAfter = anchorRow is null ? null : FindTraceLogItem(list, anchorRow);
+        RestoreTraceLogScroll(scroll, offsetBefore, anchorAfter, anchorYBefore);
+    }
+
+    private static double? TraceLogContentOffset(FrameworkElement element, ScrollViewer scroll)
+    {
+        if (scroll.Content is not UIElement content)
+            return null;
+        try
         {
-            node.Expanded = !node.Expanded;
-            RebuildTraceLogRows();
+            return element.TransformToVisual(content)
+                .TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
         }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static void RestoreTraceLogScroll(ScrollViewer scroll, double offsetBefore,
+        FrameworkElement? anchorAfter, double? anchorYBefore)
+    {
+        scroll.UpdateLayout();
+        if (anchorAfter is not null && anchorYBefore is double beforeY &&
+            TraceLogContentOffset(anchorAfter, scroll) is double afterY)
+        {
+            // Keep the toggled row at the same viewport position. This is
+            // safer than restoring only an absolute offset when rows above
+            // it were added or removed by the collapse/expand operation.
+            var target = offsetBefore + afterY - beforeY;
+            if (Math.Abs(scroll.VerticalOffset - target) > 0.5)
+                scroll.ChangeView(null, target, null, disableAnimation: true);
+            return;
+        }
+
+        // A virtualized container may not be materialized yet. Preserve the
+        // user's absolute position rather than letting Clear() reset it to 0.
+        if (Math.Abs(scroll.VerticalOffset - offsetBefore) > 0.5)
+            scroll.ChangeView(null, offsetBefore, null, disableAnimation: true);
     }
 
     // GetTickCount64 — миллисекунды от загрузки системы: отображаем как
@@ -1932,6 +2002,22 @@ public sealed partial class MainWindow : Window
             var current = stack.Pop();
             if (current is TreeViewItem { Content: TreeViewNode node } && ReferenceEquals(node, treeNode))
                 return (TreeViewItem)current;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return null;
+    }
+
+    private static ListViewItem? FindTraceLogItem(DependencyObject root, TraceLogRowViewModel row)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is ListViewItem item && ReferenceEquals(item.DataContext, row))
+                return item;
             var count = VisualTreeHelper.GetChildrenCount(current);
             for (var i = count - 1; i >= 0; --i)
                 stack.Push(VisualTreeHelper.GetChild(current, i));

@@ -71,6 +71,8 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string Module { get; set; } = "";
     public string ApiText { get; set; } = "";
     public int Level { get; set; }
+    // One guide column per API-tree level; the expander has its own slot.
+    public double IndentWidth => Level * 16;
     public bool IsAltRow { get; set; }
     public bool IsCloser => Node.IsCloser;
     public bool IsNotCloser => !Node.IsCloser;

@@ -763,7 +763,20 @@ assert "TraceSessionPivot" not in xaml and "TraceSessionCompatDcPivotItem" not i
 assert "TraceSessionPivot_SelectionChanged" not in main_cs
 assert "LibraryPivot" in xaml and "TraceRoleFilter" in main_cs
 assert "TraceThreadTabView" in xaml and "TabItemsSource=\"{x:Bind TraceThreads, Mode=OneWay}\"" in xaml
+assert 'IsAddTabButtonVisible="False"' in xaml
 assert "Trace_ThreadHeaderFormat" in main_cs
+# The guide cells provide level indentation. Keep a fixed expander slot so
+# leaf rows do not shift the API text sideways; anomaly text follows ApiText.
+_trace_row_xaml = xaml[xaml.index('x:DataType="services:TraceLogRowViewModel"'):]
+assert _trace_row_xaml.index('Text="{x:Bind ApiText}"') < _trace_row_xaml.index(
+    'Text="{x:Bind AnomalyText, Mode=OneWay}"')
+assert '<Border Width="20" HorizontalAlignment="Left">' in _trace_row_xaml
+assert 'Width="{x:Bind IndentWidth, Mode=OneWay}"' in _trace_row_xaml
+assert "public double IndentWidth => Level * 16;" in trace_client
+assert "i + 1 < ancestors.Count" in main_cs
+assert "RebuildTraceLogRows(thread)" in main_cs
+assert "RestoreTraceLogScroll" in main_cs and "TraceLogContentOffset" in main_cs
+assert "FindTraceLogItem" in main_cs
 # XamlTypeInfo generates setters for bindable view-model properties.
 assert "public uint ThreadId { get; set; }" in trace_client
 assert "Dictionary<(uint ThreadId, long Hdc)" in main_cs

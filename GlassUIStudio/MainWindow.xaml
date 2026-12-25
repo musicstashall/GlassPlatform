@@ -471,6 +471,7 @@
                             </Grid>
                         </Border>
                         <TabView x:Name="TraceThreadTabView" Grid.Row="2"
+                                 IsAddTabButtonVisible="False"
                                  TabItemsSource="{x:Bind TraceThreads, Mode=OneWay}">
                             <TabView.TabItemTemplate>
                                 <DataTemplate x:DataType="services:TraceThreadLogViewModel">
@@ -525,7 +526,9 @@
                                                         Background="{ThemeResource CardStrokeColorDefaultBrush}" />
                                             </Border>
                                             <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4">
-                                                <ItemsControl ItemsSource="{x:Bind Guides}" VerticalAlignment="Stretch">
+                                                <ItemsControl ItemsSource="{x:Bind Guides}"
+                                                              Width="{x:Bind IndentWidth, Mode=OneWay}"
+                                                              VerticalAlignment="Stretch">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate x:DataType="services:TraceLogGuideCell">
                                                             <Grid Width="16" Height="28">
@@ -545,17 +548,17 @@
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>
                                                 </ItemsControl>
-                                                <Button Tag="{x:Bind Node}" Click="TraceLogExpander_Click"
-                                                        Visibility="{x:Bind ShowExpander}"
-                                                        Background="Transparent" BorderThickness="0"
-                                                        Padding="2,0" MinHeight="0">
-                                                    <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
-                                                               VerticalAlignment="Center" />
-                                                </Button>
-                                                <TextBlock Text="{x:Bind AnomalyText, Mode=OneWay}"
-                                                           Foreground="#FFD13438" FontSize="11"
-                                                           VerticalAlignment="Center"
-                                                           Visibility="{x:Bind AnomalyVisibility}" />
+                                                <!-- Keep the expander slot for leaf rows too: otherwise
+                                                     API text at the same tree level shifts horizontally. -->
+                                                <Border Width="20" HorizontalAlignment="Left">
+                                                    <Button Tag="{x:Bind Node}" Click="TraceLogExpander_Click"
+                                                            Visibility="{x:Bind ShowExpander}"
+                                                            Background="Transparent" BorderThickness="0"
+                                                            Padding="2,0" MinHeight="0">
+                                                        <TextBlock Text="{x:Bind ExpanderGlyph}" FontSize="10"
+                                                                   VerticalAlignment="Center" />
+                                                    </Button>
+                                                </Border>
                                                 <TextBlock Text="{x:Bind ApiText}" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                            Visibility="{x:Bind IsNotCloser}" />
@@ -563,6 +566,10 @@
                                                            FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                                            Visibility="{x:Bind IsCloser}" />
+                                                <TextBlock Text="{x:Bind AnomalyText, Mode=OneWay}"
+                                                           Foreground="#FFD13438" FontSize="11"
+                                                           VerticalAlignment="Center"
+                                                           Visibility="{x:Bind AnomalyVisibility}" />
                                             </StackPanel>
                                         </Grid>
                                     </Grid>
