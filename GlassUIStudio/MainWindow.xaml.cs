@@ -2058,7 +2058,7 @@ public sealed partial class MainWindow : Window
             header.ChangeView(horizontalOffset, null, null, disableAnimation: true);
     }
 
-    private void TraceLogScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    private void TraceLogScroll_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         if (sender is ScrollViewer scroll &&
             _traceLogScrollOwners.TryGetValue(scroll, out var tree))
