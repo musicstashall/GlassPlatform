@@ -298,7 +298,11 @@ producer (`PaintTrace`) therefore detours `GetDCEx`
 alongside `GetDC` — without it, every `ReleaseDC` of a
 `GetDCEx` DC (typical for scrollbar/non-client painting
 during Scroll traces) showed up as a closer without an
-opener.
+opener. Successive buffered-paint `CompatDC` sessions are
+siblings under the window-DC session, never nested into the
+previous (still cached) `CompatDC`: chaining them made tree
+depth grow per animation frame and row-guide construction
+quadratic, hanging the UI after large Scroll traces.
 
 Probe path, foreground (all before `trace result`):
 

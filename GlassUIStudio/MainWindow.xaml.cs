@@ -1517,15 +1517,21 @@ public sealed partial class MainWindow : Window
                     // its DC), not a sub-session of it. The only HWND-arg
                     // parent retained here is a same-kind session with the
                     // same HDC, where post-order recording emitted the inner
-                    // opener before the outer one. Depth and insertion order
-                    // only break ties between owners' active sessions; they
-                    // do not reorder the captured ring.
+                    // opener before the outer one. A CompatDC prefers a window-DC
+                    // (Paint/GetDC) parent over a still-active cached CompatDC:
+                    // chaining successive buffered-paint frames into each other
+                    // grew tree depth per frame and hung row building on large
+                    // Scroll traces. Depth and insertion order only break ties
+                    // between owners' active sessions; they do not reorder the
+                    // captured ring.
                     var entryKind = TraceSessionKindForApi(entry.Api);
                     parent = threadSessions
                         .Where(candidate => candidate.Hwnd == entry.Hwnd &&
                             (entryKind == TraceSessionKind.CompatDc ||
                              (candidate.Kind == entryKind && candidate.Hdc == entry.Hdc)))
-                        .OrderBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
+                        .OrderBy(candidate => entryKind == TraceSessionKind.CompatDc &&
+                                          candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1)
+                        .ThenBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
                         .ThenBy(candidate => candidate.HasCallDepth ? candidate.CallDepth : -1)
                         .ThenBy(candidate => candidate.Id)
                         .LastOrDefault();
@@ -1958,9 +1964,13 @@ public sealed partial class MainWindow : Window
         _traceLogTimeAnchor = TraceLogTimeAnchor.Capture();
         var options = CurrentTraceLogBuildOptions();
         SetTraceAnalysisProgress(80);
+        var projectionWatch = System.Diagnostics.Stopwatch.StartNew();
         var projection = await Task.Run(() => BuildTraceLogProjection(raw, options));
+        StudioLog.Info($"trace log projection built raw={raw.Count} ms={projectionWatch.ElapsedMilliseconds}");
         SetTraceAnalysisProgress(92);
+        var applyWatch = System.Diagnostics.Stopwatch.StartNew();
         ApplyTraceLogProjection(projection);
+        StudioLog.Info($"trace log applied ms={applyWatch.ElapsedMilliseconds}");
     }
 
     private void ApplyTraceLogProjection(IReadOnlyList<TraceThreadLogViewModel> projection)
@@ -2035,7 +2045,18 @@ public sealed partial class MainWindow : Window
         TraceLogBuildOptions options)
     {
         var session = node.SessionKind == TraceSessionKind.None ? inheritedSession : node.SessionKind;
-        var guides = new List<TraceLogGuideCell>();
+        var guides = new List<TraceLogGuideCell>(ancestors.Count);
+        // continues[i] = base || OR(ancestors[i..]) — суффиксный OR за O(depth)
+        // вместо вложенного цикла: на глубоких цепочках сессий старый вариант
+        // давал O(depth^2) на строку и вешал студию на Scroll-трассах.
+        var continuesBase = node.HasChildren || !isLast;
+        var suffixOr = new bool[ancestors.Count];
+        var or = false;
+        for (var i = ancestors.Count - 1; i >= 0; --i)
+        {
+            or |= ancestors[i];
+            suffixOr[i] = continuesBase || or;
+        }
         for (var i = 0; i < ancestors.Count; ++i)
         {
             var immediateParent = i == ancestors.Count - 1;
@@ -2044,9 +2065,7 @@ public sealed partial class MainWindow : Window
             // this row's elbow when this is the last child. In particular, an
             // ancestor's later sibling must not add a bottom segment to EndPaint
             // (or to any other last child).
-            var continues = node.HasChildren || !isLast;
-            for (var j = i; j < ancestors.Count; ++j)
-                continues = continues || ancestors[j];
+            var continues = suffixOr[i];
             guides.Add(new TraceLogGuideCell
             {
                 ShowVertical = !immediateParent && continues,
@@ -3240,11 +3259,18 @@ public sealed partial class MainWindow : Window
             tree.RootNodes.Clear();
             foreach (var row in thread.RootRows)
                 tree.RootNodes.Add(BuildTraceNativeNode(row));
-            tree.UpdateLayout();
+            // Не форсим синхронный layout на свежем дереве (старый офсет 0):
+            // UpdateLayout по тысячам раскрытых узлов — главный тормоз Apply
+            // на больших Scroll-трассах. Офсет восстанавливаем только там,
+            // где был реальный прокрут (пересборка при смене языка и т.п.).
             if (scroll is not null &&
-                (Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5 ||
-                 Math.Abs(scroll.HorizontalOffset - oldHorizontalOffset) > 0.5))
-                scroll.ChangeView(oldHorizontalOffset, oldOffset, null, disableAnimation: true);
+                (Math.Abs(oldOffset) > 0.5 || Math.Abs(oldHorizontalOffset) > 0.5))
+            {
+                tree.UpdateLayout();
+                if (Math.Abs(scroll.VerticalOffset - oldOffset) > 0.5 ||
+                    Math.Abs(scroll.HorizontalOffset - oldHorizontalOffset) > 0.5)
+                    scroll.ChangeView(oldHorizontalOffset, oldOffset, null, disableAnimation: true);
+            }
         }
         finally
         {

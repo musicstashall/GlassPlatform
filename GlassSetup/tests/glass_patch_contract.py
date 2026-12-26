@@ -954,6 +954,11 @@ assert trace_client.index("MouseMoveBlockChanged?.Invoke(true)") < trace_client.
 _session_block = main_cs.index("session.SetTraceTarget(info.Hwnd)")
 assert _session_block < main_cs.index("_probe.SetMouseMoveBlocked(true);", _session_block) < main_cs.index("await session.StartTraceAsync()", _session_block)
 assert "WindowProbe.Repaint(saved.Owner)" in _stimulus_src
+# CompatDC sessions must not chain into previous cached CompatDCs
+# (depth grew per buffered-paint frame); guides are O(depth), and the
+# projection/apply stages are timed in the log for hang diagnosis.
+assert "candidate.Kind == TraceSessionKind.CompatDc ? 0 : 1" in main_cs
+assert "suffixOr" in main_cs and "trace log projection built" in main_cs and "trace log applied" in main_cs
 # uxtheme buffered paint caches its DC instead of deleting it: an open
 # UxTheme CompatDC at snapshot end is cache-held, not a broken session.
 assert "IsBufferedCacheDc" in main_cs and "Trace_LogCachedDc" in main_cs
