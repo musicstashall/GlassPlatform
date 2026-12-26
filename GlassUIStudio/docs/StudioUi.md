@@ -226,9 +226,11 @@ agree before implementing.
 Card rows expand with the same animation as the trace tree
 (counter-translated following rows, 180 ms ease-out fade/slide), and the
 expander chevron sits in the parameter (value) column, not at the
-table's left edge. Expand/collapse preserves the list's scroll
-anchor, so the table does not jump when rows above the viewport
-appear or disappear. The chevron button matches the trace tree's
+table's left edge. Expand/collapse anchors the list scroll on the toggled row itself
+(as in the trace tree): the numeric offset is preserved across the
+projection rebuild, rows above stay put and following rows finish their
+counter-translation exactly at their new layout positions — no
+whole-table shift on expand and no jump when a collapse completes. The chevron button matches the trace tree's
 (24 × 28, 18pt glyph); value texts always start after a fixed
 `ValueIndent` slot (24) so rows with and without a chevron align, plus a
 per-level left indent in the value column (16 per depth) mirroring the

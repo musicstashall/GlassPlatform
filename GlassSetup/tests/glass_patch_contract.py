@@ -765,6 +765,7 @@ assert "ValueIndent" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").re
 assert "ValueIndent + Level * 16" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'HorizontalScrollBarVisibility="Visible"' in (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
 assert "fIncUpdate" in main_cs and "CaptureCallParamsScrollAnchor" in main_cs
+assert "CallParamContentY" in main_cs
 assert "0xC0C0C0" in main_cs
 assert "ObjectBreakdownRows" in main_cs
 assert "0x{entry.Color:X}" in main_cs

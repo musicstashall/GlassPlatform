@@ -2322,11 +2322,11 @@ public sealed partial class MainWindow : Window
         if (!TraceLogAnimationsEnabled())
         {
             var instantScroll = FindDescendant<ScrollViewer>(CallParamsList);
-            var (instantAnchor, instantDelta) = CaptureCallParamsScrollAnchor(instantScroll, FlattenCallParams());
+            var instantAnchor = CaptureCallParamsScrollAnchor(instantScroll, FlattenCallParams(), row);
             row.IsExpanded = expanding;
             RefreshCallParamsList();
             CallParamsList.UpdateLayout();
-            RestoreCallParamsScrollAnchor(instantScroll, FlattenCallParams(), instantAnchor, instantDelta, row);
+            RestoreCallParamsScrollAnchor(instantScroll, FlattenCallParams(), row, instantAnchor);
             return;
         }
         _callParamToggleAnimating = true;
@@ -2345,11 +2345,11 @@ public sealed partial class MainWindow : Window
         var union = before.Concat(after).Distinct().ToList();
         var beforeIndex = before.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
         var afterIndex = after.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
-        // Якорь прокрутки: замена ItemsSource в Refresh сбрасывает offset
-        // внутреннего ScrollViewer списка — без восстановления таблица
-        // «подпрыгивает» после сворачивания/разворота.
+        // Якорь прокрутки — как у дерева трассы: позиция разворачиваемой
+        // строки; замена ItemsSource в Refresh может сбросить offset
+        // внутреннего ScrollViewer, восстановление возвращает его на место.
         var scrollViewer = FindDescendant<ScrollViewer>(CallParamsList);
-        var (scrollAnchor, scrollDelta) = CaptureCallParamsScrollAnchor(scrollViewer, before);
+        var scrollAnchor = CaptureCallParamsScrollAnchor(scrollViewer, before, row);
         var startOffsets = new Dictionary<CallParamRow, double>(union.Count);
         var targetOffsets = new Dictionary<CallParamRow, double>(union.Count);
         var applied = false;
@@ -2361,7 +2361,7 @@ public sealed partial class MainWindow : Window
                 RefreshCallParamsList();
                 applied = true;
                 CallParamsList.UpdateLayout();
-                RestoreCallParamsScrollAnchor(scrollViewer, after, scrollAnchor, scrollDelta, row);
+                RestoreCallParamsScrollAnchor(scrollViewer, after, row, scrollAnchor);
                 var heights = MeasureCallParamHeights(after);
                 foreach (var item in union)
                 {
@@ -2402,7 +2402,7 @@ public sealed partial class MainWindow : Window
                 {
                     RefreshCallParamsList();
                     CallParamsList.UpdateLayout();
-                    RestoreCallParamsScrollAnchor(scrollViewer, after, scrollAnchor, scrollDelta, row);
+                    RestoreCallParamsScrollAnchor(scrollViewer, after, row, scrollAnchor);
                 }
                 applied = true;
             }
@@ -2414,7 +2414,7 @@ public sealed partial class MainWindow : Window
                 row.IsExpanded = expanding;
                 RefreshCallParamsList();
                 CallParamsList.UpdateLayout();
-                RestoreCallParamsScrollAnchor(scrollViewer, FlattenCallParams(), scrollAnchor, scrollDelta, row);
+                RestoreCallParamsScrollAnchor(scrollViewer, FlattenCallParams(), row, scrollAnchor);
             }
             foreach (var item in union)
             {
@@ -2440,41 +2440,62 @@ public sealed partial class MainWindow : Window
         return heights;
     }
 
-    // Первая видимая строка таблицы и смещение внутри неё: якорь, по
-    // которому после перестройки проекции восстанавливаем прокрутку.
-    private (CallParamRow? Anchor, double Delta) CaptureCallParamsScrollAnchor(
-        ScrollViewer? scrollViewer, IReadOnlyList<CallParamRow> rows)
+    // Якорь прокрутки карточки — как у дерева трассы (RestoreTraceLogScroll):
+    // запоминаем offset и позицию разворачиваемой строки в содержимом списка.
+    // Собственное положение строки не зависит от её детей, поэтому после
+    // перестройки проекции числовой offset сохраняется как был: строки выше
+    // не двигаются, следующие строки завершают анимацию контр-сдвига ровно
+    // в своих новых layout-позициях — без сдвига таблицы и без прыжка в конце.
+    private (double Vertical, double Horizontal, double? RowY) CaptureCallParamsScrollAnchor(
+        ScrollViewer? scrollViewer, List<CallParamRow> rows, CallParamRow toggledRow)
     {
-        if (scrollViewer is null || rows.Count == 0)
-            return (null, 0);
-        var offset = scrollViewer.VerticalOffset;
-        var heights = MeasureCallParamHeights(rows);
-        var top = 0d;
-        foreach (var paramRow in rows)
-        {
-            var height = heights.GetValueOrDefault(paramRow, 28d);
-            if (top + height > offset)
-                return (paramRow, offset - top);
-            top += height;
-        }
-        return (rows[^1], 0);
+        if (scrollViewer is null)
+            return (0, 0, null);
+        return (scrollViewer.VerticalOffset, scrollViewer.HorizontalOffset,
+            CallParamContentY(scrollViewer, rows, toggledRow));
     }
 
     private void RestoreCallParamsScrollAnchor(
         ScrollViewer? scrollViewer, List<CallParamRow> rows,
-        CallParamRow? anchor, double delta, CallParamRow fallbackRow)
+        CallParamRow toggledRow, (double Vertical, double Horizontal, double? RowY) anchor)
     {
         if (scrollViewer is null || rows.Count == 0)
             return;
-        var target = anchor is not null && rows.Contains(anchor) ? anchor : fallbackRow;
-        var index = rows.IndexOf(target);
+        scrollViewer.UpdateLayout();
+        var afterY = CallParamContentY(scrollViewer, rows, toggledRow);
+        var target = anchor.RowY is double beforeY && afterY is double currentY
+            ? anchor.Vertical + currentY - beforeY
+            : anchor.Vertical;
+        if (Math.Abs(scrollViewer.VerticalOffset - target) > 0.5 ||
+            Math.Abs(scrollViewer.HorizontalOffset - anchor.Horizontal) > 0.5)
+            scrollViewer.ChangeView(anchor.Horizontal, target, null, disableAnimation: true);
+    }
+
+    private double? CallParamContentY(
+        ScrollViewer? scrollViewer, List<CallParamRow> rows, CallParamRow row)
+    {
+        if (scrollViewer?.Content is not UIElement content)
+            return null;
+        var index = rows.IndexOf(row);
         if (index < 0)
-            index = 0;
+            return null;
+        if (CallParamsList.ContainerFromIndex(index) is FrameworkElement container)
+        {
+            try
+            {
+                return container.TransformToVisual(content)
+                    .TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            }
+            catch (Exception)
+            {
+                // Контейнер ещё не связан с деревом визуалов — сумма высот ниже.
+            }
+        }
         var heights = MeasureCallParamHeights(rows);
         var top = 0d;
         for (var i = 0; i < index; i++)
             top += heights.GetValueOrDefault(rows[i], 28d);
-        scrollViewer.ChangeView(null, Math.Max(0, top + delta), null, disableAnimation: true);
+        return top;
     }
 
     private static async Task AnimateCallParamRowsAsync(
