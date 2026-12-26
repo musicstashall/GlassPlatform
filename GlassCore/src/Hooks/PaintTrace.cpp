@@ -252,6 +252,8 @@ namespace GlassCore::PaintTrace
             LONG themePart = 0;
             LONG themeState = 0;
             void* returnAddress = nullptr;
+            const wchar_t* text = nullptr; // текст текстового API (буфер детура)
+            DWORD textLength = 0;          // исходное число символов текста
         };
 
         [[nodiscard]] DWORD TextColorOf(HDC hdc) noexcept
@@ -261,6 +263,29 @@ namespace GlassCore::PaintTrace
             const DWORD c = static_cast<DWORD>(GetTextColor(hdc));
             return c == static_cast<DWORD>(CLR_INVALID) ? 0 : c;
         }
+
+        // Текст текстовых API в запись кольца (v3): не более 255 символов
+        // wchar; исходная длина возвращается отдельно (studio помечает
+        // обрезку по textLength > длины буфера). Копируем до вызова
+        // оригинала: DrawTextEx с DT_MODIFYSTRING модифицирует буфер.
+        DWORD CopyTraceTextW(wchar_t* dst, DWORD cap, LPCWSTR src, int count) noexcept
+        {
+            if (!dst || cap == 0)
+                return 0;
+            dst[0] = L'\0';
+            if (!src)
+                return 0;
+            const DWORD wanted = count < 0 ? 0xFFFFFFFFu : static_cast<DWORD>(count);
+            DWORD copied = 0;
+            while (copied + 1 < cap && copied < wanted && src[copied] != L'\0')
+            {
+                dst[copied] = src[copied];
+                ++copied;
+            }
+            dst[copied] = L'\0';
+            return count < 0 ? static_cast<DWORD>(wcslen(src)) : wanted;
+        }
+
 
         [[nodiscard]] DWORD SolidBrushColor(HBRUSH brush) noexcept
         {
@@ -324,6 +349,12 @@ namespace GlassCore::PaintTrace
                 entry.rectRight = d.rect->right;
                 entry.rectBottom = d.rect->bottom;
             }
+            else
+            {
+                // Слот кольца переиспользуется: без обнуления студия видела
+                // прямоугольник прошлого круга записи.
+                entry.rectLeft = entry.rectTop = entry.rectRight = entry.rectBottom = 0;
+            }
             entry.color = d.color;
             entry.themePart = d.themePart;
             entry.themeState = d.themeState;
@@ -334,6 +365,20 @@ namespace GlassCore::PaintTrace
             // hooks — для BeginPaint/EndPaint/GetDC/ReleaseDC.
             entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = 0; // PaintTrace возвращаемое значение не собирает
+            entry.text[0] = L'\0';
+            entry.textLength = 0;
+            if (d.text && d.textLength > 0)
+            {
+                const DWORD cap = static_cast<DWORD>(_countof(entry.text));
+                DWORD copied = 0;
+                while (copied + 1 < cap && d.text[copied] != L'\0')
+                {
+                    entry.text[copied] = d.text[copied];
+                    ++copied;
+                }
+                entry.text[copied] = L'\0';
+                entry.textLength = d.textLength;
+            }
             if (d.returnAddress)
             {
                 HMODULE mod = nullptr;
@@ -396,6 +441,21 @@ namespace GlassCore::PaintTrace
                     rect_ = *d.rect;
                     details_.rect = &rect_;
                 }
+                if (d.text && d.textLength > 0)
+                {
+                    // Текст копируем в член объекта: deferred-запись живёт
+                    // до выхода детура, а буфер вызывающего — тем более;
+                    // копия страхует от повторного использования буфера.
+                    DWORD copied = 0;
+                    while (copied + 1 < _countof(text_) && d.text[copied] != L'\0')
+                    {
+                        text_[copied] = d.text[copied];
+                        ++copied;
+                    }
+                    text_[copied] = L'\0';
+                    details_.text = text_;
+                    details_.textLength = d.textLength;
+                }
             }
             ~DeferredRecordForDc() noexcept
             {
@@ -409,6 +469,7 @@ namespace GlassCore::PaintTrace
             HDC hdc_;
             TraceDetails details_;
             RECT rect_{};
+            wchar_t text_[256] = {};
         };
 
         // ── Типы и оригиналы ──────────────────────────────────────────────────
@@ -614,14 +675,18 @@ namespace GlassCore::PaintTrace
             HookScope hookScope;
             // themePart-слот для text-out API хранит флаги вызова (opt): студия
             // показывает их развёрнутыми именами — по ним ставят условия патча.
-            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), s, static_cast<int>(c)) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceExtTextOutW, hdc, { lpr, TextColorOf(hdc), static_cast<LONG>(opt), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origExtTextOutW(hdc, x, y, opt, lpr, s, c, dx);
         }
 
         int WINAPI MyDrawTextW(HDC hdc, LPCWSTR text, int count, LPRECT rect, UINT format)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origDrawTextW(hdc, text, count, rect, format);
         }
 
@@ -629,7 +694,9 @@ namespace GlassCore::PaintTrace
                                  DRAWTEXTPARAMS* params)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawTextExW, hdc, { rect, TextColorOf(hdc), static_cast<LONG>(format), 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origDrawTextExW(hdc, text, count, rect, format, params);
         }
 
@@ -637,7 +704,9 @@ namespace GlassCore::PaintTrace
         {
             HookScope hookScope;
             const RECT pt{x, y, x, y};
-            DeferredRecordForDc deferredRecord(GlassPatchTraceTextOutW, hdc, { &pt, TextColorOf(hdc), 0, 0, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, count) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceTextOutW, hdc, { &pt, TextColorOf(hdc), 0, 0, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origTextOutW(hdc, x, y, text, count);
         }
 
@@ -662,7 +731,9 @@ namespace GlassCore::PaintTrace
                                          LPRECT rect, const DTTOPTS* options)
         {
             HookScope hookScope;
-            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress() });
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), text, textLen) : 0;
+            DeferredRecordForDc deferredRecord(GlassPatchTraceDrawThemeTextEx, hdc, { rect, 0, partId, stateId, _ReturnAddress(), traceTextLength ? traceText : nullptr, traceTextLength });
             return g_origDrawThemeTextEx(theme, hdc, partId, stateId, text, textLen, textFlags, rect, options);
         }
 

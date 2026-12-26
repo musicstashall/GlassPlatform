@@ -105,3 +105,50 @@ cannot tell the producers apart, so that row is not shown for `PatBlt`.
 
 The element table carries bottom padding inside its horizontal scroll area
 so the auto-appearing horizontal scrollbar never covers the last row.
+
+## Trace list columns
+
+Column separators in the improvised log header are no longer clamped to the
+header viewport width: dragging a separator to (or past) the right edge
+keeps widening the column, and the excess goes into the horizontal scroll
+range of the list (the header follows via the synced header scroll viewer).
+Every horizontally scrolling surface — trace tree, window tree, element
+table, API params card — carries 18 px bottom padding inside its scrollable
+content so the horizontal scrollbar never covers the last row.
+
+## Text in trace entries
+
+Text-drawing APIs (`DrawText*`, `ExtTextOut*`, `TextOut*`, `TabbedTextOut*`,
+`DrawThemeText*`, `DrawTextWithGlow`) record their text in the ring entry
+(format v3: `text[256]` + `textLength`): the first 255 UTF-16 characters
+plus the original length, so the studio can mark truncation. ANSI variants
+are converted from the target process code page. Capture happens before the
+original call (only while recording), because `DrawTextEx` with
+`DT_MODIFYSTRING` rewrites the buffer.
+
+The list line shows the text quoted among the parameters (control
+characters escaped), ellipsized at the right column edge when it does not
+fit — long texts do not stretch the column. The «Параметры API» card always
+shows the full captured text in its `text` row (with a `…` suffix when the
+255-character capture truncated it), and the card itself scrolls
+horizontally.
+
+## Searching the trace list
+
+`Ctrl+F` inside the trace card opens a find bar (also closable with `Esc`);
+typing searches the current thread's rows and jumps to the first match.
+`Enter` / `Shift+Enter` and the arrow buttons walk the matches (counter
+shows `current / total`); ancestors of a match are expanded automatically.
+The list is not filtered. Matching covers all fields of the row: API name,
+caller module, text, and every parameter value shown in the card. A numeric
+query (decimal or `0x` hex) additionally matches the numeric entry fields —
+HWND, HDC, the call's return value, color, part/state and rect coordinates.
+Because session members carry the session HDC in their `Hdc` field and
+openers (`BeginPaint`, `GetDC`, `GetDCEx`, `CreateCompatibleDC`, …) return
+that HDC, searching an HDC also returns the opener entries themselves.
+
+## Copying from the trace list
+
+Right-clicking a row cell opens a menu: «Копировать ячейку» copies the value
+of the column under the cursor (№ / time / module / API line), «Копировать
+строку» copies all columns tab-separated. The clicked row becomes selected.

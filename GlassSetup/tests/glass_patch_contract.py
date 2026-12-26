@@ -351,7 +351,7 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 2", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionVersion = 3", "kGlassPatchSessionJsonBufferBytes = 16384",
     "kGlassPatchSessionTraceCapacity = 4096",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
@@ -411,7 +411,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 88", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 608", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -717,6 +717,18 @@ assert "RefreshPathTextTrim(e.NewSize.Width)" in main_cs
 assert "PathText.Measure(" in main_cs
 assert "var probe = new TextBlock" not in main_cs
 assert 'Padding="0,0,0,18"' in main_xaml
+# Колонки трассы больше не упираются в ширину заголовка (нет лимитера
+# перетаскивания), у горизонтально прокручиваемых списков — нижний отступ;
+# текст v3 в записи, findbar-поиск (Ctrl+F, навигация, HDC открывателей
+# сессий по возврату) и меню копирования по ячейке на месте.
+assert "_dragLogHeaderWidth - others" not in main_cs
+assert main_xaml.count('Padding="0,0,0,18"') >= 3
+assert "wchar_t text[256]" in session_h
+assert "CopyTraceTextW" in _probe_src and "CopyTraceTextW" in _paint_trace_src
+assert "ReadTraceText" in session_cs
+assert "TraceSearchBox" in main_xaml and "TraceCard_PreviewKeyDown" in main_cs
+assert "TraceList_ContextRequested" in main_cs and "Копировать ячейку" in main_cs
+assert "ReturnValue == number" in main_cs
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic
 # Part/State из слотов записи: DrawTextW показывает format, ExtTextOut —
 # fuOptions, тема — iPartId/iStateId, BeginPaint — rcPaint.

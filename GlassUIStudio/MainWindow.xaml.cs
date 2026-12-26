@@ -912,12 +912,12 @@ public sealed partial class MainWindow : Window
     private const double TraceLogMinimumContentWidth = 720;
     private const double TraceLogApiMinimumWidth = 260;
     private const double TraceLogApiCharacterWidth = 8;
+    private const int TraceLogApiMaxEstimateChars = 110;
     private const double TraceLogAnomalyCharacterWidth = 7;
     private string? _dragLogColumn;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
     private double _dragLogStartWidth;
-    private double _dragLogHeaderWidth;
     private readonly HashSet<TreeView> _traceLogAnimating = [];
     private readonly HashSet<TreeView> _suppressTraceTreeEvents = [];
     private readonly Dictionary<TreeView, CancellationTokenSource> _traceLogAnimationCancellation = [];
@@ -925,6 +925,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<TreeView, long> _traceLogTreeVersions = [];
     private readonly Dictionary<ScrollViewer, TreeView> _traceLogScrollOwners = [];
     private TraceLogRowViewModel? _selectedTraceLogRow;
+    private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
+    private int _traceSearchIndex = -1;
     private TreeView? _selectedTraceLogTree;
 
     private static Grid? FindTraceLogHeader(DependencyObject node)
@@ -1004,8 +1006,6 @@ public sealed partial class MainWindow : Window
             return;
         _dragLogColumn = kind;
         _dragLogHeader = header;
-        var headerViewportWidth = FindAncestor<ScrollViewer>(header)?.ViewportWidth ?? 0;
-        _dragLogHeaderWidth = headerViewportWidth > 0 ? headerViewportWidth : header.ActualWidth;
         _dragLogStartX = e.GetCurrentPoint(header).Position.X;
         _dragLogStartWidth = kind switch
         {
@@ -1024,10 +1024,9 @@ public sealed partial class MainWindow : Window
             return;
         var dx = e.GetCurrentPoint(_dragLogHeader).Position.X - _dragLogStartX;
         var min = _dragLogColumn switch { "number" => 32d, "time" => 60d, _ => 60d };
-        var others = _logNumberWidth + _logTimeWidth + _logModuleWidth - _dragLogStartWidth;
-        // Оставляем API минимум 120 px и 18 px на три разделителя по 6 px.
-        var max = Math.Max(min, _dragLogHeaderWidth - others - 18 - 120);
-        SetLogColumnWidth(_dragLogColumn, Math.Clamp(_dragLogStartWidth + dx, min, max));
+        // Ширину не ограничиваем вьюпортом заголовка: суммарная ширина
+        // уходит в горизонтальную прокрутку списка (заголовок следует за ней).
+        SetLogColumnWidth(_dragLogColumn, Math.Max(min, _dragLogStartWidth + dx));
         e.Handled = true;
     }
 
@@ -1082,8 +1081,11 @@ public sealed partial class MainWindow : Window
         var fixedWidth = TraceLogColumnPixels(row.NumberWidth) +
                          TraceLogColumnPixels(row.TimeWidth) +
                          TraceLogColumnPixels(row.ModuleWidth) + 18;
+        // Длинный текст в ширину колонки не вкладываем: ячейка API
+        // обрезается справа многоточием (TextTrimming), полный текст —
+        // в карточке «Параметры API».
         var apiWidth = Math.Max(TraceLogApiMinimumWidth,
-            row.ApiText.Length * TraceLogApiCharacterWidth);
+            Math.Min(row.ApiText.Length, TraceLogApiMaxEstimateChars) * TraceLogApiCharacterWidth);
         var anomalyWidth = string.IsNullOrEmpty(row.AnomalyText)
             ? 0 : 4 + row.AnomalyText.Length * TraceLogAnomalyCharacterWidth;
         return Math.Max(TraceLogMinimumContentWidth,
@@ -1941,6 +1943,7 @@ public sealed partial class MainWindow : Window
             SetSelectedTraceLogRow(null, null);
         else
             SynchronizeTraceLogSelection(tree);
+        ClearTraceSearchMatches();
     }
 
     private void TraceThreadTabView_TabCloseRequested(
@@ -2034,6 +2037,231 @@ public sealed partial class MainWindow : Window
             CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
         else
             CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
+    }
+
+    // ── Поиск по трассе (findbar по Ctrl+F) ─────────────────────────────────
+    // Навигация без фильтрации списка: совпадения считаются по всем полям
+    // строки — API, вызыватель, текст, значения параметров карточки, а для
+    // числового запроса также HWND/HDC/возврат (открыватель сессии находится
+    // по возвращённому HDC и сам попадает в результаты), цвет, часть/
+    // состояние и прямоугольник. Enter — следующее, Shift+Enter — предыдущее.
+    private TreeView? GetActiveTraceLogTree()
+    {
+        if (TraceThreadTabView?.SelectedItem is TabViewItem { IsLoaded: true } item &&
+            FindDescendant<TreeView>(item) is { } tree)
+            return tree;
+        return _selectedTraceLogTree;
+    }
+
+    private void TraceCard_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.F && (e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
+        {
+            e.Handled = true;
+            SetTraceSearchBarVisible(TraceSearchBar.Visibility != Visibility.Visible);
+        }
+        else if (e.Key == VirtualKey.Escape && TraceSearchBar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            SetTraceSearchBarVisible(false);
+        }
+    }
+
+    private void SetTraceSearchBarVisible(bool visible)
+    {
+        TraceSearchBar.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (visible)
+        {
+            TraceSearchBox.Focus(FocusState.Programmatic);
+            TraceSearchBox.SelectAll();
+            if (!string.IsNullOrWhiteSpace(TraceSearchBox.Text))
+                RebuildTraceSearchMatches(jumpToFirst: true);
+        }
+        else
+        {
+            ClearTraceSearchMatches();
+            GetActiveTraceLogTree()?.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void TraceSearchBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Enter)
+            return;
+        e.Handled = true;
+        GotoTraceSearchMatch((e.KeyModifiers & VirtualKeyModifiers.Shift) != 0 ? -1 : 1);
+    }
+
+    private void TraceSearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        RebuildTraceSearchMatches(jumpToFirst: true);
+
+    private void TraceSearchPrev_Click(object sender, RoutedEventArgs e) => GotoTraceSearchMatch(-1);
+
+    private void TraceSearchNext_Click(object sender, RoutedEventArgs e) => GotoTraceSearchMatch(1);
+
+    private void TraceSearchClose_Click(object sender, RoutedEventArgs e) => SetTraceSearchBarVisible(false);
+
+    private void ClearTraceSearchMatches()
+    {
+        _traceSearchMatches.Clear();
+        _traceSearchIndex = -1;
+        UpdateTraceSearchCounter();
+    }
+
+    private void RebuildTraceSearchMatches(bool jumpToFirst)
+    {
+        _traceSearchMatches.Clear();
+        _traceSearchIndex = -1;
+        var query = TraceSearchBox.Text.Trim();
+        if (query.Length > 0 &&
+            TraceThreadTabView?.SelectedItem is TabViewItem item &&
+            item.DataContext is TraceThreadLogViewModel thread)
+        {
+            var hasNumber = TryParseTraceSearchNumber(query, out var number);
+            foreach (var row in thread.Rows)
+                if (TraceRowMatchesSearch(row, query, hasNumber, number))
+                    _traceSearchMatches.Add(row);
+        }
+        UpdateTraceSearchCounter();
+        if (jumpToFirst && _traceSearchMatches.Count > 0)
+            GotoTraceSearchMatch(1);
+    }
+
+    private void GotoTraceSearchMatch(int delta)
+    {
+        if (_traceSearchMatches.Count == 0)
+        {
+            _traceSearchIndex = -1;
+            UpdateTraceSearchCounter();
+            return;
+        }
+        var count = _traceSearchMatches.Count;
+        _traceSearchIndex = ((_traceSearchIndex + delta) % count + count) % count;
+        if (GetActiveTraceLogTree() is { } tree)
+            RevealTraceLogRow(tree, _traceSearchMatches[_traceSearchIndex]);
+        UpdateTraceSearchCounter();
+    }
+
+    private void UpdateTraceSearchCounter()
+    {
+        if (TraceSearchCountText is null)
+            return;
+        TraceSearchCountText.Text = _traceSearchMatches.Count == 0
+            ? (string.IsNullOrWhiteSpace(TraceSearchBox.Text) ? "" : "0 / 0")
+            : $"{Math.Max(_traceSearchIndex + 1, 0)} / {_traceSearchMatches.Count}";
+    }
+
+    private void RevealTraceLogRow(TreeView tree, TraceLogRowViewModel row)
+    {
+        var native = row.NativeNode;
+        if (native is null)
+            return;
+        // Предков раскрываем штатным SetTraceNodeExpanded (обновляет полосы
+        // и сохраняет якорь прокрутки), затем выбираем строку; BringIntoView —
+        // после раскладки раскрытых ветвей.
+        var ancestors = new List<TraceLogRowViewModel>();
+        for (var parent = native.Parent; parent is not null; parent = parent.Parent)
+            if (parent.Content is TraceLogRowViewModel parentRow)
+                ancestors.Add(parentRow);
+        foreach (var ancestor in ancestors)
+            if (!ancestor.Node.Expanded)
+                SetTraceNodeExpanded(tree, ancestor, true);
+        tree.SelectedNode = native;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            tree.UpdateLayout();
+            tree.ContainerFromNode(native)?.BringIntoView();
+        });
+    }
+
+    // Числовой запрос (десятичный или 0x-hex) дополнительно сверяется с
+    // числовыми полями записи: HWND, HDC, возвратом вызова (HDC у
+    // открывателей сессий), цветом, частью/состоянием, прямоугольником.
+    private static bool TryParseTraceSearchNumber(string query, out ulong number)
+    {
+        var text = query.Trim();
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return ulong.TryParse(text.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out number);
+        return ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+    }
+
+    private static bool TraceRowMatchesSearch(TraceLogRowViewModel row, string query, bool hasNumber, ulong number)
+    {
+        var entry = row.Raw;
+        if (hasNumber)
+        {
+            bool EqI(long value) => number <= (ulong)long.MaxValue && (long)number == value;
+            if ((ulong)entry.Hwnd == number || (ulong)entry.Hdc == number ||
+                (ulong)entry.ReturnValue == number || (ulong)entry.Color == number ||
+                EqI(entry.Part) || EqI(entry.State) ||
+                EqI(entry.Left) || EqI(entry.Top) || EqI(entry.Right) || EqI(entry.Bottom))
+                return true;
+        }
+        return entry.Api.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               entry.Caller.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               entry.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.ApiText.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.Module.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               BuildCallParamRows(entry).Any(param =>
+                   param.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                   param.Value.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // ── Копирование из списка трассы ────────────────────────────────────────
+    // Меню по ячейке: колонка — по позиции курсора в строке (№/время/модуль/
+    // API), строка целиком — все колонки через табуляцию.
+    private void TraceList_ContextRequested(object sender, ContextRequestedEventArgs e)
+    {
+        if (sender is not TreeView tree ||
+            FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject) is not { } item ||
+            FindTraceLogRow(e.OriginalSource as DependencyObject) is not { } row)
+            return;
+        if (row.NativeNode is not null)
+            tree.SelectedNode = row.NativeNode;
+        var cell = TraceLogCellValue(row, e.TryGetPosition(item, out var position) ? position.X : 0);
+        var cellItem = new MenuFlyoutItem { Text = "Копировать ячейку" };
+        cellItem.Click += (_, _) => CopyTextToClipboard(cell);
+        var rowItem = new MenuFlyoutItem { Text = "Копировать строку" };
+        rowItem.Click += (_, _) => CopyTextToClipboard(
+            $"{row.Number.ToString(CultureInfo.InvariantCulture)}\t{row.TimeText}\t{row.Module}\t{row.ApiText}");
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(cellItem);
+        flyout.Items.Add(rowItem);
+        if (e.TryGetPosition(item, out var showPosition))
+            flyout.ShowAt(item, showPosition);
+        else
+            flyout.ShowAt(item);
+        e.Handled = true;
+    }
+
+    private static TraceLogRowViewModel? FindTraceLogRow(DependencyObject? node)
+    {
+        if (node is TreeViewItem { Content: TraceLogTreeNode { Row: { } direct } })
+            return direct;
+        for (var current = node; current is not null && current is not TreeViewItem;
+             current = VisualTreeHelper.GetParent(current))
+            if (current is FrameworkElement { DataContext: TraceLogTreeNode { Row: { } row } })
+                return row;
+        return null;
+    }
+
+    private static string TraceLogCellValue(TraceLogRowViewModel row, double x)
+    {
+        var numberWidth = TraceLogColumnPixels(row.NumberWidth);
+        if (x < numberWidth)
+            return row.Number.ToString(CultureInfo.InvariantCulture);
+        var timeEnd = numberWidth + 6 + TraceLogColumnPixels(row.TimeWidth);
+        if (x < timeEnd)
+            return row.TimeText;
+        var moduleEnd = timeEnd + 6 + TraceLogColumnPixels(row.ModuleWidth);
+        return x < moduleEnd + 6 ? row.Module : row.ApiText;
+    }
+
+    private static void CopyTextToClipboard(string text)
+    {
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(text);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
     }
 
     private async void TraceLogTree_KeyDown(object sender, KeyRoutedEventArgs e)
@@ -2542,6 +2770,11 @@ public sealed partial class MainWindow : Window
     // владелец/контекст сессии, а не аргументы вызова, и не выводятся:
     // раньше там всегда печатался HWND окна, из-за чего внутренние вызовы
     // сессии выглядели как использующие HWND вместо своего HDC.
+    // Текст одной строкой для списка и карточки: управляющие символы —
+    // литеральными экранами, чтобы строка не разрывалась при переносе.
+    private static string EscapeTraceText(string text) =>
+        text.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+
     private static string FormatTraceLogApi(TraceRawEntry entry)
     {
         var name = entry.Api;
@@ -2612,6 +2845,8 @@ public sealed partial class MainWindow : Window
                     parts.Add(FormatTraceHandle(entry.Hwnd));
                 break;
         }
+        if (!string.IsNullOrEmpty(entry.Text))
+            parts.Add($"\"{EscapeTraceText(entry.Text)}\"");
         if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
         {
             parts.Add(entry.Left.ToString(CultureInfo.InvariantCulture));
@@ -2723,6 +2958,13 @@ public sealed partial class MainWindow : Window
             if (entry.Part != 0)
                 rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)entry.Part):X}" });
         }
+        // Текст текстового API — полностью (в карточке), обрезанный суффиксом «…».
+        void Text()
+        {
+            if (!string.IsNullOrEmpty(entry.Text))
+                rows.Add(new() { Name = "text",
+                                 Value = EscapeTraceText(entry.Text) + (entry.TextLength > entry.Text.Length ? "…" : "") });
+        }
 
         switch (name)
         {
@@ -2786,6 +3028,7 @@ public sealed partial class MainWindow : Window
             case "DrawThemeText":
             case "DrawThemeTextEx":
                 Handle("hdc", entry.Hdc);
+                Text();
                 Dec("iPartId", entry.Part);
                 Dec("iStateId", entry.State);
                 Rect("prcText");
@@ -2795,18 +3038,21 @@ public sealed partial class MainWindow : Window
             case "DrawTextExW":
             case "DrawTextExA":
                 Handle("hdc", entry.Hdc);
+                Text();
                 Rect("lprc");
                 Dec("format", entry.Part);
                 break;
             case "ExtTextOutW":
             case "ExtTextOutA":
                 Handle("hdc", entry.Hdc);
+                Text();
                 Dec("fuOptions", entry.Part);
                 Rect("lprc");
                 break;
             case "TextOutW":
             case "TextOutA":
                 Handle("hdc", entry.Hdc);
+                Text();
                 Dec("x", entry.Left);
                 Dec("y", entry.Top);
                 break;
@@ -2815,9 +3061,11 @@ public sealed partial class MainWindow : Window
             case "SetDIBits":
             case "GetTextMetricsW":
                 Handle("hdc", entry.Hdc);
+                Text();
                 break;
             case "DrawTextWithGlow":
                 Handle("hdc", entry.Hdc);
+                Text();
                 Rect("prc");
                 Dec("format", entry.Part);
                 HexColor("color", entry.Color);
@@ -3104,6 +3352,13 @@ public sealed partial class MainWindow : Window
             DrawingHooksTitleText.Text = T("Trace_Title");
             TraceButton.Content = T("Btn_Trace");
             TraceFilterLabel.Text = T("Trace_FilterByApi");
+            if (TraceSearchBox is not null)
+            {
+                TraceSearchBox.PlaceholderText = T("Trace_SearchHint");
+                ToolTipService.SetToolTip(TraceSearchPrevButton, T("Trace_SearchPrev"));
+                ToolTipService.SetToolTip(TraceSearchNextButton, T("Trace_SearchNext"));
+                ToolTipService.SetToolTip(TraceSearchCloseButton, T("Trace_SearchClose"));
+            }
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");
             TraceRoleBackgroundRadio.Content = T("Trace_RoleBackground");

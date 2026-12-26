@@ -353,7 +353,7 @@
                     </Border>
                     <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="4">
                         <Grid>
-                        <TreeView x:Name="WindowTreeView" SelectionMode="Single"
+                        <TreeView x:Name="WindowTreeView" SelectionMode="Single" Padding="0,0,0,18"
                                   ItemContainerStyle="{StaticResource WindowTreeItemStyle}"
                                   ItemInvoked="WindowTreeView_ItemInvoked" Visibility="Collapsed">
                             <TreeView.ItemTemplate>
@@ -414,7 +414,7 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}">
+                <Border x:Name="TraceCard" Grid.Row="0" Style="{StaticResource CardStyle}" PreviewKeyDown="TraceCard_PreviewKeyDown">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -433,6 +433,28 @@
                                 <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                 <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                             </StackPanel>
+                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="4"
+                                    Padding="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBox x:Name="TraceSearchBox" Width="300"
+                                             PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
+                                             TextChanged="TraceSearchBox_TextChanged" />
+                                    <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
+                                               VerticalAlignment="Center" MinWidth="56" />
+                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE70E;" FontSize="12" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <ListView x:Name="TraceList" SelectionMode="None"
@@ -624,12 +646,13 @@
                                                   Tag="{x:Bind}"
                                                   SelectionMode="Single"
                                                   SelectionChanged="TraceLogTree_SelectionChanged"
+                                                  ContextRequested="TraceList_ContextRequested"
                                                   DoubleTapped="TraceLogTree_DoubleTapped"
                                                   Expanding="TraceLogTree_Expanding"
                                                   Collapsed="TraceLogTree_Collapsed"
                                                   CanDragItems="False" CanReorderItems="False" AllowDrop="False"
                                                   ItemContainerStyle="{StaticResource TraceLogTreeItemStyle}"
-                                                  Padding="0" Background="Transparent"
+                                                  Padding="0,0,0,18" Background="Transparent"
                                                   HorizontalContentAlignment="Stretch">
                                             <TreeView.ItemContainerTransitions>
                                                 <TransitionCollection />
@@ -922,6 +945,9 @@
                                                    VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                                              VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                                    <StackPanel MinWidth="480" Padding="0,0,0,18">
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
                                           BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible"
                                           ContextRequested="ParamList_ContextRequested"
@@ -952,13 +978,15 @@
                                                     <Border Grid.Column="1" Width="1"
                                                             Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                                                     <TextBlock Text="{x:Bind Value}" Style="{StaticResource MonoStyle}"
-                                                               Grid.Column="2" Margin="8,0" TextWrapping="Wrap"
+                                                               Grid.Column="2" Margin="8,0"
                                                                VerticalAlignment="Center" IsTextSelectionEnabled="True" />
                                                 </Grid>
                                             </Grid>
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+                                    </StackPanel>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
 

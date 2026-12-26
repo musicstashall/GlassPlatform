@@ -314,6 +314,46 @@ namespace GlassCore::ApiProbe
                        : 0;
         }
 
+        // Текст текстовых API в запись кольца (v3): не более 255 символов
+        // wchar; исходная длина возвращается отдельно (studio помечает
+        // обрезку по textLength > длины буфера). Копируем до вызова
+        // оригинала: DrawTextEx с DT_MODIFYSTRING модифицирует буфер.
+        DWORD CopyTraceTextW(wchar_t* dst, DWORD cap, LPCWSTR src, int count) noexcept
+        {
+            if (!dst || cap == 0)
+                return 0;
+            dst[0] = L'\0';
+            if (!src)
+                return 0;
+            const DWORD wanted = count < 0 ? 0xFFFFFFFFu : static_cast<DWORD>(count);
+            DWORD copied = 0;
+            while (copied + 1 < cap && copied < wanted && src[copied] != L'\0')
+            {
+                dst[copied] = src[copied];
+                ++copied;
+            }
+            dst[copied] = L'\0';
+            return count < 0 ? static_cast<DWORD>(wcslen(src)) : wanted;
+        }
+
+        DWORD CopyTraceTextA(wchar_t* dst, DWORD cap, LPCSTR src, int count) noexcept
+        {
+            if (!dst || cap == 0)
+                return 0;
+            dst[0] = L'\0';
+            if (!src)
+                return 0;
+            DWORD original = count < 0 ? 0 : static_cast<DWORD>(count);
+            if (count < 0)
+                original = static_cast<DWORD>(strlen(src));
+            const int written = MultiByteToWideChar(CP_ACP, 0, src, count,
+                                                    dst, static_cast<int>(cap));
+            if (written > 0)
+                dst[(static_cast<DWORD>(written) < cap ? static_cast<DWORD>(written) : cap - 1)] = L'\0';
+            return original;
+        }
+
+
         // Цель трассы — окно и его потомки: Repaint(hwnd) с
         // RDW_ALLCHILDREN перерисовывает всё дерево, а Record раньше
         // принимал только ровно targetHwnd, отбрасывая дочерние paint'ы.
@@ -333,7 +373,8 @@ namespace GlassCore::ApiProbe
 
         void Record(DWORD apiId, HWND hwnd, const RECT* rect = nullptr, DWORD color = 0,
                     LONG themePart = 0, LONG themeState = 0, void* returnAddress = nullptr,
-                    HDC hdc = nullptr, UINT64 returnValue = 0) noexcept
+                    HDC hdc = nullptr, UINT64 returnValue = 0,
+                    const wchar_t* text = nullptr, DWORD textLength = 0) noexcept
         {
             if (g_inRecord)
             {
@@ -402,6 +443,12 @@ namespace GlassCore::ApiProbe
                 entry.rectRight = rect->right;
                 entry.rectBottom = rect->bottom;
             }
+            else
+            {
+                // Слот кольца переиспользуется: без обнуления студия видела
+                // прямоугольник прошлого круга записи.
+                entry.rectLeft = entry.rectTop = entry.rectRight = entry.rectBottom = 0;
+            }
             entry.color = color;
             entry.themePart = themePart;
             entry.themeState = themeState;
@@ -413,6 +460,20 @@ namespace GlassCore::ApiProbe
             // уходили бы под сессию совместимого DC.
             entry.hdc = reinterpret_cast<UINT64>(hdc);
             entry.returnValue = returnValue;
+            entry.text[0] = L'\0';
+            entry.textLength = 0;
+            if (text && textLength > 0)
+            {
+                const DWORD cap = static_cast<DWORD>(_countof(entry.text));
+                DWORD copied = 0;
+                while (copied + 1 < cap && text[copied] != L'\0')
+                {
+                    entry.text[copied] = text[copied];
+                    ++copied;
+                }
+                entry.text[copied] = L'\0';
+                entry.textLength = textLength;
+            }
             // reserved1: bit0 — окно подключено платформой; bit1 — сессия
             // GetDC; bit2 — сессия CompatDC (CreateCompatibleDC); bit3 —
             // присутствует глубина; bits 4..27 — номер сессии; bits 28..31 —
@@ -435,7 +496,8 @@ namespace GlassCore::ApiProbe
         // и Record отфильтрует вызов как собственный вызов зонда.
         void RecordForDc(DWORD apiId, HDC hdc, void* returnAddress,
                          const RECT* rect = nullptr, DWORD color = 0,
-                         LONG themePart = 0, LONG themeState = 0, UINT64 returnValue = 0) noexcept
+                         LONG themePart = 0, LONG themeState = 0, UINT64 returnValue = 0,
+                         const wchar_t* text = nullptr, DWORD textLength = 0) noexcept
         {
             if (!RecordingNow())
                 return;
@@ -444,7 +506,7 @@ namespace GlassCore::ApiProbe
             // pending BeginPaint/GetDC owner, иначе nested вызовы до возврата
             // оригинала молча терялись из кольца.
             if (hwnd)
-                Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc, returnValue);
+                Record(apiId, hwnd, rect, color, themePart, themeState, returnAddress, hdc, returnValue, text, textLength);
             else
                 DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
@@ -455,13 +517,14 @@ namespace GlassCore::ApiProbe
         void RecordForCurrentSession(DWORD apiId, void* returnAddress,
                                      const RECT* rect = nullptr, DWORD color = 0,
                                      LONG themePart = 0, LONG themeState = 0,
-                                     UINT64 returnValue = 0) noexcept
+                                     UINT64 returnValue = 0,
+                                     const wchar_t* text = nullptr, DWORD textLength = 0) noexcept
         {
             if (!RecordingNow())
                 return;
             if (HWND hwnd = TopSessionHwnd())
                 Record(apiId, hwnd, rect, color, themePart, themeState,
-                       returnAddress, BaseSessionDc(), returnValue);
+                       returnAddress, BaseSessionDc(), returnValue, text, textLength);
             else
                 DbgInc(kGlassPatchTraceDbgNoDcOwner);
         }
@@ -693,9 +756,11 @@ namespace GlassCore::ApiProbe
                                             DWORD iTextFlags, DWORD iTextFlagsEx, LPRECT prcText)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), pszText, cchText) : 0;
             auto result = g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                        iTextFlags, iTextFlagsEx, prcText);
-            RecordForDc(GlassPatchTraceDrawThemeText, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeText, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -705,25 +770,31 @@ namespace GlassCore::ApiProbe
                                               const DTTOPTS* pdtto)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), pszText, cchText) : 0;
             auto result = g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText,
                                          iTextFlags, prcText, pdtto);
-            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawThemeTextEx, hdc, _ReturnAddress(), prcText, 0, iPartId, iStateId, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
         int WINAPI Probe_DrawTextW(HDC hdc, LPCWSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), lpchText, nCount) : 0;
             auto result = g_origDrawTextW(hdc, lpchText, nCount, lprc, uFormat);
-            RecordForDc(GlassPatchTraceDrawTextW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
         int WINAPI Probe_DrawTextA(HDC hdc, LPCSTR lpchText, int nCount, LPRECT lprc, UINT uFormat)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextA(traceText, _countof(traceText), lpchText, nCount) : 0;
             auto result = g_origDrawTextA(hdc, lpchText, nCount, lprc, uFormat);
-            RecordForDc(GlassPatchTraceDrawTextA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -731,8 +802,10 @@ namespace GlassCore::ApiProbe
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), lpchText, nCount) : 0;
             auto result = g_origDrawTextExW(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
-            RecordForDc(GlassPatchTraceDrawTextExW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextExW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -740,8 +813,10 @@ namespace GlassCore::ApiProbe
                                      UINT uFormat, LPDRAWTEXTPARAMS lpdtp)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextA(traceText, _countof(traceText), lpchText, nCount) : 0;
             auto result = g_origDrawTextExA(hdc, lpchText, nCount, lprc, uFormat, lpdtp);
-            RecordForDc(GlassPatchTraceDrawTextExA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextExA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(uFormat), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -749,8 +824,10 @@ namespace GlassCore::ApiProbe
                                       LPCWSTR lpString, UINT cchString, const INT* lpDx)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), lpString, static_cast<int>(cchString)) : 0;
             auto result = g_origExtTextOutW(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
-            RecordForDc(GlassPatchTraceExtTextOutW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceExtTextOutW, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -758,24 +835,32 @@ namespace GlassCore::ApiProbe
                                       LPCSTR lpString, UINT cchString, const INT* lpDx)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextA(traceText, _countof(traceText), lpString, static_cast<int>(cchString)) : 0;
             auto result = g_origExtTextOutA(hdc, x, y, fuOptions, lprc, lpString, cchString, lpDx);
-            RecordForDc(GlassPatchTraceExtTextOutA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceExtTextOutA, hdc, _ReturnAddress(), lprc, 0, static_cast<LONG>(fuOptions), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
         int WINAPI Probe_TextOutW(HDC hdc, int x, int y, LPCWSTR lpString, int cchString)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), lpString, cchString) : 0;
+            const RECT point{ x, y, x, y };
             auto result = g_origTextOutW(hdc, x, y, lpString, cchString);
-            RecordForDc(GlassPatchTraceTextOutW, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTextOutW, hdc, _ReturnAddress(), &point, 0, 0, 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
         int WINAPI Probe_TextOutA(HDC hdc, int x, int y, LPCSTR lpString, int cchString)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextA(traceText, _countof(traceText), lpString, cchString) : 0;
+            const RECT point{ x, y, x, y };
             auto result = g_origTextOutA(hdc, x, y, lpString, cchString);
-            RecordForDc(GlassPatchTraceTextOutA, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTextOutA, hdc, _ReturnAddress(), &point, 0, 0, 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -783,8 +868,10 @@ namespace GlassCore::ApiProbe
                                         int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), lpString, cchString) : 0;
             auto result = g_origTabbedTextOutW(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
-            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTabbedTextOutW, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -792,8 +879,10 @@ namespace GlassCore::ApiProbe
                                         int nTabCount, const int* lpnTabStopPositions, int nBaseLine)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextA(traceText, _countof(traceText), lpString, cchString) : 0;
             auto result = g_origTabbedTextOutA(hdc, lX, lY, lpString, cchString, nTabCount, lpnTabStopPositions, nBaseLine);
-            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceTabbedTextOutA, hdc, _ReturnAddress(), nullptr, 0, 0, 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
@@ -804,9 +893,11 @@ namespace GlassCore::ApiProbe
                                               LPARAM lParam)
         {
             DetourGuard _detourGuard;
+            wchar_t traceText[256] = {};
+            const DWORD traceTextLength = RecordingNow() ? CopyTraceTextW(traceText, _countof(traceText), pszText, cchText) : 0;
             auto result = g_origDrawTextWithGlow(hdc, pszText, cchText, prc, format, textColor,
                                          glowColor, glowRadius, glowIntensity, bPreMultiply, pfn, lParam);
-            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, _ReturnAddress(), prc, textColor, static_cast<LONG>(format), 0, ReturnValueOf(result));
+            RecordForDc(GlassPatchTraceDrawTextWithGlow, hdc, _ReturnAddress(), prc, textColor, static_cast<LONG>(format), 0, ReturnValueOf(result), traceTextLength ? traceText : nullptr, traceTextLength);
                         return result;
         }
 
