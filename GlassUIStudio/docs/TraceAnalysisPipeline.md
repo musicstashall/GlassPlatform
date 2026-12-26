@@ -99,10 +99,11 @@ copy up to 100 iterations with 1 ms sleeps and returns only when the cursors
 are equal and unchanged before/after the copy. If no stable snapshot is obtained,
 it throws `InvalidOperationException` rather than analyzing a partial entry.
 
-The shared ring holds 4096 entries (the native and managed constants must stay
-in sync). A root-window repaint can emit more than the former 512 entries; the
-larger ring preserves the opening `BeginPaint` of the observed 3085-record
-capture. If `Total` still exceeds the capacity, the snapshot is necessarily
+The shared ring holds 16384 entries (the native and managed constants must stay
+in sync). A root-window repaint can emit more than the former 4096 entries; a
+7272-record capture overwrote its opening `BeginPaint`, leaving an unmatched
+`EndPaint` and no sessions. The larger ring preserves that opener. If `Total`
+still exceeds the capacity, the snapshot is necessarily
 truncated and `PatchSessionClient` logs
 `session trace ring overflow`; an unmatched closer in that case must not be
 interpreted as a native or managed session-pairing failure.
@@ -266,9 +267,10 @@ before UI application.
   independent `GetDCEx` blocks preceding a `BeginPaint` record (including
   pre-opener paint-DC calls and DC-less compat calls), API parents,
   native/managed pairing,
-  unmatched closers, unclosed openers, legacy depth fallback, and a 3085-write
-  ring-overflow fixture. The fixture shows the old 512-slot ring losing the
-  opener while the 4096-slot ring retains and pairs it. This is a portable model
+  unmatched closers, unclosed openers, legacy depth fallback, and ring-overflow
+  fixtures (3085 writes against 512/16384 slots and 7272 writes against
+  4096/16384 slots). They show a smaller ring losing the opener while the
+  16384-slot ring retains and pairs it. This is a portable model
   check, not a Windows runtime test.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.

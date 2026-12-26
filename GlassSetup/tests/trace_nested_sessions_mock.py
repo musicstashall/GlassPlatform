@@ -754,7 +754,7 @@ def main() -> None:
     # Reproduce the supplied 3085-write capture shape. The old 512-slot ring
     # starts at original row 2573, immediately after the opening BeginPaint at
     # row 2572. Its first retained session therefore has 14 calls and an
-    # EndPaint at retained row 14, but no opener. The 4096-slot ring retains
+    # EndPaint at retained row 14, but no opener. The 16384-slot ring retains
     # that opener and the existing native/managed projections pair it.
     trace = [Entry(fill, a, 1) for _ in range(2572)]
     trace += [Entry(paint, a, 0)] + [Entry(fill, a, 1) for _ in range(14)]
@@ -771,13 +771,36 @@ def main() -> None:
     old_projection = project(old_snapshot)
     assert old_projection.unmatched == {14} and not old_projection.unclosed
 
-    full_snapshot = ring_snapshot(trace, 4096)
+    full_snapshot = ring_snapshot(trace, 16384)
     assert len(full_snapshot) == 3085 and full_snapshot[2572].api == paint
     full_projection = project(full_snapshot)
     assert full_projection.pairs[2572] == 2587
     assert not full_projection.unmatched and not full_projection.unclosed
     native, remaining = native_pairs(full_snapshot)
     assert native == full_projection.pairs and not remaining
+
+    # The later 7272-write capture exceeded even the 4096-slot ring: its
+    # opening BeginPaint was overwritten, leaving only an unmatched
+    # EndPaint and no reconstructed sessions. The 16384-slot ring retains
+    # the whole capture and pairs the session again.
+    overflow_trace = ([Entry(paint, a, 0)] +
+                      [Entry(fill, a, 1) for _ in range(7270)] +
+                      [Entry(end_paint, a, 0)])
+    assert len(overflow_trace) == 7272 and overflow_trace[0].api == paint
+    truncated_snapshot = ring_snapshot(overflow_trace, 4096)
+    assert len(truncated_snapshot) == 4096
+    assert truncated_snapshot[0].api == fill
+    assert truncated_snapshot[-1].api == end_paint
+    truncated_projection = project(truncated_snapshot)
+    assert not truncated_projection.pairs
+    assert truncated_projection.unmatched == {4095}
+    overflow_snapshot = ring_snapshot(overflow_trace, 16384)
+    assert len(overflow_snapshot) == 7272 and overflow_snapshot[0].api == paint
+    overflow_projection = project(overflow_snapshot)
+    assert overflow_projection.pairs == {0: 7271}
+    assert not overflow_projection.unmatched and not overflow_projection.unclosed
+    native, remaining = native_pairs(overflow_snapshot)
+    assert native == overflow_projection.pairs and not remaining
 
     print("PASS: nested sessions, owner/API hierarchy, session backgrounds, "
           "legacy/ring-overflow regression model")

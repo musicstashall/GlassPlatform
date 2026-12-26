@@ -350,8 +350,8 @@ INVALID = {
 # --- Этап 2: PatchSession / временная классификация / PaintTrace ---
 session_h = (root / "GlassShared/include/GlassPatchSession.h").read_text(encoding="utf-8")
 for token in [
-    "kGlassPatchSessionVersion = 4", "kGlassPatchSessionJsonBufferBytes = 16384",
-    "kGlassPatchSessionTraceCapacity = 4096",
+    "kGlassPatchSessionVersion = 5", "kGlassPatchSessionJsonBufferBytes = 16384",
+    "kGlassPatchSessionTraceCapacity = 16384",
     "kGlassPatchSessionHeartbeatTimeoutMs = 3000",
     "Local\\GlassPlatform.PatchSession.",
     "GlassPatchSessionCmdApplyPreview", "GlassPatchSessionCmdClearPreview",
@@ -410,7 +410,7 @@ for token in [
     "OffTargetHwnd = 24", "OffHeartbeat = 32", "OffPatchJsonBytes = 40",
     "OffTraceEnabled = 44", "OffTraceHead = 48", "OffTraceCount = 52",
     "OffErrorText = 56", "OffPatchJson = 312", "JsonBufferBytes = 16384",
-    "TraceEntrySize = 624", "TraceCapacity = 4096", "TraceDbgCapacityCount = 8",
+    "TraceEntrySize = 624", "TraceCapacity = 16384", "TraceDbgCapacityCount = 8",
     "CreateFileMappingW",
     "OffPreviewKind = 20", "StatusPending = 3", "ErrRequiresRestart = 1",
     "SendCommandCore", "ApplyPreviewAsync", "ClearPreviewAsync",
@@ -421,7 +421,7 @@ for token in [
     assert token in session_cs, token
 assert "(A;;GA;;;S-1-15-2-1)" in session_cs  # DACL: пользователь + AppContainer (ALL APPLICATION PACKAGES)
 # v2 entries are 88 bytes on both architectures; the diagnostic tail follows
-# the complete 4096-entry ring. reserved0/hdc/returnValue are read at offsets
+# the complete 16384-entry ring. reserved0/hdc/returnValue are read at offsets
 # 64/72/80; +60 is the upper half of callerModuleBase, not reserved0.
 assert "BitConverter.ToInt32(buffer, entryOffset + 64)" in session_cs
 assert "BitConverter.ToInt32(buffer, entryOffset + 60)" not in session_cs

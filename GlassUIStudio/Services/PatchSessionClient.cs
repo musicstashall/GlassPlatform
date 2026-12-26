@@ -34,13 +34,13 @@ public sealed class PatchSessionClient : IDisposable
     private const int OffTrace = OffPatchJson + JsonBufferBytes;
     private const int TraceEntrySize = 624; // v4: v3 + rectPointer/objectHandle в хвосте (GlassPatchSession.h)
     // Mirror kGlassPatchSessionTraceCapacity. The larger ring keeps the observed
-    // capture, including the BeginPaint immediately before the retained window.
-    private const int TraceCapacity = 4096;
+    // 7272-record capture, including its opening BeginPaint.
+    private const int TraceCapacity = 16384;
     private const int TraceDbgCapacityCount = 8; // kGlassPatchTraceDbgCapacity
     private const int TraceDbgOffset = OffTrace + TraceCapacity * TraceEntrySize; // хвост (этап 1)
     private const int SectionSize = TraceDbgOffset + TraceDbgCapacityCount * 4;
 
-    private const uint Version = 4; // зеркало kGlassPatchSessionVersion
+    private const uint Version = 5; // зеркало kGlassPatchSessionVersion
     private const uint CmdNone = 0;
     private const uint CmdApplyPreview = 1;
     private const uint CmdClearPreview = 2;

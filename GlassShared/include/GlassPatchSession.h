@@ -13,12 +13,12 @@
 // heartbeat студии обязателен не реже 1 раза в секунду при открытой сессии.
 namespace GlassShared
 {
-    inline constexpr DWORD kGlassPatchSessionVersion = 4; // v4: + rectPointer/objectHandle в хвосте записи (608 -> 624)
+    inline constexpr DWORD kGlassPatchSessionVersion = 5; // v5: кольцо 16384 записей (было 4096); запись по-прежнему 624 байта
     inline constexpr DWORD kGlassPatchSessionJsonBufferBytes = 16384;
     // Root-window repaints can produce several thousand records in the short
-    // trace window. Provide headroom for the observed 3085-record capture so
-    // its opening BeginPaint is not overwritten after only 512 records.
-    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 4096;
+    // trace window. Provide headroom for the observed 7272-record capture so
+    // its opening BeginPaint is not overwritten after only 4096 records.
+    inline constexpr DWORD kGlassPatchSessionTraceCapacity = 16384;
     // ApiProbe и PaintTrace пишут глубину вложенного детура в свободные биты
     // reserved1. bit3 — признак новой записи; bits 28..31 — глубина (0 —
     // внешний детур, 1 — вызов внутри него). Оба продьюсера пишут post-order;

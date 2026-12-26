@@ -1534,7 +1534,7 @@ public sealed partial class MainWindow : Window
                     var entryKind = TraceSessionKindForApi(entry.Api);
                     // Линейный максимум по прежнему кортежу ключей вместо
                     // сортировки активных сессий на каждый opener: на полных
-                    // кольцах (4096 записей, тысячи незакрытых сессий)
+                    // кольцах (16384 записи, тысячи незакрытых сессий)
                     // сортировка давала квадратичный взрыв и вешала проекцию.
                     var bestCompatKey = -1;
                     var bestDepthLeKey = -1;
