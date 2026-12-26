@@ -149,17 +149,24 @@ without an exact depth remain active and are reported as anomalies instead of
 being guessed. `EndPaint`, `ReleaseDC`, and `DeleteDC` use their corresponding
 session kind, so a different kind with the same numeric HDC is not closed.
 
-The managed session pass mirrors that rule with a stack for each
+The managed session pass mirrors that pairing rule with a stack for each
 `(ThreadId, Hdc, kind)` key. Closing a session removes only that entry; later
 sessions on the thread remain active and retain their relative order. For
-depth-aware records, the reconstructed post-order API parent takes priority
-over a stale HDC context; ordinary calls retain the HDC fallback when no API
-parent is available. Entries without call depth retain the legacy stale-opener
-and last-matching fallback. This is not `SessionId`-based grouping and does not
-rewrite the captured ring in managed code. An outer `EndPaint` therefore does
-not invalidate a nested CompatDC session before its own `DeleteDC`, and
-nested `BeginPaint` sessions with the same HDC remain paired independently,
-including calls made while the original `BeginPaint` executes.
+current depth-aware records, an exact active HDC match selects the ordinary
+call's session before the native top-session flag is considered. The flag can
+describe a stale CompatDC and is only a tie breaker between sessions with the
+same HDC. If the ring does not retain an opener for the call's HDC, the
+post-order API parent supplies the session context; an API parent is retained
+for an ordinary row only when it represents that same session. A CompatDC
+opener without an API parent can use the active session with the same native
+owner, while a new outer Paint/GetDC opener cannot inherit a CompatDC branch.
+Entries without call depth or native owner context retain the legacy
+stale-opener, HDC and last-matching fallbacks. This is not `SessionId`-based
+grouping and does not rewrite the captured ring in managed code. An outer
+`EndPaint` therefore does not invalidate a nested CompatDC session before its
+own `DeleteDC`, and nested `BeginPaint` sessions with the same HDC remain
+paired independently, including calls made while the original `BeginPaint`
+executes.
 
 ### 4. Background projection and UI application
 
@@ -198,6 +205,9 @@ before UI application.
 - Do not introduce `SessionId`-based grouping or a blanket tree/order rewrite to
   solve nested `BeginPaint`; use the existing detour depth and preserve the raw
   ring and the established `TreeView` presentation.
+- Do not treat the native top-session GetDC/CompatDC flag as the primary session
+  identity. It can describe a stale deeper session after that DC was closed;
+  exact HDC ownership and same-session API ancestry are the projection evidence.
 - The previous `Engine::IsActive()` guard is not proof that the native unload
   crash is fixed. Native unload/crash validation is a separate required task.
 - Do not retry the rejected partial-pin fallback through repeated
@@ -220,11 +230,13 @@ before UI application.
   validator was skipped because no built Studio executable is available.
 - `python3 GlassSetup/tests/trace_nested_sessions_mock.py` — passed; covers
   nested `BeginPaint` with different/same HDC, calls inside the original
-  `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, API
-  parents, native/managed pairing, unmatched closers, unclosed openers, legacy
-  depth fallback, and a 3085-write ring-overflow fixture. The fixture shows the
-  old 512-slot ring losing the opener while the 4096-slot ring retains and pairs
-  it. This is a portable model check, not a Windows runtime test.
+  `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, exact
+  HDC versus stale native-kind flags, owner-scoped CompatDC openers, unknown
+  HDC before a later post-order opener, API parents, native/managed pairing,
+  unmatched closers, unclosed openers, legacy depth fallback, and a 3085-write
+  ring-overflow fixture. The fixture shows the old 512-slot ring losing the
+  opener while the 4096-slot ring retains and pairs it. This is a portable model
+  check, not a Windows runtime test.
 - Portable session-pairing and shared-anchor regression model — passed; this is
   a model check, not a Windows runtime test.
 - Tree-sitter C# parsing for `MainWindow.xaml.cs`, `ProbeTraceClient.cs`,

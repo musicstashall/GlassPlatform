@@ -1146,6 +1146,7 @@ public sealed partial class MainWindow : Window
         var openers = new bool[count];
         var closers = new bool[count];
         var openerForCloser = new int[count];
+        var exactHdc = new bool[count];
         Array.Fill(contexts, -1);
         Array.Fill(ownSessions, -1);
         Array.Fill(openerForCloser, -1);
@@ -1188,6 +1189,10 @@ public sealed partial class MainWindow : Window
             list.RemoveAt(index);
         }
 
+        bool NativeKindMatch(TraceRawEntry entry, TraceSessionBuildContext candidate) =>
+            (entry.SessionFromCompatDc && candidate.Kind == TraceSessionKind.CompatDc) ||
+            (entry.SessionFromGetDc && candidate.Kind == TraceSessionKind.GetDc);
+
         for (var i = 0; i < count; ++i)
         {
             var entry = raw[i];
@@ -1208,11 +1213,30 @@ public sealed partial class MainWindow : Window
                         RemoveSession(stale);
                 }
                 var hasNativeContext = HasNativeTraceContext(entry);
-                // Owner metadata prevents a depth-aware opener from
-                // inheriting an unrelated session left active by ring order.
-                // Legacy records without an HWND keep the old fallback.
-                var parent = threadSessions.Count > 0 && (!hasCallDepth || !hasNativeContext)
-                    ? threadSessions[^1] : null;
+                TraceSessionBuildContext? parent = null;
+                if (!hasCallDepth || !hasNativeContext)
+                {
+                    // Legacy records retain the original last-active-session
+                    // fallback. Owner-aware nesting is only for current records.
+                    parent = threadSessions.Count > 0 ? threadSessions[^1] : null;
+                }
+                else
+                {
+                    // Without a post-order API parent, a CompatDC opener belongs
+                    // to the active session with the same native owner. A new
+                    // outer Paint/GetDC opener must not inherit a CompatDC branch.
+                    // Depth and insertion order only break ties between owners'
+                    // active sessions; they do not reorder the captured ring.
+                    var entryKind = TraceSessionKindForApi(entry.Api);
+                    parent = threadSessions
+                        .Where(candidate => candidate.Hwnd == entry.Hwnd &&
+                            (entryKind == TraceSessionKind.CompatDc ||
+                             candidate.Kind != TraceSessionKind.CompatDc))
+                        .OrderBy(candidate => candidate.CallDepth <= callDepth ? 1 : 0)
+                        .ThenBy(candidate => candidate.HasCallDepth ? candidate.CallDepth : -1)
+                        .ThenBy(candidate => candidate.Id)
+                        .LastOrDefault();
+                }
                 var session = new TraceSessionBuildContext
                 {
                     Id = sessions.Count,
@@ -1277,10 +1301,10 @@ public sealed partial class MainWindow : Window
             {
                 TraceSessionBuildContext? session = null;
                 var hasNativeContext = HasNativeTraceContext(entry);
-                if (!hasNativeContext)
+                if (!entry.HasCallDepth || !hasNativeContext)
                 {
-                    // Legacy PaintTrace records have no owner metadata. Keep
-                    // their established last-HDC/outer-session fallback.
+                    // Legacy records keep the established last-HDC/outer-session
+                    // fallback. Current records use the actual call HDC first.
                     if (entry.Hdc != 0)
                     {
                         for (var s = threadSessions.Count - 1; s >= 0; --s)
@@ -1305,33 +1329,46 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    // A DC-less call can carry the outer paint HDC while the
-                    // native top session is CompatDC. Combine owner, native
-                    // kind and detour-depth evidence instead of using HDC alone.
-                    // A deeper session is not a valid context for this record.
-                    var bestScore = int.MinValue;
-                    foreach (var candidate in threadSessions)
+                    // HDC is stronger than the native top-session flag. That flag
+                    // can describe a stale CompatDC after the DC was closed; use
+                    // it only to break ties between sessions with the same HDC.
+                    var exactSessions = threadSessions
+                        .Where(candidate => entry.Hdc != 0 && candidate.Hdc == entry.Hdc)
+                        .ToList();
+                    if (exactSessions.Count > 0)
                     {
-                        if (entry.HasCallDepth && candidate.HasCallDepth &&
-                            candidate.CallDepth > entry.CallDepth)
-                            continue;
-                        var score = 0;
-                        if (entry.Hdc != 0 && candidate.Hdc == entry.Hdc)
-                            score += 5;
-                        if (entry.Hwnd != 0 && candidate.Hwnd != 0)
-                            score += candidate.Hwnd == entry.Hwnd ? 4 : -6;
-                        if ((entry.SessionFromCompatDc && candidate.Kind == TraceSessionKind.CompatDc) ||
-                            (entry.SessionFromGetDc && candidate.Kind == TraceSessionKind.GetDc))
-                            score += 6;
-                        if (entry.HasCallDepth && candidate.HasCallDepth &&
-                            candidate.CallDepth == entry.CallDepth)
-                            score += 2;
-                        // Later insertion wins an exact tie, matching the
-                        // legacy last-active-session fallback.
-                        if (score >= bestScore)
+                        session = exactSessions
+                            .OrderBy(candidate => candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth ? 1 : 0)
+                            .ThenBy(candidate => candidate.Hwnd == entry.Hwnd ? 1 : 0)
+                            .ThenBy(candidate => NativeKindMatch(entry, candidate) ? 1 : 0)
+                            .ThenBy(candidate => candidate.Id)
+                            .Last();
+                        exactHdc[i] = true;
+                    }
+                    else
+                    {
+                        // No retained opener has this HDC. Keep a conservative
+                        // active-session fallback for now; the API-parent pass
+                        // below can replace it when the ring starts mid-session.
+                        var bestScore = int.MinValue;
+                        foreach (var candidate in threadSessions)
                         {
-                            bestScore = score;
-                            session = candidate;
+                            var score = 0;
+                            if (entry.Hwnd != 0 && candidate.Hwnd != 0)
+                                score += candidate.Hwnd == entry.Hwnd ? 4 : -6;
+                            if (NativeKindMatch(entry, candidate))
+                                score += 6;
+                            if (entry.HasCallDepth && candidate.HasCallDepth &&
+                                candidate.CallDepth == entry.CallDepth)
+                                score += 2;
+                            // Later insertion wins an exact tie, matching the
+                            // legacy last-active-session fallback.
+                            if (score >= bestScore)
+                            {
+                                bestScore = score;
+                                session = candidate;
+                            }
                         }
                     }
                 }
@@ -1371,6 +1408,41 @@ public sealed partial class MainWindow : Window
             if (depth > 0 && stack.Count > 0)
                 apiParents[i] = stack[^1];
             stack.Add(i);
+        }
+
+        int ResolvedSession(int index, HashSet<int>? seen = null)
+        {
+            if (index < 0)
+                return -1;
+            seen ??= new HashSet<int>();
+            if (!seen.Add(index))
+                return -1;
+            var useApiParent = !openers[index] && !closers[index] && !exactHdc[index] &&
+                               raw[index].HasCallDepth && HasNativeTraceContext(raw[index]);
+            if (useApiParent)
+            {
+                var parentSession = ResolvedSession(apiParents[index], seen);
+                if (parentSession >= 0)
+                    return parentSession;
+            }
+            return ownSessions[index];
+        }
+
+        // A call with an unknown HDC can still belong to the session represented
+        // by its API parent. This matters when a post-order ring starts before
+        // the opening BeginPaint; it does not reorder or group by SessionId.
+        for (var i = 0; i < count; ++i)
+        {
+            if (!openers[i] && !closers[i] && !exactHdc[i] && raw[i].HasCallDepth &&
+                HasNativeTraceContext(raw[i]) && apiParents[i] >= 0)
+            {
+                var parentSession = ResolvedSession(apiParents[i]);
+                if (parentSession >= 0)
+                {
+                    ownSessions[i] = parentSession;
+                    contexts[i] = parentSession;
+                }
+            }
         }
 
         var parents = new int[count];
@@ -1433,24 +1505,30 @@ public sealed partial class MainWindow : Window
                         parent = sessions[ownSessions[i]].OpenerIndex;
                 }
             }
-            else if (validApiParent)
-            {
-                // A real post-order API parent is stronger than a same-depth
-                // active session. Otherwise later sibling calls are pulled
-                // into CompatDC/GetDC branches and inherit the wrong color.
-                parent = candidate;
-            }
             else if (openers[i])
             {
-                // In particular, a depth-zero opener must not inherit the
-                // last raw-order session. Missing parents stay roots.
-                parent = -1;
+                // Preserve real post-order nesting for an opener. With no API
+                // parent, use only the owner-selected active session.
+                if (validApiParent)
+                    parent = candidate;
+                else if (ownSessions[i] >= 0 && sessions[ownSessions[i]].Parent is { } openerParent)
+                    parent = openerParent.OpenerIndex;
             }
             else if (ownSessions[i] >= 0)
             {
-                // At a ring boundary there may be no API parent. Use only the
-                // selected compatible session, never an arbitrary outer one.
-                parent = sessions[ownSessions[i]].OpenerIndex;
+                // Ordinary calls stay in the session selected by their HDC. An
+                // API parent is retained only when it represents that same
+                // session; otherwise it would pull a memory-DC call into an
+                // outer Paint branch.
+                var candidateSession = validApiParent ? ResolvedSession(candidate) : -1;
+                if (validApiParent && candidateSession == ownSessions[i])
+                    parent = candidate;
+                else
+                    parent = sessions[ownSessions[i]].OpenerIndex;
+            }
+            else if (validApiParent)
+            {
+                parent = candidate;
             }
 
             if (parent == i || CreatesCycle(i, parent))
