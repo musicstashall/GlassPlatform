@@ -162,7 +162,10 @@ real time (collected once per drag); the view-model widths of all threads
 are committed on release. The content minimum width follows the trace
 list's available width: while the widest row fits the viewport there is
 no horizontal scrolling; a wider row stretches the content to the
-maximum row width (the tree's horizontal bar is `Auto`). Row fills and
+maximum row width (the tree's horizontal bar is `Auto`). The
+available width is the tree scroll viewer's viewport measured after
+window load and splitter placement (excluding scrollbar tracks), so
+the minimum never falsely overflows by the vertical bar width. Row fills and
 the header follow the same width and viewport resizes, so the fill edge
 never clips at the sides.
 Every horizontally scrolling surface — trace tree, window tree, element

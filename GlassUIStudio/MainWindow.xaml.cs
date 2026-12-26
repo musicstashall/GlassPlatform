@@ -2132,6 +2132,39 @@ public sealed partial class MainWindow : Window
         tree.InvalidateMeasure();
     }
 
+    // Фактическая ширина вьюпорта дерева: ViewportWidth внутреннего
+    // ScrollViewer уже без полос прокрутки. Ширина контрола больше неё на
+    // вертикальную полосу, и минимум по ширине контрола всегда давал
+    // ложную горизонтальную прокрутку.
+    private static double TraceTreeViewportWidth(TreeView tree)
+    {
+        var viewport = FindDescendant<ScrollViewer>(tree)?.ViewportWidth ?? 0;
+        return viewport > 0 ? viewport : tree.ActualWidth;
+    }
+
+    private void RefreshTraceThreadWidth(TreeView tree, TraceThreadLogViewModel thread)
+    {
+        var viewport = TraceTreeViewportWidth(tree);
+        if (viewport > 0)
+            thread.ViewportWidth = viewport;
+        UpdateTraceContentWidth(thread);
+    }
+
+    // Ширину содержимого выставляем после загрузки окна и расстановки всех
+    // сепараторов: на Loaded дерево может ещё не иметь финальной ширины,
+    // отложенный проход (Low) выполняется после раскладки.
+    private void EnqueueTraceThreadWidthRefresh(TreeView tree)
+    {
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (TraceThreadForTree(tree) is { } liveThread)
+            {
+                RefreshTraceThreadWidth(tree, liveThread);
+                RefreshTraceLogHeaders();
+            }
+        });
+    }
+
     private void TraceLogTree_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
@@ -2140,15 +2173,18 @@ public sealed partial class MainWindow : Window
         RebuildTraceTree(tree, thread);
         SynchronizeTraceLogSelection(tree);
         RefreshTraceLogHeaders();
+        EnqueueTraceThreadWidthRefresh(tree);
     }
 
     private void TraceLogTree_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
             return;
-        if (Math.Abs(thread.ViewportWidth - e.NewSize.Width) <= 0.5)
+        var viewportWidth = TraceTreeViewportWidth(tree);
+        if (viewportWidth <= 0 ||
+            Math.Abs(thread.ViewportWidth - viewportWidth) <= 0.5)
             return;
-        thread.ViewportWidth = e.NewSize.Width;
+        thread.ViewportWidth = viewportWidth;
         UpdateTraceContentWidth(thread);
     }
 
@@ -2160,6 +2196,7 @@ public sealed partial class MainWindow : Window
         ConfigureTraceLogHorizontalScroll(tree);
         RebuildTraceTree(tree, thread);
         SynchronizeTraceLogSelection(tree);
+        EnqueueTraceThreadWidthRefresh(tree);
     }
 
     private void TraceThreadTabView_SelectionChanged(object sender, SelectionChangedEventArgs args)
