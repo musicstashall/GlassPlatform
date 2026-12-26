@@ -210,7 +210,8 @@ parameters. When the creation call is not in the captured ring (object
 created before the trace or outside a paint session), `SelectObject`
 falls back to a probe-side snapshot of the object contents taken at
 selection time (brush/pen style and color, font height/weight/face
-name, bitmap size). Creation arguments that fit the ring slots are shown in the expansion
+name, bitmap size). `BeginPaint` expands its `PAINTSTRUCT` (`hdc`,
+`fErase`, `rcPaint` pointer with rect values, `fIncUpdate`). Creation arguments that fit the ring slots are shown in the expansion
 (pen style/width/color, font height/weight/face name, brush color);
 object contents beyond the creation arguments are not recorded — showing
 them needs probe-side object snapshots (reading the object via `GetObject`
@@ -220,11 +221,16 @@ agree before implementing.
 Card rows expand with the same animation as the trace tree
 (counter-translated following rows, 180 ms ease-out fade/slide), and the
 expander chevron sits in the parameter (value) column, not at the
-table's left edge. The chevron button matches the trace tree's
+table's left edge. Expand/collapse preserves the list's scroll
+anchor, so the table does not jump when rows above the viewport
+appear or disappear. The chevron button matches the trace tree's
 (24 × 28, 18pt glyph); value texts always start after a fixed
 `ValueIndent` slot (24) so rows with and without a chevron align. The
-card's horizontal scrollbar is always visible; the card scrolls
-horizontally with the mouse wheel as well.
+card's horizontal scrollbar mirrors the trace tree: a `Visible` bar
+on the outer scroll viewer whose scrollable extent is the real content
+width (no artificial `MinWidth`), so the bar appears only when the
+content is wider than the card; the card also scrolls horizontally
+with the mouse wheel.
 
 ## Searching the trace list
 

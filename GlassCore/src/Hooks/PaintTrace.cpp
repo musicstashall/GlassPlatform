@@ -587,7 +587,10 @@ namespace GlassCore::PaintTrace
                 }
                 PushDc(DcKind::Paint, hdc, hwnd);
                 Record(GlassPatchTraceBeginPaint, hwnd,
-                       { ps ? &ps->rcPaint : nullptr, 0, 0, 0, _ReturnAddress() }, hdc);
+                       { ps ? &ps->rcPaint : nullptr, 0, 0,
+                         ps ? ((ps->fErase ? 1 : 0) | (ps->fIncUpdate ? 2 : 0)) : 0,
+                         _ReturnAddress(), nullptr, 0,
+                         ps ? reinterpret_cast<UINT64>(&ps->rcPaint) : 0, 0 }, hdc);
             }
             return hdc;
         }

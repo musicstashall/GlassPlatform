@@ -647,8 +647,12 @@ namespace GlassCore::ApiProbe
                 PushSession(SessionKind::Paint, hdc, hWnd);
                 if (RecordingNow())
                     DbgInc(kGlassPatchTraceDbgBeginPaint);
-                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0, 0, _ReturnAddress(), hdc,
-                    ReturnValueOf(hdc));
+                // rcPaint — указатель аргумента (как у прочих RECT-API);
+                // fErase/fIncUpdate пакуем битами в state.
+                Record(GlassPatchTraceBeginPaint, hWnd, lpPaint ? &lpPaint->rcPaint : nullptr, 0, 0,
+                    lpPaint ? ((lpPaint->fErase ? 1 : 0) | (lpPaint->fIncUpdate ? 2 : 0)) : 0,
+                    _ReturnAddress(), hdc, ReturnValueOf(hdc), nullptr, 0,
+                    lpPaint ? reinterpret_cast<UINT64>(&lpPaint->rcPaint) : 0, 0);
             }
             return hdc;
         }

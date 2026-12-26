@@ -2321,8 +2321,12 @@ public sealed partial class MainWindow : Window
         var roots = _callParamRoots;
         if (!TraceLogAnimationsEnabled())
         {
+            var instantScroll = FindDescendant<ScrollViewer>(CallParamsList);
+            var (instantAnchor, instantDelta) = CaptureCallParamsScrollAnchor(instantScroll, FlattenCallParams());
             row.IsExpanded = expanding;
             RefreshCallParamsList();
+            CallParamsList.UpdateLayout();
+            RestoreCallParamsScrollAnchor(instantScroll, FlattenCallParams(), instantAnchor, instantDelta, row);
             return;
         }
         _callParamToggleAnimating = true;
@@ -2341,6 +2345,11 @@ public sealed partial class MainWindow : Window
         var union = before.Concat(after).Distinct().ToList();
         var beforeIndex = before.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
         var afterIndex = after.Select((item, index) => (item, index)).ToDictionary(pair => pair.item, pair => pair.index);
+        // Якорь прокрутки: замена ItemsSource в Refresh сбрасывает offset
+        // внутреннего ScrollViewer списка — без восстановления таблица
+        // «подпрыгивает» после сворачивания/разворота.
+        var scrollViewer = FindDescendant<ScrollViewer>(CallParamsList);
+        var (scrollAnchor, scrollDelta) = CaptureCallParamsScrollAnchor(scrollViewer, before);
         var startOffsets = new Dictionary<CallParamRow, double>(union.Count);
         var targetOffsets = new Dictionary<CallParamRow, double>(union.Count);
         var applied = false;
@@ -2352,6 +2361,7 @@ public sealed partial class MainWindow : Window
                 RefreshCallParamsList();
                 applied = true;
                 CallParamsList.UpdateLayout();
+                RestoreCallParamsScrollAnchor(scrollViewer, after, scrollAnchor, scrollDelta, row);
                 var heights = MeasureCallParamHeights(after);
                 foreach (var item in union)
                 {
@@ -2389,9 +2399,12 @@ public sealed partial class MainWindow : Window
                 await AnimateCallParamRowsAsync(union, startOffsets, targetOffsets, addedSet, removedSet, expanding, cancellation.Token);
                 row.IsExpanded = false;
                 if (ReferenceEquals(_callParamRoots, roots))
+                {
                     RefreshCallParamsList();
+                    CallParamsList.UpdateLayout();
+                    RestoreCallParamsScrollAnchor(scrollViewer, after, scrollAnchor, scrollDelta, row);
+                }
                 applied = true;
-                CallParamsList.UpdateLayout();
             }
         }
         finally
@@ -2400,6 +2413,8 @@ public sealed partial class MainWindow : Window
             {
                 row.IsExpanded = expanding;
                 RefreshCallParamsList();
+                CallParamsList.UpdateLayout();
+                RestoreCallParamsScrollAnchor(scrollViewer, FlattenCallParams(), scrollAnchor, scrollDelta, row);
             }
             foreach (var item in union)
             {
@@ -2423,6 +2438,43 @@ public sealed partial class MainWindow : Window
             heights[rows[i]] = height;
         }
         return heights;
+    }
+
+    // Первая видимая строка таблицы и смещение внутри неё: якорь, по
+    // которому после перестройки проекции восстанавливаем прокрутку.
+    private (CallParamRow? Anchor, double Delta) CaptureCallParamsScrollAnchor(
+        ScrollViewer? scrollViewer, IReadOnlyList<CallParamRow> rows)
+    {
+        if (scrollViewer is null || rows.Count == 0)
+            return (null, 0);
+        var offset = scrollViewer.VerticalOffset;
+        var heights = MeasureCallParamHeights(rows);
+        var top = 0d;
+        foreach (var paramRow in rows)
+        {
+            var height = heights.GetValueOrDefault(paramRow, 28d);
+            if (top + height > offset)
+                return (paramRow, offset - top);
+            top += height;
+        }
+        return (rows[^1], 0);
+    }
+
+    private void RestoreCallParamsScrollAnchor(
+        ScrollViewer? scrollViewer, List<CallParamRow> rows,
+        CallParamRow? anchor, double delta, CallParamRow fallbackRow)
+    {
+        if (scrollViewer is null || rows.Count == 0)
+            return;
+        var target = anchor is not null && rows.Contains(anchor) ? anchor : fallbackRow;
+        var index = rows.IndexOf(target);
+        if (index < 0)
+            index = 0;
+        var heights = MeasureCallParamHeights(rows);
+        var top = 0d;
+        for (var i = 0; i < index; i++)
+            top += heights.GetValueOrDefault(rows[i], 28d);
+        scrollViewer.ChangeView(null, Math.Max(0, top + delta), null, disableAnimation: true);
     }
 
     private static async Task AnimateCallParamRowsAsync(
@@ -3547,7 +3599,7 @@ public sealed partial class MainWindow : Window
             parts.Add(FormatTraceHandle(unchecked((long)entry.ObjectHandle)));
         else if (entry.Color != 0 || name is "SetBkColor" or "SetTextColor" or "SetDCBrushColor")
             parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
-        if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt"))
+        if ((entry.Part != 0 || entry.State != 0) && name is not ("BitBlt" or "PatBlt" or "StretchBlt" or "BeginPaint"))
         {
             // Индексы с именованными значениями показываем именем, как API Monitor.
             var partText = name switch
@@ -3921,7 +3973,12 @@ public sealed partial class MainWindow : Window
         {
             case "BeginPaint":
                 Handle("hWnd", entry.Hwnd);
+                // Поля PAINTSTRUCT: hdc, fErase, rcPaint, fIncUpdate;
+                // fErase/fIncUpdate проба пакует битами в state.
+                Handle("hdc", entry.Hdc);
+                rows.Add(new() { Name = "fErase", Value = (entry.State & 1) != 0 ? "TRUE (1)" : "FALSE (0)" });
                 Rect("rcPaint");
+                rows.Add(new() { Name = "fIncUpdate", Value = (entry.State & 2) != 0 ? "TRUE (1)" : "FALSE (0)" });
                 break;
             case "EndPaint":
             case "GetDC":
@@ -4270,6 +4327,24 @@ public sealed partial class MainWindow : Window
                 row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
                 if (StockObjectTypeName(entry.Part) is { } stockType)
                     row.Children.Add(new() { Name = "type", Value = stockType });
+                // Стоковые солидные кисти имеют фиксированный цвет:
+                // показываем его параметром color с образцом.
+                var stockColor = entry.Part switch
+                {
+                    0 => 0xFFFFFFu, // WHITE_BRUSH
+                    1 => 0xC0C0C0u, // LTGRAY_BRUSH
+                    2 => 0x808080u, // GRAY_BRUSH
+                    3 => 0x404040u, // DKGRAY_BRUSH
+                    4 => 0x000000u, // BLACK_BRUSH
+                    _ => (uint?)null
+                };
+                if (stockColor is { } brushColor)
+                    row.Children.Add(new()
+                    {
+                        Name = "color",
+                        Value = $"0x{brushColor:X}",
+                        ColorRef = brushColor
+                    });
                 rows.Add(row);
                 break;
             }

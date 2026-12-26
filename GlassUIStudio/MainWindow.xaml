@@ -974,9 +974,13 @@
                                                    VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
+                                <!-- Горизонтальная прокрутка карточки — как у дерева трассы: полоса Visible
+                                     на внешнем ScrollViewer, ширина прокручиваемой области — реальная
+                                     ширина содержимого (без искусственного MinWidth), поэтому полоса
+                                     есть только когда содержимое шире карточки. -->
                                 <ScrollViewer HorizontalScrollBarVisibility="Visible" HorizontalScrollMode="Enabled"
                                               VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
-                                    <StackPanel MinWidth="480" Padding="0,0,0,18">
+                                    <StackPanel Padding="0,0,0,18">
                                 <ListView x:Name="CallParamsList" SelectionMode="None" IsItemClickEnabled="False"
                                           BorderThickness="0" Padding="0" Background="Transparent" Visibility="Visible"
                                           ContextRequested="ParamList_ContextRequested"

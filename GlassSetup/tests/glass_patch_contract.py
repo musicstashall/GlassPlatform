@@ -763,6 +763,8 @@ assert "RopName" in main_cs and "BlitScalars" in main_cs and "AnimationOffsetY" 
 assert "SnapshotParamRows" in main_cs and "OBJ_EXTPEN" in (root / "GlassCore/src/Hooks/ApiProbe.cpp").read_text(encoding="utf-8")
 assert "ValueIndent" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'HorizontalScrollBarVisibility="Visible"' in (root / "GlassUIStudio/MainWindow.xaml").read_text(encoding="utf-8")
+assert "fIncUpdate" in main_cs and "CaptureCallParamsScrollAnchor" in main_cs
+assert "0xC0C0C0" in main_cs
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
