@@ -1167,6 +1167,8 @@ public sealed partial class MainWindow : Window
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
+        foreach (var row in thread.Rows)
+            row.FillWidth = contentWidth;
         thread.ContentWidth = contentWidth;
     }
 
@@ -2160,8 +2162,10 @@ public sealed partial class MainWindow : Window
         {
             TraceSearchBox.Focus(FocusState.Programmatic);
             TraceSearchBox.SelectAll();
+            // Открытие панели выбор в списке не трогает: переход к совпадениям —
+            // только по вводу/Enter, иначе Ctrl+F возвращал выделение строки.
             if (!string.IsNullOrWhiteSpace(TraceSearchBox.Text))
-                RebuildTraceSearchMatches(jumpToFirst: true);
+                RebuildTraceSearchMatches(jumpToFirst: false);
         }
         else
         {
@@ -4413,8 +4417,113 @@ public sealed partial class MainWindow : Window
             PathText.Text = full;
             return;
         }
-        // Ширина монотонна по числу сохраняемых символов — бинарный поиск
-        // максимального среза, влезающего в фактическую ширину панели.
+        PathText.Text = FitPathToWidth(full, available);
+    }
+
+    private static string MiddleTruncatePath(string text, int kept)
+    {
+        if (kept >= text.Length)
+            return text;
+        var head = (kept + 1) / 2;
+        var tail = kept - head;
+        return tail > 0 ? text[..head] + "…" + text[^tail..] : text[..head] + "…";
+    }
+
+    // Сокращение пути по сегментам между шевронами «›»: строку ломаем только
+    // между шевронами — сначала ужимаются средние сегменты, полностью
+    // схлопнутые заменяются одним сегментом «…» (шевроны остаются видимыми:
+    // «WindowClass › … › Button»). Крайние сегменты ужимаются с внешних
+    // сторон только если и с плейсхолдером не помещается.
+    private string FitPathToWidth(string full, double available)
+    {
+        if (MeasurePathTextWidth(full) <= available)
+            return full;
+        var segments = full.Split(" › ");
+        if (segments.Length < 2)
+            return MiddleTruncateToWidth(full, available);
+        if (segments.Length == 2)
+            return FitPathEnds(segments[0], segments[1], available, placeholder: false, full);
+
+        string RenderInner(int innerKeep)
+        {
+            var parts = new List<string> { segments[0] };
+            var anyMiddle = false;
+            foreach (var segment in segments.Skip(1).Take(segments.Length - 2))
+            {
+                if (innerKeep <= 0)
+                    break;
+                parts.Add(MiddleTruncatePath(segment, Math.Min(innerKeep, segment.Length)));
+                anyMiddle = true;
+            }
+            if (!anyMiddle)
+                parts.Add("…");
+            parts.Add(segments[^1]);
+            return string.Join(" › ", parts);
+        }
+
+        var maxInner = segments.Skip(1).Take(segments.Length - 2).Max(segment => segment.Length);
+        var lo = 0;
+        var hi = maxInner;
+        var best = 0;
+        while (lo <= hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (MeasurePathTextWidth(RenderInner(mid)) <= available)
+            {
+                best = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        var rendered = RenderInner(best);
+        return MeasurePathTextWidth(rendered) <= available
+            ? rendered
+            : FitPathEnds(segments[0], segments[^1], available, placeholder: true, full);
+    }
+
+    private string FitPathEnds(string first, string last, double available, bool placeholder, string full)
+    {
+        string Render(int headKeep, int tailKeep)
+        {
+            var head = headKeep >= first.Length ? first : first[..headKeep] + "…";
+            var tail = tailKeep >= last.Length ? last : "…" + last[^tailKeep..];
+            return head + (placeholder ? " › … › " : " › ") + tail;
+        }
+
+        var lo = 0;
+        var hi = 1000;
+        var best = 0;
+        while (lo <= hi)
+        {
+            var mid = (lo + hi) / 2;
+            var headKeep = (int)Math.Round(first.Length * mid / 1000.0);
+            var tailKeep = (int)Math.Round(last.Length * mid / 1000.0);
+            if (MeasurePathTextWidth(Render(headKeep, tailKeep)) <= available)
+            {
+                best = mid;
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+        if (best <= 0)
+            return MiddleTruncateToWidth(full, available);
+        var result = Render((int)Math.Round(first.Length * best / 1000.0),
+                            (int)Math.Round(last.Length * best / 1000.0));
+        return MeasurePathTextWidth(result) <= available
+            ? result
+            : MiddleTruncateToWidth(full, available);
+    }
+
+    // Запасной вариант для очень узких ширин: символьное сокращение всей
+    // строки бинарным поиском (ширина монотонна по числу символов).
+    private string MiddleTruncateToWidth(string full, double available)
+    {
         var lo = 1;
         var hi = full.Length;
         var best = 1;
@@ -4431,16 +4540,7 @@ public sealed partial class MainWindow : Window
                 hi = mid - 1;
             }
         }
-        PathText.Text = MiddleTruncatePath(full, best);
-    }
-
-    private static string MiddleTruncatePath(string text, int kept)
-    {
-        if (kept >= text.Length)
-            return text;
-        var head = (kept + 1) / 2;
-        var tail = kept - head;
-        return tail > 0 ? text[..head] + "…" + text[^tail..] : text[..head] + "…";
+        return MiddleTruncatePath(full, best);
     }
 
     // Ширину меряем самим PathText (тот же шрифт и стиль, что у строки):

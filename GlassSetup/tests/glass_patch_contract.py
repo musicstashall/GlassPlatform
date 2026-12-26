@@ -735,7 +735,9 @@ assert "SplitTraceLogApiText" in main_cs and "ApiTextBody" in main_xaml
 assert "ConfigureTraceLogHorizontalScroll" in main_cs
 assert "ScrollBarVisibility.Visible" in main_cs
 assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
-assert 'Width="{x:Bind Row.ContentWidth, Mode=OneWay}"' in main_xaml
+assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
+assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert 'Panel.ZIndex="1"' in main_xaml
 assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
 assert "{ThemeResource TraceApiTextBrush}" in main_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs

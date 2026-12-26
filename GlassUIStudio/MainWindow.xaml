@@ -422,8 +422,14 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="8" Margin="0,0,0,8">
-                            <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                            <TextBlock x:Name="TraceSearchHintText" Style="{StaticResource HintStyle}" Text="Для поиска нажмите Ctrl+F" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
+                                <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                            </Grid>
                             <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock x:Name="TraceFilterLabel" Style="{StaticResource HintStyle}" VerticalAlignment="Center" />
@@ -434,28 +440,6 @@
                                 <RadioButton x:Name="TraceRoleTextRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                                 <RadioButton x:Name="TraceRoleBackgroundRadio" GroupName="TraceRoleFilter" Checked="TraceRoleFilter_Checked" MinWidth="0" Padding="6,0" />
                             </StackPanel>
-                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="4"
-                                    Padding="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBox x:Name="TraceSearchBox" Width="300"
-                                             PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
-                                             TextChanged="TraceSearchBox_TextChanged" />
-                                    <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
-                                               VerticalAlignment="Center" MinWidth="56" />
-                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE70E;" FontSize="12" />
-                                    </Button>
-                                    <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE70D;" FontSize="12" />
-                                    </Button>
-                                    <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                                    </Button>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                             <ListView x:Name="TraceList" SelectionMode="None"
@@ -668,9 +652,9 @@
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
-                                                        <Rectangle Width="{x:Bind Row.ContentWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <Rectangle Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle Width="{x:Bind Row.ContentWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Rectangle Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
                                                         <Grid ColumnSpacing="0">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
@@ -812,6 +796,28 @@
                                 </DataTemplate>
                             </TabView.TabItemTemplate>
                         </TabView>
+                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Panel.ZIndex="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Padding="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBox x:Name="TraceSearchBox" Width="300"
+                                             PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
+                                             TextChanged="TraceSearchBox_TextChanged" />
+                                    <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
+                                               VerticalAlignment="Center" MinWidth="56" />
+                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE70E;" FontSize="12" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"
+                                            MinWidth="0" Padding="6,2">
+                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                         <TextBlock x:Name="TraceEmptyText" Grid.Row="1"
                                    Style="{StaticResource EmptyListTextStyle}" MaxWidth="400"
                                    TextWrapping="Wrap" TextAlignment="Center"

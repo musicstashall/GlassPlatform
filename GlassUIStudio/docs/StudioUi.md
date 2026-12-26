@@ -34,8 +34,11 @@ axes are independent: glyph = actual visibility, dimming = Studio pick state.
 ## Path row above the window tree
 
 The path breadcrumb over the window tree is a single line fitted to the
-panel width. A path that does not fit is shortened **in the middle**
-(`Head › … › Tail`, `…` replaces the middle), never clipped at the end, so
+panel width. A path that does not fit is shortened **between chevrons**:
+middle segments shrink first and collapse into a single `…` segment
+(`WindowClass › … › Button`), keeping the `›` separators visible; the root
+and leaf segments shrink from their outer ends only when even that does not
+fit, so
 both the root class and the selected leaf class stay readable. The full text
 is retained (`_pathTextFull`) and the cut is recomputed from it whenever the
 panel width changes; switching the UI language no longer resets the current
@@ -139,7 +142,8 @@ horizontally.
 
 ## Searching the trace list
 
-`Ctrl+F` inside the trace card opens a find bar (also closable with `Esc`);
+`Ctrl+F` anywhere in the window opens a find bar floating over the top
+of the trace list (also closable with `Esc`);
 typing searches the current thread's rows and jumps to the first match.
 `Enter` / `Shift+Enter` and the arrow buttons walk the matches (counter
 shows `current / total`); ancestors of a match are expanded automatically.

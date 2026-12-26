@@ -140,6 +140,15 @@ public sealed class TraceLogRowViewModel : INotifyPropertyChanged
     public string ApiPrefix { get; set; } = "";
     public string ApiTextBody { get; set; } = "";
     public string ApiSuffix { get; set; } = "";
+    // Единая ширина заливок строки: ширина всего потока (thread.ContentWidth),
+    // чтобы правый край фона сессий был прямой линией через всю
+    // прокручиваемую область, а не лесенкой по ширинам отдельных строк.
+    private double _fillWidth = 720;
+    public double FillWidth
+    {
+        get => _fillWidth;
+        set { if (_fillWidth != value) { _fillWidth = value; OnPropertyChanged(); } }
+    }
     private double _contentWidth = 720;
     public double ContentWidth
     {
