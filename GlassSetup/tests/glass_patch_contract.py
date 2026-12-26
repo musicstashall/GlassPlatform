@@ -928,6 +928,8 @@ assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
 assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs
 assert "TraceStimulusRow_SizeChanged" in main_cs and "TraceStimulusRow" in main_xaml
 assert "MinWidth=\"120\"" in main_xaml and "MinWidth=\"150\"" in main_xaml
+assert "LowLevelHooksTimeout" in main_cs and "HookBlockedPanel" in main_xaml
+assert "StudioTraceStimulus" not in main_cs and "RestoreHover(hoverHit" in probe_service
 assert "Task.Run(() => session!.CaptureTraceSnapshot())" in main_cs
 assert "Task.Run(() => session!.AnalyzeTraceSnapshot(info.ProcessId, snapshot))" in main_cs
 assert "await RefreshTraceLog(raw)" in main_cs

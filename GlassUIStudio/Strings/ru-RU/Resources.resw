@@ -68,6 +68,8 @@
   <data name="Trace_StatusInitial" xml:space="preserve"><value>Зафиксируй HWND: при включённой «Авто-трассировке» трасса собирается автоматически, иначе нажми «Собрать трассу API». Окно перерисуется принудительно, а вызовы API запишутся в кольцо сессии.</value></data>
   <data name="AutoProbe_Header" xml:space="preserve"><value>Авто-трассировка</value></data>
   <data name="Trace_StimulusPath" xml:space="preserve"><value>Путь трассировки</value></data>
+  <data name="HookBlocked_Text" xml:space="preserve"><value>Низкоуровневый хук мыши запрещён параметром реестра LowLevelHooksTimeout (=1): Windows не успевает вызвать хук за 1 мс, и прицеливание недоступно. Разрешите хук — значение параметра будет установлено в 1000.</value></data>
+  <data name="HookBlocked_Allow" xml:space="preserve"><value>Разрешить</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>При захвате цели</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Выкл. — вручную</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Управление зондом</value></data>

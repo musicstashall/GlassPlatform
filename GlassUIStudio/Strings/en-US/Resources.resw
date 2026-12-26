@@ -68,6 +68,8 @@
   <data name="Trace_StatusInitial" xml:space="preserve"><value>Lock an HWND: with Auto-trace on, the trace is collected automatically; otherwise press “Collect API trace”. The window is repainted and API calls are recorded in the session ring.</value></data>
   <data name="AutoProbe_Header" xml:space="preserve"><value>Auto-trace</value></data>
   <data name="Trace_StimulusPath" xml:space="preserve"><value>Trace path</value></data>
+  <data name="HookBlocked_Text" xml:space="preserve"><value>The low-level mouse hook is prohibited by the LowLevelHooksTimeout registry value (=1): Windows cannot invoke the hook within 1 ms, so aiming is unavailable. Allow the hook to set the value to 1000.</value></data>
+  <data name="HookBlocked_Allow" xml:space="preserve"><value>Allow</value></data>
   <data name="AutoProbe_On" xml:space="preserve"><value>On target lock</value></data>
   <data name="AutoProbe_Off" xml:space="preserve"><value>Off — manual trace</value></data>
   <data name="Probe_ManageTitle" xml:space="preserve"><value>Probe management</value></data>

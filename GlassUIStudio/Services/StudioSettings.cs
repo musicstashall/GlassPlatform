@@ -15,7 +15,6 @@ public static class StudioRegistry
     public const string LayoutLeftTopHeightValue = "LayoutLeftTopHeight";
     public const string AutoProbeValue = "AutoProbe";
     public const string UnloadProbeValue = "UnloadProbeAfterTrace";
-    public const string TraceStimulusValue = "TraceStimulusMode";
     // Маска выбранных API зонда: один QWord, бит i — ProbeApis[i] включён.
     // Отсутствует — все включены (как по умолчанию).
     public const string ProbeApisMaskValue = "ProbeApisMask";
@@ -274,40 +273,6 @@ public static class StudioProbeUnload
         catch (Exception ex)
         {
             StudioLog.Warn("probe unload save failed: " + ex.Message);
-        }
-    }
-}
-
-/// <summary>Путь трассировки кнопки «Собрать трассу API»:
-/// Default (перерисовка), Hover (синтетический ховер), Scroll (синтетическая прокрутка).</summary>
-public static class StudioTraceStimulus
-{
-    public static TraceStimulusMode Load()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(StudioRegistry.SubKey, writable: false);
-            return key?.GetValue(StudioRegistry.TraceStimulusValue) is int v && v >= 0 && v <= 2
-                ? (TraceStimulusMode)v
-                : TraceStimulusMode.Default;
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Warn("trace stimulus load failed: " + ex.Message);
-            return TraceStimulusMode.Default;
-        }
-    }
-
-    public static void Save(TraceStimulusMode mode)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(StudioRegistry.SubKey, writable: true);
-            key?.SetValue(StudioRegistry.TraceStimulusValue, (int)mode, RegistryValueKind.DWord);
-        }
-        catch (Exception ex)
-        {
-            StudioLog.Warn("trace stimulus save failed: " + ex.Message);
         }
     }
 }

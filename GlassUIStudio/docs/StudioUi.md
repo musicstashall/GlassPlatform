@@ -216,7 +216,7 @@ switch between the UI thread (`trace requested/branch`,
 `trace log projection/result`), the trace worker (`probe stage=...`,
 `probe trace read`) and the target process (`[GlassCore][ApiProbe]...`).
 
-Trace stimulus modes (card combo, persisted in the registry):
+Trace stimulus modes (card combo):
 `Default` repaints the target; `Hover` posts synthetic `WM_MOUSEMOVE`
 into the element; `Scroll` saves the scroll position, posts
 `WM_MOUSEWHEEL` (plus `SB_LINEDOWN` to the scroll owner) and restores
@@ -226,11 +226,15 @@ restoration moves virtually out and posts `WM_MOUSELEAVE`, verifying
 already disabled, so their repaints never enter the trace. The trace
 button is blocked while auto-trace on target lock is enabled (traces
 then run by themselves); the unload toggle is blocked while the
-platform is running, when the probe path is not used. While aiming
-at an element (before lock), the low-level mouse hook swallows
-`WM_MOUSEMOVE` as well as the locking click: the target receives no
-hover during preparation and stays in its default state, while
-Studio's frame follows the cursor through hook poll messages.
+platform is running, when the probe path is not used. While aiming,
+mouse moves reach the target normally (swallowing `WM_MOUSEMOVE` in
+the hook froze the target cursor); instead, at lock the element under
+the cursor is returned to its default state (move-out + `WM_MOUSELEAVE`,
+`BST_HOT` verified), so trace preparation starts clean. If
+`HKCU\Control Panel\Desktop\LowLevelHooksTimeout` is 1, Windows cannot
+invoke the low-level hook within 1 ms and drops it: the probe card is
+then replaced by an explanation with an Allow button that sets the
+value to 1000.
 
 Probe path, foreground (all before `trace result`):
 

@@ -495,6 +495,11 @@ public sealed class ProbeService : IDisposable
             $"locked hwnd=0x{info.Hwnd.ToInt64():X} class=\"{info.ClassName}\" pid={info.ProcessId} " +
             $"exe={info.ExeName} rect=[{info.HighlightRect.Left},{info.HighlightRect.Top} " +
             $"{info.HighlightRect.Width}x{info.HighlightRect.Height}]");
+        // Элемент под курсором мог войти в HOT/ховер-состояние за время
+        // прицеливания: возвращаем его в дефолтное состояние (move-out +
+        // WM_MOUSELEAVE), чтобы подготовка трассы стартовала чисто.
+        var hoverHit = NativeMethods.WindowFromPoint(pt);
+        TraceStimulus.RestoreHover(hoverHit != IntPtr.Zero ? hoverHit : info.Hwnd);
         // Захват завершён: режим захвата отключается сразу — хуки снимаются,
         // курсор восстанавливается, подсветка остаётся на выбранном
         // элементе (Selected, через TrackFrame в Idle).
@@ -1021,16 +1026,16 @@ public sealed class ProbeService : IDisposable
         {
             // Подсветка не должна зависеть только от WM_TIMER: каждый
             // новый пункт курсора ставит полл в очередь overlay-потока.
-            // Само движение при этом глотается (как клик ниже): цель на
-            // этапе подготовки не получает ховер-воздействия и остаётся
-            // в дефолтном состоянии — рамка студии следует по поллу хука.
+            // Само движение НЕ глотается: проглот WM_MOUSEMOVE в LL-хуке
+            // замораживал курсор цели. Ховер-состояние элемента сбрасывается
+            // в момент фиксации (LockAt), а не по дороге прицеливания.
             if ((info.pt.X != _lastHookPollPoint.X || info.pt.Y != _lastHookPollPoint.Y) &&
                 _hidden != IntPtr.Zero)
             {
                 _lastHookPollPoint = info.pt;
                 NativeMethods.PostMessageW(_hidden, WM_PROBE_POLL, new IntPtr(info.pt.X), new IntPtr(info.pt.Y));
             }
-            return new IntPtr(1);
+            return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
         if (msg == NativeMethods.WM_LBUTTONDOWN)
         {

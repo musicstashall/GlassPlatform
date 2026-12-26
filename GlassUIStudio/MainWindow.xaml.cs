@@ -7,6 +7,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using System.Runtime.CompilerServices;
+using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -118,9 +119,9 @@ public sealed partial class MainWindow : Window
         UnloadProbeToggle.IsOn = _unloadProbeAfterTrace;
         _traceClient.UnloadAfterTrace = _unloadProbeAfterTrace;
         _traceClient.TraceCorrected += OnProbeTraceCorrected;
-        _traceStimulusMode = StudioTraceStimulus.Load();
         TraceStimulusCombo.SelectedIndex = (int)_traceStimulusMode;
         TraceButton.IsEnabled = !_autoProbe;
+        RefreshHookBlockedState();
         Title = "GlassUI Studio";
         InitializeStudioWindow();
 
@@ -4768,6 +4769,8 @@ public sealed partial class MainWindow : Window
             AutoProbeToggle.OffContent = T("AutoProbe_Off");
             ProbeManageTitleText.Text = T("Probe_ManageTitle");
             TraceStimulusLabelText.Text = T("Trace_StimulusPath");
+            HookBlockedText.Text = T("HookBlocked_Text");
+            AllowHooksButton.Content = T("HookBlocked_Allow");
             UnloadProbeToggle.Header = T("UnloadProbe_Header");
             UnloadProbeToggle.OnContent = T("UnloadProbe_On");
             UnloadProbeToggle.OffContent = T("UnloadProbe_Off");
@@ -6815,6 +6818,49 @@ public sealed partial class MainWindow : Window
 
     private void Trace_Click(object sender, RoutedEventArgs e) => _ = RunTraceAsync();
 
+    // Низкоуровневый хук мыши запрещён документированным параметром
+    // HKCU\Control Panel\Desktop\LowLevelHooksTimeout: при значении 1
+    // Windows не успевает вызвать колбэк LL-хука (таймаут 1 мс) и сбрасывает
+    // хук — прицеливание невозможно. Карточка зонда при этом заменяется
+    // панелью с объяснением и кнопкой разрешения (ставит 1000).
+    private bool IsMouseHookProhibited()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", writable: false);
+            return key?.GetValue("LowLevelHooksTimeout") is int v && v <= 1;
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("low-level hooks timeout read failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    private void RefreshHookBlockedState()
+    {
+        var blocked = IsMouseHookProhibited();
+        ProbeManageContent.Visibility = blocked ? Visibility.Collapsed : Visibility.Visible;
+        HookBlockedPanel.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        if (blocked)
+            StudioLog.Warn("probe card blocked: LowLevelHooksTimeout=1 prohibits the mouse hook");
+    }
+
+    private void AllowHooks_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", writable: true);
+            key?.SetValue("LowLevelHooksTimeout", 1000, RegistryValueKind.DWord);
+            StudioLog.Info("low-level mouse hook allowed: LowLevelHooksTimeout=1000");
+        }
+        catch (Exception ex)
+        {
+            StudioLog.Warn("allow low-level hooks failed: " + ex.Message);
+        }
+        RefreshHookBlockedState();
+    }
+
     private void AutoProbe_Toggled(object sender, RoutedEventArgs e)
     {
         _autoProbe = AutoProbeToggle.IsOn;
@@ -7278,7 +7324,6 @@ public sealed partial class MainWindow : Window
         if (TraceStimulusCombo.SelectedIndex < 0)
             return;
         _traceStimulusMode = (TraceStimulusMode)TraceStimulusCombo.SelectedIndex;
-        StudioTraceStimulus.Save(_traceStimulusMode);
         StudioLog.Info($"trace stimulus mode={_traceStimulusMode}");
     }
 
