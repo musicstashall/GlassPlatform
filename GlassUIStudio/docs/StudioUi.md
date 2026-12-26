@@ -155,6 +155,24 @@ shows the full captured text in its `text` row (with a `…` suffix when the
 255-character capture truncated it), and the card itself scrolls
 horizontally.
 
+Named indices follow API Monitor: the list shows the name
+(`COLOR_WINDOWTEXT`, `NULL_PEN`, `OPAQUE`), the card shows the name with
+the numeric index in parentheses (`COLOR_WINDOWTEXT (8)`). Color
+parameters (`crColor`, `color`) carry a small bordered swatch next to the
+hex value. Rect parameters expand in the card (collapsed parent shows
+only the numeric `(left, top, right, bottom)` tuple; expanded shows
+`left/top/right/bottom/width/height`). Object parameters expand through
+the thread's handle map: the truncated handle stored in object rows is
+looked up among creation calls recorded earlier in the same thread
+(`CreateSolidBrush`, `GetSysColorBrush`, `GetStockObject`,
+`CreateCompatibleBitmap`, `CreateRectRgn`, `CreateCompatibleDC`), and
+the expansion shows the object type plus the creation call's own
+parameters. Object contents beyond the creation arguments (pen styles,
+font faces, …) are not recorded by the current ring format; showing them
+needs probe-side object snapshots (reading the object via `GetObject`
+at creation time) streamed as auxiliary records — a format extension to
+agree before implementing.
+
 ## Searching the trace list
 
 `Ctrl+F` while the trace list has focus opens a find bar floating over

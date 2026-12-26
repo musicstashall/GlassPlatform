@@ -752,6 +752,9 @@ assert "GetActiveTraceThread" in main_cs and "ContainerFromIndex" in main_cs
 assert "VisibleRowTop" in main_cs and "IsTraceRowVisible" in main_cs
 assert "\\u2028" in main_cs and "\\u0085" in main_cs
 assert "ApiTreeFilterBox" in main_xaml and "ApplyApiTreeFilter" in main_cs and "ApiTree_FilterHint" in main_cs
+assert "ColorIndexName" in main_cs and "StockObjectName" in main_cs and "BuildTraceObjectMap" in main_cs
+assert "SwatchBrush" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert "CallParamExpand_Click" in main_cs and "RefreshCallParamsList" in main_cs
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()
 _log_title_line = next(i for i, l in enumerate(_xaml_lines) if 'x:Name="LogTitleText"' in l)
@@ -919,7 +922,7 @@ assert 'case "ReleaseDC":' in main_cs
 assert "FormatTraceHandle(entry.Hdc)" in main_cs
 assert "FormatTraceHandle(entry.Hwnd)" in main_cs
 assert "0x{entry.Hwnd:X}" not in main_cs and "0x{entry.Hdc:X}" not in main_cs
-assert "BuildCallParamRows(row.Raw)" in main_cs
+assert "BuildCallParamRows(row.Raw, map)" in main_cs
 assert "BuildCallParamRows(entry)" in main_cs
 _call_params = main_cs[main_cs.index("private static List<CallParamRow> BuildCallParamRows"):]
 _call_params = _call_params[:_call_params.index("private async Task ShowHookEditDialogAsync")]

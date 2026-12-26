@@ -87,11 +87,15 @@ public sealed class TraceLogNode
 }
 
 // Строка таблицы «Параметры API»: имя параметра и его значение.
+// Строки с Children разворачиваются в карточке (ректы, объекты по карте
+// хэндлов); свёрнутый родитель показывает только своё числовое значение.
 public sealed class CallParamRow : INotifyPropertyChanged
 {
     private string _name = "";
     private string _value = "";
     private bool _isAltRow;
+    private bool _isExpanded;
+    private int _level;
 
     public string Name
     {
@@ -109,6 +113,43 @@ public sealed class CallParamRow : INotifyPropertyChanged
         get => _isAltRow;
         set { if (_isAltRow != value) { _isAltRow = value; OnPropertyChanged(); } }
     }
+
+    public List<CallParamRow> Children { get; } = [];
+    public bool HasChildren => Children.Count > 0;
+
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { if (_isExpanded != value) { _isExpanded = value; OnPropertyChanged(); OnPropertyChanged(nameof(ExpanderGlyph)); } }
+    }
+
+    // Глубина в развёрнутой проекции: смещает шеврон и имя в карточке.
+    public int Level
+    {
+        get => _level;
+        set
+        {
+            if (_level == value) return;
+            _level = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NameMargin));
+            OnPropertyChanged(nameof(ExpanderMargin));
+        }
+    }
+
+    public string ExpanderGlyph => IsExpanded ? "▾" : "▸";
+    public Visibility ExpanderVisibility => HasChildren ? Visibility.Visible : Visibility.Collapsed;
+    public Thickness NameMargin => new(8 + Level * 16 + (HasChildren ? 16 : 0), 0, 8, 0);
+    public Thickness ExpanderMargin => new(Level * 16, 0, 0, 0);
+
+    // Цветовой параметр (COLORREF): карточка показывает образец с бордюром.
+    // Кисть создаётся лениво при чтении; фоновый поиск свойство не трогает.
+    public uint? ColorRef { get; set; }
+    public bool HasColorSwatch => ColorRef is not null;
+    public Visibility SwatchVisibility => HasColorSwatch ? Visibility.Visible : Visibility.Collapsed;
+    public Brush? SwatchBrush => ColorRef is { } color
+        ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)color, (byte)(color >> 8), (byte)(color >> 16)))
+        : null;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

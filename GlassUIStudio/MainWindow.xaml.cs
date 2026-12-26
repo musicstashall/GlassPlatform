@@ -2257,6 +2257,37 @@ public sealed partial class MainWindow : Window
     private bool HasTraceSnapshot() =>
         TraceThreads.Any(thread => thread.Rows.Count > 0);
 
+    private List<CallParamRow> _callParamRoots = [];
+
+    // Развёрнутая проекция карточки: плоский список видимых строк с
+    // пересчётом полос по видимому порядку (как в дереве трассы).
+    private void RefreshCallParamsList()
+    {
+        var flat = new List<CallParamRow>();
+        void Walk(IReadOnlyList<CallParamRow> rows, int level)
+        {
+            foreach (var paramRow in rows)
+            {
+                paramRow.Level = level;
+                paramRow.IsAltRow = (flat.Count & 1) == 1;
+                flat.Add(paramRow);
+                if (paramRow.IsExpanded && paramRow.HasChildren)
+                    Walk(paramRow.Children, level + 1);
+            }
+        }
+        Walk(_callParamRoots, 0);
+        CallParamsList.ItemsSource = flat;
+    }
+
+    private void CallParamExpand_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: CallParamRow paramRow } && paramRow.HasChildren)
+        {
+            paramRow.IsExpanded = !paramRow.IsExpanded;
+            RefreshCallParamsList();
+        }
+    }
+
     private void UpdateTraceUiState(TraceLogRowViewModel? row = null)
     {
         if (TraceEmptyText is null || TraceThreadTabView is null ||
@@ -2269,9 +2300,18 @@ public sealed partial class MainWindow : Window
         CallCard.Visibility = hasSnapshot ? Visibility.Visible : Visibility.Collapsed;
         CallParamsList.Visibility = Visibility.Visible;
         if (hasSnapshot && row is not null)
-            CallParamsList.ItemsSource = BuildCallParamRows(row.Raw);
+        {
+            var map = row.Owner is { } owner
+                ? BuildTraceObjectMap(owner, owner.Rows.IndexOf(row))
+                : null;
+            _callParamRoots = BuildCallParamRows(row.Raw, map);
+            RefreshCallParamsList();
+        }
         else
+        {
+            _callParamRoots = [];
             CallParamsList.ItemsSource = Array.Empty<CallParamRow>();
+        }
     }
 
     // ── Поиск по трассе (findbar по Ctrl+F) ─────────────────────────────────
@@ -3322,7 +3362,15 @@ public sealed partial class MainWindow : Window
             parts.Add(entry.Color.ToString(CultureInfo.InvariantCulture));
         if (entry.Part != 0 || entry.State != 0)
         {
-            parts.Add(entry.Part.ToString(CultureInfo.InvariantCulture));
+            // Индексы с именованными значениями показываем именем, как API Monitor.
+            var partText = name switch
+            {
+                "GetSysColor" or "GetSysColorBrush" => ColorIndexName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
+                "GetStockObject" => StockObjectName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
+                "SetBkMode" => BkModeName(entry.Part) ?? entry.Part.ToString(CultureInfo.InvariantCulture),
+                _ => entry.Part.ToString(CultureInfo.InvariantCulture),
+            };
+            parts.Add(partText);
             parts.Add(entry.State.ToString(CultureInfo.InvariantCulture));
         }
         return parts.Count == 0 ? name : $"{name} ({string.Join(", ", parts)})";
@@ -3388,7 +3436,89 @@ public sealed partial class MainWindow : Window
     // строке лога), кроме return.
     // Table captions are deliberately hardcoded English, independent of the
     // Studio language selected by the user.
-    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry)
+    // Именованные значения индексов (как в API Monitor): список показывает
+    // имя, карточка — имя с числовым индексом в скобках.
+    private static string? ColorIndexName(int index) => index switch
+    {
+        0 => "COLOR_SCROLLBAR", 1 => "COLOR_BACKGROUND", 2 => "COLOR_ACTIVECAPTION",
+        3 => "COLOR_INACTIVECAPTION", 4 => "COLOR_MENU", 5 => "COLOR_WINDOW",
+        6 => "COLOR_WINDOWFRAME", 7 => "COLOR_MENUTEXT", 8 => "COLOR_WINDOWTEXT",
+        9 => "COLOR_CAPTIONTEXT", 10 => "COLOR_ACTIVEBORDER", 11 => "COLOR_INACTIVEBORDER",
+        12 => "COLOR_APPWORKSPACE", 13 => "COLOR_HIGHLIGHT", 14 => "COLOR_HIGHLIGHTTEXT",
+        15 => "COLOR_BTNFACE", 16 => "COLOR_BTNSHADOW", 17 => "COLOR_GRAYTEXT",
+        18 => "COLOR_BTNTEXT", 19 => "COLOR_INACTIVECAPTIONTEXT", 20 => "COLOR_BTNHIGHLIGHT",
+        21 => "COLOR_3DDKSHADOW", 22 => "COLOR_3DLIGHT", 23 => "COLOR_INFOTEXT",
+        24 => "COLOR_INFOBK", 26 => "COLOR_HOTLIGHT", 27 => "COLOR_GRADIENTACTIVECAPTION",
+        28 => "COLOR_GRADIENTINACTIVECAPTION", 29 => "COLOR_MENUHILIGHT", 30 => "COLOR_MENUBAR",
+        _ => null
+    };
+
+    private static string? StockObjectName(int index) => index switch
+    {
+        0 => "WHITE_BRUSH", 1 => "LTGRAY_BRUSH", 2 => "GRAY_BRUSH", 3 => "DKGRAY_BRUSH",
+        4 => "BLACK_BRUSH", 5 => "NULL_BRUSH", 6 => "WHITE_PEN", 7 => "BLACK_PEN",
+        8 => "NULL_PEN", 10 => "OEM_FIXED_FONT", 11 => "ANSI_FIXED_FONT", 12 => "ANSI_VAR_FONT",
+        13 => "SYSTEM_FONT", 14 => "DEVICE_DEFAULT_FONT", 15 => "DEFAULT_PALETTE",
+        16 => "SYSTEM_FIXED_FONT", 17 => "DEFAULT_GUI_FONT", 18 => "DC_BRUSH", 19 => "DC_PEN",
+        _ => null
+    };
+
+    private static string? BkModeName(int mode) => mode switch
+    {
+        1 => "TRANSPARENT", 2 => "OPAQUE", _ => null
+    };
+
+    private static string? StockObjectTypeName(int index) => index switch
+    {
+        0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH (2)",
+        6 or 7 or 8 or 19 => "OBJ_PEN (1)",
+        10 or 11 or 12 or 13 or 14 or 16 or 17 => "OBJ_FONT (6)",
+        15 => "OBJ_PAL (5)",
+        _ => null
+    };
+
+    private static string? ObjectTypeNameForCreation(string apiName, TraceRawEntry entry) => apiName switch
+    {
+        "CreateSolidBrush" or "GetSysColorBrush" => "OBJ_BRUSH (2)",
+        "CreateCompatibleBitmap" => "OBJ_BITMAP (7)",
+        "CreateRectRgn" or "CreateRectRgnIndirect" => "OBJ_REGION (8)",
+        "CreateCompatibleDC" => "OBJ_MEMDC (11)",
+        "GetStockObject" => StockObjectTypeName(entry.Part),
+        _ => null
+    };
+
+    // Карта объектов потока: младшие 32 бита хэндла -> запись создания.
+    // Ключ совпадает с ObjectTag у object-API (SelectObject и др.), где в
+    // Part лежит усечённый хэндл объекта; значения — полные хэндлы из
+    // ReturnValue создающих вызовов до текущей строки.
+    private static Dictionary<uint, TraceLogRowViewModel> BuildTraceObjectMap(
+        TraceThreadLogViewModel thread, int upToIndex)
+    {
+        var map = new Dictionary<uint, TraceLogRowViewModel>();
+        var limit = Math.Clamp(upToIndex, 0, thread.Rows.Count);
+        for (var i = 0; i < limit; i++)
+        {
+            var row = thread.Rows[i];
+            var api = row.Raw.Api;
+            var bang = api.IndexOf('!');
+            if (bang >= 0)
+                api = api[(bang + 1)..];
+            var handle = api switch
+            {
+                "CreateSolidBrush" or "GetSysColorBrush" or "GetStockObject" or
+                "CreateCompatibleBitmap" or "CreateRectRgn" or "CreateRectRgnIndirect" =>
+                    row.Raw.ReturnValue,
+                "CreateCompatibleDC" => row.Raw.Hdc,
+                _ => 0,
+            };
+            if (handle != 0)
+                map[unchecked((uint)handle)] = row;
+        }
+        return map;
+    }
+
+    private static List<CallParamRow> BuildCallParamRows(TraceRawEntry entry,
+        IReadOnlyDictionary<uint, TraceLogRowViewModel>? objectMap = null)
     {
         var rows = new List<CallParamRow>();
         var name = entry.Api;
@@ -3404,7 +3534,7 @@ public sealed partial class MainWindow : Window
         void HexColor(string paramName, long value)
         {
             if (value != 0)
-                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)value):X}" });
+                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)value):X}", ColorRef = unchecked((uint)value) });
         }
         void Handle(string paramName, long value)
         {
@@ -3414,13 +3544,51 @@ public sealed partial class MainWindow : Window
         void Rect(string paramName)
         {
             if (entry.Left != 0 || entry.Top != 0 || entry.Right != 0 || entry.Bottom != 0)
-                rows.Add(new() { Name = paramName,
-                                 Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})" });
+            {
+                // Свёрнутый родитель — только числовое значение; разворот
+                // показывает составляющие и производные ширину/высоту.
+                rows.Add(new()
+                {
+                    Name = paramName,
+                    Value = $"({entry.Left}, {entry.Top}, {entry.Right}, {entry.Bottom})",
+                    Children =
+                    {
+                        new() { Name = "left", Value = entry.Left.ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "top", Value = entry.Top.ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "right", Value = entry.Right.ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "bottom", Value = entry.Bottom.ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "width", Value = (entry.Right - entry.Left).ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "height", Value = (entry.Bottom - entry.Top).ToString(CultureInfo.InvariantCulture) },
+                    }
+                });
+            }
         }
         void ObjectTag(string paramName)
         {
             if (entry.Part != 0)
-                rows.Add(new() { Name = paramName, Value = $"0x{unchecked((uint)entry.Part):X}" });
+            {
+                var row = new CallParamRow
+                {
+                    Name = paramName,
+                    Value = $"0x{unchecked((uint)entry.Part):X}"
+                };
+                // Разворот объекта по карте хэндлов потока: запись создания
+                // того же объекта (ключ — младшие 32 бита хэндла).
+                if (objectMap is not null &&
+                    objectMap.TryGetValue(unchecked((uint)entry.Part), out var created))
+                {
+                    var createdApi = created.Raw.Api;
+                    var bangIndex = createdApi.IndexOf('!');
+                    if (bangIndex >= 0)
+                        createdApi = createdApi[(bangIndex + 1)..];
+                    if (ObjectTypeNameForCreation(createdApi, created.Raw) is { } objectType)
+                        row.Children.Add(new() { Name = "type", Value = objectType });
+                    row.Children.Add(new() { Name = "createdBy", Value = $"{createdApi} (#{created.Number})" });
+                    foreach (var createdParam in BuildCallParamRows(created.Raw))
+                        row.Children.Add(createdParam);
+                }
+                rows.Add(row);
+            }
         }
         // Текст текстового API — полностью (в карточке), обрезанный суффиксом «…».
         void Text()
@@ -3477,7 +3645,15 @@ public sealed partial class MainWindow : Window
                 break;
             case "CreateCompatibleDC":
                 // В поле Hdc записан созданный DC; исходный аргумент не записан.
-                Handle("hdc (created)", entry.Hdc);
+                if (entry.Hdc != 0)
+                {
+                    rows.Add(new()
+                    {
+                        Name = "hdc (created)",
+                        Value = FormatTraceHandle(entry.Hdc),
+                        Children = { new() { Name = "type", Value = "OBJ_MEMDC (11)" } }
+                    });
+                }
                 break;
             case "DeleteDC":
                 Handle("hDC", entry.Hdc);
@@ -3626,7 +3802,13 @@ public sealed partial class MainWindow : Window
                 break;
             case "SetBkMode":
                 Handle("hdc", entry.Hdc);
-                Dec("mode", entry.Part);
+                rows.Add(new()
+                {
+                    Name = "mode",
+                    Value = BkModeName(entry.Part) is { } modeName
+                        ? $"{modeName} ({entry.Part})"
+                        : entry.Part.ToString(CultureInfo.InvariantCulture)
+                });
                 break;
             case "SetTextColor":
                 Handle("hdc", entry.Hdc);
@@ -3668,15 +3850,75 @@ public sealed partial class MainWindow : Window
                 Dec("dwAlpha", entry.Color);
                 break;
             case "CreateSolidBrush":
-                HexColor("crColor", entry.Color);
+                if (entry.Color != 0)
+                {
+                    rows.Add(new()
+                    {
+                        Name = "crColor",
+                        Value = $"0x{unchecked((uint)entry.Color):X}",
+                        ColorRef = unchecked((uint)entry.Color),
+                        Children =
+                        {
+                            new() { Name = "type", Value = "OBJ_BRUSH (2)" },
+                            new() { Name = "style", Value = "BS_SOLID (0)" },
+                        }
+                    });
+                }
                 break;
-            case "GetSysColorBrush":
             case "GetSysColor":
-                Dec("nIndex", entry.Part);
+            {
+                var colorName = ColorIndexName(entry.Part);
+                var row = new CallParamRow
+                {
+                    Name = "nIndex",
+                    Value = colorName is null
+                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
+                        : $"{colorName} ({entry.Part})"
+                };
+                row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
+                if (entry.ReturnValue != 0)
+                    row.Children.Add(new()
+                    {
+                        Name = "color",
+                        Value = $"0x{unchecked((uint)entry.ReturnValue):X}",
+                        ColorRef = unchecked((uint)entry.ReturnValue)
+                    });
+                rows.Add(row);
                 break;
+            }
+            case "GetSysColorBrush":
+            {
+                var colorName = ColorIndexName(entry.Part);
+                rows.Add(new()
+                {
+                    Name = "nIndex",
+                    Value = colorName is null
+                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
+                        : $"{colorName} ({entry.Part})",
+                    Children =
+                    {
+                        new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) },
+                        new() { Name = "type", Value = "OBJ_BRUSH (2)" },
+                    }
+                });
+                break;
+            }
             case "GetStockObject":
-                Dec("fnObject", entry.Part);
+            {
+                var stockName = StockObjectName(entry.Part);
+                var row = new CallParamRow
+                {
+                    Name = "fnObject",
+                    Value = stockName is null
+                        ? entry.Part.ToString(CultureInfo.InvariantCulture)
+                        : $"{stockName} ({entry.Part})"
+                };
+                row.Children.Add(new() { Name = "index", Value = entry.Part.ToString(CultureInfo.InvariantCulture) });
+                if (StockObjectTypeName(entry.Part) is { } stockType)
+                    row.Children.Add(new() { Name = "type", Value = stockType });
+                rows.Add(row);
                 break;
+            }
             case "GetThemeColor":
                 Dec("iPartId", entry.Part);
                 Dec("iStateId", entry.State);
@@ -3706,7 +3948,15 @@ public sealed partial class MainWindow : Window
                 Dec("state", entry.State);
                 break;
         }
-        rows.Add(new() { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) });
+        var returnRow = new CallParamRow { Name = "return", Value = FormatTraceHandle(entry.ReturnValue) };
+        // У создающих вызовов без отдельной строки объекта разворот строки
+        // return показывает тип созданного объекта; поля создания уже
+        // показаны своими строками выше.
+        if (objectMap is not null && entry.ReturnValue != 0 &&
+            ObjectTypeNameForCreation(name, entry) is { } returnType &&
+            name is not ("GetSysColor" or "GetSysColorBrush" or "GetStockObject" or "CreateSolidBrush" or "CreateCompatibleDC"))
+            returnRow.Children.Add(new() { Name = "type", Value = returnType });
+        rows.Add(returnRow);
         for (var i = 0; i < rows.Count; i++)
             rows[i].IsAltRow = i % 2 == 1;
         return rows;
