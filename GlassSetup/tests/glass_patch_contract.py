@@ -769,6 +769,7 @@ assert "CallParamContentY" in main_cs
 assert main_xaml.count("ItemContainerTransitions") >= 2
 assert "0xC0C0C0" in main_cs
 assert "ObjectBreakdownRows" in main_cs
+assert "HatchStyleName" in main_cs and "CharSetName" in main_cs and "paletteIndex" in main_cs
 assert "0x{entry.Color:X}" in main_cs
 assert "IsTraceLogFocused" in main_cs and "GetFocusedElement" in main_cs
 _xaml_lines = main_xaml.splitlines()

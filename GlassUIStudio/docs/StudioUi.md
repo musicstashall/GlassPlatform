@@ -211,11 +211,16 @@ the expansion shows a flat property breakdown of the object
 bitmap size) derived from that creation entry — no provenance chain.
 The `CreateSolidBrush` call's own `crColor` row is a leaf (hex value
 with swatch, no expansion); the brush breakdown lives at the consuming
-calls (`FillRect` `hbr`, `SelectObject` `hObject`). When the creation call is not in the captured ring (object
-created before the trace or outside a paint session), `SelectObject`
-falls back to a probe-side snapshot of the object contents taken at
-selection time (brush/pen style and color, font height/weight/face
-name, bitmap size). `BeginPaint` expands its `PAINTSTRUCT` (`hdc`,
+calls (`FillRect` `hbr`, `SelectObject` `hObject`). For brushes, pens and fonts `SelectObject` prefers a probe-side
+snapshot of the object contents taken at selection time — it also
+covers objects created before the trace or by unprobed factories: the
+breakdown shows the brush type (`BS_*` style) with hatch pattern and
+color with swatch for solid/hatched brushes, the pattern type and
+bitmap handle without a swatch for pattern brushes (`BS_PATTERN`,
+`BS_DIBPATTERN*`, `BS_PATTERN8X8`), the palette index for indexed
+brushes, pen style/width/hatch and color with swatch, and font
+height/weight/charSet/face name. Other object kinds use the
+creation-entry breakdown. `BeginPaint` expands its `PAINTSTRUCT` (`hdc`,
 `fErase`, `rcPaint` pointer with rect values, `fIncUpdate`). Creation arguments that fit the ring slots are shown in the expansion
 (pen style/width/color, font height/weight/face name, brush color);
 object contents beyond the creation arguments are not recorded — showing

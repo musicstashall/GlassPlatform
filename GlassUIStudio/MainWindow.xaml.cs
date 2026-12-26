@@ -3768,6 +3768,25 @@ public sealed partial class MainWindow : Window
         _ => null
     };
 
+    private static string? HatchStyleName(int hatch) => hatch switch
+    {
+        0 => "HS_HORIZONTAL", 1 => "HS_VERTICAL", 2 => "HS_FDIAGONAL",
+        3 => "HS_BDIAGONAL", 4 => "HS_CROSS", 5 => "HS_DIAGCROSS",
+        _ => null
+    };
+
+    private static string? CharSetName(int charSet) => charSet switch
+    {
+        0 => "ANSI_CHARSET", 1 => "DEFAULT_CHARSET", 2 => "SYMBOL_CHARSET",
+        77 => "MAC_CHARSET", 128 => "SHIFTJIS_CHARSET", 129 => "HANGUL_CHARSET",
+        130 => "JOHAB_CHARSET", 134 => "GB2312_CHARSET", 136 => "CHINESEBIG5_CHARSET",
+        161 => "GREEK_CHARSET", 162 => "TURKISH_CHARSET", 163 => "VIETNAMESE_CHARSET",
+        177 => "HEBREW_CHARSET", 178 => "ARABIC_CHARSET", 186 => "BALTIC_CHARSET",
+        204 => "RUSSIAN_CHARSET", 222 => "THAI_CHARSET", 238 => "EASTEUROPE_CHARSET",
+        255 => "OEM_CHARSET",
+        _ => null
+    };
+
     private static string? StockObjectTypeName(int index) => index switch
     {
         0 or 1 or 2 or 3 or 4 or 5 or 18 => "OBJ_BRUSH (2)",
@@ -3923,13 +3942,19 @@ public sealed partial class MainWindow : Window
                 Name = paramName,
                 Value = value
             };
-            // Разбор объекта — плоский список его свойств (стиль, цвет
-            // с образцом, размеры), а не цепочка происхождения: источник
-            // свойств — запись создания по карте хэндлов потока
-            // (ключ — младшие 32 бита хэндла), при её отсутствии —
-            // снапшот пробы SelectObject.
+            // Разбор объекта — плоский список его свойств (тип и стиль
+            // кисти/пера, цвет с образцом, размеры), а не цепочка
+            // происхождения: у SelectObject для кистей/перьев/шрифтов
+            // сначала снапшот пробы (снятый в момент выбора, полнее записи
+            // создания и покрывает объекты вне трассы), иначе запись
+            // создания по карте хэндлов потока (ключ — младшие 32 бита).
             var brokenDown = false;
-            if (expand && objectMap is not null &&
+            if (expand && snapshot && entry.Left is >= 1 and <= 4)
+            {
+                SnapshotParamRows(row);
+                brokenDown = row.Children.Count > 0;
+            }
+            if (expand && !brokenDown && objectMap is not null &&
                 objectMap.TryGetValue(mapKey, out var created))
                 brokenDown = ObjectBreakdownRows(row, created);
             if (expand && snapshot && !brokenDown)
@@ -3974,6 +3999,12 @@ public sealed partial class MainWindow : Window
                     if (raw.Part is 6 or 7 or 8)
                     {
                         row.Children.Add(new() { Name = "style", Value = raw.Part == 8 ? "PS_NULL (5)" : "PS_SOLID (0)" });
+                        any = true;
+                    }
+                    if (raw.Part == 5)
+                    {
+                        // NULL_BRUSH: кисть без заливки, цвета нет.
+                        row.Children.Add(new() { Name = "style", Value = "BS_NULL (1)" });
                         any = true;
                     }
                     if (StockBrushColorOf(raw.Part) is { } stockBrushColor)
@@ -4042,20 +4073,43 @@ public sealed partial class MainWindow : Window
             switch (entry.Left)
             {
                 case 1:
+                {
+                    // Тип кисти (стиль) задаёт смысл поля цвета: у узорных
+                    // кистей там хэндл растрового образа — образца цвета нет,
+                    // показываем тип узора (строка style) и хэндл образа;
+                    // у BS_INDEXED — индекс палитры; у BS_NULL цвета нет.
                     row.Children.Add(new() { Name = "style", Value = BrushStyleName(entry.State) is { } brushStyle ? $"{brushStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
-                    row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
-                    if (entry.Top != 0)
-                        row.Children.Add(new() { Name = "hatch", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    if (entry.State == 2)
+                    {
+                        row.Children.Add(new() { Name = "hatch", Value = HatchStyleName(entry.Top) is { } hatchName ? $"{hatchName} ({entry.Top})" : entry.Top.ToString(CultureInfo.InvariantCulture) });
+                        row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
+                    }
+                    else if (entry.State is 3 or 5 or 6 or 7 or 8)
+                    {
+                        row.Children.Add(new() { Name = "bitmap", Value = $"0x{unchecked((uint)entry.Color):X}" });
+                    }
+                    else if (entry.State == 4)
+                    {
+                        row.Children.Add(new() { Name = "paletteIndex", Value = (entry.Color & 0xFFFF).ToString(CultureInfo.InvariantCulture) });
+                    }
+                    else if (entry.State != 1)
+                    {
+                        row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
+                    }
                     break;
+                }
                 case 2:
                 case 3:
                     row.Children.Add(new() { Name = "style", Value = PenStyleName(entry.State) is { } penStyle ? $"{penStyle} ({entry.State})" : entry.State.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "width", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
+                    if (entry.Left == 3 && entry.Bottom != 0)
+                        row.Children.Add(new() { Name = "hatch", Value = HatchStyleName(entry.Bottom) is { } penHatch ? $"{penHatch} ({entry.Bottom})" : entry.Bottom.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "color", Value = $"0x{unchecked((uint)entry.Color):X}", ColorRef = unchecked((uint)entry.Color) });
                     break;
                 case 4:
                     row.Children.Add(new() { Name = "height", Value = entry.Top.ToString(CultureInfo.InvariantCulture) });
                     row.Children.Add(new() { Name = "weight", Value = entry.Right.ToString(CultureInfo.InvariantCulture) });
+                    row.Children.Add(new() { Name = "charSet", Value = CharSetName(entry.Bottom) is { } charSetName ? $"{charSetName} ({entry.Bottom})" : entry.Bottom.ToString(CultureInfo.InvariantCulture) });
                     if (!string.IsNullOrEmpty(entry.Text))
                         row.Children.Add(new() { Name = "faceName", Value = EscapeTraceText(entry.Text) });
                     break;
