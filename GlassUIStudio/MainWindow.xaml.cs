@@ -1434,15 +1434,23 @@ public sealed partial class MainWindow : Window
         }
 
         // A call with an unknown HDC can still belong to the session represented
-        // by its API parent. This matters when a post-order ring starts before
-        // the opening BeginPaint; it does not reorder or group by SessionId.
+        // by its API parent when no active session was selected for it above.
+        // This matters when a post-order ring starts before the opening
+        // BeginPaint. A forward-selected session is replaced only when the
+        // call's own HDC is exactly the API parent's HDC (for example, calls
+        // using a BeginPaint DC before the BeginPaint record is emitted):
+        // an unrelated following depth-0 sibling must not steal a DC-less
+        // call (such as a compat-flagged GetSysColorBrush between memDC
+        // calls) from the session selected by its native hints.
         for (var i = 0; i < count; ++i)
         {
             if (!openers[i] && !closers[i] && !exactHdc[i] && raw[i].HasCallDepth &&
                 HasNativeTraceContext(raw[i]) && apiParents[i] >= 0)
             {
                 var parentSession = ResolvedSession(apiParents[i]);
-                if (parentSession >= 0)
+                var apiParentHdcMatch = parentSession >= 0 && raw[i].Hdc != 0 &&
+                                        raw[i].Hdc == raw[apiParents[i]].Hdc;
+                if (parentSession >= 0 && (ownSessions[i] < 0 || apiParentHdcMatch))
                 {
                     ownSessions[i] = parentSession;
                     contexts[i] = parentSession;
@@ -1512,11 +1520,34 @@ public sealed partial class MainWindow : Window
             }
             else if (openers[i])
             {
-                // Preserve real post-order nesting for an opener. With no API
-                // parent, use only the owner-selected active session.
-                if (validApiParent)
+                // An opener belongs to the session selected for it by the
+                // forward (ThreadId, HDC, kind) pass, not automatically to its
+                // post-order API parent. The reverse depth stack attaches
+                // every depth>=1 record to the next shallower record, so an
+                // independent session that merely precedes a later depth-0
+                // opener (for example a complete GetDCEx/ReleaseDC block with
+                // its own HDC before a BeginPaint record) would otherwise be
+                // grafted inside that later session. The API parent is kept
+                // only with positive evidence of true post-order nesting:
+                // it resolves to the opener's parent session, the forward
+                // pass recorded it as a child of this opener (the outer
+                // opener emitted after the inner one), or it is an opener
+                // with the same HDC and session kind. The cycle guard below
+                // turns the forward-parent fallback into a root when the
+                // API parent already claims this opener as its parent.
+                var ownSession = ownSessions[i] >= 0 ? sessions[ownSessions[i]] : null;
+                var candidateSession = validApiParent ? ResolvedSession(candidate) : -1;
+                var candidateSessionInfo = candidateSession >= 0 ? sessions[candidateSession] : null;
+                var useApiParent = validApiParent && ownSession is not null && (
+                    candidateSession == contexts[i] ||
+                    candidateSessionInfo?.Parent == ownSession ||
+                    (candidateSessionInfo is not null &&
+                     candidateSessionInfo.OpenerIndex == candidate &&
+                     candidateSessionInfo.Hdc == entry.Hdc &&
+                     candidateSessionInfo.Kind == TraceSessionKindForApi(entry.Api)));
+                if (useApiParent)
                     parent = candidate;
-                else if (ownSessions[i] >= 0 && sessions[ownSessions[i]].Parent is { } openerParent)
+                else if (ownSession?.Parent is { } openerParent)
                     parent = openerParent.OpenerIndex;
             }
             else if (ownSessions[i] >= 0)

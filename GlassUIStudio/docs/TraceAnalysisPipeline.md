@@ -155,11 +155,24 @@ sessions on the thread remain active and retain their relative order. For
 current depth-aware records, an exact active HDC match selects the ordinary
 call's session before the native top-session flag is considered. The flag can
 describe a stale CompatDC and is only a tie breaker between sessions with the
-same HDC. If the ring does not retain an opener for the call's HDC, the
-post-order API parent supplies the session context; an API parent is retained
-for an ordinary row only when it represents that same session. A CompatDC
+same HDC. If the ring does not retain an opener for the call's HDC and no
+active session was selected, the post-order API parent supplies the session
+context; an API parent is retained for an ordinary row only when it
+represents that same session. A forward-selected session is replaced by the
+API parent's session only on an exact HDC match with the API parent, so a
+later depth-0 sibling cannot steal a DC-less call from the session selected
+by its native hints. A CompatDC
 opener without an API parent can use the active session with the same native
 owner, while a new outer Paint/GetDC opener cannot inherit a CompatDC branch.
+An opener's tree parent is its forward-selected parent session, not
+automatically its post-order API parent: the reverse depth stack grafts
+every depth>=1 block onto the next shallower record, which placed a complete
+independent `GetDCEx`/`ReleaseDC` block (own returned HDCs, closed before
+the `BeginPaint` record) inside the later `BeginPaint`/`EndPaint` session.
+The API parent is kept for an opener only with positive evidence of true
+post-order nesting: it resolves to the opener's parent session, the forward
+pass recorded it as a child of this opener (outer opener emitted after the
+inner one), or it is an opener with the same HDC and session kind.
 Entries without call depth or native owner context retain the legacy
 stale-opener, HDC and last-matching fallbacks. This is not `SessionId`-based
 grouping and does not rewrite the captured ring in managed code. An outer
@@ -232,7 +245,10 @@ before UI application.
   nested `BeginPaint` with different/same HDC, calls inside the original
   `BeginPaint`, cross-ordered closers, existing Paint/CompatDC sessions, exact
   HDC versus stale native-kind flags, owner-scoped CompatDC openers, unknown
-  HDC before a later post-order opener, API parents, native/managed pairing,
+  HDC before a later post-order opener, session-first opener parenting for
+  independent `GetDCEx` blocks preceding a `BeginPaint` record (including
+  pre-opener paint-DC calls and DC-less compat calls), API parents,
+  native/managed pairing,
   unmatched closers, unclosed openers, legacy depth fallback, and a 3085-write
   ring-overflow fixture. The fixture shows the old 512-slot ring losing the
   opener while the 4096-slot ring retains and pairs it. This is a portable model

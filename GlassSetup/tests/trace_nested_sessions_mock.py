@@ -269,13 +269,18 @@ def project(entries: list[Entry]) -> Projection:
 
     # A call with an unknown HDC can still belong to the session represented by
     # its API parent (for example, the opening BeginPaint occurs later in a
-    # post-order ring). Prefer that structural context over the fallback.
+    # post-order ring) when no active session was selected above. A
+    # forward-selected session is replaced only on an exact HDC match with
+    # the API parent: the next depth-0 sibling must not steal a DC-less call
+    # from the session selected by its native hints.
     for i, entry in enumerate(entries):
         if (not openers[i] and not closers[i] and not exact_hdc[i]
                 and entry.depth is not None and entry.hwnd != 0
                 and api_parents[i] >= 0):
             parent_session = resolved_session(api_parents[i])
-            if parent_session >= 0:
+            api_parent_hdc_match = (parent_session >= 0 and entry.hdc != 0
+                                    and entry.hdc == entries[api_parents[i]].hdc)
+            if parent_session >= 0 and (own_sessions[i] < 0 or api_parent_hdc_match):
                 own_sessions[i] = parent_session
                 contexts[i] = parent_session
 
@@ -319,12 +324,33 @@ def project(entries: list[Entry]) -> Projection:
                 elif not openers[i]:
                     parent = sessions[own_sessions[i]].opener
         elif openers[i]:
-            # Preserve real post-order nesting for an opener. With no API
-            # parent, use only the owner-selected active session.
-            if valid_api:
+            # An opener belongs to its forward-selected parent session, not
+            # automatically to its post-order API parent: the reverse depth
+            # stack grafts every depth>=1 block onto the next depth-0 record,
+            # so an independent GetDCEx/ReleaseDC session preceding a later
+            # BeginPaint record (different HDC, already closed) would land
+            # inside the BeginPaint session. Keep the API parent only with
+            # positive evidence of true post-order nesting: it resolves to
+            # the opener's parent session, the forward pass recorded it as a
+            # child of this opener, or it is an opener with the same
+            # HDC and kind. The cycle guard below roots the outer opener
+            # when the API parent already claims this opener as its parent.
+            own_session = sessions[own_sessions[i]] if own_sessions[i] >= 0 else None
+            candidate_session = resolved_session(candidate) if valid_api else -1
+            candidate_info = (sessions[candidate_session]
+                              if candidate_session >= 0 else None)
+            use_api_parent = bool(valid_api and own_session is not None and (
+                candidate_session == contexts[i]
+                or (candidate_info is not None
+                    and candidate_info.parent is own_session)
+                or (candidate_info is not None
+                    and candidate_info.opener == candidate
+                    and candidate_info.hdc == entry.hdc
+                    and candidate_info.kind == kind(entry.api))))
+            if use_api_parent:
                 parent = candidate
-            elif own_sessions[i] >= 0 and sessions[own_sessions[i]].parent is not None:
-                parent = sessions[own_sessions[i]].parent.opener
+            elif own_session is not None and own_session.parent is not None:
+                parent = own_session.parent.opener
         elif own_sessions[i] >= 0:
             # Ordinary calls stay in the session selected by their HDC. An API
             # parent is retained only when it represents that same session;
@@ -582,8 +608,11 @@ def main() -> None:
     dc_less_kinds = effective_session_kinds(dc_less_entries, dc_less)
     assert dc_less_kinds[2] == "Paint" and dc_less_kinds[3] == "CompatDc"
 
-    # Depth-one openers retain their outer API parent, while ordinary calls
-    # remain in the session represented by their own HDC.
+    # Depth-one openers keep their forward-selected parent session: a
+    # complete GetDCEx session recorded before a later depth-0 BeginPaint
+    # is a sibling root, not a child of that BeginPaint, and its CompatDC
+    # stays inside the GetDCEx session. Ordinary calls remain in the
+    # session represented by their own HDC.
     api_first_entries = [
         Entry("user32!GetDCEx", b, 1, hwnd=owner_a, from_get_dc=True),
         Entry(fill, b, 1, hwnd=owner_a, from_get_dc=True),
@@ -595,17 +624,21 @@ def main() -> None:
         Entry(end_paint, a, 0, hwnd=owner_a),
     ]
     api_first = project(api_first_entries)
-    assert api_first.parents[0] == 6 and api_first.parents[2] == 6
+    assert api_first.parents[0] == -1 and api_first.parents[2] == 0
     assert api_first.parents[1] == 0 and api_first.parents[3] == 2
     api_first_kinds = effective_session_kinds(api_first_entries, api_first)
     assert api_first_kinds[1] == "GetDc" and api_first_kinds[3] == "CompatDc"
     assert api_first_kinds[0] == "GetDc" and api_first_kinds[2] == "CompatDc"
 
-    # Real capture studio91720 has the same post-order shape: GetDCEx rows
-    # 0/18, ReleaseDC rows 61/63, and BeginPaint/EndPaint rows 69/116. The
-    # first block is at Tick64 872929015 and BeginPaint at 872929031. Nested
-    # GetDC sessions really can occur inside the original BeginPaint call;
-    # their records precede the outer opener because recording is post-order.
+    # Real captures studio91720 / studio16752-target100400 have the same
+    # shape: GetDCEx rows 0/18, ReleaseDC rows 61/63, and BeginPaint/
+    # EndPaint rows 69/116 (studio91720 ticks: first block 872929015,
+    # BeginPaint 872929031). The GetDCEx/ReleaseDC sessions are complete,
+    # use their own returned HDCs, and close before the BeginPaint record,
+    # so they are independent roots preceding the BeginPaint session; only
+    # the sessions nested among themselves keep the forward parent chain.
+    # The reverse depth stack alone would graft the whole depth>=1 block
+    # onto BeginPaint merely because it is the next depth-0 record.
     nested_get_dc_entries = [
         Entry("user32!GetDCEx", a, 1, hwnd=owner_a, from_get_dc=True),
         Entry(fill, a, 1, hwnd=owner_a, from_get_dc=True),
@@ -622,10 +655,39 @@ def main() -> None:
     ]
     nested_get_dc = project(nested_get_dc_entries)
     assert nested_get_dc.pairs == {0: 8, 2: 7, 4: 6, 9: 11}
-    assert nested_get_dc.parents == [9, 0, 9, 2, 9, 4, 4, 2, 0, -1, 9, 9]
+    assert nested_get_dc.parents == [-1, 0, 0, 2, 2, 4, 4, 2, 0, -1, 9, 9]
     assert not nested_get_dc.unmatched and not nested_get_dc.unclosed
     native, remaining = native_pairs(nested_get_dc_entries)
     assert native == nested_get_dc.pairs and not remaining
+
+    # Supplied studio16752 capture shape: the depth-1 GetDCEx/GetDCEx/
+    # CompatDC block closes before the depth-0 BeginPaint record, calls
+    # using the future BeginPaint HDC precede that record, and a DC-less
+    # compat-flagged call sits between memDC calls. The GetDCEx sessions
+    # stay roots/nested by their own HDCs, the pre-opener paint-DC call
+    # joins the BeginPaint session (exact future HDC match), and the
+    # DC-less call stays in the CompatDC session selected by its hints.
+    supplied_entries = [
+        Entry("user32!GetDCEx", a, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(fill, a, 1, hwnd=owner_a, from_get_dc=True),
+        Entry("user32!GetDCEx", b, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(compat, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry(fill, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry("user32!GetSysColorBrush", 0xDEAD, 1, hwnd=owner_a,
+              from_compat_dc=True),
+        Entry(delete, 0xC, 1, hwnd=owner_a),
+        Entry("user32!ReleaseDC", b, 1, hwnd=owner_a),
+        Entry("user32!ReleaseDC", a, 1, hwnd=owner_a),
+        Entry(fill, 0xD, 1, hwnd=owner_a),
+        Entry(paint, 0xD, 0, hwnd=owner_a),
+        Entry(fill, 0xD, 0, hwnd=owner_a),
+        Entry(end_paint, 0xD, 0, hwnd=owner_a),
+    ]
+    supplied = project(supplied_entries)
+    assert supplied.pairs == {0: 8, 2: 7, 3: 6, 10: 12}
+    assert supplied.parents == [-1, 0, 0, 2, 3, 3, 3, 2, 0, 10, -1, 10, 10]
+    assert supplied.own_sessions[5] == 2 and supplied.own_sessions[9] == 3
+    assert not supplied.unmatched and not supplied.unclosed
 
     # The ring can start before a post-order opener. An unknown HDC then uses
     # the session represented by the later API parent, not a stale native flag.
