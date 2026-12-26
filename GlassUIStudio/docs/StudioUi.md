@@ -167,7 +167,10 @@ with the API text's real monospace advance (capped at 110 chars) so
 the widest row does not overstate its needed width. The
 available width is the tree scroll viewer's viewport measured after
 window load and splitter placement, plus the vertical scrollbar's
-width, so the required width accounts for the full list width. Row fills and
+width, so the required width accounts for the full list width; the
+items presenter also carries that width as right padding inside its
+scrollable content, so the right edge never sits under the vertical
+bar at maximum scroll. Row fills and
 the header follow the same width and viewport resizes, so the fill edge
 never clips at the sides.
 Every horizontally scrolling surface — trace tree, window tree, element

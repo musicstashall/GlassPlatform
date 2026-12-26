@@ -2151,27 +2151,49 @@ public sealed partial class MainWindow : Window
             scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroll.HorizontalScrollMode = ScrollMode.Enabled;
         }
-        // Нижний отступ внутри прокручиваемой области: Padding самого
-        // TreeView в прокручиваемую область не включается, и полоса
-        // прокрутки перекрывала нижнюю строку даже в конце списка.
+        // Нижний и правый отступы внутри прокручиваемой области: Padding
+        // самого TreeView в прокручиваемую область не включается, и полосы
+        // прокрутки перекрывали нижнюю строку и правый край даже в конце
+        // прокрутки. Правый отступ обновится в RefreshTraceThreadWidth,
+        // когда полоса получит фактическую ширину.
         if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
-            presenter.Margin = new Thickness(0, 0, 0, 20);
+            presenter.Margin = new Thickness(0, 0, TraceTreeVerticalBarWidth(tree), 20);
         // Контейнеры могли быть реализованы до включения горизонтальной
         // прокрутки (Loaded приходит после первого прохода раскладки):
         // перемеряем дерево в новой конфигурации.
         tree.InvalidateMeasure();
     }
 
+    // Ширина вертикальной полосы дерева по самому ScrollBar: в оверлейном
+    // режиме полоса не уменьшает вьюпорт (разница ширин контрола и вьюпорта
+    // равна 0), поэтому меряем элемент напрямую; полосы нет — 0.
+    private static double TraceTreeVerticalBarWidth(TreeView tree)
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(tree);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Microsoft.UI.Xaml.Controls.Primitives.ScrollBar
+                {
+                    Orientation: Microsoft.UI.Xaml.Controls.Orientation.Vertical
+                } bar)
+                return bar.Visibility == Visibility.Visible ? bar.ActualWidth : 0;
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return 0;
+    }
+
     // Требуемая ширина списка трассы: вьюпорт внутреннего ScrollViewer
-    // плюс ширина его вертикальной полосы прокрутки — разница между
-    // шириной контрола дерева и вьюпортом (полосы нет — прибавка 0).
+    // плюс ширина его вертикальной полосы прокрутки.
     private static double TraceTreeViewportWidth(TreeView tree)
     {
         var viewport = FindDescendant<ScrollViewer>(tree)?.ViewportWidth ?? 0;
         if (viewport <= 0)
             return tree.ActualWidth;
-        var controlWidth = tree.ActualWidth;
-        return controlWidth > viewport ? controlWidth : viewport;
+        return viewport + TraceTreeVerticalBarWidth(tree);
     }
 
     private void RefreshTraceThreadWidth(TreeView tree, TraceThreadLogViewModel thread)
@@ -2180,6 +2202,8 @@ public sealed partial class MainWindow : Window
         if (viewport > 0)
             thread.ViewportWidth = viewport;
         UpdateTraceContentWidth(thread);
+        if (FindDescendant<ItemsPresenter>(tree) is { } presenter)
+            presenter.Margin = new Thickness(0, 0, TraceTreeVerticalBarWidth(tree), 20);
     }
 
     // Ширину содержимого выставляем после загрузки окна и расстановки всех
