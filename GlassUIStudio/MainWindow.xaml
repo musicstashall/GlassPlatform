@@ -796,7 +796,7 @@
                                 </DataTemplate>
                             </TabView.TabItemTemplate>
                         </TabView>
-                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Panel.ZIndex="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
+                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
                                     Padding="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBox x:Name="TraceSearchBox" Width="300"
