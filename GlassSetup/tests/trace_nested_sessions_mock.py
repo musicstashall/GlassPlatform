@@ -601,6 +601,32 @@ def main() -> None:
     assert api_first_kinds[1] == "GetDc" and api_first_kinds[3] == "CompatDc"
     assert api_first_kinds[0] == "GetDc" and api_first_kinds[2] == "CompatDc"
 
+    # Real capture studio91720 has the same post-order shape: GetDCEx rows
+    # 0/18, ReleaseDC rows 61/63, and BeginPaint/EndPaint rows 69/116. The
+    # first block is at Tick64 872929015 and BeginPaint at 872929031. Nested
+    # GetDC sessions really can occur inside the original BeginPaint call;
+    # their records precede the outer opener because recording is post-order.
+    nested_get_dc_entries = [
+        Entry("user32!GetDCEx", a, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(fill, a, 1, hwnd=owner_a, from_get_dc=True),
+        Entry("user32!GetDCEx", b, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(fill, b, 1, hwnd=owner_a, from_get_dc=True),
+        Entry(compat, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry(fill, 0xC, 1, hwnd=owner_a, from_compat_dc=True),
+        Entry(delete, 0xC, 1, hwnd=owner_a),
+        Entry("user32!ReleaseDC", b, 1, hwnd=owner_a),
+        Entry("user32!ReleaseDC", a, 1, hwnd=owner_a),
+        Entry(paint, 0xD, 0, hwnd=owner_a),
+        Entry(fill, 0xD, 0, hwnd=owner_a),
+        Entry(end_paint, 0xD, 0, hwnd=owner_a),
+    ]
+    nested_get_dc = project(nested_get_dc_entries)
+    assert nested_get_dc.pairs == {0: 8, 2: 7, 4: 6, 9: 11}
+    assert nested_get_dc.parents == [9, 0, 9, 2, 9, 4, 4, 2, 0, -1, 9, 9]
+    assert not nested_get_dc.unmatched and not nested_get_dc.unclosed
+    native, remaining = native_pairs(nested_get_dc_entries)
+    assert native == nested_get_dc.pairs and not remaining
+
     # The ring can start before a post-order opener. An unknown HDC then uses
     # the session represented by the later API parent, not a stale native flag.
     unknown_hdc_entries = [
