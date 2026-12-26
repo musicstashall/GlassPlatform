@@ -160,6 +160,9 @@ arrow buttons walk the matches (stopping at the ends when wrap-around
 is off); ancestors of a match are expanded automatically, and the list
 scrolls only when the match is off-screen — then the row is centered
 when the scroll range allows; a visible match only moves the selection.
+Far matches are first scrolled to by their model offset (visible-row
+index × row height, since virtualization may not have realized their
+containers yet), then centered precisely by the realized container.
 The «Для поиска нажмите Ctrl+F» hint sits at the right end of the
 lower «Снимок трассы» card title row, opposite its heading (the upper
 card is «Конструктор патчей», a different panel).

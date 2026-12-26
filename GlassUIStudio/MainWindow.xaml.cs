@@ -2466,6 +2466,31 @@ public sealed partial class MainWindow : Window
             : $"{Math.Max(_traceSearchIndex + 1, 0)} / {_traceSearchMatches.Count}";
     }
 
+    // Смещение строки в контенте по модели: порядковый номер среди видимых
+    // строк (все предки раскрыты) * высота строки. Работает и для строк
+    // вне вьюпорта, контейнеры которых виртуализация ещё не создала.
+    private static double? VisibleRowTop(TraceThreadLogViewModel thread, TraceLogRowViewModel target)
+    {
+        var index = 0;
+        foreach (var candidate in thread.Rows)
+        {
+            if (!IsTraceRowVisible(candidate))
+                continue;
+            if (ReferenceEquals(candidate, target))
+                return index * TraceLogRowViewModel.RowHeight;
+            index++;
+        }
+        return null;
+    }
+
+    private static bool IsTraceRowVisible(TraceLogRowViewModel row)
+    {
+        for (var parent = row.NativeNode?.Parent; parent is not null; parent = parent.Parent)
+            if (parent.Content is TraceLogRowViewModel parentRow && !parentRow.Node.Expanded)
+                return false;
+        return true;
+    }
+
     private void RevealTraceLogRow(TreeView tree, TraceLogRowViewModel row)
     {
         var native = row.NativeNode;
@@ -2488,19 +2513,34 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             tree.UpdateLayout();
-            bool? wasVisible = null;
-            if (tree.ContainerFromNode(native) is FrameworkElement container &&
-                FindDescendant<ScrollViewer>(tree) is { } scroll &&
-                TraceLogContentOffset(container, scroll) is { } rowTop)
-            {
-                var rowHeight = container.ActualHeight > 0
-                    ? container.ActualHeight : TraceLogRowViewModel.RowHeight;
-                wasVisible = rowTop >= scroll.VerticalOffset &&
-                             rowTop + rowHeight <= scroll.VerticalOffset + scroll.ViewportHeight;
-            }
+            var scroll = FindDescendant<ScrollViewer>(tree);
+            // Смещение строки: по реализованному контейнеру, если он есть;
+            // иначе по модели видимых строк. После первой прокрутки к
+            // далёким совпадениям контейнеры ещё не реализованы
+            // виртуализацией — без модельного смещения прокручивать некуда
+            // и дальнейшие переходы к скрытым строкам молча не срабатывали.
+            double? rowTop = null;
+            if (scroll is not null &&
+                tree.ContainerFromNode(native) is FrameworkElement container)
+                rowTop = TraceLogContentOffset(container, scroll);
+            rowTop ??= row.Owner is { } owner ? VisibleRowTop(owner, row) : null;
+            var wasVisible = scroll is not null && rowTop is { } top &&
+                             top >= scroll.VerticalOffset &&
+                             top + TraceLogRowViewModel.RowHeight <= scroll.VerticalOffset + scroll.ViewportHeight;
             tree.SelectedNode = native;
-            if (wasVisible != true)
+            if (!wasVisible)
             {
+                // Сначала доводим список к модельному смещению (контейнер
+                // строки при этом реализуется), затем проход ниже уточняет
+                // центровку по фактическому контейнеру.
+                if (scroll is not null && rowTop is { } estimate && scroll.ViewportHeight > 0)
+                {
+                    var estimateMax = Math.Max(0, scroll.ExtentHeight - scroll.ViewportHeight);
+                    var estimateTarget = Math.Clamp(
+                        estimate + TraceLogRowViewModel.RowHeight / 2 - scroll.ViewportHeight / 2,
+                        0, estimateMax);
+                    scroll.ChangeView(null, estimateTarget, null, true);
+                }
                 // Строка была вне экрана (или её контейнер ещё не реализован
                 // виртуализацией): выделение заставит дерево её показать —
                 // следующим проходом доводим строку к середине списка.
