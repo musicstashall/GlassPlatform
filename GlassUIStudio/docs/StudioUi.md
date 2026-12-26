@@ -116,8 +116,11 @@ so the auto-appearing horizontal scrollbar never covers the last row.
 Column separators in the improvised log header are no longer clamped to the
 header viewport width: dragging a separator to (or past) the right edge
 keeps widening the column, and the excess goes into the horizontal scroll
-range of the list (the header follows via the synced header scroll viewer). During a drag, widths are applied synchronously to the active tab only
-(headers are cached per drag); all threads are updated on release.
+range of the list (the header follows via the synced header scroll viewer). During a drag the already-realized rows and headers move visually in
+real time (collected once per drag); the view-model widths of all threads
+are committed on release. Row fills cover `max(content width, tree viewport
+width)` and follow viewport resizes, so the fill edge never clips at the
+sides when the Studio columns change width.
 Every horizontally scrolling surface — trace tree, window tree, element
 table, API params card — carries 18 px bottom padding inside its scrollable
 content so the horizontal scrollbar never covers the last row.
@@ -143,10 +146,16 @@ horizontally.
 ## Searching the trace list
 
 `Ctrl+F` anywhere in the window opens a find bar floating over the top
-of the trace list (also closable with `Esc`);
-typing searches the current thread's rows and jumps to the first match.
-`Enter` / `Shift+Enter` and the arrow buttons walk the matches (counter
-shows `current / total`); ancestors of a match are expanded automatically.
+of the trace list (also closable with `Esc`), styled like the Windows 11
+Notepad find bar: acrylic background, drop shadow, next/previous/options/
+close buttons. The options button (sliders icon) opens a menu with
+«С учетом регистра» (match case) and «Циклический переход» (wrap-around,
+on by default) toggles; typing searches the current thread's rows and
+jumps to the first match. `Enter` / `Shift+Enter` and the arrow buttons
+walk the matches (counter shows `current / total`, stopping at the ends
+when wrap-around is off); ancestors of a match are expanded automatically.
+The «Для поиска нажмите Ctrl+F» hint sits at the right end of the trace
+card title row.
 The list is not filtered. Matching covers all fields of the row: API name,
 caller module, text, and every parameter value shown in the card. A numeric
 query (decimal or `0x` hex) additionally matches the numeric entry fields —

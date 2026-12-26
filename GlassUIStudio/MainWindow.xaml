@@ -6,6 +6,7 @@
     xmlns:services="using:GlassUIStudio.Services">
     <Grid x:Name="RootGrid" Background="Transparent" SizeChanged="RootGrid_SizeChanged" PreviewKeyDown="RootGrid_PreviewKeyDown">
         <Grid.Resources>
+            <ThemeShadow x:Key="TraceSearchBarShadow" />
             <Style x:Key="CardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
@@ -422,13 +423,13 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="8" Margin="0,0,0,8">
-                            <Grid>
+                            <Grid HorizontalAlignment="Stretch">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="DrawingHooksTitleText" Style="{StaticResource SectionTitleStyle}" />
-                                <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
+                                <TextBlock x:Name="TraceSearchHintText" Grid.Column="1" Style="{StaticResource HintStyle}" HorizontalAlignment="Right" TextWrapping="NoWrap" Margin="16,0,0,0" VerticalAlignment="Center" Text="Для поиска нажмите Ctrl+F" />
                             </Grid>
                             <TextBlock x:Name="TraceStatusText" Style="{StaticResource HintStyle}" />
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -623,6 +624,7 @@
                                                 </Border>
                                             </ScrollViewer>
                                             <TreeView Grid.Row="1" Loaded="TraceLogTree_Loaded"
+                                                  SizeChanged="TraceLogTree_SizeChanged"
                                                   ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                                   ScrollViewer.HorizontalScrollMode="Enabled"
                                                   Unloaded="TraceLogTree_Unloaded"
@@ -646,16 +648,16 @@
                                                 <DataTemplate x:DataType="services:TraceLogTreeNode">
                                                     <!-- The TreeView and row surface are transparent. Stripe parity is
                                                          view-only state; expansion must not rebuild these containers. -->
-                                                    <Grid Height="28" Background="Transparent"
+                                                    <Grid Height="28" Background="Transparent" Tag="LogRowSurface"
                                                           MinWidth="{x:Bind Row.ContentWidth, Mode=OneWay}"
                                                           Opacity="{x:Bind Row.AnimationOpacity, Mode=OneWay}">
                                                         <Grid.RenderTransform>
                                                             <TranslateTransform Y="{x:Bind Row.AnimationOffsetY, Mode=OneWay}" />
                                                         </Grid.RenderTransform>
-                                                        <Rectangle Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Visibility="{x:Bind Row.IsAltRow, Mode=OneWay}"
                                                                    Fill="{ThemeResource SubtleFillColorTertiaryBrush}" />
-                                                        <Rectangle Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
-                                                        <Grid ColumnSpacing="0">
+                                                        <Rectangle HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth, Mode=OneWay}" Fill="{x:Bind Row.RowBackground, Mode=OneWay}" />
+                                                        <Grid ColumnSpacing="0" Tag="LogRowGrid">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="{x:Bind Row.NumberWidth, Mode=OneWay}" />
                                                                 <ColumnDefinition Width="6" />
@@ -796,25 +798,43 @@
                                 </DataTemplate>
                             </TabView.TabItemTemplate>
                         </TabView>
-                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
-                                    Padding="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                            <Border x:Name="TraceSearchBar" Visibility="Collapsed" CornerRadius="8" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0" Canvas.ZIndex="1"
+                                    Padding="8" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1"
+                                    Shadow="{StaticResource TraceSearchBarShadow}" Translation="0,0,16">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <TextBox x:Name="TraceSearchBox" Width="300"
+                                    <TextBox x:Name="TraceSearchBox" Width="220"
                                              PreviewKeyDown="TraceSearchBox_PreviewKeyDown"
                                              TextChanged="TraceSearchBox_TextChanged" />
                                     <TextBlock x:Name="TraceSearchCountText" Style="{StaticResource HintStyle}"
-                                               VerticalAlignment="Center" MinWidth="56" />
-                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE70E;" FontSize="12" />
-                                    </Button>
+                                               VerticalAlignment="Center" MinWidth="52" TextWrapping="NoWrap" />
                                     <Button x:Name="TraceSearchNextButton" Click="TraceSearchNext_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE70D;" FontSize="12" />
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70D;" FontSize="14" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchPrevButton" Click="TraceSearchPrev_Click"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE70E;" FontSize="14" />
+                                    </Button>
+                                    <Button x:Name="TraceSearchOptionsButton"
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                                        <Button.Flyout>
+                                            <Flyout Placement="TopEdgeAlignedRight">
+                                                <StackPanel>
+                                                    <ToggleMenuFlyoutItem x:Name="TraceSearchMatchCaseItem" Text="С учетом регистра"
+                                                                                    Checked="TraceSearchMatchCase_Checked"
+                                                                                    Unchecked="TraceSearchMatchCase_Unchecked" />
+                                                    <ToggleMenuFlyoutItem x:Name="TraceSearchWrapItem" Text="Циклический переход" IsChecked="True"
+                                                                                    Checked="TraceSearchWrap_Checked"
+                                                                                    Unchecked="TraceSearchWrap_Unchecked" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </Button.Flyout>
                                     </Button>
                                     <Button x:Name="TraceSearchCloseButton" Click="TraceSearchClose_Click"
-                                            MinWidth="0" Padding="6,2">
-                                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                            Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE711;" FontSize="14" />
                                     </Button>
                                 </StackPanel>
                             </Border>

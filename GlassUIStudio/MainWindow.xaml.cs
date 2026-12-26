@@ -916,6 +916,9 @@ public sealed partial class MainWindow : Window
     private const double TraceLogAnomalyCharacterWidth = 7;
     private string? _dragLogColumn;
     private List<Grid>? _dragLogHeaders;
+    private TraceThreadLogViewModel? _dragLogThread;
+    private List<Grid> _dragLogRowGrids = [];
+    private List<(Grid Surface, double BaseMinWidth)> _dragLogSurfaces = [];
     private double _dragLogPendingWidth;
     private Grid? _dragLogHeader;
     private double _dragLogStartX;
@@ -929,6 +932,8 @@ public sealed partial class MainWindow : Window
     private TraceLogRowViewModel? _selectedTraceLogRow;
     private readonly List<TraceLogRowViewModel> _traceSearchMatches = [];
     private int _traceSearchIndex = -1;
+    private bool _traceSearchMatchCase;
+    private bool _traceSearchWrap = true;
     private TreeView? _selectedTraceLogTree;
 
     private static Grid? FindTraceLogHeader(DependencyObject node)
@@ -1017,6 +1022,9 @@ public sealed partial class MainWindow : Window
         };
         _dragLogPendingWidth = _dragLogStartWidth;
         _dragLogHeaders = CollectLogHeaderGrids();
+        _dragLogThread = header.DataContext as TraceThreadLogViewModel ??
+                         (GetActiveTraceLogTree() is { } activeTree ? TraceThreadForTree(activeTree) : null);
+        (_dragLogRowGrids, _dragLogSurfaces) = CollectLogDragGrids();
         border.CapturePointer(e.Pointer);
         SetSplitterCursor(border, "right");
         e.Handled = true;
@@ -1035,10 +1043,19 @@ public sealed partial class MainWindow : Window
         // каждое событие PointerMoved пересчитываются тысячи строк всех
         // вкладок, и перетаскивание заметно тормозит.
         _dragLogPendingWidth = Math.Max(min, _dragLogStartWidth + dx);
-        // Синхронно (realtime), но только активная вкладка и кэшированные
-        // заголовки: без пересчёта всех потоков на каждый ход мыши.
-        SetLogColumnWidth(_dragLogColumn, _dragLogPendingWidth, applyToAllThreads: false);
+        // Realtime-визуал: двигаем только уже реализованные строки и
+        // заголовки (десятки элементов). Полное применение в модели по
+        // всем строкам/потокам — на отпускании, иначе тяжёлый пересчёт
+        // десятков тысяч строк на каждый PointerMoved забивал UI-поток
+        // и эффект проявлялся только после отпускания кнопки.
+        switch (_dragLogColumn)
+        {
+            case "number": _logNumberWidth = _dragLogPendingWidth; break;
+            case "time": _logTimeWidth = _dragLogPendingWidth; break;
+            default: _logModuleWidth = _dragLogPendingWidth; break;
+        }
         ApplyLogHeaderWidths();
+        ApplyLogDragVisualWidths();
         e.Handled = true;
     }
 
@@ -1051,7 +1068,11 @@ public sealed partial class MainWindow : Window
         _dragLogColumn = null;
         _dragLogHeader = null;
         _dragLogHeaders = null;
-        // Финальное применение — ко всем потокам и полному заголовку.
+        _dragLogThread = null;
+        _dragLogRowGrids = [];
+        _dragLogSurfaces = [];
+        // Финальное применение — ко всем потокам и полному заголовку:
+        // ширины из вью-моделей переpush-ятся в реализованные строки.
         SetLogColumnWidth(kind, width, applyToAllThreads: true);
         (sender as UIElement)?.ReleasePointerCapture(e.Pointer);
         SetSplitterCursor(sender as UIElement, null);
@@ -1101,6 +1122,50 @@ public sealed partial class MainWindow : Window
             header.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
             header.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
         }
+        if (_dragLogThread is { } thread)
+        {
+            var headerDelta = _dragLogPendingWidth - _dragLogStartWidth;
+            foreach (var header in _dragLogHeaders)
+                header.MinWidth = Math.Max(0, thread.ContentWidth + headerDelta);
+        }
+    }
+
+    // Во время драга строки ещё не реализованы заново: собираем видимые
+    // контейнеры активного дерева один раз (на нажатие) и двигаем их
+    // колонки напрямую — это и даёт движение в реальном времени.
+    private (List<Grid> RowGrids, List<(Grid Surface, double BaseMinWidth)> Surfaces) CollectLogDragGrids()
+    {
+        var rowGrids = new List<Grid>();
+        var surfaces = new List<(Grid, double)>();
+        if (GetActiveTraceLogTree() is not { } tree)
+            return (rowGrids, surfaces);
+        var stack = new Stack<DependencyObject>();
+        stack.Push(tree);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current is Grid { Tag: "LogRowGrid" } rowGrid)
+                rowGrids.Add(rowGrid);
+            if (current is Grid { Tag: "LogRowSurface" } surface)
+                surfaces.Add((surface, surface.MinWidth));
+            var count = VisualTreeHelper.GetChildrenCount(current);
+            for (var i = count - 1; i >= 0; --i)
+                stack.Push(VisualTreeHelper.GetChild(current, i));
+        }
+        return (rowGrids, surfaces);
+    }
+
+    private void ApplyLogDragVisualWidths()
+    {
+        foreach (var grid in _dragLogRowGrids)
+        {
+            grid.ColumnDefinitions[0].Width = new GridLength(_logNumberWidth);
+            grid.ColumnDefinitions[2].Width = new GridLength(_logTimeWidth);
+            grid.ColumnDefinitions[4].Width = new GridLength(_logModuleWidth);
+        }
+        var delta = _dragLogPendingWidth - _dragLogStartWidth;
+        foreach (var (surface, baseMinWidth) in _dragLogSurfaces)
+            surface.MinWidth = Math.Max(0, baseMinWidth + delta);
     }
 
     private void SetLogColumnWidth(string kind, double width, bool applyToAllThreads)
@@ -1167,9 +1232,21 @@ public sealed partial class MainWindow : Window
             row.ContentWidth = rowWidth;
             contentWidth = Math.Max(contentWidth, rowWidth);
         }
+        var fillWidth = Math.Max(contentWidth, thread.ViewportWidth);
         foreach (var row in thread.Rows)
-            row.FillWidth = contentWidth;
+            row.FillWidth = fillWidth;
         thread.ContentWidth = contentWidth;
+    }
+
+    // Заливка потока = max(ширина содержимого, ширина вьюпорта): при
+    // расширении колонки студии фон дотягивается до правого края, при
+    // сужении — следует за прокручиваемой областью, а не центрируется
+    // и не обрезается по бокам.
+    private static void UpdateTraceFillWidth(TraceThreadLogViewModel thread)
+    {
+        var fillWidth = Math.Max(thread.ContentWidth, thread.ViewportWidth);
+        foreach (var row in thread.Rows)
+            row.FillWidth = fillWidth;
     }
 
     private void UpdateTraceContentWidths()
@@ -2016,6 +2093,16 @@ public sealed partial class MainWindow : Window
         RefreshTraceLogHeaders();
     }
 
+    private void TraceLogTree_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not TreeView tree || TraceThreadForTree(tree) is not { } thread)
+            return;
+        if (Math.Abs(thread.ViewportWidth - e.NewSize.Width) <= 0.5)
+            return;
+        thread.ViewportWidth = e.NewSize.Width;
+        UpdateTraceFillWidth(thread);
+    }
+
     private void TraceLogTree_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs e)
     {
         if (sender is not TreeView tree || !tree.IsLoaded ||
@@ -2191,6 +2278,24 @@ public sealed partial class MainWindow : Window
 
     private void TraceSearchClose_Click(object sender, RoutedEventArgs e) => SetTraceSearchBarVisible(false);
 
+    private void TraceSearchMatchCase_Checked(object sender, RoutedEventArgs e)
+    {
+        _traceSearchMatchCase = sender is ToggleMenuFlyoutItem { IsChecked: true };
+        RebuildTraceSearchMatches(jumpToFirst: false);
+    }
+
+    private void TraceSearchMatchCase_Unchecked(object sender, RoutedEventArgs e)
+    {
+        _traceSearchMatchCase = false;
+        RebuildTraceSearchMatches(jumpToFirst: false);
+    }
+
+    private void TraceSearchWrap_Checked(object sender, RoutedEventArgs e) =>
+        _traceSearchWrap = sender is ToggleMenuFlyoutItem { IsChecked: true };
+
+    private void TraceSearchWrap_Unchecked(object sender, RoutedEventArgs e) =>
+        _traceSearchWrap = false;
+
     private void ClearTraceSearchMatches()
     {
         _traceSearchMatches.Clear();
@@ -2226,7 +2331,17 @@ public sealed partial class MainWindow : Window
             return;
         }
         var count = _traceSearchMatches.Count;
-        _traceSearchIndex = ((_traceSearchIndex + delta) % count + count) % count;
+        var nextIndex = _traceSearchIndex + delta;
+        if (nextIndex < 0 || nextIndex >= count)
+        {
+            if (!_traceSearchWrap)
+            {
+                UpdateTraceSearchCounter();
+                return;
+            }
+            nextIndex = ((nextIndex % count) + count) % count;
+        }
+        _traceSearchIndex = nextIndex;
         if (GetActiveTraceLogTree() is { } tree)
             RevealTraceLogRow(tree, _traceSearchMatches[_traceSearchIndex]);
         UpdateTraceSearchCounter();
@@ -2280,7 +2395,7 @@ public sealed partial class MainWindow : Window
         return ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
     }
 
-    private static bool TraceRowMatchesSearch(TraceLogRowViewModel row, string query, bool hasNumber, ulong number)
+    private bool TraceRowMatchesSearch(TraceLogRowViewModel row, string query, bool hasNumber, ulong number)
     {
         var entry = row.Raw;
         if (hasNumber)
@@ -2292,14 +2407,15 @@ public sealed partial class MainWindow : Window
                 EqI(entry.Left) || EqI(entry.Top) || EqI(entry.Right) || EqI(entry.Bottom))
                 return true;
         }
-        return entry.Api.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               entry.Caller.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               entry.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               row.ApiText.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-               row.Module.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        var comparison = _traceSearchMatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return entry.Api.Contains(query, comparison) ||
+               entry.Caller.Contains(query, comparison) ||
+               entry.Text.Contains(query, comparison) ||
+               row.ApiText.Contains(query, comparison) ||
+               row.Module.Contains(query, comparison) ||
                BuildCallParamRows(entry).Any(param =>
-                   param.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                   param.Value.Contains(query, StringComparison.OrdinalIgnoreCase));
+                   param.Name.Contains(query, comparison) ||
+                   param.Value.Contains(query, comparison));
     }
 
     // ── Копирование из списка трассы ────────────────────────────────────────
@@ -3469,6 +3585,9 @@ public sealed partial class MainWindow : Window
                 ToolTipService.SetToolTip(TraceSearchPrevButton, T("Trace_SearchPrev"));
                 ToolTipService.SetToolTip(TraceSearchNextButton, T("Trace_SearchNext"));
                 ToolTipService.SetToolTip(TraceSearchCloseButton, T("Trace_SearchClose"));
+                ToolTipService.SetToolTip(TraceSearchOptionsButton, T("Trace_SearchOptions"));
+                TraceSearchMatchCaseItem.Text = T("Trace_SearchMatchCase");
+                TraceSearchWrapItem.Text = T("Trace_SearchWrapAround");
             }
             TraceRoleAllRadio.Content = T("Trace_RoleAll");
             TraceRoleTextRadio.Content = T("Trace_RoleText");

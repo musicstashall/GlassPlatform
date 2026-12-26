@@ -738,10 +738,16 @@ assert "presenter.Margin" in main_cs and "ItemsPresenter" in main_cs
 assert 'Width="{x:Bind Row.FillWidth, Mode=OneWay}"' in main_xaml
 assert "FitPathToWidth" in main_cs and "public double FillWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 assert 'Canvas.ZIndex="1"' in main_xaml
+assert "AcrylicInAppFillColorDefaultBrush" in main_xaml and "TraceSearchBarShadow" in main_xaml
+assert "TraceSearchOptionsButton" in main_xaml and "TraceSearchMatchCaseItem" in main_xaml and "TraceSearchWrapItem" in main_xaml
+assert "_traceSearchMatchCase" in main_cs and "_traceSearchWrap" in main_cs
+assert "TraceLogTree_SizeChanged" in main_cs and "ViewportWidth" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
+assert 'HorizontalAlignment="Left" Width="{x:Bind Row.FillWidth' in main_xaml
+assert "ApplyLogDragVisualWidths" in main_cs
 assert "TraceApiTextBrush" in (root / "GlassUIStudio/App.xaml").read_text(encoding="utf-8")
 assert "{ThemeResource TraceApiTextBrush}" in main_xaml
 assert "TraceSearchHintText" in main_xaml and "Trace_SearchHotHint" in main_cs
-assert "applyToAllThreads: false" in main_cs and "_logColumnDragQueued" not in main_cs
+assert "CollectLogDragGrids" in main_cs and "_logColumnDragQueued" not in main_cs
 assert main_cs.count('ElementTitleText.Text = T("Element_Title")') >= 2
 assert "class CallParamRow : INotifyPropertyChanged" in (root / "GlassUIStudio/Services/ProbeTraceClient.cs").read_text(encoding="utf-8")
 # «Параметры API» — сигнатурные имена по выбранному API, а не generic

@@ -300,6 +300,10 @@ public sealed class TraceThreadLogViewModel : INotifyPropertyChanged
         get => _contentWidth;
         set { if (_contentWidth != value) { _contentWidth = value; OnPropertyChanged(); } }
     }
+    // Фактическая ширина вьюпорта дерева этого потока (приходит из
+    // SizeChanged дерева): заливки строк не уже её, иначе при широкой
+    // колонке студии фон обрывается справа, а не следует за шириной.
+    public double ViewportWidth { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
