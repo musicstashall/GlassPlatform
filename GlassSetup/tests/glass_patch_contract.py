@@ -931,6 +931,7 @@ assert "Select = 3" in _stimulus_text and "SendSelect" in _stimulus_text and "WM
 assert 'Content="Select"' in main_xaml
 assert "TraceJsonExporter" in main_cs and "Экспортировать в файл" in main_cs and "TryGetSaveFileName" in main_cs
 assert "GetSaveFileNameW" in native_cs and "CommDlgExtendedError" in native_cs and "OPENFILENAMEW" in native_cs
+assert "StringToHGlobalUni" in native_cs and "StringBuilder? lpstrFile" not in native_cs
 assert "GlassPlatform.Trace" in (root / "GlassUIStudio/Services/TraceJsonExporter.cs").read_text(encoding="utf-8")
 assert "TraceStimulusCombo" in main_xaml and "TraceStimulusCombo" in main_cs
 assert "Btn_Repaint" not in main_cs and "HighlightButton" not in main_xaml and "Repaint_Click" not in main_cs

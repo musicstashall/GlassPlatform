@@ -586,29 +586,32 @@ public static class NativeMethods
     public const uint OFN_NOCHANGEDIR = 0x0008;
     public const uint OFN_PATHMUSTEXIST = 0x0000800;
 
+    // Все строковые поля — IntPtr: структура обязана оставаться blittable,
+    // иначе Marshal.SizeOf<OPENFILENAMEW>() бросает ArgumentException
+    // («cannot be marshaled as an unmanaged structure», LogViewer-10).
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct OPENFILENAMEW
     {
         public uint lStructSize;
         public IntPtr hwndOwner;
         public IntPtr hInstance;
-        public string? lpstrFilter;
-        public string? lpstrCustomFilter;
+        public IntPtr lpstrFilter;
+        public IntPtr lpstrCustomFilter;
         public uint nMaxCustFilter;
         public uint nFilterIndex;
-        public StringBuilder? lpstrFile;
+        public IntPtr lpstrFile;
         public uint nMaxFile;
-        public string? lpstrFileTitle;
+        public IntPtr lpstrFileTitle;
         public uint nMaxFileTitle;
-        public string? lpstrInitialDir;
-        public string? lpstrTitle;
+        public IntPtr lpstrInitialDir;
+        public IntPtr lpstrTitle;
         public uint Flags;
         public ushort nFileOffset;
         public ushort nFileExtension;
-        public string? lpstrDefExt;
+        public IntPtr lpstrDefExt;
         public IntPtr lCustData;
         public IntPtr lpfnHook;
-        public string? lpTemplateName;
+        public IntPtr lpTemplateName;
         public IntPtr pvReserved;
         public uint dwReserved;
         public uint FlagsEx;
@@ -625,26 +628,44 @@ public static class NativeMethods
     {
         path = "";
         extendedError = 0;
-        var buffer = new StringBuilder(suggestedFileName, 4096);
-        var ofn = new OPENFILENAMEW
+        const int maxFileChars = 4096;
+        var fileBytes = new byte[maxFileChars * 2];
+        var suggestedBytes = Encoding.Unicode.GetBytes(suggestedFileName);
+        Array.Copy(suggestedBytes, fileBytes, Math.Min(suggestedBytes.Length, fileBytes.Length - 2));
+        var fileHandle = GCHandle.Alloc(fileBytes, GCHandleType.Pinned);
+        var filterPtr = Marshal.StringToHGlobalUni(filter);
+        var titlePtr = Marshal.StringToHGlobalUni(title);
+        var defExtPtr = Marshal.StringToHGlobalUni(defaultExtension);
+        try
         {
-            lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
-            hwndOwner = owner,
-            lpstrFilter = filter,
-            nFilterIndex = 1,
-            lpstrFile = buffer,
-            nMaxFile = (uint)buffer.Capacity,
-            lpstrTitle = title,
-            Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
-            lpstrDefExt = defaultExtension,
-        };
-        if (!GetSaveFileNameW(ref ofn))
-        {
-            extendedError = CommDlgExtendedError();
-            return false;
+            var filePtr = fileHandle.AddrOfPinnedObject();
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = (uint)Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = owner,
+                lpstrFilter = filterPtr,
+                nFilterIndex = 1,
+                lpstrFile = filePtr,
+                nMaxFile = maxFileChars,
+                lpstrTitle = titlePtr,
+                Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+                lpstrDefExt = defExtPtr,
+            };
+            if (!GetSaveFileNameW(ref ofn))
+            {
+                extendedError = CommDlgExtendedError();
+                return false;
+            }
+            path = Marshal.PtrToStringUni(filePtr) ?? "";
+            return true;
         }
-        path = buffer.ToString();
-        return true;
+        finally
+        {
+            fileHandle.Free();
+            Marshal.FreeHGlobal(filterPtr);
+            Marshal.FreeHGlobal(titlePtr);
+            Marshal.FreeHGlobal(defExtPtr);
+        }
     }
 
 }
